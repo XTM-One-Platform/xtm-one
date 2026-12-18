@@ -109,9 +109,7 @@ class CustomOpenAIProvider(OpenAICompatibleProvider):
         corrupt the pgvector index.
         """
         if not model:
-            raise ValueError(
-                "custom_openai embeddings require an explicit embedding model."
-            )
+            raise ValueError("custom_openai embeddings require an explicit embedding model.")
 
         from app.models.embedding import EMBEDDING_DIMENSIONS
 
@@ -119,18 +117,14 @@ class CustomOpenAIProvider(OpenAICompatibleProvider):
         embeddings_client = self._embeddings_client()
 
         try:
-            response = await embeddings_client.create(
-                input=text, model=model, dimensions=expected_dimensions
-            )
+            response = await embeddings_client.create(input=text, model=model, dimensions=expected_dimensions)
         except Exception as exc:
             # Some endpoints (vLLM < 0.4, LocalAI, …) reject unknown params.
             # Retry without dimensions and let the caller decide whether the
             # native output size is acceptable.
             msg = str(exc).lower()
             if "dimension" in msg or "unexpected keyword argument" in msg:
-                response = await embeddings_client.create(
-                    input=text, model=model
-                )
+                response = await embeddings_client.create(input=text, model=model)
             else:
                 raise
 
@@ -193,8 +187,4 @@ class CustomOpenAIProvider(OpenAICompatibleProvider):
         except Exception:
             return []
 
-        return [
-            model_id
-            for model_id in model_ids
-            if any(marker in model_id.lower() for marker in embedding_markers)
-        ]
+        return [model_id for model_id in model_ids if any(marker in model_id.lower() for marker in embedding_markers)]

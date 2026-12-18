@@ -173,9 +173,7 @@ async def _deliver(installation_id: int) -> set[str]:
     """The assignment ids a GitHub App delivery of *installation_id* triggers."""
     trigger = AsyncMock(side_effect=lambda **kw: f"run-{kw['assignment'].id}")
     with (
-        patch.object(
-            webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None))
-        ),
+        patch.object(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None))),
         patch.object(webhooks, "_finalize_dedup", AsyncMock(side_effect=lambda _k, r: r)),
         patch.object(webhooks, "_release_webhook_dedup_slot", AsyncMock()),
         patch.object(webhooks, "trigger_assignment", new=trigger),
@@ -230,9 +228,7 @@ async def test_taken_out_of_the_group_the_owner_stops_hearing_at_once():
         routing = await webhooks._get_provider_routing("github")
         assert "shared_seen" in _keys(world, (m.assignment_id for m in routing.matchers))
         async with scratch.sessions() as db:
-            await db.execute(
-                delete(GroupMember).where(GroupMember.user_id == world.users["alice"].id)
-            )
+            await db.execute(delete(GroupMember).where(GroupMember.user_id == world.users["alice"].id))
             await db.commit()
         triggered = _keys(world, await _deliver(222))
         # The delivery was matched against that same snapshot, not a reload.
@@ -297,6 +293,7 @@ async def test_without_an_oauth_default_nobody_is_reached():
     assert routing.has_agents is True
     assert [m for m in routing.matchers if m.integrations] == []
     assert webhooks._match_provider_assignments(routing, "github", "issues.opened") == []
+
 
 @pytest.fixture(autouse=True)
 def _strict_admin_app_scoping(monkeypatch):

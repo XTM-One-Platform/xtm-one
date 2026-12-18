@@ -30,9 +30,7 @@ pytestmark = pytest.mark.integration
 @asynccontextmanager
 async def _temp_database(prefix: str) -> AsyncIterator[async_sessionmaker]:
     """Isolated database with the full schema, dropped on exit."""
-    async with scratch_database(
-        prefix, tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db:
+    async with scratch_database(prefix, tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db:
         yield db.sessions
 
 
@@ -101,9 +99,7 @@ async def test_provisioning_creates_content_and_is_idempotent(monkeypatch):
         async with session() as db:
             second = await db.scalar(select(func.count()).select_from(Agent))
 
-        assert second == first, (
-            f"re-running provisioning duplicated agents: {first} -> {second}"
-        )
+        assert second == first, f"re-running provisioning duplicated agents: {first} -> {second}"
 
 
 @pytest.mark.asyncio
@@ -126,12 +122,24 @@ async def test_ai_disabled_seeds_the_xtm_one_content_set(monkeypatch):
 
 def _agent(slug: str) -> Agent:
     return Agent(
-        name=slug, slug=slug, enabled=True, user_id=None, is_builtin=True,
-        is_company_managed=True, integration_bindings={}, channel_config=None,
-        mcp_server_ids=[], custom_tool_ids=[], knowledge_base_ids=[],
-        builtin_tool_ids=[], handover_agent_ids=[], output_format="markdown",
-        memory_short_term_enabled=False, memory_medium_term_enabled=False,
-        memory_persistent_enabled=False, memory_user_enabled=False,
+        name=slug,
+        slug=slug,
+        enabled=True,
+        user_id=None,
+        is_builtin=True,
+        is_company_managed=True,
+        integration_bindings={},
+        channel_config=None,
+        mcp_server_ids=[],
+        custom_tool_ids=[],
+        knowledge_base_ids=[],
+        builtin_tool_ids=[],
+        handover_agent_ids=[],
+        output_format="markdown",
+        memory_short_term_enabled=False,
+        memory_medium_term_enabled=False,
+        memory_persistent_enabled=False,
+        memory_user_enabled=False,
     )
 
 
@@ -147,9 +155,7 @@ def _agent(slug: str) -> Agent:
         (True, "other", "other"),
     ],
 )
-async def test_wiring_links_the_ctem_assistant_only_where_no_admin_chose(
-    configured, stored, expected
-):
+async def test_wiring_links_the_ctem_assistant_only_where_no_admin_chose(configured, stored, expected):
     """Boot and the AI toggle run ``wire_default_agents``, which linked the CTEM
     Assistant over whatever an administrator had saved. Run twice: a
     second boot must not undo the first one's answer either."""

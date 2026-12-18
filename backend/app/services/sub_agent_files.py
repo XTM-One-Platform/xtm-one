@@ -173,8 +173,7 @@ def produced_file_ids(
     )
     if len(produced) > MAX_RESULT_FILES:
         logger.warning(
-            "A background task produced %d files; only the first %d are handed "
-            "to its parent (task %s)",
+            "A background task produced %d files; only the first %d are handed to its parent (task %s)",
             len(produced),
             MAX_RESULT_FILES,
             getattr(file_context, "task_id", "?"),
@@ -195,9 +194,7 @@ def task_turn_file_refs(file_context: object | None, task_or_metadata: object) -
     return [held[file_id] for file_id in wanted if file_id in held][:MAX_TURN_FILES]
 
 
-def task_result_file_ids(
-    task_or_metadata: object, *, key: str = RESULT_FILE_IDS_KEY
-) -> list[str]:
+def task_result_file_ids(task_or_metadata: object, *, key: str = RESULT_FILE_IDS_KEY) -> list[str]:
     """The recorded produced-file ids of a task row (or its metadata dict).
 
     *key* selects the list to read (:data:`RESULT_FILE_IDS_KEY` by default,
@@ -218,9 +215,7 @@ def task_result_file_ids(
     return _dedupe(raw)
 
 
-def merge_result_file_ids(
-    carried_ids: Iterable[str], produced_ids: Iterable[str]
-) -> list[str]:
+def merge_result_file_ids(carried_ids: Iterable[str], produced_ids: Iterable[str]) -> list[str]:
     """The record of a task that continues another: carried first, then its own.
 
     *carried_ids* are the predecessor's files (:data:`CARRIED_FILE_IDS_KEY`),
@@ -308,11 +303,7 @@ async def write_task_result_file_ids(
     ids = _dedupe(file_ids)[:MAX_RESULT_FILES]
     async with async_session() as db:
         row = (
-            await db.execute(
-                select(SubAgentTask)
-                .where(SubAgentTask.id == task_uuid)
-                .with_for_update()
-            )
+            await db.execute(select(SubAgentTask).where(SubAgentTask.id == task_uuid).with_for_update())
         ).scalar_one_or_none()
         if row is None or getattr(row, "status", None) in WAIT_TERMINAL_STATUSES:
             return False
@@ -363,9 +354,7 @@ class RecordingFileContext(FileContext):
         for ref in inherited:
             super().add(ref)
         #: The parent's working files the task was handed; never "produced".
-        self.inherited_ids: frozenset[str] = frozenset(
-            str(ref.file_id) for ref in self.list_files()
-        )
+        self.inherited_ids: frozenset[str] = frozenset(str(ref.file_id) for ref in self.list_files())
         self._dirty = False
         self._flush: asyncio.Task | None = None
 
@@ -387,9 +376,7 @@ class RecordingFileContext(FileContext):
         carried record already names the ones they recorded).
         """
         refs = (
-            list(file_context.list_files())
-            if file_context is not None and hasattr(file_context, "list_files")
-            else []
+            list(file_context.list_files()) if file_context is not None and hasattr(file_context, "list_files") else []
         )
         known = {str(getattr(ref, "file_id", "")) for ref in refs}
         refs.extend(ref for ref in resumed if str(getattr(ref, "file_id", "")) not in known)
@@ -397,9 +384,7 @@ class RecordingFileContext(FileContext):
 
     def record(self) -> list[str]:
         """The task's produced-file record as it stands now."""
-        return merge_result_file_ids(
-            self.carried_ids, produced_file_ids(self, self.inherited_ids)
-        )
+        return merge_result_file_ids(self.carried_ids, produced_file_ids(self, self.inherited_ids))
 
     def add(self, file_ref: FileRef) -> None:
         super().add(file_ref)
@@ -426,8 +411,7 @@ class RecordingFileContext(FileContext):
                 await write_task_result_file_ids(self.task_id, ids, place=self.place)
             except Exception as exc:
                 logger.warning(
-                    "Could not record the %d file(s) task %s produced so far "
-                    "(the terminal write will repeat it): %s",
+                    "Could not record the %d file(s) task %s produced so far (the terminal write will repeat it): %s",
                     len(ids),
                     self.task_id,
                     format_exception_message(exc),
@@ -583,9 +567,7 @@ async def register_context_files(
     return refs
 
 
-async def resumed_file_refs(
-    carried_ids: Iterable[str], history: Sequence[object], *, user_id: object
-) -> list[FileRef]:
+async def resumed_file_refs(carried_ids: Iterable[str], history: Sequence[object], *, user_id: object) -> list[FileRef]:
     """The files a resumed task attempt must read again, as ``FileRef``.
 
     A task its worker handed back (graceful stop) or lost (lease loss) runs
@@ -613,9 +595,7 @@ async def resumed_file_refs(
             format_exception_message(exc),
         )
         return []
-    return [
-        FileRef.from_attachment(row) for row in rows if getattr(row, "template_container_id", None) is None
-    ]
+    return [FileRef.from_attachment(row) for row in rows if getattr(row, "template_container_id", None) is None]
 
 
 def register_result_refs(file_context: object | None, refs: Iterable[FileRef]) -> None:
@@ -739,13 +719,10 @@ async def attach_rows_to_message(
         return []
     try:
         async with db.begin_nested():
-            bound = await bind_attachment_rows(
-                db, rows, conversation_id=conversation_id, message_id=message_id
-            )
+            bound = await bind_attachment_rows(db, rows, conversation_id=conversation_id, message_id=message_id)
     except Exception as exc:
         logger.exception(
-            "Failed to link %d file(s) to message %s of conversation %s; "
-            "the message is persisted without them: %s",
+            "Failed to link %d file(s) to message %s of conversation %s; the message is persisted without them: %s",
             len(rows),
             message_id,
             conversation_id,

@@ -60,9 +60,7 @@ def _build(monkeypatch, router) -> tuple[CallableToolExecutor, _Recorder]:
 
 def test_build_tools_returns_definitions_with_dummy_token():
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__||__dummy__", executor=executor)
     names = {t.name for t in tools}
     assert "list_tenable_vulnerabilities" in names
     assert "get_tenable_vulnerability" in names
@@ -88,10 +86,7 @@ def test_headers_and_base_url_helpers():
     assert tenable_api_base("https://fedcloud.tenable.com/") == "https://fedcloud.tenable.com"
     # Credentials/base URL are stripped so pasted leading/trailing whitespace can
     # never produce a malformed X-ApiKeys header or base URL.
-    assert (
-        build_tenable_headers("  ak  ", "\tsk\n")["X-ApiKeys"]
-        == "accessKey=ak;secretKey=sk"
-    )
+    assert build_tenable_headers("  ak  ", "\tsk\n")["X-ApiKeys"] == "accessKey=ak;secretKey=sk"
     assert tenable_api_base("  https://fedcloud.tenable.com/  ") == "https://fedcloud.tenable.com"
 
 
@@ -104,10 +99,7 @@ def test_build_tools_strips_whitespace_and_guards_blank_keys():
     )
     assert len(tools) >= 14
     # A whitespace-only key is treated as missing -> no tools.
-    assert (
-        build_tools(token="https://cloud.tenable.com||   ||   ", executor=CallableToolExecutor())
-        == []
-    )
+    assert build_tools(token="https://cloud.tenable.com||   ||   ", executor=CallableToolExecutor()) == []
 
 
 # ---------------------------------------------------------------------------
@@ -170,9 +162,7 @@ async def test_get_vulnerability_extracts_cves_and_cvss(monkeypatch):
 @pytest.mark.asyncio
 async def test_launch_scan(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"scan_uuid": "run-789"})
-    result = await executor.execute_tool(
-        ToolCall(id="c3", name="launch_tenable_scan", arguments={"scan_id": 5})
-    )
+    result = await executor.execute_tool(ToolCall(id="c3", name="launch_tenable_scan", arguments={"scan_id": 5}))
     assert not result.is_error
     assert "run-789" in result.content
     call = recorder.calls[-1]

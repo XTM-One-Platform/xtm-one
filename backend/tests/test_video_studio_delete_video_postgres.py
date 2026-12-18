@@ -93,7 +93,9 @@ def _scratch(prefix: str):
 async def _file(db, objects: dict, owner: User, name: str) -> FileAttachment:
     key = f"renders/{uuid.uuid4().hex}/{name}"
     objects[key] = b"x" * 10
-    row = FileAttachment(user_id=owner.id, filename=name, content_type="application/octet-stream", size=10, s3_object_name=key)
+    row = FileAttachment(
+        user_id=owner.id, filename=name, content_type="application/octet-stream", size=10, s3_object_name=key
+    )
     db.add(row)
     await db.flush()
     return row

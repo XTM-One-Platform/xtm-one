@@ -143,7 +143,9 @@ def build_chart(args: dict[str, Any]) -> dict[str, Any]:
                     )
                 value = 0.0
             values.append(value)
-        series.append({"name": _label(series_name if key is None else key, SERIES_CHARS, series_taken), "values": values})
+        series.append(
+            {"name": _label(series_name if key is None else key, SERIES_CHARS, series_taken), "values": values}
+        )
 
     raw: dict[str, Any] = {"kind": kind, "categories": category_labels, "series": series}
     for field in ("title", "caption", "unit"):

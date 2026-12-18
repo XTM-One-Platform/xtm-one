@@ -39,9 +39,7 @@ def harvester() -> dict:
             return agent
     # Explicit raise (not ``pytest.fail``) so static analysis sees the
     # not-found path as non-returning instead of an implicit ``None`` return.
-    raise AssertionError(
-        f"built-in agent {_HARVESTER_SLUG!r} not found in BUILTIN_AGENTS"
-    )
+    raise AssertionError(f"built-in agent {_HARVESTER_SLUG!r} not found in BUILTIN_AGENTS")
 
 
 def _tool_enabled_iterations(max_iterations: int) -> int:
@@ -50,9 +48,7 @@ def _tool_enabled_iterations(max_iterations: int) -> int:
     Tools are stripped from ``strip_tools_at`` onward, so iterations
     ``0 .. strip_tools_at - 1`` retain tool access.
     """
-    strip_tools_at = (
-        max_iterations - 2 if max_iterations > 3 else max_iterations - 1
-    )
+    strip_tools_at = max_iterations - 2 if max_iterations > 3 else max_iterations - 1
     return max(strip_tools_at, 0)
 
 
@@ -71,15 +67,12 @@ class TestCtiStixHarvesterConfig:
 
     def test_temperature_pinned_to_zero(self, harvester):
         assert harvester.get("temperature") == 0.0, (
-            f"{_HARVESTER_SLUG} must pin temperature to 0.0 for reproducible "
-            "STIX extraction"
+            f"{_HARVESTER_SLUG} must pin temperature to 0.0 for reproducible STIX extraction"
         )
 
     def test_max_iterations_leaves_room_for_validator_budget(self, harvester):
         max_iterations = harvester.get("max_iterations")
-        assert isinstance(max_iterations, int), (
-            f"{_HARVESTER_SLUG} must set an explicit integer max_iterations"
-        )
+        assert isinstance(max_iterations, int), f"{_HARVESTER_SLUG} must set an explicit integer max_iterations"
         tool_iterations = _tool_enabled_iterations(max_iterations)
         assert tool_iterations >= _MIN_TOOL_ENABLED_ITERATIONS, (
             f"{_HARVESTER_SLUG} max_iterations={max_iterations} leaves only "
@@ -90,9 +83,6 @@ class TestCtiStixHarvesterConfig:
 
     def test_validator_tool_is_bound(self, harvester):
         assert "cti" in (harvester.get("builtin_tool_ids") or [])
-        assert "stix_bundle_validator" in (
-            (harvester.get("builtin_allowed_tools") or {}).get("cti") or []
-        ), (
-            f"{_HARVESTER_SLUG} must bind the stix_bundle_validator builtin "
-            "tool so the validation workflow can run"
+        assert "stix_bundle_validator" in ((harvester.get("builtin_allowed_tools") or {}).get("cti") or []), (
+            f"{_HARVESTER_SLUG} must bind the stix_bundle_validator builtin tool so the validation workflow can run"
         )

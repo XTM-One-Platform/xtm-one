@@ -74,7 +74,9 @@ class Similarity:
         import numpy as np
 
         p = np.asarray(points, dtype=float).reshape(-1, 2)
-        return np.column_stack([self.a * p[:, 0] - self.b * p[:, 1] + self.tx, self.b * p[:, 0] + self.a * p[:, 1] + self.ty])
+        return np.column_stack(
+            [self.a * p[:, 0] - self.b * p[:, 1] + self.tx, self.b * p[:, 0] + self.a * p[:, 1] + self.ty]
+        )
 
     def inverse(self) -> Similarity:
         norm = self.a * self.a + self.b * self.b
@@ -188,9 +190,9 @@ def _refine(reference: Any, image: Any, weight: Any, start: Similarity) -> Simil
         limit = _HUBER * spread
         magnitude = np.abs(residual)
         w = w * np.where(magnitude <= limit, 1.0, limit / np.maximum(magnitude, 1e-9))
-        jacobian = np.stack(
-            [gx * x + gy * y, -gx * y + gy * x, gx, gy, -reference, -np.ones_like(reference)], axis=-1
-        )[mask]
+        jacobian = np.stack([gx * x + gy * y, -gx * y + gy * x, gx, gy, -reference, -np.ones_like(reference)], axis=-1)[
+            mask
+        ]
         weights = w[mask]
         hessian = (jacobian * weights[:, None]).T @ jacobian
         gradient = (jacobian * (weights * residual[mask])[:, None]).sum(axis=0)

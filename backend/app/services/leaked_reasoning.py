@@ -40,10 +40,7 @@ _TRUNCATION_MARKER = r"… \[truncated \d+ chars\]\Z"
 #: A ``"reasoning"`` / ``"thinking"`` string member's value in serialized JSON,
 #: possibly cut short by a truncated excerpt, then stopping at its marker.
 _JSON_VALUE = rf'"((?:[^"\\]|\\.)*?)(?:"|(?={_TRUNCATION_MARKER})|\Z)'
-_JSON_MEMBER_RES = {
-    key: re.compile(rf'("{key}"\s*:\s*){_JSON_VALUE}', re.DOTALL)
-    for key in ("reasoning", "thinking")
-}
+_JSON_MEMBER_RES = {key: re.compile(rf'("{key}"\s*:\s*){_JSON_VALUE}', re.DOTALL) for key in ("reasoning", "thinking")}
 
 
 def _blocks(text: str, *, leading: bool) -> list[tuple[int, int]]:
@@ -139,10 +136,7 @@ def without_reasoning(value: Any) -> Any:
     """A payload as an agent may read it: the model's reasoning marked omitted."""
     if isinstance(value, dict):
         omitted = _reasoning_key(value)
-        return {
-            key: REASONING_OMITTED if key == omitted else without_reasoning(item)
-            for key, item in value.items()
-        }
+        return {key: REASONING_OMITTED if key == omitted else without_reasoning(item) for key, item in value.items()}
     if isinstance(value, list):
         return [without_reasoning(item) for item in value]
     if isinstance(value, str):

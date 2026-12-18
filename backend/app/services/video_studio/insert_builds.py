@@ -142,7 +142,9 @@ async def read_build(digest: str) -> dict | None:
     except Exception as exc:  # storage unreachable: the stage maps the first frame meanwhile
         logger.debug("Insert build %s not read: %s", digest, format_exception_message(exc))
         return None
-    return meta if isinstance(meta, dict) and all(key in meta for key in ("duration", "width", "height", "fps")) else None
+    return (
+        meta if isinstance(meta, dict) and all(key in meta for key in ("duration", "width", "height", "fps")) else None
+    )
 
 
 def builds_of(document: dict, ids: dict[str, str], spec: Any) -> list[InsertBuild]:
@@ -289,7 +291,11 @@ async def _draw(build: InsertBuild, digest: str) -> None:
         track = None
         if build.track:
             asked = insert_tracking.Asked(
-                build.quad, first, max(footage_frames), f"Scene {build.scene_id}: its screen insert", key=screen_insert.KeySpec.of(build.key_spec)
+                build.quad,
+                first,
+                max(footage_frames),
+                f"Scene {build.scene_id}: its screen insert",
+                key=screen_insert.KeySpec.of(build.key_spec),
             )
             [track] = await insert_tracking.track_all(footage_path, [asked])
         insert = screen_insert.InsertSource(
@@ -312,7 +318,11 @@ async def _draw(build: InsertBuild, digest: str) -> None:
             try:
                 subject = await compositor.read_subject(insert, max(footage_frames))
             except (OSError, RuntimeError, ValueError) as exc:
-                logger.info("Insert build %s: what stands in front not read over its clip: %s", build.key, format_exception_message(exc))
+                logger.info(
+                    "Insert build %s: what stands in front not read over its clip: %s",
+                    build.key,
+                    format_exception_message(exc),
+                )
                 subject = None
             insert = dataclasses.replace(insert, subject=subject)
         picture = None
@@ -323,8 +333,13 @@ async def _draw(build: InsertBuild, digest: str) -> None:
             source_fps = float(source_info.fps or 24.0)
             last_source = max(0, int(source_info.frame_count or 1) - 1)
             source_map = [tuple(p) for p in build.source_map]
-            source_frames = [min(last_source, max(0, round(timeline.map_forward(source_map, t) * source_fps))) for t in times]
-            source_size = (_even(min(source_info.width, 1920)), _even(min(source_info.width, 1920) * source_info.height / max(source_info.width, 1)))
+            source_frames = [
+                min(last_source, max(0, round(timeline.map_forward(source_map, t) * source_fps))) for t in times
+            ]
+            source_size = (
+                _even(min(source_info.width, 1920)),
+                _even(min(source_info.width, 1920) * source_info.height / max(source_info.width, 1)),
+            )
         else:
             picture = await asyncio.to_thread(screen_insert.read_picture, source_path)
         surface = fill = lock = None
@@ -407,9 +422,7 @@ async def prepare(builds: list[InsertBuild]) -> set[str]:
     drawing: set[str] = set()
     for build in builds:
         digest = build.digest()
-        await figures.start_background_draw(
-            digest, f"Screen insert build {build.key}", partial(_draw, build, digest)
-        )
+        await figures.start_background_draw(digest, f"Screen insert build {build.key}", partial(_draw, build, digest))
         drawing.add(digest)
     return drawing
 
@@ -436,7 +449,9 @@ async def attach(document: dict, spec: Any, played: Any, user: Any, *, draw: boo
         wanted = builds_of(document, played.ids, spec)
         missing: list[InsertBuild] = []
         payloads = {
-            str(payload.get("src")): payload for scene in document.get("scenes") or [] for payload in scene.get("inserts") or []
+            str(payload.get("src")): payload
+            for scene in document.get("scenes") or []
+            for payload in scene.get("inserts") or []
         }
         for build in wanted:
             digest = build.digest()

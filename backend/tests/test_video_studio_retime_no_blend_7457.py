@@ -80,7 +80,9 @@ def _plan(speed: float) -> dict:
     raw = {
         "title": "Retime",
         "freestyle": True,
-        "scenes": [{"id": "r", "type": "recording", "take_id": TAKE, "speed": speed, "fit": "off", "camera": {"mode": "auto"}}],
+        "scenes": [
+            {"id": "r", "type": "recording", "take_id": TAKE, "speed": speed, "fit": "off", "camera": {"mode": "auto"}}
+        ],
     }
     return timeline.estimate_plan(parse_video_spec(authored_spec(raw)), {TAKE: take}).document["scenes"][0]
 

@@ -72,13 +72,16 @@ async def request_json(
         else {"content": json.dumps(json_body).encode("utf-8") if json_body is not None else None}
     )
     try:
-        async with _client() as client, client.stream(
-            method,
-            url,
-            headers=send_headers,
-            params=params,
-            **body,
-        ) as response:
+        async with (
+            _client() as client,
+            client.stream(
+                method,
+                url,
+                headers=send_headers,
+                params=params,
+                **body,
+            ) as response,
+        ):
             if response.status_code in (401, 403):
                 logger.info("Dashboard live data: %s refused the viewer (%s)", what, response.status_code)
                 raise LiveError("access_denied")

@@ -353,9 +353,7 @@ def test_a_bare_string_package_transport_is_read_as_its_type():
     assert _only(stdio).command == "npx"
 
     served = parse_mcp_config(
-        json.dumps(
-            {"packages": [{"identifier": "@acme/mcp", "registryType": "npm", "transport": "streamable-http"}]}
-        )
+        json.dumps({"packages": [{"identifier": "@acme/mcp", "registryType": "npm", "transport": "streamable-http"}]})
     )
     assert served.candidates == []
     assert "served over streamable-http" in served.warnings[0]

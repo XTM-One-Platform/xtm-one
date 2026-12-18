@@ -228,9 +228,7 @@ async def assert_server_url_allowed(url: str | None, *, routed: bool) -> None:
     else:
         port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
         try:
-            infos = await asyncio.wait_for(
-                _resolve(parsed.raw_host.decode("ascii"), port), _SAVE_DNS_TIMEOUT_SECONDS
-            )
+            infos = await asyncio.wait_for(_resolve(parsed.raw_host.decode("ascii"), port), _SAVE_DNS_TIMEOUT_SECONDS)
         except (OSError, TimeoutError, UnicodeError):
             # No destination to judge; the connection decides when it opens.
             return
@@ -357,7 +355,9 @@ async def _refuse_metadata_behind_proxy(request: httpx.Request) -> None:
         addresses = [ip for info in infos if (ip := _parse_ip(str(info[4][0]))) is not None]
     for ip in addresses:
         if why := address_refusal(url, ip):
-            logger.warning("Refused to send %r through the outbound proxy: it %s %s, a %s", url.host[:200], verb, ip, why)
+            logger.warning(
+                "Refused to send %r through the outbound proxy: it %s %s, a %s", url.host[:200], verb, ip, why
+            )
             raise httpx.ConnectError(REFUSED_DETAIL, request=request)
 
 

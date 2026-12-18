@@ -147,7 +147,9 @@ class _BatchThenRetryLLM(BaseLLMProvider):
         if "run_sql" in names and self.run_sql_turns < self._max_turns:
             self.run_sql_turns += 1
             calls = [
-                ToolCall(id=f"tc-{self.chat_calls}-{i}", name="run_sql", arguments={"q": f"SELECT {self.chat_calls}-{i}"})
+                ToolCall(
+                    id=f"tc-{self.chat_calls}-{i}", name="run_sql", arguments={"q": f"SELECT {self.chat_calls}-{i}"}
+                )
                 for i in range(self._per_turn)
             ]
             return ChatResponse(content="", model=model or "stub", tool_calls=calls, stop_reason="tool_use")
@@ -155,7 +157,9 @@ class _BatchThenRetryLLM(BaseLLMProvider):
             return ChatResponse(
                 content="",
                 model=model or "stub",
-                tool_calls=[ToolCall(id=f"tc-{self.chat_calls}", name="list_tables", arguments={"q": str(self.chat_calls)})],
+                tool_calls=[
+                    ToolCall(id=f"tc-{self.chat_calls}", name="list_tables", arguments={"q": str(self.chat_calls)})
+                ],
                 stop_reason="tool_use",
             )
         return ChatResponse(content="I could not get run_sql working after several attempts.", model=model or "stub")
@@ -219,7 +223,9 @@ async def test_tool_failure_brake_forces_wind_down():
     # filled with list_tables), then one stripped iteration.
     assert llm.run_sql_turns == al._TOOL_FAILURE_BRAKE_THRESHOLD == 4
     assert llm.offered[-1] == [], "tools must be withdrawn after the brake engages"
-    stops = [m.content for m in messages if m.role == "system" and "repeated tool failure, stopping" in (m.content or "")]
+    stops = [
+        m.content for m in messages if m.role == "system" and "repeated tool failure, stopping" in (m.content or "")
+    ]
     assert len(stops) == 1 and "The tool 'run_sql' has failed in 4 turns in a row" in stops[0]
     # The user-visible budget warning was emitted.
     assert any(
@@ -424,20 +430,23 @@ async def test_brake_not_engaged_below_threshold():
         progressive_tools=False,
     )
 
-    assert not any(
-        m.role == "system" and "repeated tool failure, stopping" in (m.content or "")
-        for m in messages
-    ), "2 consecutive failures are below the brake threshold"
+    assert not any(m.role == "system" and "repeated tool failure, stopping" in (m.content or "") for m in messages), (
+        "2 consecutive failures are below the brake threshold"
+    )
 
 
-def _build_rejected_generation_executor(succeeds: frozenset[str] = frozenset()) -> tuple[list[ToolDefinition], CompositeToolExecutor]:
+def _build_rejected_generation_executor(
+    succeeds: frozenset[str] = frozenset(),
+) -> tuple[list[ToolDefinition], CompositeToolExecutor]:
     """A tool whose call runs and whose work comes out rejected: ``outcome_failure``; the prompts in *succeeds* pass."""
     from app.tools.base import ToolResult
 
     async def _generate(prompt: str = "") -> ToolResult:
         if prompt in succeeds:
             return ToolResult(tool_call_id="", content=f"shot ready ({prompt})")
-        return ToolResult(tool_call_id="", content=f"shot failed: content drift ({prompt})", is_error=True, outcome_failure=True)
+        return ToolResult(
+            tool_call_id="", content=f"shot failed: content drift ({prompt})", is_error=True, outcome_failure=True
+        )
 
     callable_exec = CallableToolExecutor()
     callable_exec.register("generate_shot", _generate)
@@ -465,7 +474,9 @@ class _RetryingLLM(BaseLLMProvider):
             return ChatResponse(
                 content="",
                 model=model or "stub",
-                tool_calls=[ToolCall(id=f"tc-{self.with_tools_calls}", name="generate_shot", arguments={"prompt": prompt})],
+                tool_calls=[
+                    ToolCall(id=f"tc-{self.with_tools_calls}", name="generate_shot", arguments={"prompt": prompt})
+                ],
                 stop_reason="tool_use",
             )
         return ChatResponse(content="Done.", model=model or "stub")
@@ -577,7 +588,10 @@ async def test_validation_refusals_never_withdraw_the_tool():
     )
     assert llm.with_tools_calls == 6, "every refused call was followed by another offer of the tool"
     assert not any(m.role == "system" and "stopping" in (m.content or "") for m in messages)
-    assert not any(m.role == "system" and (m.content or "").startswith(al._REPEATED_FAILURE_NUDGE.split("]", 1)[0]) for m in messages)
+    assert not any(
+        m.role == "system" and (m.content or "").startswith(al._REPEATED_FAILURE_NUDGE.split("]", 1)[0])
+        for m in messages
+    )
 
 
 @pytest.mark.asyncio
@@ -592,9 +606,14 @@ async def test_the_same_refused_call_asked_again_is_still_stopped_by_the_loop_br
     await al.run_agent_loop(
         llm=llm, messages=messages, tools=definitions, executor=composite, max_iterations=30, progressive_tools=False
     )
-    breaker = [m.tool_call_id for m in messages if m.role == "tool" and (m.content or "").startswith("[Loop breaker] Refused")]
+    breaker = [
+        m.tool_call_id for m in messages if m.role == "tool" and (m.content or "").startswith("[Loop breaker] Refused")
+    ]
     assert breaker == ["tc-5", "tc-6"]
-    assert any(m.role == "system" and (m.content or "").startswith(al._REPEATED_FAILURE_NUDGE.split("]", 1)[0]) for m in messages)
+    assert any(
+        m.role == "system" and (m.content or "").startswith(al._REPEATED_FAILURE_NUDGE.split("]", 1)[0])
+        for m in messages
+    )
     assert llm.with_tools_calls == 6, "the tool is withheld once the loop breaker's refusals reach the nudge"
 
 
@@ -620,9 +639,7 @@ class _SlowFirstCallLLM(BaseLLMProvider):
             return ChatResponse(
                 content="",
                 model=model or "stub",
-                tool_calls=[
-                    ToolCall(id="tc-1", name="echo_tool", arguments={})
-                ],
+                tool_calls=[ToolCall(id="tc-1", name="echo_tool", arguments={})],
                 stop_reason="tool_use",
             )
         return ChatResponse(content="final answer", model=model or "stub")
@@ -650,9 +667,7 @@ async def test_wall_clock_nudge_injected_at_half_budget(monkeypatch):
     """
     budget_seconds = 60.0
     first_call_sleep = 0.6
-    monkeypatch.setattr(
-        al, "_WALL_CLOCK_NUDGE_FRACTION", first_call_sleep / 2 / budget_seconds
-    )
+    monkeypatch.setattr(al, "_WALL_CLOCK_NUDGE_FRACTION", first_call_sleep / 2 / budget_seconds)
 
     async def _echo() -> str:
         return "ok"
@@ -682,17 +697,9 @@ async def test_wall_clock_nudge_injected_at_half_budget(monkeypatch):
     )
 
     assert "final answer" in (response.content or "")
-    nudges = [
-        m
-        for m in messages
-        if m.role == "system" and "time budget warning" in (m.content or "")
-    ]
+    nudges = [m for m in messages if m.role == "system" and "time budget warning" in (m.content or "")]
     assert len(nudges) == 1, "the wall-clock nudge must be injected exactly once"
-    assert any(
-        e.get("status") == "thinking_text"
-        and "time budget" in str(e.get("content", ""))
-        for e in events
-    )
+    assert any(e.get("status") == "thinking_text" and "time budget" in str(e.get("content", "")) for e in events)
 
 
 @pytest.mark.asyncio
@@ -708,10 +715,7 @@ async def test_wall_clock_nudge_absent_without_deadline():
         max_iterations=3,
         progressive_tools=False,
     )
-    assert not any(
-        m.role == "system" and "time budget warning" in (m.content or "")
-        for m in messages
-    )
+    assert not any(m.role == "system" and "time budget warning" in (m.content or "") for m in messages)
 
 
 # ---------------------------------------------------------------------------
@@ -748,7 +752,4 @@ def test_compaction_state_stale_on_malformed_watermark():
     """A state without a usable integer watermark can never be anchored to
     the message log — treat it as stale."""
     assert compaction_state_is_stale({}, max_sequence=10) is True
-    assert (
-        compaction_state_is_stale({"through_sequence": "40"}, max_sequence=50)
-        is True
-    )
+    assert compaction_state_is_stale({"through_sequence": "40"}, max_sequence=50) is True

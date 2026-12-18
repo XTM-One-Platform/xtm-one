@@ -273,17 +273,13 @@ class _Prober:
             # an endless response exhaust the worker's memory before any size
             # check could run.
             body = bytearray()
-            async with self._http.stream(
-                "GET", url, headers={"Accept": "application/json"}
-            ) as resp:
+            async with self._http.stream("GET", url, headers={"Accept": "application/json"}) as resp:
                 if resp.status_code != 200:
                     return None
                 async for chunk in resp.aiter_bytes():
                     body.extend(chunk)
                     if len(body) > _MAX_METADATA_BYTES:
-                        logger.warning(
-                            "OAuth metadata at %s exceeds the size limit", url
-                        )
+                        logger.warning("OAuth metadata at %s exceeds the size limit", url)
                         return None
             data = json.loads(body)
         except Exception as exc:
@@ -309,9 +305,7 @@ class _Prober:
             found = await self.probe(base, suffix)
             if found:
                 data, url = found
-                logger.info(
-                    "Discovered OAuth authorization server metadata at %s", url
-                )
+                logger.info("Discovered OAuth authorization server metadata at %s", url)
                 return data
         return None
 
@@ -351,9 +345,7 @@ async def discover_oauth_endpoints(
     )
 
     own_client = http is None
-    client = http or guarded_client(
-        timeout=DISCOVERY_TIMEOUT_SECONDS, follow_redirects=True
-    )
+    client = http or guarded_client(timeout=DISCOVERY_TIMEOUT_SECONDS, follow_redirects=True)
     prober = _Prober(client)
     try:
         # 1. RFC 9728 — ask the resource who its authorization server is.
@@ -422,21 +414,15 @@ async def discover_oauth_endpoints(
             if not merged:
                 merged = True
                 result.issuer = result.issuer or _first_str(asm.get("issuer"))
-                result.authorize_url = result.authorize_url or _first_str(
-                    asm.get("authorization_endpoint")
-                )
-                result.token_url = result.token_url or _first_str(
-                    asm.get("token_endpoint")
-                )
-                result.registration_url = result.registration_url or _first_str(
-                    asm.get("registration_endpoint")
-                )
+                result.authorize_url = result.authorize_url or _first_str(asm.get("authorization_endpoint"))
+                result.token_url = result.token_url or _first_str(asm.get("token_endpoint"))
+                result.registration_url = result.registration_url or _first_str(asm.get("registration_endpoint"))
                 if not result.scopes:
                     result.scopes = _join_scopes(asm.get("scopes_supported"))
             if _first_str(asm.get("token_endpoint")) == result.token_url:
-                result.offline_access_supported = OFFLINE_ACCESS_SCOPE in (
-                    _join_scopes(asm.get("scopes_supported")) or ""
-                ).split()
+                result.offline_access_supported = (
+                    OFFLINE_ACCESS_SCOPE in (_join_scopes(asm.get("scopes_supported")) or "").split()
+                )
                 break
     finally:
         if own_client:
@@ -447,17 +433,13 @@ async def discover_oauth_endpoints(
     for field_name in ("authorize_url", "token_url", "registration_url"):
         value = getattr(result, field_name)
         if value and not is_safe_endpoint(value):
-            logger.warning(
-                "Discarding unsafe discovered OAuth %s: %s", field_name, value
-            )
+            logger.warning("Discarding unsafe discovered OAuth %s: %s", field_name, value)
             setattr(result, field_name, None)
 
     return result
 
 
-async def find_protected_resource_metadata(
-    server_url: str, *, http: httpx.AsyncClient | None = None
-) -> str | None:
+async def find_protected_resource_metadata(server_url: str, *, http: httpx.AsyncClient | None = None) -> str | None:
     """Return the URL of the server's RFC 9728 metadata, or ``None``.
 
     A resource that publishes this document is declaring itself OAuth-protected.
@@ -470,9 +452,7 @@ async def find_protected_resource_metadata(
         return None
 
     own_client = http is None
-    client = http or guarded_client(
-        timeout=DISCOVERY_TIMEOUT_SECONDS, follow_redirects=True
-    )
+    client = http or guarded_client(timeout=DISCOVERY_TIMEOUT_SECONDS, follow_redirects=True)
     try:
         found = await _Prober(client).probe(server_url, _PROTECTED_RESOURCE_SUFFIX)
     finally:
@@ -522,10 +502,7 @@ async def register_dynamic_client(
     Raises :class:`MCPOAuthDiscoveryError` with an operator-facing message.
     """
     if not is_safe_endpoint(registration_url):
-        raise MCPOAuthDiscoveryError(
-            "The OAuth registration endpoint must use HTTPS "
-            f"(got: {registration_url})"
-        )
+        raise MCPOAuthDiscoveryError(f"The OAuth registration endpoint must use HTTPS (got: {registration_url})")
 
     base_body: dict[str, Any] = {
         "client_name": client_name,
@@ -545,9 +522,7 @@ async def register_dynamic_client(
     ]
 
     own_client = http is None
-    client = http or guarded_client(
-        timeout=REGISTRATION_TIMEOUT_SECONDS, follow_redirects=True
-    )
+    client = http or guarded_client(timeout=REGISTRATION_TIMEOUT_SECONDS, follow_redirects=True)
     last_error = ""
     try:
         for index, body in enumerate(attempts):
@@ -571,21 +546,12 @@ async def register_dynamic_client(
                     data = resp.json()
                 except Exception as exc:
                     raise MCPOAuthDiscoveryError(
-                        "The OAuth registration endpoint returned a non-JSON "
-                        "response"
+                        "The OAuth registration endpoint returned a non-JSON response"
                     ) from exc
-                client_id = _first_str(
-                    data.get("client_id") if isinstance(data, dict) else None
-                )
+                client_id = _first_str(data.get("client_id") if isinstance(data, dict) else None)
                 if not client_id:
-                    raise MCPOAuthDiscoveryError(
-                        "The OAuth registration endpoint returned no client_id"
-                    )
-                secret = (
-                    _first_str(data.get("client_secret"))
-                    if isinstance(data, dict)
-                    else None
-                )
+                    raise MCPOAuthDiscoveryError("The OAuth registration endpoint returned no client_id")
+                secret = _first_str(data.get("client_secret")) if isinstance(data, dict) else None
                 logger.info(
                     "Dynamically registered OAuth client %s at %s",
                     client_id,
@@ -594,9 +560,7 @@ async def register_dynamic_client(
                 return DynamicClient(
                     client_id=client_id,
                     client_secret=secret,
-                    registration_client_uri=_first_str(
-                        data.get("registration_client_uri")
-                    ),
+                    registration_client_uri=_first_str(data.get("registration_client_uri")),
                     scope=_first_str(data.get("scope")),
                 )
 
@@ -611,8 +575,7 @@ async def register_dynamic_client(
             await client.aclose()
 
     raise MCPOAuthDiscoveryError(
-        "Dynamic client registration was refused by "
-        f"{registration_url}: {last_error or 'no details returned'}"
+        f"Dynamic client registration was refused by {registration_url}: {last_error or 'no details returned'}"
     )
 
 
@@ -660,9 +623,7 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
     # Read before any change to ``srv``: a query would flush those changes and
     # hold the server row locked across the registration request.
     client_name = (
-        (await get_branding(db)).name
-        if not srv.client_id_enc and security_option("mcp_outbound_dcr_enabled")
-        else None
+        (await get_branding(db)).name if not srv.client_id_enc and security_option("mcp_outbound_dcr_enabled") else None
     )
     await release_db_connection_before_loop(db)
 
@@ -718,8 +679,7 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
 
     if client_name is None or not security_option("mcp_outbound_dcr_enabled"):
         raise MCPOAuthDiscoveryError(
-            "Automatic OAuth client registration is disabled on this platform. "
-            "Configure a client ID for this server."
+            "Automatic OAuth client registration is disabled on this platform. Configure a client ID for this server."
         )
 
     registration_url = srv.registration_url or fallback_registration_url(endpoints)
@@ -736,8 +696,7 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
     lock_key = f"mcp_dcr_register:{srv.id}"
     if not await redis.set(lock_key, "1", ex=30, nx=True):
         raise MCPOAuthDiscoveryError(
-            "An OAuth client registration is already in progress for this "
-            "server. Try again in a moment."
+            "An OAuth client registration is already in progress for this server. Try again in a moment."
         )
 
     try:
@@ -751,9 +710,7 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
         await redis.delete(lock_key)
 
     srv.client_id_enc = encrypt_value(client.client_id)
-    srv.client_secret_enc = (
-        encrypt_value(client.client_secret) if client.client_secret else None
-    )
+    srv.client_secret_enc = encrypt_value(client.client_secret) if client.client_secret else None
     srv.registration_url = registration_url
     srv.dcr_registered_at = datetime.now(UTC)
     if client.scope and not srv.scopes:
@@ -847,9 +804,5 @@ def generate_pkce_pair() -> tuple[str, str]:
     §4.1; ``token_urlsafe(64)`` yields ~86.
     """
     verifier = secrets.token_urlsafe(64)
-    challenge = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
-        .rstrip(b"=")
-        .decode("ascii")
-    )
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
     return verifier, challenge

@@ -160,9 +160,7 @@ def _is_transient(exc: BaseException) -> bool:
     to tell a rate limit from a bad API key.
     """
     status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
-    if isinstance(status, int) and status in {
-        408, 409, 425, 429, 500, 502, 503, 504, 529
-    }:
+    if isinstance(status, int) and status in {408, 409, 425, 429, 500, 502, 503, 504, 529}:
         return True
     if isinstance(exc, TimeoutError | ConnectionError):
         return True
@@ -216,11 +214,7 @@ class _Verdict:
         The summary is still kept when it parsed (the caller writes it before
         checking this), but the ITEM's fate is decided by both halves.
         """
-        return (
-            self.error is None
-            and bool(self.summary)
-            and self.priority is not None
-        )
+        return self.error is None and bool(self.summary) and self.priority is not None
 
 
 def _extract_json(text: str) -> dict | None:
@@ -250,9 +244,7 @@ def _extract_json(text: str) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-async def _load_pending(
-    db: AsyncSession, document_id: uuid.UUID
-) -> list[tuple[Workset, WorksetItem]]:
+async def _load_pending(db: AsyncSession, document_id: uuid.UUID) -> list[tuple[Workset, WorksetItem]]:
     """EVERY workset item awaiting the pass behind a just-embedded document.
 
     Plural on purpose. One document can be referenced by several worksets — a
@@ -438,9 +430,7 @@ class _Prepared:
     workset_id: uuid.UUID
 
 
-async def _reload(
-    db: AsyncSession, target: _Target, *, lock: bool = False
-) -> tuple[Workset, WorksetItem] | None:
+async def _reload(db: AsyncSession, target: _Target, *, lock: bool = False) -> tuple[Workset, WorksetItem] | None:
     """The target's rows as *db* sees them now, or None when the item is gone.
 
     A corrected item counts as gone: the text this pass is working from no
@@ -459,12 +449,7 @@ async def _reload(
     reread = {"with_for_update": True, "populate_existing": True} if lock else {}
     workset = await db.get(Workset, target.workset_id, **reread)
     item = await db.get(WorksetItem, target.item_id, **reread)
-    if (
-        workset is None
-        or item is None
-        or item.workset_id != workset.id
-        or item.revision != target.revision
-    ):
+    if workset is None or item is None or item.workset_id != workset.id or item.revision != target.revision:
         return None
     return workset, item
 
@@ -519,11 +504,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
     from app.services.workset import fail_item
 
     try:
-        parsed_id = (
-            document_id
-            if isinstance(document_id, uuid.UUID)
-            else uuid.UUID(str(document_id))
-        )
+        parsed_id = document_id if isinstance(document_id, uuid.UUID) else uuid.UUID(str(document_id))
     except (ValueError, AttributeError, TypeError):
         return False
 
@@ -555,11 +536,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
             # items to rescue.
             targets = _targets_of(pending)
 
-            content = await db.scalar(
-                select(KnowledgeDocument.content).where(
-                    KnowledgeDocument.id == parsed_id
-                )
-            )
+            content = await db.scalar(select(KnowledgeDocument.content).where(KnowledgeDocument.id == parsed_id))
             if not content:
                 # Read again under the document's lock, taken first like every
                 # write behind it, before anything is failed on it: a
@@ -567,9 +544,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
                 document = await _document_now(db, parsed_id)
                 if document is None:
                     await db.rollback()
-                    await _settle_items_without_a_document(
-                        [target.item_id for target in targets]
-                    )
+                    await _settle_items_without_a_document([target.item_id for target in targets])
                     return False
                 if document.status != "ready":
                     return False
@@ -581,8 +556,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
                 # would hang every waiter on rows that can never progress, with
                 # no diagnostic trail.
                 logger.warning(
-                    "Workset auto pass: document %s has no content; failing "
-                    "%d item(s).",
+                    "Workset auto pass: document %s has no content; failing %d item(s).",
                     parsed_id,
                     len(pending),
                 )
@@ -600,10 +574,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
                         db,
                         pair[0],
                         target.item_id,
-                        error=(
-                            "The document has no extractable content to "
-                            "summarise."
-                        ),
+                        error=("The document has no extractable content to summarise."),
                         max_attempts=_TERMINAL_ATTEMPTS,
                     )
                 await _fail_any_stranded_row(db, touched, set())
@@ -625,9 +596,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
 
         # Clears `deferred` when the retry could not be scheduled (and fails
         # those rows), so the postcondition below sees the truth.
-        retry_scheduled = await _schedule_or_fail_deferred(
-            parsed_id, processed, deferred, retry_key
-        )
+        retry_scheduled = await _schedule_or_fail_deferred(parsed_id, processed, deferred, retry_key)
 
         async with async_session() as db:
             touched = []
@@ -796,9 +765,7 @@ async def _schedule_budget_resume_or_fail(target: _Target, document_id: uuid.UUI
     return False
 
 
-async def _record_verdict(
-    db: AsyncSession, workset: Workset, item: WorksetItem, verdict: _Verdict
-) -> _Outcome:
+async def _record_verdict(db: AsyncSession, workset: Workset, item: WorksetItem, verdict: _Verdict) -> _Outcome:
     """Write what one call produced. The caller commits."""
     from app.services.workset import fail_item, set_priority, set_summary
 
@@ -807,7 +774,12 @@ async def _record_verdict(
     # that already read this document keeps its own reading.
     if verdict.summary:
         await set_summary(
-            db, workset, item.id, verdict.summary, source="auto", overwrite=False,
+            db,
+            workset,
+            item.id,
+            verdict.summary,
+            source="auto",
+            overwrite=False,
         )
 
     if verdict.budget_refused and workset.processing == "auto":
@@ -886,8 +858,7 @@ async def _schedule_or_fail_deferred(
     # must not become a hang, and rows that failed for other reasons are
     # already terminal.
     logger.warning(
-        "Workset auto pass: could not schedule a retry for document %s; "
-        "failing %d deferred item(s).",
+        "Workset auto pass: could not schedule a retry for document %s; failing %d deferred item(s).",
         document_id,
         len(deferred),
     )
@@ -902,10 +873,7 @@ async def _schedule_or_fail_deferred(
                 db,
                 pair[0],
                 target.item_id,
-                error=(
-                    "The automatic summariser failed and no retry could be "
-                    "scheduled."
-                ),
+                error=("The automatic summariser failed and no retry could be scheduled."),
                 max_attempts=_TERMINAL_ATTEMPTS,
             )
         await db.commit()
@@ -968,10 +936,7 @@ async def _rescue_interrupted(
     from app.services.workset import _settle_without_content
 
     interrupted = _Verdict(
-        error=(
-            "The automatic summariser was interrupted before it finished this "
-            "item."
-        ),
+        error=("The automatic summariser was interrupted before it finished this item."),
         transient=True,
     )
     try:
@@ -992,9 +957,7 @@ async def _rescue_interrupted(
                 targets = _targets_of(await _load_pending(db, document_id))
             if not targets:
                 return
-        unfinished = [
-            t for t in targets if t.item_id not in finished and t.item_id not in owed
-        ]
+        unfinished = [t for t in targets if t.item_id not in finished and t.item_id not in owed]
         if unfinished or owed:
             deferred: dict[uuid.UUID, int] = dict(owed)
             async with async_session() as db:
@@ -1019,15 +982,11 @@ async def _rescue_interrupted(
                         # commit return: owed a retry, not another attempt.
                         deferred[target.item_id] = recorded
                         continue
-                    outcome = await _record_verdict(
-                        db, pair[0], pair[1], interrupted
-                    )
+                    outcome = await _record_verdict(db, pair[0], pair[1], interrupted)
                     if outcome.deferred_attempt is not None:
                         deferred[target.item_id] = outcome.deferred_attempt
                 await db.commit()
-            await _schedule_or_fail_deferred(
-                document_id, targets, deferred, retry_key
-            )
+            await _schedule_or_fail_deferred(document_id, targets, deferred, retry_key)
         async with async_session() as db:
             touched = []
             for target in targets:
@@ -1037,16 +996,13 @@ async def _rescue_interrupted(
             await _cluster_settled_worksets(db, touched)
     except Exception as exc:
         logger.warning(
-            "Workset auto pass could not rescue the items of interrupted "
-            "document %s: %s",
+            "Workset auto pass could not rescue the items of interrupted document %s: %s",
             document_id,
             format_exception_message(exc),
         )
 
 
-async def _cluster_settled_worksets(
-    db: AsyncSession, touched: list[tuple[Workset, WorksetItem]]
-) -> None:
+async def _cluster_settled_worksets(db: AsyncSession, touched: list[tuple[Workset, WorksetItem]]) -> None:
     """Queue near-duplicate clustering for any workset that just finished.
 
     Sealing is the natural trigger for clustering, but a corpus is
@@ -1308,9 +1264,7 @@ async def _summarise(
             if refused is not None:
                 raise _RetryRefusedError(refused)
         calls_made += 1
-        async with traced_generation(
-            name="workset_auto_summary", model=model, messages=messages
-        ) as gen:
+        async with traced_generation(name="workset_auto_summary", model=model, messages=messages) as gen:
             gen.response = await llm.chat(
                 messages=messages,
                 model=model,
@@ -1351,28 +1305,19 @@ async def _summarise(
         # terminal one - the same ask would be cut again.
         logger.warning("Workset auto pass answer still cut at max_tokens")
         return _Verdict(
-            error=(
-                "The automatic summariser failed: its answer was cut at the "
-                "output budget (max_tokens) twice."
-            ),
+            error=("The automatic summariser failed: its answer was cut at the output budget (max_tokens) twice."),
         )
 
     parsed = _extract_json(reply)
     if parsed is None:
         # A reply this model produced and cannot parse is not going to parse on
         # a second identical ask.
-        logger.warning(
-            "Workset auto pass got an unreadable reply (%d chars)", len(reply)
-        )
-        return _Verdict(
-            error="The automatic summariser produced an unreadable reply."
-        )
+        logger.warning("Workset auto pass got an unreadable reply (%d chars)", len(reply))
+        return _Verdict(error="The automatic summariser produced an unreadable reply.")
 
     summary = str(parsed.get("summary") or "").strip()
     if not summary:
-        return _Verdict(
-            error="The automatic summariser returned no summary."
-        )
+        return _Verdict(error="The automatic summariser returned no summary.")
     reason = str(parsed.get("reason") or "").strip() or None
     raw = parsed.get("priority")
     # The same validation an agent's own `workset_set_priority` goes through, so
@@ -1411,11 +1356,7 @@ async def fail_items_left_unscheduled(document_id: str | uuid.UUID) -> int:
     from app.services.workset import fail_item
 
     try:
-        parsed_id = (
-            document_id
-            if isinstance(document_id, uuid.UUID)
-            else uuid.UUID(str(document_id))
-        )
+        parsed_id = document_id if isinstance(document_id, uuid.UUID) else uuid.UUID(str(document_id))
     except (ValueError, AttributeError, TypeError):
         return 0
 
@@ -1452,9 +1393,8 @@ _COULD_NOT_QUEUE_ERROR = (
     "with workset_set_summary and workset_set_priority."
 )
 
-async def _document_now(
-    db: AsyncSession, document_id: uuid.UUID | None
-) -> KnowledgeDocument | None:
+
+async def _document_now(db: AsyncSession, document_id: uuid.UUID | None) -> KnowledgeDocument | None:
     """*document_id* as committed now, under a share lock held to *db*'s commit.
 
     What makes a write atomic with the document's status: a re-embed or a
@@ -1596,9 +1536,7 @@ async def _fail_items_behind_unembeddable_document(document_id: uuid.UUID) -> No
         after = page[-1]
 
 
-async def settle_items_behind_abandoned_retries(
-    *, limit: int = _SETTLE_PAGE_ITEMS
-) -> int:
+async def settle_items_behind_abandoned_retries(*, limit: int = _SETTLE_PAGE_ITEMS) -> int:
     """Fail the ``pending`` items behind documents no retry is coming for. Never raises.
 
     An item waits for a retry only while the failed-document sweeper would run
@@ -1630,9 +1568,7 @@ async def settle_items_behind_abandoned_retries(
         conditions.append(
             or_(
                 KnowledgeDocument.embedding_next_retry_at.is_(None),
-                KnowledgeDocument.embedding_retry_count >= max_attempts
-                if max_attempts > 0
-                else false(),
+                KnowledgeDocument.embedding_retry_count >= max_attempts if max_attempts > 0 else false(),
             )
         )
     try:
@@ -1654,8 +1590,7 @@ async def settle_items_behind_abandoned_retries(
             )
     except Exception as exc:
         logger.warning(
-            "Workset auto pass could not find the items behind documents no "
-            "retry is coming for: %s",
+            "Workset auto pass could not find the items behind documents no retry is coming for: %s",
             format_exception_message(exc),
         )
         return 0
@@ -1739,8 +1674,7 @@ async def run_pass_for_unqueued_items(item_ids: list[uuid.UUID]) -> None:
             await _pass_for_unqueued(document_id, owed[document_id])
         except Exception as exc:
             logger.warning(
-                "Workset auto pass could not be given to the items behind "
-                "document %s: %s",
+                "Workset auto pass could not be given to the items behind document %s: %s",
                 document_id,
                 format_exception_message(exc),
             )
@@ -1796,8 +1730,7 @@ async def _settle_items_without_a_document(item_ids: list[uuid.UUID]) -> None:
             await _cluster_settled_worksets(db, settled)
     except Exception as exc:
         logger.warning(
-            "Workset auto pass could not decide %d item(s) left without a "
-            "document: %s",
+            "Workset auto pass could not decide %d item(s) left without a document: %s",
             len(item_ids),
             format_exception_message(exc),
         )
@@ -1839,11 +1772,7 @@ async def _fail_items_behind_unembeddable(item_ids: list[uuid.UUID]) -> int:
             reread = {"with_for_update": True, "populate_existing": True}
             for workset_id, item_id, document_id in sorted(rows):
                 document = documents.get(document_id)
-                if (
-                    document is None
-                    or document.status != "error"
-                    or _embedding_retry_coming(document)
-                ):
+                if document is None or document.status != "error" or _embedding_retry_coming(document):
                     continue
                 workset = await db.get(Workset, workset_id, **reread)
                 item = await db.get(WorksetItem, item_id, **reread)
@@ -1868,17 +1797,14 @@ async def _fail_items_behind_unembeddable(item_ids: list[uuid.UUID]) -> int:
             return len(failed)
     except Exception as exc:
         logger.warning(
-            "Workset auto pass could not fail %d item(s) behind a document "
-            "that could not be embedded: %s",
+            "Workset auto pass could not fail %d item(s) behind a document that could not be embedded: %s",
             len(item_ids),
             format_exception_message(exc),
         )
         return 0
 
 
-async def _pass_for_unqueued(
-    document_id: uuid.UUID, item_ids: set[uuid.UUID]
-) -> None:
+async def _pass_for_unqueued(document_id: uuid.UUID, item_ids: set[uuid.UUID]) -> None:
     """Promote or queue *item_ids*, behind a document no job is embedding.
 
     The pass is queued when any item behind the document still needs it and
@@ -1893,11 +1819,7 @@ async def _pass_for_unqueued(
 
     await _promote_the_fully_derived(document_id)
     async with async_session() as db:
-        waiting = [
-            pair
-            for pair in await _load_pending(db, document_id)
-            if not pair[1].attempt_count
-        ]
+        waiting = [pair for pair in await _load_pending(db, document_id) if not pair[1].attempt_count]
     if not waiting:
         return
     if await _schedule_pass(document_id, key=_retry_key(document_id), delay=0):
@@ -1906,8 +1828,7 @@ async def _pass_for_unqueued(
     if not targets:
         return
     logger.warning(
-        "Workset auto pass: could not queue the pass for document %s; failing "
-        "%d item(s).",
+        "Workset auto pass: could not queue the pass for document %s; failing %d item(s).",
         document_id,
         len(targets),
     )
@@ -1924,11 +1845,7 @@ async def _pass_for_unqueued(
             if pair is None:
                 continue
             touched.append(pair)
-            if (
-                not searchable
-                or not _still_needs_the_pass(pair[1])
-                or pair[1].knowledge_document_id != document_id
-            ):
+            if not searchable or not _still_needs_the_pass(pair[1]) or pair[1].knowledge_document_id != document_id:
                 continue
             await fail_item(
                 db,

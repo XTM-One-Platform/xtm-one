@@ -165,18 +165,14 @@ def _assert_committed_last(session: _RecordingSession, *writes: str) -> None:
         assert write in calls, f"expected {write!r} inside the transaction: {calls}"
 
 
-def _assert_committed_then(
-    session: _RecordingSession, *after: str, before: tuple[str, ...] = ()
-) -> None:
+def _assert_committed_then(session: _RecordingSession, *after: str, before: tuple[str, ...] = ()) -> None:
     """The commit lands the writes, and only *after* follows it, in order."""
     calls = session.calls
     assert calls.count("commit") == 1, f"expected exactly one commit: {calls}"
     at = calls.index("commit")
     for write in before:
         assert write in calls[:at], f"expected {write!r} before the commit: {calls}"
-    assert calls[at + 1 :] == list(after), (
-        f"only {list(after)} may follow the commit, in that order: {calls}"
-    )
+    assert calls[at + 1 :] == list(after), f"only {list(after)} may follow the commit, in that order: {calls}"
 
 
 def _request():
@@ -276,16 +272,12 @@ async def test_delete_user_commits_before_responding(monkeypatch, admin, target)
 
     # The cascade removed the account's group memberships: its cached quota
     # resolution goes once that has committed.
-    _assert_committed_then(
-        session, "invalidate_membership_quota_cache", before=("audit", "delete")
-    )
+    _assert_committed_then(session, "invalidate_membership_quota_cache", before=("audit", "delete"))
     assert dropped == [[target.id]]
 
 
 @pytest.mark.parametrize("private_agents", [1, 0])
-async def test_delete_user_clears_its_memory_only_once_the_account_is_gone(
-    monkeypatch, admin, target, private_agents
-):
+async def test_delete_user_clears_its_memory_only_once_the_account_is_gone(monkeypatch, admin, target, private_agents):
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
     monkeypatch.setattr(users_module, "reassign_company_managed_entities", _noop)
     monkeypatch.setattr(users_module, "prune_user_grants", _noop)
@@ -322,9 +314,7 @@ async def test_delete_user_clears_its_memory_only_once_the_account_is_gone(
 
 
 @pytest.mark.parametrize("owned_an_agent", [True, False])
-async def test_deleted_user_memory_clears_every_key_the_account_left(
-    monkeypatch, owned_an_agent
-):
+async def test_deleted_user_memory_clears_every_key_the_account_left(monkeypatch, owned_an_agent):
     from app.services import agent_memory, user_memory
 
     uid, other = str(uuid.uuid4()), str(uuid.uuid4())
@@ -357,9 +347,7 @@ async def test_deleted_user_memory_clears_every_key_the_account_left(
     redis = MemoryRedis(private_agent | account | kept)
     use_memory_redis(monkeypatch, redis)
 
-    await users_module._clear_deleted_user_memory(
-        uid, [private] if owned_an_agent else []
-    )
+    await users_module._clear_deleted_user_memory(uid, [private] if owned_an_agent else [])
 
     # An account that owned no agent still leaves a profile and lanes behind;
     # an agent it did not own keeps its memory. The purge generation is moved,
@@ -388,12 +376,8 @@ async def test_every_key_the_memory_writers_produce_is_purged(monkeypatch):
     lanes = [(private, None), (private, other), (surviving, uid)]
 
     for agent_id, scope_id in lanes:
-        await agent_memory.store_short_term_memory(
-            agent_id, source="chat", summary="did a thing", scope_id=scope_id
-        )
-        await agent_memory.consolidate_memory(
-            agent_id, llm, force=True, scope_id=scope_id, scope_is_user_id=False
-        )
+        await agent_memory.store_short_term_memory(agent_id, source="chat", summary="did a thing", scope_id=scope_id)
+        await agent_memory.consolidate_memory(agent_id, llm, force=True, scope_id=scope_id, scope_is_user_id=False)
     await redis.set(
         agent_memory._medium_term_key(private),
         "x" * (agent_memory._MAX_MEDIUM_TERM_PROMPT_CHARS + 1),
@@ -437,9 +421,7 @@ async def test_a_consolidation_in_flight_cannot_recreate_a_deleted_account(
     use_memory_redis(monkeypatch, redis)
     for identity in (uid, other):
         await user_memory.store_user_memory(identity, agent_name="A", summary="s")
-        await agent_memory.store_short_term_memory(
-            surviving, source="chat", summary="s", scope_id=identity
-        )
+        await agent_memory.store_short_term_memory(surviving, source="chat", summary="s", scope_id=identity)
 
     answered = asyncio.Event()
     waiting: list[str] = []
@@ -455,9 +437,7 @@ async def test_a_consolidation_in_flight_cannot_recreate_a_deleted_account(
     in_flight = [
         asyncio.create_task(user_memory.consolidate_user_memory(uid, llm, force=True)),
         asyncio.create_task(
-            agent_memory.consolidate_memory(
-                surviving, llm, force=True, scope_id=uid, scope_is_user_id=False
-            )
+            agent_memory.consolidate_memory(surviving, llm, force=True, scope_id=uid, scope_is_user_id=False)
         ),
     ]
     while len(waiting) < len(in_flight):
@@ -467,9 +447,7 @@ async def test_a_consolidation_in_flight_cannot_recreate_a_deleted_account(
     answered.set()
     await asyncio.gather(*in_flight)
 
-    account_keys = set(user_memory.profile_keys(uid)) | set(
-        agent_memory.lane_keys(surviving, uid)
-    )
+    account_keys = set(user_memory.profile_keys(uid)) | set(agent_memory.lane_keys(surviving, uid))
     assert not account_keys & redis.memory()
     # A late turn for the deleted account writes nothing either, while other
     # users keep writing as before.
@@ -497,9 +475,7 @@ async def test_deleted_user_memory_cleanup_never_fails_the_deletion(monkeypatch)
     await users_module._clear_deleted_user_memory(str(uuid.uuid4()), [])
 
 
-async def test_set_user_password_commits_before_responding(
-    monkeypatch, admin, target
-):
+async def test_set_user_password_commits_before_responding(monkeypatch, admin, target):
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
     monkeypatch.setattr(users_module, "hash_password_async", _fast_hash)
     session = _RecordingSession(target)
@@ -516,9 +492,7 @@ async def test_set_user_password_commits_before_responding(
     assert target.hashed_password == f"hashed:{_PASSWORD}"
 
 
-async def test_update_user_role_commits_before_responding(
-    monkeypatch, admin, target
-):
+async def test_update_user_role_commits_before_responding(monkeypatch, admin, target):
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
     session = _RecordingSession(target)
 
@@ -553,9 +527,7 @@ async def test_reset_user_mfa_commits_before_responding(monkeypatch, admin, targ
     assert target.mfa_secret is None
 
 
-async def test_delete_user_integration_commits_before_responding(
-    monkeypatch, admin, target
-):
+async def test_delete_user_integration_commits_before_responding(monkeypatch, admin, target):
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
     integration = SimpleNamespace(id=uuid.uuid4(), name="Slack", provider="slack")
     session = _RecordingSession(integration)
@@ -571,9 +543,7 @@ async def test_delete_user_integration_commits_before_responding(
     _assert_committed_last(session, "audit", "delete")
 
 
-async def test_delete_user_mcp_server_commits_before_responding(
-    monkeypatch, admin, target
-):
+async def test_delete_user_mcp_server_commits_before_responding(monkeypatch, admin, target):
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
     server = SimpleNamespace(id=uuid.uuid4(), name="GitHub MCP")
     session = _RecordingSession(server)
@@ -589,9 +559,7 @@ async def test_delete_user_mcp_server_commits_before_responding(
     _assert_committed_last(session, "audit", "delete")
 
 
-async def test_add_channel_identity_commits_before_responding(
-    monkeypatch, admin, target
-):
+async def test_add_channel_identity_commits_before_responding(monkeypatch, admin, target):
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
     target.channel_identities = None
     # The user lookup, then nobody else holding the identity.
@@ -599,9 +567,7 @@ async def test_add_channel_identity_commits_before_responding(
 
     await users_module.add_channel_identity(
         user_id=str(target.id),
-        body=users_module.LinkChannelIdentityRequest(
-            channel_type="slack", platform_id="U123"
-        ),
+        body=users_module.LinkChannelIdentityRequest(channel_type="slack", platform_id="U123"),
         request=_request(),
         admin=admin,
         db=session,
@@ -611,9 +577,7 @@ async def test_add_channel_identity_commits_before_responding(
     assert target.channel_identities == {"slack:U123": True}
 
 
-async def test_remove_channel_identity_commits_before_responding(
-    monkeypatch, admin, target
-):
+async def test_remove_channel_identity_commits_before_responding(monkeypatch, admin, target):
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
     target.channel_identities = {"slack:U123": True}
     session = _RecordingSession(target)
@@ -631,9 +595,7 @@ async def test_remove_channel_identity_commits_before_responding(
     assert target.channel_identities == {}
 
 
-async def test_impersonation_is_audited_before_the_token_is_handed_out(
-    monkeypatch, admin, target
-):
+async def test_impersonation_is_audited_before_the_token_is_handed_out(monkeypatch, admin, target):
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
     session = _RecordingSession(target)
 
@@ -648,9 +610,7 @@ async def test_impersonation_is_audited_before_the_token_is_handed_out(
     assert response.access_token
 
 
-async def test_user_quota_cache_is_dropped_after_the_override_commits(
-    monkeypatch, admin, target
-):
+async def test_user_quota_cache_is_dropped_after_the_override_commits(monkeypatch, admin, target):
     import app.services.quota as quota_module
 
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
@@ -695,9 +655,7 @@ async def test_quota_cache_invalidation_never_fails_a_committed_change(monkeypat
     await quota_module.invalidate_quota_cache()
 
 
-async def test_reset_user_quotas_commits_the_reset_with_its_audit_row(
-    monkeypatch, admin, target
-):
+async def test_reset_user_quotas_commits_the_reset_with_its_audit_row(monkeypatch, admin, target):
     import app.services.quota as quota_module
 
     monkeypatch.setattr(users_module, "log_audit", _record_audit)
@@ -756,9 +714,7 @@ async def test_register_commits_before_handing_back_the_token(monkeypatch):
     assert response.access_token
 
 
-async def test_change_password_commits_before_handing_back_the_token(
-    monkeypatch, target
-):
+async def test_change_password_commits_before_handing_back_the_token(monkeypatch, target):
     async def _current_password_ok(_plain, _hashed):
         return True
 
@@ -768,9 +724,7 @@ async def test_change_password_commits_before_handing_back_the_token(
     session = _RecordingSession()
 
     response = await auth_module.change_password(
-        body=auth_module.ChangePasswordRequest(
-            current_password="old-password", new_password=_PASSWORD
-        ),
+        body=auth_module.ChangePasswordRequest(current_password="old-password", new_password=_PASSWORD),
         request=_request(),
         user=target,
         db=session,
@@ -781,9 +735,7 @@ async def test_change_password_commits_before_handing_back_the_token(
     assert target.hashed_password == f"hashed:{_PASSWORD}"
 
 
-async def test_reset_password_commits_before_handing_back_the_session(
-    monkeypatch, target
-):
+async def test_reset_password_commits_before_handing_back_the_session(monkeypatch, target):
     async def _consume(_token):
         return {"user_id": str(target.id)}
 
@@ -818,7 +770,9 @@ def _captured_sign_ins(monkeypatch) -> list[dict]:
 
 
 @pytest.mark.parametrize(("enrolled", "recorded"), [(False, [{"login_method": "local"}]), (True, [])])
-async def test_a_password_reset_records_a_sign_in_only_where_it_opens_a_session(monkeypatch, target, enrolled, recorded):
+async def test_a_password_reset_records_a_sign_in_only_where_it_opens_a_session(
+    monkeypatch, target, enrolled, recorded
+):
     async def _consume(_token):
         return {"user_id": str(target.id)}
 
@@ -894,9 +848,7 @@ async def test_update_group_commits_then_drops_the_quota_cache(monkeypatch, admi
 
     response = await groups_module.update_group(
         group_id=str(group.id),
-        body=groups_module.UpdateGroupRequest(
-            quota_config={"agentic": {"period": "monthly"}}
-        ),
+        body=groups_module.UpdateGroupRequest(quota_config={"agentic": {"period": "monthly"}}),
         request=_request(),
         admin=admin,
         db=session,
@@ -929,9 +881,7 @@ class _GroupDeleteSession(_RecordingSession):
 
 
 @pytest.mark.parametrize("had_quota", [True, False])
-async def test_delete_group_commits_then_drops_the_quota_cache(
-    monkeypatch, admin, had_quota
-):
+async def test_delete_group_commits_then_drops_the_quota_cache(monkeypatch, admin, had_quota):
     import app.services.quota as quota_module
 
     monkeypatch.setattr(groups_module, "log_audit", _record_audit)
@@ -958,21 +908,15 @@ async def test_delete_group_commits_then_drops_the_quota_cache(
     # The cascade ends every membership: with a quota, every cached resolution
     # goes (a member added meanwhile included); without one, the members'.
     if had_quota:
-        _assert_committed_then(
-            session, "invalidate_quota_cache", before=("audit", "delete")
-        )
+        _assert_committed_then(session, "invalidate_quota_cache", before=("audit", "delete"))
         assert dropped == []
     else:
-        _assert_committed_then(
-            session, "invalidate_membership_quota_cache", before=("audit", "delete")
-        )
+        _assert_committed_then(session, "invalidate_membership_quota_cache", before=("audit", "delete"))
         assert dropped == [members]
 
 
 @pytest.mark.parametrize("quota_config", [{"agentic": {"period": "monthly"}}, None])
-async def test_add_members_commits_then_drops_their_quota_cache(
-    monkeypatch, admin, target, quota_config
-):
+async def test_add_members_commits_then_drops_their_quota_cache(monkeypatch, admin, target, quota_config):
     monkeypatch.setattr(groups_module, "log_audit", _record_audit)
     group = _group(quota_config=quota_config)
     # The group, the user, then no existing membership.
@@ -993,9 +937,7 @@ async def test_add_members_commits_then_drops_their_quota_cache(
     # Membership decides what the member may read on their next request, and
     # their groups' quotas their resolved quota: dropped whatever this group's
     # quota read as, since a concurrent quota change can make that read stale.
-    _assert_committed_then(
-        session, "invalidate_membership_quota_cache", before=("add", "flush", "audit")
-    )
+    _assert_committed_then(session, "invalidate_membership_quota_cache", before=("add", "flush", "audit"))
     assert dropped == [[str(target.id)]]
     assert [member.user_id for member in response] == [str(target.id)]
 
@@ -1024,9 +966,7 @@ async def test_adding_no_new_member_drops_no_quota_cache(monkeypatch, admin, tar
 
 
 @pytest.mark.parametrize("quota_config", [{"agentic": {"period": "monthly"}}, None])
-async def test_remove_member_commits_then_drops_the_quota_cache(
-    monkeypatch, admin, target, quota_config
-):
+async def test_remove_member_commits_then_drops_the_quota_cache(monkeypatch, admin, target, quota_config):
     monkeypatch.setattr(groups_module, "log_audit", _record_audit)
     group = _group(quota_config=quota_config)
     member = SimpleNamespace(id=uuid.uuid4(), group_id=group.id, user_id=target.id)
@@ -1046,9 +986,7 @@ async def test_remove_member_commits_then_drops_the_quota_cache(
     await after_commit.run()
 
     # A revoked membership must stop granting access from the 204 on.
-    _assert_committed_then(
-        session, "invalidate_membership_quota_cache", before=("audit", "delete")
-    )
+    _assert_committed_then(session, "invalidate_membership_quota_cache", before=("audit", "delete"))
     assert dropped == [[target.id]]
 
 
@@ -1064,9 +1002,7 @@ def _patch_platform_settings(monkeypatch, ps) -> None:
     monkeypatch.setattr(ps_helpers, "get_platform_settings", _load)
 
 
-async def test_platform_quota_cache_is_dropped_after_the_config_commits(
-    monkeypatch, admin
-):
+async def test_platform_quota_cache_is_dropped_after_the_config_commits(monkeypatch, admin):
     import app.services.quota as quota_module
 
     ps = SimpleNamespace(quota_config=None)
@@ -1093,9 +1029,7 @@ async def test_platform_quota_cache_is_dropped_after_the_config_commits(
     _assert_committed_then(session, "invalidate_quota_cache", before=("flush", "audit"))
 
 
-async def test_snippet_key_commits_before_the_snippet_is_handed_back(
-    monkeypatch, target
-):
+async def test_snippet_key_commits_before_the_snippet_is_handed_back(monkeypatch, target):
     import app.services.audit as audit_module
     from app.api.v1 import mcp_xtm
 

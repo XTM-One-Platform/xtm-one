@@ -382,7 +382,9 @@ async def duplicate_project(
     source = await _visible_project(db, project_id, user)
     spec = dict(source.spec or {})
     spec["title"] = fit_copy_name(source.title, _SPEC_TITLE, suffix=" (copy)")
-    saved = await _create_from_spec(db, user, spec, summary="Duplicated a video as {title}", held=dict(source.spec or {}))
+    saved = await _create_from_spec(
+        db, user, spec, summary="Duplicated a video as {title}", held=dict(source.spec or {})
+    )
     await db.commit()
     await projects.queue_figure_stills(saved, user)
     return await _project_payload(db, saved.project, user)
@@ -632,7 +634,9 @@ async def _stored_link_response(db: AsyncSession, link) -> VideoPublicLinkRespon
     )
 
 
-async def _audit_public_link(db: AsyncSession, user: User, project: VideoProject, outcome: str, request: Request) -> None:
+async def _audit_public_link(
+    db: AsyncSession, user: User, project: VideoProject, outcome: str, request: Request
+) -> None:
     await log_audit(
         db,
         user=user,
@@ -932,7 +936,9 @@ async def get_render(
     render_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ) -> dict:
     render, project = await _visible_render(db, render_id, user)
-    return projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    return (
+        projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    )
 
 
 @router.post("/renders/{render_id}/cancel")
@@ -944,7 +950,9 @@ async def cancel_render(
         raise HTTPException(status_code=403, detail="Only who asked for the render can cancel it.")
     await jobs.cancel(db, "render", render)
     await db.commit()
-    return projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    return (
+        projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    )
 
 
 @router.patch("/renders/{render_id}")
@@ -965,7 +973,9 @@ async def update_render(
     if body.current and (render.status != JOB_READY or render.file_id is None):
         raise HTTPException(status_code=409, detail="Only a finished render can be the one the video plays.")
     if body.current and render.scene_id:
-        raise HTTPException(status_code=409, detail="A scene preview is never the one the video plays: render the video.")
+        raise HTTPException(
+            status_code=409, detail="A scene preview is never the one the video plays: render the video."
+        )
     details: dict = {"render_id": str(render.id)}
     if body.keep is not None and bool(render.keep) != body.keep:
         render.keep = body.keep
@@ -994,7 +1004,9 @@ async def update_render(
         )
     await db.commit()
     await db.refresh(render)
-    return projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    return (
+        projects.serialize_render(render, project=project, standing=await render_retention.standing(db, project)) or {}
+    )
 
 
 @router.delete("/renders/{render_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -1215,7 +1227,11 @@ async def cancel_take(take_id: str, user: User = Depends(get_current_user), db: 
 
 
 _FORCE_DELETE_DESCRIPTION = "Delete it even though videos use it: their scenes are left without it."
-_MEDIUM_AUDIT = {"take": ("video_take", "recording"), "clip": ("video_clip", "AI shot"), "music": ("video_music", "AI track")}
+_MEDIUM_AUDIT = {
+    "take": ("video_take", "recording"),
+    "clip": ("video_clip", "AI shot"),
+    "music": ("video_music", "AI track"),
+}
 
 
 async def _clear_for_deletion(
@@ -1516,7 +1532,10 @@ async def list_music(user: User = Depends(get_current_user), db: AsyncSession = 
     rows = (
         (
             await db.execute(
-                select(VideoMusic).where(VideoMusic.user_id == user.id).order_by(VideoMusic.created_at.desc()).limit(200)
+                select(VideoMusic)
+                .where(VideoMusic.user_id == user.id)
+                .order_by(VideoMusic.created_at.desc())
+                .limit(200)
             )
         )
         .scalars()
@@ -2033,7 +2052,11 @@ async def stream_figure_build(token: str, request: Request) -> Response:
     if stored is None:
         raise _not_found()
     row = SimpleNamespace(size=stored["size"], content_type="video/mp4", s3_object_name=figures.build_object(digest))
-    headers = {"Content-Type": "video/mp4", "Cache-Control": "private, max-age=2700", "X-Content-Type-Options": "nosniff"}
+    headers = {
+        "Content-Type": "video/mp4",
+        "Cache-Control": "private, max-age=2700",
+        "X-Content-Type-Options": "nosniff",
+    }
     try:
         return await media.serve_file(row, request.headers.get("range"), headers)
     except FileNotFoundInStorageError:
@@ -2063,8 +2086,14 @@ async def stream_insert_build(token: str, request: Request) -> Response:
     stored = await file_storage.stat(insert_builds.build_object(digest))
     if stored is None:
         raise _not_found()
-    row = SimpleNamespace(size=stored["size"], content_type="video/webm", s3_object_name=insert_builds.build_object(digest))
-    headers = {"Content-Type": "video/webm", "Cache-Control": "private, max-age=2700", "X-Content-Type-Options": "nosniff"}
+    row = SimpleNamespace(
+        size=stored["size"], content_type="video/webm", s3_object_name=insert_builds.build_object(digest)
+    )
+    headers = {
+        "Content-Type": "video/webm",
+        "Cache-Control": "private, max-age=2700",
+        "X-Content-Type-Options": "nosniff",
+    }
     try:
         return await media.serve_file(row, request.headers.get("range"), headers)
     except FileNotFoundInStorageError:
@@ -2079,7 +2108,13 @@ async def _media_file(db: AsyncSession, body: MediaTokenRequest, user: User) -> 
     if body.kind == "render":
         render, project = await _visible_render(db, body.id, user)
         # A scene preview's frames, in order.
-        frames = dict(zip(("first_frame", "mid_frame", "last_frame"), (safe_uuid(str(f)) for f in render.frame_file_ids or []), strict=False))
+        frames = dict(
+            zip(
+                ("first_frame", "mid_frame", "last_frame"),
+                (safe_uuid(str(f)) for f in render.frame_file_ids or []),
+                strict=False,
+            )
+        )
         file_id = {
             "video": render.file_id,
             # A scene preview stores no poster: its first settled frame stands for it, so the player never asks
@@ -2099,7 +2134,11 @@ async def _media_file(db: AsyncSession, body: MediaTokenRequest, user: User) -> 
 
         clip = await _readable_asset(db, "clip", body.id, user)
         started = safe_uuid(start_frame_file_id(clip.params) or "")
-        kept = {name.removesuffix("_file_id"): safe_uuid(fid or "") for name, fid in frame_qc.summary(clip.params).items() if name.endswith("_file_id")}
+        kept = {
+            name.removesuffix("_file_id"): safe_uuid(fid or "")
+            for name, fid in frame_qc.summary(clip.params).items()
+            if name.endswith("_file_id")
+        }
         file_id = {"video": clip.file_id, "poster": clip.poster_file_id, "start_frame": started, **kept}.get(body.asset)
         return file_id, media.download_filename(clip.name or clip.prompt[:80], body.asset)
     track = await _readable_asset(db, "music", body.id, user)

@@ -161,7 +161,11 @@ async def create_custom_dashboard(
     """An empty dashboard of the caller's, to fill in the studio."""
     try:
         dashboard = await save_dashboard(
-            db, user_id=user.id, spec_payload=empty_definition(body.title, body.description), source="manual", summary="created"
+            db,
+            user_id=user.id,
+            spec_payload=empty_definition(body.title, body.description),
+            source="manual",
+            summary="created",
         )
     except DashboardSpecError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
@@ -211,9 +215,7 @@ async def create_dashboard_from_integration(
     return _response(dashboard, "owner")
 
 
-@router.post(
-    "/import", response_model=CustomDashboardImportResponse, status_code=status.HTTP_201_CREATED
-)
+@router.post("/import", response_model=CustomDashboardImportResponse, status_code=status.HTTP_201_CREATED)
 async def import_custom_dashboard(
     request: Request,
     file: UploadFile = File(...),
@@ -233,7 +235,9 @@ async def import_custom_dashboard(
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="The file is larger than 5 MB.")
     try:
-        dashboard, notes = await import_dashboard(db, user_id=user.id, data=data, filename=file.filename or "", title=title, bindings=chosen)
+        dashboard, notes = await import_dashboard(
+            db, user_id=user.id, data=data, filename=file.filename or "", title=title, bindings=chosen
+        )
     except (PackError, DashboardSpecError) as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     await log_audit(
@@ -253,14 +257,21 @@ def _bindings(raw: str | None) -> dict[str, str] | None:
         value = json.loads(raw)
     except ValueError:
         value = None
-    if not isinstance(value, dict) or len(value) > 10 or not all(isinstance(k, str) and isinstance(v, str) and len(k) <= 40 and len(v) <= 60 for k, v in value.items()):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="bindings must map each platform to an integration id.")
+    if (
+        not isinstance(value, dict)
+        or len(value) > 10
+        or not all(
+            isinstance(k, str) and isinstance(v, str) and len(k) <= 40 and len(v) <= 60 for k, v in value.items()
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="bindings must map each platform to an integration id.",
+        )
     return value
 
 
-@router.get(
-    "/public-links", response_model=list[DashboardPublicLinkListItem], dependencies=[Depends(require_admin)]
-)
+@router.get("/public-links", response_model=list[DashboardPublicLinkListItem], dependencies=[Depends(require_admin)])
 async def list_dashboard_public_links(db: AsyncSession = Depends(get_db)):
     """Every published dashboard link (administrators), newest first: what anyone holding a URL can see, to review and
     turn off. The links themselves are not listed: a manager copies one from its dashboard."""
@@ -360,7 +371,9 @@ async def preview_platform_widget(
 
     await _load(db, user, dashboard_id, need="edit")
     if not isinstance(body.widget, dict) or body.widget.get("kind") != "platform":
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Only a platform widget is previewed.")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Only a platform widget is previewed."
+        )
     try:
         widget = validate_widget(body.widget, where="widget")
     except DashboardSpecError as exc:
@@ -485,11 +498,15 @@ async def refresh_data_source(
     dashboard, _tier = await _load(db, user, dashboard_id)
     row_id = await snapshot_row_id(db, dashboard.id, source_id)
     if row_id is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This data source is not refreshed on the server.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="This data source is not refreshed on the server."
+        )
     row = await db.get(CustomDashboardSourceSnapshot, row_id)
-    recent = row is not None and row.refreshed_at is not None and (
-        datetime.now(UTC) - row.refreshed_at
-    ).total_seconds() < REFRESH_NOW_FLOOR_SECONDS
+    recent = (
+        row is not None
+        and row.refreshed_at is not None
+        and (datetime.now(UTC) - row.refreshed_at).total_seconds() < REFRESH_NOW_FLOOR_SECONDS
+    )
     if not recent:
         await refresh_row(async_session, row_id)
         if row is not None:
@@ -579,9 +596,7 @@ async def update_custom_dashboard(
     return _response(dashboard, tier)
 
 
-@router.put(
-    "/{dashboard_id}/definition", response_model=CustomDashboardResponse
-)
+@router.put("/{dashboard_id}/definition", response_model=CustomDashboardResponse)
 async def replace_custom_dashboard_definition(
     dashboard_id: str,
     body: DashboardDefinitionUpdate,
@@ -1010,7 +1025,9 @@ async def delete_custom_dashboard(
     """Delete a dashboard (its owner or a ``manage`` grantee; an admin, a company one). A chat marker then shows it as gone."""
     dashboard, tier = await _load(db, user, dashboard_id)
     if tier not in DELETE_TIERS:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only its owner or a manager can delete a dashboard")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Only its owner or a manager can delete a dashboard"
+        )
     await log_audit(
         db,
         user=user,
@@ -1030,7 +1047,6 @@ async def delete_custom_dashboard(
     await db.commit()
     if keys:
         await purge_storage_objects(keys)
-
 
 
 # ── Export, and the render routes its page reads through (render token only) ──
@@ -1173,12 +1189,17 @@ async def export_dashboard_render(
         logger.warning("Dashboard export failed: dashboard=%s: %r", dashboard_uuid, str(exc)[:300])
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=_RENDER_FAILED) from exc
     except Exception as exc:
-        logger.error("Dashboard export crashed: dashboard=%s: %s", dashboard_uuid, format_exception_message(exc), exc_info=True)
+        logger.error(
+            "Dashboard export crashed: dashboard=%s: %s", dashboard_uuid, format_exception_message(exc), exc_info=True
+        )
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_RENDER_FAILED) from exc
     return Response(
         content=exported.data,
         media_type=exported.content_type,
-        headers={"Content-Disposition": build_content_disposition(exported.filename), "Cache-Control": "private, no-store"},
+        headers={
+            "Content-Disposition": build_content_disposition(exported.filename),
+            "Cache-Control": "private, no-store",
+        },
     )
 
 
@@ -1307,7 +1328,9 @@ async def publish_dashboard_link(
         marking_ceiling=body.marking_ceiling,
     )
     # Already published: the settings sent apply to the link kept, as PATCH does.
-    apply_options = change.outcome == OUTCOME_KEPT and (body.refresh_minutes is not None or body.marking_ceiling is not None)
+    apply_options = change.outcome == OUTCOME_KEPT and (
+        body.refresh_minutes is not None or body.marking_ceiling is not None
+    )
     if apply_options:
         await _set_link_options(
             db, dashboard, user, refresh_minutes=body.refresh_minutes, marking_ceiling=body.marking_ceiling
@@ -1352,9 +1375,7 @@ async def update_dashboard_public_link(
     return await _public_link_response(db, dashboard)
 
 
-@router.post(
-    "/{dashboard_id}/public-link/refresh", response_model=DashboardPublicLinkResponse
-)
+@router.post("/{dashboard_id}/public-link/refresh", response_model=DashboardPublicLinkResponse)
 async def refresh_dashboard_public_link(
     dashboard_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ):
@@ -1362,7 +1383,11 @@ async def refresh_dashboard_public_link(
     from app.services.dashboard_public_links import current_snapshot, load_public_link, resolve_publisher
 
     await enforce_rate_limit(
-        None, "dashboard-public-refresh", limit=PUBLIC_SNAPSHOT_REFRESHES_PER_MINUTE, window_seconds=60, bucket=str(user.id)
+        None,
+        "dashboard-public-refresh",
+        limit=PUBLIC_SNAPSHOT_REFRESHES_PER_MINUTE,
+        window_seconds=60,
+        bucket=str(user.id),
     )
     dashboard, _tier = await _load(db, user, dashboard_id, need="edit")
     link = await load_public_link(db, dashboard.id)

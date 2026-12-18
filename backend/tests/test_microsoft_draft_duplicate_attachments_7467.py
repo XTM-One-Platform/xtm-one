@@ -72,13 +72,15 @@ def graph(monkeypatch):
         if url.endswith(base + "/attachments"):
             return _Ok({"value": [{k: v for k, v in a.items() if k != "_bytes"} for a in state.attachments]}), None
         if url.split("?", 1)[0].endswith(base) and method == "get":
-            return _Ok({
-                "id": DRAFT,
-                "subject": "S",
-                "toRecipients": [],
-                "hasAttachments": bool(state.attachments),
-                "body": {"contentType": "html", "content": BODY},
-            }), None
+            return _Ok(
+                {
+                    "id": DRAFT,
+                    "subject": "S",
+                    "toRecipients": [],
+                    "hasAttachments": bool(state.attachments),
+                    "body": {"contentType": "html", "content": BODY},
+                }
+            ), None
         return _Ok({}), None
 
     async def _quiet(*_args, **_kwargs):

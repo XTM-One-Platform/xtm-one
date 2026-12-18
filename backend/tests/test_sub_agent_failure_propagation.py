@@ -261,9 +261,7 @@ def _patch_dead_letter_collaborators(monkeypatch, wakes: list):
     monkeypatch.setattr(sub_agent_mod, "release_failed_task_claims", _no_release)
     monkeypatch.setattr(sub_agent_mod, "_update_task_delegation", _no_delegation)
     monkeypatch.setattr(quota_mod, "refund_agentic_usage_by_receipt", _no_refund)
-    monkeypatch.setattr(
-        sub_agent_mod, "_schedule_parent_wake_if_needed", _record_wake
-    )
+    monkeypatch.setattr(sub_agent_mod, "_schedule_parent_wake_if_needed", _record_wake)
 
 
 @pytest.mark.asyncio
@@ -280,9 +278,7 @@ async def test_dead_letter_wakes_parked_parent_for_chat_task(monkeypatch):
     db = _FakeDb(scalars=[task_row, "Specialist"])
     ctx = AdapterContext(db=db, worker_id="w1")
 
-    await SubAgentAdapter().on_dead_letter(
-        ctx, _dead_letter_execution(str(task_row.id))
-    )
+    await SubAgentAdapter().on_dead_letter(ctx, _dead_letter_execution(str(task_row.id)))
 
     assert task_row.status == "failed"
     assert task_row.error == "worker lost"
@@ -304,9 +300,7 @@ async def test_dead_letter_does_not_wake_without_conversation(monkeypatch):
     db = _FakeDb(scalars=[task_row])
     ctx = AdapterContext(db=db, worker_id="w1")
 
-    await SubAgentAdapter().on_dead_letter(
-        ctx, _dead_letter_execution(str(task_row.id))
-    )
+    await SubAgentAdapter().on_dead_letter(ctx, _dead_letter_execution(str(task_row.id)))
 
     assert task_row.status == "failed"
     assert wakes == []
@@ -325,9 +319,7 @@ async def test_dead_letter_does_not_wake_already_terminal_task(monkeypatch):
     db = _FakeDb(scalars=[task_row])
     ctx = AdapterContext(db=db, worker_id="w1")
 
-    await SubAgentAdapter().on_dead_letter(
-        ctx, _dead_letter_execution(str(task_row.id))
-    )
+    await SubAgentAdapter().on_dead_letter(ctx, _dead_letter_execution(str(task_row.id)))
 
     assert task_row.status == "completed"
     assert wakes == []

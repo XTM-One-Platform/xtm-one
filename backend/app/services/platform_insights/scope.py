@@ -234,9 +234,7 @@ class ResolvedUser:
     email: str
 
 
-async def resolve_users(
-    db: AsyncSession, refs: Any, scope: InsightScope, *, team: bool = False
-) -> list[ResolvedUser]:
+async def resolve_users(db: AsyncSession, refs: Any, scope: InsightScope, *, team: bool = False) -> list[ResolvedUser]:
     """The people *refs* name, by id or email; one that matches nobody refuses the call.
 
     Outside the platform scope only the caller - and, for a usage read

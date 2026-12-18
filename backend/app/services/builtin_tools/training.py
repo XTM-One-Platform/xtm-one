@@ -183,7 +183,9 @@ def build_training_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
             return f"Error: {name} failed."
 
     async def _list(stages: list[str] | None = None, runner_id: str = "", limit: int = 50) -> str:
-        return await _answer("list_training_plan", actions.list_plan(user_id, stages=stages, runner_id=runner_id, limit=limit))
+        return await _answer(
+            "list_training_plan", actions.list_plan(user_id, stages=stages, runner_id=runner_id, limit=limit)
+        )
 
     async def _get(job_id: str) -> str:
         return await _answer("get_training_job", actions.get(user_id, job_id))

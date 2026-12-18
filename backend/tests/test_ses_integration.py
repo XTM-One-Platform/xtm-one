@@ -220,12 +220,7 @@ async def test_bulk_email_builds_entries_and_summarises(monkeypatch):
     assert len(entries) == 2
     assert entries[0]["Destination"]["ToAddresses"] == ["a@ex.com"]
     # A dict replacement is coerced to a JSON string by _as_template_data.
-    assert (
-        entries[1]["ReplacementEmailContent"]["ReplacementTemplate"][
-            "ReplacementTemplateData"
-        ]
-        == '{"code": "X1"}'
-    )
+    assert entries[1]["ReplacementEmailContent"]["ReplacementTemplate"]["ReplacementTemplateData"] == '{"code": "X1"}'
 
 
 @pytest.mark.asyncio
@@ -280,12 +275,8 @@ async def test_send_email_applies_default_configuration_set(monkeypatch):
     # The 4th compound-token field is the default configuration set; it is
     # applied when the call omits an explicit configuration_set override.
     captured = _capture(monkeypatch, {"MessageId": "msg-3"})
-    handler = _handlers("us-east-1||AKIA_TEST||secret_test||default-cfg")[
-        "send_ses_email"
-    ]
-    await handler(
-        from_address="s@ex.com", to="a@ex.com", subject="Hi", text_body="B"
-    )
+    handler = _handlers("us-east-1||AKIA_TEST||secret_test||default-cfg")["send_ses_email"]
+    await handler(from_address="s@ex.com", to="a@ex.com", subject="Hi", text_body="B")
     assert captured["body"]["ConfigurationSetName"] == "default-cfg"
 
 

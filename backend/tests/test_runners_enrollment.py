@@ -119,9 +119,7 @@ def test_reenrollment_absent_report_fields_keep_known_values():
 
 
 def test_enroll_request_accepts_machine_id():
-    body = EnrollRequest(
-        enrollment_key="renr-x", platform="windows", machine_id="b" * 64
-    )
+    body = EnrollRequest(enrollment_key="renr-x", platform="windows", machine_id="b" * 64)
     assert body.machine_id == "b" * 64
 
 
@@ -134,6 +132,4 @@ def test_enroll_request_defaults_machine_id_to_none():
 def test_enroll_request_rejects_oversized_machine_id():
     # The field is a fixed-size salted hash; anything huge is a bad client.
     with pytest.raises(ValidationError):
-        EnrollRequest(
-            enrollment_key="renr-x", platform="linux", machine_id="c" * 300
-        )
+        EnrollRequest(enrollment_key="renr-x", platform="linux", machine_id="c" * 300)

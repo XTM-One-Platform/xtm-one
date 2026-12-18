@@ -76,7 +76,9 @@ def _composited(width: int, height: int) -> tuple[np.ndarray, screen_insert.Fram
     return frame, layer.audit
 
 
-@pytest.mark.parametrize("size", [(2088, 1152), (1920, 1080), (2560, 1440)], ids=["2088x1152", "1920x1080", "2560x1440"])
+@pytest.mark.parametrize(
+    "size", [(2088, 1152), (1920, 1080), (2560, 1440)], ids=["2088x1152", "1920x1080", "2560x1440"]
+)
 def test_a_keyed_contain_insert_leaves_no_run_of_its_key_down_or_across_its_quad(size):
     frame, audit = _composited(*size)
     qx0, qx1 = round(QUAD[0][0] * W) + 3, round(QUAD[1][0] * W) - 3
@@ -108,7 +110,15 @@ def _plate() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def _residual(shown, composed, inside, *, foreground=None):
     masks = screen_insert.gate_masks(
-        shown, np.ones(inside.shape), KEY, inside, contain_band=None, foreground=foreground, margin=None, scale=1.0, feather=2.0
+        shown,
+        np.ones(inside.shape),
+        KEY,
+        inside,
+        contain_band=None,
+        foreground=foreground,
+        margin=None,
+        scale=1.0,
+        feather=2.0,
     )
     hsv = screen_insert._hsv(composed)
     keyed = screen_insert._hue_outliers(hsv, KEY, complement=False, saturation=screen_insert.RESIDUAL_MIN_SATURATION)

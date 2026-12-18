@@ -98,11 +98,7 @@ def _format_cve(c: dict[str, Any]) -> str:
         f" | score: {c.get('crowdsec_score', '?')}/10"
         f" | phase: {_phase(c.get('exploitation_phase'))}"
         f" | IPs: {c.get('nb_ips', '?')}"
-        + (
-            f" | momentum: {c['momentum_score']}/5"
-            if c.get("momentum_score") is not None
-            else ""
-        )
+        + (f" | momentum: {c['momentum_score']}/5" if c.get("momentum_score") is not None else "")
         + (" | public exploit" if c.get("has_public_exploit") else "")
         + (f" | last seen: {dt(c.get('last_seen'))}" if c.get("last_seen") else "")
     )
@@ -113,11 +109,7 @@ def _format_tracked_ip(i: dict[str, Any]) -> str:
         f"  {i.get('ip', '?')}"
         + (f" [{i['reputation']}]" if i.get("reputation") else "")
         + (f" | AS: {i['as_name']}" if i.get("as_name") else "")
-        + (
-            f" | {(i.get('location') or {}).get('country')}"
-            if (i.get("location") or {}).get("country")
-            else ""
-        )
+        + (f" | {(i.get('location') or {}).get('country')}" if (i.get("location") or {}).get("country") else "")
         + (f" | last seen: {dt(i.get('last_seen'))}" if i.get("last_seen") else "")
     )
 
@@ -135,9 +127,7 @@ def _format_facets(stats: dict[str, Any]) -> list[str]:
         if not rows:
             continue
         top = ", ".join(
-            f"{r.get('value', r.get('key', '?'))} ({r.get('count', 0)})"
-            for r in rows[:6]
-            if isinstance(r, dict)
+            f"{r.get('value', r.get('key', '?'))} ({r.get('count', 0)})" for r in rows[:6] if isinstance(r, dict)
         )
         if top:
             lines.append(f"{label}: {top}")
@@ -185,10 +175,7 @@ def register(
         phase = str(exploitation_phase or "").strip().lower()
         if phase:
             if phase not in _EXPLOITATION_PHASES:
-                return (
-                    "Error: exploitation_phase must be one of "
-                    f"{', '.join(_EXPLOITATION_PHASES)}."
-                )
+                return f"Error: exploitation_phase must be one of {', '.join(_EXPLOITATION_PHASES)}."
             params["exploitation_phase"] = phase
         sort = str(sort_by or "trending").strip().lower()
         if sort not in _CVE_SORTS:
@@ -216,9 +203,7 @@ def register(
         if not is_valid_cve_id(cve_id):
             return _INVALID_CVE_MSG
         async with client() as http:
-            data, err = await _get(
-                http, f"/cves/{quote_path(cve_id)}", f"get CVE {cve_id}"
-            )
+            data, err = await _get(http, f"/cves/{quote_path(cve_id)}", f"get CVE {cve_id}")
             if err:
                 return err
         lines = [
@@ -244,27 +229,18 @@ def register(
         components = data.get("affected_components") or []
         if components:
             shown = ", ".join(
-                f"{c.get('vendor', '?')}/{c.get('product', '?')}"
-                for c in components[:6]
-                if isinstance(c, dict)
+                f"{c.get('vendor', '?')}/{c.get('product', '?')}" for c in components[:6] if isinstance(c, dict)
             )
             lines.append(f"  Affected: {shown}")
         cwes = data.get("cwes") or []
         if cwes:
-            lines.append(
-                "  CWEs: "
-                + ", ".join(
-                    str(c.get("id") or c.get("name") or c) for c in cwes[:6]
-                )
-            )
+            lines.append("  CWEs: " + ", ".join(str(c.get("id") or c.get("name") or c) for c in cwes[:6]))
         events = data.get("events") or []
         if events:
             lines.append("  Recent events:")
             for e in events[:5]:
                 if isinstance(e, dict):
-                    lines.append(
-                        f"    {dt(e.get('date'))}: {trunc(e.get('label') or e.get('description'), 120)}"
-                    )
+                    lines.append(f"    {dt(e.get('date'))}: {trunc(e.get('label') or e.get('description'), 120)}")
         lines.append(
             "  Follow-ups: get_crowdsec_cve_ips (attacking IPs), "
             "manage_crowdsec_cve_tracking (protect rules, timeline, "
@@ -272,9 +248,7 @@ def register(
         )
         return "\n".join(lines)
 
-    async def get_crowdsec_cve_ips(
-        cve_id: str, since: str = "14d", page: int = 1, size: int = 50
-    ) -> str:
+    async def get_crowdsec_cve_ips(cve_id: str, since: str = "14d", page: int = 1, size: int = 50) -> str:
         """The IPs actively exploiting a CVE (with reputation detail)."""
         if service_headers is None:
             return MISSING_SERVICE_KEY_MSG
@@ -308,10 +282,7 @@ def register(
             empty_msg=f"No IPs observed exploiting {cve_id} in the last {since}.",
         )
         if items:
-            out += (
-                "\nUse lookup_crowdsec_ip for full context, or "
-                "add_crowdsec_blocklist_ips to block them fleet-wide."
-            )
+            out += "\nUse lookup_crowdsec_ip for full context, or add_crowdsec_blocklist_ips to block them fleet-wide."
         return out + page_footer(data)
 
     async def list_crowdsec_exploitation_events(
@@ -341,10 +312,7 @@ def register(
         phase = str(new_phase or "").strip().lower()
         if phase:
             if phase not in _EXPLOITATION_PHASES:
-                return (
-                    "Error: new_phase must be one of "
-                    f"{', '.join(_EXPLOITATION_PHASES)}."
-                )
+                return f"Error: new_phase must be one of {', '.join(_EXPLOITATION_PHASES)}."
             params["new_phase"] = phase
         async with client() as http:
             data, err = await _get(
@@ -399,9 +367,7 @@ def register(
 
         async with client(timeout=60) as http:
             if act == "protect_rules":
-                data, err = await _get(
-                    http, f"{base}/protect-rules", f"get protect rules for {cve_id}"
-                )
+                data, err = await _get(http, f"{base}/protect-rules", f"get protect rules for {cve_id}")
                 if err:
                     return err
                 rules = data.get("items") or data.get("rules") or []
@@ -441,9 +407,7 @@ def register(
                 return "\n".join(lines)
 
             if act == "indicators":
-                data, err = await _get(
-                    http, f"{base}/indicators", f"get indicators for {cve_id}"
-                )
+                data, err = await _get(http, f"{base}/indicators", f"get indicators for {cve_id}")
                 if err:
                     return err
                 indicators = data.get("items") or data.get("indicators") or []
@@ -491,8 +455,7 @@ def register(
                 items = data.get("items") or []
                 out = format_entity_list(
                     items,
-                    lambda i: f"  {i.get('name', '?')}"
-                    + (f" [{i.get('id')}]" if i.get("id") else ""),
+                    lambda i: f"  {i.get('name', '?')}" + (f" [{i.get('id')}]" if i.get("id") else ""),
                     noun="subscribed integration",
                     total=data.get("total"),
                     empty_msg=f"No integrations are subscribed to the {cve_id} feed.",
@@ -600,21 +563,13 @@ def register(
                         return _format_cve(item)
                     return (
                         f"  {item.get('value') or item.get('name', '?')}"
-                        + (
-                            f" | CVEs: {item['nb_cves']}"
-                            if item.get("nb_cves") is not None
-                            else ""
-                        )
+                        + (f" | CVEs: {item['nb_cves']}" if item.get("nb_cves") is not None else "")
                         + (
                             f" | fingerprints: {item['nb_fingerprints']}"
                             if item.get("nb_fingerprints") is not None
                             else ""
                         )
-                        + (
-                            f" | IPs: {item['nb_ips']}"
-                            if item.get("nb_ips") is not None
-                            else ""
-                        )
+                        + (f" | IPs: {item['nb_ips']}" if item.get("nb_ips") is not None else "")
                     )
 
                 out = format_entity_list(
@@ -638,9 +593,7 @@ def register(
                 if data.get("description"):
                     lines.append(f"  {trunc(data['description'], 300)}")
                 if data.get("crowdsec_analysis"):
-                    lines.append(
-                        f"  CrowdSec analysis: {trunc(data['crowdsec_analysis'], 400)}"
-                    )
+                    lines.append(f"  CrowdSec analysis: {trunc(data['crowdsec_analysis'], 400)}")
                 return "\n".join(lines)
 
             if act == "get_fingerprint_ips":
@@ -666,9 +619,7 @@ def register(
                 return out + page_footer(data)
 
             if act == "get_vendor_stats":
-                data, err = await _get(
-                    http, f"/vendors/{quote_path(name)}/stats", f"get vendor stats {name}"
-                )
+                data, err = await _get(http, f"/vendors/{quote_path(name)}/stats", f"get vendor stats {name}")
                 if err:
                     return err
                 products = data.get("top_products") or []
@@ -735,10 +686,7 @@ def register(
             # fingerprint / vendor integration feed subscriptions
             integration_name = str(integration_name or "").strip()
             if not integration_name:
-                return (
-                    "Error: integration_name is required (from "
-                    "list_crowdsec_integrations)."
-                )
+                return "Error: integration_name is required (from list_crowdsec_integrations)."
             domain = "fingerprints" if "fingerprint" in act else "vendors"
             if act.startswith("subscribe"):
                 _, err = await safe_request(
@@ -752,32 +700,23 @@ def register(
                 )
                 if err:
                     return err
-                return (
-                    f"Integration '{integration_name}' subscribed to the "
-                    f"{domain[:-1]} '{name}' feed."
-                )
+                return f"Integration '{integration_name}' subscribed to the {domain[:-1]} '{name}' feed."
             _, err = await safe_request(
                 http,
                 "delete",
-                f"{SERVICE_API}/{domain}/{quote_path(name)}/integrations/"
-                f"{quote_path(integration_name)}",
+                f"{SERVICE_API}/{domain}/{quote_path(name)}/integrations/{quote_path(integration_name)}",
                 _PROVIDER,
                 f"unsubscribe integration from {name}",
                 headers=service_headers,
             )
             if err:
                 return err
-            return (
-                f"Integration '{integration_name}' unsubscribed from the "
-                f"{domain[:-1]} '{name}' feed."
-            )
+            return f"Integration '{integration_name}' unsubscribed from the {domain[:-1]} '{name}' feed."
 
     executor.register("list_crowdsec_cves", list_crowdsec_cves)
     executor.register("get_crowdsec_cve", get_crowdsec_cve)
     executor.register("get_crowdsec_cve_ips", get_crowdsec_cve_ips)
-    executor.register(
-        "list_crowdsec_exploitation_events", list_crowdsec_exploitation_events
-    )
+    executor.register("list_crowdsec_exploitation_events", list_crowdsec_exploitation_events)
     executor.register("manage_crowdsec_cve_tracking", manage_crowdsec_cve_tracking)
     executor.register("manage_crowdsec_tracker", manage_crowdsec_tracker)
 

@@ -101,7 +101,9 @@ class _Connection:
             # ``(id, quality, created_at, keep, asset_refs)``: one quality each, so each is its newest ready render.
             rows = [(uuid.uuid4(), f"q{n}", None, False, refs) for n, refs in enumerate(self.drawn)]
             return SimpleNamespace(all=lambda: rows)
-        wanted = {str(value) for param in statement.compile().params.values() if isinstance(param, list) for value in param}
+        wanted = {
+            str(value) for param in statement.compile().params.values() if isinstance(param, list) for value in param
+        }
         rows = [
             (refs, None if refs is not None else params)
             for shot_id, (refs, params) in self.shots.items()
@@ -183,7 +185,9 @@ class _FileDb:
         table = statement.get_final_froms()[0].name
         if table == "video_projects":
             return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [[f"file:{f}" for f in self.needed]]))
-        wanted = {str(value) for param in statement.compile().params.values() if isinstance(param, list) for value in param}
+        wanted = {
+            str(value) for param in statement.compile().params.values() if isinstance(param, list) for value in param
+        }
         return SimpleNamespace(
             scalars=lambda: SimpleNamespace(all=lambda: [name for fid, name in self.names.items() if fid in wanted])
         )

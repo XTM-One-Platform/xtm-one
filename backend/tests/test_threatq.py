@@ -105,9 +105,7 @@ async def test_partial_credentials_surface_call_time_error(monkeypatch):
     executor = CallableToolExecutor()
     tools = build_tools(token="https://tq.example.com||cid||", executor=executor)
     assert len(tools) == _EXPECTED_TOOL_COUNT
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="whoami_threatq", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="whoami_threatq", arguments={}))
     assert "credentials are not configured" in str(result.content)
     assert minted is False
 
@@ -118,9 +116,7 @@ async def test_build_tools_password_may_contain_delimiter(monkeypatch):
     minted: dict[str, Any] = {}
 
     async def _capture(base_url, client_id, email, password):
-        minted.update(
-            base_url=base_url, client_id=client_id, email=email, password=password
-        )
+        minted.update(base_url=base_url, client_id=client_id, email=email, password=password)
         return None  # short-circuits the tool with the auth error
 
     monkeypatch.setattr(tq, "_get_access_token", _capture)
@@ -129,9 +125,7 @@ async def test_build_tools_password_may_contain_delimiter(monkeypatch):
         token="https://tq.example.com||cid||a@b.com||pa||ss||word",
         executor=executor,
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="whoami_threatq", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="whoami_threatq", arguments={}))
     assert minted["password"] == "pa||ss||word"
     assert "Failed to authenticate" in str(result.content)
 
@@ -217,9 +211,7 @@ async def test_search_indicators_builds_solr_style_body(monkeypatch):
 @pytest.mark.asyncio
 async def test_search_indicators_requires_a_filter(monkeypatch):
     executor, recorder = _build(monkeypatch, [])
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="search_threatq_indicators", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="search_threatq_indicators", arguments={}))
     assert "at least one filter" in str(result.content)
     assert recorder.calls == []
 
@@ -258,9 +250,7 @@ async def test_create_indicator_resolves_type_and_status_names(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_indicator_unknown_type_lists_options(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, [{"data": [{"id": 11, "name": "IP Address"}]}]
-    )
+    executor, recorder = _build(monkeypatch, [{"data": [{"id": 11, "name": "IP Address"}]}])
     result = await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -316,9 +306,7 @@ async def test_create_event_defaults_happened_at_to_now(monkeypatch):
 @pytest.mark.asyncio
 async def test_resolve_named_id_requests_full_list(monkeypatch):
     """Name resolution lists with an explicit high limit (no page truncation)."""
-    executor, recorder = _build(
-        monkeypatch, [{"data": [{"id": 11, "name": "IP Address"}]}]
-    )
+    executor, recorder = _build(monkeypatch, [{"data": [{"id": 11, "name": "IP Address"}]}])
     await executor.execute_tool(
         ToolCall(
             id="c1",

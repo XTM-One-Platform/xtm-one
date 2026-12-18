@@ -98,9 +98,10 @@ async def test_the_holder_of_a_per_user_integration_keeps_it(connected):
     row = _row()
     bindings = {"microsoft": str(row.id)}
 
-    assert await integration_tools.drop_unconnected_per_user_bindings(
-        _Db([row]), bindings, {}, acting_user_id=_OWNER
-    ) == []
+    assert (
+        await integration_tools.drop_unconnected_per_user_bindings(_Db([row]), bindings, {}, acting_user_id=_OWNER)
+        == []
+    )
     assert bindings == {"microsoft": str(row.id)}
 
 

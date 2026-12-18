@@ -104,7 +104,9 @@ async def _pack(db: AsyncSession, user: User, pack_id: str, *, need: Literal["re
     if need == "manage" and not found[1]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="A built-in pack is not changed: duplicate it" if "builtin" in (found[0].tags or []) else "You can use this pack but not change it",
+            detail="A built-in pack is not changed: duplicate it"
+            if "builtin" in (found[0].tags or [])
+            else "You can use this pack but not change it",
         )
     return found
 
@@ -176,7 +178,12 @@ async def save_dashboard_as_pack(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found")
     try:
         pack = await pack_from_dashboard(
-            db, user_id=user.id, dashboard=found[0], name=body.name, description=body.description, widget_ids=body.widget_ids
+            db,
+            user_id=user.id,
+            dashboard=found[0],
+            name=body.name,
+            description=body.description,
+            widget_ids=body.widget_ids,
         )
     except PackError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None

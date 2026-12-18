@@ -74,7 +74,9 @@ class AzureKeyVaultProvider(VaultProvider):
                 "or the key vault domain of a sovereign cloud): the platform's identity token is sent to it"
             )
         self.resource = f"https://{domain}" if domain else KEY_VAULT_RESOURCE
-        self.auth_method = (config.get("AUTH_METHOD") or "managed_identity").lower() if config.from_database else "managed_identity"
+        self.auth_method = (
+            (config.get("AUTH_METHOD") or "managed_identity").lower() if config.from_database else "managed_identity"
+        )
         if self.auth_method not in AUTH_METHODS:
             raise VaultConfigError(f"{config.variable('AUTH_METHOD')} is one of {', '.join(AUTH_METHODS)}")
         self.client_id = config.get("CLIENT_ID") or os.environ.get("AZURE_CLIENT_ID", "")
@@ -240,7 +242,9 @@ class AzureKeyVaultProvider(VaultProvider):
                 entries.append(ListedSecret(name=name, path=name))
         entries.sort(key=lambda entry: entry.name.lower())
         next_link = body.get("nextLink") if isinstance(body, dict) else None
-        return SecretListing(entries=entries, next_page_token=next_link if isinstance(next_link, str) and next_link else None)
+        return SecretListing(
+            entries=entries, next_page_token=next_link if isinstance(next_link, str) and next_link else None
+        )
 
     async def aclose(self) -> None:
         if self._client is not None:

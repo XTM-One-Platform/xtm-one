@@ -73,7 +73,9 @@ class LMStudioProvider(CustomOpenAIProvider):
         from app.integrations.providers.lmstudio import parse_models
         from app.services.lmstudio_llm_provider import PLACEHOLDER_ROOT
 
-        async with self._http.stream("GET", f"{PLACEHOLDER_ROOT}/api/v1/models", headers={"Accept-Encoding": "identity"}) as response:
+        async with self._http.stream(
+            "GET", f"{PLACEHOLDER_ROOT}/api/v1/models", headers={"Accept-Encoding": "identity"}
+        ) as response:
             chunks: list[bytes] = []
             total = 0
             async for chunk in response.aiter_raw():

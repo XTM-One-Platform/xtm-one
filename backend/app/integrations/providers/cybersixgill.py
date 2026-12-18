@@ -113,9 +113,7 @@ _CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 
 # Actionable-alert filter/update enums (from the vendor API).
 _ALERT_THREAT_LEVELS: frozenset[str] = frozenset({"imminent", "emerging"})
-_ALERT_STATUSES: frozenset[str] = frozenset(
-    {"treatment_required", "in_treatment", "resolved"}
-)
+_ALERT_STATUSES: frozenset[str] = frozenset({"treatment_required", "in_treatment", "resolved"})
 _ALERT_READ_STATES: frozenset[str] = frozenset({"read", "unread"})
 # manage_cybersixgill_organization_assets actions: add (POST) / replace (PUT).
 _ORG_ASSET_ACTIONS: frozenset[str] = frozenset({"add", "replace"})
@@ -158,9 +156,7 @@ def cybersixgill_api_base(base_url: str) -> str:
     return value.rstrip("/")
 
 
-async def _request_access_token(
-    base_url: str, client_id: str, client_secret: str
-) -> tuple[str | None, int]:
+async def _request_access_token(base_url: str, client_id: str, client_secret: str) -> tuple[str | None, int]:
     """Exchange client credentials for a short-lived bearer access token.
 
     Returns ``(access_token, expires_in_seconds)`` on success, or ``(None, 0)``
@@ -190,8 +186,7 @@ async def _request_access_token(
                     data = resp.json()
                 except ValueError:
                     logger.warning(
-                        "Cybersixgill token response was not valid JSON "
-                        "(status %s)",
+                        "Cybersixgill token response was not valid JSON (status %s)",
                         resp.status_code,
                     )
                     return None, 0
@@ -217,9 +212,7 @@ async def _request_access_token(
     return None, 0
 
 
-async def validate_connection(
-    base_url: str, client_id: str, client_secret: str
-) -> tuple[bool, str]:
+async def validate_connection(base_url: str, client_id: str, client_secret: str) -> tuple[bool, str]:
     """Verify Cybersixgill credentials via a client-credentials token exchange.
 
     Returns ``(ok, message)``. A successful token exchange confirms the client
@@ -265,9 +258,7 @@ class CybersixgillIntegration(BaseIntegration):
         return None
 
     async def validate_connection(self, token: str) -> bool:
-        base_url, client_id, _org, client_secret = parse_compound_token(
-            token, 4, greedy_last=True
-        )
+        base_url, client_id, _org, client_secret = parse_compound_token(token, 4, greedy_last=True)
         ok, _ = await validate_connection(base_url, client_id, client_secret)
         return ok
 
@@ -275,9 +266,7 @@ class CybersixgillIntegration(BaseIntegration):
         # Cybersixgill exposes no whoami endpoint; a successful token exchange
         # is the identity signal. Return the (non-secret) client ID so the UI
         # can display which API client is connected.
-        _base, client_id, _org, _secret = parse_compound_token(
-            token, 4, greedy_last=True
-        )
+        _base, client_id, _org, _secret = parse_compound_token(token, 4, greedy_last=True)
         return {"client_id": client_id} if client_id else {}
 
 
@@ -359,9 +348,7 @@ def build_tools(
         part.strip() for part in parse_compound_token(token, 4, greedy_last=True)
     )
     base_url = cybersixgill_api_base(raw_base_url)
-    cache_key = app_token_cache_key(
-        "cybersixgill", base_url, client_id, client_secret
-    )
+    cache_key = app_token_cache_key("cybersixgill", base_url, client_id, client_secret)
 
     def _creds_error() -> str | None:
         if not (client_id and client_secret):
@@ -438,13 +425,8 @@ def build_tools(
         """
         cve = (cve_id or "").strip().upper()
         if not _CVE_RE.match(cve):
-            return (
-                "Error: cve_id must be a CVE identifier in the form "
-                "CVE-YYYY-NNNN (e.g. CVE-2021-44228)."
-            )
-        resp, err = await _request(
-            "get", f"/dve_enrich/{cve}", f"enrich CVE {cve}"
-        )
+            return "Error: cve_id must be a CVE identifier in the form CVE-YYYY-NNNN (e.g. CVE-2021-44228)."
+        resp, err = await _request("get", f"/dve_enrich/{cve}", f"enrich CVE {cve}")
         if err:
             return err
         data = resp.json() if resp is not None else {}
@@ -453,27 +435,19 @@ def build_tools(
         lines = [f"Cybersixgill DVE intelligence for {cve}:"]
         score = data.get("score") or data.get("current_score") or {}
         if isinstance(score, dict):
-            lines.append(
-                f"  DVE score: {score.get('value', 'N/A')} "
-                f"(as of {score.get('date', 'N/A')})"
-            )
+            lines.append(f"  DVE score: {score.get('value', 'N/A')} (as of {score.get('date', 'N/A')})")
         elif score not in (None, ""):
             lines.append(f"  DVE score: {score}")
         highest = data.get("score_highest_ever") or {}
         if isinstance(highest, dict) and highest:
-            lines.append(
-                f"  Highest DVE score ever: {highest.get('value', 'N/A')} "
-                f"(on {highest.get('date', 'N/A')})"
-            )
+            lines.append(f"  Highest DVE score ever: {highest.get('value', 'N/A')} (on {highest.get('date', 'N/A')})")
         rating = data.get("rating") or data.get("severity")
         if rating:
             lines.append(f"  Rating: {rating}")
         attributes = data.get("attributes")
         if isinstance(attributes, list) and attributes:
             active = [
-                a.get("description") or a.get("name")
-                for a in attributes
-                if isinstance(a, dict) and a.get("value")
+                a.get("description") or a.get("name") for a in attributes if isinstance(a, dict) and a.get("value")
             ]
             if active:
                 lines.append("  Attributes: " + ", ".join(str(a) for a in active))
@@ -493,13 +467,8 @@ def build_tools(
         """
         cve = (cve_id or "").strip().upper()
         if not _CVE_RE.match(cve):
-            return (
-                "Error: cve_id must be a CVE identifier in the form "
-                "CVE-YYYY-NNNN (e.g. CVE-2021-44228)."
-            )
-        resp, err = await _request(
-            "get", f"/dve_enrich/{cve}/remediation", f"get remediation for {cve}"
-        )
+            return "Error: cve_id must be a CVE identifier in the form CVE-YYYY-NNNN (e.g. CVE-2021-44228)."
+        resp, err = await _request("get", f"/dve_enrich/{cve}/remediation", f"get remediation for {cve}")
         if err:
             return err
         data = resp.json() if resp is not None else {}
@@ -545,19 +514,12 @@ def build_tools(
                 line += f"\n    {_trunc(desc, 200)}"
             return line
 
-        out = format_entity_list(
-            items, _fmt, noun="enrichment item", total=total or len(items)
-        )
+        out = format_entity_list(items, _fmt, noun="enrichment item", total=total or len(items))
         if total and skip + len(items) < total:
-            out += (
-                f"\n[More results available - pass skip={skip + len(items)} "
-                f"({total} total)]"
-            )
+            out += f"\n[More results available - pass skip={skip + len(items)} ({total} total)]"
         return out
 
-    async def enrich_cybersixgill_ioc(
-        ioc_type: str, ioc_value: str, skip: int = 0
-    ) -> str:
+    async def enrich_cybersixgill_ioc(ioc_type: str, ioc_value: str, skip: int = 0) -> str:
         """Enrich an IOC (IP, domain, URL, or file hash) with underground context.
 
         Returns Cybersixgill Darkfeed enrichment items for the observable:
@@ -572,13 +534,10 @@ def build_tools(
         ioc_type = (ioc_type or "").strip().lower()
         ioc_value = (ioc_value or "").strip()
         if ioc_type not in _IOC_TYPES:
-            return (
-                f"Error: ioc_type must be one of {', '.join(sorted(_IOC_TYPES))} "
-                f"(got '{ioc_type}')."
-            )
+            return f"Error: ioc_type must be one of {', '.join(sorted(_IOC_TYPES))} (got '{ioc_type}')."
         if not ioc_value:
             return "Error: ioc_value is required."
-        skip = max(int(skip) if str(skip).lstrip('-').isdigit() else 0, 0)
+        skip = max(int(skip) if str(skip).lstrip("-").isdigit() else 0, 0)
         resp, err = await _request(
             "post",
             "/ioc/enrich",
@@ -591,10 +550,7 @@ def build_tools(
         items = data.get("items", []) if isinstance(data, dict) else []
         total = data.get("total", len(items)) if isinstance(data, dict) else len(items)
         if not items:
-            return (
-                f"No Cybersixgill underground intelligence found for "
-                f"{ioc_type} '{ioc_value}'."
-            )
+            return f"No Cybersixgill underground intelligence found for {ioc_type} '{ioc_value}'."
         header = f"Cybersixgill enrichment for {ioc_type} '{ioc_value}':\n"
         return header + _format_ioc_items(items, total, skip)
 
@@ -609,7 +565,7 @@ def build_tools(
         actor = (actor_name or "").strip()
         if not actor:
             return "Error: actor_name is required."
-        skip = max(int(skip) if str(skip).lstrip('-').isdigit() else 0, 0)
+        skip = max(int(skip) if str(skip).lstrip("-").isdigit() else 0, 0)
         resp, err = await _request(
             "post",
             "/ioc/enrich",
@@ -642,7 +598,7 @@ def build_tools(
         post = (post_id or "").strip()
         if not post:
             return "Error: post_id is required."
-        skip = max(int(skip) if str(skip).lstrip('-').isdigit() else 0, 0)
+        skip = max(int(skip) if str(skip).lstrip("-").isdigit() else 0, 0)
         resp, err = await _request(
             "post",
             "/ioc/enrich",
@@ -667,9 +623,7 @@ def build_tools(
     # 3. DARK WEB SEARCH - intel items
     # =====================================================================
 
-    def _format_intel_items(
-        items: list[dict[str, Any]], scroll_id: str | None = None
-    ) -> str:
+    def _format_intel_items(items: list[dict[str, Any]], scroll_id: str | None = None) -> str:
         def _fmt(item: dict[str, Any]) -> str:
             title = item.get("title") or item.get("post_title") or "Untitled"
             site = item.get("site") or item.get("source") or "?"
@@ -677,11 +631,7 @@ def build_tools(
             date = item.get("date") or item.get("collection_date") or ""
             item_id = item.get("id") or item.get("_id") or ""
             content = item.get("content") or ""
-            line = (
-                f"  - {_trunc(title, 160)}\n"
-                f"    Site: {site} | Actor: {creator}"
-                + (f" | {date}" if date else "")
-            )
+            line = f"  - {_trunc(title, 160)}\n    Site: {site} | Actor: {creator}" + (f" | {date}" if date else "")
             if item_id:
                 line += f" | post_id: {item_id}"
             if content:
@@ -690,10 +640,7 @@ def build_tools(
 
         out = format_entity_list(items, _fmt, noun="intel item")
         if scroll_id:
-            out += (
-                f"\n[More results available - pass scroll_id=\"{scroll_id}\" to "
-                f"get_cybersixgill_intel_items_next]"
-            )
+            out += f'\n[More results available - pass scroll_id="{scroll_id}" to get_cybersixgill_intel_items_next]'
         return out
 
     async def search_cybersixgill_intel_items(
@@ -724,19 +671,14 @@ def build_tools(
             params["recent_items"] = True
         if highlight:
             params["highlight"] = True
-        resp, err = await _request(
-            "get", "/intel/intel_items", "search intel items", params=params
-        )
+        resp, err = await _request("get", "/intel/intel_items", "search intel items", params=params)
         if err:
             return err
         data = resp.json() if resp is not None else {}
         items = data.get("intel_items", []) if isinstance(data, dict) else []
         if not items:
             return f"No Cybersixgill intel items found for query '{query}'."
-        return (
-            f"Cybersixgill intel items for '{query}':\n"
-            + _format_intel_items(items)
-        )
+        return f"Cybersixgill intel items for '{query}':\n" + _format_intel_items(items)
 
     async def search_cybersixgill_intel_items_advanced(
         query: str,
@@ -794,14 +736,9 @@ def build_tools(
         scroll_id = data.get("scroll_id") if isinstance(data, dict) else None
         if not items:
             return f"No Cybersixgill intel items found for query '{query}'."
-        return (
-            f"Cybersixgill intel items for '{query}':\n"
-            + _format_intel_items(items, scroll_id)
-        )
+        return f"Cybersixgill intel items for '{query}':\n" + _format_intel_items(items, scroll_id)
 
-    async def get_cybersixgill_intel_items_next(
-        scroll_id: str, recent_items: bool = False
-    ) -> str:
+    async def get_cybersixgill_intel_items_next(scroll_id: str, recent_items: bool = False) -> str:
         """Fetch the next page of an advanced intel-item search.
 
         Continues a ``search_cybersixgill_intel_items_advanced`` result set
@@ -810,10 +747,7 @@ def build_tools(
         """
         scroll_id = (scroll_id or "").strip()
         if not scroll_id:
-            return (
-                "Error: scroll_id is required (obtain it from "
-                "search_cybersixgill_intel_items_advanced)."
-            )
+            return "Error: scroll_id is required (obtain it from search_cybersixgill_intel_items_advanced)."
         body: dict[str, Any] = {"scroll_id": scroll_id}
         if recent_items:
             body["recent_items"] = True
@@ -901,10 +835,7 @@ def build_tools(
         if threat_level:
             tl = threat_level.strip().lower()
             if tl not in _ALERT_THREAT_LEVELS:
-                return (
-                    f"Error: threat_level must be one of "
-                    f"{', '.join(sorted(_ALERT_THREAT_LEVELS))}."
-                )
+                return f"Error: threat_level must be one of {', '.join(sorted(_ALERT_THREAT_LEVELS))}."
             params["threat_level"] = tl
         if threat_type:
             params["threat_type"] = threat_type.strip()
@@ -913,9 +844,7 @@ def build_tools(
             if ir not in _ALERT_READ_STATES:
                 return "Error: is_read must be 'read' or 'unread'."
             params["is_read"] = ir
-        resp, err = await _request(
-            "get", "/alerts/actionable-alert", "list actionable alerts", params=params
-        )
+        resp, err = await _request("get", "/alerts/actionable-alert", "list actionable alerts", params=params)
         if err:
             return err
         data = resp.json() if resp is not None else []
@@ -927,9 +856,7 @@ def build_tools(
             alerts = []
         if not alerts:
             return "No Cybersixgill actionable alerts match the given filters."
-        return format_entity_list(
-            alerts, _format_alert_row, noun="actionable alert"
-        )
+        return format_entity_list(alerts, _format_alert_row, noun="actionable alert")
 
     async def get_cybersixgill_alert(alert_id: str) -> str:
         """Get the full detail of a Cybersixgill actionable alert by ID.
@@ -962,8 +889,7 @@ def build_tools(
         lines = [
             f"Actionable alert #{a.get('id') or a.get('alert_id') or alert_id}: "
             f"{a.get('title') or a.get('alert_name') or 'Untitled'}",
-            f"Threat level: {a.get('threat_level', '?')} | Status: {status or '?'} | "
-            f"Site: {a.get('site', 'N/A')}",
+            f"Threat level: {a.get('threat_level', '?')} | Status: {status or '?'} | Site: {a.get('site', 'N/A')}",
             f"Date: {a.get('date', 'N/A')} | Read: {a.get('read', '?')}",
         ]
         threats = a.get("threats") or []
@@ -986,8 +912,7 @@ def build_tools(
         if isinstance(additional, dict) and additional.get("cve_id"):
             lines.append(f"CVE: {additional.get('cve_id')}")
         lines.append(
-            f"Portal: "
-            f"{_alert_portal_link(str(a.get('id') or a.get('alert_id') or alert_id), organization_id)}"
+            f"Portal: {_alert_portal_link(str(a.get('id') or a.get('alert_id') or alert_id), organization_id)}"
         )
         return "\n".join(lines)
 
@@ -1008,9 +933,7 @@ def build_tools(
         alert_id = (alert_id or "").strip()
         if not alert_id:
             return "Error: alert_id is required."
-        params = _org_params(
-            {"limit": _clamp(limit, 25, hi=100), "highlight": bool(highlight)}
-        )
+        params = _org_params({"limit": _clamp(limit, 25, hi=100), "highlight": bool(highlight)})
         sub_alert = _to_int(aggregate_alert_id)
         if sub_alert >= 0:
             params["aggregate_alert_id"] = sub_alert
@@ -1045,9 +968,7 @@ def build_tools(
                 f"    {_trunc(scrub_exposure_text(body), 300)}"
             )
 
-        return format_entity_list(
-            items, _fmt, noun="content item"
-        )
+        return format_entity_list(items, _fmt, noun="content item")
 
     async def update_cybersixgill_alert(
         alert_id: str,
@@ -1071,10 +992,7 @@ def build_tools(
         if status:
             st = status.strip().lower()
             if st not in _ALERT_STATUSES:
-                return (
-                    f"Error: status must be one of "
-                    f"{', '.join(sorted(_ALERT_STATUSES))}."
-                )
+                return f"Error: status must be one of {', '.join(sorted(_ALERT_STATUSES))}."
             body["status"] = {"status": st}
         if read:
             rd = read.strip().lower()
@@ -1084,16 +1002,10 @@ def build_tools(
         if threat_level:
             tl = threat_level.strip().lower()
             if tl not in _ALERT_THREAT_LEVELS:
-                return (
-                    f"Error: threat_level must be one of "
-                    f"{', '.join(sorted(_ALERT_THREAT_LEVELS))}."
-                )
+                return f"Error: threat_level must be one of {', '.join(sorted(_ALERT_THREAT_LEVELS))}."
             body["threat_level"] = tl
         if not body:
-            return (
-                "Error: provide at least one field to update (status, read, or "
-                "threat_level)."
-            )
+            return "Error: provide at least one field to update (status, read, or threat_level)."
         params = _org_params({"consumer": DEFAULT_CHANNEL_ID})
         sub_alert = _to_int(aggregate_alert_id)
         if sub_alert >= 0:
@@ -1107,9 +1019,7 @@ def build_tools(
         )
         if err:
             return err
-        changed = ", ".join(
-            f"{k}={v['status'] if isinstance(v, dict) else v}" for k, v in body.items()
-        )
+        changed = ", ".join(f"{k}={v['status'] if isinstance(v, dict) else v}" for k, v in body.items())
         return f"Updated actionable alert {alert_id} ({changed})."
 
     async def delete_cybersixgill_alert(alert_ids: str) -> str:
@@ -1131,10 +1041,7 @@ def build_tools(
         )
         if err:
             return err
-        return (
-            f"Permanently deleted {len(ids)} actionable alert"
-            f"{'s' if len(ids) != 1 else ''}: {', '.join(ids)}."
-        )
+        return f"Permanently deleted {len(ids)} actionable alert{'s' if len(ids) != 1 else ''}: {', '.join(ids)}."
 
     # =====================================================================
     # 5. REPORTS (finished intelligence, read)
@@ -1166,10 +1073,7 @@ def build_tools(
         if threat_level:
             tl = threat_level.strip().lower()
             if tl not in _ALERT_THREAT_LEVELS:
-                return (
-                    f"Error: threat_level must be one of "
-                    f"{', '.join(sorted(_ALERT_THREAT_LEVELS))}."
-                )
+                return f"Error: threat_level must be one of {', '.join(sorted(_ALERT_THREAT_LEVELS))}."
             body["threat_level"] = tl
         if is_read:
             ir = is_read.strip().lower()
@@ -1198,11 +1102,7 @@ def build_tools(
         def _fmt(r: dict[str, Any]) -> str:
             return (
                 f"  - #{r.get('id', '?')} {_trunc(r.get('title', 'Untitled'), 180)}"
-                + (
-                    f"\n    Threat level: {r.get('threat_level')}"
-                    if r.get("threat_level")
-                    else ""
-                )
+                + (f"\n    Threat level: {r.get('threat_level')}" if r.get("threat_level") else "")
                 + (f" | {r.get('date')}" if r.get("date") else "")
             )
 
@@ -1241,9 +1141,7 @@ def build_tools(
             lines.append(f"Content: {_trunc(body, 1200)}")
         return "\n".join(lines)
 
-    async def get_cybersixgill_report_html(
-        report_id: str, html_format: str = "html"
-    ) -> str | ToolResult:
+    async def get_cybersixgill_report_html(report_id: str, html_format: str = "html") -> str | ToolResult:
         """Get the rendered HTML of a Cybersixgill report as a file of the run.
 
         The whole report is stored (a download card and a file_id) and carried
@@ -1317,10 +1215,7 @@ def build_tools(
             return "No Cybersixgill organization assets are configured."
         import json as _json
 
-        return (
-            "Cybersixgill organization assets:\n"
-            + _trunc(_json.dumps(data, indent=2, ensure_ascii=False), 3000)
-        )
+        return "Cybersixgill organization assets:\n" + _trunc(_json.dumps(data, indent=2, ensure_ascii=False), 3000)
 
     async def manage_cybersixgill_organization_assets(
         action: str,
@@ -1338,15 +1233,12 @@ def build_tools(
         """
         act = (action or "").strip().lower()
         if act not in _ORG_ASSET_ACTIONS:
-            return (
-                f"Error: action must be one of "
-                f"{', '.join(sorted(_ORG_ASSET_ACTIONS))}."
-            )
+            return f"Error: action must be one of {', '.join(sorted(_ORG_ASSET_ACTIONS))}."
         payload = _parse_json_arg(assets)
         if not isinstance(payload, dict) or not payload:
             return (
                 "Error: assets must be a non-empty JSON object keyed by asset "
-                "category (e.g. {\"domain_names\": [\"acme.com\"]})."
+                'category (e.g. {"domain_names": ["acme.com"]}).'
             )
         method = "post" if act == "add" else "put"
         _resp, err = await _request(
@@ -1363,27 +1255,19 @@ def build_tools(
 
     # -- register --------------------------------------------------------
     executor.register("enrich_cybersixgill_cve", enrich_cybersixgill_cve)
-    executor.register(
-        "get_cybersixgill_cve_remediation", get_cybersixgill_cve_remediation
-    )
+    executor.register("get_cybersixgill_cve_remediation", get_cybersixgill_cve_remediation)
     executor.register("enrich_cybersixgill_ioc", enrich_cybersixgill_ioc)
     executor.register("enrich_cybersixgill_actor", enrich_cybersixgill_actor)
     executor.register("enrich_cybersixgill_post", enrich_cybersixgill_post)
-    executor.register(
-        "search_cybersixgill_intel_items", search_cybersixgill_intel_items
-    )
+    executor.register("search_cybersixgill_intel_items", search_cybersixgill_intel_items)
     executor.register(
         "search_cybersixgill_intel_items_advanced",
         search_cybersixgill_intel_items_advanced,
     )
-    executor.register(
-        "get_cybersixgill_intel_items_next", get_cybersixgill_intel_items_next
-    )
+    executor.register("get_cybersixgill_intel_items_next", get_cybersixgill_intel_items_next)
     executor.register("list_cybersixgill_alerts", list_cybersixgill_alerts)
     executor.register("get_cybersixgill_alert", get_cybersixgill_alert)
-    executor.register(
-        "get_cybersixgill_alert_content", get_cybersixgill_alert_content
-    )
+    executor.register("get_cybersixgill_alert_content", get_cybersixgill_alert_content)
     executor.register("update_cybersixgill_alert", update_cybersixgill_alert)
     executor.register("delete_cybersixgill_alert", delete_cybersixgill_alert)
     executor.register("list_cybersixgill_reports", list_cybersixgill_reports)
@@ -1838,9 +1722,7 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "upgraded_assets": {"type": "boolean", "default": False}
-                },
+                "properties": {"upgraded_assets": {"type": "boolean", "default": False}},
                 "required": [],
             },
             source=src,
@@ -1854,8 +1736,8 @@ def build_tools(
                 "actionable alerts you receive. action='add' appends (POST); "
                 "action='replace' overwrites (PUT). 'assets' is the asset "
                 "payload as a JSON object keyed by asset category, e.g. "
-                "{\"domain_names\": [\"acme.com\"], \"ip_addresses\": "
-                "[\"1.2.3.4\"]}. Fetch the current shape from "
+                '{"domain_names": ["acme.com"], "ip_addresses": '
+                '["1.2.3.4"]}. Fetch the current shape from '
                 "get_cybersixgill_organization_assets first."
             ),
             input_schema={
@@ -1865,8 +1747,7 @@ def build_tools(
                     "assets": {
                         "type": ["object", "string"],
                         "description": (
-                            "Asset payload keyed by category, as a JSON "
-                            "object or a JSON-encoded string of that object"
+                            "Asset payload keyed by category, as a JSON object or a JSON-encoded string of that object"
                         ),
                     },
                     "upgraded_assets": {"type": "boolean", "default": False},

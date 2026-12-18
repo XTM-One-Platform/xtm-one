@@ -83,7 +83,9 @@ def build_phone_tools(
         if not title or not message:
             return _error("title and message are both required.")
         if len(title) > MAX_TITLE_CHARS or len(message) > MAX_MESSAGE_CHARS:
-            return _error(f"Keep the title under {MAX_TITLE_CHARS} characters and the message under {MAX_MESSAGE_CHARS}.")
+            return _error(
+                f"Keep the title under {MAX_TITLE_CHARS} characters and the message under {MAX_MESSAGE_CHARS}."
+            )
         if path and not is_internal_path(str(path).strip()):
             return _error(
                 "path must be a page of this platform's web app starting with a single '/' (for example "

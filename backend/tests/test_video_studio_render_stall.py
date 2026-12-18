@@ -66,7 +66,12 @@ def test_a_page_draws_its_frames_in_segments_of_a_few_seconds():
 
 def _stalled() -> render_process.RenderExit:
     return render_process.RenderExit(
-        kind="stalled", returncode=-9, peak_memory=2 << 30, progress=63, stage="Drawing frames (82%)", drawing=["scene 7 (clip)"]
+        kind="stalled",
+        returncode=-9,
+        peak_memory=2 << 30,
+        progress=63,
+        stage="Drawing frames (82%)",
+        drawing=["scene 7 (clip)"],
     )
 
 
@@ -146,8 +151,12 @@ async def test_a_render_still_stalling_past_its_resumes_fails_saying_so(supervis
     outcome = await render_process.run_isolated("r", last_attempt=False, lease=LEASE)
     assert outcome.kind == "failed" and supervised.row.status == JOB_FAILED
     error = supervised.marks[-1]["error"]
-    assert error.startswith("The render stalled at 63% (Drawing frames (82%)), drawing scene 7 (clip): no progress for 120 s")
-    assert error.endswith(f"It had been resumed in place {render_process.MAX_STALL_RESUMES} times after earlier stalls.")
+    assert error.startswith(
+        "The render stalled at 63% (Drawing frames (82%)), drawing scene 7 (clip): no progress for 120 s"
+    )
+    assert error.endswith(
+        f"It had been resumed in place {render_process.MAX_STALL_RESUMES} times after earlier stalls."
+    )
     assert [s["resumed"] for s in supervised.row.stalls] == [True] * render_process.MAX_STALL_RESUMES + [False]
 
 
@@ -219,7 +228,9 @@ async def test_a_newer_attempt_stops_the_one_before_it_on_this_worker_before_it_
     monkeypatch.setattr(render_process, "supervise", supervise)
     first = asyncio.create_task(render_process.run_isolated("r", last_attempt=False, lease=LEASE, attempt=(1, 3)))
     await asyncio.wait_for(started.wait(), 5)
-    second = await asyncio.wait_for(render_process.run_isolated("r", last_attempt=False, lease=LEASE, attempt=(2, 3)), 5)
+    second = await asyncio.wait_for(
+        render_process.run_isolated("r", last_attempt=False, lease=LEASE, attempt=(2, 3)), 5
+    )
     stopped = await first
     assert events == ["first started", "first stopped", "second started"]
     assert stopped.kind == "lease_lost" and "newer attempt" in stopped.error and second.kind == "done"
@@ -295,7 +306,9 @@ def test_get_video_jobs_says_a_render_stalled_and_was_resumed(monkeypatch):
         status=JOB_RUNNING,
         progress=64,
         stage="Drawing frames (83%)",
-        stalls=[{"progress": 63, "stage": "Drawing frames (82%)", "seconds": 120, "frames_kept": 2400, "resumed": True}],
+        stalls=[
+            {"progress": 63, "stage": "Drawing frames (82%)", "seconds": 120, "frames_kept": 2400, "resumed": True}
+        ],
     )
 
     async def visible(*_args, **_kwargs):
@@ -341,8 +354,9 @@ def test_get_video_jobs_says_a_render_stalled_and_was_resumed(monkeypatch):
     answer = asyncio.run(
         executor.execute_tool(ToolCall(id="r", name="render_video", arguments={"video_id": str(project.id)}))
     )
-    assert "Stalled 1 time: at 63% (Drawing frames (82%)), no progress for 120 s, resumed in place, 2400 frames kept." in (
-        answer.content
+    assert (
+        "Stalled 1 time: at 63% (Drawing frames (82%)), no progress for 120 s, resumed in place, 2400 frames kept."
+        in (answer.content)
     )
     assert projects.serialize_render(running)["stalls"] == running.stalls
 
@@ -364,7 +378,10 @@ def _document() -> dict:
     from app.services.video_studio.themes import build_theme
 
     plan = timeline.plan(
-        parse_video_spec(effective), timeline.PlanMedia(), fps=30, theme=build_theme(mode="dark", background_style="grid")
+        parse_video_spec(effective),
+        timeline.PlanMedia(),
+        fps=30,
+        theme=build_theme(mode="dark", background_style="grid"),
     )
     return plan.document
 

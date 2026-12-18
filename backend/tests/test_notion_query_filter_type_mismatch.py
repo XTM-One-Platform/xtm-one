@@ -82,11 +82,16 @@ _SCHEMA_RESPONSE = {
     "object": "data_source",
     "properties": {
         "Name": {"type": "title", "id": "title"},
-        "Status": {"type": "status", "id": "status-id", "status": {"options": [{"name": "In Progress"}, {"name": "Done"}]}},
+        "Status": {
+            "type": "status",
+            "id": "status-id",
+            "status": {"options": [{"name": "In Progress"}, {"name": "Done"}]},
+        },
         "Priority": {"type": "select", "id": "pri-id", "select": {"options": [{"name": "High"}, {"name": "Low"}]}},
         "Tags": {"type": "multi_select", "id": "tags-id", "multi_select": {"options": []}},
     },
 }
+
 
 def _build_handler(tool_name: str):
     executor = _SafeIntegrationExecutor()
@@ -346,7 +351,11 @@ async def test_query_enriches_select_vs_status_mismatch():
     assert "Corrected filter:" in result
     assert "get_notion_database" in result
     # Schema fetch should have been called
-    schema_calls = [c for c in calls if c["method"] == "get" and c["url"].replace("https://api.notion.com/v1", "") == "/data_sources/ds-abc"]
+    schema_calls = [
+        c
+        for c in calls
+        if c["method"] == "get" and c["url"].replace("https://api.notion.com/v1", "") == "/data_sources/ds-abc"
+    ]
     assert schema_calls, "Schema fetch was not called"
 
 
@@ -509,9 +518,7 @@ async def test_query_compound_filter_mismatch_skips_schema_fetch():
         )
 
     # The schema cannot pinpoint the offending sub-condition — no extra GET.
-    schema_calls = [
-        c for c in calls if c["method"] == "get" and "/data_sources/" in c["url"]
-    ]
+    schema_calls = [c for c in calls if c["method"] == "get" and "/data_sources/" in c["url"]]
     assert not schema_calls, "Schema was unexpectedly fetched for a compound filter"
     # Still an actionable hint, not the raw passthrough error.
     assert "get_notion_database" in result
@@ -663,9 +670,7 @@ async def test_query_successful_returns_entries():
                     "id": "page-1",
                     "object": "page",
                     "parent": {"type": "database_id", "database_id": "db-abc"},
-                    "properties": {
-                        "Name": {"type": "title", "title": [{"plain_text": "My Task"}]}
-                    },
+                    "properties": {"Name": {"type": "title", "title": [{"plain_text": "My Task"}]}},
                 }
             )
         if method == "get" and "/blocks/page-1/children" in url:

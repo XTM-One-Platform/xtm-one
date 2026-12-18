@@ -115,7 +115,12 @@ class _Graph:
         if key == "get":
             body = {"id": OBJECT_ID, "appId": APP_ID, "displayName": "Example app"}
         elif key == "addPassword":
-            body = {"keyId": KEY_ID, "secretText": NEW_SECRET, "endDateTime": "2027-05-01T00:00:00Z", "displayName": "XTM One"}
+            body = {
+                "keyId": KEY_ID,
+                "secretText": NEW_SECRET,
+                "endDateTime": "2027-05-01T00:00:00Z",
+                "displayName": "XTM One",
+            }
         else:
             body = {}
         return SimpleNamespace(status_code=status, json=lambda: body), None

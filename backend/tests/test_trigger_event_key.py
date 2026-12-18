@@ -103,8 +103,9 @@ def test_the_agent_builder_documents_the_key_the_readers_use():
     for name in ("create_assignment", "update_assignment"):
         description = by_name[name].input_schema["properties"]["trigger_config"]["description"]
         assert '"event_type"' not in description
-    assert '"event": "new_email"' in (
-        by_name["create_assignment"].input_schema["properties"]["trigger_config"]["description"]
+    assert (
+        '"event": "new_email"'
+        in (by_name["create_assignment"].input_schema["properties"]["trigger_config"]["description"])
     )
 
 

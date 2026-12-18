@@ -225,8 +225,7 @@ def _template_mail_assignments() -> list[tuple[str, dict]]:
         (f"{t['slug']} / {a['name']}", a)
         for t in BUILTIN_TEMPLATES
         for a in t.get("default_assignments", [])
-        if a.get("trigger_type") == "integration_event"
-        and (a.get("trigger_config") or {}).get("event") in MAIL_EVENTS
+        if a.get("trigger_type") == "integration_event" and (a.get("trigger_config") or {}).get("event") in MAIL_EVENTS
     ]
 
 

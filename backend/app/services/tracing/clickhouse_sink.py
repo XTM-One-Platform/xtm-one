@@ -206,11 +206,7 @@ class ClickHouseSink:
                     "name": trace.name,
                     "model": trace.model,
                     "environment": trace.environment,
-                    "metadata": (
-                        getattr(trace, "metadata_json", None)
-                        or getattr(trace, "metadata", None)
-                        or {}
-                    ),
+                    "metadata": (getattr(trace, "metadata_json", None) or getattr(trace, "metadata", None) or {}),
                     "input": trace.input,
                     "output": trace.output,
                     "tags": trace.tags or [],
@@ -247,11 +243,7 @@ class ClickHouseSink:
                         "model_parameters": span.model_parameters,
                         "input": span.input,
                         "output": span.output,
-                        "metadata": (
-                            getattr(span, "metadata_json", None)
-                            or getattr(span, "metadata", None)
-                            or {}
-                        ),
+                        "metadata": (getattr(span, "metadata_json", None) or getattr(span, "metadata", None) or {}),
                         "level": span.level,
                         "status_message": span.status_message,
                         "started_at": span.started_at,
@@ -289,18 +281,10 @@ class ClickHouseSink:
             "source": str(score.get("source") or "USER"),
             "data_type": str(score.get("data_type") or "BOOLEAN"),
             "value": score.get("value"),
-            "string_value": (
-                score.get("string_value")
-                if isinstance(score.get("string_value"), str)
-                else None
-            ),
+            "string_value": (score.get("string_value") if isinstance(score.get("string_value"), str) else None),
             "comment": score.get("comment") if isinstance(score.get("comment"), str) else None,
             "metadata": score.get("metadata") if isinstance(score.get("metadata"), dict) else {},
-            "created_at": (
-                score.get("created_at")
-                if isinstance(score.get("created_at"), datetime)
-                else now
-            ),
+            "created_at": (score.get("created_at") if isinstance(score.get("created_at"), datetime) else now),
         }
 
     async def _insert_rows(

@@ -78,9 +78,7 @@ async def load_variables(
         if user_uuid is None
         else user_visible_filter(Variable, user_uuid, user_group_ids)
     )
-    result = await db.execute(
-        select(Variable).where(visible).order_by(Variable.created_at)
-    )
+    result = await db.execute(select(Variable).where(visible).order_by(Variable.created_at))
     all_vars: Sequence[Variable] = result.scalars().all()
     # Many secrets in vaults must not become as many simultaneous vault reads;
     # the resolver still shares one read between references to the same secret.
@@ -141,7 +139,8 @@ def restore_secrets_in_history(history: list) -> list:
         calls = getattr(message, "tool_calls", None)
         if calls:
             new_calls = [
-                call if (args := restore_known_secrets(call.arguments)) is call.arguments
+                call
+                if (args := restore_known_secrets(call.arguments)) is call.arguments
                 else ToolCall(id=call.id, name=call.name, arguments=args)
                 for call in calls
             ]
@@ -240,9 +239,7 @@ async def agent_referenced_variable_ids(db: AsyncSession, agent) -> list[str]:
 
     texts: list[str | None] = [agent.persona, agent.guardrails]
     rows = await db.execute(
-        select(Assignment.prompt, Assignment.activation_prompt).where(
-            Assignment.agent_id == agent.id
-        )
+        select(Assignment.prompt, Assignment.activation_prompt).where(Assignment.agent_id == agent.id)
     )
     for prompt, activation_prompt in rows.all():
         texts.extend([prompt, activation_prompt])

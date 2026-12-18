@@ -28,11 +28,7 @@ def _make_png_1x1() -> bytes:
 
     def _chunk(typ: bytes, data: bytes) -> bytes:
         body = typ + data
-        return (
-            struct.pack(">I", len(data))
-            + body
-            + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
-        )
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
 
     sig = b"\x89PNG\r\n\x1a\n"
     ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)  # 1x1, 8-bit RGB
@@ -95,7 +91,7 @@ def _fc_with_image(file_id: str, *, content_type: str = "image/png") -> FileCont
 async def test_inline_resolves_file_uuid_and_marker_to_data_uri():
     fid = str(uuid.uuid4())
     fc = _fc_with_image(fid)
-    content = f"# Recap\n\n![diagram](file:{fid})\n\nand <img src=\"[[FILE:{fid}]]\">"
+    content = f'# Recap\n\n![diagram](file:{fid})\n\nand <img src="[[FILE:{fid}]]">'
     out = await media._inline_embedded_file_refs(content, fc)
     assert f"file:{fid}" not in out
     assert f"[[FILE:{fid}]]" not in out

@@ -51,7 +51,9 @@ def _painted_at(t: float, *, distance: float = DISTANCE, seconds: float = SECOND
     return min(max((t - WHEEL - LATE) / seconds, 0.0), 1.0) * distance
 
 
-def _take(tmp_path, page: np.ndarray, *, distance: float = DISTANCE, seconds: float = SECONDS, every: float = PAINT_EVERY):
+def _take(
+    tmp_path, page: np.ndarray, *, distance: float = DISTANCE, seconds: float = SECONDS, every: float = PAINT_EVERY
+):
     """The keyframes such a page hands over, what each says it painted, and the step's event with its late log."""
     frames: list[tuple[float, str]] = []
     said: dict[str, float] = {}
@@ -75,9 +77,14 @@ def _take(tmp_path, page: np.ndarray, *, distance: float = DISTANCE, seconds: fl
         t += every
     keep(t + 0.2, distance, distance)
     # The log is read on the page's main thread, blocked by the paint: a sample a paint, a paint late.
-    samples = [[round(s, 4), _painted_at(s - LATE, distance=distance, seconds=seconds), 0, []] for s in np.arange(0.9, WHEEL + LATE + seconds + 0.8, every + 0.004)]
+    samples = [
+        [round(s, 4), _painted_at(s - LATE, distance=distance, seconds=seconds), 0, []]
+        for s in np.arange(0.9, WHEEL + LATE + seconds + 0.8, every + 0.004)
+    ]
     # The wheel turned on its 60 Hz clock (``capture``): how far it had turned at each tick.
-    turns = [[round(k / 60, 4), round(distance * min(k / 60 / seconds, 1.0))] for k in range(math.ceil(seconds * 60) + 1)]
+    turns = [
+        [round(k / 60, 4), round(distance * min(k / 60 / seconds, 1.0))] for k in range(math.ceil(seconds * 60) + 1)
+    ]
     event = {
         "step": 2,
         "action": "scroll",
@@ -100,7 +107,10 @@ def _decoded(tmp_path, name: str) -> np.ndarray:
 
 def _error(shown: np.ndarray, page: np.ndarray, t: float) -> float:
     """How far *shown* is from the page where it stood at *t*, under its header, to the pixel either side."""
-    return min(float(np.abs(shown[HEADER:] - _view(page, _painted_at(t) + nudge).astype(np.int16)[HEADER:]).mean()) for nudge in (-1, 0, 1))
+    return min(
+        float(np.abs(shown[HEADER:] - _view(page, _painted_at(t) + nudge).astype(np.int16)[HEADER:]).mean())
+        for nudge in (-1, 0, 1)
+    )
 
 
 def test_a_page_painting_300_ms_late_scrolls_at_30_fps_at_the_wheel_s_pace(tmp_path):
@@ -158,9 +168,15 @@ def test_only_where_two_keyframes_do_not_meet_do_frames_hold_and_the_take_gives_
     # The frames that said the next offset read off their pixels: the paints 750 px apart are the real gap.
     assert scroll["paced"] and scroll["held"] >= 1 and scroll["read"] >= 1
     outran = scroll["outran"]
-    assert (outran["moved"], outran["shows"]) == (750, VIEW_H - HEADER) and outran["between"] < 0.5 and scroll["seconds"] > 1.0
+    assert (
+        (outran["moved"], outran["shows"]) == (750, VIEW_H - HEADER)
+        and outran["between"] < 0.5
+        and scroll["seconds"] > 1.0
+    )
     [note] = paced.notes
-    assert note.startswith("Step 2's scroll moved 750 px between two paints") and f"seconds: {scroll['seconds']:g}" in note
+    assert (
+        note.startswith("Step 2's scroll moved 750 px between two paints") and f"seconds: {scroll['seconds']:g}" in note
+    )
 
 
 def test_a_wheel_step_keeps_when_and_how_far_its_wheel_turned():

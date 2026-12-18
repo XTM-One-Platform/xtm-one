@@ -49,8 +49,15 @@ def test_the_site_uses_the_lab_postgres_and_no_remote_store():
     env = module.app_env()
     assert env["DATABASE_URL"].startswith(f"postgresql://copilot:lab@127.0.0.1:{module.lab.stores.PG_PORT}/")
     assert env["DATABASE_URL"].endswith("/" + module.DATABASE)
-    for remote in ("BLOB_READ_WRITE_TOKEN", "USE_VERCEL_BLOB", "RESEND_API_KEY", "ANTHROPIC_API_KEY",
-                   "PAYLOAD_DATABASE_URL", "SEED_CONFIRM", "VERCEL"):
+    for remote in (
+        "BLOB_READ_WRITE_TOKEN",
+        "USE_VERCEL_BLOB",
+        "RESEND_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "PAYLOAD_DATABASE_URL",
+        "SEED_CONFIRM",
+        "VERCEL",
+    ):
         assert remote not in env, remote
     assert env["NEXT_PUBLIC_SERVER_URL"] == module.SERVER_URL
 
@@ -67,8 +74,14 @@ def test_the_totp_code_is_rfc_6238():
 def test_the_forward_uses_next_host_and_presents_the_site_origin():
     module = _module()
     headers = module.upstream_headers(
-        {"Host": "preview.example", "Origin": "http://preview.example", "Connection": "keep-alive",
-         "Content-Length": "9"}, b"ab")
+        {
+            "Host": "preview.example",
+            "Origin": "http://preview.example",
+            "Connection": "keep-alive",
+            "Content-Length": "9",
+        },
+        b"ab",
+    )
     assert headers["Host"] == f"localhost:{module.NEXT_PORT}" and headers["Origin"] == module.SERVER_URL
     assert "Connection" not in headers and headers["Content-Length"] == "2"
     # A page load on the plain-http preview carries no Origin: the site's own is presented anyway, else Payload
@@ -95,20 +108,29 @@ def test_a_seed_svg_loses_only_what_payload_refuses(tmp_path):
     assets.mkdir(parents=True)
     (assets / "blur.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject x="1"><div xmlns="http://www.w3.org/1999/xhtml">'
-        '</div></foreignObject><path d="M0 0"/></svg>', encoding="utf-8")
-    (assets / "plain.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>',
-                                      encoding="utf-8")
+        '</div></foreignObject><path d="M0 0"/></svg>',
+        encoding="utf-8",
+    )
+    (assets / "plain.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>', encoding="utf-8"
+    )
     changed = module.sanitize_seed_svgs(tmp_path)
     assert changed == ["src/endpoints/seed/assets/shared/blur.svg (1 element(s))"]
-    assert (assets / "blur.svg").read_text(encoding="utf-8") == '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>'
+    assert (assets / "blur.svg").read_text(
+        encoding="utf-8"
+    ) == '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>'
 
 
 def test_plain_tldr_and_faq_questions_become_rich_text_only():
     module = _module()
     rich = {"root": {"children": []}}
-    guide = {"tldr": [{"text": "a"}, {"text": rich}],
-             "layout": [{"blockType": "faq", "items": [{"question": "q", "answer": rich}]},
-                        {"blockType": "content", "text": "kept"}]}
+    guide = {
+        "tldr": [{"text": "a"}, {"text": rich}],
+        "layout": [
+            {"blockType": "faq", "items": [{"question": "q", "answer": rich}]},
+            {"blockType": "content", "text": "kept"},
+        ],
+    }
     assert module.lexicalize({"guides": [{"locales": {"en": guide}}]}) == 2
     assert guide["tldr"][0]["text"]["root"]["children"][0]["children"][0]["text"] == "a"
     assert guide["tldr"][1]["text"] is rich and guide["layout"][0]["items"][0]["answer"] is rich

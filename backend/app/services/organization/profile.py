@@ -1229,8 +1229,6 @@ def normalize_address_ranges(value: list[str]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-
-
 class OrganizationProfile(BaseModel):
     """The organization profile as stored and served (every field optional)."""
 
@@ -1479,9 +1477,7 @@ def holds_ctem_tools(agent: object) -> bool:
     if agent is None:
         return False
     groups = getattr(agent, "builtin_tool_ids", None)
-    if isinstance(groups, (list, tuple, set, frozenset)) and {CTEM_GROUP, SIGNALS_GROUP} & {
-        str(g) for g in groups
-    }:
+    if isinstance(groups, (list, tuple, set, frozenset)) and {CTEM_GROUP, SIGNALS_GROUP} & {str(g) for g in groups}:
         return True
     slug = getattr(agent, "slug", None) or ""
     return bool(getattr(agent, "is_builtin", False)) and slug in (CTEM_CASE_AGENT_SLUGS | CTEM_SIGNAL_AGENT_SLUGS)
@@ -2148,7 +2144,9 @@ async def _audit_save(
         entity_type="organization_profile",
         entity_id=row.organization_id,
         entity_name=str((row.profile or {}).get("name") or "organization profile")[:200],
-        summary=(summary or f"Organization profile revision {row.revision} saved ({source}): {', '.join(fields)}")[:500],
+        summary=(summary or f"Organization profile revision {row.revision} saved ({source}): {', '.join(fields)}")[
+            :500
+        ],
         details={"revision": row.revision, "source": source, "fields": fields},
     )
 

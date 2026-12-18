@@ -56,9 +56,7 @@ def test_an_oauth_flow_on_plain_http_is_not_offered():
     assert options["oauth:password"].supported
 
 
-@pytest.mark.parametrize(
-    "header", ["Host", "Content-Length", "Transfer-Encoding", "Connection", "Proxy-Authorization"]
-)
+@pytest.mark.parametrize("header", ["Host", "Content-Length", "Transfer-Encoding", "Connection", "Proxy-Authorization"])
 def test_an_api_key_in_a_transport_header_is_not_offered(header):
     options = _options(f"    key: {{type: apiKey, in: header, name: {header}}}\n")
     assert not options["key"].supported
@@ -151,9 +149,7 @@ def test_an_instance_list_restricts_its_integration():
 
 def test_an_imported_instance_scope_keeps_its_restriction():
     """The source install's integration id means nothing here: folded, not dropped."""
-    folded = fold_unbound_instance_scopes(
-        {"openapi@1f0e-source": ["pets_list"], "github": ["list_issues"]}, set()
-    )
+    folded = fold_unbound_instance_scopes({"openapi@1f0e-source": ["pets_list"], "github": ["list_issues"]}, set())
     assert folded == {"openapi": ["pets_list"], "github": ["list_issues"]}
     assert _names(folded) == {"pets_list", "erp_invoices", "erp_orders"}
 

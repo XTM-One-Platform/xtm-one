@@ -29,9 +29,7 @@ def _fake_db() -> AsyncMock:
 async def _statement(activity_type: str | None):
     db = _fake_db()
     user = SimpleNamespace(id=uuid.uuid4())
-    rows = await list_activity(
-        user=user, db=db, limit=50, offset=0, activity_type=activity_type
-    )
+    rows = await list_activity(user=user, db=db, limit=50, offset=0, activity_type=activity_type)
     assert rows == []
     return db.execute.await_args.args[0]
 
@@ -64,9 +62,7 @@ async def test_single_type_still_filters_on_that_type():
 
 @pytest.mark.asyncio
 async def test_several_types_are_all_requested():
-    statement = await _statement(
-        "notification,assignment_auth_quarantine,assignment_auth_failure"
-    )
+    statement = await _statement("notification,assignment_auth_quarantine,assignment_auth_failure")
     assert "activity_type IN" in _where(statement)
     assert _bound_types(statement) == [
         "notification",

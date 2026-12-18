@@ -240,7 +240,9 @@ def _calling(*calls: tuple[str, dict]) -> ChatResponse:
         content="",
         model="stub",
         stop_reason="tool_calls",
-        tool_calls=[ToolCall(id=f"call-{name}-{uuid.uuid4().hex[:8]}", name=name, arguments=args) for name, args in calls],
+        tool_calls=[
+            ToolCall(id=f"call-{name}-{uuid.uuid4().hex[:8]}", name=name, arguments=args) for name, args in calls
+        ],
     )
 
 
@@ -788,9 +790,7 @@ async def test_the_last_window_and_the_window_cap(surface, monkeypatch):
             f"whole file (every row, counts, sums), where it is mounted at {mount}."
         )
     else:
-        assert last.content.endswith(
-            f"{remain} this file. Answer from what you have and say what you could not read.]"
-        )
+        assert last.content.endswith(f"{remain} this file. Answer from what you have and say what you could not read.]")
         assert refused.content.endswith("Answer from what you have and say what you could not read.")
         _assert_names_no_code_interpreter(last.content)
         _assert_names_no_code_interpreter(refused.content)
@@ -918,9 +918,7 @@ async def _upload(
         headers=Headers({"content-type": content_type}),
     )
     db = db or _upload_db(conv, rows)
-    await chat.upload_file_to_conversation(
-        str(conv.id), file=upload, create_message=True, user=user, db=db
-    )
+    await chat.upload_file_to_conversation(str(conv.id), file=upload, create_message=True, user=user, db=db)
     from app.llm.file_resolver import upload_header
     from app.models.file_attachment import FileAttachment
 

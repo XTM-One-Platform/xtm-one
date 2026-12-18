@@ -58,17 +58,13 @@ class ProseConfig(BaseModel):
                 continue
             if isinstance(raw, str):
                 raise ConfigurationError(
-                    f"{list_name} must be a sequence of phrases, not a single str; "
-                    f"pass ({raw!r},) to supply one phrase"
+                    f"{list_name} must be a sequence of phrases, not a single str; pass ({raw!r},) to supply one phrase"
                 )
             if not isinstance(raw, Sequence):
                 continue
             for index, element in enumerate(raw):
                 if not isinstance(element, str):
-                    raise ConfigurationError(
-                        f"{list_name}[{index}] must be str, "
-                        f"got {type(element).__name__}"
-                    )
+                    raise ConfigurationError(f"{list_name}[{index}] must be str, got {type(element).__name__}")
         return data
 
     @model_validator(mode="after")
@@ -90,8 +86,7 @@ class ProseConfig(BaseModel):
         conflicts = sorted(set(required.phrases) & set(forbidden.phrases))
         if conflicts:
             raise ConfigurationError(
-                "phrase appears in both required_phrases and forbidden_phrases after "
-                f"normalization: {conflicts}"
+                f"phrase appears in both required_phrases and forbidden_phrases after normalization: {conflicts}"
             )
         return self
 

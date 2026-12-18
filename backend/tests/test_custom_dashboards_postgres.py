@@ -154,19 +154,33 @@ async def test_a_drag_places_widgets_on_the_grid_and_a_drag_session_is_one_versi
         async with _client(scratch.sessions, owner) as client:
             first = await client.patch(
                 url,
-                json={"revision": 1, "operations": [{"op": "layout", "items": [{"id": "note", "x": 0, "y": 0, "w": 6, "h": 5}]}]},
+                json={
+                    "revision": 1,
+                    "operations": [{"op": "layout", "items": [{"id": "note", "x": 0, "y": 0, "w": 6, "h": 5}]}],
+                },
             )
             second = await client.patch(
                 url,
-                json={"revision": 2, "operations": [{"op": "layout", "items": [{"id": "ask", "x": 6, "y": 0, "w": 6, "h": 3}]}]},
+                json={
+                    "revision": 2,
+                    "operations": [{"op": "layout", "items": [{"id": "ask", "x": 6, "y": 0, "w": 6, "h": 3}]}],
+                },
             )
             outside = await client.patch(
                 url,
-                json={"revision": 3, "operations": [{"op": "layout", "items": [{"id": "ask", "x": 9, "y": 0, "w": 6, "h": 3}]}]},
+                json={
+                    "revision": 3,
+                    "operations": [{"op": "layout", "items": [{"id": "ask", "x": 9, "y": 0, "w": 6, "h": 3}]}],
+                },
             )
             mixed = await client.patch(
                 url,
-                json={"revision": 3, "operations": [{"op": "layout", "id": "ask", "items": [{"id": "ask", "x": 0, "y": 0, "w": 6, "h": 3}]}]},
+                json={
+                    "revision": 3,
+                    "operations": [
+                        {"op": "layout", "id": "ask", "items": [{"id": "ask", "x": 0, "y": 0, "w": 6, "h": 3}]}
+                    ],
+                },
             )
             history = await client.get(f"{url}/versions")
     assert first.status_code == 200, first.text
@@ -304,7 +318,9 @@ async def test_a_dashboard_stored_with_rows_of_36_px_loads_in_opencti_rows_and_i
             assert {k: loaded.spec["widgets"]["note"]["layout"][k] for k in "xywh"} == {"x": 0, "y": 4, "w": 6, "h": 3}
             assert not db.dirty
             await db.commit()
-            stored = (await db.execute(text("SELECT spec FROM custom_dashboards WHERE id = :id"), {"id": board})).scalar_one()
+            stored = (
+                await db.execute(text("SELECT spec FROM custom_dashboards WHERE id = :id"), {"id": board})
+            ).scalar_one()
             assert stored["version"] == 2  # loading wrote nothing back
         async with _client(scratch.sessions, owner) as client:
             patched = await client.patch(
@@ -312,6 +328,8 @@ async def test_a_dashboard_stored_with_rows_of_36_px_loads_in_opencti_rows_and_i
             )
             assert patched.status_code == 200, patched.text
         async with scratch.sessions() as db:
-            stored = (await db.execute(text("SELECT spec FROM custom_dashboards WHERE id = :id"), {"id": board})).scalar_one()
+            stored = (
+                await db.execute(text("SELECT spec FROM custom_dashboards WHERE id = :id"), {"id": board})
+            ).scalar_one()
             assert stored[EXTENSION]["grid"] == "opencti"
             assert {k: stored["widgets"]["note"]["layout"][k] for k in "xywh"} == {"x": 0, "y": 4, "w": 6, "h": 3}

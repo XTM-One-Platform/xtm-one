@@ -75,7 +75,13 @@ def _document(kind: str, phase: float) -> dict:
     start = round((2 * FPS + phase) / FPS, 4)
     insert = {"src": KEY, "quad": QUAD, "t0": 0.0, "t1": LENGTH, "to_end": True, "fit": "contain"}
     scenes = [
-        {"id": "rec", "type": "recording", "start": 0.0, "end": round(start + FADE, 4), "transition_in": {"type": "cut", "duration": 0.0}},
+        {
+            "id": "rec",
+            "type": "recording",
+            "start": 0.0,
+            "end": round(start + FADE, 4),
+            "transition_in": {"type": "cut", "duration": 0.0},
+        },
         {
             "id": "clip",
             "type": "clip",
@@ -86,7 +92,14 @@ def _document(kind: str, phase: float) -> dict:
         },
     ]
     duration = scenes[-1]["end"]
-    return {"fps": FPS, "frames": math.ceil(duration * FPS), "duration": duration, "fade_in": 0.0, "fade_out": 0.0, "scenes": scenes}
+    return {
+        "fps": FPS,
+        "frames": math.ceil(duration * FPS),
+        "duration": duration,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": scenes,
+    }
 
 
 def _inserts() -> dict[str, InsertSource]:
@@ -126,10 +139,14 @@ def _placed(document: dict) -> dict[str, insert_checks.Placed]:
 
 
 def _flickers(audits: dict, placed: dict) -> list[Finding]:
-    return [finding for finding, _proof in insert_checks.findings(audits, placed, fps=FPS) if finding.kind == INSERT_FLICKER]
+    return [
+        finding for finding, _proof in insert_checks.findings(audits, placed, fps=FPS) if finding.kind == INSERT_FLICKER
+    ]
 
 
-def _rendered(document: dict, audits: dict, placed: dict, read: dict[int, bool]) -> tuple[dict, render_answer.RenderAnswer]:
+def _rendered(
+    document: dict, audits: dict, placed: dict, read: dict[int, bool]
+) -> tuple[dict, render_answer.RenderAnswer]:
     """The render's checks as ``render.render_video`` stores them - its insert findings and its presence gate's over the
     encoded frames *read* (frames its scene owns alone, each with whether it shows the insert, :func:`_clip_frame`),
     parted into the video's and the harness's, its inserts' reports - and the answer made of them."""
@@ -191,7 +208,9 @@ def _ui(seed: int, size: tuple[int, int]) -> Image.Image:
         fill = tuple(int(v) for v in rng.integers(40, 230, 3))
         draw.rectangle([x, y, x + int(rng.integers(40, 160)), y + int(rng.integers(20, 90))], fill=fill)
     for row in range(h // 8, h, 14):
-        draw.line([(w // 20, row), (w // 20 + int(rng.integers(w // 4, w - w // 10)), row)], fill=(220, 220, 220), width=2)
+        draw.line(
+            [(w // 20, row), (w // 20 + int(rng.integers(w // 4, w - w // 10)), row)], fill=(220, 220, 220), width=2
+        )
     return picture
 
 
@@ -249,7 +268,9 @@ def test_the_insert_withheld_on_one_frame_its_scene_owns_fails_insert_flicker_on
     assert where.owns_frame(gone, spots) and (gone < where.alone[0]) == (which == "transition")
     audits = _drawn(document, withheld={gone})
     # The page log misses it there - never a finding of its own.
-    assert insert_checks.missing_frames(where, {int(n): a for n, a in audits[KEY]["frames"].items()}, None, spots) == [gone]
+    assert insert_checks.missing_frames(where, {int(n): a for n, a in audits[KEY]["frames"].items()}, None, spots) == [
+        gone
+    ]
     assert _flickers(audits, placed) == []
     if which == "transition":
         # A transition's frame is never a flicker frame: nothing said, nothing counted.
@@ -264,8 +285,14 @@ def test_the_insert_withheld_on_one_frame_its_scene_owns_fails_insert_flicker_on
     # Missing it: the note, on exactly that frame.
     checks, answer = _rendered(document, audits, placed, {gone: False})
     (finding,) = [f for f in render_checks.harness_of(checks) if f["kind"] == INSERT_FLICKER]
-    assert finding["data"]["frame"] == gone and finding["data"]["absent"] == 1 and finding["data"]["span"] == [round(gone / FPS, 3)] * 2
-    assert finding["message"].startswith(f"insert flickers at t={render_checks.clock(gone / FPS)}: Scene clip: its screen insert 0 is not drawn on frame {gone},")
+    assert (
+        finding["data"]["frame"] == gone
+        and finding["data"]["absent"] == 1
+        and finding["data"]["span"] == [round(gone / FPS, 3)] * 2
+    )
+    assert finding["message"].startswith(
+        f"insert flickers at t={render_checks.clock(gone / FPS)}: Scene clip: its screen insert 0 is not drawn on frame {gone},"
+    )
     (report,) = render_checks.insert_reports(checks)
     assert report["flicker_frames"] == 1 and report["missing_frames"] == 1
     # Nothing in the video causes it: the harness's note, said once beside a flicker fact of 1.
@@ -293,7 +320,11 @@ def test_a_flicker_fact_of_0_never_stands_beside_an_insert_flicker_note(kind, ph
         checks, answer = _rendered(document, _drawn(document, withheld=withheld), placed, read)
         (report,) = render_checks.insert_reports(checks)
         notes = [line for line in answer.infra_once if "(insert_flicker)" in line]
-        blocks = [f for f in render_checks.findings_of(checks) if f.get("kind") == INSERT_MISSING and (f.get("data") or {}).get("gate") == "flicker"]
+        blocks = [
+            f
+            for f in render_checks.findings_of(checks)
+            if f.get("kind") == INSERT_MISSING and (f.get("data") or {}).get("gate") == "flicker"
+        ]
         assert (report["flicker_frames"] > 0) == bool(notes or blocks)
         assert not blocks or report["flicker_frames"] > render_checks.HARNESS_MAX_FRAMES
         assert insert_checks.contradictions(checks) == []
@@ -310,7 +341,10 @@ def test_a_report_with_a_flicker_0_fact_and_an_insert_flicker_note_fails_its_sel
     (report,) = render_checks.insert_reports(checks)
     assert report["flicker_frames"] == 0
     # The report's note, filed beside its insert's flicker 0 fact: the harness's, as it was said (one frame).
-    unexplained = {"kind": "nothing", "text": "nothing in the video causes it: render again, and report the render if it stays"}
+    unexplained = {
+        "kind": "nothing",
+        "text": "nothing in the video causes it: render again, and report the render if it stays",
+    }
     note = Finding(
         INSERT_FLICKER,
         77.567,
@@ -325,10 +359,14 @@ def test_a_report_with_a_flicker_0_fact_and_an_insert_flicker_note_fails_its_sel
     (said,) = insert_checks.contradictions({**checks, "harness": [defect.as_dict() for defect in harness]})
     assert said == f"insert {KEY}: insert_flicker at t=1:17.57 beside its report's flicker of 0 frames"
     # The same among the video's findings fails it too.
-    found = Finding(INSERT_FLICKER, 77.567, 77.567, "clip", "insert flickers at t=1:17.57", FAIL, {"insert": KEY, "frames": 3})
+    found = Finding(
+        INSERT_FLICKER, 77.567, 77.567, "clip", "insert flickers at t=1:17.57", FAIL, {"insert": KEY, "frames": 3}
+    )
     assert len(insert_checks.contradictions({**checks, "findings": [found.as_dict()]})) == 1
     # An insert_flicker on another insert, or beside a fact past 0, is none.
-    elsewhere = Finding(INSERT_FLICKER, 1.0, 1.0, "rec", "insert flickers at t=0:01.00", FAIL, {"insert": "insert/rec.0", "frames": 2})
+    elsewhere = Finding(
+        INSERT_FLICKER, 1.0, 1.0, "rec", "insert flickers at t=0:01.00", FAIL, {"insert": "insert/rec.0", "frames": 2}
+    )
     assert insert_checks.contradictions({**checks, "findings": [elsewhere.as_dict()]}) == []
     counted = {**checks, "inserts": [{**report, "flicker_frames": 1}], "findings": [found.as_dict()]}
     assert insert_checks.contradictions(counted) == []

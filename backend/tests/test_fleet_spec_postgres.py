@@ -38,9 +38,10 @@ pytestmark = pytest.mark.integration
 
 @asynccontextmanager
 async def _database():
-    async with scratch_database(
-        "fleetspec", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("fleetspec", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         yield session
 
 
@@ -238,12 +239,16 @@ async def test_a_partial_apply_keeps_the_members_it_cannot_resolve() -> None:
         answer = await _call(alice, "apply_fleet_spec", spec=spec, dry_run=False, allow_partial=True)
         assert answer.startswith("Applied.") and "Unresolved" in answer, answer
         homes = (
-            await session.execute(
-                select(FleetMember.agent_id).where(
-                    FleetMember.fleet_id == uuid.UUID(fleet_id), FleetMember.role == "member"
+            (
+                await session.execute(
+                    select(FleetMember.agent_id).where(
+                        FleetMember.fleet_id == uuid.UUID(fleet_id), FleetMember.role == "member"
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert set(homes) == {a.id for a in agents}
 
 
@@ -262,6 +267,8 @@ async def test_a_partial_apply_keeps_an_orchestrator_it_cannot_resolve() -> None
         assert answer.startswith("Applied.") and "Unresolved" in answer, answer
         assert "keeps its current one" in answer, answer
         fleet = (
-            await session.execute(select(Fleet).where(Fleet.id == uuid.UUID(fleet_id)).execution_options(populate_existing=True))
+            await session.execute(
+                select(Fleet).where(Fleet.id == uuid.UUID(fleet_id)).execution_options(populate_existing=True)
+            )
         ).scalar_one()
         assert fleet.orchestrator_agent_id == ea.id

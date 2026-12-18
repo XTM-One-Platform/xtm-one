@@ -119,8 +119,8 @@ xtm-one/
 ## Running checks
 
 ```bash
-# Backend lint and type check
-cd backend && uv run ruff check . && uv run mypy
+# Backend lint, format check and type check
+cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy
 
 # Frontend lint, type check, dead code (knip) and unit tests
 cd frontend && yarn check

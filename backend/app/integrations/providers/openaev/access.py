@@ -26,9 +26,7 @@ logger = logging.getLogger(__name__)
 _SOURCE = "integration:openaev"
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     # ── Organizations ──────────────────────────────────────────────────
     async def manage_openaev_organization(
         action: str = "",
@@ -43,7 +41,10 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/organizations/search",
+                base_url,
+                headers,
+                "post",
+                "/api/organizations/search",
                 "search organizations",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
@@ -55,9 +56,7 @@ def register(
                 return "No organizations found."
             lines = [f"Organizations ({len(items)}):"]
             for o in items:
-                lines.append(
-                    f"- {o.get('organization_name', '?')} (id: {o.get('organization_id')})"
-                )
+                lines.append(f"- {o.get('organization_name', '?')} (id: {o.get('organization_id')})")
             return "\n".join(lines)
 
         if action in ("create", "update"):
@@ -76,13 +75,21 @@ def register(
                 return "Provide at least one field to update (name, description, or tags)."
             if action == "create":
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/organizations",
-                    "create organization", json=body,
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/organizations",
+                    "create organization",
+                    json=body,
                 )
             else:
                 resp, err = await _api(
-                    base_url, headers, "put", f"/api/organizations/{organization_id}",
-                    "update organization", json=body,
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/organizations/{organization_id}",
+                    "update organization",
+                    json=body,
                 )
             if err:
                 return err
@@ -94,7 +101,10 @@ def register(
             if not organization_id:
                 return "organization_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/organizations/{organization_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/organizations/{organization_id}",
                 "delete organization",
             )
             if err:
@@ -145,7 +155,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", f"{base}/search", "search users",
+                base_url,
+                headers,
+                "post",
+                f"{base}/search",
+                "search users",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
             if err:
@@ -156,18 +170,13 @@ def register(
                 return "No users found."
             lines = [f"Users ({len(items)}, scope={scope}):"]
             for u in items:
-                lines.append(
-                    f"- {u.get('user_email', '?')} (id: {u.get('user_id')}) "
-                    f"admin={u.get('user_admin')}"
-                )
+                lines.append(f"- {u.get('user_email', '?')} (id: {u.get('user_id')}) admin={u.get('user_admin')}")
             return "\n".join(lines)
 
         if action == "get":
             if not user_id:
                 return "user_id is required for action 'get'."
-            resp, err = await _api(
-                base_url, headers, "get", f"{base}/{user_id}", "get user"
-            )
+            resp, err = await _api(base_url, headers, "get", f"{base}/{user_id}", "get user")
             if err:
                 return err
             return json_answer(resp.json(), 2000)
@@ -175,9 +184,7 @@ def register(
         if action == "create":
             if not email:
                 return "email is required for action 'create'."
-            resp, err = await _api(
-                base_url, headers, "post", base, "create user", json=_user_body()
-            )
+            resp, err = await _api(base_url, headers, "post", base, "create user", json=_user_body())
             if err:
                 return err
             u = resp.json()
@@ -190,7 +197,11 @@ def register(
             if not body:
                 return "Provide at least one field to update."
             resp, err = await _api(
-                base_url, headers, "put", f"{base}/{user_id}", "update user",
+                base_url,
+                headers,
+                "put",
+                f"{base}/{user_id}",
+                "update user",
                 json=body,
             )
             if err:
@@ -200,9 +211,7 @@ def register(
         if action == "delete":
             if not user_id:
                 return "user_id is required for action 'delete'."
-            _, err = await _api(
-                base_url, headers, "delete", f"{base}/{user_id}", "delete user"
-            )
+            _, err = await _api(base_url, headers, "delete", f"{base}/{user_id}", "delete user")
             if err:
                 return err
             return f"Deleted user {user_id} (scope={scope})."
@@ -252,7 +261,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", f"{base}/search", "search groups",
+                base_url,
+                headers,
+                "post",
+                f"{base}/search",
+                "search groups",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
             if err:
@@ -271,9 +284,7 @@ def register(
         if action == "get":
             if not group_id:
                 return "group_id is required for action 'get'."
-            resp, err = await _api(
-                base_url, headers, "get", f"{base}/{group_id}", "get group"
-            )
+            resp, err = await _api(base_url, headers, "get", f"{base}/{group_id}", "get group")
             if err:
                 return err
             return json_answer(resp.json(), 2000)
@@ -281,9 +292,7 @@ def register(
         if action == "create":
             if not name:
                 return "name is required for action 'create'."
-            resp, err = await _api(
-                base_url, headers, "post", base, "create group", json=_group_body()
-            )
+            resp, err = await _api(base_url, headers, "post", base, "create group", json=_group_body())
             if err:
                 return err
             g = resp.json()
@@ -295,14 +304,9 @@ def register(
                 return "group_id is required for action 'update'."
             body = _group_body()
             if not body:
-                return (
-                    "Provide at least one field to update (name, description, or "
-                    "default_user_assign)."
-                )
+                return "Provide at least one field to update (name, description, or default_user_assign)."
             path = f"{base}/{group_id}" if platform else f"{base}/{group_id}/information"
-            _, err = await _api(
-                base_url, headers, "put", path, "update group", json=body
-            )
+            _, err = await _api(base_url, headers, "put", path, "update group", json=body)
             if err:
                 return err
             return f"Updated group {group_id} (scope={scope})."
@@ -312,8 +316,12 @@ def register(
                 return "group_id and user_ids are required for 'set_users'."
             field = "platform_group_users" if platform else "group_users"
             _, err = await _api(
-                base_url, headers, "put", f"{base}/{group_id}/users",
-                "set group users", json={field: user_ids},
+                base_url,
+                headers,
+                "put",
+                f"{base}/{group_id}/users",
+                "set group users",
+                json={field: user_ids},
             )
             if err:
                 return err
@@ -328,9 +336,7 @@ def register(
             else:
                 path = f"{base}/{group_id}/roles"
                 body = {"group_roles": role_ids}
-            _, err = await _api(
-                base_url, headers, "put", path, "set group roles", json=body
-            )
+            _, err = await _api(base_url, headers, "put", path, "set group roles", json=body)
             if err:
                 return err
             return f"Set {len(role_ids)} roles on group {group_id}."
@@ -345,7 +351,11 @@ def register(
                     "are required for 'add_grant'."
                 )
             _, err = await _api(
-                base_url, headers, "post", f"{base}/{group_id}/grants", "add grant",
+                base_url,
+                headers,
+                "post",
+                f"{base}/{group_id}/grants",
+                "add grant",
                 json={
                     "grant_name": grant_name,
                     "grant_resource": grant_resource_id,
@@ -362,7 +372,10 @@ def register(
             if not group_id or not grant_id:
                 return "group_id and grant_id are required for 'remove_grant'."
             _, err = await _api(
-                base_url, headers, "delete", f"{base}/{group_id}/grants/{grant_id}",
+                base_url,
+                headers,
+                "delete",
+                f"{base}/{group_id}/grants/{grant_id}",
                 "remove grant",
             )
             if err:
@@ -372,9 +385,7 @@ def register(
         if action == "delete":
             if not group_id:
                 return "group_id is required for action 'delete'."
-            _, err = await _api(
-                base_url, headers, "delete", f"{base}/{group_id}", "delete group"
-            )
+            _, err = await _api(base_url, headers, "delete", f"{base}/{group_id}", "delete group")
             if err:
                 return err
             return f"Deleted group {group_id} (scope={scope})."
@@ -413,7 +424,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", f"{base}/search", "search roles",
+                base_url,
+                headers,
+                "post",
+                f"{base}/search",
+                "search roles",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
             if err:
@@ -432,9 +447,7 @@ def register(
         if action == "get":
             if not role_id:
                 return "role_id is required for action 'get'."
-            resp, err = await _api(
-                base_url, headers, "get", f"{base}/{role_id}", "get role"
-            )
+            resp, err = await _api(base_url, headers, "get", f"{base}/{role_id}", "get role")
             if err:
                 return err
             return json_answer(resp.json(), 2000)
@@ -448,12 +461,14 @@ def register(
             if action == "update" and not body:
                 return "Provide at least one field to update."
             if action == "create":
-                resp, err = await _api(
-                    base_url, headers, "post", base, "create role", json=body
-                )
+                resp, err = await _api(base_url, headers, "post", base, "create role", json=body)
             else:
                 resp, err = await _api(
-                    base_url, headers, "put", f"{base}/{role_id}", "update role",
+                    base_url,
+                    headers,
+                    "put",
+                    f"{base}/{role_id}",
+                    "update role",
                     json=body,
                 )
             if err:
@@ -466,9 +481,7 @@ def register(
         if action == "delete":
             if not role_id:
                 return "role_id is required for action 'delete'."
-            _, err = await _api(
-                base_url, headers, "delete", f"{base}/{role_id}", "delete role"
-            )
+            _, err = await _api(base_url, headers, "delete", f"{base}/{role_id}", "delete role")
             if err:
                 return err
             return f"Deleted role {role_id} (scope={scope})."
@@ -496,9 +509,7 @@ def register(
             )
 
         if action == "tokens":
-            resp, err = await _api(
-                base_url, headers, "get", "/api/me/tokens", "list tokens"
-            )
+            resp, err = await _api(base_url, headers, "get", "/api/me/tokens", "list tokens")
             if err:
                 return err
             return json_answer(resp.json(), 2000)
@@ -513,7 +524,11 @@ def register(
             if not isinstance(body, dict):
                 return "config must be a JSON object of profile fields."
             _, err = await _api(
-                base_url, headers, "put", "/api/me/profile", "update profile",
+                base_url,
+                headers,
+                "put",
+                "/api/me/profile",
+                "update profile",
                 json=body,
             )
             if err:
@@ -572,8 +587,15 @@ def register(
                     "password": {"type": "string", "description": "Initial plain password (create)."},
                     "organization_id": {"type": "string"},
                     "tags": {"type": "array", "items": {"type": "string"}},
-                    "admin": {"type": "boolean", "description": "Grant admin rights. Omit on update to leave unchanged."},
-                    "tenant_ids": {"type": "array", "items": {"type": "string"}, "description": "Tenants to attach the user to."},
+                    "admin": {
+                        "type": "boolean",
+                        "description": "Grant admin rights. Omit on update to leave unchanged.",
+                    },
+                    "tenant_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Tenants to attach the user to.",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
                 },
@@ -599,15 +621,25 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "update", "set_users",
-                            "set_roles", "add_grant", "remove_grant", "delete",
+                            "list",
+                            "get",
+                            "create",
+                            "update",
+                            "set_users",
+                            "set_roles",
+                            "add_grant",
+                            "remove_grant",
+                            "delete",
                         ],
                     },
                     "scope": {"type": "string", "enum": ["tenant", "platform"], "default": "tenant"},
                     "group_id": {"type": "string"},
                     "name": {"type": "string"},
                     "description": {"type": "string"},
-                    "default_user_assign": {"type": "boolean", "description": "Auto-assign new users to this group. Omit on update to leave unchanged."},
+                    "default_user_assign": {
+                        "type": "boolean",
+                        "description": "Auto-assign new users to this group. Omit on update to leave unchanged.",
+                    },
                     "user_ids": {"type": "array", "items": {"type": "string"}},
                     "role_ids": {"type": "array", "items": {"type": "string"}},
                     "grant_name": {"type": "string", "description": "OBSERVER/PLANNER/LAUNCHER."},

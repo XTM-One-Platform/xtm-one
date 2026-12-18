@@ -194,9 +194,7 @@ def build_token_request(
     body = dict(params)
 
     if provider_uses_basic_auth_token(provider) or provider in _BASIC_AUTH_FORM_PROVIDERS:
-        basic = base64.b64encode(
-            f"{client_id}:{client_secret}".encode()
-        ).decode("ascii")
+        basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode("ascii")
         headers["Authorization"] = f"Basic {basic}"
         if provider in _BASIC_AUTH_FORM_PROVIDERS:
             return {"data": body, "headers": headers}
@@ -375,9 +373,7 @@ async def build_authorize_url_for_integration(
         # Generate code_verifier (43-128 chars, URL-safe) and derive code_challenge.
         code_verifier = secrets.token_urlsafe(64)[:96]
         code_challenge = (
-            base64.urlsafe_b64encode(
-                hashlib.sha256(code_verifier.encode("ascii")).digest()
-            )
+            base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
             .rstrip(b"=")
             .decode("ascii")
         )
@@ -581,9 +577,7 @@ async def exchange_code_for_tokens_with_integration(
     # build_token_request() applies the provider-specific auth style — e.g.
     # Notion needs HTTP Basic auth + a JSON body (it rejects credentials-in-body
     # with 401 invalid_client), while most providers use a form-encoded body.
-    request_kwargs = build_token_request(
-        integration.provider, client_id, client_secret, params
-    )
+    request_kwargs = build_token_request(integration.provider, client_id, client_secret, params)
 
     await assert_token_endpoint_allowed(token_url)
     client_options: dict[str, Any] = {}

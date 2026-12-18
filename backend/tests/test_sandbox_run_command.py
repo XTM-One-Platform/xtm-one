@@ -187,13 +187,22 @@ SARIF = json.dumps(
                         "ruleId": "F401",
                         "level": "warning",
                         "message": {"text": "unused import"},
-                        "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/x.py"}, "region": {"startLine": 3}}}],
+                        "locations": [
+                            {"physicalLocation": {"artifactLocation": {"uri": "app/x.py"}, "region": {"startLine": 3}}}
+                        ],
                     },
                     {
                         "ruleId": "E999",
                         "level": "error",
                         "message": {"text": "syntax error"},
-                        "locations": [{"physicalLocation": {"artifactLocation": {"uri": "file:///w/app/y.py"}, "region": {"startLine": 1}}}],
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "file:///w/app/y.py"},
+                                    "region": {"startLine": 1},
+                                }
+                            }
+                        ],
                     },
                 ]
             }
@@ -266,11 +275,22 @@ def test_vitest_checks_print_the_console_and_errors_beside_the_junit_file():
 
 
 def test_findings_are_bounded_and_the_rest_counted():
-    many = {"runs": [{"results": [{"ruleId": f"R{i}", "message": {"text": "m"}} for i in range(checks.MAX_FINDINGS + 7)]}]}
+    many = {
+        "runs": [{"results": [{"ruleId": f"R{i}", "message": {"text": "m"}} for i in range(checks.MAX_FINDINGS + 7)]}]
+    }
     summary = checks.parse_sarif(json.dumps(many))
     assert len(summary.findings) == checks.MAX_FINDINGS and summary.more == 7
     text = checks.format_result(
-        check="lint", argv=["x"], cwd="backend", exit_code=1, seconds=1.0, timed_out=False, stdout="", stderr="", run_dir="workspace/.xtm/runs/a", report=summary
+        check="lint",
+        argv=["x"],
+        cwd="backend",
+        exit_code=1,
+        seconds=1.0,
+        timed_out=False,
+        stdout="",
+        stderr="",
+        run_dir="workspace/.xtm/runs/a",
+        report=summary,
     )
     assert "... 7 more in the report file" in text and "(no output)" in text
 
@@ -358,7 +378,15 @@ class _Container:
             if argv[0] == "python":
                 argv[0] = sys.executable
             try:
-                done = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, check=False, timeout=opts.timeout.total_seconds())  # noqa: S603
+                done = subprocess.run(  # noqa: S603
+                    argv,
+                    cwd=cwd,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=opts.timeout.total_seconds(),
+                )
             except subprocess.TimeoutExpired:
                 return SimpleNamespace(exit_code=-1, logs=SimpleNamespace(stdout=[], stderr=[]))
         return SimpleNamespace(
@@ -411,7 +439,9 @@ def api(monkeypatch, tmp_path):
 
 def _workspace() -> WorkspaceSession:
     scope = WorkspaceScope(user_id=uuid.UUID(int=7), conversation_id=uuid.uuid4())
-    return WorkspaceSession(scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200))
+    return WorkspaceSession(
+        scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200)
+    )
 
 
 SARIF_WRITER = (
@@ -501,7 +531,9 @@ async def test_a_declared_check_runs_in_its_cwd_with_the_report_parsed_and_the_o
 
     outcome = await commands.run_command(command, workspace=workspace, sandbox_api=api)
     assert outcome.exit_code == 1 and not outcome.timed_out and outcome.container == "new"
-    assert outcome.report is not None and [f.render() for f in outcome.report.findings] == ["app/x.py:2: warning [F401] unused"]
+    assert outcome.report is not None and [f.render() for f in outcome.report.findings] == [
+        "app/x.py:2: warning [F401] unused"
+    ]
     text = outcome.text
     assert text.startswith("lint: exit 1 in ") and "sarif: 1 finding(s)" in text and "stdout:\none finding" in text
     (container,) = api.containers.values()
@@ -537,7 +569,9 @@ async def test_a_finished_long_check_gives_its_container_back_to_the_idle_window
     # The run lifetime (timeout + margin) is for the command; once it ended the container
     # keeps only the idle window, so a 30 s run of an 1800 s check does not hold a Pool slot for 31 min.
     workspace = _workspace()
-    await workspace.put_tree([("co/.xtm-one/checks.toml", b'[check.long]\nargv = ["python", "-c", "print(1)"]\ntimeout = 1800\n')])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", b'[check.long]\nargv = ["python", "-c", "print(1)"]\ntimeout = 1800\n')]
+    )
     first = await commands.run_command(await _resolve(workspace, check="long"), workspace=workspace, sandbox_api=api)
     assert first.exit_code == 0
     (container,) = api.containers.values()
@@ -550,7 +584,9 @@ async def test_a_finished_long_check_gives_its_container_back_to_the_idle_window
 
 async def test_a_short_check_keeps_the_idle_window_without_a_second_renew(api):
     workspace = _workspace()
-    await workspace.put_tree([("co/.xtm-one/checks.toml", b'[check.a]\nargv = ["python", "-c", "print(1)"]\ntimeout = 10\n')])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", b'[check.a]\nargv = ["python", "-c", "print(1)"]\ntimeout = 10\n')]
+    )
     outcome = await commands.run_command(await _resolve(workspace, check="a"), workspace=workspace, sandbox_api=api)
     assert outcome.exit_code == 0
     (container,) = api.containers.values()
@@ -574,7 +610,14 @@ async def test_the_container_is_kept_per_image_and_found_again(api):
 async def test_a_check_past_its_timeout_is_stopped_and_the_container_discarded(api, monkeypatch):
     monkeypatch.setattr(commands, "HARD_TIMEOUT_MARGIN", 5)
     workspace = _workspace()
-    await workspace.put_tree([("co/.xtm-one/checks.toml", b'[check.slow]\nargv = ["python", "-c", "import time; time.sleep(30)"]\ntimeout = 1\n')])
+    await workspace.put_tree(
+        [
+            (
+                "co/.xtm-one/checks.toml",
+                b'[check.slow]\nargv = ["python", "-c", "import time; time.sleep(30)"]\ntimeout = 1\n',
+            )
+        ]
+    )
     outcome = await commands.run_command(await _resolve(workspace, check="slow"), workspace=workspace, sandbox_api=api)
     assert outcome.timed_out and outcome.text.startswith("slow: timed out")
     assert "exceeded its timeout (1s)" in outcome.text and "process group" in outcome.text
@@ -642,7 +685,9 @@ async def test_a_command_longer_than_the_call_answers_running_and_is_waited_for_
     """The call returns within its budget with a run_id; a poll with it returns the exit, the output and the changes."""
     workspace = _workspace()
     script = "import time; time.sleep(2); open('built.txt', 'w').write('x'); print('installed')"
-    await workspace.put_tree([("co/.xtm-one/checks.toml", f'[check.install]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", f'[check.install]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())]
+    )
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.3)
     first = await commands.run_command(await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api)
     assert first.running and first.run_id and not first.refused
@@ -680,7 +725,11 @@ async def test_another_command_on_a_busy_container_is_a_plain_answer_naming_the_
     assert first.running and first.run_id
     other = await commands.run_command(await _resolve(workspace, check="quick"), workspace=workspace, sandbox_api=api)
     assert other.busy and not other.refused and other.run_id == first.run_id
-    assert not other.text.startswith("Error") and f'run_id="{first.run_id}"' in other.text and "quick did not start" in other.text
+    assert (
+        not other.text.startswith("Error")
+        and f'run_id="{first.run_id}"' in other.text
+        and "quick did not start" in other.text
+    )
     record = await workspace.record(create=False)
     assert commands.in_flight_lines(record.kernel_state) == [
         f"slow on image 'python', run_id {first.run_id}, running for {commands._since(record.kernel_state['commands']['python']['run']):.0f} s"
@@ -714,14 +763,23 @@ async def test_a_lock_held_by_an_exited_run_is_collected_and_the_other_check_sta
 async def test_a_held_run_whose_result_was_saved_is_released_by_its_poll(api, monkeypatch):
     """The record still names a run whose result is saved (its clear was lost): the poll answers it and frees the image."""
     workspace = _workspace()
-    await workspace.put_tree([("co/.xtm-one/checks.toml", b'[check.quick]\nargv = ["python", "-c", "print(\'hello-run\')"]\n')])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", b'[check.quick]\nargv = ["python", "-c", "print(\'hello-run\')"]\n')]
+    )
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
     done = await commands.run_command(await _resolve(workspace, check="quick"), workspace=workspace, sandbox_api=api)
     assert done.exit_code == 0 and done.run_id, done.text
-    stale = {"run_id": done.run_id, "started_at": time.time(), "container": "reused", "command": commands._command_record(done.command)}
+    stale = {
+        "run_id": done.run_id,
+        "started_at": time.time(),
+        "container": "reused",
+        "command": commands._command_record(done.command),
+    }
     await commands._remember_run(workspace, done.command.image, stale)  # the clear that a lost worker never wrote
     again = await commands.poll_run(done.run_id, workspace=workspace, sandbox_api=api)
-    assert not again.refused and not again.lost and again.exit_code == 0 and "ended (exit code 0" in again.text, again.text
+    assert not again.refused and not again.lost and again.exit_code == 0 and "ended (exit code 0" in again.text, (
+        again.text
+    )
     assert commands.in_flight_lines(await workspace.latest_kernel_state()) == []
     assert await commands._held_run(workspace, done.command.image) is None
 
@@ -730,7 +788,9 @@ async def test_a_stop_after_a_container_restart_answers_lost_never_an_error(api,
     """The run's container went with a restart and the call asked to stop it: lost (no Error) and nothing reruns."""
     workspace = _workspace()
     slow = "import time; time.sleep(5); print('slow')"
-    await workspace.put_tree([("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(slow)}]\n'.encode())])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(slow)}]\n'.encode())]
+    )
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.3)
     first = await commands.run_command(await _resolve(workspace, check="slow"), workspace=workspace, sandbox_api=api)
     assert first.running and first.run_id
@@ -902,8 +962,12 @@ async def test_two_concurrent_checks_lost_to_one_restart_are_both_rerun(api, mon
     )
     await workspace.put_tree([("co/.xtm-one/checks.toml", checks.encode())])
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.3)
-    first = await commands.run_command(await _resolve(workspace, check="a"), workspace=workspace, sandbox_api=api, background=True)
-    second = await commands.run_command(await _resolve(workspace, check="b"), workspace=workspace, sandbox_api=api, background=True)
+    first = await commands.run_command(
+        await _resolve(workspace, check="a"), workspace=workspace, sandbox_api=api, background=True
+    )
+    second = await commands.run_command(
+        await _resolve(workspace, check="b"), workspace=workspace, sandbox_api=api, background=True
+    )
     assert first.running and second.running and first.run_id != second.run_id
     for container in list(api.containers.values()):
         await container.kill()
@@ -919,7 +983,9 @@ async def test_a_rerun_that_could_not_start_is_tried_again_by_the_next_poll(api,
     """The new container's create failed right after the restart: the lost run stays known and the next poll reruns it."""
     workspace = _workspace()
     script = "import os, time; time.sleep(0 if os.path.exists('again') else 5); print('rerun-done')"
-    await workspace.put_tree([("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())]
+    )
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.3)
     first = await commands.run_command(await _resolve(workspace, check="slow"), workspace=workspace, sandbox_api=api)
     assert first.running and first.run_id
@@ -1159,7 +1225,9 @@ def test_a_stored_command_record_keeps_its_install_check():
 async def test_a_poll_of_a_run_that_ended_meanwhile_answers_its_saved_result(api, monkeypatch):
     """A resumed turn polls a run_id whose result another call already answered: read back from .xtm/runs, no Error."""
     workspace = _workspace()
-    await workspace.put_tree([("co/.xtm-one/checks.toml", b'[check.quick]\nargv = ["python", "-c", "print(\'hello-run\')"]\n')])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", b'[check.quick]\nargv = ["python", "-c", "print(\'hello-run\')"]\n')]
+    )
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
     done = await commands.run_command(await _resolve(workspace, check="quick"), workspace=workspace, sandbox_api=api)
     assert done.exit_code == 0 and done.run_id, done.text
@@ -1172,7 +1240,9 @@ async def test_the_replayed_check_after_a_container_restart_starts_it_anew(api, 
     """The same check asked again by a resumed turn whose run was lost: it runs once more, never refused or busy."""
     workspace = _workspace()
     script = "import os, time; time.sleep(0 if os.path.exists('again') else 5); print('done')"
-    await workspace.put_tree([("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())]
+    )
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.3)
     first = await commands.run_command(await _resolve(workspace, check="slow"), workspace=workspace, sandbox_api=api)
     assert first.running and first.run_id
@@ -1210,9 +1280,19 @@ async def test_the_same_check_asked_after_an_edit_of_its_checkout_runs_on_the_ne
 def test_the_in_flight_lines_skip_a_run_past_its_timeout_and_are_bounded():
     now = time.time()
     run = lambda rid, started, timeout=600: {  # noqa: E731
-        "run": {"run_id": rid, "started_at": started, "command": {"check": "", "argv": ["pytest", "-q", "tests/a.py", "x"], "timeout": timeout}}
+        "run": {
+            "run_id": rid,
+            "started_at": started,
+            "command": {"check": "", "argv": ["pytest", "-q", "tests/a.py", "x"], "timeout": timeout},
+        }
     }
-    state = {"commands": {"python": run("r1", now - 5), "old": run("r2", now - 10_000, timeout=60), "idle": {"sandbox_id": "s"}}}
+    state = {
+        "commands": {
+            "python": run("r1", now - 5),
+            "old": run("r2", now - 10_000, timeout=60),
+            "idle": {"sandbox_id": "s"},
+        }
+    }
     lines = commands.in_flight_lines(state)
     assert len(lines) == 1 and lines[0].startswith("pytest -q tests/a.py on image 'python', run_id r1, running for ")
     many = {"commands": {f"img{i}": run(f"r{i}", now) for i in range(9)}}
@@ -1223,7 +1303,17 @@ def test_the_in_flight_lines_skip_a_run_past_its_timeout_and_are_bounded():
 def test_the_resume_manifest_names_the_commands_still_running_with_their_run_ids():
     from app.services.sandbox_workspace.session import with_commands_in_flight
 
-    state = {"commands": {"python-dev": {"run": {"run_id": "abc123", "started_at": time.time(), "command": {"check": "backend-unit", "timeout": 900}}}}}
+    state = {
+        "commands": {
+            "python-dev": {
+                "run": {
+                    "run_id": "abc123",
+                    "started_at": time.time(),
+                    "command": {"check": "backend-unit", "timeout": 900},
+                }
+            }
+        }
+    }
     text = with_commands_in_flight("co/ (3 files)", state)
     assert text.startswith("co/ (3 files)\n1 sandbox command(s) started before the interruption are still running: ")
     assert "backend-unit on image 'python-dev', run_id abc123" in text and "sandbox_run_command(run_id=...)" in text
@@ -1236,9 +1326,13 @@ async def test_a_background_command_answers_running_at_once_and_is_followed_with
     """background=True: the call answers running with the first lines, a poll waits for the end."""
     workspace = _workspace()
     script = "import time; print('first', flush=True); time.sleep(2); open('bg.txt', 'w').write('x'); print('done')"
-    await workspace.put_tree([("co/.xtm-one/checks.toml", f'[check.bg]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", f'[check.bg]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())]
+    )
     started = time.monotonic()
-    first = await commands.run_command(await _resolve(workspace, check="bg"), workspace=workspace, sandbox_api=api, background=True)
+    first = await commands.run_command(
+        await _resolve(workspace, check="bg"), workspace=workspace, sandbox_api=api, background=True
+    )
     assert first.running and first.run_id and not first.refused, first.text
     assert time.monotonic() - started < 10
     done = await commands.poll_run(first.run_id, workspace=workspace, sandbox_api=api)
@@ -1254,8 +1348,17 @@ async def test_a_running_command_stopped_by_its_run_id_ends_with_its_process_gro
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
         "open('child.pid', 'w').write(str(child.pid)); print('started', flush=True); time.sleep(60)"
     )
-    await workspace.put_tree([("co/.xtm-one/checks.toml", f'[check.long]\nargv = ["python", "-c", {json.dumps(script)}]\ntimeout = 120\n'.encode())])
-    first = await commands.run_command(await _resolve(workspace, check="long"), workspace=workspace, sandbox_api=api, background=True)
+    await workspace.put_tree(
+        [
+            (
+                "co/.xtm-one/checks.toml",
+                f'[check.long]\nargv = ["python", "-c", {json.dumps(script)}]\ntimeout = 120\n'.encode(),
+            )
+        ]
+    )
+    first = await commands.run_command(
+        await _resolve(workspace, check="long"), workspace=workspace, sandbox_api=api, background=True
+    )
     assert first.running, first.text
     # Let the child start and print.
     container = next(iter(api.containers.values()))
@@ -1393,7 +1496,9 @@ async def test_a_failure_before_the_start_names_the_stage_the_size_and_the_time(
     monkeypatch.setattr(remote, "install_tool", broken)
     outcome = await commands.run_command(await _resolve(workspace, check="a"), workspace=workspace, sandbox_api=api)
     assert outcome.refused
-    assert outcome.text.startswith("Error: the workspace could not be put in the container (stage upload, workspace 0.0 MB, ")
+    assert outcome.text.startswith(
+        "Error: the workspace could not be put in the container (stage upload, workspace 0.0 MB, "
+    )
     assert outcome.text.endswith("s): disk full")
 
 
@@ -1421,12 +1526,16 @@ def test_the_install_cache_key_is_the_image_the_directory_the_argv_and_the_lockf
     # The source files and another directory's lockfile do not count; a lockfile change does.
     changed = entries("a" * 64)
     changed["co/src/index.js"] = ManifestEntry(path="co/src/index.js", size=2, sha256="e" * 64, mtime=1.0)
-    changed["co/sub/package-lock.json"] = ManifestEntry(path="co/sub/package-lock.json", size=2, sha256="f" * 64, mtime=1.0)
+    changed["co/sub/package-lock.json"] = ManifestEntry(
+        path="co/sub/package-lock.json", size=2, sha256="f" * 64, mtime=1.0
+    )
     assert commands.install_cache_key(_command("install"), changed) == key
     assert commands.install_cache_key(_command("install"), entries("9" * 64)) != key
     assert commands.install_cache_key(_command("install", argv=("npm", "install")), entries("a" * 64)) != key
     # The check's name is not part of it: the same argv in the same directory on the same locks is the same install.
-    assert commands.install_cache_key(_command("opencti-platform/opencti-graphql:node-install"), entries("a" * 64)) == key
+    assert (
+        commands.install_cache_key(_command("opencti-platform/opencti-graphql:node-install"), entries("a" * 64)) == key
+    )
     assert commands.install_cache_key(_command("install", cwd="co/sub"), entries("a" * 64)) != key
     # Not an install, or nothing pinned: no key.
     assert commands.install_cache_key(_command("node-lint"), entries("a" * 64)) is None
@@ -1469,7 +1578,9 @@ async def test_an_install_with_unchanged_lockfiles_is_answered_from_the_containe
     await workspace.put_tree([("co/.xtm-one/checks.toml", toml), ("co/requirements.txt", b"a==1\n")])
     first = await commands.run_command(await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api)
     assert first.exit_code == 0 and "cached" not in first.text, first.text
-    second = await commands.run_command(await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api)
+    second = await commands.run_command(
+        await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api
+    )
     assert second.exit_code == 0 and "cached: the same lockfiles were installed by run " in second.text
     (container,) = api.containers.values()
     assert len(container.launched) == 1
@@ -1508,7 +1619,9 @@ async def _yarn_like_checkout(workspace, *, install_first: bool = False, install
         f'[check.yarn4]\nargv = ["python", "-c", {json.dumps(_YARN4_FAILED_RUN)}]\n{first}'
         f'[check.yarnsays]\nargv = ["python", "-c", {json.dumps(_YARN_SAYS_NO_INSTALL)}]\n{first}'
     )
-    await workspace.put_tree([("co/.xtm-one/checks.toml", toml.encode()), ("co/yarn.lock", b"# lock\n"), ("co/package.json", b"{}\n")])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", toml.encode()), ("co/yarn.lock", b"# lock\n"), ("co/package.json", b"{}\n")]
+    )
 
 
 async def test_an_install_cache_hit_is_kept_while_the_state_files_it_left_are_there(api):
@@ -1519,7 +1632,9 @@ async def test_an_install_cache_hit_is_kept_while_the_state_files_it_left_are_th
     (container,) = api.containers.values()
     (record,) = (container.root / ".xtm/cache/installs").glob("*.json")
     assert json.loads(record.read_text())["state"] == ["node_modules/.yarn-state.yml"]
-    second = await commands.run_command(await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api)
+    second = await commands.run_command(
+        await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api
+    )
     assert second.exit_code == 0 and "cached: the same lockfiles were installed by run " in second.text
     assert len(container.launched) == 1
 
@@ -1554,7 +1669,9 @@ async def test_a_cache_record_with_no_state_files_keeps_answering_cached(api):
     assert legacy["state"] == []
     legacy.pop("state")
     record.write_text(json.dumps(legacy))
-    second = await commands.run_command(await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api)
+    second = await commands.run_command(
+        await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api
+    )
     assert "cached: the same lockfiles were installed by run " in second.text and len(container.launched) == 1
 
 
@@ -1563,7 +1680,10 @@ async def test_a_failed_check_in_a_node_directory_with_no_install_says_to_run_th
     await _yarn_like_checkout(workspace)
     failed = await commands.run_command(await _resolve(workspace, check="types"), workspace=workspace, sandbox_api=api)
     assert failed.exit_code == 2
-    assert "No installed dependencies in workspace/co in this container (no node_modules or Yarn PnP state): run the checkout's install check first" in failed.text
+    assert (
+        "No installed dependencies in workspace/co in this container (no node_modules or Yarn PnP state): run the checkout's install check first"
+        in failed.text
+    )
     # A passing check gets no hint, and after the install a failure gets none either.
     ok = await commands.run_command(await _resolve(workspace, check="ok"), workspace=workspace, sandbox_api=api)
     assert ok.exit_code == 0 and "No installed dependencies" not in ok.text
@@ -1616,7 +1736,9 @@ async def test_yarns_no_node_modules_message_gives_the_hint_even_with_state_file
     workspace = _workspace()
     await _yarn_like_checkout(workspace)
     await commands.run_command(await _resolve(workspace, check="install"), workspace=workspace, sandbox_api=api)
-    failed = await commands.run_command(await _resolve(workspace, check="yarnsays"), workspace=workspace, sandbox_api=api)
+    failed = await commands.run_command(
+        await _resolve(workspace, check="yarnsays"), workspace=workspace, sandbox_api=api
+    )
     assert failed.exit_code == 1 and "run the checkout's install check first" in failed.text, failed.text
 
 
@@ -1760,13 +1882,18 @@ def test_fallback_is_read_for_an_install_check_only():
 async def test_an_install_that_fails_as_its_fallback_declares_runs_again_on_the_fallback_image(api, tmp_path):
     workspace = _workspace()
     toml = _fallback_toml(tmp_path / "marker")
-    await workspace.put_tree([("co/.xtm-one/checks.toml", toml.encode()), ("co/yarn.lock", b"# lock\n"), ("co/package.json", b"{}\n")])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", toml.encode()), ("co/yarn.lock", b"# lock\n"), ("co/package.json", b"{}\n")]
+    )
     command = await _resolve(workspace, check="web-install")
     assert command.fallback_image == "python" and command.fallback_configured
     outcome = await commands.run_with_fallback(command, workspace=workspace, sandbox_api=api)
     assert outcome.exit_code == 0, outcome.text
     assert outcome.text.startswith("web-install failed on python-dev (output in "), outcome.text
-    assert ": lock newer than the image. Ran web-install again on python, the fallback web-install declares." in outcome.text
+    assert (
+        ": lock newer than the image. Ran web-install again on python, the fallback web-install declares."
+        in outcome.text
+    )
     assert sorted(c.image for c in api.containers.values()) == ["python", "python-dev"]
 
 
@@ -1792,7 +1919,9 @@ async def test_a_background_install_that_fails_as_its_fallback_declares_falls_ba
 async def test_a_check_whose_install_first_falls_back_runs_with_its_install_on_the_fallback_image(api, tmp_path):
     workspace = _workspace()
     toml = _fallback_toml(tmp_path / "marker")
-    await workspace.put_tree([("co/.xtm-one/checks.toml", toml.encode()), ("co/yarn.lock", b"# lock\n"), ("co/package.json", b"{}\n")])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", toml.encode()), ("co/yarn.lock", b"# lock\n"), ("co/package.json", b"{}\n")]
+    )
     command = await _resolve(workspace, check="web-unit")
     assert command.install is not None and command.fallback_image == "python"
     outcome = await commands.run_with_fallback(command, workspace=workspace, sandbox_api=api)
@@ -1806,8 +1935,12 @@ async def test_an_install_that_passes_on_its_own_image_never_falls_back(api, tmp
     marker = tmp_path / "marker"
     marker.write_text("x")
     workspace = _workspace()
-    await workspace.put_tree([("co/.xtm-one/checks.toml", _fallback_toml(marker).encode()), ("co/yarn.lock", b"# lock\n")])
-    outcome = await commands.run_with_fallback(await _resolve(workspace, check="web-install"), workspace=workspace, sandbox_api=api)
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", _fallback_toml(marker).encode()), ("co/yarn.lock", b"# lock\n")]
+    )
+    outcome = await commands.run_with_fallback(
+        await _resolve(workspace, check="web-install"), workspace=workspace, sandbox_api=api
+    )
     assert outcome.exit_code == 0 and "fallback" not in outcome.text, outcome.text
     assert [c.image for c in api.containers.values()] == ["python-dev"]
 
@@ -2037,7 +2170,14 @@ async def test_the_probe_answers_only_relative_paths_inside_its_root(api):
     (container.root / "workspace/secret").write_text("x")
     root = f"{_CONTAINER_TMP}/workspace/co"
     found = await remote.probe_files(
-        container, root, ["node_modules/.yarn-state.yml", "node_modules/.modules.yaml", "../secret", f"{_CONTAINER_TMP}/workspace/secret"]
+        container,
+        root,
+        [
+            "node_modules/.yarn-state.yml",
+            "node_modules/.modules.yaml",
+            "../secret",
+            f"{_CONTAINER_TMP}/workspace/secret",
+        ],
     )
     assert found == {"node_modules/.yarn-state.yml"}
 
@@ -2045,7 +2185,9 @@ async def test_the_probe_answers_only_relative_paths_inside_its_root(api):
 async def test_a_container_that_cannot_be_created_is_reported_with_its_stage(api):
     """The create stage is named (with the image key and the time spent), apart from the upload."""
     workspace = _workspace()
-    await workspace.put_tree([("co/.xtm-one/checks.toml", b'[check.a]\nargv = ["python", "-c", "print(1)"]\nimage = "python-dev"\n')])
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", b'[check.a]\nargv = ["python", "-c", "print(1)"]\nimage = "python-dev"\n')]
+    )
 
     async def refuse(_image, _lifetime):
         raise RuntimeError("Create sandbox failed: HTTP 504")
@@ -2053,7 +2195,9 @@ async def test_a_container_that_cannot_be_created_is_reported_with_its_stage(api
     api.create = refuse
     outcome = await commands.run_command(await _resolve(workspace, check="a"), workspace=workspace, sandbox_api=api)
     assert outcome.refused
-    assert outcome.text.startswith("Error: the command container could not be created (stage create, image key 'python-dev', ")
+    assert outcome.text.startswith(
+        "Error: the command container could not be created (stage create, image key 'python-dev', "
+    )
     assert "the workspace was not sent yet" in outcome.text and outcome.text.endswith("Create sandbox failed: HTTP 504")
 
 
@@ -2272,8 +2416,18 @@ async def test_an_undeclared_check_or_argv_is_refused_with_the_declared_list(api
     workspace = _workspace()
     with pytest.raises(checks.ChecksError, match="declares no check"):
         await _resolve(workspace, check="a")
-    await workspace.put_tree([("co/.xtm-one/checks.toml", b'[check.a]\nargv = ["python", "-c", "print(1)"]\ncwd = "x"\n[check.b]\nargv = ["echo"]\nimage = "nodejs-dev"\n')])
-    with pytest.raises(checks.ChecksError, match=r"'zzz' is not a check of workspace/co/\. Declared in workspace/co/\.xtm-one/checks\.toml:\n- a: python -c print\(1\) in x/\n- b: echo"):
+    await workspace.put_tree(
+        [
+            (
+                "co/.xtm-one/checks.toml",
+                b'[check.a]\nargv = ["python", "-c", "print(1)"]\ncwd = "x"\n[check.b]\nargv = ["echo"]\nimage = "nodejs-dev"\n',
+            )
+        ]
+    )
+    with pytest.raises(
+        checks.ChecksError,
+        match=r"'zzz' is not a check of workspace/co/\. Declared in workspace/co/\.xtm-one/checks\.toml:\n- a: python -c print\(1\) in x/\n- b: echo",
+    ):
         await _resolve(workspace, check="zzz")
     with pytest.raises(checks.ChecksError, match="image key 'nodejs-dev', which OPENSANDBOX_IMAGES does not configure"):
         await _resolve(workspace, check="b")
@@ -2281,7 +2435,9 @@ async def test_an_undeclared_check_or_argv_is_refused_with_the_declared_list(api
         await _resolve(workspace, argv=["python", "-c", "print(1)"])
     with pytest.raises(checks.ChecksError, match="not both"):
         await _resolve(workspace, check="a", argv=["x"], allow_argv=True)
-    command = await _resolve(workspace, argv=["python", "-c", "print('free')"], cwd="x", allow_argv=True, max_timeout=20)
+    command = await _resolve(
+        workspace, argv=["python", "-c", "print('free')"], cwd="x", allow_argv=True, max_timeout=20
+    )
     assert command.check == "" and command.cwd == "co/x" and command.timeout == 20 and command.label == "argv"
     assert (await _resolve(workspace, check="a", max_timeout=7)).timeout == 7
 
@@ -2294,7 +2450,10 @@ async def test_the_check_listing_is_an_answer_with_image_report_and_services():
     await workspace.put_tree([("co/.xtm-one/checks.toml", toml.encode())])
     listing = await commands.list_checks(workspace, checkout="co", known_images={"python"})
     assert listing.startswith("Declared in workspace/co/.xtm-one/checks.toml:"), listing
-    assert "- lint (a linter): python -c print('lint') in backend/ [image python-dev] [report sarif: .xtm/lint.sarif]" in listing
+    assert (
+        "- lint (a linter): python -c print('lint') in backend/ [image python-dev] [report sarif: .xtm/lint.sarif]"
+        in listing
+    )
     assert "- unit: python -c print('unit') [report junit: .xtm/unit.xml]" in listing
     assert "- plain: python -c print('plain')\n" in listing
     assert "Services it declares (sandbox_start_service):\n- db: port 5432" in listing
@@ -2336,7 +2495,9 @@ def test_the_tool_is_offered_on_the_opensandbox_backend_only(monkeypatch):
 def test_every_command_image_runs_the_workspace_helper_as_python():
     """remote.py runs its helper as ``python ...`` in every command container: the nodejs-dev stage must ship it, without pip."""
     assert "python {TOOL_PATH}" in Path(remote.__file__).read_text(encoding="utf-8")
-    text = (Path(__file__).resolve().parents[2] / "backend" / "sandbox" / "Dockerfile.sandbox.dev").read_text(encoding="utf-8")
+    text = (Path(__file__).resolve().parents[2] / "backend" / "sandbox" / "Dockerfile.sandbox.dev").read_text(
+        encoding="utf-8"
+    )
     stage = text.split(" AS nodejs-dev", 1)[1]
     assert "ln -s python3.14 /usr/local/bin/python " in stage
     assert "! python -m pip --version" in stage and "site-packages/pip*" in stage
@@ -2348,7 +2509,17 @@ def test_every_command_image_runs_the_workspace_helper_as_python():
 def test_the_repository_declares_its_own_checks():
     text = (Path(__file__).resolve().parents[2] / checks.CHECKS_FILE).read_text(encoding="utf-8")
     specs = checks.load_checks(text)
-    assert {"backend-lint", "backend-types", "backend-unit", "frontend-types", "frontend-e2e-types", "frontend-lint", "frontend-i18n", "frontend-unit", "frontend-node-unit"} <= set(specs)
+    assert {
+        "backend-lint",
+        "backend-types",
+        "backend-unit",
+        "frontend-types",
+        "frontend-e2e-types",
+        "frontend-lint",
+        "frontend-i18n",
+        "frontend-unit",
+        "frontend-node-unit",
+    } <= set(specs)
     assert specs["frontend-e2e-types"].argv == ("yarn", "typecheck", "-p", "tests_e2e")
     assert {"backend-format", "backend-alembic-heads", "frontend-knip", "github-scripts-node-test"} <= set(specs)
     assert specs["backend-lint"].report == "sarif" and specs["backend-unit"].report == "junit"
@@ -2393,8 +2564,14 @@ def test_the_office_addin_checks_run_npm_on_the_registry_image_without_scripts()
     specs = checks.load_checks((root / checks.CHECKS_FILE).read_text(encoding="utf-8"))
     for name in ("office-addin-lock-update", "office-addin-install", "office-addin-check"):
         assert specs[name].cwd == "apps/microsoft-office" and specs[name].image == "toolchain-node"
-    assert "--ignore-scripts" in specs["office-addin-lock-update"].argv and "--package-lock-only" in specs["office-addin-lock-update"].argv
-    assert specs["office-addin-install"].argv[:2] == ("npm", "ci") and "--ignore-scripts" in specs["office-addin-install"].argv
+    assert (
+        "--ignore-scripts" in specs["office-addin-lock-update"].argv
+        and "--package-lock-only" in specs["office-addin-lock-update"].argv
+    )
+    assert (
+        specs["office-addin-install"].argv[:2] == ("npm", "ci")
+        and "--ignore-scripts" in specs["office-addin-install"].argv
+    )
     assert specs["office-addin-check"].argv == ("npm", "run", "check")
 
 
@@ -2454,7 +2631,9 @@ def test_the_node_test_files_are_a_declared_check():
     """The frontend's node:test files (excluded from vitest) run in the sandbox through the same script as CI's test:unit."""
     root = Path(__file__).resolve().parents[2]
     spec = checks.load_checks((root / checks.CHECKS_FILE).read_text(encoding="utf-8"))["frontend-node-unit"]
-    assert spec.argv == ("node", "scripts/node-test-files.mjs") and spec.cwd == "frontend" and spec.image == "nodejs-dev"
+    assert (
+        spec.argv == ("node", "scripts/node-test-files.mjs") and spec.cwd == "frontend" and spec.image == "nodejs-dev"
+    )
     package = (root / "frontend" / "package.json").read_text(encoding="utf-8")
     assert '"test:unit": "node scripts/node-test-files.mjs && vitest run"' in package
     script = (root / "frontend" / "scripts" / "node-test-files.mjs").read_text(encoding="utf-8")
@@ -2469,7 +2648,9 @@ def test_the_snapshot_and_fixture_update_is_a_declared_check():
     root = Path(__file__).resolve().parents[2]
     specs = checks.load_checks((root / checks.CHECKS_FILE).read_text(encoding="utf-8"))
     spec = specs["frontend-unit-update"]
-    assert spec.argv == ("yarn", "vitest", "run", "--update=all") and spec.cwd == "frontend" and spec.image == "nodejs-dev"
+    assert (
+        spec.argv == ("yarn", "vitest", "run", "--update=all") and spec.cwd == "frontend" and spec.image == "nodejs-dev"
+    )
     assert dict(spec.env) == {"ARCHITECTURE_FIXTURE": "write"} and spec.default_args == ()
     assert not any(arg.startswith("--update") or arg == "-u" for arg in specs["frontend-unit"].argv)
     assert not specs["frontend-unit"].env

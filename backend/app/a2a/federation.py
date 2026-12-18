@@ -123,6 +123,7 @@ _ENTRA_ALGORITHMS = ["RS256"]
 #: on Microsoft being unreachable when the answer is going to be a refusal.
 _JWKS_FETCH_TIMEOUT_SECONDS = 5
 
+
 def tenant_jwks_url(tenant_id: uuid.UUID | str) -> str:
     """The discovery URL for *tenant_id*'s signing keys.
 
@@ -189,9 +190,7 @@ async def verify_entra_token(
         # diagnosed. Naming the presented claim is safe: PyJWT verifies the
         # signature before validating claims, so the ``aud`` below comes from
         # a token genuinely signed by the pinned tenant.
-        presented = jwt.decode(token, options={"verify_signature": False}).get(
-            "aud"
-        )
+        presented = jwt.decode(token, options={"verify_signature": False}).get("aud")
         logger.warning(
             "A2A Entra token rejected: audience mismatch — the token carries "
             "aud=%r, the pinned audience is %r; align the federation "
@@ -281,9 +280,7 @@ def parse_entra_pins(extra_config: dict[str, Any] | None) -> EntraPins:
         try:
             return uuid.UUID(raw)
         except ValueError:
-            raise EntraPinsError(
-                f"The integration's {label} is not a GUID."
-            ) from None
+            raise EntraPinsError(f"The integration's {label} is not a GUID.") from None
 
     tenant_id = _guid("tenant_id", "partner tenant (directory) ID")
     client_id = _guid("client_id", "allowed caller (client) ID")
@@ -310,9 +307,7 @@ def parse_entra_pins(extra_config: dict[str, Any] | None) -> EntraPins:
 _MAX_BOUND_CONFIGS = 8
 
 
-async def load_entra_pins(
-    db: AsyncSession, integration_id: uuid.UUID
-) -> EntraPins | None:
+async def load_entra_pins(db: AsyncSession, integration_id: uuid.UUID) -> EntraPins | None:
     """Resolve one bound integration into its pins, for the auth path.
 
     Fail-closed and silent, like :func:`verify_entra_token`: a deleted row,
@@ -328,15 +323,10 @@ async def load_entra_pins(
     from app.models.integration import Integration
     from app.services.vault import reveal_json_field
 
-    integration = (
-        await db.execute(
-            select(Integration).where(Integration.id == integration_id)
-        )
-    ).scalar_one_or_none()
+    integration = (await db.execute(select(Integration).where(Integration.id == integration_id))).scalar_one_or_none()
     if integration is None or integration.provider != providers.ENTRA_A2A_PROVIDER:
         logger.warning(
-            "A2A Entra federation binding %s does not resolve to an %s "
-            "integration; skipping",
+            "A2A Entra federation binding %s does not resolve to an %s integration; skipping",
             integration_id,
             providers.ENTRA_A2A_PROVIDER,
         )
@@ -355,8 +345,7 @@ async def load_entra_pins(
         return None
     except Exception:
         logger.warning(
-            "A2A Entra federation integration %s has an unreadable config; "
-            "refusing",
+            "A2A Entra federation integration %s has an unreadable config; refusing",
             integration_id,
         )
         return None
@@ -400,9 +389,7 @@ def narrow_by_claimed_tenant(token: str, pins: list[EntraPins]) -> list[EntraPin
     return [p for p in pins if str(p.tenant_id).lower() == claimed] or pins
 
 
-async def load_agent_entra_pins(
-    db: AsyncSession, agent_id: uuid.UUID
-) -> list[EntraPins]:
+async def load_agent_entra_pins(db: AsyncSession, agent_id: uuid.UUID) -> list[EntraPins]:
     """Resolve every usable federation config bound to *agent_id*.
 
     Reads the agent's ordinary ``integration_bindings`` under the
@@ -416,9 +403,7 @@ async def load_agent_entra_pins(
 
     from app.models.agent import Agent
 
-    agent = (
-        await db.execute(select(Agent).where(Agent.id == agent_id))
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
     if agent is None:
         return []
     ids = providers.bound_integration_ids(agent, providers.ENTRA_A2A_PROVIDER)

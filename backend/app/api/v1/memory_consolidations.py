@@ -60,9 +60,9 @@ _UNDO_REFUSED = "This consolidation can no longer be undone."
 
 
 async def _serialize(db: AsyncSession, rows: list[MemoryConsolidation]) -> list[dict]:
-    entry_ids = {
-        uuid.UUID(entry_id) for row in rows for entry_id in row.before_entry_ids
-    } | {row.after_entry_id for row in rows if row.after_entry_id is not None}
+    entry_ids = {uuid.UUID(entry_id) for row in rows for entry_id in row.before_entry_ids} | {
+        row.after_entry_id for row in rows if row.after_entry_id is not None
+    }
     entries = (
         {
             entry.id: entry
@@ -75,9 +75,7 @@ async def _serialize(db: AsyncSession, rows: list[MemoryConsolidation]) -> list[
     )
     agent_ids = {row.agent_id for row in rows}
     names = (
-        dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all())
-        if agent_ids
-        else {}
+        dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()) if agent_ids else {}
     )
     restorable_after = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
 

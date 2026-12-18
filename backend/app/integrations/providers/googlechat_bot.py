@@ -67,9 +67,7 @@ def build_tools(
     # Publish channel whitelist — when set, restricts sends to these spaces.
     _publish_channels: list[dict] | None = _kwargs.get("publish_channels")
     _allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _publish_channels if ch.get("id")}
-        if _publish_channels
-        else None
+        {ch["id"] for ch in _publish_channels if ch.get("id")} if _publish_channels else None
     )
 
     async def _auth_headers() -> dict[str, str] | None:
@@ -80,9 +78,7 @@ def build_tools(
 
     # ── Write tools ───────────────────────────────────────────────────────
 
-    async def send_googlechat_bot_message(
-        space: str, text: str, thread_name: str = ""
-    ) -> str:
+    async def send_googlechat_bot_message(space: str, text: str, thread_name: str = "") -> str:
         """Send a text message to a Google Chat space as the bot."""
         resource = _space_resource(space)
         if not _SPACE_RE.match(resource):
@@ -90,10 +86,7 @@ def build_tools(
         if not is_publish_allowed(resource, _allowed_ids) and not is_publish_allowed(
             resource.removeprefix("spaces/"), _allowed_ids
         ):
-            return (
-                f"Access denied: space {space} is not in the publish channels "
-                "list for this channel bot."
-            )
+            return f"Access denied: space {space} is not in the publish channels list for this channel bot."
         headers = await _auth_headers()
         if headers is None:
             return "Failed to acquire a Google Chat access token — check the service account key."
@@ -179,22 +172,14 @@ def build_tools(
         """Delete a message previously sent by the bot."""
         message_name = (message_name or "").strip()
         if not _MESSAGE_RE.match(message_name):
-            return (
-                f"Invalid message name: {message_name!r} "
-                "(expected spaces/XXX/messages/YYY)."
-            )
+            return f"Invalid message name: {message_name!r} (expected spaces/XXX/messages/YYY)."
         # The space component of the message name is subject to the same
         # publish whitelist as sends (deleting is a write to the space).
         space_resource = "/".join(message_name.split("/")[:2])
-        if not is_publish_allowed(
-            space_resource, _allowed_ids
-        ) and not is_publish_allowed(
+        if not is_publish_allowed(space_resource, _allowed_ids) and not is_publish_allowed(
             space_resource.removeprefix("spaces/"), _allowed_ids
         ):
-            return (
-                f"Access denied: space {space_resource} is not in the publish "
-                "channels list for this channel bot."
-            )
+            return f"Access denied: space {space_resource} is not in the publish channels list for this channel bot."
         headers = await _auth_headers()
         if headers is None:
             return "Failed to acquire a Google Chat access token — check the service account key."

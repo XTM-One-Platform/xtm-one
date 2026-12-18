@@ -740,8 +740,7 @@ def _stage_persona(d: dict) -> str:
         "closing clause or the recommended_action), never in the headline. Many "
         "orgs run only one product, so missing data must never be the verdict.\n\n"
         "Write for a CISO: crisp, specific, prioritized. Output ONLY a JSON "
-        "object matching your configured output schema - no prose outside it.\n"
-        + _STAGE_STORED_RULE
+        "object matching your configured output schema - no prose outside it.\n" + _STAGE_STORED_RULE
     )
 
 
@@ -928,8 +927,14 @@ def default_assistant_tools(*groups: str, sub_suites: tuple[str, ...] = ()) -> d
     *groups* and *sub_suites*, the web reader, the platform builder and the media tools."""
     return seed_selection(
         (*groups, *DEFAULT_ASSISTANT_MEDIA_GROUPS),
-        sub_suites=("web_fetch", *sub_suites, *DEFAULT_ASSISTANT_PLATFORM_SUB_SUITES, *DEFAULT_ASSISTANT_MEDIA_SUB_SUITES),
+        sub_suites=(
+            "web_fetch",
+            *sub_suites,
+            *DEFAULT_ASSISTANT_PLATFORM_SUB_SUITES,
+            *DEFAULT_ASSISTANT_MEDIA_SUB_SUITES,
+        ),
     )
+
 
 #: The skills every default assistant carries (#12343): the fleet practices and
 #: the fleet health advisory (until now an orchestrator's alone) and the craft
@@ -1002,12 +1007,7 @@ BUILTIN_AGENTS: list[dict] = [
         "disable_chat": False,
         "max_iterations": DEFAULT_MAX_ITERATIONS,
         "tags": ["builtin", "xtm-one", "assistant", "documentation"],
-        "handover_agent_slugs": [
-            "opencti-assistant",
-            "openaev-assistant",
-            "opencrq-assistant",
-            "ctem-assistant"
-        ],
+        "handover_agent_slugs": ["opencti-assistant", "openaev-assistant", "opencrq-assistant", "ctem-assistant"],
         "handover_type_slugs": {
             "opencti-assistant": "transfer",
             "openaev-assistant": "transfer",
@@ -1827,9 +1827,7 @@ BUILTIN_AGENTS: list[dict] = [
         "memory_medium_term_enabled": False,
         "memory_persistent_enabled": False,
         "memory_user_enabled": False,
-        "supported_intents": {
-            "aev.phishing_landing_page_html_generator": {"aev": 0}
-        },
+        "supported_intents": {"aev.phishing_landing_page_html_generator": {"aev": 0}},
     },
     {
         "slug": "aev-detection-rules-generator",
@@ -1897,8 +1895,7 @@ BUILTIN_AGENTS: list[dict] = [
         "persona": "remediation-crowdstrike-rule-generator",
         "name": "CrowdStrike Rule Generator",
         "description": (
-            "Generates production-ready CrowdStrike Custom IOA rules "
-            "from malware analysis and rule type configuration."
+            "Generates production-ready CrowdStrike Custom IOA rules from malware analysis and rule type configuration."
         ),
         "icon": "Flame",
         "disable_chat": True,
@@ -1914,8 +1911,7 @@ BUILTIN_AGENTS: list[dict] = [
         "persona": "remediation-splunk-rule-generator",
         "name": "Splunk SPL Rule Generator",
         "description": (
-            "Generates production-ready Splunk SPL detection queries "
-            "from malware analysis and rule type configuration."
+            "Generates production-ready Splunk SPL detection queries from malware analysis and rule type configuration."
         ),
         "icon": "Database",
         "disable_chat": True,
@@ -2003,15 +1999,13 @@ BUILTIN_AGENTS: list[dict] = [
             "source": "integration",
             "provider": "filigran_ai",
             "tool_name": "extract_stix",
-         },
+        },
         "supported_intents": {"cti.stix_harvester": {"cti": 10}},
     },
-
-
     {
-      "slug": "cti-stix-harvester",
-      "persona": "cti-stix-harvester",
-      "name": "CTI STIX Harvester",
+        "slug": "cti-stix-harvester",
+        "persona": "cti-stix-harvester",
+        "name": "CTI STIX Harvester",
         "description": (
             "Extract cyber threat intelligence from documents and return only "
             "a valid STIX 2.1 bundle JSON, grounded in source evidence."
@@ -3562,7 +3556,9 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             + " Step 2, read: the result arrives as ctem_case.validation_finished on "
             "the case loop, which writes it with record_ctem_case_validation (kind retest): a negative "
             "validation is inconclusive unless it proves the fixed version (conclusive true), so "
-            "the case stays open; failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            "the case stays open; failed reopens it. "
+            + CTEM_EXPOSURE_SOURCE_RULE
+            + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
             "Never wait for the result in this run. When the "
@@ -3959,7 +3955,9 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "confirms the observation but reports no weakness is not_exposed, evidence_type "
             "validation, weakness false, never failed; its note is short markdown: one bold outcome line, "
             "then at most 5 bullets of the facts that decide it, no raw ids, no code statuses) and "
-            "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            "move the case's work item to its next step. "
+            + CTEM_EXPOSURE_SOURCE_RULE
+            + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
             "On ctem_case.retest_requested (its ticket reached done): add a note to that work "
@@ -3993,7 +3991,9 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "case id, with an ask card addressed to a named person or team and a deadline; an armed "
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "
             "step written only as prose leaves the case waiting on nobody. Never keep an "
-            "open item only in shared state. " + CTEM_CASE_NEVER_WRITES_COUNTERS + " "
+            "open item only in shared state. "
+            + CTEM_CASE_NEVER_WRITES_COUNTERS
+            + " "
             + CTEM_PRICE_OPTIONS_RULE
             + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
@@ -4421,7 +4421,9 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             + " Step 2, read: the result "
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "
-            "the exposure gone, as you read it), failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            "the exposure gone, as you read it), failed reopens it. "
+            + CTEM_EXPOSURE_SOURCE_RULE
+            + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
             "Never wait for the result in this run. "
@@ -4666,10 +4668,14 @@ ADMIN_OPT_IN_WRITABLE_FIELDS: frozenset[str] = frozenset({"enabled", "run_as_use
 
 def is_admin_opt_in_builtin_assignment(agent, assignment) -> bool:
     """Whether *assignment* is a seeded opt-in one on the built-in *agent*."""
-    return bool(getattr(agent, "is_builtin", False)) and (
-        getattr(agent, "slug", None),
-        getattr(assignment, "name", None),
-    ) in ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS
+    return (
+        bool(getattr(agent, "is_builtin", False))
+        and (
+            getattr(agent, "slug", None),
+            getattr(assignment, "name", None),
+        )
+        in ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS
+    )
 
 
 #: What whoever may manage a built-in agent may write on ANY of its
@@ -4724,10 +4730,14 @@ FLEET_OPT_IN_ASSIGNMENTS: frozenset[tuple[str, str]] = ADMIN_OPT_IN_BUILTIN_ASSI
 
 def is_fleet_opt_in_assignment(agent, assignment) -> bool:
     """Whether *assignment* is one of the seeded fleet automations on the built-in *agent*."""
-    return bool(getattr(agent, "is_builtin", False)) and (
-        getattr(agent, "slug", None),
-        getattr(assignment, "name", None),
-    ) in FLEET_OPT_IN_ASSIGNMENTS
+    return (
+        bool(getattr(agent, "is_builtin", False))
+        and (
+            getattr(agent, "slug", None),
+            getattr(assignment, "name", None),
+        )
+        in FLEET_OPT_IN_ASSIGNMENTS
+    )
 
 
 # Pre-packaged integrations (XTM One only)
@@ -4877,9 +4887,7 @@ def _resolve_builtin_integrations() -> tuple[list[dict], dict[str, dict]]:
     return metadata, credentials
 
 
-_BUILTIN_INTEGRATION_METADATA, _BUILTIN_INTEGRATION_CREDENTIALS = (
-    _resolve_builtin_integrations()
-)
+_BUILTIN_INTEGRATION_METADATA, _BUILTIN_INTEGRATION_CREDENTIALS = _resolve_builtin_integrations()
 
 BUILTIN_INTEGRATIONS: list[dict] = _BUILTIN_INTEGRATION_METADATA
 
@@ -4903,8 +4911,7 @@ def log_builtin_integration_status() -> None:
     seeding is actually enabled.
     """
     resolved = [
-        _BUILTIN_INTEGRATION_DISPLAY_NAMES.get(item["provider"], item["provider"])
-        for item in BUILTIN_INTEGRATIONS
+        _BUILTIN_INTEGRATION_DISPLAY_NAMES.get(item["provider"], item["provider"]) for item in BUILTIN_INTEGRATIONS
     ]
     if resolved:
         logger.info("Built-in integrations resolved: %s", resolved)
@@ -4914,8 +4921,7 @@ def log_builtin_integration_status() -> None:
     google_key_raw = settings.builtin_google_search_api_key or ""
     if google_key_raw and not google_key_raw.strip():
         logger.warning(
-            "BUILTIN_GOOGLE_SEARCH_API_KEY is set but whitespace-only — "
-            "Google Search integration not seeded."
+            "BUILTIN_GOOGLE_SEARCH_API_KEY is set but whitespace-only — Google Search integration not seeded."
         )
     brave_key_raw = settings.builtin_brave_search_api_key or ""
     if brave_key_raw and not brave_key_raw.strip():
@@ -4953,8 +4959,7 @@ BUILTIN_KNOWLEDGE_BASES: list[dict] = [
         "slug": "opencti-documentation",
         "name": "OpenCTI Documentation",
         "description": (
-            "Official OpenCTI documentation — deployment, usage, "
-            "administration, development, and API reference."
+            "Official OpenCTI documentation — deployment, usage, administration, development, and API reference."
         ),
         "tags": ["builtin", "opencti", "documentation"],
         "bind_to_agent_slugs": [
@@ -4979,8 +4984,7 @@ BUILTIN_KNOWLEDGE_BASES: list[dict] = [
         "slug": "openaev-documentation",
         "name": "OpenAEV Documentation",
         "description": (
-            "Official OpenAEV documentation — deployment, usage, "
-            "administration, development, and API reference."
+            "Official OpenAEV documentation — deployment, usage, administration, development, and API reference."
         ),
         "tags": ["builtin", "openaev", "documentation"],
         "bind_to_agent_slugs": [
@@ -5448,9 +5452,9 @@ BUILTIN_SKILLS: list[dict] = [
         "slug": "evaluation-judge-system-prompt",
         "name": "Evaluation Judge System Prompt",
         "description": (
-          "Default scoring rubric and output contract for the evaluation "
-          "judge. Provides strict scoring rules and a structured reasoning "
-          "template for JSON judge output."
+            "Default scoring rubric and output contract for the evaluation "
+            "judge. Provides strict scoring rules and a structured reasoning "
+            "template for JSON judge output."
         ),
         "compatibility": "evaluation",
         "content": "evaluation-judge-system-prompt",

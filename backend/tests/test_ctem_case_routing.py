@@ -295,7 +295,9 @@ async def test_every_case_with_an_open_item_is_left_alone_not_only_the_first(mon
     assert await routing.plan_catch_up(db) == [(cases[3], VULN)]  # type: ignore[arg-type]
 
 
-async def test_cases_opened_or_breached_while_every_owner_was_paused_go_to_the_first_one_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_cases_opened_or_breached_while_every_owner_was_paused_go_to_the_first_one_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     breached, soon, later, unscored = _case("P1", -3), _case("P1", 4), _case("P2", 5), _case(None, None)
     threat = _case("P3", -1, path="relevant_threat")
     cases = [later, breached, threat, soon, unscored]

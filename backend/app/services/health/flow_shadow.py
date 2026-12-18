@@ -195,8 +195,7 @@ def settle_decision(comparisons: list[dict], *, incomplete: int, min_pairs: int)
         reasons.append(f"the flow completed {_pct(flow_rate)} of the runs, the assignment {_pct(assignment_rate)}")
     if agreement is None or agreement < MIN_AGREEMENT_SHARE:
         reasons.append(
-            f"the outputs agreed on {_pct(agreement)} of the runs both completed, "
-            f"{_pct(MIN_AGREEMENT_SHARE)} needed"
+            f"the outputs agreed on {_pct(agreement)} of the runs both completed, {_pct(MIN_AGREEMENT_SHARE)} needed"
         )
     status = SHADOW_STATUS_NOT_HELD if reasons else SHADOW_STATUS_HELD
     note = (
@@ -209,7 +208,9 @@ def settle_decision(comparisons: list[dict], *, incomplete: int, min_pairs: int)
     )
     if simulated:
         note += f" {simulated} writes were simulated, not executed."
-    return ShadowVerdict(status, compared + incomplete, compared, incomplete, agreement, assignment_rate, flow_rate, simulated, note)
+    return ShadowVerdict(
+        status, compared + incomplete, compared, incomplete, agreement, assignment_rate, flow_rate, simulated, note
+    )
 
 
 # ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -481,7 +482,9 @@ async def settle_shadow_budget(db: AsyncSession, shadow: FlowShadow) -> None:
     held = list(
         (
             await db.execute(
-                select(FlowShadowPair).where(FlowShadowPair.shadow_id == shadow.id, FlowShadowPair.reservation.is_not(None))
+                select(FlowShadowPair).where(
+                    FlowShadowPair.shadow_id == shadow.id, FlowShadowPair.reservation.is_not(None)
+                )
             )
         ).scalars()
     )
@@ -525,9 +528,7 @@ async def compare_pending_pairs(db: AsyncSession, shadow: FlowShadow, *, final: 
 
 
 async def shadow_verdict(db: AsyncSession, shadow: FlowShadow, *, min_pairs: int) -> ShadowVerdict:
-    pairs = list(
-        (await db.execute(select(FlowShadowPair).where(FlowShadowPair.shadow_id == shadow.id))).scalars()
-    )
+    pairs = list((await db.execute(select(FlowShadowPair).where(FlowShadowPair.shadow_id == shadow.id))).scalars())
     compared = [p.comparison for p in pairs if p.status == PAIR_STATUS_COMPARED and p.comparison]
     incomplete = sum(1 for p in pairs if p.status in (PAIR_STATUS_PENDING, PAIR_STATUS_INCOMPLETE))
     return settle_decision(compared, incomplete=incomplete, min_pairs=min_pairs)
@@ -544,7 +545,9 @@ async def _set_proposal_status(db: AsyncSession, shadow: FlowShadow, status: str
         await set_proposal_status(db, proposal, status, note, **stamps)
 
 
-async def _close(db: AsyncSession, shadow: FlowShadow, status: str, note: str, proposal_status: str, *, now: datetime) -> str:
+async def _close(
+    db: AsyncSession, shadow: FlowShadow, status: str, note: str, proposal_status: str, *, now: datetime
+) -> str:
     shadow.status = status
     shadow.settled_at = now
     shadow.note = note[:1000]
@@ -577,7 +580,12 @@ async def _advance(db: AsyncSession, shadow: FlowShadow, *, now: datetime) -> st
         if shadow.production_flow_id is not None:
             # The switch-over went through: the flow stays and does the work.
             return await _close(
-                db, shadow, SHADOW_STATUS_KEPT, "The assignment was deleted after the switch-over; the flow stays.", "kept", now=now
+                db,
+                shadow,
+                SHADOW_STATUS_KEPT,
+                "The assignment was deleted after the switch-over; the flow stays.",
+                "kept",
+                now=now,
             )
         return await _close(db, shadow, SHADOW_STATUS_CANCELLED, "The assignment was deleted.", "failed", now=now)
     if copy is None and shadow.status == SHADOW_STATUS_RUNNING:

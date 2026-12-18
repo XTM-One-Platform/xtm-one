@@ -350,7 +350,11 @@ _AUDIT_CASES = [
         id="instance-data-a-pointer-reads",
     ),
     pytest.param(
-        {"properties": {"q": {"$ref": "#/$defs/a"}}, "$defs": {"a": {"$ref": "#/examples/0"}}, "examples": [{"$ref": _REMOTE}]},
+        {
+            "properties": {"q": {"$ref": "#/$defs/a"}},
+            "$defs": {"a": {"$ref": "#/examples/0"}},
+            "examples": [{"$ref": _REMOTE}],
+        },
         [{"q": 1}],
         True,
         id="read-through-a-chain-of-pointers",
@@ -363,13 +367,23 @@ _AUDIT_CASES = [
     ),
     # The validator ignores an unknown keyword, and so does the audit.
     pytest.param({"type": "object", "x-custom": {"$ref": _REMOTE}}, [{"q": 1}], False, id="an-unknown-keyword"),
-    pytest.param({"type": "object", "$defs": {"x": {"$ref": _REMOTE}}}, [{"q": 1}], False, id="defs-no-reference-reaches"),
+    pytest.param(
+        {"type": "object", "$defs": {"x": {"$ref": _REMOTE}}}, [{"q": 1}], False, id="defs-no-reference-reaches"
+    ),
     pytest.param({"type": "object", "then": {"$ref": _REMOTE}}, [{"q": 1}], False, id="then-without-if"),
     pytest.param(
-        {"type": "object", "properties": {"q": {"contentSchema": {"$ref": _REMOTE}}}}, [{"q": "x"}], False, id="content-schema-an-annotation"
+        {"type": "object", "properties": {"q": {"contentSchema": {"$ref": _REMOTE}}}},
+        [{"q": "x"}],
+        False,
+        id="content-schema-an-annotation",
     ),
     pytest.param(
-        {"$schema": _DRAFT7, "definitions": {"a": {}}, "$ref": "#/definitions/a", "properties": {"q": {"$ref": _REMOTE}}},
+        {
+            "$schema": _DRAFT7,
+            "definitions": {"a": {}},
+            "$ref": "#/definitions/a",
+            "properties": {"q": {"$ref": _REMOTE}},
+        },
         [{"q": 1}],
         False,
         id="a-draft-7-ref-hides-its-siblings",
@@ -380,7 +394,9 @@ _AUDIT_CASES = [
         False,
         id="a-keyword-draft-7-does-not-have",
     ),
-    pytest.param({"type": "object", "properties": {"q": {"$dynamicRef": _REMOTE}}}, [{"q": 1}], True, id="dynamic-ref-in-2020-12"),
+    pytest.param(
+        {"type": "object", "properties": {"q": {"$dynamicRef": _REMOTE}}}, [{"q": 1}], True, id="dynamic-ref-in-2020-12"
+    ),
     pytest.param(
         {"$defs": {"x": {"$anchor": "a"}}, "properties": {"q": {"$ref": "#a"}}, "default": {"$ref": _REMOTE}},
         [{"q": 1}],
@@ -388,13 +404,19 @@ _AUDIT_CASES = [
         id="an-anchor-followed",
     ),
     pytest.param(
-        {"$defs": {"a/b": {"$ref": _REMOTE}, "c~d": {}}, "properties": {"q": {"$ref": "#/$defs/a~1b"}, "r": {"$ref": "#/$defs/c~0d"}}},
+        {
+            "$defs": {"a/b": {"$ref": _REMOTE}, "c~d": {}},
+            "properties": {"q": {"$ref": "#/$defs/a~1b"}, "r": {"$ref": "#/$defs/c~0d"}},
+        },
         [{"q": 1, "r": 1}],
         True,
         id="escaped-pointer-to-a-remote-reference",
     ),
     pytest.param(
-        {"$defs": {"a b": {"type": "integer"}, "c~d": {}}, "properties": {"q": {"$ref": "#/$defs/a%20b"}, "r": {"$ref": "#/$defs/c~0d"}}},
+        {
+            "$defs": {"a b": {"type": "integer"}, "c~d": {}},
+            "properties": {"q": {"$ref": "#/$defs/a%20b"}, "r": {"$ref": "#/$defs/c~0d"}},
+        },
         [{"q": 1, "r": 1}],
         False,
         id="escaped-and-percent-encoded-local-pointers",
@@ -412,28 +434,51 @@ _AUDIT_CASES = [
         id="a-remote-reference-in-a-cycle",
     ),
     pytest.param(
-        {"$id": "https://example.com/s.json", "$defs": {"x": {"type": "integer"}}, "properties": {"q": {"$ref": "https://example.com/s.json#/$defs/x"}}},
+        {
+            "$id": "https://example.com/s.json",
+            "$defs": {"x": {"type": "integer"}},
+            "properties": {"q": {"$ref": "https://example.com/s.json#/$defs/x"}},
+        },
         [{"q": 1}],
         False,
         id="an-absolute-reference-to-the-schema-itself",
     ),
     pytest.param(
-        {"$id": _ROOT, "$defs": {"o": {"$id": "other.json", "type": "integer"}}, "properties": {"q": {"$ref": "other.json"}}},
+        {
+            "$id": _ROOT,
+            "$defs": {"o": {"$id": "other.json", "type": "integer"}},
+            "properties": {"q": {"$ref": "other.json"}},
+        },
         [{"q": 1}],
         True,
         # The structured-output parse reads draft 7, whose resources are not under ``$defs``.
         id="a-nested-id-under-defs",
     ),
     pytest.param(
-        {"$id": _ROOT, "definitions": {"o": {"$id": "other.json"}}, "$defs": {"o": {"$id": "other.json"}}, "properties": {"q": {"$ref": "other.json"}}},
+        {
+            "$id": _ROOT,
+            "definitions": {"o": {"$id": "other.json"}},
+            "$defs": {"o": {"$id": "other.json"}},
+            "properties": {"q": {"$ref": "other.json"}},
+        },
         [{"q": 1}],
         False,
         id="a-nested-id-both-dialects-register",
     ),
     pytest.param({"properties": {"q": {"$ref": _DRAFT7}}}, [{"q": {}}], False, id="a-bundled-meta-schema"),
-    pytest.param({"$id": _ROOT, "properties": {"q": {"$ref": "defs.json#/x"}}}, [{"q": 1}], True, id="a-relative-reference-to-another-document"),
     pytest.param(
-        {"type": "object", "properties": {"q": {"type": "object"}}, "x-meta": {"$ref": _REMOTE}, "not": {"required": ["forbidden"]}},
+        {"$id": _ROOT, "properties": {"q": {"$ref": "defs.json#/x"}}},
+        [{"q": 1}],
+        True,
+        id="a-relative-reference-to-another-document",
+    ),
+    pytest.param(
+        {
+            "type": "object",
+            "properties": {"q": {"type": "object"}},
+            "x-meta": {"$ref": _REMOTE},
+            "not": {"required": ["forbidden"]},
+        },
         [{"q": {}}],
         False,
         id="unknown-keyword-beside-a-non-monotone-one",
@@ -477,13 +522,21 @@ _BASE_CASES = [
         id="a-sibling-of-the-containing-resource",
     ),
     pytest.param(
-        {"$id": _ROOT, "$defs": {"a": {"$id": "sub/a.json", "type": "integer"}}, "properties": {"q": {"$id": "sub/", "$ref": "a.json"}}},
+        {
+            "$id": _ROOT,
+            "$defs": {"a": {"$id": "sub/a.json", "type": "integer"}},
+            "properties": {"q": {"$id": "sub/", "$ref": "a.json"}},
+        },
         [{"q": 1}],
         [],
         id="descend-moves-to-the-subschemas-own-id",
     ),
     pytest.param(
-        {"$id": _ROOT, "$defs": {"a": {"$id": "sub/a.json", "type": "integer"}}, "not": {"$id": "sub/", "$ref": "a.json"}},
+        {
+            "$id": _ROOT,
+            "$defs": {"a": {"$id": "sub/a.json", "type": "integer"}},
+            "not": {"$id": "sub/", "$ref": "a.json"},
+        },
         [{"q": 1}],
         ["a.json"],
         id="evolve-keeps-the-parents-base",
@@ -495,7 +548,12 @@ _BASE_CASES = [
         id="all-of-descends",
     ),
     pytest.param(
-        {"$id": _ROOT, "$defs": {"a": {"$id": "sub/a.json"}}, "allOf": [{"$id": "sub/", "$ref": "a.json"}], "unevaluatedProperties": False},
+        {
+            "$id": _ROOT,
+            "$defs": {"a": {"$id": "sub/a.json"}},
+            "allOf": [{"$id": "sub/", "$ref": "a.json"}],
+            "unevaluatedProperties": False,
+        },
         [{"z": 1}],
         ["a.json"],
         id="unevaluated-properties-rereads-in-place",
@@ -504,7 +562,9 @@ _BASE_CASES = [
 
 
 @pytest.mark.parametrize(("schema", "instances", "refused"), _BASE_CASES)
-def test_a_reference_is_resolved_against_the_base_the_validator_has_where_it_meets_it(monkeypatch, schema, instances, refused):
+def test_a_reference_is_resolved_against_the_base_the_validator_has_where_it_meets_it(
+    monkeypatch, schema, instances, refused
+):
     with _refusals(monkeypatch) as met:
         for instance in instances:
             output_schema_errors(output_schema_validator(schema, jsonschema.Draft202012Validator), instance)
@@ -523,7 +583,11 @@ def test_the_reference_walk_is_bounded_and_says_when_it_stopped(monkeypatch):
     # Past its budget, a reference outside "#" anywhere counts; a schema of local references stays clean.
     monkeypatch.setattr(schema_guard, "REFERENCE_WALK_MAX_VISITS", 10)
     assert references_another_document(schema) is True
-    local = {"type": "object", "$defs": {"x": {}}, "properties": {f"p{index}": {"$ref": "#/$defs/x"} for index in range(50)}}
+    local = {
+        "type": "object",
+        "$defs": {"x": {}},
+        "properties": {f"p{index}": {"$ref": "#/$defs/x"} for index in range(50)},
+    }
     assert references_another_document(local) is False
 
 
@@ -544,7 +608,10 @@ def test_the_audit_answers_on_a_schema_the_checks_cannot_read(schema):
 def test_the_audit_reads_the_schema_the_finalize_check_extracts_from_a_provider_wrapper():
     inner = {"type": "object", "properties": {"q": {"$dynamicRef": _REMOTE}}}
     assert references_another_document({"type": "json_schema", "json_schema": {"name": "x", "schema": inner}}) is True
-    assert references_another_document({"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}}) is False
+    assert (
+        references_another_document({"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}})
+        is False
+    )
 
 
 def _seeded_output_schema_patterns() -> set[str]:
@@ -677,47 +744,92 @@ def test_the_evaluated_keys_are_counted_as_the_pinned_jsonschema_counts_them():
 
 _UNEVALUATED_CASES = [
     pytest.param(
-        {"type": "object", "properties": {"id": {}}, "patternProperties": {"^x-": {"type": "string"}}, "unevaluatedProperties": False},
+        {
+            "type": "object",
+            "properties": {"id": {}},
+            "patternProperties": {"^x-": {"type": "string"}},
+            "unevaluatedProperties": False,
+        },
         [{"id": 1, "x-a": "s"}, {"id": 1, "x-a": "s", "y": 2, "z": 3}, {"x-a": 3}],
         id="same-node",
     ),
     pytest.param(
-        {"type": "object", "patternProperties": {"^x-": {}}, "unevaluatedProperties": {"type": "string", "minLength": 3, "pattern": "^q"}},
+        {
+            "type": "object",
+            "patternProperties": {"^x-": {}},
+            "unevaluatedProperties": {"type": "string", "minLength": 3, "pattern": "^q"},
+        },
         [{"x-a": 1, "q1": "qqq"}, {"x-a": 1, "b": "ab", "c": 1}],
         id="unevaluated-schema-errors-per-key",
     ),
     pytest.param(
-        {"type": "object", "properties": {"a": {}, "n": {"type": "object", "patternProperties": {"^x": {}}}}, "unevaluatedProperties": False},
+        {
+            "type": "object",
+            "properties": {"a": {}, "n": {"type": "object", "patternProperties": {"^x": {}}}},
+            "unevaluatedProperties": False,
+        },
         [{"a": 1, "n": {"xy": 1}}, {"a": 1, "zzz": 2}],
         id="unrelated-nested",
     ),
     pytest.param(
-        {"type": "object", "allOf": [{"patternProperties": {"^meta_": {}}}], "anyOf": [{"patternProperties": {"^b_": {}}, "required": ["must"]}, {}], "unevaluatedProperties": False},
+        {
+            "type": "object",
+            "allOf": [{"patternProperties": {"^meta_": {}}}],
+            "anyOf": [{"patternProperties": {"^b_": {}}, "required": ["must"]}, {}],
+            "unevaluatedProperties": False,
+        },
         [{"meta_x": 1, "b_y": 2}, {"meta_x": 1, "b_y": 2, "must": 1}],
         id="all-of-and-a-failing-any-of",
     ),
     pytest.param(
-        {"type": "object", "if": {"required": ["kind"]}, "then": {"patternProperties": {"^k_": {}}}, "else": {"patternProperties": {"^e_": {}}}, "properties": {"kind": {}}, "unevaluatedProperties": False},
+        {
+            "type": "object",
+            "if": {"required": ["kind"]},
+            "then": {"patternProperties": {"^k_": {}}},
+            "else": {"patternProperties": {"^e_": {}}},
+            "properties": {"kind": {}},
+            "unevaluatedProperties": False,
+        },
         [{"kind": 1, "k_a": 1}, {"kind": 1, "e_a": 1}, {"e_a": 1}, {"k_a": 1}],
         id="if-then-else",
     ),
     pytest.param(
-        {"type": "object", "dependentSchemas": {"on": {"patternProperties": {"^d_": {}}}}, "properties": {"on": {}}, "unevaluatedProperties": False},
+        {
+            "type": "object",
+            "dependentSchemas": {"on": {"patternProperties": {"^d_": {}}}},
+            "properties": {"on": {}},
+            "unevaluatedProperties": False,
+        },
         [{"on": 1, "d_a": 1}, {"d_a": 1}],
         id="dependent-schemas",
     ),
     pytest.param(
-        {"type": "object", "$defs": {"p": {"patternProperties": {"^r_": {}}}}, "$ref": "#/$defs/p", "unevaluatedProperties": False},
+        {
+            "type": "object",
+            "$defs": {"p": {"patternProperties": {"^r_": {}}}},
+            "$ref": "#/$defs/p",
+            "unevaluatedProperties": False,
+        },
         [{"r_a": 1}, {"r_a": 1, "s": 2}],
         id="behind-a-reference",
     ),
     pytest.param(
-        {"type": "object", "properties": {"inner": {"type": "object", "patternProperties": {"^i_": {}}, "unevaluatedProperties": False}}},
+        {
+            "type": "object",
+            "properties": {
+                "inner": {"type": "object", "patternProperties": {"^i_": {}}, "unevaluatedProperties": False}
+            },
+        },
         [{"inner": {"i_a": 1}}, {"inner": {"i_a": 1, "j": 2}}],
         id="nested-unevaluated",
     ),
     pytest.param(
-        {"type": "object", "patternProperties": {"^x-": {}}, "additionalProperties": {"q": {}}, "unevaluatedProperties": False},
+        {
+            "type": "object",
+            "patternProperties": {"^x-": {}},
+            "additionalProperties": {"q": {}},
+            "unevaluatedProperties": False,
+        },
         [{"x-a": 1, "q": 1}, {"x-a": 1, "r": 1}],
         id="additional-properties-object",
     ),
@@ -741,6 +853,11 @@ def test_a_pattern_properties_regex_with_no_verdict_leaves_unevaluated_propertie
 
 def test_tool_argument_checks_keep_giving_unevaluated_properties_no_verdict_beside_pattern_properties():
     # Pre-validation and coercion never count keys against a regex.
-    schema = {"type": "object", "properties": {"a": {}}, "patternProperties": {"^x": {}}, "unevaluatedProperties": False}
+    schema = {
+        "type": "object",
+        "properties": {"a": {}},
+        "patternProperties": {"^x": {}},
+        "unevaluatedProperties": False,
+    }
     assert validate_tool_arguments("t", {"a": 1, "z": 2}, schema) is None
     assert _already_valid({"a": 1, "z": 2}, {"anyOf": [schema, {"type": "null"}]}) is True

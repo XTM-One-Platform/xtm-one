@@ -4340,7 +4340,11 @@ async def reopen_signal_members(
         member.open = True
         reopened += 1
         reason = (note or f"{REOPENED_AT_SOURCE}: {provider} {external_id}")[:300]
-        db.add(_event(case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason))
+        db.add(
+            _event(
+                case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason
+            )
+        )
         if case.state in OPEN_STATES or not await _closed_by_source(db, case):
             await db.flush()
             continue
@@ -4348,7 +4352,11 @@ async def reopen_signal_members(
         case.resolution_kind = None
         logger.info("CTEM case %s reopened: %s", case.id, reason)
         if events is not None:
-            events.add(CASE_REOPENED, case_data(case), _event_id(CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"))
+            events.add(
+                CASE_REOPENED,
+                case_data(case),
+                _event_id(CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"),
+            )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)
         await db.flush()
@@ -7309,8 +7317,10 @@ async def _fold_cases(
 def is_device_patch_case(case: Any) -> bool:
     """Whether *case* is a patch case keyed on a device alone (``patch:asset/...`` keys only, #5409, pure)."""
     keys = list(case.keys or [])
-    return getattr(case, "remediation_kind", None) == "patch" and bool(keys) and all(
-        k.startswith("patch:asset/") for k in keys
+    return (
+        getattr(case, "remediation_kind", None) == "patch"
+        and bool(keys)
+        and all(k.startswith("patch:asset/") for k in keys)
     )
 
 

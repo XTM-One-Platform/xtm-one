@@ -47,9 +47,7 @@ def test_download_figma_image_in_tool_surface():
 @pytest.mark.asyncio
 async def test_download_figma_image_via_node_returns_file_id():
     executor = _build()
-    with patch(
-        "app.integrations.providers.figma.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.figma.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"err": None, "images": {"1:2": _SIGNED}}),
             _bytes_resp(b"\x89PNG diagram bytes", "image/png"),
@@ -76,9 +74,7 @@ async def test_download_figma_image_via_node_returns_file_id():
 @pytest.mark.asyncio
 async def test_download_figma_image_via_image_url():
     executor = _build()
-    with patch(
-        "app.integrations.providers.figma.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.figma.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _bytes_resp(b"%PDF-1.4 diagram", "application/pdf")
         result = await executor.execute_tool(
             ToolCall(
@@ -97,9 +93,7 @@ async def test_download_figma_image_via_image_url():
 @pytest.mark.asyncio
 async def test_download_figma_image_rejects_foreign_host():
     executor = _build()
-    with patch(
-        "app.integrations.providers.figma.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.figma.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="f3",
@@ -115,9 +109,7 @@ async def test_download_figma_image_rejects_foreign_host():
 @pytest.mark.asyncio
 async def test_download_figma_image_node_render_empty():
     executor = _build()
-    with patch(
-        "app.integrations.providers.figma.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.figma.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _ok({"err": None, "images": {"1:2": None}})
         result = await executor.execute_tool(
             ToolCall(
@@ -133,9 +125,7 @@ async def test_download_figma_image_node_render_empty():
 @pytest.mark.asyncio
 async def test_download_figma_image_requires_a_source():
     executor = _build()
-    result = await executor.execute_tool(
-        ToolCall(id="f5", name="download_figma_image", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="f5", name="download_figma_image", arguments={}))
     assert result.is_error
     assert "file_key" in result.content and "image_url" in result.content
 

@@ -477,7 +477,9 @@ def test_the_header_marks_a_stripped_request_under_any_prefix(prefixed):
     header the public URL was ``/xtm-one/xtm-one/api/v1/whoami``, a page of the
     SPA, so it must not be read as the API call."""
     with_header = {"X-Forwarded-Prefix": "/xtm-one"}
-    assert prefixed.get("/api/v1/whoami", headers=with_header).json()["url"] == "http://testserver/xtm-one/api/v1/whoami"
+    assert (
+        prefixed.get("/api/v1/whoami", headers=with_header).json()["url"] == "http://testserver/xtm-one/api/v1/whoami"
+    )
     resp = prefixed.get("/xtm-one/api/v1/whoami", headers=with_header)
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/html")

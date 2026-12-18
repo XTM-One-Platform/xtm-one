@@ -200,9 +200,7 @@ class SekoiaIntegration(BaseIntegration):
 
     async def validate_connection(self, token: str) -> bool:
         """Validate the API key against the lightweight auth-validate endpoint."""
-        base_url, api_key = (
-            p.strip() for p in parse_compound_token(token, 2, greedy_last=True)
-        )
+        base_url, api_key = (p.strip() for p in parse_compound_token(token, 2, greedy_last=True))
         if not api_key:
             return False
         api = sekoia_api_base(base_url)
@@ -219,9 +217,7 @@ class SekoiaIntegration(BaseIntegration):
 
     async def get_user_info(self, token: str) -> dict:
         """Return minimal account context (identity is bound to the API key)."""
-        base_url, _ = (
-            p.strip() for p in parse_compound_token(token, 2, greedy_last=True)
-        )
+        base_url, _ = (p.strip() for p in parse_compound_token(token, 2, greedy_last=True))
         return {"name": "Sekoia.io", "base_url": sekoia_api_base(base_url)}
 
 
@@ -239,14 +235,9 @@ def build_tools(
     # ``parse_compound_token`` does not normalise - strip each segment so pasted
     # whitespace can't yield a malformed base URL / Authorization header, and so
     # the empty-credential guard treats a whitespace-only key as missing.
-    base_url, api_key = (
-        part.strip() for part in parse_compound_token(token, 2, greedy_last=True)
-    )
+    base_url, api_key = (part.strip() for part in parse_compound_token(token, 2, greedy_last=True))
     if not api_key:
-        logger.debug(
-            "Sekoia.io API key is empty - returning no tools. Edit the "
-            "integration and set the API key."
-        )
+        logger.debug("Sekoia.io API key is empty - returning no tools. Edit the integration and set the API key.")
         return []
 
     api = sekoia_api_base(base_url)
@@ -326,10 +317,7 @@ def build_tools(
             _fmt,
             noun="indicator",
             total=total if isinstance(total, int) else None,
-            empty_msg=(
-                f"No indicator found for '{value}' - the IOC is unknown to the "
-                "Sekoia.io Intelligence Center."
-            ),
+            empty_msg=(f"No indicator found for '{value}' - the IOC is unknown to the Sekoia.io Intelligence Center."),
         )
 
     async def get_sekoia_indicator_context(value: str, type: str) -> str:
@@ -349,22 +337,24 @@ def build_tools(
             data = resp.json() or {}
         objects = _extract_stix_items(data)
         if not objects:
-            return (
-                f"No context found for {type} '{value}' - the IOC is unknown to "
-                "the Sekoia.io Intelligence Center."
-            )
+            return f"No context found for {type} '{value}' - the IOC is unknown to the Sekoia.io Intelligence Center."
         by_type: dict[str, list[dict]] = {}
         for obj in objects:
             by_type.setdefault(str(obj.get("type", "?")), []).append(obj)
         lines = [f"Context for {type} '{value}' ({len(objects)} related objects):"]
         # Threat objects first, plumbing (relationships/markings) last.
         priority_order = (
-            "indicator", "malware", "intrusion-set", "threat-actor", "campaign",
-            "attack-pattern", "course-of-action", "identity", "report",
+            "indicator",
+            "malware",
+            "intrusion-set",
+            "threat-actor",
+            "campaign",
+            "attack-pattern",
+            "course-of-action",
+            "identity",
+            "report",
         )
-        ordered = [t for t in priority_order if t in by_type] + sorted(
-            t for t in by_type if t not in priority_order
-        )
+        ordered = [t for t in priority_order if t in by_type] + sorted(t for t in by_type if t not in priority_order)
         for obj_type in ordered:
             objs = by_type[obj_type]
             if obj_type in ("relationship", "marking-definition"):
@@ -410,9 +400,7 @@ def build_tools(
             out += "\n[More results available - refine the search term or raise limit]"
         return out
 
-    async def get_sekoia_intelligence_object(
-        object_id: str, include_context: bool = False
-    ) -> str:
+    async def get_sekoia_intelligence_object(object_id: str, include_context: bool = False) -> str:
         """Get one STIX object by id, optionally with its context bundle."""
         oid = object_id.strip()
         async with _client(timeout=60) as client:
@@ -463,23 +451,19 @@ def build_tools(
                     ctx_objects = [
                         o
                         for o in _extract_stix_items(ctx_resp.json() or {})
-                        if o.get("id") != oid
-                        and o.get("type") not in ("relationship", "marking-definition")
+                        if o.get("id") != oid and o.get("type") not in ("relationship", "marking-definition")
                     ]
                     if ctx_objects:
                         lines.append(f"\nRelated objects ({len(ctx_objects)}):")
                         for rel in ctx_objects[:15]:
                             lines.append(
-                                f"  - [{rel.get('type', '?')}] "
-                                f"{_trunc(_stix_name(rel), 80)} (id {rel.get('id', '?')})"
+                                f"  - [{rel.get('type', '?')}] {_trunc(_stix_name(rel), 80)} (id {rel.get('id', '?')})"
                             )
                         if len(ctx_objects) > 15:
                             lines.append(f"  ... and {len(ctx_objects) - 15} more")
         return "\n".join(lines)
 
-    async def search_sekoia_observables(
-        value: str = "", type: str = "", limit: int = 20, offset: int = 0
-    ) -> str:
+    async def search_sekoia_observables(value: str = "", type: str = "", limit: int = 20, offset: int = 0) -> str:
         """Search Intelligence Center observables by value and/or type."""
         if not value.strip() and not type.strip():
             return "Error: provide at least one of value or type."
@@ -512,24 +496,16 @@ def build_tools(
             line = f"  [{obs.get('type', '?')}] {_trunc(_stix_name(obs), 90)} (id {obs.get('id', '?')})"
             tags = obs.get("x_inthreat_tags") or []
             if tags:
-                names = [
-                    str(t.get("name", t)) if isinstance(t, dict) else str(t)
-                    for t in tags[:6]
-                ]
+                names = [str(t.get("name", t)) if isinstance(t, dict) else str(t) for t in tags[:6]]
                 line += f"\n    Tags: {', '.join(names)}"
             return line
 
         out = format_entity_list(items, _fmt, noun="observable", total=total)
         if total and total > params["offset"] + len(items):
-            out += (
-                f"\n[Showing {len(items)} from offset {params['offset']} of {total} - "
-                "pass a higher offset for more]"
-            )
+            out += f"\n[Showing {len(items)} from offset {params['offset']} of {total} - pass a higher offset for more]"
         return out
 
-    async def get_sekoia_feed_objects(
-        feed_id: str, limit: int = 50, cursor: str = ""
-    ) -> str:
+    async def get_sekoia_feed_objects(feed_id: str, limit: int = 50, cursor: str = "") -> str:
         """Consume STIX objects from an intelligence feed (cursor pagination)."""
         params: dict[str, Any] = {"limit": max(1, min(int(limit or 50), 2000))}
         if cursor.strip():
@@ -596,10 +572,7 @@ def build_tools(
                 if err:
                     return err
                 data = resp.json() or {}
-                return (
-                    f"IOC collection '{name.strip()}' created with id "
-                    f"{data.get('id', '?')}."
-                )
+                return f"IOC collection '{name.strip()}' created with id {data.get('id', '?')}."
 
             if act == "list_indicators":
                 params: dict[str, Any] = {}
@@ -625,19 +598,14 @@ def build_tools(
                         f"revoked: {ind.get('revoked', False)}"
                     )
 
-                out = format_entity_list(
-                    shown, _fmt, noun="indicator", total=len(items)
-                )
+                out = format_entity_list(shown, _fmt, noun="indicator", total=len(items))
                 if len(items) > len(shown):
                     out += f"\n[Showing {len(shown)} of {len(items)} - raise limit or filter with term]"
                 return out
 
             if act == "add_indicators":
                 if not indicators.strip():
-                    return (
-                        "Error: indicators is required (one IOC value per line, "
-                        "e.g. IPs, domains, hashes, URLs)."
-                    )
+                    return "Error: indicators is required (one IOC value per line, e.g. IPs, domains, hashes, URLs)."
                 body: dict[str, Any] = {
                     "format": "text",
                     "indicators": indicators.strip(),
@@ -676,14 +644,8 @@ def build_tools(
             if err and (resp is None or resp.status_code != 404):
                 return err
             if resp is not None and resp.status_code == 404:
-                return (
-                    f"Indicator {indicator_id.strip()} was not found in IOC "
-                    f"collection {cid} (already deleted?)."
-                )
-            return (
-                f"Indicator {indicator_id.strip()} permanently deleted from IOC "
-                f"collection {cid}."
-            )
+                return f"Indicator {indicator_id.strip()} was not found in IOC collection {cid} (already deleted?)."
+            return f"Indicator {indicator_id.strip()} permanently deleted from IOC collection {cid}."
 
     # ══════════════════════════════════════════════════════════════════════
     # 2. XDR - ALERTS
@@ -751,10 +713,7 @@ def build_tools(
         total = data.get("total", len(items))
         out = format_entity_list(items, _fmt_alert, noun="alert", total=total)
         if isinstance(total, int) and total > params["offset"] + len(items):
-            out += (
-                f"\n[Showing {len(items)} from offset {params['offset']} of {total} - "
-                "pass a higher offset for more]"
-            )
+            out += f"\n[Showing {len(items)} from offset {params['offset']} of {total} - pass a higher offset for more]"
         return out
 
     async def get_sekoia_alert(alert_id: str) -> str:
@@ -786,8 +745,7 @@ def build_tools(
             f"Entity: {entity.get('name', 'N/A')} (uuid {entity.get('uuid', '?')})",
             f"Created: {_ts(a.get('created_at'))} | Updated: {_ts(a.get('updated_at'))} | "
             f"First seen: {_ts(a.get('first_seen_at'))} | Last seen: {_ts(a.get('last_seen_at'))}",
-            f"Comments: {a.get('number_of_total_comments', 0)} | "
-            f"Kill chain: {a.get('kill_chain_short_id', 'N/A')}",
+            f"Comments: {a.get('number_of_total_comments', 0)} | Kill chain: {a.get('kill_chain_short_id', 'N/A')}",
         ]
         if a.get("details"):
             lines.append(f"\nDetails: {_trunc(a.get('details'), 600)}")
@@ -795,22 +753,15 @@ def build_tools(
         if countermeasures:
             lines.append("Countermeasures:")
             for cm in countermeasures[:5]:
-                lines.append(
-                    f"  - [{cm.get('status', '?')}] {_trunc(cm.get('name'), 90)}"
-                )
+                lines.append(f"  - [{cm.get('status', '?')}] {_trunc(cm.get('name'), 90)}")
         return "\n".join(lines)
 
-    async def update_sekoia_alert_status(
-        alert_id: str, status: str, comment: str = ""
-    ) -> str:
+    async def update_sekoia_alert_status(alert_id: str, status: str, comment: str = "") -> str:
         """Transition an alert's workflow status (acknowledge/reject/close/...)."""
         target = status.lower().strip()
         action_uuid = _ALERT_STATUS_ACTIONS.get(target)
         if not action_uuid:
-            return (
-                f"Error: status must be one of "
-                f"{', '.join(sorted(_ALERT_STATUS_ACTIONS))}."
-            )
+            return f"Error: status must be one of {', '.join(sorted(_ALERT_STATUS_ACTIONS))}."
         body: dict[str, Any] = {"action_uuid": action_uuid}
         if comment.strip():
             body["comment"] = comment.strip()
@@ -929,9 +880,7 @@ def build_tools(
                 f"UUID: {c.get('uuid', '?')}"
             )
 
-        return format_entity_list(
-            items, _fmt, noun="case", total=data.get("total", len(items))
-        )
+        return format_entity_list(items, _fmt, noun="case", total=data.get("total", len(items)))
 
     # ══════════════════════════════════════════════════════════════════════
     # 4. XDR - EVENT SEARCH (async job flow)
@@ -984,10 +933,7 @@ def build_tools(
                 if status == 2:
                     break
                 if status in (3, 4):
-                    return (
-                        f"Event search job {job_uuid} ended with status "
-                        f"'{_JOB_STATUS_NAMES.get(status, status)}'."
-                    )
+                    return f"Event search job {job_uuid} ended with status '{_JOB_STATUS_NAMES.get(status, status)}'."
             if status != 2:
                 return (
                     f"Event search job {job_uuid} is still "
@@ -1010,10 +956,7 @@ def build_tools(
         events = data.get("items", []) or []
         total = data.get("total", len(events))
         if not events:
-            return (
-                f"No events matched '{query}' between {body['earliest_time']} and "
-                f"{body['latest_time']}."
-            )
+            return f"No events matched '{query}' between {body['earliest_time']} and {body['latest_time']}."
         lines = [f"Found {total} event(s) (showing {len(events)}, latest first):"]
         for ev in events:
             ts = ev.get("@timestamp") or ev.get("timestamp") or ""
@@ -1052,11 +995,7 @@ def build_tools(
             data = resp.json() or {}
         # The endpoint normally returns {"items": [...], "total": N} but guard
         # the bare-list shape too (data.get on a list would raise).
-        items = (
-            [r for r in data if isinstance(r, dict)]
-            if isinstance(data, list)
-            else data.get("items") or []
-        )
+        items = [r for r in data if isinstance(r, dict)] if isinstance(data, list) else data.get("items") or []
 
         def _fmt(r: dict) -> str:
             return (
@@ -1066,9 +1005,7 @@ def build_tools(
                 f"    UUID: {r.get('uuid', '?')}"
             )
 
-        out = format_entity_list(
-            items, _fmt, noun="rule", total=data.get("total") if isinstance(data, dict) else None
-        )
+        out = format_entity_list(items, _fmt, noun="rule", total=data.get("total") if isinstance(data, dict) else None)
         if len(items) >= params["limit"]:
             out += f"\n[More rules may be available - pass page={params['page'] + 1}]"
         return out
@@ -1077,9 +1014,7 @@ def build_tools(
     # 6. XDR - ASSETS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_sekoia_assets(
-        asset_type: str = "", limit: int = 25, offset: int = 0
-    ) -> str:
+    async def list_sekoia_assets(asset_type: str = "", limit: int = 25, offset: int = 0) -> str:
         """List assets from the asset inventory."""
         params: dict[str, Any] = {
             "limit": max(1, min(int(limit or 25), 100)),
@@ -1112,9 +1047,7 @@ def build_tools(
                 f"    UUID: {a.get('uuid', '?')} | Created: {_ts(a.get('created_at'))}"
             )
 
-        return format_entity_list(
-            items, _fmt, noun="asset", total=data.get("total", len(items))
-        )
+        return format_entity_list(items, _fmt, noun="asset", total=data.get("total", len(items)))
 
     async def get_sekoia_asset(asset_uuid: str) -> str:
         """Get one asset with its attributes, keys, and criticality."""
@@ -1148,16 +1081,14 @@ def build_tools(
             lines.append("Attributes:")
             for attr in attrs[:15]:
                 lines.append(
-                    f"  - {attr.get('name', '?')} = {_trunc(attr.get('value'), 80)} "
-                    f"(uuid {attr.get('uuid', '?')})"
+                    f"  - {attr.get('name', '?')} = {_trunc(attr.get('value'), 80)} (uuid {attr.get('uuid', '?')})"
                 )
         keys = a.get("keys") or []
         if keys:
             lines.append("Keys:")
             for key in keys[:15]:
                 lines.append(
-                    f"  - {key.get('name', '?')} = {_trunc(key.get('value'), 80)} "
-                    f"(uuid {key.get('uuid', '?')})"
+                    f"  - {key.get('name', '?')} = {_trunc(key.get('value'), 80)} (uuid {key.get('uuid', '?')})"
                 )
         return "\n".join(lines)
 
@@ -1245,8 +1176,7 @@ def build_tools(
                     "type": {
                         "type": "string",
                         "description": (
-                            "STIX observable type: ipv4-addr, ipv6-addr, "
-                            "domain-name, url, file, email-addr, ..."
+                            "STIX observable type: ipv4-addr, ipv6-addr, domain-name, url, file, email-addr, ..."
                         ),
                     },
                 },
@@ -1386,8 +1316,7 @@ def build_tools(
                     "indicators": {
                         "type": "string",
                         "description": (
-                            "IOC values to add, one per line (IPs, domains, "
-                            "hashes, URLs) - add_indicators"
+                            "IOC values to add, one per line (IPs, domains, hashes, URLs) - add_indicators"
                         ),
                     },
                     "description": {
@@ -1640,8 +1569,7 @@ def build_tools(
         ToolDefinition(
             name="get_sekoia_asset",
             description=(
-                "Get one Sekoia.io asset by UUID: type, criticality, description, "
-                "attributes, and detection keys."
+                "Get one Sekoia.io asset by UUID: type, criticality, description, attributes, and detection keys."
             ),
             input_schema={
                 "type": "object",

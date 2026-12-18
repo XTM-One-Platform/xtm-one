@@ -473,7 +473,7 @@ def test_complete_refuses_everything_but_a_first_hand_browser_session(redis, mon
 
 
 def test_decline_drops_the_request_and_audits_the_refusal(redis, monkeypatch):
-    """"Not my machine": the request dies so nobody else can complete it in
+    """ "Not my machine": the request dies so nobody else can complete it in
     its window, and the administrator the page points at finds the refusal -
     with the machine - in the audit trail. Idempotent once the record is gone."""
     runner = _runner("suspicious-laptop")

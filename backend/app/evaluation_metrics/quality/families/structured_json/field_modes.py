@@ -94,9 +94,7 @@ class FieldScore:
     status: FieldStatus
 
 
-def derive_mode(
-    field_schema: Mapping[str, Any] | None, root: Mapping[str, Any] | None = None
-) -> FieldMode:
+def derive_mode(field_schema: Mapping[str, Any] | None, root: Mapping[str, Any] | None = None) -> FieldMode:
     """Derive a field's scoring mode from its own schema declaration.
 
     Args:
@@ -212,9 +210,7 @@ def _local_target(root: Mapping[str, Any] | None, reference: str) -> object:
     return node
 
 
-def entry_schema(
-    items: object, entry: object, root: Mapping[str, Any] | None
-) -> Mapping[str, Any] | None:
+def entry_schema(items: object, entry: object, root: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """The schema one entry of a list of objects is scored under.
 
     Items of one shape are that shape. Items of several (an ``anyOf`` / ``oneOf`` of
@@ -228,17 +224,13 @@ def entry_schema(
     if branches is None:
         return items if isinstance(items, Mapping) else None
     discriminators = _discriminators(branches, root)
-    matching = [
-        branch for branch in branches if _admits(branch, entry, discriminators, root)
-    ]
+    matching = [branch for branch in branches if _admits(branch, entry, discriminators, root)]
     if len(matching) == 1:
         return matching[0]
     return _common_properties(branches, root)
 
 
-def _object_branches(
-    schema: object, root: Mapping[str, Any] | None
-) -> list[Mapping[str, Any]] | None:
+def _object_branches(schema: object, root: Mapping[str, Any] | None) -> list[Mapping[str, Any]] | None:
     """The branches of an ``anyOf`` / ``oneOf`` whose every non-null branch is an object
     schema, resolved; ``None`` for any other schema."""
     if not isinstance(schema, Mapping):
@@ -255,14 +247,10 @@ def _object_branches(
 
 
 def _is_object_schema(schema: object) -> bool:
-    return isinstance(schema, Mapping) and (
-        _declared_type(schema.get("type")) == "object" or "properties" in schema
-    )
+    return isinstance(schema, Mapping) and (_declared_type(schema.get("type")) == "object" or "properties" in schema)
 
 
-def _fixed_values(
-    branch: Mapping[str, Any], key: str, root: Mapping[str, Any] | None
-) -> list[Any] | None:
+def _fixed_values(branch: Mapping[str, Any], key: str, root: Mapping[str, Any] | None) -> list[Any] | None:
     """The values a branch's ``key`` may take (its ``const``, its ``enum``), or ``None``
     when it fixes none."""
     properties = branch.get("properties")
@@ -275,19 +263,12 @@ def _fixed_values(
     return list(allowed) if isinstance(allowed, list) else None
 
 
-def _discriminators(
-    branches: Sequence[Mapping[str, Any]], root: Mapping[str, Any] | None
-) -> list[str]:
+def _discriminators(branches: Sequence[Mapping[str, Any]], root: Mapping[str, Any] | None) -> list[str]:
     """The properties whose fixed values tell the branches apart: one an enum every
     branch shares (an operator, a mode) tells nothing, and an entry outside it must not
     match no branch for that."""
     keys = sorted(
-        {
-            key
-            for branch in branches
-            if isinstance(branch.get("properties"), Mapping)
-            for key in branch["properties"]
-        }
+        {key for branch in branches if isinstance(branch.get("properties"), Mapping) for key in branch["properties"]}
     )
     telling: list[str] = []
     for key in keys:
@@ -320,9 +301,7 @@ def _admits(
     return True
 
 
-def _common_properties(
-    branches: Sequence[Mapping[str, Any]], root: Mapping[str, Any] | None
-) -> Mapping[str, Any]:
+def _common_properties(branches: Sequence[Mapping[str, Any]], root: Mapping[str, Any] | None) -> Mapping[str, Any]:
     """An object of the properties every branch declares; one declared differently by
     two branches names no shape (``exact``)."""
     declared = [branch.get("properties") for branch in branches]
@@ -339,9 +318,7 @@ def _common_properties(
 def _constraints(schema: object) -> object:
     """``schema`` without its annotation keywords, at every level."""
     if isinstance(schema, Mapping):
-        return {
-            key: _constraints(value) for key, value in schema.items() if key not in _ANNOTATIONS
-        }
+        return {key: _constraints(value) for key, value in schema.items() if key not in _ANNOTATIONS}
     if isinstance(schema, list):
         return [_constraints(item) for item in schema]
     return schema
@@ -459,11 +436,7 @@ def _score_exact_array(
     if mode is ArraySemantics.set:
         return 1.0 if {_canon(v) for v in reference} == {_canon(v) for v in prediction} else 0.0
     if mode is ArraySemantics.multiset:
-        return (
-            1.0
-            if sorted(_canon(v) for v in reference) == sorted(_canon(v) for v in prediction)
-            else 0.0
-        )
+        return 1.0 if sorted(_canon(v) for v in reference) == sorted(_canon(v) for v in prediction) else 0.0
     if len(reference) != len(prediction):
         return 0.0
     return (
@@ -506,15 +479,11 @@ def _score_enum_set(reference: Sequence[Any], prediction: Sequence[Any]) -> floa
     if not ref_items and not pred_items:
         return 1.0
     diagnostics = set_diagnostics(ref_items, pred_items)
-    _, _, f1 = precision_recall_f1(
-        tp=diagnostics.tp, fp=diagnostics.fp, fn=diagnostics.fn
-    )
+    _, _, f1 = precision_recall_f1(tp=diagnostics.tp, fp=diagnostics.fp, fn=diagnostics.fn)
     return f1
 
 
-def _score_free_text(
-    reference: object, prediction: object, pointer: str, policy: ComparisonPolicy
-) -> float:
+def _score_free_text(reference: object, prediction: object, pointer: str, policy: ComparisonPolicy) -> float:
     """Token-level P/R/F1 under the policy's own prose policy.
 
     ``prose_token_prf`` rather than ``prose_rouge_l``: ROUGE-L credits the longest common
@@ -594,9 +563,7 @@ def _as_canonical_set(items: Sequence[Any]) -> set[str]:
     return {_canon(item) for item in items}
 
 
-def _exact_equal(
-    reference: object, prediction: object, pointer: str, policy: ComparisonPolicy
-) -> bool:
+def _exact_equal(reference: object, prediction: object, pointer: str, policy: ComparisonPolicy) -> bool:
     """Strict equality under the policy's per-pointer normalization rules.
 
     ``normalization``, ``type_coercion`` and ``numeric_tolerance`` apply.

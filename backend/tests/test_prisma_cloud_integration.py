@@ -220,7 +220,9 @@ async def test_a_refused_login_answers_the_auth_error(monkeypatch):
 async def test_list_alerts_sends_the_filters_and_the_window_and_pages(monkeypatch):
     router = _Router({("get", "/v2/alert"): {"items": [ALERT], "totalRows": 3, "nextPageToken": "tok2"}})
     executor = _build(monkeypatch, router)
-    result = await _run(executor, "list_prisma_cloud_alerts", severity="HIGH", cloud_type="aws", time_amount=7, time_unit="day")
+    result = await _run(
+        executor, "list_prisma_cloud_alerts", severity="HIGH", cloud_type="aws", time_amount=7, time_unit="day"
+    )
     assert "P-1042 [HIGH] open: AWS S3 bucket publicly readable" in result.content
     assert "acme-logs (arn:aws:s3:::acme-logs)" in result.content
     assert "1 alert(s) of 3" in result.content and "page_token=tok2" in result.content
@@ -252,7 +254,10 @@ async def test_policies_list_and_detail(monkeypatch):
     router = _Router({("get", "/v2/policy"): [POLICY_ROW], ("get", f"/policy/{POLICY}"): POLICY_ROW})
     executor = _build(monkeypatch, router)
     listing = await _run(executor, "list_prisma_cloud_policies", severity="high", enabled="true")
-    assert f"{POLICY} [HIGH] AWS S3 bucket publicly readable (config, aws; enabled, remediable, default)" in listing.content
+    assert (
+        f"{POLICY} [HIGH] AWS S3 bucket publicly readable (config, aws; enabled, remediable, default)"
+        in listing.content
+    )
     assert router.calls[0]["params"]["policy.enabled"] == "true"
     detail = await _run(executor, "get_prisma_cloud_policy", policy_id=POLICY)
     assert "remediation CLI: aws s3api put-bucket-acl" in detail.content
@@ -261,10 +266,21 @@ async def test_policies_list_and_detail(monkeypatch):
 
 async def test_compliance_posture_sorts_standards_by_failed_resources(monkeypatch):
     posture = {
-        "summary": {"failedResources": 12, "passedResources": 88, "totalResources": 100, "highSeverityFailedResources": 5},
+        "summary": {
+            "failedResources": 12,
+            "passedResources": 88,
+            "totalResources": 100,
+            "highSeverityFailedResources": 5,
+        },
         "complianceDetails": [
             {"id": "a", "name": "PCI DSS v4.0", "failedResources": 2, "passedResources": 40, "assignedPolicies": 30},
-            {"id": "b", "name": "CIS v1.4.0 (AWS)", "failedResources": 9, "passedResources": 60, "assignedPolicies": 50},
+            {
+                "id": "b",
+                "name": "CIS v1.4.0 (AWS)",
+                "failedResources": 9,
+                "passedResources": 60,
+                "assignedPolicies": 50,
+            },
         ],
     }
     router = _Router({("get", "/v2/compliance/posture"): posture})
@@ -317,14 +333,22 @@ async def test_vulnerability_search_by_cve_and_by_asset(monkeypatch):
     by_cve = {
         "data": {
             "items": [
-                {"cveId": "CVE-2024-3094", "severity": "critical", "cvssScore": 10, "totalImpactedAssets": 3, "exploitable": True}
+                {
+                    "cveId": "CVE-2024-3094",
+                    "severity": "critical",
+                    "cvssScore": 10,
+                    "totalImpactedAssets": 3,
+                    "exploitable": True,
+                }
             ],
             "totalVulnerabilities": 1,
         }
     }
     router = _Router({("post", "/uve/api/v1/vulnerabilities/search"): by_cve})
     executor = _build(monkeypatch, router)
-    result = await _run(executor, "search_prisma_cloud_vulnerabilities", query="vulnerability where severity IN ('critical')")
+    result = await _run(
+        executor, "search_prisma_cloud_vulnerabilities", query="vulnerability where severity IN ('critical')"
+    )
     assert "CVE-2024-3094 [CRITICAL] CVSS 10, 3 asset(s), exploitable" in result.content
     assert router.calls[0]["params"]["view"] == "cve"
     router.routes[("post", "/uve/api/v1/vulnerabilities/search")] = {
@@ -369,7 +393,12 @@ async def test_snooze_sends_a_forward_relative_range(monkeypatch):
     router = _Router({("post", "/alert/dismiss"): None})
     executor = _build(monkeypatch, router)
     result = await _run(
-        executor, "dismiss_prisma_cloud_alerts", alert_ids="P-1042", note="fix planned", snooze_amount=7, snooze_unit="day"
+        executor,
+        "dismiss_prisma_cloud_alerts",
+        alert_ids="P-1042",
+        note="fix planned",
+        snooze_amount=7,
+        snooze_unit="day",
     )
     assert "snoozed for 7 day(s)" in result.content
     assert router.calls[0]["json"]["dismissalTimeRange"] == {
@@ -382,9 +411,14 @@ async def test_snooze_sends_a_forward_relative_range(monkeypatch):
 async def test_reopen_remediate_and_policy_status(monkeypatch):
     router = _Router()
     executor = _build(monkeypatch, router)
-    assert "1 Prisma Cloud alert(s) reopened" in (await _run(executor, "reopen_prisma_cloud_alerts", alert_ids="P-1042")).content
+    assert (
+        "1 Prisma Cloud alert(s) reopened"
+        in (await _run(executor, "reopen_prisma_cloud_alerts", alert_ids="P-1042")).content
+    )
     assert "remediation started" in (await _run(executor, "remediate_prisma_cloud_alert", alert_id="P-1042")).content
-    assert "disabled" in (await _run(executor, "set_prisma_cloud_policy_enabled", policy_id=POLICY, enabled=False)).content
+    assert (
+        "disabled" in (await _run(executor, "set_prisma_cloud_policy_enabled", policy_id=POLICY, enabled=False)).content
+    )
     assert [(c["method"], c["url"].split("prismacloud.io", 1)[1]) for c in router.calls] == [
         ("post", "/alert/reopen"),
         ("patch", "/alert/remediation/P-1042"),

@@ -46,9 +46,7 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
-    op.execute(
-        f"ALTER TABLE {_TABLE} " + ", ".join(f"ADD COLUMN IF NOT EXISTS {name} JSON" for name in missing)
-    )
+    op.execute(f"ALTER TABLE {_TABLE} " + ", ".join(f"ADD COLUMN IF NOT EXISTS {name} JSON" for name in missing))
 
 
 def downgrade() -> None:

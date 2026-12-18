@@ -100,9 +100,7 @@ def test_resolve_employee_by_email_uses_supported_root_email_filter(monkeypatch)
     monkeypatch.setattr(hibob, "_client", fake_client)
     monkeypatch.setattr(hibob, "safe_request", fake_safe_request)
 
-    employee_id, err = asyncio.run(
-        hibob._resolve_employee_id({}, "alexis.zubiolo@example.com")
-    )
+    employee_id, err = asyncio.run(hibob._resolve_employee_id({}, "alexis.zubiolo@example.com"))
 
     assert err == ""
     assert employee_id == "emp-456"
@@ -137,9 +135,7 @@ def test_search_hibob_employees_query_email_uses_api_filter(monkeypatch):
     ):
         payloads.append(kwargs["json"])
         return (
-            _make_employee_response(
-                [{"id": "emp-1", "displayName": "Alice Smith", "email": "alice@example.com"}]
-            ),
+            _make_employee_response([{"id": "emp-1", "displayName": "Alice Smith", "email": "alice@example.com"}]),
             "",
         )
 
@@ -149,9 +145,7 @@ def test_search_hibob_employees_query_email_uses_api_filter(monkeypatch):
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
     result = asyncio.run(
-        executor.execute_tool(
-            ToolCall(id="1", name="search_hibob_employees", arguments={"query": "alice@example.com"})
-        )
+        executor.execute_tool(ToolCall(id="1", name="search_hibob_employees", arguments={"query": "alice@example.com"}))
     )
 
     assert not result.is_error
@@ -194,9 +188,7 @@ def test_search_hibob_employees_query_name_filters_client_side(monkeypatch):
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
     result = asyncio.run(
-        executor.execute_tool(
-            ToolCall(id="2", name="search_hibob_employees", arguments={"query": "Alice"})
-        )
+        executor.execute_tool(ToolCall(id="2", name="search_hibob_employees", arguments={"query": "Alice"}))
     )
 
     assert not result.is_error
@@ -228,9 +220,7 @@ def test_search_hibob_employees_query_no_match_returns_empty_message(monkeypatch
         **kwargs: Any,
     ):
         return (
-            _make_employee_response(
-                [{"id": "emp-2", "displayName": "Bob Jones", "email": "bob@example.com"}]
-            ),
+            _make_employee_response([{"id": "emp-2", "displayName": "Bob Jones", "email": "bob@example.com"}]),
             "",
         )
 
@@ -240,9 +230,7 @@ def test_search_hibob_employees_query_no_match_returns_empty_message(monkeypatch
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
     result = asyncio.run(
-        executor.execute_tool(
-            ToolCall(id="3", name="search_hibob_employees", arguments={"query": "Alice"})
-        )
+        executor.execute_tool(ToolCall(id="3", name="search_hibob_employees", arguments={"query": "Alice"}))
     )
 
     assert not result.is_error
@@ -277,9 +265,7 @@ def test_search_hibob_employees_query_name_no_match_at_limit_returns_hint(monkey
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
     result = asyncio.run(
-        executor.execute_tool(
-            ToolCall(id="4", name="search_hibob_employees", arguments={"query": "Alice"})
-        )
+        executor.execute_tool(ToolCall(id="4", name="search_hibob_employees", arguments={"query": "Alice"}))
     )
 
     assert not result.is_error
@@ -514,15 +500,11 @@ def test_resolve_employee_handles_slash_path_root_id_keys(monkeypatch):
     monkeypatch.setattr(hibob, "_client", fake_client)
     monkeypatch.setattr(hibob, "safe_request", fake_safe_request)
 
-    name_id, name_err = asyncio.run(
-        hibob._resolve_employee_id({}, "Alexis Zubiolo")
-    )
+    name_id, name_err = asyncio.run(hibob._resolve_employee_id({}, "Alexis Zubiolo"))
     assert name_err == ""
     assert name_id == "emp-slash-1"
 
-    email_id, email_err = asyncio.run(
-        hibob._resolve_employee_id({}, "alexis.zubiolo@example.com")
-    )
+    email_id, email_err = asyncio.run(hibob._resolve_employee_id({}, "alexis.zubiolo@example.com"))
     assert email_err == ""
     assert email_id == "emp-slash-1"
 
@@ -565,22 +547,16 @@ def test_resolve_employee_handles_human_readable_section(monkeypatch):
     monkeypatch.setattr(hibob, "_client", fake_client)
     monkeypatch.setattr(hibob, "safe_request", fake_safe_request)
 
-    name_id, name_err = asyncio.run(
-        hibob._resolve_employee_id({}, "Alexis Zubiolo")
-    )
+    name_id, name_err = asyncio.run(hibob._resolve_employee_id({}, "Alexis Zubiolo"))
     assert name_err == ""
     assert name_id == "emp-hr-9"
 
-    email_id, email_err = asyncio.run(
-        hibob._resolve_employee_id({}, "alexis.zubiolo@example.com")
-    )
+    email_id, email_err = asyncio.run(hibob._resolve_employee_id({}, "alexis.zubiolo@example.com"))
     assert email_err == ""
     assert email_id == "emp-hr-9"
 
 
-def _run_timeoff_balance_with_response(
-    monkeypatch, response: "_FakeResponse"
-) -> str:
+def _run_timeoff_balance_with_response(monkeypatch, response: "_FakeResponse") -> str:
     """Wire ``response`` through the HiBob client and run
     ``get_hibob_timeoff_balance`` once, returning the tool's textual
     output.  Centralises the fake client / monkeypatch / executor
@@ -627,13 +603,8 @@ def _run_timeoff_balance_with_response(
 
 
 def test_get_timeoff_balance_handles_empty_response_body(monkeypatch):
-    content = _run_timeoff_balance_with_response(
-        monkeypatch, _FakeResponse({}, content=b"")
-    )
-    assert (
-        "Error: HiBob API returned an empty response while fetching time-off balance"
-        in content
-    )
+    content = _run_timeoff_balance_with_response(monkeypatch, _FakeResponse({}, content=b""))
+    assert "Error: HiBob API returned an empty response while fetching time-off balance" in content
 
 
 def test_get_timeoff_balance_handles_invalid_json_response(monkeypatch):
@@ -645,10 +616,7 @@ def test_get_timeoff_balance_handles_invalid_json_response(monkeypatch):
             json_error=json.JSONDecodeError("Expecting value", "not-json", 0),
         ),
     )
-    assert (
-        "Error: HiBob API returned an invalid response while fetching time-off balance"
-        in content
-    )
+    assert "Error: HiBob API returned an invalid response while fetching time-off balance" in content
 
 
 def test_get_timeoff_balance_handles_api_error_message_field(monkeypatch):
@@ -743,9 +711,7 @@ def test_get_timeoff_balance_handles_empty_dict_response(monkeypatch):
     assert "policy" in content
 
 
-def _run_custom_table_entries_with_response(
-    monkeypatch, response: "_FakeResponse"
-) -> str:
+def _run_custom_table_entries_with_response(monkeypatch, response: "_FakeResponse") -> str:
     @asynccontextmanager
     async def fake_client(_timeout: int = 30):
         yield object()
@@ -778,9 +744,7 @@ def _run_custom_table_entries_with_response(
 
 
 def test_get_custom_table_entries_handles_empty_response_body(monkeypatch):
-    content = _run_custom_table_entries_with_response(
-        monkeypatch, _FakeResponse({}, content=b"")
-    )
+    content = _run_custom_table_entries_with_response(monkeypatch, _FakeResponse({}, content=b""))
     assert (
         "Error: HiBob API returned an empty response while fetching custom table work-history entries for employee emp-123."
         in content
@@ -819,9 +783,7 @@ def test_safe_parse_json_returns_data_on_valid_response():
 
 
 def test_safe_parse_json_returns_error_on_empty_body():
-    data, err = hibob._safe_parse_json(
-        _FakeResponse({}, content=b""), "fetching bar"
-    )
+    data, err = hibob._safe_parse_json(_FakeResponse({}, content=b""), "fetching bar")
     assert data is None
     assert err == "Error: HiBob API returned an empty response while fetching bar."
 
@@ -945,9 +907,7 @@ class _ErrResp:
 
 
 def test_is_closed_goal_update_error_detects_signature():
-    assert hibob._is_closed_goal_update_error(
-        _ErrResp(400, "Goal g-1 is closed and cannot be updated")
-    )
+    assert hibob._is_closed_goal_update_error(_ErrResp(400, "Goal g-1 is closed and cannot be updated"))
     # Case-insensitive on the body.
     assert hibob._is_closed_goal_update_error(_ErrResp(400, "Goal is CLOSED"))
     # Not a 400 → not our case.
@@ -1008,10 +968,7 @@ def test_update_hibob_goal_closed_returns_graceful_message(monkeypatch, caplog):
 
 
 def test_update_hibob_goal_generic_400_passes_through(monkeypatch, caplog):
-    raw_err = (
-        "Error: HiBob returned HTTP 400 while trying to update goal g-2. "
-        "Invalid value for field 'dueDate'."
-    )
+    raw_err = "Error: HiBob returned HTTP 400 while trying to update goal g-2. Invalid value for field 'dueDate'."
 
     @asynccontextmanager
     async def fake_client(_timeout: int = 30):
@@ -1078,9 +1035,7 @@ def _owner_stub(monkeypatch):
     async def fake_client(_timeout: int = 30):
         yield object()
 
-    async def fake_safe_request(
-        _client: Any, method: str, url: str, _provider: str, _action: str, **kw: Any
-    ):
+    async def fake_safe_request(_client: Any, method: str, url: str, _provider: str, _action: str, **kw: Any):
         calls.append({"method": method, "url": url, "json": kw.get("json")})
         return _FakeResponse({}), None
 
@@ -1119,9 +1074,7 @@ def test_update_hibob_goal_without_owner_sends_one_patch(monkeypatch):
     result = _update_goal(executor, {"title": "New"})
     assert result.content == "Goal 42 updated successfully."
     assert [c["method"] for c in calls] == ["patch"]
-    assert calls[0]["json"] == {
-        "items": [{"objectType": "goal", "fields": {"title": {"value": "New"}}}]
-    }
+    assert calls[0]["json"] == {"items": [{"objectType": "goal", "fields": {"title": {"value": "New"}}}]}
 
 
 # ── Decimal key result values (#10060) ──────────────────────────
@@ -1136,7 +1089,12 @@ def _kr_stub(monkeypatch, stored: dict[str, dict[str, Any]]):
         yield object()
 
     async def fake_safe_request(
-        _client: Any, method: str, url: str, _provider: str, _action: str, **kwargs: Any,
+        _client: Any,
+        method: str,
+        url: str,
+        _provider: str,
+        _action: str,
+        **kwargs: Any,
     ):
         calls.append({"method": method, "url": url, "json": kwargs.get("json")})
         if url.endswith("/key-results/search"):
@@ -1160,9 +1118,14 @@ def _run(executor: CallableToolExecutor, name: str, arguments: dict[str, Any]):
 
 def test_update_key_results_sends_decimal_target_and_verifies_it(monkeypatch):
     executor, calls = _kr_stub(monkeypatch, {"200": {"measureType": "numeric", "target": 0.5}})
-    result = _run(executor, "update_hibob_key_results", {
-        "goal_id": "g-1", "key_results_json": '[{"keyResultId": 200, "target": 0.5}]',
-    })
+    result = _run(
+        executor,
+        "update_hibob_key_results",
+        {
+            "goal_id": "g-1",
+            "key_results_json": '[{"keyResultId": 200, "target": 0.5}]',
+        },
+    )
 
     assert result.content == "Key results updated for goal g-1."
     patch = calls[0]
@@ -1173,9 +1136,14 @@ def test_update_key_results_sends_decimal_target_and_verifies_it(monkeypatch):
 
 def test_update_key_results_reports_truncated_decimal_target(monkeypatch):
     executor, _ = _kr_stub(monkeypatch, {"200": {"measureType": "percentage", "target": 99}})
-    result = _run(executor, "update_hibob_key_results", {
-        "goal_id": "g-1", "key_results_json": '[{"keyResultId": 200, "target": 99.995}]',
-    })
+    result = _run(
+        executor,
+        "update_hibob_key_results",
+        {
+            "goal_id": "g-1",
+            "key_results_json": '[{"keyResultId": 200, "target": 99.995}]',
+        },
+    )
 
     assert result.content.startswith("Error:")
     assert "key result 200 (percentage): target sent 99.995, HiBob stored 99" in result.content
@@ -1183,9 +1151,14 @@ def test_update_key_results_reports_truncated_decimal_target(monkeypatch):
 
 def test_update_key_results_reads_back_integer_target_and_title(monkeypatch):
     executor, calls = _kr_stub(monkeypatch, {"200": {"target": 5, "title": "T"}})
-    result = _run(executor, "update_hibob_key_results", {
-        "goal_id": "g-1", "key_results_json": '[{"keyResultId": 200, "target": 5, "title": "T"}]',
-    })
+    result = _run(
+        executor,
+        "update_hibob_key_results",
+        {
+            "goal_id": "g-1",
+            "key_results_json": '[{"keyResultId": 200, "target": 5, "title": "T"}]',
+        },
+    )
 
     assert result.content == "Key results updated for goal g-1."
     assert len(calls) == 2
@@ -1195,12 +1168,17 @@ def test_update_key_results_reads_back_integer_target_and_title(monkeypatch):
 
 def test_update_key_results_reports_measure_type_hibob_kept(monkeypatch):
     executor, calls = _kr_stub(
-        monkeypatch, {"17805401": {"measureType": "percentage", "target": 90}},
+        monkeypatch,
+        {"17805401": {"measureType": "percentage", "target": 90}},
     )
-    result = _run(executor, "update_hibob_key_results", {
-        "goal_id": "g-1",
-        "key_results_json": '[{"id": 17805401, "measure": "numeric", "target": 90}]',
-    })
+    result = _run(
+        executor,
+        "update_hibob_key_results",
+        {
+            "goal_id": "g-1",
+            "key_results_json": '[{"id": 17805401, "measure": "numeric", "target": 90}]',
+        },
+    )
 
     assert result.is_error or result.content.startswith("Error:")
     assert "measureType sent numeric, HiBob stored percentage" in result.content
@@ -1218,24 +1196,44 @@ def test_update_key_results_reports_per_result_refusal(monkeypatch):
         yield object()
 
     async def fake_safe_request(
-        _client: Any, method: str, url: str, _provider: str, _action: str, **kwargs: Any,
+        _client: Any,
+        method: str,
+        url: str,
+        _provider: str,
+        _action: str,
+        **kwargs: Any,
     ):
         calls.append({"method": method, "url": url})
         if url.endswith("/key-results/search"):
-            return _FakeResponse({"items": [
-                {"fields": {"id": {"value": 200}, "title": {"value": "Old"}}},
-            ]}), None
-        return _FakeResponse({"success": False, "goalId": 1, "results": [
-            {"keyResultId": 200, "success": False, "error": "Key result is locked"},
-        ]}), None
+            return _FakeResponse(
+                {
+                    "items": [
+                        {"fields": {"id": {"value": 200}, "title": {"value": "Old"}}},
+                    ]
+                }
+            ), None
+        return _FakeResponse(
+            {
+                "success": False,
+                "goalId": 1,
+                "results": [
+                    {"keyResultId": 200, "success": False, "error": "Key result is locked"},
+                ],
+            }
+        ), None
 
     monkeypatch.setattr(hibob, "_client", fake_client)
     monkeypatch.setattr(hibob, "safe_request", fake_safe_request)
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
-    result = _run(executor, "update_hibob_key_results", {
-        "goal_id": "g-1", "key_results_json": '[{"keyResultId": 200, "title": "New"}]',
-    })
+    result = _run(
+        executor,
+        "update_hibob_key_results",
+        {
+            "goal_id": "g-1",
+            "key_results_json": '[{"keyResultId": 200, "title": "New"}]',
+        },
+    )
 
     assert result.content.startswith("Error:")
     assert "key result 200: HiBob refused the update (Key result is locked)" in result.content
@@ -1244,25 +1242,38 @@ def test_update_key_results_reports_per_result_refusal(monkeypatch):
 
 def test_delete_key_result_calls_the_key_result_endpoint(monkeypatch):
     executor, calls = _kr_stub(monkeypatch, {})
-    result = _run(executor, "delete_hibob_key_result", {
-        "goal_id": "11604150", "key_result_id": "17805401",
-    })
+    result = _run(
+        executor,
+        "delete_hibob_key_result",
+        {
+            "goal_id": "11604150",
+            "key_result_id": "17805401",
+        },
+    )
 
     assert result.content == "Key result 17805401 deleted from goal 11604150."
-    assert calls == [{
-        "method": "delete",
-        "url": f"{hibob._BASE_URL}/goals/goals/11604150/key-results/17805401",
-        "json": None,
-    }]
+    assert calls == [
+        {
+            "method": "delete",
+            "url": f"{hibob._BASE_URL}/goals/goals/11604150/key-results/17805401",
+            "json": None,
+        }
+    ]
 
 
 def test_update_progress_sends_decimal_current_value_and_verifies_it(monkeypatch):
     executor, calls = _kr_stub(
-        monkeypatch, {"200": {"measureType": "percentage", "currentValue": 99.995}},
+        monkeypatch,
+        {"200": {"measureType": "percentage", "currentValue": 99.995}},
     )
-    result = _run(executor, "update_hibob_key_results_progress", {
-        "goal_id": "g-1", "progress_json": '[{"keyResultId": 200, "currentValue": 99.995}]',
-    })
+    result = _run(
+        executor,
+        "update_hibob_key_results_progress",
+        {
+            "goal_id": "g-1",
+            "progress_json": '[{"keyResultId": 200, "currentValue": 99.995}]',
+        },
+    )
 
     assert result.content == "Key results progress updated for goal g-1 (1 KR(s))."
     assert calls[0]["json"]["keyResults"][0]["currentValue"] == 99.995
@@ -1271,11 +1282,17 @@ def test_update_progress_sends_decimal_current_value_and_verifies_it(monkeypatch
 
 def test_update_progress_reports_truncated_current_value(monkeypatch):
     executor, _ = _kr_stub(
-        monkeypatch, {"200": {"measureType": "percentage", "currentValue": 99}},
+        monkeypatch,
+        {"200": {"measureType": "percentage", "currentValue": 99}},
     )
-    result = _run(executor, "update_hibob_key_results_progress", {
-        "goal_id": "g-1", "progress_json": '[{"keyResultId": 200, "currentValue": 99.995}]',
-    })
+    result = _run(
+        executor,
+        "update_hibob_key_results_progress",
+        {
+            "goal_id": "g-1",
+            "progress_json": '[{"keyResultId": 200, "currentValue": 99.995}]',
+        },
+    )
 
     assert result.content.startswith("Error:")
     assert "currentValue sent 99.995, HiBob stored 99" in result.content
@@ -1283,9 +1300,14 @@ def test_update_progress_reports_truncated_current_value(monkeypatch):
 
 def test_update_progress_integer_current_value_unchanged(monkeypatch):
     executor, calls = _kr_stub(monkeypatch, {})
-    result = _run(executor, "update_hibob_key_results_progress", {
-        "goal_id": "g-1", "progress_json": '[{"keyResultId": 200, "currentValue": 75}]',
-    })
+    result = _run(
+        executor,
+        "update_hibob_key_results_progress",
+        {
+            "goal_id": "g-1",
+            "progress_json": '[{"keyResultId": 200, "currentValue": 75}]',
+        },
+    )
 
     assert result.content == "Key results progress updated for goal g-1 (1 KR(s))."
     assert len(calls) == 1
@@ -1308,9 +1330,7 @@ def test_get_hibob_goal_returns_detail_and_filters_by_id(monkeypatch):
     async def fake_client(_timeout: int = 30):
         yield object()
 
-    async def fake_safe_request(
-        _client: Any, _method: str, url: str, _provider: str, _action: str, **kwargs: Any
-    ):
+    async def fake_safe_request(_client: Any, _method: str, url: str, _provider: str, _action: str, **kwargs: Any):
         captured["url"] = url
         captured["json"] = kwargs.get("json")
         return (
@@ -1337,11 +1357,7 @@ def test_get_hibob_goal_returns_detail_and_filters_by_id(monkeypatch):
 
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
-    result = asyncio.run(
-        executor.execute_tool(
-            ToolCall(id="g", name="get_hibob_goal", arguments={"goal_id": "g-1"})
-        )
-    )
+    result = asyncio.run(executor.execute_tool(ToolCall(id="g", name="get_hibob_goal", arguments={"goal_id": "g-1"})))
 
     assert not result.is_error
     assert "Goal [g-1]: Ship v2" in result.content
@@ -1350,9 +1366,7 @@ def test_get_hibob_goal_returns_detail_and_filters_by_id(monkeypatch):
     assert "Description: Quarter goal" in result.content
     # Reads via the goals search endpoint with an id-equality filter.
     assert captured["url"].endswith("/goals/goals/search")
-    assert captured["json"]["filters"] == [
-        {"fieldId": "id", "operator": "equals", "values": ["g-1"]}
-    ]
+    assert captured["json"]["filters"] == [{"fieldId": "id", "operator": "equals", "values": ["g-1"]}]
 
 
 def test_get_hibob_goal_not_found(monkeypatch):
@@ -1368,11 +1382,7 @@ def test_get_hibob_goal_not_found(monkeypatch):
 
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
-    result = asyncio.run(
-        executor.execute_tool(
-            ToolCall(id="g", name="get_hibob_goal", arguments={"goal_id": "g-x"})
-        )
-    )
+    result = asyncio.run(executor.execute_tool(ToolCall(id="g", name="get_hibob_goal", arguments={"goal_id": "g-x"})))
 
     assert "Goal g-x not found" in result.content
 
@@ -1403,11 +1413,7 @@ def test_get_hibob_goal_matches_client_side_when_filter_ignored(monkeypatch):
 
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
-    result = asyncio.run(
-        executor.execute_tool(
-            ToolCall(id="g", name="get_hibob_goal", arguments={"goal_id": "g-2"})
-        )
-    )
+    result = asyncio.run(executor.execute_tool(ToolCall(id="g", name="get_hibob_goal", arguments={"goal_id": "g-2"})))
 
     assert "Goal [g-2]: Second" in result.content
     assert "First" not in result.content
@@ -1423,14 +1429,10 @@ def test_get_hibob_goal_forces_id_when_fields_json_omits_it(monkeypatch):
     async def fake_client(_timeout: int = 30):
         yield object()
 
-    async def fake_safe_request(
-        _client: Any, _method: str, url: str, _provider: str, _action: str, **kwargs: Any
-    ):
+    async def fake_safe_request(_client: Any, _method: str, url: str, _provider: str, _action: str, **kwargs: Any):
         captured["json"] = kwargs.get("json")
         return (
-            _FakeResponse(
-                {"items": [_goal_item("g-1", title="Ship v2", status="onTrack")]}
-            ),
+            _FakeResponse({"items": [_goal_item("g-1", title="Ship v2", status="onTrack")]}),
             "",
         )
 
@@ -1490,20 +1492,11 @@ def test_coerce_scalar_falls_back_to_raw_when_human_readable_is_container():
     silently dropped" contract.
     """
     # humanReadable is a list → fall back to the raw scalar value.
-    assert (
-        hibob._coerce_scalar({"value": "2000", "humanReadable": ["2,000 options"]})
-        == "2000"
-    )
+    assert hibob._coerce_scalar({"value": "2000", "humanReadable": ["2,000 options"]}) == "2000"
     # humanReadable is a dict → same fallback.
-    assert (
-        hibob._coerce_scalar({"value": 50000, "humanReadable": {"raw": 50000}})
-        == "50000"
-    )
+    assert hibob._coerce_scalar({"value": 50000, "humanReadable": {"raw": 50000}}) == "50000"
     # A usable scalar humanReadable is still preferred over the raw value.
-    assert (
-        hibob._coerce_scalar({"value": "2000", "humanReadable": "2,000 options"})
-        == "2,000 options"
-    )
+    assert hibob._coerce_scalar({"value": "2000", "humanReadable": "2,000 options"}) == "2,000 options"
     # Both container and no usable raw value → genuinely nothing to render.
     assert hibob._coerce_scalar({"humanReadable": ["x"], "value": {"a": 1}}) is None
 
@@ -1592,9 +1585,7 @@ def test_get_hibob_employee_requests_all_fields_for_custom_data(monkeypatch):
     async def fake_resolve(_headers: dict, _identifier: str):
         return "emp-1", ""
 
-    async def fake_safe_request(
-        _client: Any, method: str, url: str, _provider: str, _action: str, **kwargs: Any
-    ):
+    async def fake_safe_request(_client: Any, method: str, url: str, _provider: str, _action: str, **kwargs: Any):
         calls.append({"method": method, "url": url, "json": kwargs.get("json")})
         if url.endswith("/company/people/fields"):
             return (
@@ -1628,11 +1619,7 @@ def test_get_hibob_employee_requests_all_fields_for_custom_data(monkeypatch):
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
     result = asyncio.run(
-        executor.execute_tool(
-            ToolCall(
-                id="e", name="get_hibob_employee", arguments={"identifier": "David"}
-            )
-        )
+        executor.execute_tool(ToolCall(id="e", name="get_hibob_employee", arguments={"identifier": "David"}))
     )
 
     assert not result.is_error
@@ -1651,9 +1638,7 @@ def _wire(monkeypatch, response: "_FakeResponse", capture: dict[str, Any]):
     async def fake_client(timeout: int = 30):
         yield object()
 
-    async def fake_safe_request(
-        _client: Any, method: str, url: str, _provider: str, _action: str, **kwargs: Any
-    ):
+    async def fake_safe_request(_client: Any, method: str, url: str, _provider: str, _action: str, **kwargs: Any):
         capture["method"] = method
         capture["url"] = url
         capture["json"] = kwargs.get("json")
@@ -1667,9 +1652,7 @@ def _wire(monkeypatch, response: "_FakeResponse", capture: dict[str, Any]):
 def _run_tool(name: str, arguments: dict[str, Any]) -> str:
     executor = CallableToolExecutor()
     hibob.build_tools("svc||tok", executor)
-    result = asyncio.run(
-        executor.execute_tool(ToolCall(id="t", name=name, arguments=arguments))
-    )
+    result = asyncio.run(executor.execute_tool(ToolCall(id="t", name=name, arguments=arguments)))
     return result.content
 
 
@@ -1706,9 +1689,7 @@ def test_download_hibob_report_sends_required_format_param(monkeypatch):
         _FakeResponse({"rows": [{"a": 1}]}, headers={"content-type": "application/json"}),
         capture,
     )
-    content = _run_tool(
-        "download_hibob_report", {"report_id": "12345", "report_format": "json"}
-    )
+    content = _run_tool("download_hibob_report", {"report_id": "12345", "report_format": "json"})
     assert capture["params"] == {"format": "json", "humanReadable": "REPLACE"}
     assert '"rows"' in content
 
@@ -1724,9 +1705,7 @@ def test_download_hibob_report_defaults_to_csv(monkeypatch):
 def test_download_hibob_report_rejects_bad_format(monkeypatch):
     capture: dict[str, Any] = {}
     _wire(monkeypatch, _FakeResponse({}), capture)
-    content = _run_tool(
-        "download_hibob_report", {"report_id": "1", "report_format": "pdf"}
-    )
+    content = _run_tool("download_hibob_report", {"report_id": "1", "report_format": "pdf"})
     assert "invalid report_format" in content
     # No request should have been issued for an invalid format.
     assert capture == {}
@@ -1994,9 +1973,7 @@ def test_list_hibob_tasks_filters_by_requested_for(monkeypatch):
         ),
         capture,
     )
-    content = _run_tool(
-        "list_hibob_tasks", {"requested_for": "mike.mammele@example.com"}
-    )
+    content = _run_tool("list_hibob_tasks", {"requested_for": "mike.mammele@example.com"})
     assert "Remove access" in content
     assert "Order welcome kit" not in content
     assert "Filtered to 1 of 2" in content
@@ -2123,9 +2100,7 @@ def test_get_hibob_employee_tasks_resolves_employee_name(monkeypatch):
     async def fake_client(_timeout: int = 30):
         yield object()
 
-    async def fake_safe_request(
-        _client: Any, method: str, url: str, _provider: str, _action: str, **kwargs: Any
-    ):
+    async def fake_safe_request(_client: Any, method: str, url: str, _provider: str, _action: str, **kwargs: Any):
         calls.append((method, url))
         if url.endswith("/people/search"):
             return (
@@ -2173,19 +2148,10 @@ def test_fmt_task_person_falls_back_to_bare_id_or_email_when_no_name():
     # A truncated TaskEmployee (all name fields optional per the HiBob schema)
     # must surface its bare id/email, not a useless "Unknown (id=...)".
     assert hibob._fmt_task_person({"id": "rf-mike"}) == "id=rf-mike"
-    assert (
-        hibob._fmt_task_person({"email": "mike@example.com"})
-        == "mike@example.com"
-    )
-    assert (
-        hibob._fmt_task_person({"id": "rf-mike", "email": "mike@example.com"})
-        == "mike@example.com, id=rf-mike"
-    )
+    assert hibob._fmt_task_person({"email": "mike@example.com"}) == "mike@example.com"
+    assert hibob._fmt_task_person({"id": "rf-mike", "email": "mike@example.com"}) == "mike@example.com, id=rf-mike"
     # A name still wins and keeps the parenthesised identifiers.
-    assert (
-        hibob._fmt_task_person({"displayName": "Mike Mammele", "id": "rf-mike"})
-        == "Mike Mammele (id=rf-mike)"
-    )
+    assert hibob._fmt_task_person({"displayName": "Mike Mammele", "id": "rf-mike"}) == "Mike Mammele (id=rf-mike)"
     # Truly empty / non-dict inputs keep their existing behaviour.
     assert hibob._fmt_task_person({}) == "Unknown"
     assert hibob._fmt_task_person(None) == "N/A"

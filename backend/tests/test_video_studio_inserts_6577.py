@@ -115,19 +115,36 @@ def _plate(colour: tuple[int, int, int], *, shade: float = 0.0) -> tuple[np.ndar
     it; the frame and the TV's corners (0-1)."""
     picture = Image.new("RGB", FRAME, (62, 58, 54))
     draw = ImageDraw.Draw(picture)
-    x0, y0, x1, y1 = (round(TV[0] * FRAME[0]), round(TV[1] * FRAME[1]), round(TV[2] * FRAME[0]), round(TV[3] * FRAME[1]))
+    x0, y0, x1, y1 = (
+        round(TV[0] * FRAME[0]),
+        round(TV[1] * FRAME[1]),
+        round(TV[2] * FRAME[0]),
+        round(TV[3] * FRAME[1]),
+    )
     draw.rectangle((x0 - 14, y0 - 14, x1 + 14, y1 + 14), fill=(24, 24, 28))
     draw.rectangle((640, 500, 1100, 700), fill=(120, 96, 70))
     pixels = np.asarray(picture).astype(np.float32)
     rows = np.linspace(1.0 + shade, 1.0 - shade, y1 - y0)[:, None, None]
     pixels[y0:y1, x0:x1] = np.clip(np.asarray(colour, dtype=np.float32)[None, None, :] * rows, 0, 255)
-    corners = [(x0 / FRAME[0], y0 / FRAME[1]), (x1 / FRAME[0], y0 / FRAME[1]), (x1 / FRAME[0], y1 / FRAME[1]), (x0 / FRAME[0], y1 / FRAME[1])]
+    corners = [
+        (x0 / FRAME[0], y0 / FRAME[1]),
+        (x1 / FRAME[0], y0 / FRAME[1]),
+        (x1 / FRAME[0], y1 / FRAME[1]),
+        (x0 / FRAME[0], y1 / FRAME[1]),
+    ]
     return pixels.astype(np.uint8), corners
 
 
 def _off(quad, truth) -> float:
     """The mean corner distance between two quads (0-1), a share of the frame's width."""
-    return float(np.mean([np.hypot((a[0] - b[0]) * FRAME[0], (a[1] - b[1]) * FRAME[1]) for a, b in zip(quad, truth, strict=True)])) / FRAME[0]
+    return (
+        float(
+            np.mean(
+                [np.hypot((a[0] - b[0]) * FRAME[0], (a[1] - b[1]) * FRAME[1]) for a, b in zip(quad, truth, strict=True)]
+            )
+        )
+        / FRAME[0]
+    )
 
 
 @pytest.mark.parametrize(
@@ -190,7 +207,9 @@ def _server(tmp_path, name: str) -> compositor.FrameServer:
         footage=screen_insert.Footage(str(still), "image"),
         label="Scene booth: its screen insert 0",
     )
-    return compositor.FrameServer(compositor.CompositorAssets(inserts={KEY: insert}), "<html></html>", evidence_dir=tmp_path / name)
+    return compositor.FrameServer(
+        compositor.CompositorAssets(inserts={KEY: insert}), "<html></html>", evidence_dir=tmp_path / name
+    )
 
 
 def _page(server: compositor.FrameServer, frames: range, offsets: list[float], *, centre: bool = True) -> dict:
@@ -253,7 +272,11 @@ def test_f43_a_crop_is_cut_0_1_of_the_decoded_frame_on_the_screen_at_any_capture
     cut: dict[tuple[int, int], dict] = {}
     for size in ((1920, 1080), (3840, 2160)):
         server = compositor.FrameServer(
-            compositor.CompositorAssets(), "<html></html>", evidence_dir=tmp_path / f"{size[0]}", crops={KEY: [5]}, presence={5: [KEY]}
+            compositor.CompositorAssets(),
+            "<html></html>",
+            evidence_dir=tmp_path / f"{size[0]}",
+            crops={KEY: [5]},
+            presence={5: [KEY]},
         )
         picture = Image.new("RGB", size, (60, 58, 54))
         draw = ImageDraw.Draw(picture)
@@ -301,7 +324,11 @@ def test_f43_a_high_render_with_motion_blur_through_chromium_audits_every_frame_
         Image.fromarray(_room(GREEN, seed=1)).save(folder / f"f{index:02d}.png")
         names.append((index / 30, f"f{index:02d}.png"))
     footage = str(tmp_path / "shot.mp4")
-    asyncio.run(encoder.frames_to_mezzanine(names, end_time=1.0, out_path=footage, fps=30, crf=12, preset="ultrafast", workdir=str(folder)))
+    asyncio.run(
+        encoder.frames_to_mezzanine(
+            names, end_time=1.0, out_path=footage, fps=30, crf=12, preset="ultrafast", workdir=str(folder)
+        )
+    )
     picture = tmp_path / "insert.png"
     Image.new("RGB", (400, 300), INSERT).save(picture)
     key = "insert/shot.0"
@@ -316,8 +343,18 @@ def test_f43_a_high_render_with_motion_blur_through_chromium_audits_every_frame_
         label="Scene shot: its screen insert 0",
         box=tuple(box),
     )
-    assets = compositor.CompositorAssets(sources={"clip/shot": compositor.FrameSource(footage, 30.0)}, inserts={key: insert})
-    payload = {"src": key, "kind": "image", "quad": [list(p) for p in QUAD], "fit": "cover", "glow": 0.0, "t0": 0.0, "t1": 1.0}
+    assets = compositor.CompositorAssets(
+        sources={"clip/shot": compositor.FrameSource(footage, 30.0)}, inserts={key: insert}
+    )
+    payload = {
+        "src": key,
+        "kind": "image",
+        "quad": [list(p) for p in QUAD],
+        "fit": "cover",
+        "glow": 0.0,
+        "t0": 0.0,
+        "t1": 1.0,
+    }
     payload["matte"] = {"fps": 30.0, "frames": 30}
     payload["box"] = [list(p) for p in box]
     document = {
@@ -391,7 +428,9 @@ def test_f43_a_high_render_with_motion_blur_through_chromium_audits_every_frame_
 # ── F44-F46: what the presence gate says of an insert it cannot read ──────
 
 
-def _presence(render_, document, frames, *, shift: float = 0.0, flat: tuple[int, ...] = (), unmeasured=None, kept=None) -> insert_checks.Presence:
+def _presence(
+    render_, document, frames, *, shift: float = 0.0, flat: tuple[int, ...] = (), unmeasured=None, kept=None
+) -> insert_checks.Presence:
     """The presence gate over *render_*'s encoded *frames*, the boxes the page placed moved *shift* of the frame's width
     (a box read in another coordinate system), the frames *flat* drawn with no insert - its quad one flat colour; the
     frames a finding shows kept in *kept*."""
@@ -408,7 +447,13 @@ def _presence(render_, document, frames, *, shift: float = 0.0, flat: tuple[int,
             placed_at[n] = [spot[0] + shift, spot[1], spot[2] + shift, spot[3], spot[4]]
     placed = insert_checks.placed_inserts(document, render_.inserts)
     gate = insert_checks.PresenceGate(
-        render_.audits, placed, document, render_.inserts, fps=render_.document["fps"], unmeasured=unmeasured, evidence_dir=kept
+        render_.audits,
+        placed,
+        document,
+        render_.inserts,
+        fps=render_.document["fps"],
+        unmeasured=unmeasured,
+        evidence_dir=kept,
     )
     for n, picture in encoded.items():
         gate.read(n, picture, {need: render_.pictures[need[0]] for need in gate.needs(n)})
@@ -444,8 +489,12 @@ def test_f44_a_box_read_off_its_insert_is_its_measurement_lost_and_the_gate_red(
     # Its report says the measurement lost, never a presence counted on another region.
     report = {"presence": result.by_key["insert/a.0"], "missing_frames": 40}
     lines = [m.line() for m in insert_checks.classify(report, {render_checks.INSERT_MEASUREMENT_LOST})]
-    assert lines[0].startswith("finding (insert_measurement_lost): measurement lost: its source is not under the box read on")
-    assert not [line for line in lines if "not drawn on" in line or ("its source" in line and "encoded frame(s)" in line)]
+    assert lines[0].startswith(
+        "finding (insert_measurement_lost): measurement lost: its source is not under the box read on"
+    )
+    assert not [
+        line for line in lines if "not drawn on" in line or ("its source" in line and "encoded frame(s)" in line)
+    ]
     assert not [line for line in lines if "no bezel found" in line]
 
 
@@ -455,7 +504,9 @@ def test_f44_the_same_box_read_where_it_is_drawn_holds_its_measurement():
     assert result.findings == [] and "lost" not in result.by_key["insert/a.0"]
 
 
-def test_f44_an_insert_whose_bezel_the_save_and_the_preview_found_and_the_render_did_not_is_its_measurement_lost(tmp_path):
+def test_f44_an_insert_whose_bezel_the_save_and_the_preview_found_and_the_render_did_not_is_its_measurement_lost(
+    tmp_path,
+):
     document, render_, painted = _tail()
     frames = range(painted[0], painted[-1] + 1)
     for n in frames:
@@ -467,8 +518,21 @@ def test_f44_an_insert_whose_bezel_the_save_and_the_preview_found_and_the_render
             audit.pop(field, None)
     passed = {
         "insert/a.0": [
-            {"stage": "preview", "id": "5fc492aa", "gates": {"alignment": True}, "alignment": 0.0005, "measured_at": [1920, 1080]},
-            {"stage": "save", "id": "revision 136", "gates": {"alignment": True}, "alignment": 0.0005, "measured_at": [1920, 1080], "where": "frame 0 (0.00 s) of its footage"},
+            {
+                "stage": "preview",
+                "id": "5fc492aa",
+                "gates": {"alignment": True},
+                "alignment": 0.0005,
+                "measured_at": [1920, 1080],
+            },
+            {
+                "stage": "save",
+                "id": "revision 136",
+                "gates": {"alignment": True},
+                "alignment": 0.0005,
+                "measured_at": [1920, 1080],
+                "where": "frame 0 (0.00 s) of its footage",
+            },
         ]
     }
     placed = insert_checks.placed_inserts(document, render_.inserts)
@@ -480,7 +544,11 @@ def test_f44_an_insert_whose_bezel_the_save_and_the_preview_found_and_the_render
     assert finding.kind == render_checks.INSERT_MEASUREMENT_LOST and finding.severity == render_checks.FAIL
     # The frame it names, kept as the gate decoded it: what its crop is cut from.
     assert Image.open(path).size == (480, 270)
-    assert finding.data["frame"] == painted[0] and finding.data["why"] == "unmeasured" and finding.data["read_at"] == [480, 270]
+    assert (
+        finding.data["frame"] == painted[0]
+        and finding.data["why"] == "unmeasured"
+        and finding.data["read_at"] == [480, 270]
+    )
     # The size each read it at: the preview's and the save's, the render's frames, the encoded frame.
     assert "as preview 5fc492aa measured it at 1920x1080" in finding.message
     assert "as save revision 136 measured it on frame 0 (0.00 s) of its footage at 1920x1080" in finding.message
@@ -488,8 +556,14 @@ def test_f44_an_insert_whose_bezel_the_save_and_the_preview_found_and_the_render
     # Nothing else said of it: no source missing from N of N, no frame not drawn filed on its own.
     assert result.by_key["insert/a.0"]["lost"]["why"] == "unmeasured" and result.by_key["insert/a.0"]["frames"] == 0
     missing = {n: a for n, a in render_.audits["insert/a.0"]["frames"].items() if n % 3}
-    shown = insert_checks.findings({"insert/a.0": {**render_.audits["insert/a.0"], "frames": missing}}, placed, fps=24, unmeasured=lost)
-    assert not [hit for hit in shown if hit[0].data.get("insert") == "insert/a.0" and hit[0].kind == render_checks.INSERT_MISSING]
+    shown = insert_checks.findings(
+        {"insert/a.0": {**render_.audits["insert/a.0"], "frames": missing}}, placed, fps=24, unmeasured=lost
+    )
+    assert not [
+        hit
+        for hit in shown
+        if hit[0].data.get("insert") == "insert/a.0" and hit[0].kind == render_checks.INSERT_MISSING
+    ]
 
 
 def test_f44_a_render_that_found_its_bezel_or_an_insert_never_measured_before_is_not_lost():
@@ -515,9 +589,15 @@ def test_f45_an_insert_truly_absent_for_10_frames_is_insert_missing_and_blocks()
     gone = tuple(painted[10:20])
     result = _presence(render_, document, range(painted[0], painted[-1] + 1), flat=gone)
     [(missing, _path)] = result.findings
-    assert missing.kind == render_checks.INSERT_MISSING and missing.data["frames"] == 10 and missing.data["frame"] == gone[0]
+    assert (
+        missing.kind == render_checks.INSERT_MISSING
+        and missing.data["frames"] == 10
+        and missing.data["frame"] == gone[0]
+    )
     # Nothing in the spec causes it - and on 10 frames it is the video's, never the harness's said once.
-    assert missing.data["action"]["kind"] == render_checks.UNEXPLAINED_ACTION and not render_checks.is_unexplained(missing)
+    assert missing.data["action"]["kind"] == render_checks.UNEXPLAINED_ACTION and not render_checks.is_unexplained(
+        missing
+    )
     kept, defects = render_checks.harness_defects([missing], {})
     assert kept == [missing] and defects == [] and render_checks.Checks(findings=kept).failed
 
@@ -549,8 +629,12 @@ def test_a_layer_not_drawn_on_several_frames_is_insert_missing_and_on_one_a_flic
     from app.services.video_studio.render_checks import HARNESS_MAX_FRAMES
 
     assert HARNESS_MAX_FRAMES == 1
-    many = render_checks.Finding("insert_missing", 1.0, 2.0, "s1", "m", data={"action": {"kind": "nothing"}, "absent": 462})
-    one = render_checks.Finding("insert_flicker", 1.0, 1.0, "s1", "m", data={"action": {"kind": "nothing"}, "absent": 1})
+    many = render_checks.Finding(
+        "insert_missing", 1.0, 2.0, "s1", "m", data={"action": {"kind": "nothing"}, "absent": 462}
+    )
+    one = render_checks.Finding(
+        "insert_flicker", 1.0, 1.0, "s1", "m", data={"action": {"kind": "nothing"}, "absent": 1}
+    )
     assert not render_checks.is_unexplained(many) and render_checks.is_unexplained(one)
     # A layer not drawn is the presence gate's to say, off the encoded frame: the flicker check files none from
     # the page log, on several frames or one. On what the gate reads, several frames are missing there and one frame a

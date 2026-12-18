@@ -58,9 +58,9 @@ def credential_holder_id(integration: Any) -> uuid.UUID | None:
     else the owner. ``None`` for an owner-less company-managed row:
     in ``per_user`` mode nobody then uses the integration's own credential.
     """
-    return normalize_acting_user_id(
-        getattr(integration, "oauth_token_owner_id", None)
-    ) or normalize_acting_user_id(getattr(integration, "user_id", None))
+    return normalize_acting_user_id(getattr(integration, "oauth_token_owner_id", None)) or normalize_acting_user_id(
+        getattr(integration, "user_id", None)
+    )
 
 
 def holds_integration_credential(integration: Any, acting_user_id: Any) -> bool:
@@ -71,9 +71,7 @@ def holds_integration_credential(integration: Any, acting_user_id: Any) -> bool:
 
 def needs_own_credential(integration: Any, acting_user_id: Any) -> bool:
     """Whether *acting_user_id* acts with their own credential on *integration*."""
-    return is_per_user(integration) and not holds_integration_credential(
-        integration, acting_user_id
-    )
+    return is_per_user(integration) and not holds_integration_credential(integration, acting_user_id)
 
 
 def signs_in_own_account(user: Any, integration: Any) -> bool:
@@ -156,9 +154,7 @@ async def load_token_holder(db: AsyncSession, ref: str) -> Any:
     return await db.get(Integration, iid)
 
 
-async def get_user_credential(
-    db: AsyncSession, integration_id: Any, user_id: Any
-) -> IntegrationUserCredential | None:
+async def get_user_credential(db: AsyncSession, integration_id: Any, user_id: Any) -> IntegrationUserCredential | None:
     """*user_id*'s own credential on the integration, if they connected one."""
     iid = normalize_acting_user_id(integration_id)
     uid = normalize_acting_user_id(user_id)
@@ -403,9 +399,7 @@ async def prune_unreachable_user_credentials(db: AsyncSession, integration: Inte
     from app.services.integration_credentials import users_seeing_integration
 
     result = await db.execute(
-        select(IntegrationUserCredential.user_id).where(
-            IntegrationUserCredential.integration_id == integration.id
-        )
+        select(IntegrationUserCredential.user_id).where(IntegrationUserCredential.integration_id == integration.id)
     )
     user_ids = list(result.scalars().all())
     if not user_ids:
@@ -430,9 +424,7 @@ async def apply_share_choice(db: AsyncSession, integration: Integration, **conse
         await delete_user_credentials(db, integration.id)
 
 
-async def upsert_user_credential(
-    db: AsyncSession, integration: Integration, user_id: Any
-) -> IntegrationUserCredential:
+async def upsert_user_credential(db: AsyncSession, integration: Integration, user_id: Any) -> IntegrationUserCredential:
     """*user_id*'s credential row on *integration*, created when missing (not flushed)."""
     uid = normalize_acting_user_id(user_id)
     if uid is None:

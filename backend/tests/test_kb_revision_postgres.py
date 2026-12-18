@@ -283,9 +283,7 @@ async def _builder_add(scratch: ScratchDatabase, world: World, monkeypatch) -> N
 
 async def _builder_delete(scratch: ScratchDatabase, world: World, monkeypatch) -> None:
     _, executor = build_agent_builder_tool(None, str(world.user.id))
-    await _tool(
-        executor, "delete_kb_document", knowledge_base_id=str(world.kb.id), document_id=str(world.document.id)
-    )
+    await _tool(executor, "delete_kb_document", knowledge_base_id=str(world.kb.id), document_id=str(world.document.id))
 
 
 async def _chat_attachment(scratch: ScratchDatabase, world: World, monkeypatch) -> None:
@@ -492,4 +490,3 @@ async def test_a_workset_corpus_write_moves_its_knowledge_base_revision(change):
         await session.commit()
 
         assert await _revision(scratch.sessions, ws.knowledge_base_id) > before
-

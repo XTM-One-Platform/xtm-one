@@ -1112,7 +1112,9 @@ async def delete_records(
     if _hand_delete(origin):
         kept = [r for r in records if not _is_synced_row(r.source, r.external_id)]
         if len(record_ids) == 1 and records and not kept:
-            raise RecordError("this asset record is kept in sync by its source; it goes when its source no longer reports it")
+            raise RecordError(
+                "this asset record is kept in sync by its source; it goes when its source no longer reports it"
+            )
         records = kept
     return await _remove(db, organization_id, records, origin=origin, actor=actor)
 
@@ -1462,7 +1464,9 @@ async def delete_group(
         raise StaleRowError(f"the asset group changed since version {if_match} (now {group.row_version})")
     if _hand_delete(origin) and _is_synced_row(group.source, group.external_id):
         # A person's delete (#1729) never removes a group a platform sync owns: it would come back on the next sync.
-        raise RecordError("this asset group is kept in sync by its source; it goes when its source no longer reports it")
+        raise RecordError(
+            "this asset group is kept in sync by its source; it goes when its source no longer reports it"
+        )
     members = list(
         (
             await db.execute(

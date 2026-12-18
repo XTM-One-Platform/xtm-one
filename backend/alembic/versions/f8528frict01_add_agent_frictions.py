@@ -41,8 +41,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -80,9 +79,7 @@ def upgrade() -> None:
         """
     )
     op.execute(f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_user_id ON {_TABLE} (user_id)")
-    op.execute(
-        f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_run_dedupe ON {_TABLE} (run_id, kind, tool, evidence_hash)"
-    )
+    op.execute(f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_run_dedupe ON {_TABLE} (run_id, kind, tool, evidence_hash)")
     op.execute(f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_agent_recorded ON {_TABLE} (agent_id, recorded_at)")
 
 

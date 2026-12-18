@@ -91,9 +91,7 @@ def build_canonical_querystring(params: dict[str, str] | None) -> str:
     """
     if not params:
         return ""
-    encoded = sorted(
-        (quote(str(k), safe="~"), quote(str(v), safe="~")) for k, v in params.items()
-    )
+    encoded = sorted((quote(str(k), safe="~"), quote(str(v), safe="~")) for k, v in params.items())
     return "&".join(f"{k}={v}" for k, v in encoded)
 
 
@@ -162,9 +160,7 @@ def sign_request(
     amz_date = moment.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = moment.strftime("%Y%m%d")
 
-    payload_hash = (
-        EMPTY_PAYLOAD_HASH if not payload else hashlib.sha256(payload).hexdigest()
-    )
+    payload_hash = EMPTY_PAYLOAD_HASH if not payload else hashlib.sha256(payload).hexdigest()
 
     # Signed headers — always host + x-amz-date + x-amz-content-sha256, plus
     # the session token when present. Kept minimal on purpose (see module docs).

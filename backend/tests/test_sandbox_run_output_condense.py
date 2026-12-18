@@ -127,8 +127,16 @@ def test_plain_output_is_unchanged():
 def test_the_failure_survives_a_flood_in_the_result():
     flood = "\n".join([*STACK * 500, "FAIL src/a.test.ts > renders the card", "AssertionError: expected 1 to be 2"])
     text = checks.format_result(
-        check="frontend-unit", argv=["yarn", "vitest"], cwd="frontend", exit_code=1, seconds=3.0, timed_out=False,
-        stdout="", stderr=flood, run_dir="workspace/.xtm/runs/a", report=None,
+        check="frontend-unit",
+        argv=["yarn", "vitest"],
+        cwd="frontend",
+        exit_code=1,
+        seconds=3.0,
+        timed_out=False,
+        stdout="",
+        stderr=flood,
+        run_dir="workspace/.xtm/runs/a",
+        report=None,
     )
     assert "AssertionError: expected 1 to be 2" in text and "characters elided" not in text
     assert text.count(ECONNREFUSED) == 1
@@ -145,18 +153,35 @@ E   assert {long} == 2</failure></testcase>
 def test_the_whole_failure_message_goes_to_the_failures_file_and_is_named():
     summary = checks.parse_junit(JUNIT)
     assert len(summary.findings[0].message) == 400
-    (name, body), = summary.failures
+    ((name, body),) = summary.failures
     assert name == "tests/test_a.py:8 tests.test_a::test_bad"
     assert body.startswith("assert " + "x" * 600) and body.endswith("E   assert " + "x" * 600 + " == 2")
     assert summary.failures_text().startswith("=== tests/test_a.py:8 tests.test_a::test_bad\n")
     text = checks.format_result(
-        check="unit", argv=["pytest"], cwd="backend", exit_code=1, seconds=1.0, timed_out=False,
-        stdout="", stderr="", run_dir="workspace/.xtm/runs/a", report=summary, failures_saved=True,
+        check="unit",
+        argv=["pytest"],
+        cwd="backend",
+        exit_code=1,
+        seconds=1.0,
+        timed_out=False,
+        stdout="",
+        stderr="",
+        run_dir="workspace/.xtm/runs/a",
+        report=summary,
+        failures_saved=True,
     )
     assert f"Whole message of each failing test: workspace/.xtm/runs/a/{checks.FAILURES_FILE}." in text
     unsaved = checks.format_result(
-        check="unit", argv=["pytest"], cwd="backend", exit_code=1, seconds=1.0, timed_out=False,
-        stdout="", stderr="", run_dir="workspace/.xtm/runs/a", report=summary,
+        check="unit",
+        argv=["pytest"],
+        cwd="backend",
+        exit_code=1,
+        seconds=1.0,
+        timed_out=False,
+        stdout="",
+        stderr="",
+        run_dir="workspace/.xtm/runs/a",
+        report=summary,
     )
     assert checks.FAILURES_FILE not in unsaved
 

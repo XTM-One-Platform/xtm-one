@@ -153,9 +153,7 @@ def _micro_result(diagnostics: Sequence[DiagnosticSet[str]]) -> ScoreResult:
         "fn": fn,
         **pooled_f1_counts(tp, fp, fn),
     }
-    return ScoreResult(
-        status=MetricStatus.scored, value=f1 * 100.0, detail=detail, metadata=_MICRO_META
-    )
+    return ScoreResult(status=MetricStatus.scored, value=f1 * 100.0, detail=detail, metadata=_MICRO_META)
 
 
 def _macro_result(
@@ -171,14 +169,9 @@ def _macro_result(
         "precision": precision * 100.0,
         "recall": recall * 100.0,
         "f1": f1 * 100.0,
-        MACRO_CLASSES: {
-            label: {"tp": diag.tp, "fp": diag.fp, "fn": diag.fn}
-            for label, diag in per_label.items()
-        },
+        MACRO_CLASSES: {label: {"tp": diag.tp, "fp": diag.fp, "fn": diag.fn} for label, diag in per_label.items()},
     }
-    return ScoreResult(
-        status=MetricStatus.scored, value=f1 * 100.0, detail=detail, metadata=_MACRO_META
-    )
+    return ScoreResult(status=MetricStatus.scored, value=f1 * 100.0, detail=detail, metadata=_MACRO_META)
 
 
 def _samples_f1_result(diagnostics: Sequence[DiagnosticSet[str]]) -> ScoreResult:
@@ -198,9 +191,7 @@ def _subset_accuracy_result(
 ) -> ScoreResult:
     total = len(references)
     matches = sum(
-        1
-        for reference, prediction in zip(references, predictions, strict=True)
-        if set(reference) == set(prediction)
+        1 for reference, prediction in zip(references, predictions, strict=True) if set(reference) == set(prediction)
     )
     return ScoreResult(
         status=MetricStatus.scored,
@@ -249,8 +240,7 @@ def classification_dataset(
     """
     if len(references) != len(predictions):
         raise ConfigurationError(
-            "references and predictions must have the same length "
-            f"({len(references)} != {len(predictions)})"
+            f"references and predictions must have the same length ({len(references)} != {len(predictions)})"
         )
 
     # The gate reports and never withholds the other metrics. It comes first so a
@@ -265,8 +255,7 @@ def classification_dataset(
         return results
 
     diagnostics = [
-        set_diagnostics(reference, prediction)
-        for reference, prediction in zip(references, predictions, strict=True)
+        set_diagnostics(reference, prediction) for reference, prediction in zip(references, predictions, strict=True)
     ]
     results[_MICRO_META.key] = _micro_result(diagnostics)
     results[_MACRO_META.key] = _macro_result(references, predictions)

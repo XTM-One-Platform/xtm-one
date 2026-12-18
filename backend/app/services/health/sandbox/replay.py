@@ -54,9 +54,7 @@ SANDBOX_OUTCOME_KEY = "sandbox_outcome"
 #: The most tool calls one index holds: a run replays from a bounded set.
 MAX_RECORDED_CALLS = 2000
 
-_TIMESTAMP_RE = re.compile(
-    r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b"
-)
+_TIMESTAMP_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b")
 _SPACES_RE = re.compile(r"\s+")
 #: What a date or a timestamp becomes in a normalized key: a control character,
 #: so no argument a caller writes can collide with it.
@@ -113,9 +111,7 @@ class ReplayIndex:
         self.calls = list(self.calls)[:MAX_RECORDED_CALLS]
         for call in self.calls:
             self._exact.setdefault(arguments_key(call.tool, call.arguments), []).append(call)
-            self._normalized.setdefault(
-                arguments_key(call.tool, call.arguments, normalized=True), []
-            ).append(call)
+            self._normalized.setdefault(arguments_key(call.tool, call.arguments, normalized=True), []).append(call)
 
     def __len__(self) -> int:
         return len(self.calls)

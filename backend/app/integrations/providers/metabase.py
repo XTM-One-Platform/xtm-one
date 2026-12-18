@@ -95,8 +95,7 @@ _SCHEMA_HINT_MAX_COLUMNS_PER_TABLE = 50
 
 # Fallback guidance when the schema-hint metadata fetch itself fails.
 _SCHEMA_HINT_FALLBACK = (
-    " To fix: call get_metabase_database_metadata or "
-    "get_metabase_table_metadata to inspect the real column names."
+    " To fix: call get_metabase_database_metadata or get_metabase_table_metadata to inspect the real column names."
 )
 
 
@@ -124,7 +123,7 @@ def _extract_optional_clauses(sql: str) -> list[str]:
             if not stack:
                 # Only emit top-level blocks; nested ones are included in the
                 # outer body, so the template-tag scan still sees them.
-                bodies.append(sql[start : i])
+                bodies.append(sql[start:i])
             i += 2
             continue
         i += 1
@@ -209,19 +208,14 @@ def _card_source_id(mbql: dict[str, Any] | None) -> int | None:
 
 def _card_field_ref(column: dict[str, Any]) -> str:
     """The field ref an MBQL stage over a saved question uses for *column*."""
-    return json.dumps(
-        ["field", column.get("name"), {"base-type": column.get("base_type") or "type/*"}]
-    )
+    return json.dumps(["field", column.get("name"), {"base-type": column.get("base_type") or "type/*"}])
 
 
 def _format_card_columns(columns: list[dict[str, Any]], limit: int | None = None) -> str:
     """One ``display name -> field ref`` line per result column of a saved question."""
     named = [c for c in columns if isinstance(c, dict) and c.get("name")]
     shown = named if limit is None else named[:limit]
-    lines = [
-        f"  • {c.get('display_name') or c['name']} → {_card_field_ref(c)}"
-        for c in shown
-    ]
+    lines = [f"  • {c.get('display_name') or c['name']} → {_card_field_ref(c)}" for c in shown]
     if len(named) > len(shown):
         lines.append(f"  … (+{len(named) - len(shown)} more)")
     return "\n".join(lines) if lines else "  (no columns)"
@@ -259,15 +253,12 @@ def _source_column_hint(
     matches = [
         c
         for c in card_columns
-        if isinstance(c, dict)
-        and c.get("name")
-        and str(c.get("display_name") or "").casefold() == wanted
+        if isinstance(c, dict) and c.get("name") and str(c.get("display_name") or "").casefold() == wanted
     ]
     match_note = ""
     if matches:
         match_note = (
-            f' "{column}" is the display name of column "{matches[0]["name"]}": '
-            f"use {_card_field_ref(matches[0])}."
+            f' "{column}" is the display name of column "{matches[0]["name"]}": use {_card_field_ref(matches[0])}.'
         )
     return (
         f' Hint: "{column}" is not a column of saved question {card_id}{title}.'
@@ -292,12 +283,7 @@ def _check_dataset_failed(data: Any) -> str | None:
         return None
     status = data.get("status")
     if status and status != "completed":
-        err = (
-            data.get("error")
-            or data.get("error_type")
-            or data.get("message")
-            or "Query failed"
-        )
+        err = data.get("error") or data.get("error_type") or data.get("message") or "Query failed"
         return f"Error: Metabase query did not complete (status={status}). {err}"
     return None
 
@@ -307,10 +293,7 @@ def _format_query_results(data: dict, max_rows: int = _MAX_ROWS) -> str:
     failure = _check_dataset_failed(data)
     if failure:
         return _explain_sql_bracket_error(failure)
-    cols = [
-        c.get("display_name", c.get("name", "?"))
-        for c in data.get("data", {}).get("cols", [])
-    ]
+    cols = [c.get("display_name", c.get("name", "?")) for c in data.get("data", {}).get("cols", [])]
     rows = data.get("data", {}).get("rows", [])
     if not rows:
         return "Query returned no results."
@@ -420,18 +403,12 @@ def _normalise_mbql(parsed_mbql: Any) -> dict[str, Any] | None:
     """
     if not isinstance(parsed_mbql, dict):
         return None
-    if (
-        "type" in parsed_mbql
-        and "query" in parsed_mbql
-        and isinstance(parsed_mbql.get("query"), dict)
-    ):
+    if "type" in parsed_mbql and "query" in parsed_mbql and isinstance(parsed_mbql.get("query"), dict):
         return {**parsed_mbql["query"]}
     return {**parsed_mbql}
 
 
-def _validate_template_tag_coverage(
-    sql: str, template_tags: dict[str, Any] | None
-) -> str | None:
+def _validate_template_tag_coverage(sql: str, template_tags: dict[str, Any] | None) -> str | None:
     """Pre-flight check for the ``syntax error at or near "["`` family of bugs.
 
     Returns a human-readable diagnostic when the SQL references template tags
@@ -453,9 +430,7 @@ def _validate_template_tag_coverage(
     declared = set((template_tags or {}).keys())
     missing = sorted(referenced - declared)
     unused = sorted(declared - referenced)
-    bare_optional = [
-        body for body in optional_bodies if not _TEMPLATE_TAG_RE.search(body)
-    ]
+    bare_optional = [body for body in optional_bodies if not _TEMPLATE_TAG_RE.search(body)]
 
     # Only `missing` and `bare_optional` actually cause the
     # `syntax error at or near "["` family at query time — they are
@@ -483,8 +458,7 @@ def _validate_template_tag_coverage(
         )
     if unused:
         logger.info(
-            "Metabase template-tag validation: declared tags not referenced "
-            "by the SQL (harmless): %s",
+            "Metabase template-tag validation: declared tags not referenced by the SQL (harmless): %s",
             unused,
         )
     if not blocking:
@@ -513,11 +487,7 @@ def _format_fields(fields: list[dict]) -> str:
         semantic = f.get("semantic_type") or ""
         fk = ""
         if f.get("fk_target_field_id"):
-            fk_table = (
-                f.get("target", {}).get("table", {}).get("name", "?")
-                if f.get("target")
-                else "?"
-            )
+            fk_table = f.get("target", {}).get("table", {}).get("name", "?") if f.get("target") else "?"
             fk = f" → FK({fk_table})"
         sem_str = f" [{semantic}]" if semantic else ""
         label = f"  • ID:{field_id} {display} ({name}) — {db_type} (base: {base_type}){sem_str}{fk}"
@@ -553,9 +523,7 @@ def _serialize_dashcard(dc: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Metabase tools.
 
     The token format is: ``base_url||api_key`` (pipe-separated).
@@ -563,8 +531,7 @@ def build_tools(
     base_url, api_key = parse_compound_token(token, 2)
     if not base_url:
         logger.warning(
-            "Metabase token missing base URL (expected 'base_url||api_key'). "
-            "Cannot build tools without a base URL."
+            "Metabase token missing base URL (expected 'base_url||api_key'). Cannot build tools without a base URL."
         )
         return []
     base_url = base_url.rstrip("/")
@@ -598,11 +565,7 @@ def build_tools(
                 )
                 lines.append(_format_fields(table.get("fields", [])))
                 lines.append("")
-            return (
-                "\n".join(lines)
-                if len(lines) > 2
-                else "No tables found in this database."
-            )
+            return "\n".join(lines) if len(lines) > 2 else "No tables found in this database."
 
     async def list_metabase_database_schemas(database_id: int) -> str:
         """List schema names in a database."""
@@ -620,9 +583,7 @@ def build_tools(
             schemas = resp.json()
             if not schemas:
                 return "No schemas found in this database."
-            return f"Schemas ({len(schemas)}):\n" + "\n".join(
-                f"  • {s}" for s in schemas
-            )
+            return f"Schemas ({len(schemas)}):\n" + "\n".join(f"  • {s}" for s in schemas)
 
     async def list_metabase_schema_tables(database_id: int, schema: str = "") -> str:
         """List tables in a specific schema of a database."""
@@ -645,7 +606,9 @@ def build_tools(
             tables = resp.json()
             return format_entity_list(
                 tables,
-                lambda t: f"{t.get('name', '?')} | ID: {t.get('id', '')} | Schema: {t.get('schema', 'public')} | Rows: {t.get('rows', '?')}",
+                lambda t: (
+                    f"{t.get('name', '?')} | ID: {t.get('id', '')} | Schema: {t.get('schema', 'public')} | Rows: {t.get('rows', '?')}"
+                ),
                 noun="table",
                 empty_msg="No tables found in this schema.",
             )
@@ -693,20 +656,17 @@ def build_tools(
             if err:
                 return err
             name, database_id, columns = loaded
-            return "\n".join([
-                f"Saved question: {name or 'Untitled'} (ID: {card_id}) — "
-                f'use as "source-table": "card__{card_id}"',
-                f"Database ID: {database_id if database_id is not None else '?'}",
-                "",
-                "Columns (display name → field ref; a column is referenced by its "
-                "name, never its display name):",
-                _format_card_columns(columns),
-            ])
-        if not table_id:
-            return (
-                "Pass table_id for a database table, or card_id for a saved "
-                "question used as a card__ID source."
+            return "\n".join(
+                [
+                    f'Saved question: {name or "Untitled"} (ID: {card_id}) — use as "source-table": "card__{card_id}"',
+                    f"Database ID: {database_id if database_id is not None else '?'}",
+                    "",
+                    "Columns (display name → field ref; a column is referenced by its name, never its display name):",
+                    _format_card_columns(columns),
+                ]
             )
+        if not table_id:
+            return "Pass table_id for a database table, or card_id for a saved question used as a card__ID source."
         async with egress_client(timeout=_TIMEOUT_READ) as client:
             resp, err = await safe_request(
                 client,
@@ -808,9 +768,7 @@ def build_tools(
                     # payload on this error path.
                     break
             if not table_lines:
-                return (
-                    " To fix: call get_metabase_database_metadata to inspect the schema."
-                )
+                return " To fix: call get_metabase_database_metadata to inspect the schema."
             capped = table_lines[:_SCHEMA_HINT_MAX_TABLES]
             suffix = (
                 " (truncated — call get_metabase_database_metadata for the full list)"
@@ -851,9 +809,7 @@ def build_tools(
         name, _database_id, columns = loaded
         return _source_column_hint(column, card_id, name, columns)
 
-    async def _enrich_query_error(
-        error_msg: str, database_id: int, mbql: dict[str, Any] | None = None
-    ) -> str:
+    async def _enrich_query_error(error_msg: str, database_id: int, mbql: dict[str, Any] | None = None) -> str:
         """Apply every deterministic error enrichment to a failed query result.
 
         Combines the bracket-syntax hint (:func:`_explain_sql_bracket_error`)
@@ -945,17 +901,13 @@ def build_tools(
                     if dim:
                         parts.append(f"dimension={_json.dumps(dim)}")
                     parts.append(f"id={tag_id}")
-                    tag_lines.append(
-                        f"  • {display_name} ({tname}): {', '.join(parts)}"
-                    )
+                    tag_lines.append(f"  • {display_name} ({tname}): {', '.join(parts)}")
                 tags_section = "\n".join(tag_lines)
 
             viz = c.get("visualization_settings", {})
             viz_section = "Visualization settings: {}"
             if viz:
-                viz_section = (
-                    f"Visualization settings: {_json.dumps(viz, indent=2, default=str)}"
-                )
+                viz_section = f"Visualization settings: {_json.dumps(viz, indent=2, default=str)}"
 
             # Header: metadata only. Body sections come after, fenced.
             lines = [
@@ -981,26 +933,30 @@ def build_tools(
                     "Native SQL (copy the EXACT body between the fences when "
                     + "updating via `update_metabase_question(native_query=...)`):"
                 )
-                lines.extend([
-                    "",
-                    native_header,
-                    "```sql",
-                    sql if sql else "-- (empty)",
-                    "```",
-                ])
+                lines.extend(
+                    [
+                        "",
+                        native_header,
+                        "```sql",
+                        sql if sql else "-- (empty)",
+                        "```",
+                    ]
+                )
             elif query_type == "query":
                 mbql = query.get("query", {})
                 mbql_header = (
                     "MBQL query stage (copy the EXACT JSON between the fences "
                     + "when updating via `update_metabase_question(mbql_query=...)`):"
                 )
-                lines.extend([
-                    "",
-                    mbql_header,
-                    "```json",
-                    _json.dumps(mbql, indent=2, default=str),
-                    "```",
-                ])
+                lines.extend(
+                    [
+                        "",
+                        mbql_header,
+                        "```json",
+                        _json.dumps(mbql, indent=2, default=str),
+                        "```",
+                    ]
+                )
 
             return "\n".join(lines)
 
@@ -1177,9 +1133,7 @@ def build_tools(
         parsed_mbql, mbql_err = _parse_json_arg(mbql_query, "mbql_query")
         if mbql_err:
             return mbql_err
-        parsed_viz, viz_err = _parse_json_arg(
-            visualization_settings, "visualization_settings"
-        )
+        parsed_viz, viz_err = _parse_json_arg(visualization_settings, "visualization_settings")
         if viz_err:
             return viz_err
 
@@ -1199,7 +1153,7 @@ def build_tools(
                 if mbql is None:
                     return (
                         "mbql_query must be a JSON object (the inner query stage). "
-                        "Example: '{\"source-table\": 42, \"aggregation\": [[\"count\"]], "
+                        'Example: \'{"source-table": 42, "aggregation": [["count"]], '
                         '"breakout": [["field", 101, null]]}\''
                     )
                 if "source-table" not in mbql and source_table_id:
@@ -1219,10 +1173,7 @@ def build_tools(
                     "`mbql_query` (full MBQL JSON) or `source_table_id`."
                 )
         else:
-            return (
-                f"Invalid query_type '{query_type}'. Use 'native' for SQL or "
-                f"'query' for MBQL (structured)."
-            )
+            return f"Invalid query_type '{query_type}'. Use 'native' for SQL or 'query' for MBQL (structured)."
 
         body: dict[str, Any] = {
             "name": name,
@@ -1250,9 +1201,7 @@ def build_tools(
             if err:
                 return err
             card = resp.json()
-            return (
-                f"Created question '{card.get('name', '')}' (ID: {card.get('id', '')})"
-            )
+            return f"Created question '{card.get('name', '')}' (ID: {card.get('id', '')})"
 
     async def update_metabase_question(
         card_id: int,
@@ -1313,12 +1262,7 @@ def build_tools(
         are also merged (not replaced).
         """
         async with egress_client(timeout=_TIMEOUT_READ) as client:
-            needs_existing = (
-                native_query
-                or mbql_query
-                or template_tags
-                or visualization_settings
-            )
+            needs_existing = native_query or mbql_query or template_tags or visualization_settings
             existing_card: dict[str, Any] = {}
             if needs_existing:
                 read_resp, read_err = await safe_request(
@@ -1341,9 +1285,7 @@ def build_tools(
             parsed_mbql, mbql_err = _parse_json_arg(mbql_query, "mbql_query")
             if mbql_err:
                 return mbql_err
-            parsed_viz, viz_err = _parse_json_arg(
-                visualization_settings, "visualization_settings"
-            )
+            parsed_viz, viz_err = _parse_json_arg(visualization_settings, "visualization_settings")
             if viz_err:
                 return viz_err
 
@@ -1385,11 +1327,7 @@ def build_tools(
                 # path silently rewrote the card as `type=native` with an empty
                 # SQL body — wiping the question. Refuse instead, with a clear
                 # remediation pointer.
-                if (
-                    parsed_tags is not None
-                    and not native_query
-                    and existing_type == "query"
-                ):
+                if parsed_tags is not None and not native_query and existing_type == "query":
                     return (
                         f"Refusing to apply template_tags to question {card_id}: "
                         f"it is a structured (MBQL) question, not native SQL. "
@@ -1438,9 +1376,7 @@ def build_tools(
                 body["type"] = card_type
             if parsed_viz is not None:
                 if not isinstance(parsed_viz, dict):
-                    return (
-                        "visualization_settings must be a JSON object."
-                    )
+                    return "visualization_settings must be a JSON object."
                 existing_viz = dict(existing_card.get("visualization_settings", {}))
                 for key, val in parsed_viz.items():
                     if key == "column_settings" and isinstance(val, dict):
@@ -1479,9 +1415,7 @@ def build_tools(
             if err:
                 return err
             card = resp.json()
-            return (
-                f"Updated question '{card.get('name', '')}' (ID: {card.get('id', '')})"
-            )
+            return f"Updated question '{card.get('name', '')}' (ID: {card.get('id', '')})"
 
     async def delete_metabase_question(card_id: int) -> str:
         """Delete a saved question."""
@@ -1608,11 +1542,7 @@ def build_tools(
                     tab_name = ""
                     if card.get("dashboard_tab_id") and tabs:
                         tab = next(
-                            (
-                                t
-                                for t in tabs
-                                if t.get("id") == card["dashboard_tab_id"]
-                            ),
+                            (t for t in tabs if t.get("id") == card["dashboard_tab_id"]),
                             None,
                         )
                         tab_name = f" [Tab: {tab.get('name', '?')}]" if tab else ""
@@ -1659,9 +1589,7 @@ def build_tools(
             if err:
                 return err
             dash = resp.json()
-            return (
-                f"Created dashboard '{dash.get('name', '')}' (ID: {dash.get('id', '')})"
-            )
+            return f"Created dashboard '{dash.get('name', '')}' (ID: {dash.get('id', '')})"
 
     async def update_metabase_dashboard(
         dashboard_id: int,
@@ -1702,9 +1630,7 @@ def build_tools(
             if err:
                 return err
             dash = resp.json()
-            return (
-                f"Updated dashboard '{dash.get('name', '')}' (ID: {dash.get('id', '')})"
-            )
+            return f"Updated dashboard '{dash.get('name', '')}' (ID: {dash.get('id', '')})"
 
     async def delete_metabase_dashboard(dashboard_id: int) -> str:
         """Delete a dashboard."""
@@ -1750,11 +1676,7 @@ def build_tools(
             existing = dash.get("dashcards", dash.get("ordered_cards", []))
             existing_tabs = dash.get("tabs", []) or []
 
-            existing_cards = [
-                _serialize_dashcard(dc)
-                for dc in existing
-                if dc.get("id") is not None
-            ]
+            existing_cards = [_serialize_dashcard(dc) for dc in existing if dc.get("id") is not None]
 
             target_tab_id: int | None
             if dashboard_tab_id:
@@ -1793,11 +1715,7 @@ def build_tools(
             }
             all_cards = [*existing_cards, new_card]
 
-            tabs_payload = (
-                [{"id": t["id"], "name": t["name"]} for t in existing_tabs]
-                if existing_tabs
-                else None
-            )
+            tabs_payload = [{"id": t["id"], "name": t["name"]} for t in existing_tabs] if existing_tabs else None
 
             body: dict[str, Any] = {"cards": all_cards}
             if tabs_payload:
@@ -1876,11 +1794,7 @@ def build_tools(
             cards_payload = [_serialize_dashcard(dc) for dc in remaining]
 
             existing_tabs = dash.get("tabs", [])
-            tabs_payload = (
-                [{"id": t["id"], "name": t["name"]} for t in existing_tabs]
-                if existing_tabs
-                else None
-            )
+            tabs_payload = [{"id": t["id"], "name": t["name"]} for t in existing_tabs] if existing_tabs else None
 
             put_body: dict[str, Any] = {"cards": cards_payload}
             if tabs_payload:
@@ -1995,9 +1909,7 @@ def build_tools(
             dash = resp.json()
             dashcards = dash.get("dashcards", dash.get("ordered_cards", []))
 
-            target_dc = next(
-                (dc for dc in dashcards if dc.get("id") == dashcard_id), None
-            )
+            target_dc = next((dc for dc in dashcards if dc.get("id") == dashcard_id), None)
             if target_dc is None:
                 return f"DashCard ID {dashcard_id} not found on dashboard {dashboard_id}. Use read_metabase_dashboard to list dashcard IDs."
 
@@ -2028,10 +1940,7 @@ def build_tools(
             updated_mappings = [
                 m
                 for m in existing_mappings
-                if not (
-                    m.get("parameter_id") == parameter_id
-                    and m.get("card_id") == card_id
-                )
+                if not (m.get("parameter_id") == parameter_id and m.get("card_id") == card_id)
             ]
             updated_mappings.append(new_mapping)
 
@@ -2043,11 +1952,7 @@ def build_tools(
                 cards_payload.append(entry)
 
             existing_tabs = dash.get("tabs", [])
-            tabs_payload = (
-                [{"id": t["id"], "name": t["name"]} for t in existing_tabs]
-                if existing_tabs
-                else None
-            )
+            tabs_payload = [{"id": t["id"], "name": t["name"]} for t in existing_tabs] if existing_tabs else None
 
             put_body: dict[str, Any] = {"cards": cards_payload}
             if tabs_payload:
@@ -2066,9 +1971,7 @@ def build_tools(
                 return err2
 
             target_desc = (
-                f"field ID {target_field_id}"
-                if target_type == "dimension"
-                else f"variable '{target_variable}'"
+                f"field ID {target_field_id}" if target_type == "dimension" else f"variable '{target_variable}'"
             )
             return f"Mapped dashboard filter '{parameter_id}' to card {card_id} (dashcard {dashcard_id}) targeting {target_desc}."
 
@@ -2096,9 +1999,7 @@ def build_tools(
                     lines: list[str] = []
                     for c in items:
                         prefix = "  " * indent + "• "
-                        lines.append(
-                            f"{prefix}{c.get('name', '?')} (ID: {c.get('id', '')})"
-                        )
+                        lines.append(f"{prefix}{c.get('name', '?')} (ID: {c.get('id', '')})")
                         children = c.get("children", [])
                         if children:
                             lines.extend(_render_tree(children, indent + 1))
@@ -2106,8 +2007,7 @@ def build_tools(
 
                 tree_lines = _render_tree(collections)
                 return (
-                    f"Collection tree ({len(tree_lines)} items):\n"
-                    + "\n".join(tree_lines)
+                    f"Collection tree ({len(tree_lines)} items):\n" + "\n".join(tree_lines)
                     if tree_lines
                     else "No collections found."
                 )
@@ -2324,7 +2224,7 @@ def build_tools(
         if mbql is None:
             return (
                 "mbql_query must be a JSON object (the inner query stage). "
-                "Example: '{\"source-table\": 42, \"aggregation\": [[\"count\"]]}'."
+                'Example: \'{"source-table": 42, "aggregation": [["count"]]}\'.'
             )
         if "source-table" not in mbql and "source-query" not in mbql:
             return (
@@ -2427,10 +2327,7 @@ def build_tools(
             if failure:
                 return await _enrich_query_error(failure, database_id)
             row_count = data.get("row_count", len(data.get("data", {}).get("rows", [])))
-            cols = [
-                c.get("display_name", c.get("name", "?"))
-                for c in data.get("data", {}).get("cols", [])
-            ]
+            cols = [c.get("display_name", c.get("name", "?")) for c in data.get("data", {}).get("cols", [])]
             running_time = data.get("running_time", "?")
             return (
                 f"OK: query is valid. Returned {row_count} row(s) in "
@@ -2469,9 +2366,7 @@ def build_tools(
                 # client-side. Use _TIMEOUT_QUERY (60s) instead of
                 # _TIMEOUT_READ (30s) because instances with many thousands of
                 # cards have a measurably slower listing response.
-                async with egress_client(
-                    timeout=_TIMEOUT_QUERY
-                ) as long_client:
+                async with egress_client(timeout=_TIMEOUT_QUERY) as long_client:
                     resp, err2 = await safe_request(
                         long_client,
                         "get",
@@ -2694,7 +2589,9 @@ def build_tools(
             if err:
                 return err
             alert = resp.json()
-            return f"Created alert (ID: {alert.get('id', '')}) on question {card_id} with condition '{alert_condition}'."
+            return (
+                f"Created alert (ID: {alert.get('id', '')}) on question {card_id} with condition '{alert_condition}'."
+            )
 
     # ── 8. Search & Discovery ──────────────────────────────────────────────
 
@@ -2792,9 +2689,7 @@ def build_tools(
     executor.register("update_metabase_question", update_metabase_question)
     executor.register("delete_metabase_question", delete_metabase_question)
     executor.register("copy_metabase_question", copy_metabase_question)
-    executor.register(
-        "list_metabase_question_dashboards", list_metabase_question_dashboards
-    )
+    executor.register("list_metabase_question_dashboards", list_metabase_question_dashboards)
     executor.register("list_metabase_dashboards", list_metabase_dashboards)
     executor.register("read_metabase_dashboard", read_metabase_dashboard)
     executor.register("create_metabase_dashboard", create_metabase_dashboard)
@@ -2802,9 +2697,7 @@ def build_tools(
     executor.register("delete_metabase_dashboard", delete_metabase_dashboard)
     executor.register("add_card_to_metabase_dashboard", add_card_to_metabase_dashboard)
     executor.register("copy_metabase_dashboard", copy_metabase_dashboard)
-    executor.register(
-        "remove_card_from_metabase_dashboard", remove_card_from_metabase_dashboard
-    )
+    executor.register("remove_card_from_metabase_dashboard", remove_card_from_metabase_dashboard)
     executor.register("add_metabase_dashboard_filter", add_metabase_dashboard_filter)
     executor.register("map_metabase_dashboard_filter", map_metabase_dashboard_filter)
     executor.register("list_metabase_collections", list_metabase_collections)
@@ -2813,9 +2706,7 @@ def build_tools(
     executor.register("update_metabase_collection", update_metabase_collection)
     executor.register("run_metabase_query", run_metabase_query)
     executor.register("run_metabase_mbql_query", run_metabase_mbql_query)
-    executor.register(
-        "validate_metabase_native_query", validate_metabase_native_query
-    )
+    executor.register("validate_metabase_native_query", validate_metabase_native_query)
     executor.register("list_metabase_metrics", list_metabase_metrics)
     executor.register("read_metabase_metric", read_metabase_metric)
     executor.register("list_metabase_segments", list_metabase_segments)
@@ -3049,7 +2940,7 @@ def build_tools(
                 "  • **Native (SQL)** — set query_type='native' and provide "
                 "native_query. We pre-validate every `{{var}}` and `[[…]]` block "
                 "against template_tags before saving, so the agent catches the "
-                "`syntax error at or near \"[\"` family before it hits prod.\n"
+                '`syntax error at or near "["` family before it hits prod.\n'
                 "  • **MBQL (structured / GUI builder question)** — set "
                 "query_type='query' and provide either `source_table_id` (for a "
                 "simple table dump) OR a full `mbql_query` JSON object with "
@@ -3075,8 +2966,7 @@ def build_tools(
                     "query_type": {
                         "type": "string",
                         "description": (
-                            "Query language: 'native' (raw SQL) or 'query' (MBQL — "
-                            "structured GUI-builder question)"
+                            "Query language: 'native' (raw SQL) or 'query' (MBQL — structured GUI-builder question)"
                         ),
                         "default": "native",
                         "enum": ["native", "query"],
@@ -3095,8 +2985,7 @@ def build_tools(
                     "source_table_id": {
                         "type": "integer",
                         "description": (
-                            "Source table ID (when query_type='query' and you do "
-                            "not provide a full mbql_query)."
+                            "Source table ID (when query_type='query' and you do not provide a full mbql_query)."
                         ),
                         "default": 0,
                     },
@@ -3106,10 +2995,10 @@ def build_tools(
                             "JSON object describing the MBQL query stage (when "
                             "query_type='query'). Forwarded verbatim into the "
                             "question's dataset_query.query. Example: "
-                            "'{\"source-table\":42,"
-                            "\"filter\":[\">\",[\"field\",302,null],100],"
-                            "\"aggregation\":[[\"sum\",[\"field\",302,null]]],"
-                            "\"breakout\":[[\"field\",305,{\"temporal-unit\":\"month\"}]]}'. "
+                            '\'{"source-table":42,'
+                            '"filter":[">",["field",302,null],100],'
+                            '"aggregation":[["sum",["field",302,null]]],'
+                            '"breakout":[["field",305,{"temporal-unit":"month"}]]}\'. '
                             "Use list_metabase_metrics and list_metabase_segments "
                             "to discover reusable building blocks."
                         ),
@@ -3176,7 +3065,7 @@ def build_tools(
                 "with native_query. Existing tags are merged (provided tags "
                 "override). We pre-validate the SQL + template-tags pair so "
                 "you cannot save a broken question that triggers `syntax error "
-                "at or near \"[\"` at query time, AND empty/whitespace-only "
+                'at or near "["` at query time, AND empty/whitespace-only '
                 "resulting SQL is refused so a malformed update never wipes the "
                 "question body. **template_tags only applies to native SQL "
                 "questions — calling it on an MBQL question without "
@@ -3242,9 +3131,9 @@ def build_tools(
                             "patch it locally, and pass the complete updated "
                             "query back. Switches the question to type='query' "
                             "automatically. Mutually exclusive with "
-                            "native_query. Example: '{\"source-table\":42,"
-                            "\"aggregation\":[[\"count\"]],"
-                            "\"breakout\":[[\"field\",101,null]]}'."
+                            'native_query. Example: \'{"source-table":42,'
+                            '"aggregation":[["count"]],'
+                            '"breakout":[["field",101,null]]}\'.'
                         ),
                         "default": "",
                     },
@@ -3753,7 +3642,7 @@ def build_tools(
                 "IMPORTANT: every `{{var}}` in the SQL must have a matching entry in "
                 "`template_tags` and every `[[...]]` optional clause must contain at "
                 "least one `{{var}}` — otherwise Metabase forwards the literal `[[]]` "
-                "to the database and you get `syntax error at or near \"[\"`. We "
+                'to the database and you get `syntax error at or near "["`. We '
                 "pre-validate before sending. **Prefer `run_metabase_mbql_query` over "
                 "raw SQL whenever a structured query is sufficient — it avoids this "
                 "entire class of bug and composes safely.** "
@@ -3789,8 +3678,8 @@ def build_tools(
                         "description": (
                             "Optional JSON array of parameter values to bind to the "
                             "template tags, e.g. "
-                            "'[{\"type\":\"date/single\",\"value\":\"2026-01-01\","
-                            "\"target\":[\"variable\",[\"template-tag\",\"date\"]]}]'"
+                            '\'[{"type":"date/single","value":"2026-01-01",'
+                            '"target":["variable",["template-tag","date"]]}]\''
                         ),
                         "default": "",
                     },
@@ -3819,8 +3708,8 @@ def build_tools(
                 "Aggregation operators inside `aggregation`: `count`, `sum`, `avg`, "
                 "`min`, `max`, `distinct`, `median`, `stddev`, `var`, `percentile`, "
                 "`count-where`, `sum-where`, `share`, `cum-count`, `cum-sum`. "
-                "Field refs are `[\"field\", FIELD_ID, null]` or with options like "
-                "`{\"temporal-unit\": \"month\"}`."
+                'Field refs are `["field", FIELD_ID, null]` or with options like '
+                '`{"temporal-unit": "month"}`.'
             ),
             input_schema={
                 "type": "object",
@@ -3833,14 +3722,14 @@ def build_tools(
                         "type": "string",
                         "description": (
                             "JSON object describing the MBQL query stage. Example: "
-                            "'{\"source-table\":42,"
-                            "\"filter\":[\">\",[\"field\",302,null],100],"
-                            "\"aggregation\":[[\"sum\",[\"field\",302,null]]],"
-                            "\"breakout\":[[\"field\",305,{\"temporal-unit\":\"month\"}]],"
-                            "\"order-by\":[[\"desc\",[\"aggregation\",0]]],"
-                            "\"limit\":100}'. "
-                            "Sources: `\"source-table\":INT`, `\"source-table\":"
-                            "\"card__ID\"`, or `\"source-query\":{...}`."
+                            '\'{"source-table":42,'
+                            '"filter":[">",["field",302,null],100],'
+                            '"aggregation":[["sum",["field",302,null]]],'
+                            '"breakout":[["field",305,{"temporal-unit":"month"}]],'
+                            '"order-by":[["desc",["aggregation",0]]],'
+                            '"limit":100}\'. '
+                            'Sources: `"source-table":INT`, `"source-table":'
+                            '"card__ID"`, or `"source-query":{...}`.'
                         ),
                     },
                     "max_rows": {
@@ -3868,7 +3757,7 @@ def build_tools(
                 "Dry-run a native SQL query against a Metabase database without "
                 "persisting it as a question. Use this BEFORE create_metabase_question "
                 "to confirm the SQL + template_tags pair is valid — it catches the "
-                "`syntax error at or near \"[\"` family (missing tag declarations, "
+                '`syntax error at or near "["` family (missing tag declarations, '
                 "bare `[[…]]` blocks, mistyped tag names) plus database-level syntax "
                 "errors and permission issues. Returns 'OK: ...' with row count and "
                 "column list on success, or a structured error message."
@@ -3920,8 +3809,7 @@ def build_tools(
                     "limit": {
                         "type": "integer",
                         "description": (
-                            "Max metrics to return when falling back to the card "
-                            "listing on Metabase 0.50+. Default 50."
+                            "Max metrics to return when falling back to the card listing on Metabase 0.50+. Default 50."
                         ),
                         "default": 50,
                     },
@@ -3957,7 +3845,7 @@ def build_tools(
             description=(
                 "List Metabase **Segments** — reusable, named filter conditions "
                 "(e.g. 'Active Users', 'EU Customers') that can be applied to MBQL "
-                "queries via `[\"segment\", ID]` inside a `filter` clause."
+                'queries via `["segment", ID]` inside a `filter` clause.'
             ),
             input_schema={
                 "type": "object",
@@ -3969,10 +3857,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_metabase_segment",
-            description=(
-                "Read a Metabase **Segment**'s full configuration including its MBQL "
-                "filter definition."
-            ),
+            description=("Read a Metabase **Segment**'s full configuration including its MBQL filter definition."),
             input_schema={
                 "type": "object",
                 "properties": {

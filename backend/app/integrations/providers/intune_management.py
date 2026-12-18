@@ -187,7 +187,9 @@ class _ToolError(Exception):
 def _check_id(value: str, what: str) -> str:
     value = (value or "").strip()
     if not _ID_RE.match(value):
-        raise _ToolError(f"Error: {what} must be an Intune or Entra object id (letters, digits, '-' or '_'), got {value!r}.")
+        raise _ToolError(
+            f"Error: {what} must be an Intune or Entra object id (letters, digits, '-' or '_'), got {value!r}."
+        )
     return value
 
 
@@ -217,8 +219,7 @@ def _consent_error(action: str, scope: str, resp: Any) -> str:
         "signed-in account holds no Intune role allowing it. A tenant admin adds the delegated "
         f"permission {scope} to the app registration of this integration (Microsoft Entra admin "
         "center > App registrations > the app > API permissions), clicks 'Grant admin consent', "
-        "then the integration is reconnected so its token carries it."
-        + (f" Graph said: {said}" if said else "")
+        "then the integration is reconnected so its token carries it." + (f" Graph said: {said}" if said else "")
     )
 
 
@@ -368,7 +369,9 @@ def _health_schedule(schedule: str, interval: int, time: str, date: str, use_utc
     raise _ToolError(f"Error: schedule must be hourly, daily or once, got {schedule!r}.")
 
 
-def _assignment(kind: str, target: dict[str, Any], *, intent: str, run_remediation: bool, schedule: Any) -> dict[str, Any]:
+def _assignment(
+    kind: str, target: dict[str, Any], *, intent: str, run_remediation: bool, schedule: Any
+) -> dict[str, Any]:
     if kind == "mobile_app":
         return {"@odata.type": "#microsoft.graph.mobileAppAssignment", "intent": intent, "target": target}
     if kind == "health_script":
@@ -812,9 +815,7 @@ def management_tools(
         spec = _KINDS[kind]
         scope = scope or spec.scope
         if spec.assignments_read == "expand":
-            obj = await _graph(
-                client, "get", _url(kind, object_id), action, scope, params={"$expand": "assignments"}
-            )
+            obj = await _graph(client, "get", _url(kind, object_id), action, scope, params={"$expand": "assignments"})
             return list(obj.get("assignments") or [])
         data = await _graph(client, "get", _url(kind, object_id, "assignments"), action, scope)
         return list(data.get("value") or [])
@@ -890,9 +891,16 @@ def management_tools(
         }
         async with client_factory() as client:
             created = await _graph(
-                client, "post", _url("settings_catalog"), "create a settings catalog policy", SCOPE_CONFIGURATION, json=body
+                client,
+                "post",
+                _url("settings_catalog"),
+                "create a settings catalog policy",
+                SCOPE_CONFIGURATION,
+                json=body,
             )
-            return await _policy_read_back(client, str(created.get("id", "")), f"Created settings catalog policy {created.get('id')}:")
+            return await _policy_read_back(
+                client, str(created.get("id", "")), f"Created settings catalog policy {created.get('id')}:"
+            )
 
     @_tool
     async def intune_update_settings_catalog_policy(
@@ -911,7 +919,9 @@ def management_tools(
                     patch["description"] = description
                 if not patch:
                     raise _ToolError("Error: nothing to update: give name, description or settings.")
-                await _graph(client, "patch", url, "update the settings catalog policy", SCOPE_CONFIGURATION, json=patch)
+                await _graph(
+                    client, "patch", url, "update the settings catalog policy", SCOPE_CONFIGURATION, json=patch
+                )
             else:
                 # Graph replaces a policy's settings only through a PUT of the whole policy.
                 current = await _graph(client, "get", url, "read the settings catalog policy", SCOPE_CONFIGURATION)
@@ -931,7 +941,12 @@ def management_tools(
     # ── Custom configuration profiles ───────────────────────────────────
 
     def _profile_body(
-        profile_type: str, name: str, description: str, properties: dict[str, Any] | None, plist_xml: str, payload_name: str
+        profile_type: str,
+        name: str,
+        description: str,
+        properties: dict[str, Any] | None,
+        plist_xml: str,
+        payload_name: str,
     ) -> dict[str, Any]:
         body: dict[str, Any] = dict(properties or {})
         if name:
@@ -943,13 +958,17 @@ def management_tools(
             if plist_xml:
                 body["payload"] = _b64(plist_xml)
                 body["payloadName"] = payload_name or name
-                body.setdefault("payloadFileName", f"{(payload_name or name or 'payload').replace(' ', '_')}.mobileconfig")
+                body.setdefault(
+                    "payloadFileName", f"{(payload_name or name or 'payload').replace(' ', '_')}.mobileconfig"
+                )
         elif profile_type == "windows_custom_oma_uri":
             body["@odata.type"] = "#microsoft.graph.windows10CustomConfiguration"
         elif profile_type != "raw":
             raise _ToolError("Error: profile_type must be macos_custom_plist, windows_custom_oma_uri or raw.")
         if not str(body.get("@odata.type", "")).startswith("#microsoft.graph."):
-            raise _ToolError("Error: a raw profile needs properties['@odata.type'], e.g. '#microsoft.graph.iosCustomConfiguration'.")
+            raise _ToolError(
+                "Error: a raw profile needs properties['@odata.type'], e.g. '#microsoft.graph.iosCustomConfiguration'."
+            )
         return body
 
     async def _profile_read_back(client: AutoRefreshClient, profile_id: str, title: str) -> str:
@@ -1086,7 +1105,9 @@ def management_tools(
         )
         body["roleScopeTagIds"] = ["0"]
         async with client_factory() as client:
-            created = await _graph(client, "post", _url("health_script"), "create a device health script", SCOPE_SCRIPTS, json=body)
+            created = await _graph(
+                client, "post", _url("health_script"), "create a device health script", SCOPE_SCRIPTS, json=body
+            )
             sid = str(created.get("id", ""))
             return await _script_read_back(client, "health_script", sid, f"Created device health script {sid}:")
 
@@ -1116,12 +1137,25 @@ def management_tools(
             raise _ToolError("Error: nothing to update.")
         async with client_factory() as client:
             await _graph(
-                client, "patch", _url("health_script", script_id), "update the device health script", SCOPE_SCRIPTS, json=body
+                client,
+                "patch",
+                _url("health_script", script_id),
+                "update the device health script",
+                SCOPE_SCRIPTS,
+                json=body,
             )
-            return await _script_read_back(client, "health_script", script_id, f"Updated device health script {script_id}:")
+            return await _script_read_back(
+                client, "health_script", script_id, f"Updated device health script {script_id}:"
+            )
 
     def _shell_body(
-        name: str, description: str, script: str, run_as_account: str, file_name: str, frequency: str, retry_count: int | None
+        name: str,
+        description: str,
+        script: str,
+        run_as_account: str,
+        file_name: str,
+        frequency: str,
+        retry_count: int | None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {"@odata.type": "#microsoft.graph.deviceShellScript"}
         if name:
@@ -1163,7 +1197,9 @@ def management_tools(
         )
         body["roleScopeTagIds"] = ["0"]
         async with client_factory() as client:
-            created = await _graph(client, "post", _url("shell_script"), "create a macOS shell script", SCOPE_SCRIPTS, json=body)
+            created = await _graph(
+                client, "post", _url("shell_script"), "create a macOS shell script", SCOPE_SCRIPTS, json=body
+            )
             sid = str(created.get("id", ""))
             return await _script_read_back(client, "shell_script", sid, f"Created macOS shell script {sid}:")
 
@@ -1182,8 +1218,17 @@ def management_tools(
         if len(body) == 1:
             raise _ToolError("Error: nothing to update.")
         async with client_factory() as client:
-            await _graph(client, "patch", _url("shell_script", script_id), "update the macOS shell script", SCOPE_SCRIPTS, json=body)
-            return await _script_read_back(client, "shell_script", script_id, f"Updated macOS shell script {script_id}:")
+            await _graph(
+                client,
+                "patch",
+                _url("shell_script", script_id),
+                "update the macOS shell script",
+                SCOPE_SCRIPTS,
+                json=body,
+            )
+            return await _script_read_back(
+                client, "shell_script", script_id, f"Updated macOS shell script {script_id}:"
+            )
 
     @_tool
     async def intune_run_remediation(device_id: str, script_id: str) -> str:
@@ -1213,7 +1258,11 @@ def management_tools(
             for _ in range(_SCAN_PAGES):
                 data = await _graph(client, "get", url, "read the device run states", SCOPE_SCRIPTS, params=params)
                 for state in data.get("value", []):
-                    if not wanted or (state.get("managedDevice") or {}).get("id") == wanted or str(state.get("id", "")).endswith(wanted):
+                    if (
+                        not wanted
+                        or (state.get("managedDevice") or {}).get("id") == wanted
+                        or str(state.get("id", "")).endswith(wanted)
+                    ):
                         states.append(state)
                 url, params = data.get("@odata.nextLink", ""), None
                 if not url or len(states) >= max(1, min(top, 500)):
@@ -1586,7 +1635,12 @@ def _definitions() -> list[ToolDefinition]:
         ToolDefinition(
             name="intune_list_detected_app_devices",
             description="List the devices that report one detected app, with the version each runs: by app_id, or every version of an exact app name.",
-            input_schema=_obj({"app_id": {**s, "description": "Detected app ID"}, "name": {**s, "description": "Exact app display name"}}),
+            input_schema=_obj(
+                {
+                    "app_id": {**s, "description": "Detected app ID"},
+                    "name": {**s, "description": "Exact app display name"},
+                }
+            ),
         ),
         ToolDefinition(
             name="intune_list_settings_catalog_policies",
@@ -1632,7 +1686,12 @@ def _definitions() -> list[ToolDefinition]:
             name="intune_update_settings_catalog_policy",
             description="Rename or redescribe a settings catalog policy, or replace its settings whole; read back.",
             input_schema=_obj(
-                {"policy_id": s, "name": s, "description": s, "settings": {"type": "array", "items": {"type": "object"}}},
+                {
+                    "policy_id": s,
+                    "name": s,
+                    "description": s,
+                    "settings": {"type": "array", "items": {"type": "object"}},
+                },
                 ["policy_id"],
             ),
         ),
@@ -1862,7 +1921,11 @@ def _definitions() -> list[ToolDefinition]:
                         "description": "mobile_app only",
                     },
                     "run_remediation": {"type": "boolean", "description": "health_script only (default true)"},
-                    "schedule": {"type": "string", "enum": ["hourly", "daily", "once"], "description": "health_script only"},
+                    "schedule": {
+                        "type": "string",
+                        "enum": ["hourly", "daily", "once"],
+                        "description": "health_script only",
+                    },
                     "schedule_interval": {"type": "integer"},
                     "schedule_time": {**s, "description": "HH:MM:SS"},
                     "schedule_date": {**s, "description": "YYYY-MM-DD (once)"},
@@ -1874,6 +1937,8 @@ def _definitions() -> list[ToolDefinition]:
         ToolDefinition(
             name="intune_delete",
             description="Delete a settings catalog policy, configuration profile, device health script or macOS shell script; read back.",
-            input_schema=_obj({"kind": {"type": "string", "enum": _DELETABLE_KINDS}, "object_id": s}, ["kind", "object_id"]),
+            input_schema=_obj(
+                {"kind": {"type": "string", "enum": _DELETABLE_KINDS}, "object_id": s}, ["kind", "object_id"]
+            ),
         ),
     ]

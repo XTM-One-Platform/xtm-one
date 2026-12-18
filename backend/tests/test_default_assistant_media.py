@@ -84,7 +84,9 @@ def test_the_ctem_assistant_carries_every_skill_of_the_general_assistant():
     """In XTM One mode the General Assistant is linked to the CTEM Assistant and answers with its skills."""
     from app.services.general_assistant_skills import GENERAL_ASSISTANT_SKILL_SLUGS
 
-    missing = [slug for slug in GENERAL_ASSISTANT_SKILL_SLUGS if "ctem-assistant" not in _skill(slug)["bind_to_agent_slugs"]]
+    missing = [
+        slug for slug in GENERAL_ASSISTANT_SKILL_SLUGS if "ctem-assistant" not in _skill(slug)["bind_to_agent_slugs"]
+    ]
     assert not missing, f"the CTEM Assistant lacks the General Assistant's skills {missing!r}"
 
 

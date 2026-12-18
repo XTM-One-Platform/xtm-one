@@ -107,7 +107,9 @@ def agent_tool_names(
             for t in (getattr(server, "discovered_tools", None) or [])
             if isinstance(t, Mapping) and t.get("name")
         ]
-        names.update(_allowed(discovered, mcp_allowed.get(str(server.id)) if isinstance(mcp_allowed, Mapping) else None))
+        names.update(
+            _allowed(discovered, mcp_allowed.get(str(server.id)) if isinstance(mcp_allowed, Mapping) else None)
+        )
 
     integration_allowed = getattr(agent, "integration_allowed_tools", None) or {}
     for provider, provider_names in provider_tool_names.items():
@@ -192,11 +194,7 @@ async def load_agent_tool_names(db: AsyncSession, agent: Any) -> set[str]:
         if custom_ids
         else []
     )
-    servers = (
-        list((await db.execute(select(MCPServer).where(MCPServer.id.in_(mcp_ids)))).scalars())
-        if mcp_ids
-        else []
-    )
+    servers = list((await db.execute(select(MCPServer).where(MCPServer.id.in_(mcp_ids)))).scalars()) if mcp_ids else []
     return agent_tool_names(
         agent,
         custom_tool_names=custom_names,

@@ -142,7 +142,9 @@ def test_a_clip_goes_down_under_the_narration_on_its_own_clock():
         windows=((2.0, 4.0), (12.0, 14.5), (40.0, 42.0)),
     )
     assert encoder.clip_duck_windows(track) == [(2.0, 4.5)]
-    _inputs, graph = encoder.build_mix_filter(duration=30.0, voice=encoder.VoiceTrack("stem.wav"), clips=[track], music=None)
+    _inputs, graph = encoder.build_mix_filter(
+        duration=30.0, voice=encoder.VoiceTrack("stem.wav"), clips=[track], music=None
+    )
     chain = next(part for part in graph.split(";") if part.startswith("[1:a]"))
     assert "volume=-4.00dB,volume=0.800" in chain
     assert "afade=t=in:d=0.600" in chain and "afade=t=out:st=5.200:d=0.800" in chain

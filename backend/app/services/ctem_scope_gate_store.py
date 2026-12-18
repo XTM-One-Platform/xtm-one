@@ -3975,11 +3975,7 @@ async def add_to_inventory(
         data["owned_domains"] = list(data.get("owned_domains") or []) + added["domains"]
         updated = org_context.parse_profile(data)
         basis = f"added from the CTEM Signals page by {actor}"[:500]
-        touched = [
-            f
-            for f, key in (("assets_exposure", "assets"), ("owned_domains", "domains"))
-            if added[key]
-        ]
+        touched = [f for f, key in (("assets_exposure", "assets"), ("owned_domains", "domains")) if added[key]]
         saved = await org_context.save_version(
             db,
             updated,

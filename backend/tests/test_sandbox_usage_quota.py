@@ -178,9 +178,7 @@ async def test_increment_sandbox_usage_falls_back_to_monthly_when_no_config_reso
     redis = _FakeRedis()
     monkeypatch.setattr(quota_module, "redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(quota_module.settings, "disable_sandbox_quota_usage", False)
-    monkeypatch.setattr(
-        quota_module, "_resolve_agentic_periods", AsyncMock(return_value=("monthly", set()))
-    )
+    monkeypatch.setattr(quota_module, "_resolve_agentic_periods", AsyncMock(return_value=("monthly", set())))
 
     user_id = uuid.uuid4()
     await increment_sandbox_usage(user_id, db=object())

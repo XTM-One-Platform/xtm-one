@@ -35,9 +35,7 @@ from tests.test_agent_builder_crud_tools import (
 
 
 async def _call(executor, tool_name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments))
 
 
 def _shared_oauth_row(owner_id, **overrides):
@@ -138,9 +136,7 @@ def test_credential_mode_line_counts_and_never_names():
 
 
 @pytest.mark.asyncio
-async def test_update_integration_opts_out_of_sharing_the_connected_account(
-    monkeypatch, no_credential_writes
-):
+async def test_update_integration_opts_out_of_sharing_the_connected_account(monkeypatch, no_credential_writes):
     owner = uuid.uuid4()
     integ = _shared_oauth_row(owner)
     _stub_manageable_gate(monkeypatch, entity=integ)
@@ -149,9 +145,7 @@ async def test_update_integration_opts_out_of_sharing_the_connected_account(
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), share_connected_account=False
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), share_connected_account=False)
 
     assert not result.is_error, result.content
     assert integ.credential_mode == PER_USER_CREDENTIAL_MODE
@@ -174,18 +168,14 @@ async def test_update_integration_accepts_the_credential_mode_alias(monkeypatch,
     monkeypatch.setattr(database, "async_session", _session_factory([]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), credential_mode="per_user"
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), credential_mode="per_user")
 
     assert not result.is_error, result.content
     assert integ.credential_mode == PER_USER_CREDENTIAL_MODE
 
 
 @pytest.mark.asyncio
-async def test_update_integration_drops_a_previous_owner_token_on_opt_out(
-    monkeypatch, no_credential_writes
-):
+async def test_update_integration_drops_a_previous_owner_token_on_opt_out(monkeypatch, no_credential_writes):
     """The UI switch's rule: a token a previous owner left is nobody's to keep."""
     owner = uuid.uuid4()
     integ = _shared_oauth_row(owner, oauth_token_owner_id=uuid.uuid4())
@@ -194,9 +184,7 @@ async def test_update_integration_drops_a_previous_owner_token_on_opt_out(
     monkeypatch.setattr(database, "async_session", _session_factory([]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), share_connected_account=False
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), share_connected_account=False)
 
     assert not result.is_error, result.content
     assert integ.access_token_enc is None
@@ -204,23 +192,17 @@ async def test_update_integration_drops_a_previous_owner_token_on_opt_out(
 
 
 @pytest.mark.asyncio
-async def test_update_integration_refuses_sharing_an_account_that_is_not_the_callers(
-    monkeypatch, no_credential_writes
-):
+async def test_update_integration_refuses_sharing_an_account_that_is_not_the_callers(monkeypatch, no_credential_writes):
     owner = uuid.uuid4()
     editor = uuid.uuid4()
-    integ = _shared_oauth_row(
-        owner, oauth_share_acknowledged=False, credential_mode=PER_USER_CREDENTIAL_MODE
-    )
+    integ = _shared_oauth_row(owner, oauth_share_acknowledged=False, credential_mode=PER_USER_CREDENTIAL_MODE)
     _stub_manageable_gate(monkeypatch, entity=integ)
     _admin_caller(monkeypatch, is_admin=False)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(editor))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), share_connected_account=True
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), share_connected_account=True)
 
     assert SHARE_CONSENT_REFUSED_DETAIL in result.content
     assert integ.credential_mode == PER_USER_CREDENTIAL_MODE
@@ -229,21 +211,15 @@ async def test_update_integration_refuses_sharing_an_account_that_is_not_the_cal
 
 
 @pytest.mark.asyncio
-async def test_update_integration_shares_the_account_again_for_its_owner(
-    monkeypatch, no_credential_writes
-):
+async def test_update_integration_shares_the_account_again_for_its_owner(monkeypatch, no_credential_writes):
     owner = uuid.uuid4()
-    integ = _shared_oauth_row(
-        owner, oauth_share_acknowledged=False, credential_mode=PER_USER_CREDENTIAL_MODE
-    )
+    integ = _shared_oauth_row(owner, oauth_share_acknowledged=False, credential_mode=PER_USER_CREDENTIAL_MODE)
     _stub_manageable_gate(monkeypatch, entity=integ)
     _admin_caller(monkeypatch, is_admin=False)
     monkeypatch.setattr(database, "async_session", _session_factory([]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), share_connected_account=True
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), share_connected_account=True)
 
     assert not result.is_error, result.content
     assert integ.credential_mode == SHARED_CREDENTIAL_MODE
@@ -253,13 +229,9 @@ async def test_update_integration_shares_the_account_again_for_its_owner(
 
 
 @pytest.mark.asyncio
-async def test_update_integration_without_the_choice_keeps_todays_behaviour(
-    monkeypatch, no_credential_writes
-):
+async def test_update_integration_without_the_choice_keeps_todays_behaviour(monkeypatch, no_credential_writes):
     owner = uuid.uuid4()
-    integ = _shared_oauth_row(
-        owner, oauth_share_acknowledged=False, credential_mode=PER_USER_CREDENTIAL_MODE
-    )
+    integ = _shared_oauth_row(owner, oauth_share_acknowledged=False, credential_mode=PER_USER_CREDENTIAL_MODE)
     _stub_manageable_gate(monkeypatch, entity=integ)
     _admin_caller(monkeypatch, is_admin=False)
     monkeypatch.setattr(database, "async_session", _session_factory([]))
@@ -282,9 +254,7 @@ async def test_update_integration_says_when_the_choice_cannot_apply(monkeypatch,
     monkeypatch.setattr(database, "async_session", _session_factory([]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integ.id), share_connected_account=False
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integ.id), share_connected_account=False)
 
     assert "not shared" in result.content
     assert integ.credential_mode == SHARED_CREDENTIAL_MODE
@@ -335,9 +305,7 @@ async def test_get_integration_reports_the_mode_and_a_count(monkeypatch):
 
     monkeypatch.setattr(api_helpers, "get_user_group_ids", _groups)
     monkeypatch.setattr(user_credentials_module, "connected_user_counts", _counts)
-    monkeypatch.setattr(
-        database, "async_session", _session_factory([], execute_results=[integ])
-    )
+    monkeypatch.setattr(database, "async_session", _session_factory([], execute_results=[integ]))
 
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
     result = await _call(executor, "get_integration", integration_id=str(integ.id))
@@ -356,4 +324,3 @@ def test_the_tool_schemas_carry_the_choice():
         assert "Don't share my connected account" in by_name[name].description
         # The run-time rule: per-user protects chats, not the owner's runs.
         assert "assignments and flows" in by_name[name].description
-

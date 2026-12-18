@@ -197,7 +197,9 @@ def test_a_file_of_a_conversation_is_read_by_the_conversation_s_readers_whoever_
     def _can(file_att, user):
         return asyncio.run(file_access.can_read_file(file_att, user, _Session(conversation)))
 
-    uploaded = SimpleNamespace(id=uuid.uuid4(), user_id=owner.id, conversation_id=conversation.id, assignment_run_id=None)
+    uploaded = SimpleNamespace(
+        id=uuid.uuid4(), user_id=owner.id, conversation_id=conversation.id, assignment_run_id=None
+    )
     assert _can(uploaded, owner)
     assert _can(uploaded, reader)
     assert not _can(uploaded, other)
@@ -206,7 +208,11 @@ def test_a_file_of_a_conversation_is_read_by_the_conversation_s_readers_whoever_
     assert not _can(private, reader)
     # An internal file (a checkpoint spill) stays its owner's: the transcript shows it cut.
     spill = SimpleNamespace(
-        id=uuid.uuid4(), user_id=owner.id, conversation_id=conversation.id, assignment_run_id=None, source="agent_checkpoint"
+        id=uuid.uuid4(),
+        user_id=owner.id,
+        conversation_id=conversation.id,
+        assignment_run_id=None,
+        source="agent_checkpoint",
     )
     assert _can(spill, owner)
     assert not _can(spill, reader)

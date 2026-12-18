@@ -30,9 +30,7 @@ def test_is_non_chat_model_error_ignores_other_errors():
     plain = Exception("Error code: 404 - {'error': {'message': 'Model not found'}}")
     assert not _is_non_chat_model_error(plain)
     # NotFoundError with an unrelated message must also be rejected.
-    unrelated = NotFoundError(
-        "Error code: 404 - {'error': {'message': 'Model not found'}}"
-    )
+    unrelated = NotFoundError("Error code: 404 - {'error': {'message': 'Model not found'}}")
     assert not _is_non_chat_model_error(unrelated)
 
 

@@ -70,11 +70,7 @@ async def test_a_refusal_for_an_existing_account_is_durable_and_queryable():
             await session.commit()
 
         async with sessionmaker() as session:
-            rows = (
-                await session.execute(
-                    select(AuditLog).where(AuditLog.action.like("%refus%"))
-                )
-            ).scalars().all()
+            rows = (await session.execute(select(AuditLog).where(AuditLog.action.like("%refus%")))).scalars().all()
 
     assert len(rows) == 1
     assert rows[0].user_email == "person@example.com"

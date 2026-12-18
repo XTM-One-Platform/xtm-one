@@ -212,9 +212,7 @@ def test_a_fallback_answer_repoints_the_trace_at_its_own_config():
     # The primary never answered: naming it would be confidently wrong.
     assert meta[TRACE_CONFIG_ID_KEY] == "fallback-config"
     assert meta[TRACE_CONFIG_LABEL_KEY] == "Backup key"
-    assert meta[TRACE_FAILOVER_KEY] == [
-        {"provider": "openai", "config_id": "fallback-config", "label": "Backup key"}
-    ]
+    assert meta[TRACE_FAILOVER_KEY] == [{"provider": "openai", "config_id": "fallback-config", "label": "Backup key"}]
     # The provider TYPE is left as it was: pricing resolves costs from it.
     assert meta["llm_provider"] == "anthropic"
     assert ctx["local_metadata"][TRACE_CONFIG_ID_KEY] == "fallback-config"
@@ -407,9 +405,7 @@ def test_a_recovered_primary_points_the_trace_back_at_its_config():
     assert meta[TRACE_CONFIG_LABEL_KEY] == "Main key"
     assert ctx["local_metadata"][TRACE_CONFIG_ID_KEY] == "primary-config"
     # The fallback that served the first call stays on record.
-    assert meta[TRACE_FAILOVER_KEY] == [
-        {"provider": "openai", "config_id": "fallback-config", "label": "Backup key"}
-    ]
+    assert meta[TRACE_FAILOVER_KEY] == [{"provider": "openai", "config_id": "fallback-config", "label": "Backup key"}]
 
 
 @pytest.mark.parametrize("method", ["chat_stream", "chat_stream_with_tools"])
@@ -721,8 +717,13 @@ def test_the_llm_only_evaluation_trace_names_its_provider_config(monkeypatch, st
     monkeypatch.setattr("app.services.langfuse_tracing.trace_llm_call", _trace_llm_call)
     monkeypatch.setattr("app.services.langfuse_tracing.end_trace", lambda *_a, **_kw: None)
     agent = SimpleNamespace(
-        id=uuid.uuid4(), name="Analyst", slug="analyst", persona="p", temperature=None,
-        output_format=None, output_schema=None,
+        id=uuid.uuid4(),
+        name="Analyst",
+        slug="analyst",
+        persona="p",
+        temperature=None,
+        output_format=None,
+        output_schema=None,
     )
 
     async def _run():
@@ -788,9 +789,9 @@ def test_every_trace_around_an_llm_call_names_the_provider_config():
             call
             for call in calls
             if _called_name(call) in openers
-            and not _literal_head(
-                next((kw.value for kw in call.keywords if kw.arg == "name"), None)
-            ).startswith(_WRAPPER_TRACES)
+            and not _literal_head(next((kw.value for kw in call.keywords if kw.arg == "name"), None)).startswith(
+                _WRAPPER_TRACES
+            )
         ]
         if not traces:
             continue

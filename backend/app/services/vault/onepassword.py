@@ -145,7 +145,11 @@ class OnePasswordVaultProvider(VaultProvider):
             if failure:
                 raise _read_failure(failure)
             entries = [
-                ListedSecret(name=f"{sid(vault.get('name')) or sid(vault.get('id'))}/", path=f"{sid(vault.get('id'))}/", folder=True)
+                ListedSecret(
+                    name=f"{sid(vault.get('name')) or sid(vault.get('id'))}/",
+                    path=f"{sid(vault.get('id'))}/",
+                    folder=True,
+                )
                 for vault in vaults
                 if sid(vault.get("id"))
             ]

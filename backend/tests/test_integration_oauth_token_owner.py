@@ -80,9 +80,7 @@ def test_an_ownerless_previous_owner_records_nothing():
 
 
 def test_a_removed_token_says_nothing_about_its_owner():
-    integration = make_integration(
-        user_id=COLLEAGUE_ID, oauth_token_owner_id=OWNER_ID, access_token_enc=None
-    )
+    integration = make_integration(user_id=COLLEAGUE_ID, oauth_token_owner_id=OWNER_ID, access_token_enc=None)
 
     assert oauth_token_owner_differs(integration) is False
 
@@ -130,9 +128,7 @@ class _TransferDb(_FakeDb):
 
     async def get(self, _model, key):
         if key in self.names:
-            return SimpleNamespace(
-                id=key, is_active=True, full_name=self.names[key], email=f"{key}@example.com"
-            )
+            return SimpleNamespace(id=key, is_active=True, full_name=self.names[key], email=f"{key}@example.com")
         return None
 
     async def execute(self, stmt):

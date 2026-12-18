@@ -369,7 +369,6 @@ async def test_a_turn_handed_down_by_a_run_with_no_person_drops_only_what_is_wit
     assert [entry["provider"] for entry in for_no_one.withheld] == ["github"]
 
 
-
 async def test_a_turn_handed_down_by_a_run_with_no_person_resolves_company_wide_integrations(session):
     """A template binding resolves to the company-managed integration of its
     provider; a withheld direct binding is dropped and never replaced by one."""

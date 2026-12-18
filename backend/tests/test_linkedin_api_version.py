@@ -29,19 +29,13 @@ def test_linkedin_version_is_recent_enough():
     fails the test with a precise diagnostic rather than silently passing
     the numeric ``>= 202501`` comparison.
     """
-    assert _VERSION.isdigit() and len(_VERSION) == 6, (
-        f"LinkedIn-Version '{_VERSION}' must be a 6-digit YYYYMM string."
-    )
+    assert _VERSION.isdigit() and len(_VERSION) == 6, f"LinkedIn-Version '{_VERSION}' must be a 6-digit YYYYMM string."
     year, month = int(_VERSION[:4]), int(_VERSION[4:])
-    assert 1 <= month <= 12, (
-        f"LinkedIn-Version '{_VERSION}' has invalid month {month:02d}."
-    )
+    assert 1 <= month <= 12, f"LinkedIn-Version '{_VERSION}' has invalid month {month:02d}."
     # Sanity bound on the year: LinkedIn's versioned API launched in 2022;
     # anything outside [2024, 2099] is almost certainly a typo or
     # accidental rollback to an extreme value.
-    assert 2024 <= year <= 2099, (
-        f"LinkedIn-Version '{_VERSION}' has implausible year {year}."
-    )
+    assert 2024 <= year <= 2099, f"LinkedIn-Version '{_VERSION}' has implausible year {year}."
     assert int(_VERSION) >= 202501, (
         f"LinkedIn-Version '{_VERSION}' is older than 202501 and likely expired. "
         "Update _VERSION in linkedin.py to a currently active version."

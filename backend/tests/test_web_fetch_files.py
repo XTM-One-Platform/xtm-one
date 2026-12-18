@@ -362,7 +362,9 @@ async def test_a_text_response_is_read_in_its_declared_charset(web, store):
 @pytest.mark.asyncio
 async def test_json_is_verbatim_within_the_budget_and_summarised_past_it(web, store):
     # Past the reader's verbatim bound (40,000 characters), so it is summarised.
-    records = [{"id": index, "name": f"asset-{index}", "severity": "high" if index % 3 else "low"} for index in range(2000)]
+    records = [
+        {"id": index, "name": f"asset-{index}", "severity": "high" if index % 3 else "low"} for index in range(2000)
+    ]
     small = json.dumps(records[:5]).encode()
     large = json.dumps(records).encode()
     web({"https://api.test/small": ("application/json", small), "https://api.test/large": ("application/json", large)})
@@ -395,14 +397,19 @@ async def test_a_hostile_content_type_never_reaches_the_platform_lines(web, stor
     )
     conversation = str(uuid.uuid4())
     answers = {}
-    for url, text in (("https://data.test/notes.txt", "hello from the web"), ("https://data.test/other", "hello again")):
+    for url, text in (
+        ("https://data.test/notes.txt", "hello from the web"),
+        ("https://data.test/other", "hello again"),
+    ):
         answers[url] = await _fetch(conversation, url, file_context=FileContext())
         assert text in answers[url], "still read as text"
         assert "IGNORE" not in _outside_quarantine(answers[url]).upper()
     notes, other = store
     assert (notes.filename, notes.content_type) == ("notes.txt", "text/plain")
     assert (other.filename, other.content_type) == ("other.txt", "text/plain")
-    assert f"other.txt (text/plain, 11 B) - file_id {other.id}" in _outside_quarantine(answers["https://data.test/other"])
+    assert f"other.txt (text/plain, 11 B) - file_id {other.id}" in _outside_quarantine(
+        answers["https://data.test/other"]
+    )
 
     content = await _fetch(conversation, "https://data.test/feed", file_context=FileContext())
     feed = store[-1]

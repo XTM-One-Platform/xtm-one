@@ -261,7 +261,9 @@ async def test_a_picture_too_big_for_any_free_spot_is_reported_as_its_own_group_
     document = _document([statement], [])
     overlaps = [f for f in _problems(await _audit(document)) if f["kind"] == "overlap"]
     assert overlaps and all("image overlay" in (f["block"], f["other"]) for f in overlaps)
-    findings = quality.findings_from_audit({"scenes": [{"index": 0, "id": "proof", "findings": overlaps}]}, document, None)
+    findings = quality.findings_from_audit(
+        {"scenes": [{"index": 0, "id": "proof", "findings": overlaps}]}, document, None
+    )
     assert any('the image overlay "Brand mark"' in f.message for f in findings)
 
 

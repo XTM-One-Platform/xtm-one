@@ -44,10 +44,7 @@ def notifications_definition() -> ToolDefinition:
     """The tool's definition, in the coordination group."""
     return ToolDefinition(
         name=TOOL_NAME,
-        description=(
-            "The bell of the person you act for: waiting "
-            "decisions first, then newest. Marks nothing read."
-        ),
+        description=("The bell of the person you act for: waiting decisions first, then newest. Marks nothing read."),
         input_schema={
             "type": "object",
             "properties": {

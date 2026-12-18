@@ -405,7 +405,12 @@ async def test_github_never_commits_an_empty_file_for_an_omitted_source():
     executor = _executor(github.build_tools, "gh-token")
     with fake_api(_github) as sent:
         omitted = await call(
-            executor, "create_or_update_github_file", repo="acme/api", path="docs/report.pdf", message="m", branch="main"
+            executor,
+            "create_or_update_github_file",
+            repo="acme/api",
+            path="docs/report.pdf",
+            message="m",
+            branch="main",
         )
         empty = await call(
             executor,
@@ -589,9 +594,17 @@ _CDN = "https://cdn.discordapp.com/attachments/1/2/report.pdf?ex=1&is=2&hm=3"
 def _discord(request: httpx.Request) -> httpx.Response:
     if request.url.host == "cdn.discordapp.com":
         return httpx.Response(200, content=_PDF)
-    attachment = {"id": "555", "filename": "report.pdf", "content_type": "application/pdf", "size": len(_PDF), "url": _CDN}
+    attachment = {
+        "id": "555",
+        "filename": "report.pdf",
+        "content_type": "application/pdf",
+        "size": len(_PDF),
+        "url": _CDN,
+    }
     if request.method == "GET" and request.url.path.endswith("/messages"):
-        return httpx.Response(200, json=[{"id": "m1", "author": {"username": "ana"}, "content": "see", "attachments": [attachment]}])
+        return httpx.Response(
+            200, json=[{"id": "m1", "author": {"username": "ana"}, "content": "see", "attachments": [attachment]}]
+        )
     if request.method == "GET":
         return httpx.Response(200, json={"id": "m1", "attachments": [attachment]})
     return httpx.Response(200, json={"id": "m2", "attachments": [{"url": _CDN}]})
@@ -641,7 +654,11 @@ def _whatsapp(request: httpx.Request) -> httpx.Response:
     if path.endswith("/888"):
         return httpx.Response(
             200,
-            json={"url": "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=888", "mime_type": "application/pdf", "file_size": len(_PDF)},
+            json={
+                "url": "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=888",
+                "mime_type": "application/pdf",
+                "file_size": len(_PDF),
+            },
         )
     if request.url.host == "lookaside.fbsbx.com":
         return httpx.Response(200, content=_PDF)
@@ -699,10 +716,16 @@ async def test_whatsapp_never_sends_the_token_outside_meta():
 
 
 def test_news_rss_and_badge_answers_carry_their_media_urls():
-    article = newsapi._format_article({"title": "t", "url": "https://n.example/a", "urlToImage": "https://n.example/a.jpg"})
+    article = newsapi._format_article(
+        {"title": "t", "url": "https://n.example/a", "urlToImage": "https://n.example/a.jpg"}
+    )
     assert "Image URL: https://n.example/a.jpg" in article
     entry = rss._format_entry(
-        {"title": "ep", "link": "https://p.example/1", "enclosures": [{"href": "https://p.example/1.mp3", "type": "audio/mpeg"}]},
+        {
+            "title": "ep",
+            "link": "https://p.example/1",
+            "enclosures": [{"href": "https://p.example/1.mp3", "type": "audio/mpeg"}],
+        },
         "Pod",
     )
     assert "Enclosure (audio/mpeg): https://p.example/1.mp3" in entry
@@ -751,9 +774,7 @@ async def test_openaev_document_upload_names_the_file_by_its_id(hostile):
     with fake_api(responder):
         result = await call(executor, "manage_openaev_document", action="upload", file_id=file_id)
     outside = assert_name_only_inside(result.content, name)
-    assert outside == (
-        f"Uploaded file {file_id} as document d9. Download URL: {_AEV}/api/documents/d9/file\n"
-    )
+    assert outside == (f"Uploaded file {file_id} as document d9. Download URL: {_AEV}/api/documents/d9/file\n")
 
 
 @pytest.mark.asyncio

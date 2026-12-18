@@ -76,10 +76,7 @@ def _release_call_position(source: str, func_name: str) -> int:
     # refactors of the call site don't break the ordering contract below.
     needle = "await release_db_connection_before_loop("
     pos = source.find(needle)
-    assert pos != -1, (
-        f"{func_name} must call release_db_connection_before_loop() before "
-        "invoking the agentic loop"
-    )
+    assert pos != -1, f"{func_name} must call release_db_connection_before_loop() before invoking the agentic loop"
     return pos
 
 
@@ -94,9 +91,7 @@ def test_run_agent_chat_releases_connection_before_loop():
     loop_pos = source.find("run_agent_loop(")
 
     assert loop_pos != -1, "run_agent_chat must invoke run_agent_loop"
-    assert release_pos < loop_pos, (
-        "release_db_connection_before_loop must be called BEFORE run_agent_loop"
-    )
+    assert release_pos < loop_pos, "release_db_connection_before_loop must be called BEFORE run_agent_loop"
 
 
 def test_run_general_chat_releases_connection_before_loop():
@@ -107,9 +102,7 @@ def test_run_general_chat_releases_connection_before_loop():
     loop_pos = source.find("run_agent_loop(")
 
     assert loop_pos != -1, "run_general_chat must invoke run_agent_loop"
-    assert release_pos < loop_pos, (
-        "release_db_connection_before_loop must be called BEFORE run_agent_loop"
-    )
+    assert release_pos < loop_pos, "release_db_connection_before_loop must be called BEFORE run_agent_loop"
 
 
 def test_run_public_agent_chat_releases_connection_before_loop():
@@ -128,24 +121,13 @@ def test_run_public_agent_chat_releases_connection_before_loop():
     loop_pos = source.find("run_agent_loop(")
 
     assert loop_pos != -1, "_run_public_agent_turn must invoke run_agent_loop"
-    assert release_pos < loop_pos, (
-        "release_db_connection_before_loop must be called BEFORE run_agent_loop"
-    )
+    assert release_pos < loop_pos, "release_db_connection_before_loop must be called BEFORE run_agent_loop"
 
 
 def test_all_loop_runners_use_shared_helper():
     """All three loop-running services must use the shared helper from
     app.core.database (not a local copy), so the release semantics can never
     drift between the assignment engine and the chat paths."""
-    assert (
-        agent_chat_module.release_db_connection_before_loop
-        is release_db_connection_before_loop
-    )
-    assert (
-        general_chat_module.release_db_connection_before_loop
-        is release_db_connection_before_loop
-    )
-    assert (
-        assignment_engine_module.release_db_connection_before_loop
-        is release_db_connection_before_loop
-    )
+    assert agent_chat_module.release_db_connection_before_loop is release_db_connection_before_loop
+    assert general_chat_module.release_db_connection_before_loop is release_db_connection_before_loop
+    assert assignment_engine_module.release_db_connection_before_loop is release_db_connection_before_loop

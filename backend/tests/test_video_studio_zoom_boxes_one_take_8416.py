@@ -27,7 +27,9 @@ LABEL_B = (900.0, 500.0, 120.0, 24.0)
 
 def _zoom(box, over, riding=(), standing=()) -> list:
     """One paced canvas zoom as :func:`scroll_pacing.pace` keeps it: ``[scroll, kept, drawn, used, serial, seen]``."""
-    scroll = scroll_pacing.Scroll(span=(1.0, 2.0), log=[(1.0, 0.0), (2.0, 1.0)], scroller="canvas", box=box, over=list(over))
+    scroll = scroll_pacing.Scroll(
+        span=(1.0, 2.0), log=[(1.0, 0.0), (2.0, 1.0)], scroller="canvas", box=box, over=list(over)
+    )
     seen = {"over": list(over), "riding": set(riding), "standing": set(standing)}
     return [scroll, {"paced": True}, [(1.5, "z.jpg")], {3}, 0, seen]
 
@@ -72,7 +74,16 @@ def test_pace_zoom_never_carries_a_standing_box_and_says_what_it_carried(tmp_pat
     seen: dict = {}
     with ThreadPoolExecutor(max_workers=2) as saver:
         kept, drawn, _used = scroll_pacing._pace_zoom(
-            scroll, reader, times, fps=FPS, ratio=RATIO, out_dir=Path(tmp_path), serial=0, saver=saver, carry=frozenset({0}), seen=seen
+            scroll,
+            reader,
+            times,
+            fps=FPS,
+            ratio=RATIO,
+            out_dir=Path(tmp_path),
+            serial=0,
+            saver=saver,
+            carry=frozenset({0}),
+            seen=seen,
         )
     assert drawn and kept["paced"], kept
     # The toolbar stands still on this zoom: held, whatever another step said.
@@ -83,5 +94,8 @@ def test_pace_zoom_never_carries_a_standing_box_and_says_what_it_carried(tmp_pat
 def test_the_step_says_the_boxes_it_carried():
     entry = {"paced": True, "fps": 30.0, "scroller": "canvas", "riding": 36, "carried": 36}
     said = scroll_pacing._how(entry, 12.0)
-    assert "36 box(es) over its canvas moving with it drawn with the canvas (36 as on the take's other zooms of it)" in said
+    assert (
+        "36 box(es) over its canvas moving with it drawn with the canvas (36 as on the take's other zooms of it)"
+        in said
+    )
     assert "held as painted" not in said

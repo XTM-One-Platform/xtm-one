@@ -86,7 +86,9 @@ def _wf():
 
 def _backlog_notices(caplog) -> int:
     return sum(
-        1 for record in caplog.records if record.levelno == logging.INFO and "more new events than one page" in record.getMessage()
+        1
+        for record in caplog.records
+        if record.levelno == logging.INFO and "more new events than one page" in record.getMessage()
     )
 
 
@@ -238,8 +240,7 @@ async def test_a_page_sharing_one_second_with_what_follows_reads_that_second_who
     assert [e["message_id"] for e in events] == [m["id"] for m in mails], "nothing of that second is lost"
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-09-29T08:05:00.999Z"
     assert (
-        "$filter=receivedDateTime ge 2026-09-29T08:05:00Z and receivedDateTime lt 2026-09-29T08:05:01Z"
-        in http.urls[1]
+        "$filter=receivedDateTime ge 2026-09-29T08:05:00Z and receivedDateTime lt 2026-09-29T08:05:01Z" in http.urls[1]
     )
     assert _warnings(caplog) == []
 

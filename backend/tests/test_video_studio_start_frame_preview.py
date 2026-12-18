@@ -333,7 +333,9 @@ def test_the_tool_shows_the_frame_and_the_note(fake_ffmpeg, monkeypatch):
     # fitted to the model, are not a frame).
     schemas = {d.name: d.input_schema["properties"] for d in definitions}
     not_a_frame = {"reference_image_file_ids", "reference_fit"}
-    shared = {k for k in schemas["generate_video_clip"] if k.startswith("reference_") and k not in not_a_frame} | {"crop"}
+    shared = {k for k in schemas["generate_video_clip"] if k.startswith("reference_") and k not in not_a_frame} | {
+        "crop"
+    }
     assert shared <= set(schemas["preview_start_frame"])
 
 

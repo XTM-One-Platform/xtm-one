@@ -81,9 +81,7 @@ def _subset(args: dict[str, Any], key: str, allowed: tuple[str, ...]) -> list[st
     values = [value.lower() for value in as_list(args.get(key))]
     unknown = [value for value in values if value not in allowed]
     if unknown:
-        raise InsightRefusedError(
-            f"Error: unknown {key} {', '.join(map(repr, unknown))}. Known: {', '.join(allowed)}."
-        )
+        raise InsightRefusedError(f"Error: unknown {key} {', '.join(map(repr, unknown))}. Known: {', '.join(allowed)}.")
     return values
 
 

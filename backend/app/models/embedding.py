@@ -83,9 +83,7 @@ class Embedding(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -106,12 +104,8 @@ class Embedding(Base):
         nullable=True,
         index=True,
     )
-    source_type: Mapped[str] = mapped_column(
-        String(50), nullable=False
-    )  # email | pr_comment | message | document
-    source_id: Mapped[str | None] = mapped_column(
-        String(500), nullable=True, index=True
-    )
+    source_type: Mapped[str] = mapped_column(String(50), nullable=False)  # email | pr_comment | message | document
+    source_id: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
     # Provider identity – string name kept for display/compat, UUID is the true identity key
     embedding_provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # No FK: an ON DELETE SET NULL cascade ran inside the provider
@@ -130,6 +124,4 @@ class Embedding(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding = mapped_column(Vector(), nullable=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

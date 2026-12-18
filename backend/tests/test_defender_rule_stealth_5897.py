@@ -77,7 +77,9 @@ async def test_defense_evasion_accepts_stealth_defense_impairment_and_legacy_tec
 
 
 @pytest.mark.asyncio
-async def test_a_stealth_technique_under_another_category_names_defense_evasion(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_stealth_technique_under_another_category_names_defense_evasion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     executor = _stealth_executor(monkeypatch, _Graph())
 
     answer = await _validate_create(executor, "Execution", ["T1221"])

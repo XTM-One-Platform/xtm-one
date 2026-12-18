@@ -352,14 +352,10 @@ async def test_inspecting_a_pptx_hands_back_a_theme_config_it_can_use():
 async def test_compare_palette_refuses_to_measure_what_it_was_not_given():
     _definitions, executor = build_document_vision_tools(None, "user-1")
 
-    bad_id = await _call(
-        executor, "compare_palette", template_id="not-a-uuid", colors={"accent": "#fff000"}
-    )
+    bad_id = await _call(executor, "compare_palette", template_id="not-a-uuid", colors={"accent": "#fff000"})
     assert "valid UUID" in bad_id.content
 
-    no_colors = await _call(
-        executor, "compare_palette", template_id="6f1b0c1e-0000-4000-8000-000000000000"
-    )
+    no_colors = await _call(executor, "compare_palette", template_id="6f1b0c1e-0000-4000-8000-000000000000")
     assert "role -> hex" in no_colors.content
 
 
@@ -433,11 +429,7 @@ def test_every_agentic_entry_point_wires_the_suite(module_path, function_name):
     import inspect
 
     module = importlib.import_module(module_path)
-    source = (
-        inspect.getsource(getattr(module, function_name))
-        if function_name
-        else inspect.getsource(module)
-    )
+    source = inspect.getsource(getattr(module, function_name)) if function_name else inspect.getsource(module)
 
     assert '"document_vision" in' in source
     assert "build_document_vision_tools(" in source
@@ -466,9 +458,7 @@ def test_an_enormous_range_is_refused_before_it_is_expanded():
 
 
 def test_a_long_list_of_pages_is_refused_the_same_way():
-    numbers, problem = parse_page_numbers(
-        ",".join(str(n) for n in range(1, MAX_SOURCE_PAGES + 3))
-    )
+    numbers, problem = parse_page_numbers(",".join(str(n) for n in range(1, MAX_SOURCE_PAGES + 3)))
 
     assert numbers is None
     assert str(MAX_SOURCE_PAGES) in problem
@@ -722,7 +712,7 @@ async def test_a_page_whose_design_is_external_says_so_instead_of_reporting_noth
     fetch — and that the user can supply it."""
     _definitions, executor = build_document_vision_tools(None, "user-1")
     ref = _html_ref(
-        '<html><head><title>Brandless</title>'
+        "<html><head><title>Brandless</title>"
         '<link rel="stylesheet" href="https://cdn.example/brand.css">'
         "</head><body><h1>Hi</h1></body></html>",
         filename="external.html",
@@ -744,12 +734,9 @@ async def test_a_partial_scan_says_it_is_partial():
     it found nothing. Same honesty is owed here."""
     from app.services.builtin_tools.document_vision import MAX_HTML_DECLARATIONS
 
-    rules = "".join(
-        f".r{i}{{color:#00000{i % 10}}}" for i in range(MAX_HTML_DECLARATIONS + 50)
-    )
+    rules = "".join(f".r{i}{{color:#00000{i % 10}}}" for i in range(MAX_HTML_DECLARATIONS + 50))
     _definitions, executor = build_document_vision_tools(None, "user-1")
-    ref = _html_ref(f"<html><head><style>{rules}</style></head><body></body></html>",
-                    filename="generated.html")
+    ref = _html_ref(f"<html><head><style>{rules}</style></head><body></body></html>", filename="generated.html")
     executor.file_context = _context(ref)
 
     result = await _call(executor, "inspect_html_identity", file_id=ref.file_id)
@@ -797,10 +784,7 @@ def test_a_three_level_var_chain_resolves():
 def test_a_nested_fallback_colour_reaches_the_reported_palette():
     """End to end: the page's palette carries the defined variable's colour,
     never the fallback's."""
-    markup = (
-        "<style>:root{--brand:#123456}"
-        "h1{color:var(--brand, var(--accent, rgb(1, 2, 3)))}</style><h1>Title</h1>"
-    )
+    markup = "<style>:root{--brand:#123456}h1{color:var(--brand, var(--accent, rgb(1, 2, 3)))}</style><h1>Title</h1>"
 
     identity = inspect_html_bytes(markup.encode("utf-8"))
 

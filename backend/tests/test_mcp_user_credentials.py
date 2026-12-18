@@ -145,9 +145,7 @@ async def test_a_person_credential_stops_resolving_once_the_server_is_shared_aga
 
 @pytest.mark.parametrize("company_managed", [True, False, None])
 def test_a_credential_failure_on_a_per_user_server_asks_the_person_to_connect(company_managed):
-    message = _build_mcp_error_message(
-        "list_issues", RuntimeError("401 Unauthorized"), None, company_managed, True
-    )
+    message = _build_mcp_error_message("list_issues", RuntimeError("401 Unauthorized"), None, company_managed, True)
     assert "connect (or reconnect) their account" in message
     assert "administrator" not in _auth_escalation_fix_hint(company_managed, True)
 

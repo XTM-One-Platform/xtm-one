@@ -112,15 +112,21 @@ async def test_a_recorded_draft_is_the_agents(store):
 
 async def test_a_recorded_send_is_the_agents_in_the_mailbox_that_sent_it(store):
     await agent_posts.record_mail_send(MAILBOX, "Weekly  Digest", ["B@X.example", "a@x.example"], now=NOW.timestamp())
-    sent_copy = _message("sent-1", "weekly digest", ["a@x.example"], cc=["b@x.example"], sent=NOW + timedelta(seconds=40))
+    sent_copy = _message(
+        "sent-1", "weekly digest", ["a@x.example"], cc=["b@x.example"], sent=NOW + timedelta(seconds=40)
+    )
     assert await agent_posts.is_agent_mail(store, MAILBOX, sent_copy, POSTING)
 
 
 @pytest.mark.parametrize(
     ("mailbox", "message"),
     [
-        pytest.param(OTHER_MAILBOX, _message("in-1", "Weekly digest", ["a@x.example"]), id="another-mailbox-receiving-it"),
-        pytest.param(MAILBOX, _message("m-2", "Weekly digest", ["a@x.example"], sent=NOW + timedelta(hours=2)), id="later-mail"),
+        pytest.param(
+            OTHER_MAILBOX, _message("in-1", "Weekly digest", ["a@x.example"]), id="another-mailbox-receiving-it"
+        ),
+        pytest.param(
+            MAILBOX, _message("m-2", "Weekly digest", ["a@x.example"], sent=NOW + timedelta(hours=2)), id="later-mail"
+        ),
         pytest.param(MAILBOX, _message("m-3", "Re: Weekly digest", ["a@x.example"]), id="the-reply"),
         pytest.param(MAILBOX, _message("m-4", "Weekly digest", ["a@x.example", "c@x.example"]), id="other-recipients"),
         pytest.param(None, _message("m-5", "Weekly digest", ["a@x.example"]), id="mailbox-unknown"),

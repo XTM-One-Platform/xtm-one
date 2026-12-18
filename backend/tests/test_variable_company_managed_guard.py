@@ -96,9 +96,7 @@ async def test_update_variable_non_admin_cannot_promote_to_company_managed(monke
     body = VariableUpdate(is_company_managed=True)
 
     with pytest.raises(HTTPException) as exc:
-        await variables_api.update_variable(
-            str(var.id), body, _make_request(), user, _FakeDB()
-        )
+        await variables_api.update_variable(str(var.id), body, _make_request(), user, _FakeDB())
     assert exc.value.status_code == 403
     assert var.is_company_managed is False
 
@@ -113,8 +111,6 @@ async def test_update_variable_admin_can_promote_to_company_managed(monkeypatch)
     user = SimpleNamespace(id=user_id, is_admin=True, role="admin")
     body = VariableUpdate(is_company_managed=True)
 
-    resp = await variables_api.update_variable(
-        str(var.id), body, _make_request(), user, _FakeDB()
-    )
+    resp = await variables_api.update_variable(str(var.id), body, _make_request(), user, _FakeDB())
     assert var.is_company_managed is True
     assert resp.is_company_managed is True

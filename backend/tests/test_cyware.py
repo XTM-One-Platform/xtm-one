@@ -32,9 +32,7 @@ _TOKEN = "https://demo.cyware.com/ctixapi||access-123||secret-456"
 
 
 class _StubResponse:
-    def __init__(
-        self, payload: Any, status_code: int = 200, content: bytes = b"{}"
-    ):
+    def __init__(self, payload: Any, status_code: int = 200, content: bytes = b"{}"):
         self._payload = payload
         self.status_code = status_code
         self.content = content
@@ -74,9 +72,7 @@ def test_build_tools_returns_definitions_with_dummy_token():
     # The catalog introspection dummy is the 2-part URL compound — the secret
     # key is runtime-only, so introspection must still yield the full tool set.
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=executor)
     names = {t.name for t in tools}
     assert "search_cyware_threat_data" in names
     assert "get_cyware_object" in names
@@ -124,14 +120,8 @@ def test_build_tools_empty_without_base_url_or_access_id():
 
 
 def test_api_base_normalisation():
-    assert (
-        cyware_api_base("https://demo.cyware.com/ctixapi")
-        == "https://demo.cyware.com/ctixapi"
-    )
-    assert (
-        cyware_api_base("  https://demo.cyware.com/ctixapi/  ")
-        == "https://demo.cyware.com/ctixapi"
-    )
+    assert cyware_api_base("https://demo.cyware.com/ctixapi") == "https://demo.cyware.com/ctixapi"
+    assert cyware_api_base("  https://demo.cyware.com/ctixapi/  ") == "https://demo.cyware.com/ctixapi"
     assert cyware_api_base("") == ""
 
 
@@ -139,18 +129,14 @@ def test_hmac_signature_matches_reference_implementation():
     params = build_cyware_auth_params("access-123", "secret-456", now=1700000000)
     expires = 1700000000 + cw._SIGNATURE_TTL_SECONDS
     message = f"access-123\n{expires}"
-    expected = base64.b64encode(
-        hmac.new(b"secret-456", message.encode(), hashlib.sha1).digest()
-    ).decode()
+    expected = base64.b64encode(hmac.new(b"secret-456", message.encode(), hashlib.sha1).digest()).decode()
     assert params == {
         "AccessID": "access-123",
         "Signature": expected,
         "Expires": str(expires),
     }
     # Credentials are stripped so pasted whitespace never corrupts the HMAC.
-    padded = build_cyware_auth_params(
-        "  access-123  ", "\tsecret-456\n", now=1700000000
-    )
+    padded = build_cyware_auth_params("  access-123  ", "\tsecret-456\n", now=1700000000)
     assert padded == params
 
 
@@ -236,9 +222,7 @@ async def test_get_object_detail_includes_sources_and_tags(monkeypatch):
     assert "Curated IOCs" in result.content
     assert "phishing" in result.content
     assert "Analyst score: 75" in result.content
-    assert recorder.calls[0]["url"].endswith(
-        "/ingestion/threat-data/indicator/abc-123/basic/"
-    )
+    assert recorder.calls[0]["url"].endswith("/ingestion/threat-data/indicator/abc-123/basic/")
 
 
 @pytest.mark.asyncio
@@ -262,9 +246,7 @@ async def test_get_object_rejects_unknown_type(monkeypatch):
         )
     )
     assert not ok.is_error
-    assert recorder.calls[-1]["url"].endswith(
-        "/ingestion/threat-data/x-custom/abc/basic/"
-    )
+    assert recorder.calls[-1]["url"].endswith("/ingestion/threat-data/x-custom/abc/basic/")
 
 
 @pytest.mark.asyncio
@@ -295,9 +277,7 @@ async def test_relations_formats_related_objects(monkeypatch):
     assert "--indicates-->" in result.content
     assert "Emotet" in result.content
     assert "mal-1" in result.content
-    assert recorder.calls[0]["url"].endswith(
-        "/ingestion/threat-data/indicator/abc-123/relations/"
-    )
+    assert recorder.calls[0]["url"].endswith("/ingestion/threat-data/indicator/abc-123/relations/")
 
 
 # ---------------------------------------------------------------------------
@@ -321,9 +301,7 @@ async def test_list_tags_filters_by_type(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c6", name="list_cyware_tags", arguments={"tag_type": "user"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c6", name="list_cyware_tags", arguments={"tag_type": "user"}))
     assert not result.is_error
     assert "phishing" in result.content
     assert "tag-1" in result.content
@@ -336,11 +314,7 @@ async def test_list_tags_filters_by_type(monkeypatch):
 async def test_list_collections_and_subscribers(monkeypatch):
     def router(method, url):
         if "collection" in url:
-            return {
-                "results": [
-                    {"id": "col-1", "name": "Curated IOCs", "is_active": True}
-                ]
-            }
+            return {"results": [{"id": "col-1", "name": "Curated IOCs", "is_active": True}]}
         return {
             "results": [
                 {
@@ -365,9 +339,7 @@ async def test_list_collections_and_subscribers(monkeypatch):
     assert call["url"].endswith("/publishing/collection/")
     assert call["params"]["q"] == "curated"
     assert call["params"]["is_active"] == "true"
-    subs = await executor.execute_tool(
-        ToolCall(id="c8", name="list_cyware_subscribers", arguments={})
-    )
+    subs = await executor.execute_tool(ToolCall(id="c8", name="list_cyware_subscribers", arguments={}))
     assert "Acme CERT" in subs.content
     assert recorder.calls[-1]["url"].endswith("/publishing/subscriber/")
 
@@ -380,17 +352,13 @@ async def test_list_saved_searches_surfaces_query(monkeypatch):
                 {
                     "id": "ss-1",
                     "name": "High risk IPs",
-                    "meta_data": {
-                        "query": "type = indicator AND confidence_score >= 80"
-                    },
+                    "meta_data": {"query": "type = indicator AND confidence_score >= 80"},
                 }
             ]
         }
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c9", name="list_cyware_saved_searches", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c9", name="list_cyware_saved_searches", arguments={}))
     assert "High risk IPs" in result.content
     assert "confidence_score >= 80" in result.content
 
@@ -494,9 +462,7 @@ async def test_create_intel_normalises_json_array_values(monkeypatch):
 @pytest.mark.asyncio
 async def test_create_intel_guards_before_any_request(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    empty = await executor.execute_tool(
-        ToolCall(id="w2", name="create_cyware_intel", arguments={})
-    )
+    empty = await executor.execute_tool(ToolCall(id="w2", name="create_cyware_intel", arguments={}))
     assert "at least one of" in empty.content
     bad_key = await executor.execute_tool(
         ToolCall(
@@ -566,9 +532,7 @@ async def test_parse_iocs_reports_failed_task(monkeypatch):
         return {"num_status": 2, "status": "failed"}
 
     executor, _ = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="w7", name="parse_cyware_iocs", arguments={"text": "abc"})
-    )
+    result = await executor.execute_tool(ToolCall(id="w7", name="parse_cyware_iocs", arguments={"text": "abc"}))
     assert "failed" in result.content
 
 
@@ -607,9 +571,7 @@ async def test_create_tags_sends_bulk_action_body(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_tag_objects_uses_action_specific_data_keys(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"message": "Action Successfully Executed"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"message": "Action Successfully Executed"})
     add = await executor.execute_tool(
         ToolCall(
             id="b1",
@@ -647,9 +609,7 @@ async def test_tag_objects_uses_action_specific_data_keys(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_update_threat_data_simple_and_data_actions(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"message": "Action Successfully Executed"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"message": "Action Successfully Executed"})
     fp = await executor.execute_tool(
         ToolCall(
             id="b3",
@@ -798,9 +758,7 @@ async def test_bulletins_list_and_detail(monkeypatch):
         }
 
     executor, _ = _build(monkeypatch, router)
-    listed = await executor.execute_tool(
-        ToolCall(id="k1", name="list_cyware_threat_bulletins", arguments={})
-    )
+    listed = await executor.execute_tool(ToolCall(id="k1", name="list_cyware_threat_bulletins", arguments={}))
     assert "APT29 weekly recap" in listed.content
     assert "published" in listed.content
     detail = await executor.execute_tool(
@@ -825,20 +783,12 @@ async def test_rules_list_and_detail(monkeypatch):
                 "description": "Sends IOCs with score >= 80 to Splunk",
                 "actions": [{"name": "splunk-push"}],
             }
-        return {
-            "results": [
-                {"id": "rule-1", "name": "Push high-risk IOCs to SIEM", "is_active": True}
-            ]
-        }
+        return {"results": [{"id": "rule-1", "name": "Push high-risk IOCs to SIEM", "is_active": True}]}
 
     executor, _ = _build(monkeypatch, router)
-    listed = await executor.execute_tool(
-        ToolCall(id="k3", name="list_cyware_rules", arguments={})
-    )
+    listed = await executor.execute_tool(ToolCall(id="k3", name="list_cyware_rules", arguments={}))
     assert "Push high-risk IOCs to SIEM" in listed.content
-    detail = await executor.execute_tool(
-        ToolCall(id="k4", name="list_cyware_rules", arguments={"rule_id": "rule-1"})
-    )
+    detail = await executor.execute_tool(ToolCall(id="k4", name="list_cyware_rules", arguments={"rule_id": "rule-1"}))
     assert "splunk-push" in detail.content
 
 
@@ -846,11 +796,7 @@ async def test_rules_list_and_detail(monkeypatch):
 async def test_attack_techniques_and_tactics_switch_endpoints(monkeypatch):
     executor, recorder = _build(
         monkeypatch,
-        lambda m, u: {
-            "results": [
-                {"id": "T1566", "name": "Phishing", "tactics": [{"name": "Initial Access"}]}
-            ]
-        },
+        lambda m, u: {"results": [{"id": "T1566", "name": "Phishing", "tactics": [{"name": "Initial Access"}]}]},
     )
     techniques = await executor.execute_tool(
         ToolCall(
@@ -873,9 +819,7 @@ async def test_attack_techniques_and_tactics_switch_endpoints(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_enrichment_requires_slug_and_formats_payload(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"verdict": "malicious", "positives": 42}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"verdict": "malicious", "positives": 42})
     missing = await executor.execute_tool(
         ToolCall(
             id="k7",
@@ -909,26 +853,16 @@ async def test_enrichment_requires_slug_and_formats_payload(monkeypatch):
 async def test_manage_admin_paginated_and_singleton_areas(monkeypatch):
     def router(method, url):
         if url.endswith("/rest-auth/users/"):
-            return {
-                "results": [
-                    {"id": "u1", "email": "ana@corp.com", "is_active": True}
-                ]
-            }
+            return {"results": [{"id": "u1", "email": "ana@corp.com", "is_active": True}]}
         return {"result": "pong"}
 
     executor, recorder = _build(monkeypatch, router)
-    users = await executor.execute_tool(
-        ToolCall(id="a1", name="manage_cyware_admin", arguments={"area": "users"})
-    )
+    users = await executor.execute_tool(ToolCall(id="a1", name="manage_cyware_admin", arguments={"area": "users"}))
     assert "ana@corp.com" in users.content
     assert recorder.calls[-1]["params"]["page"] == 1
-    beat = await executor.execute_tool(
-        ToolCall(id="a2", name="manage_cyware_admin", arguments={"area": "heartbeat"})
-    )
+    beat = await executor.execute_tool(ToolCall(id="a2", name="manage_cyware_admin", arguments={"area": "heartbeat"}))
     assert "pong" in beat.content
-    bad = await executor.execute_tool(
-        ToolCall(id="a3", name="manage_cyware_admin", arguments={"area": "nope"})
-    )
+    bad = await executor.execute_tool(ToolCall(id="a3", name="manage_cyware_admin", arguments={"area": "nope"}))
     assert "invalid area" in bad.content.lower()
 
 
@@ -966,9 +900,7 @@ async def test_delete_object_routes_by_kind(monkeypatch):
 async def test_validate_connection_routes_through_safe_request(monkeypatch):
     recorder = _Recorder(lambda m, u: {"result": "pong"})
     monkeypatch.setattr(cw, "safe_request", recorder)
-    ok, message = await cw.validate_connection(
-        "https://demo.cyware.com/ctixapi", "access-123", "secret-456"
-    )
+    ok, message = await cw.validate_connection("https://demo.cyware.com/ctixapi", "access-123", "secret-456")
     assert ok
     assert "connected" in message
     call = recorder.calls[0]
@@ -985,9 +917,7 @@ async def test_validate_connection_rejects_auth_failure(monkeypatch):
         return _StubResponse({"detail": "Invalid signature"}, status_code=401), None
 
     monkeypatch.setattr(cw, "safe_request", fake)
-    ok, message = await cw.validate_connection(
-        "https://demo.cyware.com/ctixapi", "access-123", "bad-secret"
-    )
+    ok, message = await cw.validate_connection("https://demo.cyware.com/ctixapi", "access-123", "bad-secret")
     assert not ok
     assert "Access ID and Secret Key" in message
 
@@ -996,9 +926,7 @@ async def test_validate_connection_rejects_auth_failure(monkeypatch):
 async def test_validate_connection_rejects_non_json_response(monkeypatch):
     recorder = _Recorder(lambda m, u: ValueError("not json"))
     monkeypatch.setattr(cw, "safe_request", recorder)
-    ok, message = await cw.validate_connection(
-        "https://demo.cyware.com/ctixapi", "access-123", "secret-456"
-    )
+    ok, message = await cw.validate_connection("https://demo.cyware.com/ctixapi", "access-123", "secret-456")
     assert not ok
     assert "non-JSON" in message
 
@@ -1007,9 +935,7 @@ async def test_validate_connection_rejects_non_json_response(monkeypatch):
 async def test_validate_connection_missing_credentials():
     ok, message = await cw.validate_connection("", "access-123", "secret")
     assert not ok and "base URL" in message
-    ok, message = await cw.validate_connection(
-        "https://demo.cyware.com/ctixapi", "", "secret"
-    )
+    ok, message = await cw.validate_connection("https://demo.cyware.com/ctixapi", "", "secret")
     assert not ok and "Access ID" in message
 
 
@@ -1020,12 +946,8 @@ async def test_missing_secret_key_surfaces_actionable_error(monkeypatch):
     recorder = _Recorder(lambda m, u: {})
     monkeypatch.setattr(cw, "safe_request", recorder)
     executor = CallableToolExecutor()
-    build_tools(
-        token="https://demo.cyware.com/ctixapi||access-123||", executor=executor
-    )
-    result = await executor.execute_tool(
-        ToolCall(id="c10", name="search_cyware_threat_data", arguments={})
-    )
+    build_tools(token="https://demo.cyware.com/ctixapi||access-123||", executor=executor)
+    result = await executor.execute_tool(ToolCall(id="c10", name="search_cyware_threat_data", arguments={}))
     assert "Secret Key is not configured" in result.content
     assert recorder.calls == []
 
@@ -1047,13 +969,9 @@ async def test_api_non_json_body_is_error_but_empty_body_is_success(monkeypatch)
     monkeypatch.setattr(cw, "safe_request", fake)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
-    bad = await executor.execute_tool(
-        ToolCall(id="nj1", name="list_cyware_tags", arguments={})
-    )
+    bad = await executor.execute_tool(ToolCall(id="nj1", name="list_cyware_tags", arguments={}))
     assert "non-JSON" in bad.content
-    ok = await executor.execute_tool(
-        ToolCall(id="nj2", name="list_cyware_tags", arguments={})
-    )
+    ok = await executor.execute_tool(ToolCall(id="nj2", name="list_cyware_tags", arguments={}))
     assert not ok.is_error
     assert "No tags found" in ok.content
 

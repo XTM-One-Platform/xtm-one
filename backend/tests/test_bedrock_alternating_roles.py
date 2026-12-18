@@ -14,9 +14,7 @@ from app.tools.base import ToolCall
 
 
 async def _converse(messages: list[ChatMessage]) -> list[dict]:
-    _system, converse = await BedrockProvider(api_key="a||b||us-east-1")._build_converse_messages(
-        messages
-    )
+    _system, converse = await BedrockProvider(api_key="a||b||us-east-1")._build_converse_messages(messages)
     return converse
 
 

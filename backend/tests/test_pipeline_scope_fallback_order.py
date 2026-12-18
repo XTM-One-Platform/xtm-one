@@ -58,9 +58,7 @@ async def _pick(rows: list[SimpleNamespace]) -> tuple[_Session, AsyncMock]:
     build = AsyncMock(return_value=([SimpleNamespace(name="search")], object()))
     agent = SimpleNamespace(name="Pipeline", id=uuid.uuid4())
     with patch("app.services.integration_tools.build_integration_tools", build):
-        loaded = await agent_chat._load_pipeline_tool_standalone(
-            session, REF, str(ACTING), agent, None
-        )
+        loaded = await agent_chat._load_pipeline_tool_standalone(session, REF, str(ACTING), agent, None)
     assert loaded is not None
     return session, build
 
@@ -78,9 +76,7 @@ async def test_fallback_query_orders_oldest_first_with_an_id_tie_break():
     # candidate query is the one statement that selects integrations.
     (sql,) = [
         compiled
-        for compiled in (
-            str(stmt.compile(dialect=postgresql.dialect())) for stmt in session.statements
-        )
+        for compiled in (str(stmt.compile(dialect=postgresql.dialect())) for stmt in session.statements)
         if "FROM integrations" in compiled
     ]
     assert sql.rstrip().endswith("ORDER BY integrations.created_at, integrations.id")
@@ -116,9 +112,7 @@ def test_every_template_candidate_query_breaks_a_timestamp_tie_on_id():
         tree = ast.parse((app_dir / name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "order_by"
+                isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "order_by"
             ):
                 continue
             cols = [

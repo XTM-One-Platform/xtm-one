@@ -70,15 +70,10 @@ class TestBuildCardActivity:
     def test_fallback_goes_to_summary_not_text(self):
         activity = _build_card_activity(_CARD, "Daily digest summary")
         assert activity["type"] == "message"
-        assert "text" not in activity, (
-            "`text` alongside `attachments` triggers the multi-skype-activity 400"
-        )
+        assert "text" not in activity, "`text` alongside `attachments` triggers the multi-skype-activity 400"
         assert activity["summary"] == "Daily digest summary"
         assert len(activity["attachments"]) == 1
-        assert (
-            activity["attachments"][0]["contentType"]
-            == "application/vnd.microsoft.card.adaptive"
-        )
+        assert activity["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
         content = activity["attachments"][0]["content"]
         assert content["body"] == _CARD["body"]
         assert content["msteams"]["width"] == "Full"
@@ -122,9 +117,7 @@ _DIGEST_CARD = {
             "facts": [{"title": "Open threads:", "value": "3"}],
         },
     ],
-    "actions": [
-        {"type": "Action.OpenUrl", "title": "View thread", "url": "https://example.com/t"}
-    ],
+    "actions": [{"type": "Action.OpenUrl", "title": "View thread", "url": "https://example.com/t"}],
 }
 
 
@@ -230,9 +223,7 @@ class TestCardIsInteractive:
         assert _card_is_interactive(_INTERACTIVE_CARD)
 
     def test_input_element_is_interactive(self):
-        assert _card_is_interactive(
-            {"type": "AdaptiveCard", "body": [{"type": "Input.Toggle", "id": "x"}]}
-        )
+        assert _card_is_interactive({"type": "AdaptiveCard", "body": [{"type": "Input.Toggle", "id": "x"}]})
 
     def test_open_url_is_not_interactive(self):
         # A hyperlink renders fine as Markdown — not "interactive".
@@ -411,9 +402,7 @@ async def test_send_channel_card_payload_has_no_text():
         return _fake_response({"activityId": "act-1"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -447,9 +436,7 @@ async def test_reply_channel_card_payload_has_no_text():
         return _fake_response({"id": "reply-1"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -472,9 +459,7 @@ async def test_reply_channel_card_payload_has_no_text():
     assert activity["replyToId"] == "msg-root"
     # Teams ignores ``replyToId`` for threading (botframework-sdk#6626) —
     # the reply must target the THREADED conversation id.
-    assert captured["url"].endswith(
-        "/v3/conversations/19:channel-1@thread.tacv2;messageid=msg-root/activities"
-    )
+    assert captured["url"].endswith("/v3/conversations/19:channel-1@thread.tacv2;messageid=msg-root/activities")
 
 
 @pytest.mark.asyncio
@@ -490,9 +475,7 @@ async def test_reply_channel_message_posts_to_threaded_conversation_id():
         return _fake_response({"id": "reply-1"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -509,9 +492,7 @@ async def test_reply_channel_message_posts_to_threaded_conversation_id():
 
     assert "reply sent" in result.lower()
     assert captured["json"]["replyToId"] == "1234567890"
-    assert captured["url"].endswith(
-        "/v3/conversations/19:channel-1@thread.tacv2;messageid=1234567890/activities"
-    )
+    assert captured["url"].endswith("/v3/conversations/19:channel-1@thread.tacv2;messageid=1234567890/activities")
 
 
 @pytest.mark.asyncio
@@ -534,9 +515,7 @@ async def test_thread_suffixed_channel_id_auto_threads_and_passes_whitelist():
         return _fake_response({"id": "reply-1"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -550,14 +529,10 @@ async def test_thread_suffixed_channel_id_auto_threads_and_passes_whitelist():
             card=_CARD,
         )
 
-    assert "access denied" not in result.lower(), (
-        "the whitelist check must run on the bare channel id"
-    )
+    assert "access denied" not in result.lower(), "the whitelist check must run on the bare channel id"
     assert "reply sent" in result.lower()
     assert captured["json"]["replyToId"] == "987654321"
-    assert captured["url"].endswith(
-        "/v3/conversations/19:channel-1@thread.tacv2;messageid=987654321/activities"
-    )
+    assert captured["url"].endswith("/v3/conversations/19:channel-1@thread.tacv2;messageid=987654321/activities")
 
 
 @pytest.mark.asyncio
@@ -572,9 +547,7 @@ async def test_explicit_reply_to_id_wins_over_embedded_root():
         return _fake_response({"id": "reply-1"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -589,9 +562,7 @@ async def test_explicit_reply_to_id_wins_over_embedded_root():
             reply_to_id="222",
         )
 
-    assert captured["url"].endswith(
-        "/v3/conversations/19:channel-1@thread.tacv2;messageid=222/activities"
-    )
+    assert captured["url"].endswith("/v3/conversations/19:channel-1@thread.tacv2;messageid=222/activities")
 
 
 @pytest.mark.asyncio
@@ -607,9 +578,7 @@ async def test_reply_to_id_with_semicolon_is_rejected():
         return _fake_response({"id": "reply-1"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -637,9 +606,7 @@ async def test_reply_to_id_with_semicolon_is_rejected():
 
 class TestSplitChannelThreadId:
     def test_splits_messageid_suffix(self):
-        base, root = teams_bot._split_channel_thread_id(
-            "19:abc@thread.tacv2;messageid=1700000000000"
-        )
+        base, root = teams_bot._split_channel_thread_id("19:abc@thread.tacv2;messageid=1700000000000")
         assert base == "19:abc@thread.tacv2"
         assert root == "1700000000000"
 
@@ -656,9 +623,7 @@ class TestSplitChannelThreadId:
     def test_root_stops_at_next_semicolon(self):
         # The extracted root is interpolated back into a threaded
         # conversation id — trailing ";"-delimited segments must not leak.
-        base, root = teams_bot._split_channel_thread_id(
-            "19:abc@thread.tacv2;messageid=123;other=1"
-        )
+        base, root = teams_bot._split_channel_thread_id("19:abc@thread.tacv2;messageid=123;other=1")
         assert base == "19:abc@thread.tacv2"
         assert root == "123"
 
@@ -685,9 +650,7 @@ async def test_channel_card_to_group_chat_downgrades_to_full_width_text():
         return _fake_response({"id": "act-1"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -706,14 +669,10 @@ async def test_channel_card_to_group_chat_downgrades_to_full_width_text():
     # Chat conversation ids route via the direct conversation send — the
     # payload is the activity itself, not a create-conversation body.
     activity = captured["json"]
-    assert "attachments" not in activity, (
-        "a chat conversation id must downgrade the display card to text"
-    )
+    assert "attachments" not in activity, "a chat conversation id must downgrade the display card to text"
     assert activity["type"] == "message"
     assert "Daily Digest" in activity["text"]
-    assert captured["url"].endswith(
-        "/v3/conversations/19:group-chat@thread.v2/activities"
-    )
+    assert captured["url"].endswith("/v3/conversations/19:group-chat@thread.v2/activities")
 
 
 @pytest.mark.asyncio
@@ -741,9 +700,7 @@ async def test_channel_message_html_content_type_is_sanitized():
     )
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -790,9 +747,7 @@ async def test_channel_card_to_meeting_chat_routes_via_group_chat_path():
         return _fake_response({"id": "act-9"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -812,14 +767,9 @@ async def test_channel_card_to_meeting_chat_routes_via_group_chat_path():
     )
     assert "group chat" in result.lower()
     # Direct conversation send, not the create-conversation channel path.
-    assert captured["url"].endswith(
-        "/v3/conversations/19:meeting_YzJjYjUz@thread.v2/activities"
-    )
+    assert captured["url"].endswith("/v3/conversations/19:meeting_YzJjYjUz@thread.v2/activities")
     # The chart card must stay a native card (Markdown cannot render charts).
-    assert (
-        captured["json"]["attachments"][0]["contentType"]
-        == "application/vnd.microsoft.card.adaptive"
-    )
+    assert captured["json"]["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
 
 
 @pytest.mark.asyncio
@@ -835,9 +785,7 @@ async def test_group_chat_chart_card_stays_card():
         return _fake_response({"id": "act-10"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -852,10 +800,7 @@ async def test_group_chat_chart_card_stays_card():
         )
 
     assert "adaptive card sent" in result.lower()
-    assert (
-        captured["json"]["attachments"][0]["contentType"]
-        == "application/vnd.microsoft.card.adaptive"
-    )
+    assert captured["json"]["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
 
 
 @pytest.mark.asyncio
@@ -871,9 +816,7 @@ async def test_channel_message_to_meeting_chat_routes_via_group_chat_path():
         return _fake_response({"id": "act-11"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -888,9 +831,7 @@ async def test_channel_message_to_meeting_chat_routes_via_group_chat_path():
         )
 
     assert "group chat" in result.lower()
-    assert captured["url"].endswith(
-        "/v3/conversations/19:meeting_YzJjYjUz@thread.v2/activities"
-    )
+    assert captured["url"].endswith("/v3/conversations/19:meeting_YzJjYjUz@thread.v2/activities")
 
 
 @pytest.mark.asyncio
@@ -907,9 +848,7 @@ async def test_channel_message_html_to_chat_keeps_html_format():
         return _fake_response({"id": "act-12"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -942,9 +881,7 @@ async def test_channel_card_interactive_to_group_chat_stays_card():
         return _fake_response({"id": "act-1"}), None
 
     with (
-        patch.object(
-            teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")
-        ),
+        patch.object(teams_bot, "_acquire_token", new=AsyncMock(return_value="bf-token")),
         patch.object(
             teams_bot,
             "_get_service_url",
@@ -962,10 +899,5 @@ async def test_channel_card_interactive_to_group_chat_stays_card():
     # Chat conversation ids route via the direct conversation send — the
     # payload is the activity itself, not a create-conversation body.
     activity = captured["json"]
-    assert (
-        activity["attachments"][0]["contentType"]
-        == "application/vnd.microsoft.card.adaptive"
-    )
-    assert captured["url"].endswith(
-        "/v3/conversations/19:group-chat@thread.v2/activities"
-    )
+    assert activity["attachments"][0]["contentType"] == "application/vnd.microsoft.card.adaptive"
+    assert captured["url"].endswith("/v3/conversations/19:group-chat@thread.v2/activities")

@@ -39,9 +39,7 @@ from app.services.persistent_memory import (
 # ---------------------------------------------------------------------------
 
 
-def _capture_agent_memory_prompt(
-    *, is_company_managed: bool, scope_id: str | None
-) -> str:
+def _capture_agent_memory_prompt(*, is_company_managed: bool, scope_id: str | None) -> str:
     """Trigger ``consolidate_memory`` and capture the system prompt it sends.
 
     The function returns early without an LLM call when there are no
@@ -57,9 +55,7 @@ def _capture_agent_memory_prompt(
     async def fake_chat(*, messages, **_kwargs):
         from types import SimpleNamespace
 
-        captured["system_prompt"] = next(
-            m.content for m in messages if m.role == "system"
-        )
+        captured["system_prompt"] = next(m.content for m in messages if m.role == "system")
         return SimpleNamespace(content="updated memory body")
 
     fake_llm = SimpleNamespaceLLM(chat=AsyncMock(side_effect=fake_chat))
@@ -76,8 +72,7 @@ def _capture_agent_memory_prompt(
             {
                 "source": "chat",
                 "source_type": "chat",
-                "summary": "User specified the OpenCTI host URL is "
-                "https://corp.example.com/.",
+                "summary": "User specified the OpenCTI host URL is https://corp.example.com/.",
                 "timestamp": "2026-05-26T12:01:00",
             },
         ]
@@ -100,9 +95,7 @@ def _capture_agent_memory_prompt(
 
         with (
             patch.object(agent_memory_mod, "load_memory", side_effect=fake_load_memory),
-            patch.object(
-                agent_memory_mod, "redis_client", side_effect=fake_redis_client
-            ),
+            patch.object(agent_memory_mod, "redis_client", side_effect=fake_redis_client),
             patch(
                 "app.services.persistent_memory.persist_memory",
                 new=AsyncMock(return_value=None),
@@ -132,9 +125,7 @@ class TestAgentMemoryConsolidationPrompt:
     personal preferences like language."""
 
     def test_per_user_branch_excludes_language_preferences(self) -> None:
-        prompt = _capture_agent_memory_prompt(
-            is_company_managed=False, scope_id="user-uuid"
-        )
+        prompt = _capture_agent_memory_prompt(is_company_managed=False, scope_id="user-uuid")
         # Per-user branch must redirect cross-agent prefs to the user profile.
         assert "preferred language" in prompt.lower()
         assert "user profile" in prompt.lower()
@@ -144,9 +135,7 @@ class TestAgentMemoryConsolidationPrompt:
         assert "communication style or tone preferences observed" not in prompt
 
     def test_company_managed_branch_excludes_language_preferences(self) -> None:
-        prompt = _capture_agent_memory_prompt(
-            is_company_managed=True, scope_id=None
-        )
+        prompt = _capture_agent_memory_prompt(is_company_managed=True, scope_id=None)
         # The shared branch already excluded "personal communication styles".
         # The fix additionally bans the user's preferred language explicitly.
         assert "preferred language" in prompt.lower()
@@ -158,17 +147,13 @@ class TestAgentMemoryConsolidationPrompt:
 # ---------------------------------------------------------------------------
 
 
-async def _capture_extract_candidate_prompt(
-    *, is_company_managed: bool, has_user_scope: bool
-) -> str:
+async def _capture_extract_candidate_prompt(*, is_company_managed: bool, has_user_scope: bool) -> str:
     captured: dict[str, str] = {}
 
     async def fake_chat(*, messages, **_kwargs):
         from types import SimpleNamespace
 
-        captured["system_prompt"] = next(
-            m.content for m in messages if m.role == "system"
-        )
+        captured["system_prompt"] = next(m.content for m in messages if m.role == "system")
         return SimpleNamespace(content="NONE")
 
     fake_llm = SimpleNamespaceLLM(chat=AsyncMock(side_effect=fake_chat))
@@ -187,9 +172,7 @@ class TestExtractCandidateFactsPrompt:
 
     @pytest.mark.asyncio
     async def test_user_scoped_extractor_excludes_language(self) -> None:
-        prompt = await _capture_extract_candidate_prompt(
-            is_company_managed=False, has_user_scope=True
-        )
+        prompt = await _capture_extract_candidate_prompt(is_company_managed=False, has_user_scope=True)
         assert "preferred language" in prompt.lower()
         assert "platform-wide" in prompt.lower()
         assert "not in this agent's memory" in prompt.lower()
@@ -201,17 +184,13 @@ class TestExtractCandidateFactsPrompt:
     async def test_company_managed_agent_level_extractor_excludes_language(
         self,
     ) -> None:
-        prompt = await _capture_extract_candidate_prompt(
-            is_company_managed=True, has_user_scope=False
-        )
+        prompt = await _capture_extract_candidate_prompt(is_company_managed=True, has_user_scope=False)
         assert "preferred language" in prompt.lower()
         assert "platform-wide" in prompt.lower()
 
 
 @pytest.mark.asyncio
-async def test_extract_and_persist_facts_user_scope_prompt_excludes_language() -> (
-    None
-):
+async def test_extract_and_persist_facts_user_scope_prompt_excludes_language() -> None:
     """``extract_and_persist_facts`` (the legacy assignment path) must
     apply the same exclusion when a ``user_id`` is given.
     """
@@ -220,9 +199,7 @@ async def test_extract_and_persist_facts_user_scope_prompt_excludes_language() -
     async def fake_chat(*, messages, **_kwargs):
         from types import SimpleNamespace
 
-        captured["system_prompt"] = next(
-            m.content for m in messages if m.role == "system"
-        )
+        captured["system_prompt"] = next(m.content for m in messages if m.role == "system")
         return SimpleNamespace(content="NONE")
 
     fake_llm = SimpleNamespaceLLM(chat=AsyncMock(side_effect=fake_chat))
@@ -263,9 +240,7 @@ def test_user_memory_consolidation_prompt_captures_language() -> None:
     async def fake_chat(*, messages, **_kwargs):
         from types import SimpleNamespace
 
-        captured["system_prompt"] = next(
-            m.content for m in messages if m.role == "system"
-        )
+        captured["system_prompt"] = next(m.content for m in messages if m.role == "system")
         return SimpleNamespace(content="updated profile")
 
     fake_llm = SimpleNamespaceLLM(chat=AsyncMock(side_effect=fake_chat))
@@ -301,16 +276,10 @@ def test_user_memory_consolidation_prompt_captures_language() -> None:
 
     async def _run() -> None:
         with (
-            patch.object(
-                user_memory_mod, "load_user_memory", side_effect=fake_load_user_memory
-            ),
-            patch.object(
-                user_memory_mod, "redis_client", side_effect=fake_redis_client
-            ),
+            patch.object(user_memory_mod, "load_user_memory", side_effect=fake_load_user_memory),
+            patch.object(user_memory_mod, "redis_client", side_effect=fake_redis_client),
         ):
-            await user_memory_mod.consolidate_user_memory(
-                "user-uuid", fake_llm, force=True
-            )
+            await user_memory_mod.consolidate_user_memory("user-uuid", fake_llm, force=True)
 
     asyncio.run(_run())
     prompt = captured["system_prompt"]

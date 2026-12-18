@@ -41,7 +41,10 @@ CLAIM_LAG_SECONDS = 1.5
 async def _temp_database() -> AsyncIterator[async_sessionmaker]:
     async with scratch_database(
         "aihold",
-        tables=[OrchestrationExecution.__table__, OrchestrationOutboxEvent.__table__,],
+        tables=[
+            OrchestrationExecution.__table__,
+            OrchestrationOutboxEvent.__table__,
+        ],
         bind_app_sessions=False,
     ) as db:
         yield db.sessions
@@ -105,9 +108,7 @@ async def _hold(sessions, execution_id: uuid.UUID, worker: str) -> None:
 async def _row(sessions, execution_id: uuid.UUID) -> OrchestrationExecution:
     async with sessions() as db:
         return (
-            await db.execute(
-                select(OrchestrationExecution).where(OrchestrationExecution.id == execution_id)
-            )
+            await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id == execution_id))
         ).scalar_one()
 
 
@@ -128,9 +129,7 @@ async def test_two_reconcilers_claim_and_defer_disjoint_rows_and_count_no_attemp
     async with _temp_database() as sessions:
         ids = set(await _create(sessions, clock, count=20))
 
-        first, second = await asyncio.gather(
-            _claim(sessions, "w1", limit=20), _claim(sessions, "w2", limit=20)
-        )
+        first, second = await asyncio.gather(_claim(sessions, "w1", limit=20), _claim(sessions, "w2", limit=20))
         assert set(first).isdisjoint(second)
         assert set(first) | set(second) == ids
 
@@ -150,9 +149,7 @@ async def test_two_reconcilers_claim_and_defer_disjoint_rows_and_count_no_attemp
             assert row.attempt_count == 0
             assert row.adapter_state == ai_hold.held_adapter_state(REFUSAL)
             assert engine.hold_record(row)["count"] == 1
-            assert (row.deadline_at - row.run_at).total_seconds() == pytest.approx(
-                BUDGET_SECONDS, abs=1
-            )
+            assert (row.deadline_at - row.run_at).total_seconds() == pytest.approx(BUDGET_SECONDS, abs=1)
 
 
 @pytest.mark.asyncio

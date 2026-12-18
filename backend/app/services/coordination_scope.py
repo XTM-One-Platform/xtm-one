@@ -139,9 +139,7 @@ class CoordinationScope:
         if self.name == SCOPE_FLEET:
             parts: list[ColumnElement[bool]] = [SharedState.owner_agent_id.in_(list(self.members))]
             if self.workspace_id is not None:
-                parts.append(
-                    and_(SharedState.workspace_id == self.workspace_id, SharedState.owner_agent_id.is_(None))
-                )
+                parts.append(and_(SharedState.workspace_id == self.workspace_id, SharedState.owner_agent_id.is_(None)))
             return or_(*parts)
         if self.name == SCOPE_OWN:
             return SharedState.owner_agent_id == self.agent_id
@@ -152,7 +150,8 @@ class CoordinationScope:
         if not self.narrows:
             return True
         agents = {
-            safe_uuid(str(item.get(key))) for key in ("owner_agent_id", "created_by_agent_id", "claimed_by_agent_id")
+            safe_uuid(str(item.get(key)))
+            for key in ("owner_agent_id", "created_by_agent_id", "claimed_by_agent_id")
             if item.get(key)
         }
         if self.name == SCOPE_FLEET:
@@ -274,14 +273,18 @@ async def read_home_fleet(
         if home is None:
             return None
         members = (
-            await db.execute(
-                select(FleetMember.agent_id).where(
-                    FleetMember.fleet_id == home[0],
-                    FleetMember.role == FLEET_ROLE_MEMBER,
-                    FleetMember.agent_id.isnot(None),
+            (
+                await db.execute(
+                    select(FleetMember.agent_id).where(
+                        FleetMember.fleet_id == home[0],
+                        FleetMember.role == FLEET_ROLE_MEMBER,
+                        FleetMember.agent_id.isnot(None),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return home[0], home[1], tuple(m for m in members if m is not None), home[2]
 
 

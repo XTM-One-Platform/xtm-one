@@ -300,8 +300,14 @@ async def test_a_selection_past_the_shown_entries_is_shown_and_kept():
     # The model re-sends the whole list with the 151st in it: nothing is dropped.
     llm = _FakeLLM([_answer({"knowledge_base_ids": [last, "kb-001"]})])
     _reply, played, notes = await assist(
-        llm, "model", instruction="Add the first base too", draft=draft, started=True,
-        history=[], offer=offer, icon_names=ICONS,
+        llm,
+        "model",
+        instruction="Add the first base too",
+        draft=draft,
+        started=True,
+        history=[],
+        offer=offer,
+        icon_names=ICONS,
     )
     assert (played.knowledge_base_ids, notes, len(llm.calls)) == ([last, "kb-001"], [], 1)
     view = llm.calls[0][-1].content
@@ -364,10 +370,13 @@ async def test_the_route_words_provider_failures_without_their_cause(monkeypatch
     monkeypatch.setattr(routes, "get_llm_for_user", _unreachable)
     with pytest.raises(HTTPException) as down:
         await routes.assist_agent_wizard(body, _Connected(), user, None)
-    assert (down.value.status_code, down.value.detail) == (503, {
-        "code": "assistant_model_unavailable",
-        "message": "The assistant could not reach the model. Try again in a moment.",
-    })
+    assert (down.value.status_code, down.value.detail) == (
+        503,
+        {
+            "code": "assistant_model_unavailable",
+            "message": "The assistant could not reach the model. Try again in a moment.",
+        },
+    )
 
     async def _no_provider(_db, _uid):
         raise ProviderNotUsableError(NO_USABLE_PROVIDER_MESSAGE)
@@ -383,10 +392,13 @@ async def test_the_route_words_provider_failures_without_their_cause(monkeypatch
     monkeypatch.setattr(routes, "get_llm_for_user", _broken)
     with pytest.raises(HTTPException) as broken:
         await routes.assist_agent_wizard(body, _Connected(), user, None)
-    assert (broken.value.status_code, broken.value.detail) == (503, {
-        "code": "assistant_model_unavailable",
-        "message": "The assistant could not reach the model. Try again in a moment.",
-    })
+    assert (broken.value.status_code, broken.value.detail) == (
+        503,
+        {
+            "code": "assistant_model_unavailable",
+            "message": "The assistant could not reach the model. Try again in a moment.",
+        },
+    )
 
 
 async def test_a_caller_who_leaves_cancels_the_model_call(monkeypatch):

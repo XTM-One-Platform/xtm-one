@@ -326,7 +326,14 @@ def test_the_vapid_token_names_the_push_service_and_expires(monkeypatch):
 
 def test_a_payload_is_bounded_and_minimal_mode_says_nothing():
     item = NotificationItem(
-        id="i", kind="decision", source="run", created_at="", route="/runs/1", title="T" * 200, summary="S" * 1000, run_id="1"
+        id="i",
+        kind="decision",
+        source="run",
+        created_at="",
+        route="/runs/1",
+        title="T" * 200,
+        summary="S" * 1000,
+        run_id="1",
     )
     full = push_payload(item, minimal=False, actions=[{"action": "approve", "title": "Approve", "token": "x" * 40}])
     assert (len(full["title"]), len(full["body"]), full["url"], full["urgent"]) == (80, 240, "/runs/1", True)
@@ -530,7 +537,10 @@ def _call(executor, arguments):
         ({"title": "", "message": "x"}, "both required"),
         ({"title": "T" * 81, "message": "x"}, "under 80"),
         ({"title": "T", "message": "M" * 301}, "under 300"),
-        ({"title": "T", "message": "M", "path": "https://evil.example"}, "path must be a page of this platform's web app"),
+        (
+            {"title": "T", "message": "M", "path": "https://evil.example"},
+            "path must be a page of this platform's web app",
+        ),
         ({"title": "T", "message": "M", "path": "/api/v1/users"}, "path must be a page of this platform's web app"),
     ],
 )

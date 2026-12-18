@@ -108,7 +108,9 @@ def platform(monkeypatch):
     return state
 
 
-async def _upload(scratch: ScratchDatabase, data: bytes, *, describe_figures: bool = True) -> tuple[uuid.UUID, uuid.UUID]:
+async def _upload(
+    scratch: ScratchDatabase, data: bytes, *, describe_figures: bool = True
+) -> tuple[uuid.UUID, uuid.UUID]:
     """A knowledge base and one PDF added through the shared upload, committed."""
     async with scratch.sessions() as db:
         user = User(email=f"fig-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x", full_name="Owner")
@@ -171,8 +173,7 @@ async def test_an_uploaded_pdf_is_indexed_with_its_figure_descriptions(platform)
         # The PDF is gone once the pass is final.
         assert platform.objects == {}
         assert await _activities(scratch, kb_id) == [
-            "Embedded 'method.pdf' — "
-            f"{doc.chunk_count} chunk(s), figures described on 1 page(s)"
+            f"Embedded 'method.pdf' — {doc.chunk_count} chunk(s), figures described on 1 page(s)"
         ]
         assert await _state(scratch, doc_id) == (kb_figures.STATUS_COMPLETE, None, 1)
 
@@ -194,9 +195,7 @@ async def test_a_failed_pass_indexes_the_text_says_so_and_a_reprocess_retries_it
             "those pages are indexed as text only. Re-embed the document to try again."
         )
         assert not any("[Figures," in chunk for chunk in await _chunks(scratch, doc_id))
-        assert await _activities(scratch, kb_id) == [
-            f"Embedded 'method.pdf' — {doc.chunk_count} chunk(s), {note}"
-        ]
+        assert await _activities(scratch, kb_id) == [f"Embedded 'method.pdf' — {doc.chunk_count} chunk(s), {note}"]
         assert list(platform.objects) == [kb_figure_pass.source_object_name(kb_id, doc_id)]
 
         # A reprocess runs the pass again, for the failed page only.
@@ -276,7 +275,6 @@ async def test_turning_the_setting_off_embeds_the_text_layer_alone(platform):
 
         assert platform.vision.calls == 1  # the reading is kept, never bought again
         assert not any("[Figures," in chunk for chunk in await _chunks(scratch, doc_id))
-
 
 
 async def test_the_sweep_deletes_the_pdfs_no_pass_will_read(platform):

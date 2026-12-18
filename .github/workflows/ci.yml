@@ -93,9 +93,13 @@ jobs:
 
       # One step per check, each run whatever the check before it concluded,
       # as in frontend-lint.
-      - name: Ruff
+      - name: Ruff check
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: ruff check .
+
+      - name: Ruff format check
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ruff format --check .
 
       # Scoped to app/services/evaluation/extraction by [tool.mypy].
       - name: Type-check extraction package (mypy)

@@ -189,7 +189,17 @@ async def test_the_contract_is_the_edition_the_platform_reports(monkeypatch, edi
         ({"refreshPlatformRegistrationConnectivityStatus": None}, None, "refused"),
         ({}, None, "refused"),
     ],
-    ids=["inactive", "not-found", "unreachable", "unavailable", "not-a-hub", "graphql-error", "unknown-status", "null", "empty"],
+    ids=[
+        "inactive",
+        "not-found",
+        "unreachable",
+        "unavailable",
+        "not-a-hub",
+        "graphql-error",
+        "unknown-status",
+        "null",
+        "empty",
+    ],
 )
 @pytest.mark.asyncio
 async def test_each_hub_answer_reads_as_one_check_result(monkeypatch, data, err, expected):
@@ -358,7 +368,12 @@ def test_copilot_mode_never_reads_the_new_columns(monkeypatch, status):
 
 
 def test_the_member_wide_status_never_carries_who_connected_or_the_organization():
-    assert set(XtmHubRegistrationStatusResponse.model_fields) == {"status", "hub_url", "default_hub_url", "hub_reachable"}
+    assert set(XtmHubRegistrationStatusResponse.model_fields) == {
+        "status",
+        "hub_url",
+        "default_hub_url",
+        "hub_reachable",
+    }
 
 
 @pytest.mark.parametrize(
@@ -444,7 +459,16 @@ def _up(_request):
         (_REFUSED_OVERRIDES[1], _PUBLIC, ""),
         ("override-marker.internal.example.com", _PUBLIC, ""),
     ],
-    ids=["unset", "blank", "unset-default-hub", "override", "override-on-this-machine", "plain-http", "credentials", "no-scheme"],
+    ids=[
+        "unset",
+        "blank",
+        "unset-default-hub",
+        "override",
+        "override-on-this-machine",
+        "plain-http",
+        "credentials",
+        "no-scheme",
+    ],
 )
 def test_the_server_url_is_the_override_else_the_hub_url_and_always_passes_the_guard(
     monkeypatch, override, hub_url, expected
@@ -466,7 +490,9 @@ async def test_the_check_goes_to_the_override_and_the_registration_keeps_the_pub
 
 @pytest.mark.parametrize("override", _REFUSED_OVERRIDES)
 @pytest.mark.asyncio
-async def test_an_override_the_guard_refuses_is_never_called_does_not_fall_back_and_reads_unreachable(monkeypatch, caplog, override):
+async def test_an_override_the_guard_refuses_is_never_called_does_not_fall_back_and_reads_unreachable(
+    monkeypatch, caplog, override
+):
     monkeypatch.setattr(settings, "xtm_hub_api_url", override)
     fake = _Hub(data={"refreshPlatformRegistrationConnectivityStatus": {"status": "active"}})
     monkeypatch.setattr(hub, "xtm_hub_graphql", fake)

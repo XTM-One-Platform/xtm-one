@@ -99,106 +99,42 @@ from app.services.context_usage import (
 )
 from app.services.ctem_module_preflight import refusal_answer as ctem_refusal_answer
 from app.services.ctem_module_preflight import refused_module as ctem_refused_module
-from app.services.langfuse_tracing import (
-    FINAL_LLM_CALL_SKIPPED_KEY as _LF_FINAL_LLM_CALL_SKIPPED_KEY,
-)
-from app.services.langfuse_tracing import (
-    USAGE_PARTS_KEY as _LF_USAGE_PARTS_KEY,
-)
-from app.services.langfuse_tracing import (
-    end_generation as _lf_end_generation,
-)
-from app.services.langfuse_tracing import (
-    end_span as _lf_end_span,
-)
-from app.services.langfuse_tracing import (
-    end_tool_span as _lf_end_tool_span,
-)
-from app.services.langfuse_tracing import (
-    enrich_trace_metadata as _lf_enrich_trace_metadata,
-)
-from app.services.langfuse_tracing import (
-    get_current_trace_ctx as _lf_get_ctx,
-)
-from app.services.langfuse_tracing import (
-    make_retry_attempt_observer as _lf_make_retry_observer,
-)
-from app.services.langfuse_tracing import (
-    mark_first_output as _lf_mark_first_output,
-)
-from app.services.langfuse_tracing import (
-    reset_current_retry_observer as _lf_reset_retry_observer,
-)
-from app.services.langfuse_tracing import (
-    reset_current_trace_ctx as _lf_reset_ctx,
-)
-from app.services.langfuse_tracing import (
-    serialize_file_refs as _lf_serialize_file_refs,
-)
-from app.services.langfuse_tracing import (
-    set_current_retry_observer as _lf_set_retry_observer,
-)
-from app.services.langfuse_tracing import (
-    set_current_trace_ctx as _lf_set_ctx,
-)
-from app.services.langfuse_tracing import (
-    start_continuation_generation as _lf_start_continuation_gen,
-)
-from app.services.langfuse_tracing import (
-    start_direct_generation as _lf_start_direct_gen,
-)
-from app.services.langfuse_tracing import (
-    start_empty_response_retry_generation as _lf_start_empty_retry_gen,
-)
-from app.services.langfuse_tracing import (
-    start_finalize_delivery_span as _lf_start_finalize_delivery_span,
-)
-from app.services.langfuse_tracing import (
-    start_iteration_span as _lf_start_iter_span,
-)
-from app.services.langfuse_tracing import (
-    start_llm_generation as _lf_start_llm_gen,
-)
-from app.services.langfuse_tracing import (
-    start_loop_span as _lf_start_loop_span,
-)
-from app.services.langfuse_tracing import (
-    start_tool_span as _lf_start_tool_span,
-)
-from app.services.langfuse_tracing import (
-    update_iteration_span_tools as _lf_update_iter_tools,
-)
-from app.services.langfuse_tracing import (
-    update_trace_input_tools as _lf_update_trace_tools,
-)
-from app.services.langfuse_tracing import (
-    usage_convention as _lf_usage_convention,
-)
-from app.services.langfuse_tracing import (
-    usage_parts as _lf_usage_parts,
-)
-from app.services.langfuse_tracing import (
-    usage_parts_needed as _lf_usage_parts_needed,
-)
+from app.services.langfuse_tracing import FINAL_LLM_CALL_SKIPPED_KEY as _LF_FINAL_LLM_CALL_SKIPPED_KEY
+from app.services.langfuse_tracing import USAGE_PARTS_KEY as _LF_USAGE_PARTS_KEY
+from app.services.langfuse_tracing import end_generation as _lf_end_generation
+from app.services.langfuse_tracing import end_span as _lf_end_span
+from app.services.langfuse_tracing import end_tool_span as _lf_end_tool_span
+from app.services.langfuse_tracing import enrich_trace_metadata as _lf_enrich_trace_metadata
+from app.services.langfuse_tracing import get_current_trace_ctx as _lf_get_ctx
+from app.services.langfuse_tracing import make_retry_attempt_observer as _lf_make_retry_observer
+from app.services.langfuse_tracing import mark_first_output as _lf_mark_first_output
+from app.services.langfuse_tracing import reset_current_retry_observer as _lf_reset_retry_observer
+from app.services.langfuse_tracing import reset_current_trace_ctx as _lf_reset_ctx
+from app.services.langfuse_tracing import serialize_file_refs as _lf_serialize_file_refs
+from app.services.langfuse_tracing import set_current_retry_observer as _lf_set_retry_observer
+from app.services.langfuse_tracing import set_current_trace_ctx as _lf_set_ctx
+from app.services.langfuse_tracing import start_continuation_generation as _lf_start_continuation_gen
+from app.services.langfuse_tracing import start_direct_generation as _lf_start_direct_gen
+from app.services.langfuse_tracing import start_empty_response_retry_generation as _lf_start_empty_retry_gen
+from app.services.langfuse_tracing import start_finalize_delivery_span as _lf_start_finalize_delivery_span
+from app.services.langfuse_tracing import start_iteration_span as _lf_start_iter_span
+from app.services.langfuse_tracing import start_llm_generation as _lf_start_llm_gen
+from app.services.langfuse_tracing import start_loop_span as _lf_start_loop_span
+from app.services.langfuse_tracing import start_tool_span as _lf_start_tool_span
+from app.services.langfuse_tracing import update_iteration_span_tools as _lf_update_iter_tools
+from app.services.langfuse_tracing import update_trace_input_tools as _lf_update_trace_tools
+from app.services.langfuse_tracing import usage_convention as _lf_usage_convention
+from app.services.langfuse_tracing import usage_parts as _lf_usage_parts
+from app.services.langfuse_tracing import usage_parts_needed as _lf_usage_parts_needed
 from app.services.output_schema_validation import output_schema_errors, output_schema_validator, raw_json_schema
 from app.services.schema_guard import LOCAL_SCHEMA_REFS_ONLY as _LOCAL_SCHEMA_REFS_ONLY
-from app.services.tool_classification import (
-    READ_OVERRIDES,
-    READ_VERBS,
-    WRITE_OVERRIDES,
-    WRITE_TOKENS,
-    infer_tool_type,
-)
+from app.services.tool_classification import READ_OVERRIDES, READ_VERBS, WRITE_OVERRIDES, WRITE_TOKENS, infer_tool_type
 from app.services.tracing.cost_calculator import input_output_tokens
 from app.services.tracing.prompt_chain import AGENT_LOOP_CHAIN
 from app.services.tracing.turn_stages import mark_current as _turn_stage_mark
 from app.tools import read_back as write_read_back
 from app.tools import send_guard
-from app.tools.artifact_stream import (
-    ArtifactStreamTracker,
-    bind_tool_call_delta_sink,
-    reset_tool_call_delta_sink,
-)
+from app.tools.artifact_stream import ArtifactStreamTracker, bind_tool_call_delta_sink, reset_tool_call_delta_sink
 from app.tools.base import (
     TOOL_NOT_AVAILABLE_SENTINEL,
     CompositeToolExecutor,
@@ -227,12 +163,8 @@ from app.tools.base import (
     tool_retention_key,
     visible_aliases,
 )
-from app.tools.base import (
-    is_error_shaped_result as _is_error_shaped_result,
-)
-from app.tools.base import (
-    looks_like_tool_error as _looks_like_tool_error,
-)
+from app.tools.base import is_error_shaped_result as _is_error_shaped_result
+from app.tools.base import looks_like_tool_error as _looks_like_tool_error
 from app.tools.run_budget import (
     MIN_OUTPUT_TOKENS,
     BudgetDimension,
@@ -241,12 +173,7 @@ from app.tools.run_budget import (
     CallReservation,
     RunBudget,
 )
-from app.tools.tool_events import (
-    TOOL_PROGRESS_STATUS,
-    ToolEventSink,
-    bind_tool_event_sink,
-    reset_tool_event_sink,
-)
+from app.tools.tool_events import TOOL_PROGRESS_STATUS, ToolEventSink, bind_tool_event_sink, reset_tool_event_sink
 from app.tools.tool_gating import (
     CORE_OVERFLOW_GROUP_ID,
     LOAD_TOOLS_TOOL_NAME,
@@ -278,10 +205,7 @@ from app.tools.wait_policy import (
     format_wait_duration,
     parse_until_task_ids,
 )
-from app.tools.write_coalescing import (
-    coalesce_write_calls,
-    format_coalesced_answer,
-)
+from app.tools.write_coalescing import coalesce_write_calls, format_coalesced_answer
 
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
@@ -332,6 +256,7 @@ class TerminalToolDecision:
     # fast path: the string is reused for the response, the preview and the
     # token stream.
     serialize_ms: int = 0
+
 
 # ---------------------------------------------------------------------------
 # Model-aware context budgeting
@@ -635,9 +560,7 @@ def _context_breakdown_tokens(
     whose whole job is to show where the context went.
     """
     per_bucket_chars = {
-        k: v
-        for k, v in _context_breakdown_chars(messages, tools, tool_chars_cache, sized).items()
-        if v > 0
+        k: v for k, v in _context_breakdown_chars(messages, tools, tool_chars_cache, sized).items() if v > 0
     }
     total_tokens = sum(per_bucket_chars.values()) // _CHARS_PER_TOKEN
 
@@ -806,6 +729,7 @@ def _resolve_effective_max_tokens(llm: BaseLLMProvider, model: str | None) -> in
 # ---------------------------------------------------------------------------
 _DEFAULT_MAX_TOOLS = 128
 
+
 # ---------------------------------------------------------------------------
 # Wind-down & forced-final-answer prompts
 #
@@ -836,6 +760,7 @@ def _build_wind_down_nudge(*, remaining_iterations: int, max_iterations: int) ->
         "Your answer MUST summarise everything you accomplished, every action you took, "
         "every result you obtained, and what remains pending."
     )
+
 
 _LAST_CHANCE_PROMPT = (
     "[SYSTEM — tools disabled, final iteration] "
@@ -1105,9 +1030,7 @@ _SELF_COPY_TARGET_LABEL = "yourself (parallel copy)"
 _TASK_TERMINAL_STATUSES = WAIT_TERMINAL_STATUSES
 
 
-def _looks_like_unfinished_action(
-    text: str, *, open_task_ids: list[str] | None = None
-) -> bool:
+def _looks_like_unfinished_action(text: str, *, open_task_ids: list[str] | None = None) -> bool:
     """True when a tool-free answer is actually an unfulfilled promise to act.
 
     Conservative by construction: a direct question to the user, an explicit
@@ -1333,10 +1256,7 @@ class _AnswerStreamCut:
         await _stream_token(self._on_token, text)
         self._shown.append(text)
         self._shown_len += len(text)
-        if (
-            self._enabled
-            and self._shown_len - self._checked_len >= _DEGENERATE_REPETITION_STREAM_CHECK_CHARS
-        ):
+        if self._enabled and self._shown_len - self._checked_len >= _DEGENERATE_REPETITION_STREAM_CHECK_CHARS:
             self._checked_len = self._shown_len
             if _looks_like_degenerate_repetition(self.shown_text):
                 self.cut = True
@@ -1824,9 +1744,7 @@ def _ends_with_resume_promise(text: str) -> bool:
     # require make that reading ungrammatical already; this belt covers
     # ungrammatical model prose. No verb list involved (see
     # _MID_REMAINDER_FINITE_TOKEN_RE).
-    if any(
-        match.group(g) for g in ("bare1", "bare3")
-    ) and _MID_REMAINDER_FINITE_TOKEN_RE.search(remainder):
+    if any(match.group(g) for g in ("bare1", "bare3")) and _MID_REMAINDER_FINITE_TOKEN_RE.search(remainder):
         return False
     # Warning-predicate veto: a consequence/assessment verb after the phrase
     # ("Resuming the deployment now, which risks corruption.") means the
@@ -2033,9 +1951,7 @@ def session_path_arguments(schema: Mapping[str, Any] | None) -> frozenset[str]:
     )
 
 
-def _resolve_session_reference(
-    value: str, session_vars: dict
-) -> tuple[bool, bool, Any]:
+def _resolve_session_reference(value: str, session_vars: dict) -> tuple[bool, bool, Any]:
     """Resolve a ``$var`` reference, optionally with a ``.key`` / ``[i]`` / ``["key"]`` path.
 
     Returns ``(is_reference, resolved_ok, resolved_value)``:
@@ -2338,6 +2254,7 @@ def _build_truncated_tool_call_retry(*, remaining_iterations: int) -> str:
         "approach: keep reasoning brief and emit the tool call immediately."
     )
 
+
 # Maximum consecutive output-truncation events before the loop aborts
 # with an error.  Prevents burning 20+ iterations when the model
 # physically cannot fit a tool call within its output budget.
@@ -2438,6 +2355,7 @@ def watch_slow_turn() -> Iterator[list[float]]:
         yield record
     finally:
         _slow_turn_heartbeats.reset(token)
+
 
 # Per-tool execution timeout (seconds).  Prevents a single hung tool
 # (e.g. a slow Notion search or unresponsive MCP server) from blocking the
@@ -2677,9 +2595,7 @@ class _ExecutorNameMap(Mapping[str, str]):
         return len(self._visible_names)
 
 
-def _is_wait_only_round(
-    tool_calls: list[ToolCall], name_map: Mapping[str, str]
-) -> bool:
+def _is_wait_only_round(tool_calls: list[ToolCall], name_map: Mapping[str, str]) -> bool:
     """True when every tool call in this round only waited.
 
     ``name_map`` reverses the sanitised LLM-facing names so a renamed tool is
@@ -2687,9 +2603,7 @@ def _is_wait_only_round(
     """
     if not tool_calls:
         return False
-    return all(
-        name_map.get(tc.name, tc.name) in WAIT_TOOL_NAMES for tc in tool_calls
-    )
+    return all(name_map.get(tc.name, tc.name) in WAIT_TOOL_NAMES for tc in tool_calls)
 
 
 #: The ``source`` of the built-in ``check_task_status`` (``builtin_tools/handover.py``).
@@ -2971,9 +2885,7 @@ class SteeringQueue(asyncio.Queue):
 
     interactive: bool = True
 
-    async def admit(
-        self, items: list[str | SteeringMessage]
-    ) -> list[str | SteeringMessage]:
+    async def admit(self, items: list[str | SteeringMessage]) -> list[str | SteeringMessage]:
         return items
 
 
@@ -3015,9 +2927,7 @@ class _AnswerCutError(Exception):
 _WAIT_ITEMS_TIMEOUT = 3.0
 
 
-async def _watched_items(
-    condition: WaitCondition | None, ids: list[str]
-) -> list[dict] | None:
+async def _watched_items(condition: WaitCondition | None, ids: list[str]) -> list[dict] | None:
     """What the wait card shows of each watched id, or ``None`` when unknown.
 
     Read through the condition's ``details`` hook
@@ -3128,9 +3038,7 @@ async def _execute_wait_calls(
         watched = parse_until_task_ids(wait_args.get("until"))
         card = _WaitCard(wait_condition, watched, on_event, wtc.name)
 
-        async def _announce_wait(
-            grant, _tc=wtc, _args=wait_args, _iter=iteration, _card=card
-        ):
+        async def _announce_wait(grant, _tc=wtc, _args=wait_args, _iter=iteration, _card=card):
             """Tell the UI how long the pause really is, and what it watches.
 
             Fired once the grant is settled, so the countdown ticks the
@@ -3139,9 +3047,7 @@ async def _execute_wait_calls(
             """
             await _emit(
                 on_event,
-                _wait_start_frame(
-                    _tc.name, _iter, grant, _args, await _card.items(), wait_budget
-                ),
+                _wait_start_frame(_tc.name, _iter, grant, _args, await _card.items(), wait_budget),
             )
 
         _wait_started = time.perf_counter()
@@ -3151,9 +3057,7 @@ async def _execute_wait_calls(
                     wait_args,
                     budget=wait_budget,
                     remaining_wall_clock=(
-                        wall_clock_deadline - time.monotonic()
-                        if wall_clock_deadline is not None
-                        else None
+                        wall_clock_deadline - time.monotonic() if wall_clock_deadline is not None else None
                     ),
                     skip_event=wait_skip_event,
                     condition=wait_condition,
@@ -3178,8 +3082,7 @@ async def _execute_wait_calls(
         if wait_result.reason == WAIT_REASON_HANDOFF:
             handoff_ids = until_ids or handoff_ids
         elif (
-            wait_result.reason
-            in (WAIT_REASON_ELAPSED, WAIT_REASON_REFUSED)
+            wait_result.reason in (WAIT_REASON_ELAPSED, WAIT_REASON_REFUSED)
             and wait_budget.remaining_total() < MIN_GRANTED_WAIT_SECONDS
             and until_ids
         ):
@@ -3276,9 +3179,7 @@ async def _continue_cut_wait(
         execute_wait(
             arguments,
             budget=wait_budget,
-            remaining_wall_clock=(
-                wall_clock_deadline - time.monotonic() if wall_clock_deadline is not None else None
-            ),
+            remaining_wall_clock=(wall_clock_deadline - time.monotonic() if wall_clock_deadline is not None else None),
             skip_event=wait_skip_event,
             condition=wait_condition,
             on_grant=_announce_continued,
@@ -3298,8 +3199,7 @@ async def _continue_cut_wait(
         wait_cut=result.cut,
     )
     logger.info(
-        "Resumed turn continued the wait its stopping worker cut: %.0fs left of %.0fs granted, "
-        "waited %.1fs more (%s)",
+        "Resumed turn continued the wait its stopping worker cut: %.0fs left of %.0fs granted, waited %.1fs more (%s)",
         remaining,
         float(cut.get("granted") or 0.0),
         result.elapsed,
@@ -3367,9 +3267,7 @@ def _waiting_on_tasks_response(
     )
 
 
-def _cancelled_chat_response(
-    model: str | None, usage: dict | None = None
-) -> ChatResponse:
+def _cancelled_chat_response(model: str | None, usage: dict | None = None) -> ChatResponse:
     """Build the terminal response for a user-cancelled request.
 
     Mirrors the iteration-start cancellation check exactly so callers see one
@@ -3469,9 +3367,7 @@ async def _timeout_retry_backoff(cancel_event: asyncio.Event | None) -> None:
         await asyncio.sleep(_LLM_TIMEOUT_RETRY_BACKOFF_SECS)
         return
     with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(
-            cancel_event.wait(), timeout=_LLM_TIMEOUT_RETRY_BACKOFF_SECS
-        )
+        await asyncio.wait_for(cancel_event.wait(), timeout=_LLM_TIMEOUT_RETRY_BACKOFF_SECS)
 
 
 async def _race_cancellation(
@@ -3748,10 +3644,7 @@ _LIVE_READ_WINDOW_S = 30.0
 # model to re-call, so the replay never points back at "the previous result"
 # (the very stub that sent it here): the payload IS the answer, and the header
 # is true whether or not an earlier copy still stands.
-_DEDUP_CACHE_MARKER = (
-    "[Identical call already executed this turn - the result is unchanged and "
-    "repeated in full below]"
-)
+_DEDUP_CACHE_MARKER = "[Identical call already executed this turn - the result is unchanged and repeated in full below]"
 # An intra-batch duplicate of a call that FAILED mirrors the failure, not a
 # result: its own header, so a failure never reads as "repeated in full".
 _DEDUP_BATCH_FAILURE_MARKER = "[Identical call in this batch]"
@@ -3931,7 +3824,9 @@ _LOOP_BREAKER_TOOL_POSITION_ARGUMENTS: dict[str, tuple[str, ...]] = {"query_file
 _LOOP_BREAKER_PART_NOUNS: dict[str, tuple[str, str]] = {"query_file_json": ("query", "queries")}
 #: A date / date-time value is never a page position, whatever the argument
 #: is called (``after="2026-09-01"``): each window is a different question.
-_LOOP_BREAKER_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\Z")
+_LOOP_BREAKER_DATE_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\Z"
+)
 #: A longer "cursor" is data, not a position token (bounds the position sets).
 _LOOP_BREAKER_PAGE_TOKEN_MAX_CHARS = 512
 #: The position of a call on a target that names none: the start. So
@@ -4086,9 +3981,7 @@ def _loop_breaker_page(
                 # Still one position per distinct read, at a bounded size.
                 text = "sha:" + hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest()
             return text
-    present = {
-        re.sub(r"[_-]", "", key).lower(): key for key in arguments if isinstance(key, str)
-    }
+    present = {re.sub(r"[_-]", "", key).lower(): key for key in arguments if isinstance(key, str)}
     for name in _LOOP_BREAKER_PAGING_ARGUMENTS:
         key = present.get(name.replace("_", ""))
         if key is None:
@@ -4278,12 +4171,7 @@ class _LoopBreaker:
 
     @property
     def enabled(self) -> bool:
-        return bool(
-            self._identical_warn
-            or self._identical_refuse
-            or self._similar_warn
-            or self._similar_refuse
-        )
+        return bool(self._identical_warn or self._identical_refuse or self._similar_warn or self._similar_refuse)
 
     def _answer_held(self, ask: _Ask, live_ids: set[int] | None) -> bool:
         """Whether the model still has the answer to *ask* in front of it.
@@ -4305,9 +4193,7 @@ class _LoopBreaker:
             return False
         return live_ids is None or id(answer) in live_ids
 
-    def _forget_taken_answers(
-        self, key: tuple[str, str], similar_key: tuple[str, str, str] | None
-    ) -> None:
+    def _forget_taken_answers(self, key: tuple[str, str], similar_key: tuple[str, str, str] | None) -> None:
         """Drop the asks under *key* / *similar_key* whose answer the harness took away.
 
         A ledger emptied this way is a fresh start for its key: the one-shot
@@ -4444,9 +4330,7 @@ class _LoopBreaker:
 
         decision = _LoopDecision(action="allow")
         if self._identical_refuse and count >= self._identical_refuse:
-            decision = _LoopDecision(
-                action="refuse", kind="identical", count=count, threshold=self._identical_refuse
-            )
+            decision = _LoopDecision(action="refuse", kind="identical", count=count, threshold=self._identical_refuse)
         elif page_count and page_refuse and page_count >= page_refuse:
             decision = _LoopDecision(
                 action="refuse",
@@ -4468,9 +4352,7 @@ class _LoopBreaker:
             )
         elif self._identical_warn and count >= self._identical_warn and key not in self._warned:
             self._warned.add(key)
-            decision = _LoopDecision(
-                action="warn", kind="identical", count=count, threshold=self._identical_warn
-            )
+            decision = _LoopDecision(action="warn", kind="identical", count=count, threshold=self._identical_warn)
         elif (
             similar_key is not None
             and self._similar_warn
@@ -4486,12 +4368,7 @@ class _LoopBreaker:
                 anchor_name=target[0] if target else None,
                 anchor=target[1] if target else None,
             )
-        elif (
-            page_count
-            and page_warn
-            and page_count >= page_warn
-            and page_warned_key not in self._warned
-        ):
+        elif page_count and page_warn and page_count >= page_warn and page_warned_key not in self._warned:
             self._warned.add(page_warned_key)
             decision = _LoopDecision(
                 action="warn",
@@ -4577,9 +4454,7 @@ class _LoopBreaker:
         for other in [k for k in self._page_counts if k[0] == tool_name and k != similar_key]:
             del self._page_counts[other]
         page_warned_key = (*similar_key, "page") if similar_key is not None else None
-        self._warned = {
-            k for k in self._warned if k[0] != tool_name or k in (key, similar_key, page_warned_key)
-        }
+        self._warned = {k for k in self._warned if k[0] != tool_name or k in (key, similar_key, page_warned_key)}
 
     def count_of(self, tool_name: str, arguments: dict | None) -> int:
         """How many asks of this exact call the model still holds the answer to (tests / digests)."""
@@ -4694,9 +4569,7 @@ _STEP_BUDGET_NUDGE = (
 )
 
 
-def _format_step_budget_nudge(
-    *, used: int, total: int, tool_call_totals: Mapping[str, int]
-) -> str:
+def _format_step_budget_nudge(*, used: int, total: int, tool_call_totals: Mapping[str, int]) -> str:
     """The one-shot step-budget message, naming the top three tools by call count."""
     top = sorted(tool_call_totals.items(), key=lambda item: (-item[1], item[0]))[:3]
     spent_on = ""
@@ -4901,12 +4774,11 @@ class _DedupedCall:
 
     __slots__ = ("content", "files", "success")
 
-    def __init__(
-        self, content: str, success: bool = True, files: list | None = None
-    ) -> None:
+    def __init__(self, content: str, success: bool = True, files: list | None = None) -> None:
         self.content = content
         self.success = success
         self.files = list(files) if files else None
+
 
 # When a tool hits a rate-limit (classified by ``base.is_rate_limit_error``),
 # disable it for this many iterations to prevent the LLM from hammering the
@@ -4928,14 +4800,8 @@ EMPTY_RESPONSE_FALLBACK = (
 # timed out or errored.  Without them the user would only see the generic
 # tool-results digest (or ``EMPTY_RESPONSE_FALLBACK``) with no hint that the
 # model ran out of time while composing the final answer.
-FORCED_ANSWER_TIMEOUT_MESSAGE = (
-    "The agent ran out of time while composing the final answer after "
-    "using its tools."
-)
-FORCED_ANSWER_ERROR_MESSAGE = (
-    "The agent hit an internal error while composing the final answer after "
-    "using its tools."
-)
+FORCED_ANSWER_TIMEOUT_MESSAGE = "The agent ran out of time while composing the final answer after using its tools."
+FORCED_ANSWER_ERROR_MESSAGE = "The agent hit an internal error while composing the final answer after using its tools."
 # Per-run budget stop notices.  ``_BUDGET_STOP_NOTICE`` is
 # model-facing: appended alongside ``_FORCED_FINAL_ANSWER`` so the synthesis
 # itself can say what was left unfinished, which reads far better than
@@ -4948,10 +4814,7 @@ _BUDGET_STOP_NOTICE = (
     "{reason}. Produce the final answer from what you already have, and state "
     "plainly which parts remain unfinished because the budget ran out."
 )
-BUDGET_EXHAUSTED_MESSAGE = (
-    "The agent stopped because {reason}, leaving too little budget to compose "
-    "a final answer."
-)
+BUDGET_EXHAUSTED_MESSAGE = "The agent stopped because {reason}, leaving too little budget to compose a final answer."
 
 
 # The stop reason of an answer the per-run budget cut short: a sized
@@ -5212,6 +5075,7 @@ def _as_str_list(value: object) -> list[str]:
         return [item for item in value if isinstance(item, str)]
     return []
 
+
 _COMPACTION_TRIGGER_UTILIZATION = 0.80
 _COMPACTION_TARGET_UTILIZATION = 0.70
 # The chat's context gauge warns once the conversation reaches this share of
@@ -5334,9 +5198,7 @@ class TaskLabel:
     def known(self) -> bool:
         # Whitespace-only halves render to nothing, so they do not count —
         # otherwise a blank label would list an empty name in the sentence.
-        return bool(
-            (self.agent_name or "").strip() or (self.task_description or "").strip()
-        )
+        return bool((self.agent_name or "").strip() or (self.task_description or "").strip())
 
     @property
     def complete(self) -> bool:
@@ -5448,16 +5310,10 @@ def waiting_on_tasks_message(
     if listed:
         subject = "; ".join(listed)
         if unlisted:
-            subject += (
-                f" and {unlisted} other background "
-                f"{'tasks' if unlisted > 1 else 'task'}"
-            )
+            subject += f" and {unlisted} other background {'tasks' if unlisted > 1 else 'task'}"
         lead = f"Background work is still running: {subject}."
     else:
-        lead = (
-            f"{len(ids)} background {'tasks are' if plural else 'task is'} "
-            "still running."
-        )
+        lead = f"{len(ids)} background {'tasks are' if plural else 'task is'} still running."
     if orphans:
         return f"{lead} {_no_collector_sentence(len(orphans))}"
     finish = "they finish" if plural else "it finishes"
@@ -5562,9 +5418,7 @@ def _label_lookup_budget(wall_clock_deadline: float | None) -> float:
     """
     if wall_clock_deadline is None:
         return _PARK_LABEL_LOOKUP_TIMEOUT_SECS
-    remaining = (
-        wall_clock_deadline - time.monotonic() - _FORCED_ANSWER_DEADLINE_RESERVE_SECS
-    )
+    remaining = wall_clock_deadline - time.monotonic() - _FORCED_ANSWER_DEADLINE_RESERVE_SECS
     return max(0.0, min(remaining, _PARK_LABEL_LOOKUP_TIMEOUT_SECS))
 
 
@@ -5612,8 +5466,7 @@ async def resolve_task_labels(
         fetched = await asyncio.wait_for(lookup(missing), timeout=lookup_timeout)
     except TimeoutError:
         logger.debug(
-            "Agent loop: background task label lookup exceeded %.1fs, "
-            "keeping transcript labels",
+            "Agent loop: background task label lookup exceeded %.1fs, keeping transcript labels",
             lookup_timeout,
         )
         return labels
@@ -5626,12 +5479,8 @@ async def resolve_task_labels(
         agent_name = raw.get("agent_name")
         description = raw.get("task_description")
         fetched_label = TaskLabel(
-            agent_name=(
-                (agent_name.strip() or None) if isinstance(agent_name, str) else None
-            ),
-            task_description=(
-                (description.strip() or None) if isinstance(description, str) else None
-            ),
+            agent_name=((agent_name.strip() or None) if isinstance(agent_name, str) else None),
+            task_description=((description.strip() or None) if isinstance(description, str) else None),
         )
         key = str(tid).lower()
         existing = labels.get(key)
@@ -5661,9 +5510,7 @@ async def build_waiting_on_tasks_message(
     reads which tasks nothing collects after it ends (#4785), under the same
     bound; a failed or slow read keeps the default text.
     """
-    labels = await resolve_task_labels(
-        messages, task_ids, wait_condition, lookup_timeout=lookup_timeout
-    )
+    labels = await resolve_task_labels(messages, task_ids, wait_condition, lookup_timeout=lookup_timeout)
     return waiting_on_tasks_message(
         task_ids,
         labels,
@@ -5756,9 +5603,7 @@ def collect_pending_wait_task_ids(messages: list[ChatMessage]) -> list[str]:
         if msg.role == "assistant" and msg.tool_calls:
             for tc in msg.tool_calls:
                 name = (tc.name or "").strip()
-                if name != WAIT_TOOL_NAME and not name.endswith(
-                    f"_{WAIT_TOOL_NAME}"
-                ):
+                if name != WAIT_TOOL_NAME and not name.endswith(f"_{WAIT_TOOL_NAME}"):
                     continue
                 for tid in parse_until_task_ids((tc.arguments or {}).get("until")):
                     if tid not in seen:
@@ -5885,9 +5730,7 @@ def _digest_tool_preview(msg: ChatMessage, stripped: str) -> str:
     return ""
 
 
-def _digest_lines(
-    messages: list[ChatMessage], max_tools: int
-) -> tuple[list[str], int, bool]:
+def _digest_lines(messages: list[ChatMessage], max_tools: int) -> tuple[list[str], int, bool]:
     """``(body_lines, omitted, any_success)`` behind the tool-result digest.
 
     Shared by :func:`summarise_tool_results` and its label-resolving async
@@ -5989,9 +5832,7 @@ def _render_digest(body_lines: list[str], omitted: int, any_success: bool) -> st
     lead_in = (
         "Here is a summary of what was completed this turn:"
         if any_success
-        else (
-            "The turn stopped before a final answer. Here is what failed:"
-        )
+        else ("The turn stopped before a final answer. Here is what failed:")
     )
     lines: list[str] = [
         lead_in,
@@ -6001,20 +5842,14 @@ def _render_digest(body_lines: list[str], omitted: int, any_success: bool) -> st
     if omitted:
         lines.append("")
         lines.append(
-            f"_({omitted} tool result(s) could not be included here because "
-            "they were trimmed while managing memory.)_"
+            f"_({omitted} tool result(s) could not be included here because they were trimmed while managing memory.)_"
         )
     lines.append("")
-    lines.append(
-        "You can ask me to continue from here, or narrow the question to "
-        "the specific part that matters most."
-    )
+    lines.append("You can ask me to continue from here, or narrow the question to the specific part that matters most.")
     return "\n".join(lines)
 
 
-def summarise_tool_results(
-    messages: list[ChatMessage], *, max_tools: int = 12
-) -> str:
+def summarise_tool_results(messages: list[ChatMessage], *, max_tools: int = 12) -> str:
     """Build a compact, user-readable digest from recent tool-call results.
 
     Used as an emergency fallback when the LLM repeatedly fails to produce a
@@ -6205,9 +6040,7 @@ def _build_generation_trace_output(
     return response.content
 
 
-def _record_request_trace_metadata(
-    gen_ctx: dict | None, response: ChatResponse
-) -> None:
+def _record_request_trace_metadata(gen_ctx: dict | None, response: ChatResponse) -> None:
     """Merge what the provider reported about the request into its generation.
 
     ``ChatResponse.trace_metadata`` carries facts only the provider knows
@@ -6470,9 +6303,7 @@ def _regex_free_validator_class(base: type, *, ignore_unevaluated_properties: bo
         _REGEX_FREE_VALIDATORS[key] = schema_guard.extend_pinned(
             base,
             keywords,
-            functools.partial(
-                _regex_free_validator_class, ignore_unevaluated_properties=ignore_unevaluated_properties
-            ),
+            functools.partial(_regex_free_validator_class, ignore_unevaluated_properties=ignore_unevaluated_properties),
         )
     return _REGEX_FREE_VALIDATORS[key]
 
@@ -6803,9 +6634,7 @@ def _coerce_string(value: str, types: set[str]) -> Any:
             number = None
         if number is not None and number == number and abs(number) != float("inf"):
             return int(text) if _INT_LITERAL_RE.match(text) else number
-    if ("array" in types and text.startswith("[")) or (
-        "object" in types and text.startswith("{")
-    ):
+    if ("array" in types and text.startswith("[")) or ("object" in types and text.startswith("{")):
         try:
             parsed = json.loads(text)
         except ValueError:
@@ -6931,9 +6760,7 @@ _schema_validators: OrderedDict[int, tuple[dict[str, Any], Any]] = OrderedDict()
 #: ``_validate_tool_arguments_excluding``'s reduced schemas, by schema object and
 #: excluded keys, so the reduced schema is one object too and its validator is
 #: kept like any other.
-_reduced_schemas: OrderedDict[
-    tuple[int, frozenset[str]], tuple[dict[str, Any], dict[str, Any]]
-] = OrderedDict()
+_reduced_schemas: OrderedDict[tuple[int, frozenset[str]], tuple[dict[str, Any], dict[str, Any]]] = OrderedDict()
 
 
 def _remember(cache: OrderedDict, key: Any, entry: tuple) -> None:
@@ -6959,9 +6786,9 @@ def _checked_validator(schema: dict[str, Any]) -> Any | None:
     validator = _argument_validator(schema)
     if validator is not None:
         # No format checker: it would compile every ``pattern`` of the schema.
-        jsonschema.validators.validator_for(
-            schema, default=jsonschema.Draft202012Validator
-        ).check_schema(schema, format_checker=None)
+        jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator).check_schema(
+            schema, format_checker=None
+        )
     _remember(_schema_validators, key, (schema, validator))
     return validator
 
@@ -7006,14 +6833,8 @@ def validate_tool_arguments(
     # payload, and there pre-validation behaviour (execute) is the safer
     # default.
     properties = schema.get("properties")
-    declared = (
-        set(properties.keys()) if isinstance(properties, dict) else None
-    )
-    if (
-        set(args.keys()) == {"raw"}
-        and declared is not None
-        and "raw" not in declared
-    ):
+    declared = set(properties.keys()) if isinstance(properties, dict) else None
+    if set(args.keys()) == {"raw"} and declared is not None and "raw" not in declared:
         return (
             f"Invalid arguments for tool {tool_name}: the arguments were not "
             "valid JSON (the raw text could not be parsed). "
@@ -7091,14 +6912,8 @@ def _validate_tool_arguments_excluding(
     """
     if not isinstance(schema, dict) or not schema or not exclude_keys:
         return validate_tool_arguments(tool_name, arguments, schema)
-    reduced_args = {
-        k: v
-        for k, v in (arguments or {}).items()
-        if k not in exclude_keys
-    }
-    return validate_tool_arguments(
-        tool_name, reduced_args, _schema_without(schema, frozenset(exclude_keys))
-    )
+    reduced_args = {k: v for k, v in (arguments or {}).items() if k not in exclude_keys}
+    return validate_tool_arguments(tool_name, reduced_args, _schema_without(schema, frozenset(exclude_keys)))
 
 
 def _schema_without(schema: dict[str, Any], exclude_keys: frozenset[str]) -> dict[str, Any]:
@@ -7111,9 +6926,7 @@ def _schema_without(schema: dict[str, Any], exclude_keys: frozenset[str]) -> dic
     reduced_schema = dict(schema)
     properties = schema.get("properties")
     if isinstance(properties, dict):
-        reduced_schema["properties"] = {
-            k: v for k, v in properties.items() if k not in exclude_keys
-        }
+        reduced_schema["properties"] = {k: v for k, v in properties.items() if k not in exclude_keys}
     required = schema.get("required")
     if isinstance(required, list):
         reduced_schema["required"] = [r for r in required if r not in exclude_keys]
@@ -7205,9 +7018,7 @@ def _terminal_tool_decision(
             validator_cls = jsonschema.validators.validator_for(schema)
             validator_cls.check_schema(schema)
             # Bounded regexes, nothing retrieved; the first error, as ``validate`` raised it.
-            for error in output_schema_errors(
-                output_schema_validator(schema, validator_cls), final_output, limit=1
-            ):
+            for error in output_schema_errors(output_schema_validator(schema, validator_cls), final_output, limit=1):
                 raise error
         except Exception as exc:
             return TerminalToolDecision(
@@ -7495,23 +7306,19 @@ def _plan_model_downgrade(
             "tool(s) but provider '%s' caps at %d — dropping tools the model "
             "has already been told about mid-run is worse than stopping%s",
             fallback.model_id,
-            "needs a tool budget of"
-            if gated
-            else "offers",
+            "needs a tool budget of" if gated else "offers",
             tool_count,
             getattr(provider, "provider_name", "unknown"),
             provider_max_tools,
-            f"; gated: core + load_tools + {MIN_GATED_BUDGET - 1} gated slot"
-            if gated
-            else "",
+            f"; gated: core + load_tools + {MIN_GATED_BUDGET - 1} gated slot" if gated else "",
         )
         return None
 
     # Guard 3 — native structured output is formatted for the primary's
     # provider and carries the run's output contract.
-    if has_structured_output and getattr(
-        provider, "provider_name", None
-    ) != getattr(current_llm, "provider_name", None):
+    if has_structured_output and getattr(provider, "provider_name", None) != getattr(
+        current_llm, "provider_name", None
+    ):
         logger.warning(
             "Budget-driven model downgrade to %s refused: this run uses native "
             "structured output built for provider '%s' and the fallback is on "
@@ -7534,11 +7341,7 @@ def _plan_model_downgrade(
         return None
     # An explicit caller ``max_tokens`` is honoured, only clamped down to what
     # the fallback actually accepts — the same rule the failover clamp applies.
-    max_tokens = (
-        min(current_max_tokens, resolved_max_tokens)
-        if max_tokens_is_explicit
-        else resolved_max_tokens
-    )
+    max_tokens = min(current_max_tokens, resolved_max_tokens) if max_tokens_is_explicit else resolved_max_tokens
 
     return _DowngradePlan(
         llm=provider,
@@ -7572,11 +7375,7 @@ def _compute_live_tool_result_budget(context_window: int) -> int:
     the immediate working set on small-context models and never unbounded on
     very large (1M-token) ones. See :func:`_clear_stale_tool_results`.
     """
-    window = (
-        context_window
-        if context_window and context_window > 0
-        else _FALLBACK_CONTEXT_WINDOW
-    )
+    window = context_window if context_window and context_window > 0 else _FALLBACK_CONTEXT_WINDOW
     budget = int(window * _TOOL_RESULT_LIVE_FRACTION * _CHARS_PER_TOKEN)
     return max(_TOOL_RESULT_LIVE_MIN_CHARS, min(budget, _TOOL_RESULT_LIVE_MAX_CHARS))
 
@@ -7592,14 +7391,8 @@ def _compute_tool_result_files_budget(context_window: int) -> int:
     (never unbounded on a 1M-token window). See
     :func:`_clear_stale_tool_result_files`.
     """
-    window = (
-        context_window
-        if context_window and context_window > 0
-        else _FALLBACK_CONTEXT_WINDOW
-    )
-    budget = int(
-        window * _TOOL_RESULT_FILES_LIVE_FRACTION * _TOOL_RESULT_FILES_BYTES_PER_TOKEN
-    )
+    window = context_window if context_window and context_window > 0 else _FALLBACK_CONTEXT_WINDOW
+    budget = int(window * _TOOL_RESULT_FILES_LIVE_FRACTION * _TOOL_RESULT_FILES_BYTES_PER_TOKEN)
     return max(
         _TOOL_RESULT_FILES_LIVE_MIN_BYTES,
         min(budget, _TOOL_RESULT_FILES_LIVE_MAX_BYTES),
@@ -7946,12 +7739,7 @@ def _files_removed_note(files: list, *, seen_at: int | None = None) -> str:
     if not refs:
         return ""
     label = (
-        "Image(s)"
-        if any(
-            str(getattr(f, "content_type", "") or "").startswith("image/")
-            for f in refs
-        )
-        else "File(s)"
+        "Image(s)" if any(str(getattr(f, "content_type", "") or "").startswith("image/") for f in refs) else "File(s)"
     )
     entries = [_files_note_entry(ref) for ref in refs[:_FILES_NOTE_MAX_ENTRIES]]
     facts = _files_note_facts(refs, with_notes=seen_at is not None)
@@ -7966,8 +7754,7 @@ def _files_removed_note(files: list, *, seen_at: int | None = None) -> str:
     )
     if seen_at is not None:
         return (
-            head
-            + f"Already viewed at step {seen_at}; the pixels are not re-sent this "
+            head + f"Already viewed at step {seen_at}; the pixels are not re-sent this "
             f"turn. Work from your notes"
             + (
                 ""
@@ -7977,8 +7764,7 @@ def _files_removed_note(files: list, *, seen_at: int | None = None) -> str:
             + ".]"
         )
     return (
-        head
-        + f"{'They are' if plural else 'It is'} stored but not in context; call "
+        head + f"{'They are' if plural else 'It is'} stored but not in context; call "
         "read_file_content(file_id=...) with a file_id above to view "
         f"{'one' if plural else 'it'}. Do NOT call the download or screenshot "
         f"tool again for {'them' if plural else 'it'}.]"
@@ -8139,9 +7925,7 @@ def _split_files_removed_note(content: str) -> tuple[str, str | None]:
     return (content[:start] + content[match.end() :]).rstrip(), content[start : match.end()]
 
 
-def _drop_tool_result_files(
-    msg: ChatMessage, *, replace_content: str | None = None, note: str | None = None
-) -> str:
+def _drop_tool_result_files(msg: ChatMessage, *, replace_content: str | None = None, note: str | None = None) -> str:
     """Drop ``msg.files`` and make the message say so. Returns the note used.
 
     The single choke point for every site that removes vision attachments from
@@ -8166,9 +7950,7 @@ def _drop_tool_result_files(
         _, existing_note = _split_files_removed_note(msg.content or "")
     dropping_now = bool(msg.files)
     note = (
-        existing_note
-        or note
-        or _files_removed_note(msg.files or [], seen_at=getattr(msg, "seen_at_iteration", None))
+        existing_note or note or _files_removed_note(msg.files or [], seen_at=getattr(msg, "seen_at_iteration", None))
     )
     msg.files = None
     if not note:
@@ -8377,10 +8159,7 @@ def _unwritten_turn_results(
     last_substantive = -1
     for index in range(len(messages) - 1, -1, -1):
         msg = messages[index]
-        if (
-            msg.role == "assistant"
-            and len((msg.content or "").strip()) >= _SUBSTANTIVE_TEXT_MIN_CHARS
-        ):
+        if msg.role == "assistant" and len((msg.content or "").strip()) >= _SUBSTANTIVE_TEXT_MIN_CHARS:
             last_substantive = index
             break
     candidates = [
@@ -8544,9 +8323,7 @@ class _FileRecoveryGuard:
         return failures
 
 
-def _context_budget_state(
-    messages: list[ChatMessage], context_window: int
-) -> dict[str, Any]:
+def _context_budget_state(messages: list[ChatMessage], context_window: int) -> dict[str, Any]:
     """The retention budgets and what the transcript weighs against them.
 
     Logged next to every file-recovery guard event so a trace shows WHY a
@@ -8555,11 +8332,7 @@ def _context_budget_state(
     the file-bearing groups against the retention window, and the
     transcript's size against the window.
     """
-    window = (
-        context_window
-        if context_window and context_window > 0
-        else _FALLBACK_CONTEXT_WINDOW
-    )
+    window = context_window if context_window and context_window > 0 else _FALLBACK_CONTEXT_WINDOW
     tool_msgs = [m for m in messages if m.role == "tool"]
     file_bearing = [m for m in tool_msgs if m.files]
     total_chars = _transcript_chars(messages)
@@ -8573,21 +8346,15 @@ def _context_budget_state(
         "live_tool_result_budget_chars": _compute_live_tool_result_budget(window),
         "file_bearing_results": len(file_bearing),
         "file_bearing_groups": sum(
-            1
-            for group in _tool_result_groups(messages)
-            if any(messages[i].files for i in group)
+            1 for group in _tool_result_groups(messages) if any(messages[i].files for i in group)
         ),
         "recent_file_groups_kept": _RECENT_TOOL_FILES_KEEP,
-        "attached_vision_bytes": sum(
-            _tool_result_vision_bytes(m.files) for m in file_bearing
-        ),
+        "attached_vision_bytes": sum(_tool_result_vision_bytes(m.files) for m in file_bearing),
         "vision_budget_bytes": _compute_tool_result_files_budget(window),
     }
 
 
-def _collapse_redundant_tool_results(
-    messages: list[ChatMessage], *, is_unseen: UnseenPredicate | None = None
-) -> int:
+def _collapse_redundant_tool_results(messages: list[ChatMessage], *, is_unseen: UnseenPredicate | None = None) -> int:
     """Stub older EXACT duplicates of a large tool result, keeping the newest.
 
     Re-running the same expensive read (identical tool + identical body) leaves
@@ -8754,8 +8521,7 @@ def _clear_stale_tool_results(
 
     if cleared:
         logger.info(
-            "Stale tool-result clearing: freed %s chars (%d result(s) cleared, "
-            "live budget %s chars)",
+            "Stale tool-result clearing: freed %s chars (%d result(s) cleared, live budget %s chars)",
             f"{freed:,}",
             cleared,
             f"{live_budget_chars:,}",
@@ -8859,11 +8625,7 @@ def _clear_stale_tool_result_files(
         if files_budget_bytes is not None and files_budget_bytes > 0
         else _compute_tool_result_files_budget(_FALLBACK_CONTEXT_WINDOW)
     )
-    file_groups = [
-        group
-        for group in _tool_result_groups(messages)
-        if any(messages[i].files for i in group)
-    ]
+    file_groups = [group for group in _tool_result_groups(messages) if any(messages[i].files for i in group)]
     if not file_groups:
         return 0
 
@@ -8877,11 +8639,7 @@ def _clear_stale_tool_result_files(
         for idx in group
         if messages[idx].files and _unseen(messages[idx])
     )
-    any_unseen = any(
-        messages[idx].files and _unseen(messages[idx])
-        for group in file_groups
-        for idx in group
-    )
+    any_unseen = any(messages[idx].files and _unseen(messages[idx]) for group in file_groups for idx in group)
 
     keep_groups = max(1, _RECENT_TOOL_FILES_KEEP)
     kept_groups = file_groups[-keep_groups:]
@@ -8940,9 +8698,7 @@ def _clear_stale_tool_result_files(
 
 def _prune_session_context(
     messages: list[ChatMessage],
-    max_session_chars: int = int(
-        _FALLBACK_CONTEXT_WINDOW * _SESSION_FRACTION * _CHARS_PER_TOKEN
-    ),
+    max_session_chars: int = int(_FALLBACK_CONTEXT_WINDOW * _SESSION_FRACTION * _CHARS_PER_TOKEN),
     *,
     is_unseen: UnseenPredicate | None = None,
 ) -> None:
@@ -8992,7 +8748,9 @@ def _prune_session_context(
         original_len = len(msg.content)
         if original_len <= 200:
             continue
-        summary = f"[Pruned tool result — originally {original_len:,} chars. Content omitted to stay within context budget.]"
+        summary = (
+            f"[Pruned tool result — originally {original_len:,} chars. Content omitted to stay within context budget.]"
+        )
         weight = message_payload_chars(msg)
         # The pruned body loses its files too; the note keeps the file ids and
         # the read_file_content path in the stub.
@@ -9011,9 +8769,7 @@ def _prune_session_context(
         )
 
 
-def _emergency_truncate_text(
-    content: str, keep_chars: int, *, head_tail: bool = False
-) -> str:
+def _emergency_truncate_text(content: str, keep_chars: int, *, head_tail: bool = False) -> str:
     """Shrink *content* toward ~*keep_chars*, never returning a LONGER string.
 
     Two modes:
@@ -9049,14 +8805,10 @@ def _emergency_truncate_text(
         if head_tail and keep >= 2:
             head_len = keep // 2
             tail_len = keep - head_len
-            head_end, tail_start = head_tail_cuts_outside_blocks(
-                spans, head_len, original_len - tail_len
-            )
+            head_end, tail_start = head_tail_cuts_outside_blocks(spans, head_len, original_len - tail_len)
             elided = tail_start - head_end
             rendered = (
-                f"{content[:head_end]}"
-                f"\n[… {elided:,} chars elided to fit context budget …]\n"
-                f"{content[tail_start:]}"
+                f"{content[:head_end]}\n[… {elided:,} chars elided to fit context budget …]\n{content[tail_start:]}"
             )
         else:
             # A tail cut inside a quarantine block keeps the end of its data
@@ -9067,15 +8819,9 @@ def _emergency_truncate_text(
             kept = content[start:] if keep else ""
             for span_start, span_end in spans:
                 if keep and span_start < start < span_end:
-                    kept = (
-                        refenced_block_tail(content[span_start:span_end], span_end - start)
-                        + content[span_end:]
-                    )
+                    kept = refenced_block_tail(content[span_start:span_end], span_end - start) + content[span_end:]
                     break
-            rendered = (
-                f"[Truncated — originally {original_len:,} chars. Showing last "
-                f"{len(kept):,} chars.] …{kept}"
-            )
+            rendered = f"[Truncated — originally {original_len:,} chars. Showing last {len(kept):,} chars.] …{kept}"
         if len(rendered) <= original_len:
             return rendered
         if keep == 0:
@@ -9167,6 +8913,7 @@ def _emergency_prune_session_context(
     message truncated in place is re-measured - a Gemini tool turn is replayed
     as its parts whatever its content says, so truncating it frees nothing.
     """
+
     def _kept(msg: ChatMessage) -> bool:
         return keep is not None and keep(msg)
 
@@ -9216,9 +8963,7 @@ def _emergency_prune_session_context(
                 _drop_tool_result_files(msg, replace_content=truncated)
                 truncated_messages += 1
                 continue
-        new_content = _emergency_truncate_text(
-            content, _EMERGENCY_ASSISTANT_TRUNCATE_KEEP
-        )
+        new_content = _emergency_truncate_text(content, _EMERGENCY_ASSISTANT_TRUNCATE_KEEP)
         if new_content != content:
             msg.content = new_content
             truncated_messages += 1
@@ -9226,8 +8971,7 @@ def _emergency_prune_session_context(
     total_chars = _transcript_chars(messages)
     if truncated_messages:
         logger.info(
-            "Emergency prune phase 2: truncated %d user/assistant/tool "
-            "message(s); new total ~%s chars",
+            "Emergency prune phase 2: truncated %d user/assistant/tool message(s); new total ~%s chars",
             truncated_messages,
             f"{total_chars:,}",
         )
@@ -9276,8 +9020,7 @@ def _emergency_prune_session_context(
             for idx in sorted(to_remove, reverse=True):
                 messages.pop(idx)
             logger.info(
-                "Emergency prune phase 3: dropped %d oldest non-system "
-                "message(s); new total ~%s chars",
+                "Emergency prune phase 3: dropped %d oldest non-system message(s); new total ~%s chars",
                 len(to_remove),
                 f"{total_chars:,}",
             )
@@ -9338,9 +9081,7 @@ def _emergency_prune_session_context(
     # head+tail so the persona (head) and the trailing security policy (tail)
     # survive while the bulky middle is elided, trimming only as much as needed.
     nonsystem_chars = _transcript_chars(m for m in messages if m.role != "system")
-    system_budget = max(
-        max_session_chars - nonsystem_chars, _EMERGENCY_SYSTEM_MIN_KEEP
-    )
+    system_budget = max(max_session_chars - nonsystem_chars, _EMERGENCY_SYSTEM_MIN_KEEP)
     sys_indices = sorted(
         (i for i, m in enumerate(messages) if m.role == "system"),
         key=lambda i: len(messages[i].content or ""),
@@ -9432,9 +9173,7 @@ def _excerpt_for_transcript(text: str, cap: int) -> str:
         return text
     head_len = cap // 2
     tail_len = cap - head_len
-    return (
-        f"{text[:head_len]}\n…[{len(text) - cap} chars elided]…\n{text[-tail_len:]}"
-    )
+    return f"{text[:head_len]}\n…[{len(text) - cap} chars elided]…\n{text[-tail_len:]}"
 
 
 # UUIDs, ULIDs, URLs and the value of a JSON ``id`` / ``*_id`` key: the
@@ -9676,9 +9415,7 @@ async def _summarize_messages_for_context(
             timeout = _deadline - _loop.time()
             if timeout <= 0:
                 raise TimeoutError("semantic compaction time budget spent")
-            if can_retry is not None and not can_retry(
-                _estimate_prompt_tokens(summary_messages), max_tokens
-            ):
+            if can_retry is not None and not can_retry(_estimate_prompt_tokens(summary_messages), max_tokens):
                 raise _SummaryRetryUnaffordableError
             metadata = {**_gen_metadata, "cut_answer_retry": True}
         _requests += 1
@@ -9737,8 +9474,7 @@ async def _summarize_messages_for_context(
         raise
     except _CancelledMidCallError:
         logger.info(
-            "Semantic compaction summary call aborted — request cancelled "
-            "by user; falling back to deterministic prune"
+            "Semantic compaction summary call aborted — request cancelled by user; falling back to deterministic prune"
         )
         return ""
     except _SummaryRetryUnaffordableError:
@@ -9749,17 +9485,13 @@ async def _summarize_messages_for_context(
         return ""
     except Exception:
         logger.warning(
-            "Semantic compaction summary call failed — falling back to "
-            "deterministic prune",
+            "Semantic compaction summary call failed — falling back to deterministic prune",
             exc_info=True,
         )
         return ""
     if cut:
         # A cut summary would replace the middle turns with a partial account.
-        logger.warning(
-            "Semantic compaction summary still cut at max_tokens - falling "
-            "back to deterministic prune"
-        )
+        logger.warning("Semantic compaction summary still cut at max_tokens - falling back to deterministic prune")
         return ""
     return _with_rerun_hints((resp.content or "").strip(), rerun_hints)
 
@@ -9977,9 +9709,7 @@ async def _compact_for_empty_recovery(
     """
     total = _transcript_chars(messages)
     if total < _EMPTY_RESPONSE_RECOVERY_TRIGGER_CHARS:
-        _prune_session_context(
-            messages, max_session_chars=max_session_chars, is_unseen=keep
-        )
+        _prune_session_context(messages, max_session_chars=max_session_chars, is_unseen=keep)
         return _transcript_chars(messages)
 
     # ── Preferred: information-preserving semantic compaction ─────────
@@ -10007,17 +9737,14 @@ async def _compact_for_empty_recovery(
     target = min(target, max_session_chars)
     if target >= total:
         # Already at/under the would-be target — nothing aggressive to do.
-        _prune_session_context(
-            messages, max_session_chars=max_session_chars, is_unseen=keep
-        )
+        _prune_session_context(messages, max_session_chars=max_session_chars, is_unseen=keep)
         return _transcript_chars(messages)
 
     _emergency_prune_session_context(messages, max_session_chars=target, keep=keep)
     new_total = _transcript_chars(messages)
     if new_total < total:
         logger.warning(
-            "Empty-response recovery (%s, attempt %d): emergency-compacted "
-            "context from %s to %s chars (target %s)",
+            "Empty-response recovery (%s, attempt %d): emergency-compacted context from %s to %s chars (target %s)",
             phase,
             attempt,
             f"{total:,}",
@@ -10106,9 +9833,7 @@ async def _await_with_heartbeat(
     started = time.monotonic()
     try:
         while True:
-            done, _pending = await asyncio.wait(
-                {inner}, timeout=_TOOL_HEARTBEAT_INTERVAL_S
-            )
+            done, _pending = await asyncio.wait({inner}, timeout=_TOOL_HEARTBEAT_INTERVAL_S)
             if done:
                 return inner.result()
             await _emit(
@@ -10143,8 +9868,7 @@ async def _emit(on_event: OnEventCallback | None, event: dict[str, Any]) -> None
             await on_event(event)
         except Exception:
             logger.warning(
-                "on_event callback failed (status=%s) — frontend may "
-                "miss this progress signal",
+                "on_event callback failed (status=%s) — frontend may miss this progress signal",
                 event.get("status"),
                 exc_info=True,
             )
@@ -10177,16 +9901,13 @@ async def _stream_token(on_token: OnTokenCallback | None, chunk: str) -> None:
             await on_token(chunk)
         except Exception:
             logger.warning(
-                "on_token callback failed (chunk_len=%d) — user may "
-                "see hung response until LLM completes",
+                "on_token callback failed (chunk_len=%d) — user may see hung response until LLM completes",
                 len(chunk or ""),
                 exc_info=True,
             )
 
 
-async def _emit_budget_warning(
-    on_event: OnEventCallback | None, message: str
-) -> None:
+async def _emit_budget_warning(on_event: OnEventCallback | None, message: str) -> None:
     """Emit a user-visible budget warning via ``thinking_text``.
 
     Reuses the existing ``thinking_text`` event channel so the frontend
@@ -10281,9 +10002,7 @@ def _sum_usage_into(dst: dict, src: dict | None) -> None:
     continuations) and the trace must report the combined spend.
     """
     for key, value in (src or {}).items():
-        if isinstance(value, (int, float)) and isinstance(
-            dst.get(key), (int, float)
-        ):
+        if isinstance(value, (int, float)) and isinstance(dst.get(key), (int, float)):
             dst[key] = dst[key] + value
         else:
             dst[key] = value
@@ -10313,7 +10032,10 @@ def _usage_reports_tokens(usage: dict) -> bool:
     """Whether *usage* counts a token: a count or a breakdown entry above zero."""
     for key, value in usage.items():
         if isinstance(value, dict) and isinstance(key, str) and key.endswith("_tokens_details"):
-            if any(isinstance(count, (int, float)) and not isinstance(count, bool) and count > 0 for count in value.values()):
+            if any(
+                isinstance(count, (int, float)) and not isinstance(count, bool) and count > 0
+                for count in value.values()
+            ):
                 return True
         elif isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
             return True
@@ -10587,11 +10309,7 @@ async def _continue_truncated_response(
         # shape, so the filter is a cheap defence against truncation rescue
         # misbehaving on a configuration that worked fine until the
         # response happened to hit ``max_tokens``.
-        _extra_for_continuation = {
-            k: v
-            for k, v in llm_extra.items()
-            if k not in ("on_thinking", "structured_output")
-        }
+        _extra_for_continuation = {k: v for k, v in llm_extra.items() if k not in ("on_thinking", "structured_output")}
         _cont_sink = StreamUsageSink()
         try:
             try:
@@ -10689,9 +10407,7 @@ async def _continue_truncated_response(
         finally:
             _lf_reset_retry_observer(_retry_tok)
 
-        initial_response.content = (initial_response.content or "") + (
-            cont_resp.content or ""
-        )
+        initial_response.content = (initial_response.content or "") + (cont_resp.content or "")
         response = cont_resp
         if stop is not None and stop(initial_response.content):
             break
@@ -10770,9 +10486,7 @@ async def _streaming_chat(
     if max_tokens is None:
         max_tokens = _resolve_effective_max_tokens(llm, model)
     if max_tokens is None:
-        raise RuntimeError(
-            f"Unable to resolve max_tokens for provider={llm.provider_name} model={model or 'default'}."
-        )
+        raise RuntimeError(f"Unable to resolve max_tokens for provider={llm.provider_name} model={model or 'default'}.")
 
     async def _inner() -> ChatResponse:
         chunks: list[str] = []
@@ -10815,9 +10529,7 @@ async def _streaming_chat(
             extra_kwargs["reasoning_effort"] = reasoning_effort
         if wrapped_on_thinking:
             extra_kwargs["on_thinking"] = wrapped_on_thinking
-        if structured_output and getattr(
-            llm, "supports_streaming_structured_output", False
-        ):
+        if structured_output and getattr(llm, "supports_streaming_structured_output", False):
             extra_kwargs["structured_output"] = structured_output
         if on_stream_reset is not None and getattr(llm, "supports_stream_reset", False):
             _caller_reset = on_stream_reset
@@ -10863,24 +10575,16 @@ async def _streaming_chat(
                     # ``__anext__`` would kill the underlying generator).
                     # Only a genuinely idle stream is aborted.
                     if _next_task is None:
-                        _next_task = asyncio.ensure_future(
-                            stream_iter.__anext__()
-                        )
-                    remaining_idle = idle_timeout - (
-                        time.monotonic() - last_activity
-                    )
-                    done, _pending = await asyncio.wait(
-                        {_next_task}, timeout=max(remaining_idle, 0.05)
-                    )
+                        _next_task = asyncio.ensure_future(stream_iter.__anext__())
+                    remaining_idle = idle_timeout - (time.monotonic() - last_activity)
+                    done, _pending = await asyncio.wait({_next_task}, timeout=max(remaining_idle, 0.05))
                     if not done:
                         if time.monotonic() - last_activity < idle_timeout:
                             # Thinking activity re-armed the window — keep
                             # waiting on the same in-flight chunk.
                             continue
                         _next_task.cancel()
-                        await asyncio.gather(
-                            _next_task, return_exceptions=True
-                        )
+                        await asyncio.gather(_next_task, return_exceptions=True)
                         _next_task = None
                         logger.warning(
                             "Streaming LLM call stalled: no chunk or "
@@ -10888,9 +10592,7 @@ async def _streaming_chat(
                             "(idle watchdog)",
                             idle_timeout,
                         )
-                        raise TimeoutError(
-                            f"LLM stream produced no data for {idle_timeout:.0f}s"
-                        )
+                        raise TimeoutError(f"LLM stream produced no data for {idle_timeout:.0f}s")
                     try:
                         chunk = _next_task.result()
                     except StopAsyncIteration:
@@ -10905,9 +10607,7 @@ async def _streaming_chat(
                 # ``_LLM_CALL_TIMEOUT`` seconds.  The ``finally`` below
                 # closes the stream cleanly on the way out.
                 if cancel_event is not None and cancel_event.is_set():
-                    logger.info(
-                        "Streaming LLM call cancelled between chunks — aborting stream"
-                    )
+                    logger.info("Streaming LLM call cancelled between chunks — aborting stream")
                     raise _CancelledMidCallError()
                 if chunk:
                     last_activity = time.monotonic()
@@ -10917,10 +10617,7 @@ async def _streaming_chat(
                     # The chunk just shown turned the answer into a runaway:
                     # stop the stream now rather than drop the rest of it.
                     if answer_cut is not None and answer_cut.stopped.is_set():
-                        logger.info(
-                            "Streaming LLM call stopped by the answer stream cut "
-                            "— aborting stream"
-                        )
+                        logger.info("Streaming LLM call stopped by the answer stream cut — aborting stream")
                         raise _AnswerCutError(answer_cut)
         finally:
             # Drain any still-pending ``__anext__`` task (cancellation /
@@ -10979,11 +10676,7 @@ def _tools_not_in_cooldown(
     """
     if not tools or not cooldown:
         return tools
-    return [
-        t
-        for t in tools
-        if t.name not in cooldown or cooldown[t.name] <= iteration
-    ]
+    return [t for t in tools if t.name not in cooldown or cooldown[t.name] <= iteration]
 
 
 def _offering_the_run_tools(
@@ -11070,9 +10763,7 @@ async def run_agent_loop(
     # rather than unwind — the right shape when one is already present (chat).
     # Left unset, the loop raises HumanInputRequestedError as before, which is
     # what assignment runs and plain REST rely on.
-    request_approval: (
-        Callable[[list[dict]], Awaitable[dict[str, dict]]] | None
-    ) = None,
+    request_approval: (Callable[[list[dict]], Awaitable[dict[str, dict]]] | None) = None,
     # Called with the proposal and decision behind each ``approve_always``
     # verdict, so the caller can persist the standing approval the reviewer was
     # promised. The loop cannot do it itself — it holds no session and no user —
@@ -11401,9 +11092,7 @@ async def run_agent_loop(
     if max_tokens is None:
         max_tokens = _resolve_effective_max_tokens(llm, model)
     if max_tokens is None:
-        raise RuntimeError(
-            f"Unable to resolve max_tokens for provider={llm.provider_name} model={model or 'default'}."
-        )
+        raise RuntimeError(f"Unable to resolve max_tokens for provider={llm.provider_name} model={model or 'default'}.")
     logger.debug(
         "max_tokens for %s model=%s: %s",
         llm.provider_name,
@@ -11426,9 +11115,7 @@ async def run_agent_loop(
     if _budget is not None:
         _budget.start()
         _budget_deadline = _budget.deadline()
-        if _budget_deadline is not None and (
-            wall_clock_deadline is None or _budget_deadline < wall_clock_deadline
-        ):
+        if _budget_deadline is not None and (wall_clock_deadline is None or _budget_deadline < wall_clock_deadline):
             wall_clock_deadline = _budget_deadline
             _deadline_budget = _budget
         logger.info("Agent loop per-run budget: %s", _budget.describe_limits())
@@ -11437,9 +11124,7 @@ async def run_agent_loop(
         # every run return the deterministic digest.  Say so once, up front,
         # instead of letting it look like a model failure.
         _smallest_call = min(MIN_OUTPUT_TOKENS, max_tokens)
-        _cold_start = _budget.can_afford(
-            estimated_input_tokens=0, max_output_tokens=_smallest_call, final=True
-        )
+        _cold_start = _budget.can_afford(estimated_input_tokens=0, max_output_tokens=_smallest_call, final=True)
         if _cold_start is not None:
             logger.warning(
                 "Agent loop per-run budget cannot cover a single %s-token "
@@ -11448,17 +11133,14 @@ async def run_agent_loop(
                 model or "default",
                 _cold_start.log_detail(),
                 (
-                    f"start on the fallback model ({_budget.fallback.model_id}) "
-                    "instead"
+                    f"start on the fallback model ({_budget.fallback.model_id}) instead"
                     if _budget.fallback_available and _budget.fallback is not None
                     else "stop immediately and return a tool-result digest"
                 ),
             )
 
     effective_tool_timeout = (
-        max(1, int(tool_timeout_seconds))
-        if tool_timeout_seconds is not None
-        else _TOOL_EXECUTION_TIMEOUT
+        max(1, int(tool_timeout_seconds)) if tool_timeout_seconds is not None else _TOOL_EXECUTION_TIMEOUT
     )
 
     def _remaining_llm_timeout() -> float:
@@ -11710,9 +11392,7 @@ async def run_agent_loop(
     from app.core.config import settings as _app_settings
 
     _progressive_enabled = (
-        progressive_tools
-        if progressive_tools is not None
-        else _app_settings.progressive_tools_enabled
+        progressive_tools if progressive_tools is not None else _app_settings.progressive_tools_enabled
     )
     _progressive_min_tools = _app_settings.progressive_tools_min_tools
     # ``build_tool_gate`` also declines a budget below ``MIN_GATED_BUDGET``
@@ -11767,8 +11447,7 @@ async def run_agent_loop(
             _preloaded_groups = []
         if _preloaded_groups:
             logger.info(
-                "Progressive tool disclosure: %d group(s) pre-loaded from the "
-                "conversation transcript: %s",
+                "Progressive tool disclosure: %d group(s) pre-loaded from the conversation transcript: %s",
                 len(_preloaded_groups),
                 ", ".join(_preloaded_groups),
             )
@@ -11797,10 +11476,7 @@ async def run_agent_loop(
                 provider_max_tools,
                 len(tool_gate.demoted_always_on),
                 CORE_OVERFLOW_GROUP_ID,
-                ", ".join(
-                    td.name
-                    for td in tool_gate.demoted_always_on[:_TRUNCATION_NOTICE_MAX_NAMES]
-                ),
+                ", ".join(td.name for td in tool_gate.demoted_always_on[:_TRUNCATION_NOTICE_MAX_NAMES]),
             )
     elif effective_tools and len(effective_tools) > provider_max_tools:
         # Legacy "send everything" path (gating off or below threshold): the
@@ -11843,15 +11519,12 @@ async def run_agent_loop(
     if effective_tools and _wait_policy.enabled:
         if any(t.name == WAIT_TOOL_NAME for t in effective_tools):
             logger.info(
-                "Not offering the built-in wait primitive: a tool named '%s' "
-                "is already offered by this run",
+                "Not offering the built-in wait primitive: a tool named '%s' is already offered by this run",
                 WAIT_TOOL_NAME,
             )
         else:
             _wait_definition = build_wait_tool_definition(_wait_policy)
-    _run_pauses = _run_pause_names(
-        effective_tools, _tool_name_map, wait_offered=_wait_definition is not None
-    )
+    _run_pauses = _run_pause_names(effective_tools, _tool_name_map, wait_offered=_wait_definition is not None)
     # One warning per run for a batch that crosses the tool-call budget
     # without ``AGENT_LOOP_MAX_TOOL_CALLS_STRICT`` (it runs in full).
     _tool_budget_overshoot_logged = False
@@ -11881,9 +11554,7 @@ async def run_agent_loop(
         not offer.
         """
         visible = tool_gate.visible_tools() if tool_gate is not None else effective_tools
-        return _with_wait_tool(
-            _tools_not_in_cooldown(visible, tool_cooldown_until, at_iteration)
-        )
+        return _with_wait_tool(_tools_not_in_cooldown(visible, tool_cooldown_until, at_iteration))
 
     def _brake_closing_tools_at(at_iteration: int) -> list[ToolDefinition] | None:
         """The closing tools a braked run is offered at *at_iteration* (#5470).
@@ -11902,9 +11573,7 @@ async def run_agent_loop(
         ]
         return closing or None
 
-    def _span_tools(
-        offered: list[ToolDefinition] | None, stripped: bool
-    ) -> list[str] | None:
+    def _span_tools(offered: list[ToolDefinition] | None, stripped: bool) -> list[str] | None:
         """``available_tools`` for the iteration span: names, or ``None`` when
         the iteration runs tool-free."""
         if stripped:
@@ -11916,9 +11585,7 @@ async def run_agent_loop(
         # ``wait`` is not a bindable built-in an owner can forget to enable, and
         # nothing else in the prompt would mention it.  Appended here, once per
         # run, exactly like the progressive-disclosure catalogue below.
-        messages.append(
-            LLMMessage(role="system", content=build_wait_system_prompt(_wait_policy))
-        )
+        messages.append(LLMMessage(role="system", content=build_wait_system_prompt(_wait_policy)))
 
     # The catalogue system message, kept by identity so a mid-run re-cap of the
     # gate (budget-driven model downgrade) can rewrite it in place — the cap
@@ -11935,8 +11602,7 @@ async def run_agent_loop(
         _catalog_message = LLMMessage(role="system", content=tool_gate.catalog_prompt)
         messages.append(_catalog_message)
         logger.info(
-            "Progressive tool disclosure active: %d tool(s) across %d "
-            "group(s) gated behind '%s'",
+            "Progressive tool disclosure active: %d tool(s) across %d group(s) gated behind '%s'",
             tool_gate.gated_tool_count,
             tool_gate.group_count,
             LOAD_TOOLS_TOOL_NAME,
@@ -12168,8 +11834,7 @@ async def run_agent_loop(
         nonlocal max_iterations, _wait_waivers_used
         if _wait_waivers_used >= _max_wait_waivers:
             logger.info(
-                "Iteration %d only waited (%s) but the per-run waiver cap "
-                "(%d) is spent — charging it to the budget",
+                "Iteration %d only waited (%s) but the per-run waiver cap (%d) is spent — charging it to the budget",
                 iteration + 1,
                 label,
                 _max_wait_waivers,
@@ -12178,8 +11843,7 @@ async def run_agent_loop(
         _wait_waivers_used += 1
         max_iterations += 1
         logger.info(
-            "Iteration %d only waited (%s) — refunding it to the budget "
-            "(now %d, waiver %d/%d)",
+            "Iteration %d only waited (%s) — refunding it to the budget (now %d, waiver %d/%d)",
             iteration + 1,
             label,
             max_iterations,
@@ -12372,11 +12036,13 @@ async def run_agent_loop(
         the model still has from one the harness took away.
         """
         loop_breaker.record_answer(_tool_name_map.get(tc.name, tc.name), tc.arguments, messages[-1])
+
     # Per-run dispatched calls per LLM-visible tool name: what the step-budget
     # nudge names as "where the steps went".
     tool_call_totals: dict[str, int] = {}
     _step_budget_fraction = _app_settings.agent_loop_step_budget_nudge_fraction
     step_budget_nudge_injected = False
+
     # The turn's vision budget: distinct images shown, across tools -
     # sized for the run's step budget as it stands, extensions included.
     def _vision_cap() -> int:
@@ -12394,9 +12060,7 @@ async def run_agent_loop(
         pending = list(_loop_breaker_pending_nudges)
         _loop_breaker_pending_nudges.clear()
         for tool_name, decision in pending:
-            messages.append(
-                LLMMessage(role="system", content=_format_loop_breaker_nudge(tool_name, decision))
-            )
+            messages.append(LLMMessage(role="system", content=_format_loop_breaker_nudge(tool_name, decision)))
             # The user-visible line names the tool, the count and the shape:
             # "the same tool call is being repeated" gave the reader
             # nothing to check against the tool list.
@@ -12543,9 +12207,7 @@ async def run_agent_loop(
     # A call in flight at two consecutive cuts, read or write: every identical
     # repeat in this turn is answered unrun (``not_run="in_flight_poison"``),
     # except a tool declared ``cut_safe`` (a service start answers its own job).
-    _in_flight_poison = in_flight_poison(
-        messages, cut_safe=frozenset(t.name for t in tools or () if t.cut_safe)
-    )
+    _in_flight_poison = in_flight_poison(messages, cut_safe=frozenset(t.name for t in tools or () if t.cut_safe))
     # A checkpointed turn ends its pause when its worker winds down, the wait
     # answered and checkpointed, so the attempt that resumes it counts the
     # call as progress. Without a checkpoint nothing resumes it: the
@@ -12569,8 +12231,7 @@ async def run_agent_loop(
             if not _checkpoint_failed:
                 _checkpoint_failed = True
                 logger.warning(
-                    "Turn checkpoint callback failed; the turn goes on without "
-                    "it: %s",
+                    "Turn checkpoint callback failed; the turn goes on without it: %s",
                     format_exception_message(exc),
                 )
 
@@ -12603,9 +12264,7 @@ async def run_agent_loop(
             return False
         return _cached_read(_dedup_key(orig, arguments, _cosmetic_arguments)) is not None
 
-    def _consume_transcript(
-        iter_outcome: dict[str, Any] | None = None, *, phase: str = "iteration"
-    ) -> None:
+    def _consume_transcript(iter_outcome: dict[str, Any] | None = None, *, phase: str = "iteration") -> None:
         """A provider request completed on ``messages``: record it.
 
         The file-recovery guard reads what that request carried FIRST (a
@@ -12634,20 +12293,14 @@ async def run_agent_loop(
                     phase,
                 )
             if iter_outcome is not None:
-                iter_outcome.setdefault("file_recovery_pixelless_answers", []).extend(
-                    failures
-                )
+                iter_outcome.setdefault("file_recovery_pixelless_answers", []).extend(failures)
                 iter_outcome["file_recovery_budget_state"] = state
             else:
-                _file_recovery_root_records.extend(
-                    {**failure, "phase": phase} for failure in failures
-                )
+                _file_recovery_root_records.extend({**failure, "phase": phase} for failure in failures)
                 _lf_enrich_trace_metadata(
                     _file_recovery_root_ctx,
                     {
-                        "file_recovery_pixelless_answers": list(
-                            _file_recovery_root_records
-                        ),
+                        "file_recovery_pixelless_answers": list(_file_recovery_root_records),
                         "file_recovery_budget_state": state,
                     },
                 )
@@ -12658,13 +12311,9 @@ async def run_agent_loop(
             iteration=_loop_progress["iteration"] or None,
         )
 
-    def _track_file_recovery(
-        tc: ToolCall, msg: LLMMessage, iter_outcome: dict[str, Any]
-    ) -> None:
+    def _track_file_recovery(tc: ToolCall, msg: LLMMessage, iter_outcome: dict[str, Any]) -> None:
         """Register a just-appended tool result with the guard; pin if due."""
-        file_id = _FileRecoveryGuard.file_id_of(
-            _tool_name_map.get(tc.name, tc.name), tc.arguments
-        )
+        file_id = _FileRecoveryGuard.file_id_of(_tool_name_map.get(tc.name, tc.name), tc.arguments)
         if file_id is None:
             return
         file_recovery.track(msg, file_id)
@@ -12680,9 +12329,7 @@ async def run_agent_loop(
             "tool_call_id": tc.id,
             "message_index": index,
             "pixelless_answers": file_recovery.failures(file_id),
-            "attached_files": [
-                getattr(f, "file_id", None) for f in (msg.files or [])
-            ],
+            "attached_files": [getattr(f, "file_id", None) for f in (msg.files or [])],
             "budget_state": state,
         }
         logger.warning(
@@ -12711,9 +12358,7 @@ async def run_agent_loop(
         ctx = getattr(executor, "file_context", None)
         return ctx if isinstance(ctx, FileContext) else None
 
-    def _record_vision_views(
-        transcript: list[LLMMessage], *, iteration: int | None
-    ) -> None:
+    def _record_vision_views(transcript: list[LLMMessage], *, iteration: int | None) -> None:
         """Enter into the turn's vision ledger every image a completed request carried.
 
         Called from ``_consume_transcript`` BEFORE the consumed map is
@@ -12808,9 +12453,7 @@ async def run_agent_loop(
                 first_seen,
                 msg.tool_call_id,
             )
-            _drop_tool_result_files(
-                msg, note=_files_removed_note(msg.files or [], seen_at=first_seen)
-            )
+            _drop_tool_result_files(msg, note=_files_removed_note(msg.files or [], seen_at=first_seen))
             return
         cap = _vision_cap()
         if not cap:
@@ -12871,17 +12514,14 @@ async def run_agent_loop(
         """
         for _nd_tool, _nd_count in fired:
             logger.warning(
-                "Tool '%s' called %d time(s) with the same effective "
-                "arguments — injecting near-duplicate read nudge",
+                "Tool '%s' called %d time(s) with the same effective arguments — injecting near-duplicate read nudge",
                 _nd_tool,
                 _nd_count,
             )
             messages.append(
                 LLMMessage(
                     role="system",
-                    content=_NEAR_DUPLICATE_NUDGE.format(
-                        tool_name=_nd_tool, count=_nd_count
-                    ),
+                    content=_NEAR_DUPLICATE_NUDGE.format(tool_name=_nd_tool, count=_nd_count),
                 )
             )
             await _emit_budget_warning(
@@ -12950,11 +12590,7 @@ async def run_agent_loop(
         # Token-budget enforcement (CORE-7): checked after every usage
         # update so the very next iteration sees the strip.  One-shot —
         # once exceeded the wind-down stays forced for the rest of the run.
-        if (
-            max_total_tokens is not None
-            and max_total_tokens > 0
-            and not token_budget_exceeded
-        ):
+        if max_total_tokens is not None and max_total_tokens > 0 and not token_budget_exceeded:
             _spent = _accumulated_total_tokens()
             if _spent >= max_total_tokens:
                 token_budget_exceeded = True
@@ -12975,9 +12611,7 @@ async def run_agent_loop(
     # the run.
     _tool_tokens_in_flight = 0
 
-    def _tool_call_reserve(
-        estimated_input_tokens: int, max_output_tokens: int
-    ) -> Callable[[], None] | None:
+    def _tool_call_reserve(estimated_input_tokens: int, max_output_tokens: int) -> Callable[[], None] | None:
         nonlocal _tool_tokens_in_flight
         if token_budget_exceeded:
             return None
@@ -13066,9 +12700,7 @@ async def run_agent_loop(
     def _call_sized() -> bool:
         return _chain_sized or _call_max_tokens < max_tokens
 
-    def _reprice_call(
-        prospective: list[ChatMessage], tools: list[ToolDefinition] | None = None
-    ) -> int | None:
+    def _reprice_call(prospective: list[ChatMessage], tools: list[ToolDefinition] | None = None) -> int | None:
         """Replace the iteration's reservation with one for its next call.
 
         Priced on the transcript that call carries (and ``tools``, the
@@ -13149,11 +12781,7 @@ async def run_agent_loop(
     # Wall-clock budget-warning nudge state (P4.2): total budget as seen at
     # loop start, and the one-shot flag.  ``None`` when the caller imposes
     # no deadline (the nudge is then disabled).
-    _wall_clock_total = (
-        wall_clock_deadline - _loop_started_monotonic
-        if wall_clock_deadline is not None
-        else None
-    )
+    _wall_clock_total = wall_clock_deadline - _loop_started_monotonic if wall_clock_deadline is not None else None
     wall_clock_nudge_injected = False
     closing_nudge_injected = False
     # Wait pauses are not "acting" time: Stage-1 / wall-clock "stop exploring"
@@ -13250,13 +12878,7 @@ async def run_agent_loop(
             # small ``max_tools`` must not be refused for a tool surface that
             # call will never send.
             tool_count=(
-                0
-                if final
-                else (
-                    tool_gate.required_budget
-                    if tool_gate is not None
-                    else len(effective_tools or [])
-                )
+                0 if final else (tool_gate.required_budget if tool_gate is not None else len(effective_tools or []))
             ),
             has_structured_output=bool(structured_output),
             # Only shapes the refusal message: the count above already carries
@@ -13264,9 +12886,7 @@ async def run_agent_loop(
             gated=tool_gate is not None and not final,
             # Read on a ``final`` switch too: the plan's cap re-caps the gate.
             max_tools=(
-                await _max_tools_of(_fallback.provider, _fallback.model_id)
-                if _fallback.provider is not None
-                else 0
+                await _max_tools_of(_fallback.provider, _fallback.model_id) if _fallback.provider is not None else 0
             ),
         )
         if _plan is None:
@@ -13280,8 +12900,7 @@ async def run_agent_loop(
             final=final,
         ):
             logger.warning(
-                "Budget-driven model downgrade to %s would not fit either — "
-                "%s — not switching",
+                "Budget-driven model downgrade to %s would not fit either — %s — not switching",
                 _plan.model,
                 violation.log_detail(),
             )
@@ -13309,9 +12928,7 @@ async def run_agent_loop(
         # any fallback that cannot hold the core plus a gated slot
         # (``required_budget``), so no always-on tool is demoted here.
         _recap_note: LLMMessage | None = None
-        if tool_gate is not None and (
-            not final or provider_max_tools >= MIN_GATED_BUDGET
-        ):
+        if tool_gate is not None and (not final or provider_max_tools >= MIN_GATED_BUDGET):
             # The closing synthesis is tool-free, so a ``final`` switch onto a
             # provider that cannot carry a gate at all (below
             # ``MIN_GATED_BUDGET`` — guard 2 only refuses that for the
@@ -13351,18 +12968,14 @@ async def run_agent_loop(
         )
         await _emit_budget_warning(
             on_event,
-            MODEL_DOWNGRADE_MESSAGE.format(
-                to_model=_downgrade.to_model, reason=violation.user_message()
-            ),
+            MODEL_DOWNGRADE_MESSAGE.format(to_model=_downgrade.to_model, reason=violation.user_message()),
         )
         # The model cannot see the budget: without this it would only
         # experience an unexplained mid-task capability drop.
         messages.append(
             LLMMessage(
                 role="system",
-                content=_MODEL_DOWNGRADE_NOTICE.format(
-                    reason=violation.user_message(), to_model=_downgrade.to_model
-                ),
+                content=_MODEL_DOWNGRADE_NOTICE.format(reason=violation.user_message(), to_model=_downgrade.to_model),
             )
         )
         if _recap_note is not None:
@@ -13432,8 +13045,7 @@ async def run_agent_loop(
         _extension_mark = (successes, refusals)
         _extension_closed = max_iterations >= _extension_ceiling
         logger.warning(
-            "Agent loop still making progress at iteration %d: iteration budget "
-            "extended by %d to %d (ceiling %d)",
+            "Agent loop still making progress at iteration %d: iteration budget extended by %d to %d (ceiling %d)",
             iteration + 1,
             granted,
             max_iterations,
@@ -13498,8 +13110,7 @@ async def run_agent_loop(
         if _granted_rounds:
             await _emit_budget_warning(
                 on_event,
-                f"Still making progress after {iteration} steps: the step budget "
-                f"is extended to {max_iterations}.",
+                f"Still making progress after {iteration} steps: the step budget is extended to {max_iterations}.",
             )
         # Keep the wind-down stages aligned with the current budget.
         wind_down_at, strip_tools_at = _wind_down_points(max_iterations)
@@ -13563,9 +13174,7 @@ async def run_agent_loop(
             and _wall_clock_total > 0
             and not wall_clock_nudge_injected
             and not _last_round_was_wait
-            and (
-                (_watchdog_now - _loop_started_monotonic) - _wait_paused_total
-            )
+            and ((_watchdog_now - _loop_started_monotonic) - _wait_paused_total)
             >= _wall_clock_total * _WALL_CLOCK_NUDGE_FRACTION
         ):
             wall_clock_nudge_injected = True
@@ -13579,9 +13188,7 @@ async def run_agent_loop(
                 iteration + 1,
                 max_iterations,
             )
-            messages.append(
-                LLMMessage(role="system", content=_WALL_CLOCK_NUDGE)
-            )
+            messages.append(LLMMessage(role="system", content=_WALL_CLOCK_NUDGE))
             await _emit_budget_warning(
                 on_event,
                 (
@@ -13649,11 +13256,7 @@ async def run_agent_loop(
             steered_this_run = True
             _steered_new_files: list = []
             for _steer_item in _steered:
-                _steer_files = (
-                    _steer_item.files
-                    if isinstance(_steer_item, SteeringMessage)
-                    else None
-                )
+                _steer_files = _steer_item.files if isinstance(_steer_item, SteeringMessage) else None
                 # A mid-run attachment must be exactly as usable as one
                 # attached at turn start.  The FileContext and the
                 # system prompt's "Available Files" section were both built
@@ -13663,9 +13266,7 @@ async def run_agent_loop(
                 # the model the file is NOT available — which is why agents
                 # answered that a steered file was "read-only".
                 for _steer_ref in _steer_files or []:
-                    _already_known = file_context is not None and (
-                        file_context.get(_steer_ref.file_id) is not None
-                    )
+                    _already_known = file_context is not None and (file_context.get(_steer_ref.file_id) is not None)
                     if file_context is not None and not _already_known:
                         file_context.add(_steer_ref)
                     if not _already_known:
@@ -13698,7 +13299,7 @@ async def run_agent_loop(
                             "turn: their contents are included on the user "
                             "message above, and their file_id can be passed "
                             "to any tool that accepts a file reference. The "
-                            "\"Available Files\" list in the system prompt "
+                            '"Available Files" list in the system prompt '
                             "was generated before these arrived and does "
                             "not include them — this update supersedes it."
                         ),
@@ -13709,8 +13310,7 @@ async def run_agent_loop(
             # of a message-sized text right after a turn started is the
             # signature of an unconsumed steering inbox entry.
             logger.info(
-                "Agent loop iteration %d: injected %d mid-run steering "
-                "message(s) (%d new file(s), %d chars)",
+                "Agent loop iteration %d: injected %d mid-run steering message(s) (%d new file(s), %d chars)",
                 iteration + 1,
                 len(_steered),
                 len(_steered_new_files),
@@ -13869,11 +13469,7 @@ async def run_agent_loop(
                     # will ever see is pure waste.
                     # A wait-only previous round is not acting: do not consume
                     # the warning (or inject "stop exploring") across a pause.
-                    _budget_nudge = (
-                        None
-                        if _last_round_was_wait
-                        else _budget.take_warning()
-                    )
+                    _budget_nudge = None if _last_round_was_wait else _budget.take_warning()
                     if _budget_nudge:
                         logger.warning(
                             "Agent loop crossed a budget warning threshold at "
@@ -13883,9 +13479,7 @@ async def run_agent_loop(
                             max_iterations,
                             _budget.snapshot(),
                         )
-                        messages.append(
-                            LLMMessage(role="system", content=_BUDGET_NUDGE)
-                        )
+                        messages.append(LLMMessage(role="system", content=_BUDGET_NUDGE))
                         await _emit_budget_warning(on_event, _budget_nudge)
                 else:
                     _budget_violation = _iter_reservation.violation
@@ -14002,11 +13596,7 @@ async def run_agent_loop(
             # When progressive disclosure is active, the per-iteration tool
             # list is the always-on core + meta-tool + any groups the model has
             # revealed so far via ``load_tools`` — not the full set.
-            iter_tools = (
-                tool_gate.visible_tools()
-                if tool_gate is not None
-                else effective_tools
-            )
+            iter_tools = tool_gate.visible_tools() if tool_gate is not None else effective_tools
             if _tools_stripped_this_iter:
                 if not strip_tools_injected:
                     logger.info(
@@ -14042,9 +13632,7 @@ async def run_agent_loop(
             # gathering batches is a result the model is then told to fetch
             # again. What bounds such a turn is the window gate below.
             _refresh_turn_protection()
-            _collapse_redundant_tool_results(
-                messages, is_unseen=_is_unseen_tool_result
-            )
+            _collapse_redundant_tool_results(messages, is_unseen=_is_unseen_tool_result)
             _clear_stale_tool_results(
                 messages,
                 live_budget_chars=_compute_live_tool_result_budget(_work_window),
@@ -14187,9 +13775,7 @@ async def run_agent_loop(
             # Temporarily remove cooled-down tools so the LLM cannot call
             # them again until the cooldown period expires.
             if iter_tools and tool_cooldown_until:
-                cooled = _tools_not_in_cooldown(
-                    iter_tools, tool_cooldown_until, iteration
-                )
+                cooled = _tools_not_in_cooldown(iter_tools, tool_cooldown_until, iteration)
                 removed = len(iter_tools) - len(cooled)
                 if removed:
                     logger.info(
@@ -14252,9 +13838,7 @@ async def run_agent_loop(
             # chat's ``/context`` command. It is read server-side only: the
             # published frame drops it (``chat_turn_stream.slim_frame``).
             _ctx_sized = _sized_messages(messages)
-            _ctx_buckets, _ctx_total = _context_breakdown_tokens(
-                messages, iter_tools, tool_chars_cache, _ctx_sized
-            )
+            _ctx_buckets, _ctx_total = _context_breakdown_tokens(messages, iter_tools, tool_chars_cache, _ctx_sized)
             # ``_transcript_chars(messages)``, from the weights just measured.
             _gate_chars = sum(size for _msg, _bucket, size in _ctx_sized)
             await _emit(
@@ -14278,9 +13862,7 @@ async def run_agent_loop(
                         system_sections=context_sections,
                         compaction={
                             "gate_tokens": _gate_chars // _CHARS_PER_TOKEN,
-                            "approaching_tokens": int(
-                                _compaction_trigger_chars * _CONTEXT_APPROACHING_SHARE
-                            )
+                            "approaching_tokens": int(_compaction_trigger_chars * _CONTEXT_APPROACHING_SHARE)
                             // _CHARS_PER_TOKEN,
                             "trigger_tokens": _compaction_trigger_chars // _CHARS_PER_TOKEN,
                             "target_tokens": _compaction_target_chars // _CHARS_PER_TOKEN,
@@ -14312,9 +13894,7 @@ async def run_agent_loop(
                 _iter_llm_timeout = _remaining_llm_timeout()
                 _usage_sink = StreamUsageSink()
                 try:
-                    _retry_tok = _lf_set_retry_observer(
-                        _lf_make_retry_observer(_gen_ctx)
-                    )
+                    _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_gen_ctx))
                     try:
                         response = await _streaming_chat(
                             llm,
@@ -14327,9 +13907,7 @@ async def run_agent_loop(
                             cancel_event=cancel_event,
                             structured_output=structured_output,
                             timeout=_iter_llm_timeout,
-                            on_stream_reset=_stripped_stream.on_restart(
-                                _retract_answer_stream
-                            ),
+                            on_stream_reset=_stripped_stream.on_restart(_retract_answer_stream),
                             usage_sink=_usage_sink,
                             trace_gen_ctx=_gen_ctx,
                             answer_cut=_stripped_stream,
@@ -14341,9 +13919,7 @@ async def run_agent_loop(
                     # The stream cut aborted a runaway: closed with the usage
                     # it reported, answered with the text shown, which the
                     # guard below ends on the notice.
-                    response = _end_cut_call(
-                        _gen_ctx, _cut_exc, _usage_sink, _merge_usage, model
-                    )
+                    response = _end_cut_call(_gen_ctx, _cut_exc, _usage_sink, _merge_usage, model)
                     _gen_ctx = None
                 except _CancelledMidCallError as _mc_exc:
                     # Mid-stream user cancel — produce the exact outcome of
@@ -14374,15 +13950,12 @@ async def run_agent_loop(
                     # Decide first so the iteration span below is labelled
                     # honestly: a retried iteration is NOT terminal.
                     _remaining_wall_clock = (
-                        wall_clock_deadline - time.monotonic()
-                        if wall_clock_deadline is not None
-                        else float("inf")
+                        wall_clock_deadline - time.monotonic() if wall_clock_deadline is not None else float("inf")
                     )
                     _will_retry_timeout = (
                         _llm_timeout_retries < _LLM_TIMEOUT_MAX_RETRIES
                         and _remaining_wall_clock
-                        > _LLM_TIMEOUT_RETRY_MIN_REMAINING_SECS
-                        + _LLM_TIMEOUT_RETRY_BACKOFF_SECS
+                        > _LLM_TIMEOUT_RETRY_MIN_REMAINING_SECS + _LLM_TIMEOUT_RETRY_BACKOFF_SECS
                     )
                     # Surface the timeout on the surrounding iteration
                     # span too — the ``finally`` block at the bottom of
@@ -14409,8 +13982,7 @@ async def run_agent_loop(
                         # instead of appending a duplicate answer.
                         await _emit(on_event, {"status": "stream_retract"})
                         logger.warning(
-                            "Streaming LLM call timed out after %.0fs at"
-                            " iteration %d — retrying (%d/%d) in %.0fs",
+                            "Streaming LLM call timed out after %.0fs at iteration %d — retrying (%d/%d) in %.0fs",
                             _iter_llm_timeout,
                             iteration + 1,
                             _llm_timeout_retries,
@@ -14463,9 +14035,7 @@ async def run_agent_loop(
                     _lf_gen_output = _build_generation_trace_output(
                         response,
                         captured_reasoning=(
-                            "".join(_current_generation_reasoning)
-                            if _current_generation_reasoning
-                            else None
+                            "".join(_current_generation_reasoning) if _current_generation_reasoning else None
                         ),
                     )
                     _lf_end_generation(
@@ -14486,9 +14056,7 @@ async def run_agent_loop(
                 # break to the backstop) — it never reaches another
                 # iteration, so a reset would be a dead store. A runaway is
                 # ended on the notice below, never continued.
-                if response.stop_reason == "max_tokens" and not _is_runaway(
-                    response.content or "", _stripped_stream
-                ):
+                if response.stop_reason == "max_tokens" and not _is_runaway(response.content or "", _stripped_stream):
                     try:
                         response = await _continue_truncated_response(
                             llm,
@@ -14529,8 +14097,7 @@ async def run_agent_loop(
                             }
                         )
                         logger.info(
-                            "Agent loop cancelled during max_tokens "
-                            "continuation at iteration %d",
+                            "Agent loop cancelled during max_tokens continuation at iteration %d",
                             iteration + 1,
                         )
                         return _cancelled_chat_response(model, accumulated_usage)
@@ -14553,9 +14120,7 @@ async def run_agent_loop(
                         _context_chars,
                     )
                     consecutive_empty_responses += 1
-                    messages.append(
-                        LLMMessage(role="system", content=_EMPTY_RESPONSE_RETRY)
-                    )
+                    messages.append(LLMMessage(role="system", content=_EMPTY_RESPONSE_RETRY))
                     # ``attempt`` drives the deterministic-fallback ratchet in
                     # _compact_for_empty_recovery; the counter was already
                     # incremented above, so subtract 1 to start the first empty
@@ -14584,17 +14149,13 @@ async def run_agent_loop(
                     _empty_retry_ctx = _lf_start_empty_retry_gen(
                         _iter_ctx,
                         model=model,
-                        delta_messages=[
-                            {"role": "system", "content": _EMPTY_RESPONSE_RETRY}
-                        ],
+                        delta_messages=[{"role": "system", "content": _EMPTY_RESPONSE_RETRY}],
                         # Counted after compaction, which rewrites the history.
                         prior_message_count=len(messages) - 1,
                         messages=messages,
                         metadata={"context_chars": _context_chars},
                     )
-                    _retry_tok = _lf_set_retry_observer(
-                        _lf_make_retry_observer(_empty_retry_ctx)
-                    )
+                    _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_empty_retry_ctx))
                     # Arm the reasoning buffer for the retry: the primary
                     # generation closed above and set it back to ``None``, so
                     # without this the retry's thinking deltas would reach the
@@ -14604,9 +14165,7 @@ async def run_agent_loop(
                     try:
                         try:
                             await _emit(on_event, {"status": "streaming"})
-                            _stripped_stream = _AnswerStreamCut(
-                                on_token, enabled=_degenerate_guard_on
-                            )
+                            _stripped_stream = _AnswerStreamCut(on_token, enabled=_degenerate_guard_on)
                             try:
                                 retry_resp = await _streaming_chat(
                                     llm,
@@ -14619,9 +14178,7 @@ async def run_agent_loop(
                                     cancel_event=cancel_event,
                                     structured_output=structured_output,
                                     timeout=_remaining_llm_timeout(),
-                                    on_stream_reset=_stripped_stream.on_restart(
-                                        _retract_answer_stream
-                                    ),
+                                    on_stream_reset=_stripped_stream.on_restart(_retract_answer_stream),
                                     usage_sink=_empty_retry_sink,
                                     trace_gen_ctx=_empty_retry_ctx,
                                     answer_cut=_stripped_stream,
@@ -14640,9 +14197,7 @@ async def run_agent_loop(
                                 )
                                 _empty_retry_ctx = None
                             else:
-                                _merge_usage(
-                                    retry_resp.usage, served_model=retry_resp.model or model
-                                )
+                                _merge_usage(retry_resp.usage, served_model=retry_resp.model or model)
                             _record_request_trace_metadata(_empty_retry_ctx, retry_resp)
                             retry_content = (retry_resp.content or "").strip()
                             if retry_content:
@@ -14680,16 +14235,12 @@ async def run_agent_loop(
                                             max_session_chars=max_session_chars,
                                             llm_extra=_llm_extra,
                                             merge_usage=_merge_usage,
-                                            stop=functools.partial(
-                                                _is_runaway, stream=_stripped_stream
-                                            ),
+                                            stop=functools.partial(_is_runaway, stream=_stripped_stream),
                                             new_on_thinking=_new_on_thinking if on_event else None,
                                             parent_iter_ctx=_empty_retry_ctx,
                                             cancel_event=cancel_event,
                                             llm_timeout=_remaining_llm_timeout(),
-                                            next_max_tokens=_reprice_call
-                                            if _call_sized()
-                                            else None,
+                                            next_max_tokens=_reprice_call if _call_sized() else None,
                                             answer_cut=_stripped_stream,
                                         )
                                     except _AnswerCutError:
@@ -14698,9 +14249,7 @@ async def run_agent_loop(
                                         retry_resp.stop_reason = "end_turn"
                                     await _say_budget_cut(retry_resp)
                                 if _is_runaway(retry_resp.content or "", _stripped_stream):
-                                    await _end_runaway(
-                                        retry_resp, _stripped_stream, on_token, shown=True
-                                    )
+                                    await _end_runaway(retry_resp, _stripped_stream, on_token, shown=True)
                                 logger.info(
                                     "Streaming empty-response retry succeeded: %d chars",
                                     len((retry_resp.content or "").strip()),
@@ -14708,17 +14257,13 @@ async def run_agent_loop(
                                 retry_resp.usage = accumulated_usage
                                 _with_limit_stop(
                                     retry_resp,
-                                    ITERATION_LIMIT_STOP_REASON
-                                    if _iteration_limit_strip
-                                    else None,
+                                    ITERATION_LIMIT_STOP_REASON if _iteration_limit_strip else None,
                                 )
                                 _iter_outcome.update(
                                     {
                                         "terminal": True,
                                         "stop_reason": retry_resp.stop_reason,
-                                        "content_preview": _trim_trace_text(
-                                            retry_resp.content or "", 500
-                                        ),
+                                        "content_preview": _trim_trace_text(retry_resp.content or "", 500),
                                         "empty_response_retry": True,
                                     }
                                 )
@@ -14746,12 +14291,9 @@ async def run_agent_loop(
                                 "— falling through to forced final answer"
                             )
                         except TimeoutError as _to_exc:
-                            _end_aborted_generation(
-                                _empty_retry_ctx, _to_exc, _empty_retry_sink, _merge_usage
-                            )
+                            _end_aborted_generation(_empty_retry_ctx, _to_exc, _empty_retry_sink, _merge_usage)
                             logger.error(
-                                "Streaming empty-response retry timed out — "
-                                "falling through to forced final answer"
+                                "Streaming empty-response retry timed out — falling through to forced final answer"
                             )
                         except asyncio.CancelledError as _empty_retry_exc:
                             _end_aborted_generation(
@@ -14762,9 +14304,7 @@ async def run_agent_loop(
                             )
                             raise
                         except _CancelledMidCallError as _mc_exc:
-                            _end_aborted_generation(
-                                _empty_retry_ctx, _mc_exc, _empty_retry_sink, _merge_usage
-                            )
+                            _end_aborted_generation(_empty_retry_ctx, _mc_exc, _empty_retry_sink, _merge_usage)
                             _iter_error = _mc_exc
                             _iter_outcome.update(
                                 {
@@ -14774,8 +14314,7 @@ async def run_agent_loop(
                                 }
                             )
                             logger.info(
-                                "Agent loop cancelled during streaming "
-                                "empty-response retry at iteration %d",
+                                "Agent loop cancelled during streaming empty-response retry at iteration %d",
                                 iteration + 1,
                             )
                             return _cancelled_chat_response(model, accumulated_usage)
@@ -14787,8 +14326,7 @@ async def run_agent_loop(
                                 _merge_usage,
                             )
                             logger.exception(
-                                "Streaming empty-response retry failed — "
-                                "falling through to forced final answer"
+                                "Streaming empty-response retry failed — falling through to forced final answer"
                             )
                     finally:
                         _lf_reset_retry_observer(_retry_tok)
@@ -14814,9 +14352,7 @@ async def run_agent_loop(
                         "llm_raw_response": llm_response_content,
                     },
                 )
-                logger.debug(
-                    "Agent loop completed (streamed) after %d iteration(s)", iteration + 1
-                )
+                logger.debug("Agent loop completed (streamed) after %d iteration(s)", iteration + 1)
                 if _is_runaway(response.content or "", _stripped_stream):
                     await _end_runaway(response, _stripped_stream, on_token, shown=True)
                 response.usage = accumulated_usage
@@ -14879,9 +14415,7 @@ async def run_agent_loop(
                 # Time to first token of a tool-calling generation: the
                 # provider's first content block (tool call included), not
                 # only the first text or thinking chunk the caller sees.
-                _usage_sink.bind_first_output(
-                    lambda _ctx=_gen_ctx: _lf_mark_first_output(_ctx)
-                )
+                _usage_sink.bind_first_output(lambda _ctx=_gen_ctx: _lf_mark_first_output(_ctx))
                 if on_token and iter_tools:
                     # Stream with tools — while the call is in flight we
                     # cannot know whether the text being produced is a
@@ -14907,9 +14441,7 @@ async def run_agent_loop(
                     # Flushed text streams through the degenerate-repetition
                     # stream cut: once a runaway is detected no further chunk
                     # is shown, and the guard ends the answer on the shown text.
-                    _answer_stream = _AnswerStreamCut(
-                        on_token, enabled=_degenerate_guard_on
-                    )
+                    _answer_stream = _AnswerStreamCut(on_token, enabled=_degenerate_guard_on)
                     _answer_stream.bind_call(_usage_sink)
 
                     async def _on_stream_token(
@@ -14961,9 +14493,7 @@ async def run_agent_loop(
                         temperature,
                         len(iter_tools),
                     )
-                    _retry_tok = _lf_set_retry_observer(
-                        _lf_make_retry_observer(_gen_ctx)
-                    )
+                    _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_gen_ctx))
                     # Cap to the remaining wall-clock budget (P1.1).
                     _iter_llm_timeout = _remaining_llm_timeout()
                     # A text file the model starts writing is shown live in
@@ -15011,9 +14541,7 @@ async def run_agent_loop(
                         temperature,
                         len(iter_tools) if iter_tools else 0,
                     )
-                    _retry_tok = _lf_set_retry_observer(
-                        _lf_make_retry_observer(_gen_ctx)
-                    )
+                    _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_gen_ctx))
                     # Cap to the remaining wall-clock budget (P1.1).
                     _iter_llm_timeout = _remaining_llm_timeout()
                     try:
@@ -15035,9 +14563,7 @@ async def run_agent_loop(
                 _lf_gen_output = _build_generation_trace_output(
                     response,
                     captured_reasoning=(
-                        "".join(_current_generation_reasoning)
-                        if _current_generation_reasoning
-                        else None
+                        "".join(_current_generation_reasoning) if _current_generation_reasoning else None
                     ),
                 )
                 _lf_end_generation(
@@ -15082,9 +14608,7 @@ async def run_agent_loop(
                 # generating, its generation closes with the usage reported so
                 # far, and the answer is the text shown, without tool calls,
                 # which the degenerate-repetition guard below ends the run on.
-                response = _end_cut_call(
-                    _gen_ctx, _cut_exc, _usage_sink, _merge_usage, model
-                )
+                response = _end_cut_call(_gen_ctx, _cut_exc, _usage_sink, _merge_usage, model)
                 _gen_ctx = None
                 # The cut request carried the whole transcript, as a returned
                 # one does: the file-recovery guard reads it, its results are
@@ -15106,15 +14630,11 @@ async def run_agent_loop(
                 # first so the iteration span below is labelled honestly:
                 # a retried iteration is NOT terminal.
                 _remaining_wall_clock = (
-                    wall_clock_deadline - time.monotonic()
-                    if wall_clock_deadline is not None
-                    else float("inf")
+                    wall_clock_deadline - time.monotonic() if wall_clock_deadline is not None else float("inf")
                 )
                 _will_retry_timeout = (
                     _llm_timeout_retries < _LLM_TIMEOUT_MAX_RETRIES
-                    and _remaining_wall_clock
-                    > _LLM_TIMEOUT_RETRY_MIN_REMAINING_SECS
-                    + _LLM_TIMEOUT_RETRY_BACKOFF_SECS
+                    and _remaining_wall_clock > _LLM_TIMEOUT_RETRY_MIN_REMAINING_SECS + _LLM_TIMEOUT_RETRY_BACKOFF_SECS
                 )
                 # Surface the timeout on the iteration span (closed in
                 # the outer ``finally``) too — without populating
@@ -15141,8 +14661,7 @@ async def run_agent_loop(
                     if on_token and iter_tools and _st_flushed:
                         await _emit(on_event, {"status": "stream_retract"})
                     logger.warning(
-                        "LLM call timed out after %.0fs at iteration %d — retrying"
-                        " (%d/%d) in %.0fs",
+                        "LLM call timed out after %.0fs at iteration %d — retrying (%d/%d) in %.0fs",
                         _iter_llm_timeout,
                         iteration + 1,
                         _llm_timeout_retries,
@@ -15206,22 +14725,16 @@ async def run_agent_loop(
 
             _ctx_chars = _transcript_chars(messages)
             _resp_len = len(response.content or "")
-            _tool_names = (
-                [tc.name for tc in response.tool_calls] if response.tool_calls else []
-            )
+            _tool_names = [tc.name for tc in response.tool_calls] if response.tool_calls else []
             logger.info(
-                "Agent loop iter %d: context=%d chars, response=%d chars, "
-                "tool_calls=%s, has_thinking=%s",
+                "Agent loop iter %d: context=%d chars, response=%d chars, tool_calls=%s, has_thinking=%s",
                 iteration + 1,
                 _ctx_chars,
                 _resp_len,
                 _tool_names or "none (final answer)",
                 bool(response.thinking),
             )
-            if (
-                response.tool_calls
-                and _is_runaway(response.content or "", _answer_stream)
-            ):
+            if response.tool_calls and _is_runaway(response.content or "", _answer_stream):
                 # A runaway ends the run, tool calls or not: they are not run,
                 # and the tool-free path below ends the answer on the notice.
                 # Gemini replays its raw parts instead of the content, so they
@@ -15243,9 +14756,7 @@ async def run_agent_loop(
                 _iter_had_error = tool_errors_observed > _activity_err_seen
                 _activity_err_seen = tool_errors_observed
                 try:
-                    await on_iteration_activity(
-                        iteration + 1, list(_tool_names), _iter_had_error
-                    )
+                    await on_iteration_activity(iteration + 1, list(_tool_names), _iter_had_error)
                 except Exception:
                     logger.debug(
                         "on_iteration_activity callback raised (non-fatal)",
@@ -15407,9 +14918,7 @@ async def run_agent_loop(
                 messages.append(
                     LLMMessage(
                         role="system",
-                        content=_build_truncated_tool_call_retry(
-                            remaining_iterations=_remaining
-                        ),
+                        content=_build_truncated_tool_call_retry(remaining_iterations=_remaining),
                     )
                 )
                 continue
@@ -15430,9 +14939,7 @@ async def run_agent_loop(
                         iteration + 1,
                         _context_chars,
                     )
-                    messages.append(
-                        LLMMessage(role="system", content=_EMPTY_RESPONSE_RETRY)
-                    )
+                    messages.append(LLMMessage(role="system", content=_EMPTY_RESPONSE_RETRY))
                     # An empty turn on a large context is the model signalling
                     # it lost focus on an oversized history. Rather than
                     # re-sending the same oversized prompt, distil
@@ -15464,17 +14971,13 @@ async def run_agent_loop(
                     _empty_retry_ctx = _lf_start_empty_retry_gen(
                         _iter_ctx,
                         model=model,
-                        delta_messages=[
-                            {"role": "system", "content": _EMPTY_RESPONSE_RETRY}
-                        ],
+                        delta_messages=[{"role": "system", "content": _EMPTY_RESPONSE_RETRY}],
                         # Counted after compaction, which rewrites the history.
                         prior_message_count=len(messages) - 1,
                         messages=messages,
                         metadata={"context_chars": _context_chars},
                     )
-                    _retry_tok = _lf_set_retry_observer(
-                        _lf_make_retry_observer(_empty_retry_ctx)
-                    )
+                    _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_empty_retry_ctx))
                     # Arm the reasoning buffer for the retry (see the streaming
                     # empty-response retry above for why this is needed).
                     _current_generation_reasoning = []
@@ -15485,9 +14988,7 @@ async def run_agent_loop(
                             _retry_llm_timeout = _remaining_llm_timeout()
                             if on_token:
                                 await _emit(on_event, {"status": "streaming"})
-                                _answer_stream = _AnswerStreamCut(
-                                    on_token, enabled=_degenerate_guard_on
-                                )
+                                _answer_stream = _AnswerStreamCut(on_token, enabled=_degenerate_guard_on)
                                 try:
                                     retry_resp = await _streaming_chat(
                                         llm,
@@ -15500,9 +15001,7 @@ async def run_agent_loop(
                                         structured_output=structured_output,
                                         cancel_event=cancel_event,
                                         timeout=_retry_llm_timeout,
-                                        on_stream_reset=_answer_stream.on_restart(
-                                            _retract_answer_stream
-                                        ),
+                                        on_stream_reset=_answer_stream.on_restart(_retract_answer_stream),
                                         usage_sink=_empty_retry_sink,
                                         trace_gen_ctx=_empty_retry_ctx,
                                         answer_cut=_answer_stream,
@@ -15539,9 +15038,7 @@ async def run_agent_loop(
                                     cancel_event,
                                     timeout=_retry_llm_timeout,
                                 )
-                                _merge_usage(
-                                    retry_resp.usage, served_model=retry_resp.model or model
-                                )
+                                _merge_usage(retry_resp.usage, served_model=retry_resp.model or model)
                             _record_request_trace_metadata(_empty_retry_ctx, retry_resp)
                             retry_content = (retry_resp.content or "").strip()
                             if retry_content:
@@ -15606,9 +15103,7 @@ async def run_agent_loop(
                                 # though the empties are no longer
                                 # consecutive.
                                 consecutive_empty_responses = 0
-                                _iter_outcome.update(
-                                    {"empty_response_retry": True}
-                                )
+                                _iter_outcome.update({"empty_response_retry": True})
                                 if on_token:
                                     # The rescue streamed its full text live
                                     # (plain streaming, no hold-back window),
@@ -15648,9 +15143,7 @@ async def run_agent_loop(
                                 # usage counters instead of letting the
                                 # rescue's figures replace the primary's.
                                 _pending_rescue_usage = dict(_primary_trace_usage)
-                                _sum_usage_into(
-                                    _pending_rescue_usage, retry_resp.usage
-                                )
+                                _sum_usage_into(_pending_rescue_usage, retry_resp.usage)
                                 _rescue_trace_pending = True
                             else:
                                 # An empty retry still has reasoning worth
@@ -15673,10 +15166,7 @@ async def run_agent_loop(
                                     level="WARNING",
                                 )
                                 consecutive_empty_responses += 1
-                                if (
-                                    consecutive_empty_responses
-                                    < _MAX_CONSECUTIVE_EMPTY_RESPONSES
-                                ):
+                                if consecutive_empty_responses < _MAX_CONSECUTIVE_EMPTY_RESPONSES:
                                     # Don't bail to the forced-final-answer
                                     # backstop at iteration 2. Escalate
                                     # with a firmer instruction and keep
@@ -15730,12 +15220,9 @@ async def run_agent_loop(
                             # matches the convention used by the
                             # streaming-LLM and iteration-span sites
                             # in this file.
-                            _end_aborted_generation(
-                                _empty_retry_ctx, _to_exc, _empty_retry_sink, _merge_usage
-                            )
+                            _end_aborted_generation(_empty_retry_ctx, _to_exc, _empty_retry_sink, _merge_usage)
                             logger.error(
-                                "Empty-response retry timed out after %.0fs — "
-                                "falling through to forced final answer",
+                                "Empty-response retry timed out after %.0fs — falling through to forced final answer",
                                 _retry_llm_timeout,
                             )
                             break
@@ -15761,9 +15248,7 @@ async def run_agent_loop(
                             # produce the exact outcome of the iteration-start
                             # cancellation check instead of falling through
                             # to the forced-final-answer backstop.
-                            _end_aborted_generation(
-                                _empty_retry_ctx, _mc_exc, _empty_retry_sink, _merge_usage
-                            )
+                            _end_aborted_generation(_empty_retry_ctx, _mc_exc, _empty_retry_sink, _merge_usage)
                             _iter_error = _mc_exc
                             _iter_outcome.update(
                                 {
@@ -15773,8 +15258,7 @@ async def run_agent_loop(
                                 }
                             )
                             logger.info(
-                                "Agent loop cancelled during empty-response "
-                                "retry at iteration %d",
+                                "Agent loop cancelled during empty-response retry at iteration %d",
                                 iteration + 1,
                             )
                             return _cancelled_chat_response(model, accumulated_usage)
@@ -15789,10 +15273,7 @@ async def run_agent_loop(
                                 _empty_retry_sink,
                                 _merge_usage,
                             )
-                            logger.exception(
-                                "Empty-response retry failed — "
-                                "falling through to forced final answer"
-                            )
+                            logger.exception("Empty-response retry failed — falling through to forced final answer")
                             break
                     finally:
                         _lf_reset_retry_observer(_retry_tok)
@@ -15889,8 +15370,7 @@ async def run_agent_loop(
                             }
                         )
                         logger.info(
-                            "Agent loop cancelled during max_tokens "
-                            "continuation at iteration %d",
+                            "Agent loop cancelled during max_tokens continuation at iteration %d",
                             iteration + 1,
                         )
                         return _cancelled_chat_response(model, accumulated_usage)
@@ -15919,9 +15399,7 @@ async def run_agent_loop(
                             "llm_usage": _pending_rescue_usage,
                             "llm_system_prompt": _retry_sys_prompt,
                             "llm_user_prompt": _retry_user_prompt,
-                            "llm_raw_response": _trim_trace_text(
-                                response.content or "", 80_000
-                            ),
+                            "llm_raw_response": _trim_trace_text(response.content or "", 80_000),
                             "empty_response_retry": True,
                         },
                     )
@@ -15955,9 +15433,7 @@ async def run_agent_loop(
                 _spawned_ids = collect_spawned_task_ids(messages)
                 if _spawned_ids and wait_condition is not None:
                     try:
-                        _all_done, _spawn_statuses = await wait_condition(
-                            _spawned_ids
-                        )
+                        _all_done, _spawn_statuses = await wait_condition(_spawned_ids)
                     except Exception:
                         logger.debug(
                             "Agent loop: could not read spawned-task statuses",
@@ -15968,8 +15444,7 @@ async def run_agent_loop(
                         _live_spawned = [
                             tid
                             for tid in _spawned_ids
-                            if _spawn_statuses.get(tid, "unknown")
-                            not in _TASK_TERMINAL_STATUSES
+                            if _spawn_statuses.get(tid, "unknown") not in _TASK_TERMINAL_STATUSES
                         ]
                 elif _spawned_ids:
                     _live_spawned = list(_spawned_ids)
@@ -16069,9 +15544,7 @@ async def run_agent_loop(
                         )
                         if on_token:
                             if _answer_flushed:
-                                if deliver_segments and (
-                                    response.content or ""
-                                ).strip():
+                                if deliver_segments and (response.content or "").strip():
                                     # The flushed report becomes a completed
                                     # segment; the park message then
                                     # streams as this turn's own final
@@ -16086,9 +15559,7 @@ async def run_agent_loop(
                                         },
                                     )
                                 else:
-                                    await _emit(
-                                        on_event, {"status": "stream_retract"}
-                                    )
+                                    await _emit(on_event, {"status": "stream_retract"})
                             await _emit(on_event, {"status": "streaming"})
                             await _stream_text_chunked(on_token, _park_content)
                         from app.llm.base import ChatResponse
@@ -16121,9 +15592,7 @@ async def run_agent_loop(
                             await _emit(on_event, {"status": "stream_retract"})
                     _implicit_id = f"implicit-wait-{iteration + 1}"
                     _implicit_args = {
-                        "duration": format_wait_duration(
-                            int(_wait_policy.per_call_seconds)
-                        ),
+                        "duration": format_wait_duration(int(_wait_policy.per_call_seconds)),
                         "until": ",".join(_live_spawned),
                         "reason": "open background tasks",
                     }
@@ -16144,9 +15613,7 @@ async def run_agent_loop(
                         )
                     )
 
-                    _implicit_card = _WaitCard(
-                        wait_condition, _live_spawned, on_event, WAIT_TOOL_NAME
-                    )
+                    _implicit_card = _WaitCard(wait_condition, _live_spawned, on_event, WAIT_TOOL_NAME)
 
                     async def _announce_implicit_wait(
                         grant, _args=_implicit_args, _iter=iteration, _card=_implicit_card
@@ -16174,9 +15641,7 @@ async def run_agent_loop(
                                 "reason": _args.get("reason"),
                                 "until": _args.get("until"),
                                 "items": await _card.items(),
-                                "remaining_wait_seconds": round(
-                                    _wait_budget.remaining_total(), 1
-                                ),
+                                "remaining_wait_seconds": round(_wait_budget.remaining_total(), 1),
                             },
                         )
 
@@ -16305,14 +15770,8 @@ async def run_agent_loop(
                             "reason": "leaked_tool_call_continuation",
                         },
                     )
-                    messages.append(
-                        LLMMessage(role="assistant", content=response.content or "")
-                    )
-                    messages.append(
-                        LLMMessage(
-                            role="system", content=_LEAKED_TOOL_CALL_NUDGE
-                        )
-                    )
+                    messages.append(LLMMessage(role="assistant", content=response.content or ""))
+                    messages.append(LLMMessage(role="system", content=_LEAKED_TOOL_CALL_NUDGE))
                     continue
 
                 # ── Stall guard: narration without execution ──────────────
@@ -16395,12 +15854,8 @@ async def run_agent_loop(
                     # deliberately excluded from the user-facing result summary
                     # (see ``select_best_result_summary``) so the retracted
                     # checkpoint never becomes the deliverable.
-                    messages.append(
-                        LLMMessage(role="assistant", content=response.content or "")
-                    )
-                    messages.append(
-                        LLMMessage(role="system", content=_STALL_CONTINUATION_NUDGE)
-                    )
+                    messages.append(LLMMessage(role="assistant", content=response.content or ""))
+                    messages.append(LLMMessage(role="system", content=_STALL_CONTINUATION_NUDGE))
                     continue
 
                 # ── Steering resume-promise guard ─────────────────────────
@@ -16477,12 +15932,8 @@ async def run_agent_loop(
                     # Keep the promise in the working transcript (provider
                     # pairing stays valid: plain assistant text, no tool
                     # calls), then inject the one-shot nudge and loop.
-                    messages.append(
-                        LLMMessage(role="assistant", content=response.content or "")
-                    )
-                    messages.append(
-                        LLMMessage(role="system", content=_RESUME_PROMISE_NUDGE)
-                    )
+                    messages.append(LLMMessage(role="assistant", content=response.content or ""))
+                    messages.append(LLMMessage(role="system", content=_RESUME_PROMISE_NUDGE))
                     continue
 
                 # ── Friction finalisation guard (#8528) ─────────────────────
@@ -16524,9 +15975,7 @@ async def run_agent_loop(
                             on_event,
                             {"status": "composing", "reason": "frictions_continuation"},
                         )
-                        messages.append(
-                            LLMMessage(role="assistant", content=response.content or "")
-                        )
+                        messages.append(LLMMessage(role="assistant", content=response.content or ""))
                         messages.append(LLMMessage(role="system", content=_friction_line))
                         continue
 
@@ -16536,9 +15985,7 @@ async def run_agent_loop(
                     response,
                     ITERATION_LIMIT_STOP_REASON if _iteration_limit_strip else None,
                 )
-                if on_token and response.content and (
-                    not _used_stream_tools or not _answer_flushed
-                ):
+                if on_token and response.content and (not _used_stream_tools or not _answer_flushed):
                     # The answer never reached the live stream: either the
                     # call wasn't streamed at all, or it was short enough to
                     # stay inside the hold-back window.  Stream it now.
@@ -16627,30 +16074,18 @@ async def run_agent_loop(
                 # canonicalising in THIS name space first (``_ExecutorNameMap``),
                 # so the gate and the executor always agree on which tool a
                 # call denotes.
-                _active_tool_names = [
-                    tc.name for tc in tool_calls if tc.name != LOAD_TOOLS_TOOL_NAME
-                ]
+                _active_tool_names = [tc.name for tc in tool_calls if tc.name != LOAD_TOOLS_TOOL_NAME]
                 tool_gate.touch(_active_tool_names)
-                _batch_protect: set[str] = set(
-                    tool_gate.groups_in_use(_active_tool_names)
-                )
-            if tool_gate is not None and any(
-                tc.name == LOAD_TOOLS_TOOL_NAME for tc in tool_calls
-            ):
-                meta_calls = [
-                    tc for tc in tool_calls if tc.name == LOAD_TOOLS_TOOL_NAME
-                ]
+                _batch_protect: set[str] = set(tool_gate.groups_in_use(_active_tool_names))
+            if tool_gate is not None and any(tc.name == LOAD_TOOLS_TOOL_NAME for tc in tool_calls):
+                meta_calls = [tc for tc in tool_calls if tc.name == LOAD_TOOLS_TOOL_NAME]
                 for meta_tc in meta_calls:
-                    requested = _as_str_list(
-                        meta_tc.arguments.get("groups") if meta_tc.arguments else None
-                    )
+                    requested = _as_str_list(meta_tc.arguments.get("groups") if meta_tc.arguments else None)
                     # Tool names are passed through in the LLM-visible form the
                     # model saw them in (the gate indexes the sanitised
                     # definitions — see the touch above); the partial-reveal
                     # listing the model copies them from is in that same space.
-                    requested_tools = _as_str_list(
-                        meta_tc.arguments.get("tools") if meta_tc.arguments else None
-                    )
+                    requested_tools = _as_str_list(meta_tc.arguments.get("tools") if meta_tc.arguments else None)
                     _search_raw = meta_tc.arguments.get("search") if meta_tc.arguments else None
                     _search_query = _search_raw.strip() if isinstance(_search_raw, str) else ""
                     await _emit(
@@ -16661,9 +16096,7 @@ async def run_agent_loop(
                             "iteration": iteration + 1,
                         },
                     )
-                    _reveal = tool_gate.reveal(
-                        requested, requested_tools, protect=_batch_protect
-                    )
+                    _reveal = tool_gate.reveal(requested, requested_tools, protect=_batch_protect)
                     # ``search`` is read-only and composes with the loads
                     # above: scoped to the requested groups when any were
                     # given.  A search-only call gets ONLY the search text —
@@ -16685,18 +16118,14 @@ async def run_agent_loop(
                     # "(unknown: none)" on every healthy reveal is just noise.
                     _reveal_notes = [
                         f"partial: {_reveal.partial}" if _reveal.partial else "",
-                        f"at capacity: {_reveal.at_capacity}"
-                        if _reveal.at_capacity
-                        else "",
+                        f"at capacity: {_reveal.at_capacity}" if _reveal.at_capacity else "",
                         f"by name: {_reveal.pinned}" if _reveal.pinned else "",
                         f"unloaded: {_reveal.evicted}" if _reveal.evicted else "",
                         f"trimmed: {_reveal.trimmed}" if _reveal.trimmed else "",
                         f"displaced: {_reveal.displaced}" if _reveal.displaced else "",
                         f"no room: {_reveal.no_room}" if _reveal.no_room else "",
                         f"unknown group(s): {_reveal.unknown}" if _reveal.unknown else "",
-                        f"unknown tool(s): {_reveal.unknown_tools}"
-                        if _reveal.unknown_tools
-                        else "",
+                        f"unknown tool(s): {_reveal.unknown_tools}" if _reveal.unknown_tools else "",
                         f"search: {_search_query!r}" if _search_query else "",
                     ]
                     # The first load the tool budget cuts down is a warning, once per run:
@@ -16731,9 +16160,7 @@ async def run_agent_loop(
                             "tool": LOAD_TOOLS_TOOL_NAME,
                             "success": True,
                             "tool_input": _serialize_tool_arguments(meta_tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(
-                                meta_tc.arguments
-                            ),
+                            "tool_input_full": _serialize_tool_arguments_full(meta_tc.arguments),
                             "tool_output": _trim_trace_text(meta_result, 30_000),
                             "tool_output_full": meta_result,
                         },
@@ -16744,9 +16171,7 @@ async def run_agent_loop(
                 # shrink (a reveal may unload the least recently used group),
                 # so this is "what is offered now", not a monotonic union.
                 _lf_update_trace_tools(_root_trace_ctx, tool_gate.visible_tools())
-                tool_calls = [
-                    tc for tc in tool_calls if tc.name != LOAD_TOOLS_TOOL_NAME
-                ]
+                tool_calls = [tc for tc in tool_calls if tc.name != LOAD_TOOLS_TOOL_NAME]
                 if not tool_calls:
                     # Nothing else to run this turn — loop so the next LLM call
                     # sees the newly-revealed tools.
@@ -17124,8 +16549,7 @@ async def run_agent_loop(
             if _budget_dropped and _budget is not None:
                 _budget_notice = _format_tool_budget_refusal(_budget)
                 logger.warning(
-                    "Agent loop per-run tool-call budget: %d of %d call(s) in this "
-                    "batch not executed (%s)",
+                    "Agent loop per-run tool-call budget: %d of %d call(s) in this batch not executed (%s)",
                     len(_budget_dropped),
                     len(_budget_dropped) + len(tool_calls),
                     _budget.snapshot(),
@@ -17137,9 +16561,7 @@ async def run_agent_loop(
                         arguments=_shown_arguments(tc),
                         parent_ctx=_iter_ctx,
                     )
-                    _lf_end_tool_span(
-                        _bd_tool_ctx, is_error=True, error=_budget_notice, error_kind="budget"
-                    )
+                    _lf_end_tool_span(_bd_tool_ctx, is_error=True, error=_budget_notice, error_kind="budget")
                     # Answered, never executed. Deliberately NOT tracked as a
                     # tool failure (no failure brake, no cooldown) and never
                     # screened by the loop breaker: the tool did nothing wrong.
@@ -17240,9 +16662,7 @@ async def run_agent_loop(
                     # a bare ``current + N`` the tool would come back one
                     # iteration early (N-1 suppressed iterations).
                     if is_rate_limit_error(result_content):
-                        cooldown_end = (
-                            current_iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
-                        )
+                        cooldown_end = current_iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
                         if cooldown_end > tool_cooldown_until.get(tool_name, -1):
                             tool_cooldown_until[tool_name] = cooldown_end
                         logger.warning(
@@ -17255,14 +16675,11 @@ async def run_agent_loop(
                     # or "permission denied" (a 404 detail) is not an auth
                     # failure and keeps the normal error handling.
                     elif is_auth_failure_result(result_content):
-                        cooldown_end = (
-                            current_iteration + _AUTH_FAILURE_COOLDOWN_ITERS + 1
-                        )
+                        cooldown_end = current_iteration + _AUTH_FAILURE_COOLDOWN_ITERS + 1
                         if cooldown_end > tool_cooldown_until.get(tool_name, -1):
                             tool_cooldown_until[tool_name] = cooldown_end
                         logger.warning(
-                            "Tool '%s' hit auth/permission failure — on cooldown "
-                            "until iteration %d",
+                            "Tool '%s' hit auth/permission failure — on cooldown until iteration %d",
                             tool_name,
                             tool_cooldown_until[tool_name] + 1,
                         )
@@ -17351,9 +16768,7 @@ async def run_agent_loop(
                         tc.id,
                     )
                 else:
-                    _validation_error = validate_tool_arguments(
-                        tc.name, tc.arguments, _tc_schema
-                    )
+                    _validation_error = validate_tool_arguments(tc.name, tc.arguments, _tc_schema)
                     if _validation_error is None:
                         _valid_calls.append(tc)
                         continue
@@ -17386,9 +16801,7 @@ async def run_agent_loop(
                         name=tc.name,
                     )
                 )
-                _track_tool_result(
-                    tc.name, is_error=True, result_content=_validation_error
-                )
+                _track_tool_result(tc.name, is_error=True, result_content=_validation_error)
                 await _emit(
                     on_event,
                     {
@@ -17487,9 +16900,7 @@ async def run_agent_loop(
                     arguments=_shown_arguments(tc),
                     parent_ctx=_iter_ctx,
                 )
-                _lf_end_tool_span(
-                    _lb_tool_ctx, is_error=True, error=_refusal, error_kind="loop_breaker"
-                )
+                _lf_end_tool_span(_lb_tool_ctx, is_error=True, error=_refusal, error_kind="loop_breaker")
                 messages.append(
                     LLMMessage(
                         role="tool",
@@ -17562,9 +16973,7 @@ async def run_agent_loop(
                             "success": True,
                             "coalesced_into": _leader_tc.id,
                             "tool_input": _serialize_tool_arguments(_absorbed_tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(
-                                _absorbed_tc.arguments
-                            ),
+                            "tool_input_full": _serialize_tool_arguments_full(_absorbed_tc.arguments),
                             "tool_output": _merged_note,
                             "tool_output_full": _merged_note,
                         },
@@ -17923,9 +17332,7 @@ async def run_agent_loop(
                 if on_token:
                     await _emit(on_event, {"status": "streaming"})
                     await _stream_text_chunked(on_token, _handoff_content)
-                return _waiting_on_tasks_response(
-                    model, accumulated_usage, _handoff, _handoff_content
-                )
+                return _waiting_on_tasks_response(model, accumulated_usage, _handoff, _handoff_content)
 
             if _wait_definition is not None and any(
                 _tool_name_map.get(tc.name, tc.name) == WAIT_TOOL_NAME for tc in tool_calls
@@ -17973,9 +17380,7 @@ async def run_agent_loop(
                     # re-waited on pre-existing tasks: then answer the
                     # user instead of re-parking (falls through to a tool-free
                     # final-answer round).
-                    if _handoff_ids and not _should_answer_user_instead_of_park(
-                        _handoff_ids
-                    ):
+                    if _handoff_ids and not _should_answer_user_instead_of_park(_handoff_ids):
                         _handoff_content = await build_waiting_on_tasks_message(
                             messages,
                             _handoff_ids,
@@ -17985,9 +17390,7 @@ async def run_agent_loop(
                         if on_token:
                             await _emit(on_event, {"status": "streaming"})
                             await _stream_text_chunked(on_token, _handoff_content)
-                        return _waiting_on_tasks_response(
-                            model, accumulated_usage, _handoff_ids, _handoff_content
-                        )
+                        return _waiting_on_tasks_response(model, accumulated_usage, _handoff_ids, _handoff_content)
                     if _handoff_ids:
                         await _arm_answer_after_park(_handoff_ids)
                     # A round that really paused is refunded (a refused or
@@ -18050,9 +17453,7 @@ async def run_agent_loop(
                     # did the careful thing.
                     _paused_at = time.monotonic()
                     try:
-                        _decisions = await _race_cancellation(
-                            request_approval(_proposals), cancel_event
-                        )
+                        _decisions = await _race_cancellation(request_approval(_proposals), cancel_event)
                     except _CancelledMidCallError as _mc_exc:
                         _iter_error = _mc_exc
                         _decisions = None
@@ -18084,8 +17485,7 @@ async def run_agent_loop(
                             }
                         )
                         logger.info(
-                            "Approval wait ended by a cancel at iteration %d — "
-                            "no proposed tool runs",
+                            "Approval wait ended by a cancel at iteration %d — no proposed tool runs",
                             iteration + 1,
                         )
                         return _cancelled_chat_response(model, accumulated_usage)
@@ -18095,9 +17495,7 @@ async def run_agent_loop(
                     # call whose verdict is not recognisably an approval would
                     # hand it a free pass on the way through.
                     _approved_now = {
-                        cid
-                        for cid, d in (_decisions or {}).items()
-                        if is_approval((d or {}).get("decision"))
+                        cid for cid, d in (_decisions or {}).items() if is_approval((d or {}).get("decision"))
                     }
                     # Approved calls must not re-gate on the way through.
                     _bypass = getattr(executor, "bypass_approval_for", None)
@@ -18142,9 +17540,7 @@ async def run_agent_loop(
                 elif _proposals:
                     _names = ", ".join(p["tool_name"] for p in _proposals)
                     raise HumanInputRequestedError(
-                        question=(
-                            f"Approval required before running: {_names}"
-                        ),
+                        question=(f"Approval required before running: {_names}"),
                         # First gated call, for compatibility with consumers
                         # that read a single id. Resume matches on the id inside
                         # each proposal, never on this one or on a tool name.
@@ -18278,8 +17674,10 @@ async def run_agent_loop(
                 try:
                     # The cap the result gets, for a tool that pages its own
                     # answer; the task below copies it.
-                    with limiting_tool_results(max_tool_result_chars), spending_for_tool(_tool_spend), timing_tool_call(
-                        _tc_timeout
+                    with (
+                        limiting_tool_results(max_tool_result_chars),
+                        spending_for_tool(_tool_spend),
+                        timing_tool_call(_tc_timeout),
                     ):
                         result = await _race_cancellation(
                             _await_with_heartbeat(
@@ -18311,8 +17709,7 @@ async def run_agent_loop(
                         }
                     )
                     logger.info(
-                        "Tool '%s' aborted mid-execution — request cancelled "
-                        "by user (id=%s)",
+                        "Tool '%s' aborted mid-execution — request cancelled by user (id=%s)",
                         tc.name,
                         tc.id,
                     )
@@ -18428,9 +17825,7 @@ async def run_agent_loop(
                         format_exception_message(exc),
                         exc_info=True,
                     )
-                    content = (
-                        f"Error executing tool: {format_exception_message(exc)}"
-                    )
+                    content = f"Error executing tool: {format_exception_message(exc)}"
                     messages.append(
                         LLMMessage(
                             role="tool",
@@ -18486,42 +17881,27 @@ async def run_agent_loop(
                         tool_name_map=_tool_name_map,
                         output_schema=finalize_output_schema or structured_output,
                     )
-                    if (
-                        isinstance(finalize_on_tool, dict)
-                        and _terminal_decision.reason != "not_configured"
-                    ):
+                    if isinstance(finalize_on_tool, dict) and _terminal_decision.reason != "not_configured":
                         _decision_meta = {
                             "agent.terminal_tool_decision": _terminal_decision.reason,
                             "agent.terminal_tool": tc.name,
-                            _LF_FINAL_LLM_CALL_SKIPPED_KEY: (
-                                _terminal_decision.final_content is not None
-                            ),
+                            _LF_FINAL_LLM_CALL_SKIPPED_KEY: (_terminal_decision.final_content is not None),
                         }
                         if _terminal_decision.detail:
-                            _decision_meta["agent.terminal_tool_decision_detail"] = (
-                                _terminal_decision.detail[:500]
-                            )
+                            _decision_meta["agent.terminal_tool_decision_detail"] = _terminal_decision.detail[:500]
                         _lf_enrich_trace_metadata(_tool_ctx, _decision_meta)
                     _lf_end_tool_span(
                         _tool_ctx,
                         output={
                             "is_error": bool(result.is_error),
-                            "content": _truncate_tool_result(
-                                result.content, max_tool_result_chars
-                            ),
+                            "content": _truncate_tool_result(result.content, max_tool_result_chars),
                             "files_count": len(result.files or []),
-                            **(
-                                {"files": _lf_serialize_file_refs(result.files)}
-                                if result.files
-                                else {}
-                            ),
+                            **({"files": _lf_serialize_file_refs(result.files)} if result.files else {}),
                         },
                         is_error=bool(result.is_error),
                     )
                     _log_tool_result(tc, result, _probe_reasons.get(tc.id))
-                    content = _truncate_tool_result(
-                        result.content, max_tool_result_chars
-                    )
+                    content = _truncate_tool_result(result.content, max_tool_result_chars)
                     content = _with_ctem_permission_note(tc, result, content)
                     content = await _with_read_back(tc, result, content)
                     content = _with_receipts(content, _session_receipts.get(tc.id))
@@ -18546,17 +17926,12 @@ async def run_agent_loop(
                     # A trusted validator/finalizer can end the loop before
                     # its result is appended to history, avoiding the next
                     # LLM call that would only re-emit the same JSON.
-                    if (
-                        isinstance(finalize_on_tool, dict)
-                        and _terminal_decision.reason != "not_configured"
-                    ):
+                    if isinstance(finalize_on_tool, dict) and _terminal_decision.reason != "not_configured":
                         logger.info(
                             "Terminal tool decision for '%s': %s%s",
                             tc.name,
                             _terminal_decision.reason,
-                            f" ({_terminal_decision.detail})"
-                            if _terminal_decision.detail
-                            else "",
+                            f" ({_terminal_decision.detail})" if _terminal_decision.detail else "",
                         )
                         _iter_outcome.update(
                             {
@@ -18565,9 +17940,7 @@ async def run_agent_loop(
                             }
                         )
                         if _terminal_decision.detail:
-                            _iter_outcome["terminal_tool_decision_detail"] = (
-                                _terminal_decision.detail[:500]
-                            )
+                            _iter_outcome["terminal_tool_decision_detail"] = _terminal_decision.detail[:500]
                         await _emit(
                             on_event,
                             {
@@ -18579,8 +17952,7 @@ async def run_agent_loop(
                         )
                     if _terminal_decision.final_content is not None:
                         logger.info(
-                            "Agent loop: tool '%s' produced terminal output; "
-                            "final LLM call skipped",
+                            "Agent loop: tool '%s' produced terminal output; final LLM call skipped",
                             tc.name,
                         )
                         from app.llm.base import ChatResponse as _FinalizeResp
@@ -18653,9 +18025,7 @@ async def run_agent_loop(
                     await _record_send(tc, result)
                     _admit_tool_result_images(messages[-1])
                     _track_file_recovery(tc, messages[-1], _iter_outcome)
-                    _tc_write_took_effect = (
-                        _tc_is_write and not result.is_error and not getattr(result, "no_op", False)
-                    )
+                    _tc_write_took_effect = _tc_is_write and not result.is_error and not getattr(result, "no_op", False)
                     if (
                         (_tc_orig_name in _surface_changing_tools or _changes_own_agent_tools(result))
                         and not result.is_error
@@ -18762,11 +18132,7 @@ async def run_agent_loop(
                 # Each call's own time, and the group the calls that ran together
                 # share: a batch with one call left to run ran it alone.
                 _par_elapsed: dict[int, int] = {}
-                _par_group = (
-                    uuid_module.uuid4().hex[:12]
-                    if report_tool_durations and len(_exec_indices) > 1
-                    else None
-                )
+                _par_group = uuid_module.uuid4().hex[:12] if report_tool_durations and len(_exec_indices) > 1 else None
 
                 async def _exec_with_span(
                     tc: ToolCall,
@@ -18798,9 +18164,11 @@ async def run_agent_loop(
                         timeout=timeout,
                     )
                     try:
-                        with limiting_tool_results(max_tool_result_chars), spending_for_tool(
-                            _tool_spend
-                        ), timing_tool_call(timeout):
+                        with (
+                            limiting_tool_results(max_tool_result_chars),
+                            spending_for_tool(_tool_spend),
+                            timing_tool_call(timeout),
+                        ):
                             result = await _race_cancellation(
                                 _execute_fenced(tc),
                                 cancel_event,
@@ -18890,15 +18258,9 @@ async def run_agent_loop(
                         tool_ctx,
                         output={
                             "is_error": bool(result.is_error),
-                            "content": _truncate_tool_result(
-                                result.content, max_tool_result_chars
-                            ),
+                            "content": _truncate_tool_result(result.content, max_tool_result_chars),
                             "files_count": len(result.files or []),
-                            **(
-                                {"files": _lf_serialize_file_refs(result.files)}
-                                if result.files
-                                else {}
-                            ),
+                            **({"files": _lf_serialize_file_refs(result.files)} if result.files else {}),
                         },
                         is_error=bool(result.is_error),
                     )
@@ -18976,14 +18338,11 @@ async def run_agent_loop(
                     _primary = results[_primary_idx]
                     if isinstance(_primary, BaseException):
                         results[_dup_idx] = _DedupedCall(
-                            f"{_DEDUP_BATCH_FAILURE_MARKER} The identical call in "
-                            f"this batch failed: {_primary}",
+                            f"{_DEDUP_BATCH_FAILURE_MARKER} The identical call in this batch failed: {_primary}",
                             success=False,
                         )
                     else:
-                        _primary_content = _truncate_tool_result(
-                            _primary.content, max_tool_result_chars
-                        )
+                        _primary_content = _truncate_tool_result(_primary.content, max_tool_result_chars)
                         # Mirror the primary's outcome, but treat an error-shaped
                         # result (an upstream 401/5xx an integration RETURNED as a
                         # normal is_error=False string, e.g. OpenAEV's _api) as a
@@ -18992,17 +18351,14 @@ async def run_agent_loop(
                         # call that actually failed — the same trap the
                         # cross-iteration cache already guards against with
                         # _is_error_shaped_result below.
-                        _primary_ok = not _primary.is_error and not (
-                            _is_error_shaped_result(_primary_content)
-                        )
+                        _primary_ok = not _primary.is_error and not (_is_error_shaped_result(_primary_content))
                         results[_dup_idx] = _DedupedCall(
                             _format_cached_result(_primary_content),
                             success=_primary_ok,
                             files=_primary.files if _primary_ok else None,
                         )
                     logger.info(
-                        "Tool '%s' deduplicated within parallel batch — "
-                        "mirroring the identical call's result (id=%s)",
+                        "Tool '%s' deduplicated within parallel batch — mirroring the identical call's result (id=%s)",
                         tool_calls[_dup_idx].name,
                         tool_calls[_dup_idx].id,
                     )
@@ -19010,9 +18366,7 @@ async def run_agent_loop(
                 # (ran, no error, not a no-op): what the loop breaker's
                 # read-count reset keys on.
                 _effective_writes: list[str] = []
-                for _ri, (tc, result) in enumerate(
-                    zip(tool_calls, results, strict=True)
-                ):
+                for _ri, (tc, result) in enumerate(zip(tool_calls, results, strict=True)):
                     if isinstance(result, _DedupedCall):
                         content = result.content
                         # Mirror the success/failure semantics of a real
@@ -19060,8 +18414,7 @@ async def run_agent_loop(
                             }
                         )
                         logger.info(
-                            "Parallel tool execution aborted at iteration %d — "
-                            "request cancelled by user",
+                            "Parallel tool execution aborted at iteration %d — request cancelled by user",
                             iteration + 1,
                         )
                         return _cancelled_chat_response(model, accumulated_usage)
@@ -19102,9 +18455,7 @@ async def run_agent_loop(
                             format_exception_message(result),
                             exc_info=result,
                         )
-                        content = (
-                            f"Error executing tool: {format_exception_message(result)}"
-                        )
+                        content = f"Error executing tool: {format_exception_message(result)}"
                         _track_tool_result(tc.name, is_error=True, result_content=content)
                         await _emit(
                             on_event,
@@ -19122,9 +18473,7 @@ async def run_agent_loop(
                     else:
                         _hint_unseen_id(tc, result, messages)
                         _log_tool_result(tc, result, _probe_reasons.get(tc.id))
-                        content = _truncate_tool_result(
-                            result.content, max_tool_result_chars
-                        )
+                        content = _truncate_tool_result(result.content, max_tool_result_chars)
                         content = _with_ctem_permission_note(tc, result, content)
                         content = await _with_read_back(tc, result, content)
                         content = _with_receipts(content, _session_receipts.get(tc.id))
@@ -19193,11 +18542,7 @@ async def run_agent_loop(
                             content=content,
                             tool_call_id=tc.id,
                             name=tc.name,
-                            files=(
-                                None
-                                if isinstance(result, BaseException)
-                                else result.files
-                            ),
+                            files=(None if isinstance(result, BaseException) else result.files),
                         )
                     )
                     if _ri in _cache_hit_indices:
@@ -19219,8 +18564,7 @@ async def run_agent_loop(
                 # correct and cheap: writes are far rarer than reads, so
                 # re-executing a few reads is negligible next to correctness.
                 _executed_names = [
-                    _tool_name_map.get(tool_calls[_ci].name, tool_calls[_ci].name)
-                    for _ci in _exec_indices
+                    _tool_name_map.get(tool_calls[_ci].name, tool_calls[_ci].name) for _ci in _exec_indices
                 ]
                 if any(_is_write_tool(_name) for _name in _executed_names):
                     tool_result_cache.clear()
@@ -19255,9 +18599,8 @@ async def run_agent_loop(
             # it is waiting for is still running.  The round must have actually
             # spent time waiting — an instantly-satisfied ``check_task_status``
             # is real progress and is charged like any other call.
-            if (
-                time.monotonic() - _tool_round_started >= MIN_GRANTED_WAIT_SECONDS
-                and _is_wait_only_round(tool_calls, _tool_name_map)
+            if time.monotonic() - _tool_round_started >= MIN_GRANTED_WAIT_SECONDS and _is_wait_only_round(
+                tool_calls, _tool_name_map
             ):
                 _waive_wait_round(", ".join(sorted({tc.name for tc in tool_calls})))
                 _forget_reads_after_pause()
@@ -19414,18 +18757,13 @@ async def run_agent_loop(
                         )
                     )
                     tool_nudged.add(tname)
-                    if (
-                        tname not in tool_cooldown_until
-                        or tool_cooldown_until[tname] <= iteration
-                    ):
+                    if tname not in tool_cooldown_until or tool_cooldown_until[tname] <= iteration:
                         # Same ``+ 1`` arithmetic as ``_track_tool_result``:
                         # ``_tools_not_in_cooldown`` re-offers the tool once
                         # ``cooldown[name] <= iteration``, so withholding it
                         # for N full future iterations needs ``iteration + N
                         # + 1``.
-                        tool_cooldown_until[tname] = (
-                            iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
-                        )
+                        tool_cooldown_until[tname] = iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
             # The same nudge for one call whose work keeps coming out
             # rejected, without the cooldown: that would also take away the
             # retry the model fixes (another prompt, another model).
@@ -19466,10 +18804,7 @@ async def run_agent_loop(
             # available, so the LLM can either pick the right one or
             # conclude the capability does not exist and give up gracefully.
             # This fires at most once per run to avoid message-list noise.
-            if (
-                len(not_available_tool_names) >= _MAX_NOT_AVAILABLE_DISTINCT_NAMES
-                and not not_available_nudge_injected
-            ):
+            if len(not_available_tool_names) >= _MAX_NOT_AVAILABLE_DISTINCT_NAMES and not not_available_nudge_injected:
                 # What the NEXT request will offer — read live, not from this
                 # iteration's snapshot: a ``load_tools`` call in this very
                 # batch may have unloaded a group, and naming an evicted tool
@@ -19478,8 +18813,7 @@ async def run_agent_loop(
                 _avail = sorted(t.name for t in (_offer_at(iteration + 1) or []))
                 _tried = sorted(not_available_tool_names)
                 logger.warning(
-                    "LLM tried %d distinct not-available tool name(s) (%s) — "
-                    "injecting capability-not-found nudge",
+                    "LLM tried %d distinct not-available tool name(s) (%s) — injecting capability-not-found nudge",
                     len(_tried),
                     ", ".join(_tried),
                 )
@@ -19492,9 +18826,7 @@ async def run_agent_loop(
                         role="system",
                         content=_CAPABILITY_NOT_FOUND_NUDGE.format(
                             count=len(_tried),
-                            tried_names=format_tool_listing(
-                                [f"'{n}'" for n in _tried]
-                            ),
+                            tried_names=format_tool_listing([f"'{n}'" for n in _tried]),
                             available_tools=format_tool_listing(_avail),
                         ),
                     )
@@ -19599,9 +18931,7 @@ async def run_agent_loop(
             # exact failure this shortcut is here to avoid.
             synthesised = summarise_tool_results(messages)
             if synthesised:
-                _immediate_fallback = (
-                    f"{FORCED_ANSWER_TIMEOUT_MESSAGE}\n\nPartial results:\n\n{synthesised}"
-                )
+                _immediate_fallback = f"{FORCED_ANSWER_TIMEOUT_MESSAGE}\n\nPartial results:\n\n{synthesised}"
             else:
                 _immediate_fallback = f"{FORCED_ANSWER_TIMEOUT_MESSAGE} {EMPTY_RESPONSE_FALLBACK}"
             if on_token:
@@ -19626,18 +18956,14 @@ async def run_agent_loop(
                 deadline_budget=_deadline_budget,
             )
 
-    _synthesis_instructions = [
-        LLMMessage(role="system", content=_FORCED_FINAL_ANSWER, wind_down="iteration_backstop")
-    ]
+    _synthesis_instructions = [LLMMessage(role="system", content=_FORCED_FINAL_ANSWER, wind_down="iteration_backstop")]
     if _budget_violation is not None:
         # Let the synthesis itself explain the early stop (see the notice's
         # definition) instead of prefixing its output after the fact.
         _synthesis_instructions.append(
             LLMMessage(
                 role="system",
-                content=_BUDGET_STOP_NOTICE.format(
-                    reason=_budget_violation.user_message()
-                ),
+                content=_BUDGET_STOP_NOTICE.format(reason=_budget_violation.user_message()),
                 wind_down="budget_stop",
             )
         )
@@ -19724,9 +19050,7 @@ async def run_agent_loop(
                 wait_condition,
                 lookup_timeout=_label_lookup_budget(wall_clock_deadline),
             )
-            _budget_fallback = _budget_exhausted_text(
-                _budget_violation or _forced_violation, _synthesised
-            )
+            _budget_fallback = _budget_exhausted_text(_budget_violation or _forced_violation, _synthesised)
             _budget.record_stop(_budget_violation or _forced_violation)
             if on_token:
                 # Mirror the normal backstop path: announce streaming before
@@ -19823,11 +19147,7 @@ async def run_agent_loop(
         )
 
         def _over_final_window() -> bool:
-            return (
-                _final_ctx_window > 0
-                and _transcript_chars(messages) // _CHARS_PER_TOKEN
-                > _final_ctx_window * 0.95
-            )
+            return _final_ctx_window > 0 and _transcript_chars(messages) // _CHARS_PER_TOKEN > _final_ctx_window * 0.95
 
         if _over_final_window():
             _prune_session_context(
@@ -19836,9 +19156,7 @@ async def run_agent_loop(
                 is_unseen=_is_unseen_tool_result,
             )
         if _over_final_window():
-            logger.warning(
-                "Context overflow before the forced final answer — forcing emergency prune"
-            )
+            logger.warning("Context overflow before the forced final answer — forcing emergency prune")
             _emergency_prune_session_context(
                 messages,
                 max_session_chars=_forced_target_chars,
@@ -19847,9 +19165,7 @@ async def run_agent_loop(
             if _over_final_window():
                 # The synthesis request's own failure path answers for it
                 # (``forced_call_failure``); this says why it will fail.
-                logger.error(
-                    "Context still over the window after the emergency prune before the forced final answer"
-                )
+                logger.error("Context still over the window after the emergency prune before the forced final answer")
     await _emit(on_event, {"status": "composing"})
 
     forced_response = None
@@ -19936,16 +19252,12 @@ async def run_agent_loop(
     except TimeoutError as _forced_exc:
         _end_aborted_generation(_forced_gen_ctx, _forced_exc, _forced_sink, _merge_usage)
         forced_call_failure = "timeout"
-        logger.error(
-            "Forced final answer LLM call timed out after %.0fs", _forced_timeout
-        )
+        logger.error("Forced final answer LLM call timed out after %.0fs", _forced_timeout)
     except _AnswerCutError as _forced_cut:
         # The stream cut aborted a runaway synthesis: closed with the usage it
         # reported (recorded there, never again), answered with the text
         # shown, which the guard below ends on the notice.
-        forced_response = _end_cut_call(
-            _forced_gen_ctx, _forced_cut, _forced_sink, _merge_usage, model
-        )
+        forced_response = _end_cut_call(_forced_gen_ctx, _forced_cut, _forced_sink, _merge_usage, model)
         _recorded_forced_responses.add(id(forced_response))
     except asyncio.CancelledError as _forced_exc:
         _end_aborted_generation(_forced_gen_ctx, _forced_exc, _forced_sink, _merge_usage)
@@ -20080,9 +19392,7 @@ async def run_agent_loop(
         _current_generation_reasoning = []
         _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_retry_gen_ctx))
         _forced_retry_sink = StreamUsageSink()
-        _forced_stream = (
-            _AnswerStreamCut(on_token, enabled=_degenerate_guard_on) if on_token else None
-        )
+        _forced_stream = _AnswerStreamCut(on_token, enabled=_degenerate_guard_on) if on_token else None
         try:
             if _forced_stream is not None:
                 forced_response = await _streaming_chat(
@@ -20131,15 +19441,11 @@ async def run_agent_loop(
         except TimeoutError as _forced_exc:
             _end_aborted_generation(_retry_gen_ctx, _forced_exc, _forced_retry_sink, _merge_usage)
             forced_call_failure = "timeout"
-            logger.error(
-                "Retry forced answer timed out after %.0fs", _forced_retry_timeout
-            )
+            logger.error("Retry forced answer timed out after %.0fs", _forced_retry_timeout)
         except _AnswerCutError as _forced_cut:
             # A runaway retry, aborted at the cut: recorded once, with the
             # usage it reported, and ended below on the text shown.
-            forced_response = _end_cut_call(
-                _retry_gen_ctx, _forced_cut, _forced_retry_sink, _merge_usage, model
-            )
+            forced_response = _end_cut_call(_retry_gen_ctx, _forced_cut, _forced_retry_sink, _merge_usage, model)
             _recorded_forced_responses.add(id(forced_response))
             forced_call_failure = None
             _consume_transcript(phase="forced_answer_retry")
@@ -20233,9 +19539,7 @@ async def run_agent_loop(
         except _CancelledMidCallError:
             # User cancel during the forced-answer continuation — same
             # canonical outcome as everywhere else in the loop.
-            logger.info(
-                "Agent loop cancelled during forced-answer continuation"
-            )
+            logger.info("Agent loop cancelled during forced-answer continuation")
             return _cancelled_chat_response(model, accumulated_usage)
         await _say_budget_cut(forced_response)
         if (
@@ -20250,13 +19554,10 @@ async def run_agent_loop(
 
     if forced_content and _is_runaway(forced_content, _forced_stream):
         logger.warning(
-            "Forced final answer is a degenerate repetition loop (%d chars) — "
-            "ending it on the notice",
+            "Forced final answer is a degenerate repetition loop (%d chars) — ending it on the notice",
             len(forced_content),
         )
-        await _end_runaway(
-            forced_response, _forced_stream, on_token, shown=_forced_stream is not None
-        )
+        await _end_runaway(forced_response, _forced_stream, on_token, shown=_forced_stream is not None)
         forced_content = forced_response.content.strip()
 
     # Final fallback when the LLM still produced nothing useful.
@@ -20278,18 +19579,13 @@ async def run_agent_loop(
             # explicitly instead of surfacing a bare digest the user can't
             # tell apart from a normal answer.  Keep the digest as
             # "partial results" when available so nothing actionable is lost.
-            lead_in = (
-                FORCED_ANSWER_TIMEOUT_MESSAGE
-                if forced_call_failure == "timeout"
-                else FORCED_ANSWER_ERROR_MESSAGE
-            )
+            lead_in = FORCED_ANSWER_TIMEOUT_MESSAGE if forced_call_failure == "timeout" else FORCED_ANSWER_ERROR_MESSAGE
             if synthesised:
                 text = f"{lead_in}\n\nPartial results:\n\n{synthesised}"
             else:
                 text = f"{lead_in} {EMPTY_RESPONSE_FALLBACK}"
             logger.warning(
-                "Forced final answer failed (%s) — returning explicit "
-                "%s message (partial_digest=%s)",
+                "Forced final answer failed (%s) — returning explicit %s message (partial_digest=%s)",
                 forced_call_failure,
                 forced_call_failure,
                 bool(synthesised),
@@ -20301,9 +19597,7 @@ async def run_agent_loop(
             # A synthesis the budget sized down came back empty (a reasoning
             # model can spend a lowered allowance whole): end the run as one
             # whose synthesis the budget could not pay for ends.
-            text = _budget_exhausted_text(
-                _budget_violation or _sized_synthesis_violation, synthesised
-            )
+            text = _budget_exhausted_text(_budget_violation or _sized_synthesis_violation, synthesised)
             if _budget is not None:
                 _budget.record_stop(_budget_violation or _sized_synthesis_violation)
             logger.warning(
@@ -20318,8 +19612,7 @@ async def run_agent_loop(
                 await _stream_text_chunked(on_token, text)
         elif synthesised:
             logger.warning(
-                "Forced final answer empty after retries — synthesised digest "
-                "from %d-message conversation",
+                "Forced final answer empty after retries — synthesised digest from %d-message conversation",
                 len(messages),
             )
             forced_response.content = synthesised

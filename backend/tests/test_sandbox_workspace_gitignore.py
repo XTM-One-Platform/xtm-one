@@ -32,7 +32,13 @@ def _sha(data: bytes) -> str:
 
 def _record(files: dict[str, bytes]) -> CheckoutRecord:
     return build_record(
-        provider="github", repository="acme/widgets", ref="main", commit="0123abcd", path="co", sub_paths=(), files=files.items()
+        provider="github",
+        repository="acme/widgets",
+        ref="main",
+        commit="0123abcd",
+        path="co",
+        sub_paths=(),
+        files=files.items(),
     )
 
 

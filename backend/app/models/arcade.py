@@ -45,53 +45,29 @@ class ArcadeScore(Base):
         Index("ix_arcade_scores_user_best", "user_id", sa.text("score DESC"), "created_at"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
     score: Mapped[int] = mapped_column(Integer, nullable=False)
-    wave: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=1, server_default=sa.text("1")
-    )
-    kills: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
-    shots: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
-    hits: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
+    wave: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=sa.text("1"))
+    kills: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
+    shots: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
+    hits: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
     # Interface elements the player crumbled during the run.
-    ui_destroyed: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
-    bosses: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
-    max_combo: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
-    ufo_kills: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
-    duration_ms: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
+    ui_destroyed: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
+    bosses: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
+    max_combo: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
+    ufo_kills: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
     # "wait" (taken over from the chat's waiting panel) or "free" (palette,
     # hidden code). Informational: both are ranked.
-    mode: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="wait", server_default=sa.text("'wait'")
-    )
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="wait", server_default=sa.text("'wait'"))
     # False for a run played with a cheat code: kept for the player's history,
     # never on a leaderboard.
-    ranked: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=sa.text("true")
-    )
+    ranked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa.text("true"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -112,9 +88,7 @@ class ArcadeProfile(Base):
     callsign: Mapped[str | None] = mapped_column(String(3), nullable=True)
     # Opt-out from what OTHER players see (leaderboards, live players, rival
     # ladders). The player still sees their own runs and rank.
-    hidden: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=sa.text("false")
-    )
+    hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa.text("false"))
     # {achievement id: ISO-8601 unlock time}. Only ids known to the service.
     achievements: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

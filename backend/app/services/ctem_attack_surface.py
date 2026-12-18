@@ -2464,7 +2464,9 @@ _CENSYS_PAGE_SIZE = 100
 _CENSYS_CHAIN_MAX = 1000
 
 
-def _located(posture: TlsPosture | None, ip: str, provider: str, names: list[str], cert: dict[str, Any]) -> TlsPosture | None:
+def _located(
+    posture: TlsPosture | None, ip: str, provider: str, names: list[str], cert: dict[str, Any]
+) -> TlsPosture | None:
     """*posture* stamped with where it was read (#3956): the provider scans the address without
     SNI, so the reading is the address's; a default certificate it presented is never lent to the
     names behind the address (its key exchange and versions stay, the terminator's)."""
@@ -2495,7 +2497,9 @@ def _censys_port(
         (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
         str(service.get("protocol") or ""),
     )
-    posture = _located(crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert")))
+    posture = _located(
+        crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert"))
+    )
     return Port(number, transport, product[:100], posture)
 
 

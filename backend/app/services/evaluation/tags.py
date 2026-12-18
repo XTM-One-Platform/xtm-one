@@ -52,11 +52,7 @@ def strip_reserved_keys(tags: dict | None) -> dict[str, str] | None:
     """
     if not tags:
         return None
-    cleaned = {
-        str(k): _coerce_value(v)
-        for k, v in tags.items()
-        if str(k) not in RESERVED_TAG_KEYS
-    }
+    cleaned = {str(k): _coerce_value(v) for k, v in tags.items() if str(k) not in RESERVED_TAG_KEYS}
     return cleaned or None
 
 
@@ -94,9 +90,7 @@ async def load_evaluation_tags(
     ids = list(evaluation_ids)
     if not ids:
         return {}
-    rows = await db.execute(
-        select(Evaluation.id, Evaluation.tags).where(Evaluation.id.in_(ids))
-    )
+    rows = await db.execute(select(Evaluation.id, Evaluation.tags).where(Evaluation.id.in_(ids)))
     return {rid: (tags or {}) for rid, tags in rows.all()}
 
 

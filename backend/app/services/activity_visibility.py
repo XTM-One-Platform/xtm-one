@@ -97,12 +97,7 @@ def agent_activity_shown(agent_column, user_id: uuid.UUID | None):
 def agents_activity_shown(user_id: uuid.UUID | None, *agent_columns):
     """``agent_activity_shown`` for every column (a row with several agents)."""
     return or_(
-        and_(
-            *(
-                or_(column.is_(None), not_(column.in_(hidden_agent_ids(user_id))))
-                for column in agent_columns
-            )
-        ),
+        and_(*(or_(column.is_(None), not_(column.in_(hidden_agent_ids(user_id)))) for column in agent_columns)),
         caller_is_admin_clause(user_id),
     )
 

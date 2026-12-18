@@ -70,17 +70,11 @@ def _fmt_scenario(s: dict) -> str:
     # A ratio of the baseline ALE, not a percentage.
     if trend.get("deltaPct") is not None:
         delta = trend["deltaPct"]
-        line += (
-            ", stable over the window"
-            if abs(delta) < 0.005
-            else f", {delta * 100:+.0f}% over the window"
-        )
+        line += ", stable over the window" if abs(delta) < 0.005 else f", {delta * 100:+.0f}% over the window"
     return line
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def get_opencrq_risk_dashboard(
         organization_id: str = "",
         window_days: int = 90,
@@ -94,51 +88,59 @@ def register(
         if offset is None or offset < 0:
             return "offset must be an integer >= 0."
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
-            scope, err = await _organization_scope(
-                base_url, headers, tenant, organization_id, client=client
-            )
+            scope, err = await _organization_scope(base_url, headers, tenant, organization_id, client=client)
             if err:
                 return err
             scenarios, err = await _trpc(
-                base_url, headers, "dashboard.getScenarioSummaries",
+                base_url,
+                headers,
+                "dashboard.getScenarioSummaries",
                 "get risk scenario summaries",
                 input=_scoped({"windowDays": window_days}, organization_id),
-                tenant_id=tenant, client=client,
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             gaps, gaps_err = await _trpc(
-                base_url, headers, "dashboard.getToleranceGaps",
-                "get risk tolerance gaps", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "dashboard.getToleranceGaps",
+                "get risk tolerance gaps",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             controls, controls_err = await _trpc(
-                base_url, headers, "dashboard.getTopControls",
-                "get top controls", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "dashboard.getTopControls",
+                "get top controls",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             threats, threats_err = await _trpc(
-                base_url, headers, "dashboard.getMostActiveThreats",
-                "get most active threats", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "dashboard.getMostActiveThreats",
+                "get most active threats",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
 
         scenarios = scenarios or []
         lines = [f"Risk dashboard ({scope}, last {window_days} days):"]
-        link = _grc_link(
-            base_url, tenant, "dashboard", "risk", organization_id=organization_id or None
-        )
+        link = _grc_link(base_url, tenant, "dashboard", "risk", organization_id=organization_id or None)
         if link:
             lines.append(link)
         priced = [ale for ale in map(_priced_ale, scenarios) if ale is not None]
         lines.append(
-            f"Total exposure: {_fmt_usd(sum(priced))}/yr over {len(priced)} priced of "
-            f"{len(scenarios)} risk scenarios."
+            f"Total exposure: {_fmt_usd(sum(priced))}/yr over {len(priced)} priced of {len(scenarios)} risk scenarios."
         )
         if scenarios:
             ranked = sorted(
@@ -167,9 +169,7 @@ def register(
                     f"{r.get('source', '?')} tolerance accepts"
                 )
             if gaps.get("noToleranceCount"):
-                lines.append(
-                    f"{gaps['noToleranceCount']} scenarios have no risk tolerance set."
-                )
+                lines.append(f"{gaps['noToleranceCount']} scenarios have no risk tolerance set.")
 
         if controls_err:
             lines.append(f"\n(Top controls unavailable: {controls_err})")

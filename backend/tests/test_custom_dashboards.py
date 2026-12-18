@@ -573,7 +573,15 @@ def test_the_preview_tool_refuses_what_is_not_a_platform_widget(dashboard_studio
     ranged = _call(
         executor,
         "preview_platform_widget",
-        {"widget": {"kind": "platform", "source": "opencrq", "integration_id": str(uuid.uuid4()), "native": {"metric": "kev_findings"}}, "range": "2y"},
+        {
+            "widget": {
+                "kind": "platform",
+                "source": "opencrq",
+                "integration_id": str(uuid.uuid4()),
+                "native": {"metric": "kev_findings"},
+            },
+            "range": "2y",
+        },
     )
     assert ranged.content == "range must be one of: 1d, 7d, 30d, 1m, 90d, 3m, 6m, 1y, all."
 
@@ -661,7 +669,10 @@ def test_the_studio_follows_the_widget_a_save_added_or_named():
     # The last visualization a save added wins, whatever the operations said.
     assert _focus_widget(["a", "b"], ["a", "b", "c", "d"], [{"op": "upsert", "widget": {"id": "a"}}]) == "d"
     # Otherwise the last operation naming a visualization that still exists.
-    assert _focus_widget(["a", "b"], ["a", "b"], [{"op": "upsert", "widget": {"id": "a"}}, {"op": "move", "id": "b"}]) == "b"
+    assert (
+        _focus_widget(["a", "b"], ["a", "b"], [{"op": "upsert", "widget": {"id": "a"}}, {"op": "move", "id": "b"}])
+        == "b"
+    )
     assert _focus_widget(["a"], ["a"], [{"op": "set", "path": "visualizations.a", "value": {}}]) == "a"
     assert _focus_widget(["a", "b"], ["a", "b"], [{"op": "layout", "items": [{"id": "a"}, {"id": "b"}]}]) == "b"
     # A removal, a data source edit or an id that is gone names nothing.

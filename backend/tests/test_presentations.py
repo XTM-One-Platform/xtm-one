@@ -254,7 +254,11 @@ def test_the_migration_turns_an_empty_v1_slide_into_a_section():
 
 def test_the_migration_rewrites_the_retired_theme_and_is_idempotent():
     mig = _migration()
-    stored = {"title": "Deck", "theme": " Filigran ", "slides": [{"layout": "title", "title": "D", "theme": "filigran"}]}
+    stored = {
+        "title": "Deck",
+        "theme": " Filigran ",
+        "slides": [{"layout": "title", "title": "D", "theme": "filigran"}],
+    }
     once = mig.migrate_spec(stored)
     assert once["theme"] == "dark" and once["slides"][0]["theme"] == "dark"
     assert stored["theme"] == " Filigran ", "the input is never mutated"
@@ -553,7 +557,11 @@ def test_dangerous_v1_rich_text_never_survives_the_upgrade(rich_text):
     slide is upgraded before validation and its fragment reduced to WORDS in
     a ``text`` block: no tag, no attribute, no URL scheme reaches storage,
     and the renderer has no HTML sink to feed it to anyway."""
-    spec = validate_spec(_migration().migrate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": rich_text}]}))
+    spec = validate_spec(
+        _migration().migrate_spec(
+            {"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": rich_text}]}
+        )
+    )
     stored = json.dumps(spec)
     assert "rich_text" not in stored
     assert "<" not in stored and ">" not in stored
@@ -569,7 +577,9 @@ def test_safe_v1_paragraph_markup_keeps_its_words_as_a_text_block():
         '<a href="https://example.org">the report</a>.</p>'
         "<ul><li>one</li><li>two</li></ul>"
     )
-    spec = validate_spec(_migration().migrate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": html}]}))
+    spec = validate_spec(
+        _migration().migrate_spec({"title": "D", "slides": [{"layout": "generic", "title": "T", "rich_text": html}]})
+    )
     (block,) = spec["slides"][0]["blocks"]
     assert block["type"] == "text"
     assert block["content"] == "Findings\nTwo critical issues, see the report.\none\ntwo"
@@ -1023,12 +1033,8 @@ def test_get_presentation_reads_the_covers_as_the_reader_sees_them(monkeypatch):
     template_id = uuid.uuid4()
     existing = _existing_row(user_id, slides=1, template_container_id=template_id)
     existing.spec["slides"][0]["hero"] = "cascade"
-    brand = _template_row(
-        template_id, extra_metadata={"deck_defaults": {"hero_defaults": {"title": "split"}}}
-    )
-    session = _FakeSession(
-        results=[*_deck_lookup(existing), _Result(rows=[]), _Result(rows=[]), _Result(one=brand)]
-    )
+    brand = _template_row(template_id, extra_metadata={"deck_defaults": {"hero_defaults": {"title": "split"}}})
+    session = _FakeSession(results=[*_deck_lookup(existing), _Result(rows=[]), _Result(rows=[]), _Result(one=brand)])
     monkeypatch.setattr(database, "async_session", _session_factory(session))
     _defs, executor = _build_tools(str(user_id))
     content = _run_tool(executor, "get_presentation", {"presentation_id": str(existing.id)}).content
@@ -1148,15 +1154,11 @@ def test_deck_permission_tiers():
     # tool never passes ``is_admin``.
     assert deck_permission(private, user_id=other, is_admin=True) == "config"
 
-    by_group = _existing_row(
-        owner, shared_group_ids=[group], shared_group_permissions={group: "config"}
-    )
+    by_group = _existing_row(owner, shared_group_ids=[group], shared_group_permissions={group: "config"})
     assert deck_permission(by_group, user_id=other, user_group_ids=[group]) == "config"
     assert deck_permission(by_group, user_id=other, user_group_ids=[]) is None
 
-    read_only = _existing_row(
-        owner, shared_user_ids=[str(other)], shared_user_permissions={str(other): "read_only"}
-    )
+    read_only = _existing_row(owner, shared_user_ids=[str(other)], shared_user_permissions={str(other): "read_only"})
     assert deck_permission(read_only, user_id=other) == "read_only"
 
     published = _existing_row(owner, is_company_managed=True)
@@ -1768,9 +1770,7 @@ def test_scheme_palette_forwards_only_the_brand_to_the_opposite_scheme():
     light = scheme_palette(base, {}, "light")
     assert not set(light) & set(SCHEME_BOUND_THEME_KEYS)
     assert light == {k: v for k, v in base.items() if k not in SCHEME_BOUND_THEME_KEYS}
-    assert {"accent", "gradient_from", "gradient_to", "heading_font", "logo_file_id"} <= set(
-        light
-    )
+    assert {"accent", "gradient_from", "gradient_to", "heading_font", "logo_file_id"} <= set(light)
     # Its own scheme: the palette as authored.
     assert scheme_palette(base, {}, "dark") == base
 
@@ -1808,9 +1808,7 @@ def test_frontend_preview_mirrors_the_scheme_bound_keys():
 
     from app.services.presentations import SCHEME_BOUND_THEME_KEYS
 
-    source = (FRONTEND_ROOT / "src" / "components" / "presentation" / "previewSpec.ts").read_text(
-        encoding="utf-8"
-    )
+    source = (FRONTEND_ROOT / "src" / "components" / "presentation" / "previewSpec.ts").read_text(encoding="utf-8")
     match = re.search(r"export const SCHEME_BOUND_THEME_KEYS[^=]*=\s*\[(.*?)\];", source, re.DOTALL)
     assert match, "previewSpec.ts must export SCHEME_BOUND_THEME_KEYS"
     keys = tuple(re.findall(r'"([a-z0-9_]+)"', match.group(1)))
@@ -1822,9 +1820,9 @@ def test_frontend_preview_mirrors_the_scheme_bound_keys():
     assert "SCHEME_BOUND_THEME_KEYS" in preview_fn
     # And the dialog offers the switch for every template, not only those with
     # a variant - a variant-less template now has a real light rendering.
-    dialog = (
-        FRONTEND_ROOT / "src" / "components" / "presentation" / "TemplatePreviewDialog.tsx"
-    ).read_text(encoding="utf-8")
+    dialog = (FRONTEND_ROOT / "src" / "components" / "presentation" / "TemplatePreviewDialog.tsx").read_text(
+        encoding="utf-8"
+    )
     assert "templateThemeSchemes" not in dialog
     assert "hasVariants" not in dialog
 
@@ -1865,9 +1863,7 @@ async def test_resolve_template_themes_overlays_each_variant_over_the_base(monke
             "foreground": "#f2f2f3",
             "heading_font": "'Geologica', sans-serif",
         },
-        extra_metadata={
-            "theme_variants": {"light": {"background": "#f2f2f3", "foreground": "#18191b"}}
-        },
+        extra_metadata={"theme_variants": {"light": {"background": "#f2f2f3", "foreground": "#18191b"}}},
     )
     loads: list[uuid.UUID] = []
 
@@ -1885,9 +1881,7 @@ async def test_resolve_template_themes_overlays_each_variant_over_the_base(monke
     monkeypatch.setattr(presentations, "_load_visible_template", fake_load)
     monkeypatch.setattr(presentations, "_fill_role_logos", fake_fill)
 
-    themes = await presentations.resolve_template_themes(
-        None, container.id, user_id=uuid.uuid4()
-    )
+    themes = await presentations.resolve_template_themes(None, container.id, user_id=uuid.uuid4())
 
     assert set(themes) == set(presentations.THEME_SCHEMES) == {"dark", "light"}
     assert themes["dark"] == {
@@ -1907,9 +1901,7 @@ async def test_resolve_template_themes_overlays_each_variant_over_the_base(monke
     assert len(fills) == 1 and len(fills[0]) == 2
     # Each scheme's entry is what the one-scheme resolver would have returned.
     for scheme in presentations.THEME_SCHEMES:
-        single = await presentations.resolve_template_theme(
-            None, container.id, user_id=uuid.uuid4(), deck_theme=scheme
-        )
+        single = await presentations.resolve_template_theme(None, container.id, user_id=uuid.uuid4(), deck_theme=scheme)
         assert single == themes[scheme], scheme
 
     # A template with NO light variant: the light entry is the brand half only
@@ -1926,9 +1918,7 @@ async def test_resolve_template_themes_overlays_each_variant_over_the_base(monke
         "heading_font": "'Geologica', sans-serif",
         "logo_file_id": "logo-id",
     }
-    single = await presentations.resolve_template_theme(
-        None, container.id, user_id=uuid.uuid4(), deck_theme="light"
-    )
+    single = await presentations.resolve_template_theme(None, container.id, user_id=uuid.uuid4(), deck_theme="light")
     assert single == themes["light"]
     # Reports name no deck theme and keep the one palette, as before.
     report = await presentations.resolve_template_theme(None, container.id, user_id=uuid.uuid4())
@@ -1950,9 +1940,10 @@ async def test_resolve_template_themes_is_empty_per_scheme_without_a_template(mo
         return None
 
     monkeypatch.setattr(presentations, "_load_visible_template", invisible)
-    assert await presentations.resolve_template_themes(
-        None, uuid.uuid4(), user_id=uuid.uuid4()
-    ) == {"dark": {}, "light": {}}
+    assert await presentations.resolve_template_themes(None, uuid.uuid4(), user_id=uuid.uuid4()) == {
+        "dark": {},
+        "light": {},
+    }
 
 
 def test_serialized_deck_carries_the_palette_of_every_scheme():
@@ -2082,9 +2073,7 @@ def test_frontend_renders_the_palette_of_the_theme_on_screen():
     assert 'return theme === "light" ? "light" : "dark";' in theme
     assert "theme_configs?.[themeScheme(theme)] ?? presentation.theme_config" in theme
 
-    panel = (src / "components" / "presentation" / "PresentationEditorPanel.tsx").read_text(
-        encoding="utf-8"
-    )
+    panel = (src / "components" / "presentation" / "PresentationEditorPanel.tsx").read_text(encoding="utf-8")
     # The draft the host renders is the deck AS IT WOULD BE SAVED: the
     # spec with the edits, plus the design a template change brings - the
     # palette per scheme, the supported schemes and the template's name - so a
@@ -2176,7 +2165,12 @@ def _quarterly_review(owner: uuid.UUID | None, *, template_id: uuid.UUID | None 
                 "show_slide_numbers": False,
             },
             "slides": [
-                {"layout": "title", "title": "Quarterly Review", "subtitle": "Q3 2026", "notes": "Open on the headline."},
+                {
+                    "layout": "title",
+                    "title": "Quarterly Review",
+                    "subtitle": "Q3 2026",
+                    "notes": "Open on the headline.",
+                },
                 {
                     "layout": "content",
                     "title": "Highlights",
@@ -2386,7 +2380,12 @@ def test_a_stored_deck_that_no_longer_validates_is_not_copied(monkeypatch):
 
     user_id = uuid.uuid4()
     broken = Presentation(
-        id=uuid.uuid4(), user_id=user_id, title="Old", theme="dark", slide_count=0, revision=1,
+        id=uuid.uuid4(),
+        user_id=user_id,
+        title="Old",
+        theme="dark",
+        slide_count=0,
+        revision=1,
         spec={"title": "Old", "slides": []},
     )
     session = _FakeSession(results=_deck_lookup(broken))
@@ -2416,7 +2415,9 @@ def test_the_copy_is_measured_only_when_its_title_is_drawn_on_every_slide(monkey
     assert not result.is_error, result.content
     assert "Template: none (free deck" in result.content
 
-    fixed = _template_row(template_id, extra_metadata={"chrome": {**_BRAND_FOOTER, "footer": "{{event}} - {{classification}}"}})
+    fixed = _template_row(
+        template_id, extra_metadata={"chrome": {**_BRAND_FOOTER, "footer": "{{event}} - {{classification}}"}}
+    )
     branded = _quarterly_review(user_id, template_id=template_id)
     monkeypatch.setattr(database, "async_session", _session_factory(_duplicate_session(branded, template=fixed)))
     result = _run_tool(executor, "duplicate_presentation", {"presentation_id": str(branded.id), "title": _Q4_TITLE})
@@ -2685,9 +2686,7 @@ def test_manage_endpoints_refuse_read_only_grantees_with_403():
     from app.api.v1.presentations import _load_manageable
 
     owner, reader = uuid.uuid4(), uuid.uuid4()
-    deck = _existing_row(
-        owner, shared_user_ids=[str(reader)], shared_user_permissions={str(reader): "read_only"}
-    )
+    deck = _existing_row(owner, shared_user_ids=[str(reader)], shared_user_permissions={str(reader): "read_only"})
     session = _FakeSession(results=_deck_lookup(deck))
     with pytest.raises(HTTPException) as exc:
         asyncio.run(_load_manageable(session, _rest_user(reader), str(deck.id), action="edit"))
@@ -2886,8 +2885,7 @@ def test_share_presentation_replace_makes_the_audience_exactly_the_list(monkeypa
     assert "Given access (can view) to 1 person: Newcomer <newcomer@filigran.io>" in result.content
     assert "Now can view: 1 person: Kept <kept@filigran.io>" in result.content
     assert (
-        "Access removed, they can no longer open it: 1 person and 1 group: "
-        "Dropped <dropped@filigran.io>, group Board"
+        "Access removed, they can no longer open it: 1 person and 1 group: Dropped <dropped@filigran.io>, group Board"
     ) in result.content
     (audit,) = _audit_rows(session)
     assert audit.details["removed_users"] == [str(dropped.id)]
@@ -2925,9 +2923,7 @@ def test_share_presentation_refuses_a_read_only_grantee_and_a_stranger(monkeypat
     import app.core.database as database
 
     owner, reader, other = _account("samuel@filigran.io"), _account("reader@filigran.io"), _account("other@x.io")
-    deck = _q3_deck(
-        owner, shared_user_ids=[str(reader.id)], shared_user_permissions={str(reader.id): "read_only"}
-    )
+    deck = _q3_deck(owner, shared_user_ids=[str(reader.id)], shared_user_permissions={str(reader.id): "read_only"})
     session = _FakeSession(results=_deck_lookup(deck))
     monkeypatch.setattr(database, "async_session", _session_factory(session))
 
@@ -3205,9 +3201,7 @@ def test_frontend_share_toggle_reopens_on_for_a_deck_shared_with_people_only():
     sharing = (BACKEND_ROOT / "app" / "services" / "presentation_sharing.py").read_text(encoding="utf-8")
     assert "await apply_group_share_fields(db, entity, changes, partial=True)" in sharing
 
-    card = (FRONTEND_ROOT / "src" / "components" / "ui" / "principal-sharing-card.tsx").read_text(
-        encoding="utf-8"
-    )
+    card = (FRONTEND_ROOT / "src" / "components" / "ui" / "principal-sharing-card.tsx").read_text(encoding="utf-8")
     enabled = card[card.index("const enabled =") :]
     enabled = enabled[: enabled.index(";")]
     assert "sharedGroupIds !== null" in enabled
@@ -3217,9 +3211,9 @@ def test_frontend_share_toggle_reopens_on_for_a_deck_shared_with_people_only():
     # whose "nobody listed" rule - people AND groups, never the group list
     # alone - is pinned by `frontend/src/lib/sharing-draft.test.ts`; here, only
     # that the dialog delegates to it.
-    dialog = (
-        FRONTEND_ROOT / "src" / "components" / "presentation" / "PresentationShareDialog.tsx"
-    ).read_text(encoding="utf-8")
+    dialog = (FRONTEND_ROOT / "src" / "components" / "presentation" / "PresentationShareDialog.tsx").read_text(
+        encoding="utf-8"
+    )
     assert "sharingAudience(draft, t_i18n)" in dialog
 
 
@@ -3714,7 +3708,10 @@ _BRAND_TEMPLATE = {"deck_defaults": {"hero_defaults": {"title": "gradient", "clo
         (None, ("plain", "gradient", "split", "spotlight")),
         ({}, ("plain", "gradient", "split", "spotlight")),
         ({"heroes": "mosaic"}, ("plain", "gradient", "split", "spotlight")),
-        ({"heroes": ["Pillar", "mosaic", "neon", "gradient"]}, ("plain", "gradient", "split", "spotlight", "mosaic", "pillar")),
+        (
+            {"heroes": ["Pillar", "mosaic", "neon", "gradient"]},
+            ("plain", "gradient", "split", "spotlight", "mosaic", "pillar"),
+        ),
         (_TILED_TEMPLATE, ("plain", "gradient", "split", "spotlight", "mosaic", "cascade", "horizon", "pillar")),
     ],
 )
@@ -3766,11 +3763,22 @@ def test_the_deck_response_serves_the_template_covers_and_the_fitted_spec():
 
     deck = _existing_row(uuid.uuid4(), slides=2)
     deck.spec["slides"][0]["hero"] = "mosaic"
-    brand = serialize_presentation(deck, supported_heroes=template_heroes(_BRAND_TEMPLATE), hero_defaults={"title": "gradient"})
+    brand = serialize_presentation(
+        deck, supported_heroes=template_heroes(_BRAND_TEMPLATE), hero_defaults={"title": "gradient"}
+    )
     assert brand["supported_heroes"] == ["plain", "gradient", "split", "spotlight"]
     assert brand["spec"]["slides"][0]["hero"] == "gradient"
     tiled = serialize_presentation(deck, supported_heroes=template_heroes(_TILED_TEMPLATE))
-    assert tiled["supported_heroes"] == ["plain", "gradient", "split", "spotlight", "mosaic", "cascade", "horizon", "pillar"]
+    assert tiled["supported_heroes"] == [
+        "plain",
+        "gradient",
+        "split",
+        "spotlight",
+        "mosaic",
+        "cascade",
+        "horizon",
+        "pillar",
+    ]
     assert tiled["spec"]["slides"][0]["hero"] == "mosaic"
     assert deck.spec["slides"][0]["hero"] == "mosaic"
 
@@ -4899,16 +4907,14 @@ def test_a_carried_picture_whose_file_is_gone_is_returned_not_refused(monkeypatc
     monkeypatch.setattr(file_access, "authorize_file_access", _authorize)
     user = SimpleNamespace(id=uuid.uuid4(), role="user")
     spec = {"slides": [{"layout": "content", "blocks": [{"type": "image", "file_id": removed}]}]}
-    gone = asyncio.run(
-        verify_file_references(_FakeSession([_Result(rows=[])]), spec, user=user, carried={removed})
-    )
+    gone = asyncio.run(verify_file_references(_FakeSession([_Result(rows=[])]), spec, user=user, carried={removed}))
     assert gone == [("slides.0.blocks.0.file_id", "content", removed)]
 
-    introduced = {"slides": [*spec["slides"], {"layout": "content", "blocks": [{"type": "image", "file_id": invented}]}]}
+    introduced = {
+        "slides": [*spec["slides"], {"layout": "content", "blocks": [{"type": "image", "file_id": invented}]}]
+    }
     with pytest.raises(PresentationSpecError, match=invented):
-        asyncio.run(
-            verify_file_references(_FakeSession([_Result(rows=[])]), introduced, user=user, carried={removed})
-        )
+        asyncio.run(verify_file_references(_FakeSession([_Result(rows=[])]), introduced, user=user, carried={removed}))
 
     unreadable = {"slides": [{"layout": "content", "blocks": [{"type": "image", "file_id": str(private.id)}]}]}
     with pytest.raises(PresentationSpecError, match="is not a platform file you can read"):
@@ -4985,11 +4991,7 @@ def test_save_presentation_verifies_references_only_when_given_a_user(monkeypatc
 
     asyncio.run(presentations.save_presentation(session, user_id=user.id, spec_payload=payload))
     assert seen == [], "no user, no check"
-    asyncio.run(
-        presentations.save_presentation(
-            session, user_id=user.id, spec_payload=payload, verify_files_for=user
-        )
-    )
+    asyncio.run(presentations.save_presentation(session, user_id=user.id, spec_payload=payload, verify_files_for=user))
     assert seen == [(user, "Checked", None)]
     stored = {"title": "Before", "slides": _slides(1)}
     asyncio.run(
@@ -5075,7 +5077,9 @@ def test_a_baseline_scopes_the_check_to_what_the_write_introduces(monkeypatch):
         ]
     }
     checked: list = []
-    session = _verify(edited, rows=[fresh], forbidden=set(), monkeypatch=monkeypatch, baseline=baseline, checked=checked)
+    session = _verify(
+        edited, rows=[fresh], forbidden=set(), monkeypatch=monkeypatch, baseline=baseline, checked=checked
+    )
     assert checked == [fresh.id], "only the introduced reference is checked"
     assert len(session.statements) == 1
 
@@ -5179,7 +5183,11 @@ def test_the_rest_edit_vouches_only_for_the_references_it_introduces():
     assert deck.spec["slides"][1]["blocks"][1]["file_id"] == str(mine.id)
     # The stored v1 slide left with this save, its ghost picture with it.
     assert deck.spec["slides"][0]["layout"] == "content"
-    assert deck.spec["slides"][0]["blocks"][-1] == {**deck.spec["slides"][0]["blocks"][-1], "type": "image", "file_id": ghost}
+    assert deck.spec["slides"][0]["blocks"][-1] == {
+        **deck.spec["slides"][0]["blocks"][-1],
+        "type": "image",
+        "file_id": ghost,
+    }
     assert session.committed
 
 
@@ -5214,9 +5222,7 @@ def test_a_restore_re_verifies_only_the_references_it_brings_back(monkeypatch):
         revision=1,
         spec={
             "title": "Then",
-            "slides": [
-                {"layout": "content", "blocks": [{"type": "image", "file_id": str(picture.id), "alt": "then"}]}
-            ],
+            "slides": [{"layout": "content", "blocks": [{"type": "image", "file_id": str(picture.id), "alt": "then"}]}],
         },
     )
 
@@ -5492,9 +5498,7 @@ def test_seeded_brand_decks_ship_a_complete_light_variant(_owner, slug):
     colour_keys = {
         key
         for key in THEME_CONFIG_KEYS
-        if not key.endswith("_file_id")
-        and not key.endswith("_font")
-        and key not in FEEDBACK_TEXT_THEME_CONFIG_KEYS
+        if not key.endswith("_file_id") and not key.endswith("_font") and key not in FEEDBACK_TEXT_THEME_CONFIG_KEYS
     }
     assert colour_keys <= set(light), sorted(colour_keys - set(light))
     assert not any(key.endswith("_font") for key in light)

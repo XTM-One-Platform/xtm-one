@@ -177,9 +177,7 @@ def jsonrpc_response(id: int | str | None, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": id, "result": result}
 
 
-def jsonrpc_error(
-    id: int | str | None, code: int, message: str, data: Any = None
-) -> dict[str, Any]:
+def jsonrpc_error(id: int | str | None, code: int, message: str, data: Any = None) -> dict[str, Any]:
     error: dict[str, Any] = {"code": code, "message": message}
     if data is not None:
         error["data"] = data
@@ -188,9 +186,7 @@ def jsonrpc_error(
 
 def tool_result(req_id: int | str | None, text: str, *, is_error: bool = False) -> dict[str, Any]:
     """A ``tools/call`` result carrying one text block."""
-    return jsonrpc_response(
-        req_id, {"content": [{"type": "text", "text": text or ""}], "isError": is_error}
-    )
+    return jsonrpc_response(req_id, {"content": [{"type": "text", "text": text or ""}], "isError": is_error})
 
 
 def tool_error_result(req_id: int | str | None, message: str) -> dict[str, Any]:
@@ -399,9 +395,7 @@ class IncomingMessages:
     modern: bool = False
 
 
-def _bad_request(
-    code: int, message: str, *, req_id: int | str | None = None, data: Any = None
-) -> JSONResponse:
+def _bad_request(code: int, message: str, *, req_id: int | str | None = None, data: Any = None) -> JSONResponse:
     """A body this server cannot accept: an HTTP 400 carrying a JSON-RPC error."""
     return JSONResponse(status_code=400, content=jsonrpc_error(req_id, code, message, data))
 
@@ -500,9 +494,7 @@ def _read_modern(request: Request, message: dict[str, Any], version: str) -> Inc
 
     meta_version = meta.get(META_PROTOCOL_VERSION)
     if not isinstance(meta_version, str):
-        return _bad_request(
-            INVALID_PARAMS, f"Missing _meta {META_PROTOCOL_VERSION}", req_id=req_id
-        )
+        return _bad_request(INVALID_PARAMS, f"Missing _meta {META_PROTOCOL_VERSION}", req_id=req_id)
     header = request.headers.get(PROTOCOL_VERSION_HEADER)
     if header is None or header.strip() != meta_version:
         return _bad_request(
@@ -511,9 +503,7 @@ def _read_modern(request: Request, message: dict[str, Any], version: str) -> Inc
             req_id=req_id,
         )
     if not isinstance(meta.get(META_CLIENT_CAPABILITIES), dict):
-        return _bad_request(
-            INVALID_PARAMS, f"Missing _meta {META_CLIENT_CAPABILITIES}", req_id=req_id
-        )
+        return _bad_request(INVALID_PARAMS, f"Missing _meta {META_CLIENT_CAPABILITIES}", req_id=req_id)
     if request.headers.get(METHOD_HEADER) != method:
         return _bad_request(
             HEADER_MISMATCH,

@@ -209,9 +209,7 @@ def _create_recorder(*outcomes: Any, stream: _StreamRecorder | None = None):
 
 def _status_error(status: int, message: str) -> anthropic.APIStatusError:
     body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
-    response = httpx.Response(
-        status, json=body, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    )
+    response = httpx.Response(status, json=body, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
     err = f"Error code: {status} - {body}"
     if status == 400:
         return anthropic.BadRequestError(err, response=response, body=body)
@@ -234,23 +232,17 @@ async def _read(_text: str) -> None:
 
 
 async def _call(provider, transcript, *, tools=_TOOLS, model=MODEL) -> ChatResponse:
-    return await provider.chat_stream_with_tools(
-        messages=list(transcript), tools=tools, model=model, on_thinking=_read
-    )
+    return await provider.chat_stream_with_tools(messages=list(transcript), tools=tools, model=model, on_thinking=_read)
 
 
 def _answer(transcript: list[ChatMessage], response: ChatResponse, result: str = "42") -> None:
     """What the agent loop does with a tool-calling response."""
-    message = ChatMessage(
-        role="assistant", content=response.content or "", tool_calls=response.tool_calls
-    )
+    message = ChatMessage(role="assistant", content=response.content or "", tool_calls=response.tool_calls)
     if response._provider_extra:
         message._provider_extra = response._provider_extra
     transcript.append(message)
     for tc in response.tool_calls or []:
-        transcript.append(
-            ChatMessage(role="tool", content=result, tool_call_id=tc.id, name=tc.name)
-        )
+        transcript.append(ChatMessage(role="tool", content=result, tool_call_id=tc.id, name=tc.name))
 
 
 def _base_transcript() -> list[ChatMessage]:
@@ -476,10 +468,7 @@ async def test_chat_stream_exposes_its_capture_like_last_usage(replay_on):
     provider = _provider(_StreamRecorder(_message(_thinking(["Why."], "sig-d"), _text("Because."))))
 
     chunks = [
-        chunk
-        async for chunk in provider.chat_stream(
-            messages=_base_transcript(), model=MODEL, on_thinking=_read
-        )
+        chunk async for chunk in provider.chat_stream(messages=_base_transcript(), model=MODEL, on_thinking=_read)
     ]
 
     assert chunks == ["Because."]
@@ -630,9 +619,7 @@ async def test_flag_off_is_byte_identical_on_every_path(monkeypatch, path):
     else:
         wrapper = FailoverLLMProvider(provider)
         for messages in (transcript, bare):
-            await wrapper.chat_stream_with_tools(
-                messages, tools=_TOOLS, model=MODEL, on_thinking=_read
-            )
+            await wrapper.chat_stream_with_tools(messages, tools=_TOOLS, model=MODEL, on_thinking=_read)
         sent = recorder.sent[1:]
 
     with_capture, without_capture = sent
@@ -800,14 +787,10 @@ async def test_an_injected_system_nudge_sent_in_place_keeps_the_blocks(replay_on
 
 
 @pytest.mark.asyncio
-async def test_an_injected_system_nudge_merged_into_the_prompt_strips_the_blocks(
-    replay_on, monkeypatch
-):
+async def test_an_injected_system_nudge_merged_into_the_prompt_strips_the_blocks(replay_on, monkeypatch):
     """Without in-place system messages the nudge is merged into the top-level
     prompt, which is a changed prefix."""
-    monkeypatch.setattr(
-        "app.llm.anthropic_provider.supports_in_place_system_messages", lambda _model: False
-    )
+    monkeypatch.setattr("app.llm.anthropic_provider.supports_in_place_system_messages", lambda _model: False)
     recorder = _StreamRecorder(_TURN_1, _FINAL)
     provider = _provider(recorder)
     transcript = _base_transcript()
@@ -885,9 +868,7 @@ async def test_a_request_with_thinking_turned_off_is_stripped(replay_on):
     )
     provider.client.messages.create, sent = _create_recorder(reply)
 
-    response = await provider.chat(
-        messages=transcript, model=MODEL, tools=_TOOLS, disable_thinking=True
-    )
+    response = await provider.chat(messages=transcript, model=MODEL, tools=_TOOLS, disable_thinking=True)
 
     assert sent[0]["thinking"] == {"type": "disabled"}
     assert sent[0]["messages"][1] == _PLAIN_TURN_1
@@ -895,9 +876,7 @@ async def test_a_request_with_thinking_turned_off_is_stripped(replay_on):
 
 
 @pytest.mark.asyncio
-async def test_a_disable_thinking_call_never_replays_even_in_the_adaptive_form(
-    replay_on, monkeypatch
-):
+async def test_a_disable_thinking_call_never_replays_even_in_the_adaptive_form(replay_on, monkeypatch):
     """A model that refuses ``thinking.type.disabled`` is sent the adaptive
     form instead (Mythos from its first request): the call still
     asked for no thinking, so it never re-sends blocks, whatever form turned
@@ -907,13 +886,9 @@ async def test_a_disable_thinking_call_never_replays_even_in_the_adaptive_form(
     provider = _provider(recorder)
     transcript = _base_transcript()
     _answer(transcript, await _call(provider, transcript))
-    provider.client.messages.create, sent = _create_recorder(
-        _reply(SimpleNamespace(type="text", text="{}"))
-    )
+    provider.client.messages.create, sent = _create_recorder(_reply(SimpleNamespace(type="text", text="{}")))
 
-    response = await provider.chat(
-        messages=transcript, model=MODEL, tools=_TOOLS, disable_thinking=True
-    )
+    response = await provider.chat(messages=transcript, model=MODEL, tools=_TOOLS, disable_thinking=True)
 
     assert sent[0]["thinking"] == {"type": "adaptive"}
     assert sent[0]["messages"][1] == _PLAIN_TURN_1
@@ -953,9 +928,7 @@ async def test_chat_stream_sends_no_tools_so_it_never_replays(replay_on):
 
 @pytest.mark.asyncio
 async def test_blocks_that_would_overflow_the_window_are_dropped_not_fatal(replay_on):
-    big = _message(
-        _thinking(["Long plan."], "S" * 90_000), _tool("toolu_1", "lookup", {"q": "a"})
-    )
+    big = _message(_thinking(["Long plan."], "S" * 90_000), _tool("toolu_1", "lookup", {"q": "a"}))
     recorder = _StreamRecorder(big, _FINAL)
     provider = _provider(recorder)
     provider.context_windows = {MODEL: 20_000}
@@ -978,9 +951,7 @@ _HUGE_SIGNATURE = "S" * 90_000  # 67,500 chars of re-sent reasoning
 
 
 def _huge_turn() -> list:
-    return _message(
-        _thinking(["Long plan."], _HUGE_SIGNATURE), _tool("toolu_1", "lookup", {"q": "a"})
-    )
+    return _message(_thinking(["Long plan."], _HUGE_SIGNATURE), _tool("toolu_1", "lookup", {"q": "a"}))
 
 
 @pytest.mark.asyncio
@@ -1003,18 +974,11 @@ async def test_every_path_drops_blocks_a_near_limit_request_cannot_carry(replay_
     assert len(_HUGE_SIGNATURE) * 3 // 4 > _WINDOW * 3 * 0.95
 
     if path == "chat":
-        provider.client.messages.create, sent = _create_recorder(
-            _reply(SimpleNamespace(type="text", text="Done."))
-        )
+        provider.client.messages.create, sent = _create_recorder(_reply(SimpleNamespace(type="text", text="Done.")))
         response = await provider.chat(messages=transcript, model=MODEL, tools=_TOOLS)
         request, report = sent[0], _report(response)
     elif path == "chat_stream":
-        chunks = [
-            c
-            async for c in provider.chat_stream(
-                messages=transcript, model=MODEL, on_thinking=_read
-            )
-        ]
+        chunks = [c async for c in provider.chat_stream(messages=transcript, model=MODEL, on_thinking=_read)]
         assert chunks == ["Done."]
         request, report = recorder.sent[1], provider.last_trace_metadata["thinking_replay"]
     else:
@@ -1134,9 +1098,7 @@ _SIZE_REFUSALS = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exc", _SIZE_REFUSALS)
-async def test_a_request_the_blocks_took_over_the_limit_is_sent_again_without_them(
-    replay_on, exc
-):
+async def test_a_request_the_blocks_took_over_the_limit_is_sent_again_without_them(replay_on, exc):
     """The pre-flight estimate of a re-sent block is chars-based: when the API
     still finds the request too large, the blocks may be what tipped it over,
     and the setting must never fail a turn."""
@@ -1217,19 +1179,13 @@ async def test_chat_retries_a_refused_replay_once(replay_on):
 async def test_chat_stream_retries_a_refused_replay_once(replay_on):
     """``chat_stream`` sends no tools, so it only replays when the captured
     turn was produced without tools too - forced here to reach the path."""
-    recorder = _StreamRecorder(
-        _TURN_1, _status_error(400, _SIGNATURE_REFUSAL), _message(_text("Done."))
-    )
+    recorder = _StreamRecorder(_TURN_1, _status_error(400, _SIGNATURE_REFUSAL), _message(_text("Done.")))
     provider = _provider(recorder)
     transcript = _base_transcript()
-    first = await provider.chat_stream_with_tools(
-        messages=list(transcript), tools=None, model=MODEL, on_thinking=_read
-    )
+    first = await provider.chat_stream_with_tools(messages=list(transcript), tools=None, model=MODEL, on_thinking=_read)
     _answer(transcript, first)
 
-    chunks = [
-        c async for c in provider.chat_stream(messages=transcript, model=MODEL, on_thinking=_read)
-    ]
+    chunks = [c async for c in provider.chat_stream(messages=transcript, model=MODEL, on_thinking=_read)]
 
     assert chunks == ["Done."]
     assert recorder.sent[1]["messages"][1] == _REPLAYED_TURN_1
@@ -1241,9 +1197,7 @@ async def test_chat_stream_retries_a_refused_replay_once(replay_on):
 async def test_a_400_naming_the_rewritten_turn_is_a_refusal_whatever_its_wording(replay_on):
     """The phrasing of a refusal is not known in advance; the turn it names
     is. An error on a turn the replay laid out again is the replay's."""
-    recorder = _StreamRecorder(
-        _TURN_1, _status_error(400, "messages.1.content.0.signature: Invalid signature"), _FINAL
-    )
+    recorder = _StreamRecorder(_TURN_1, _status_error(400, "messages.1.content.0.signature: Invalid signature"), _FINAL)
     provider = _provider(recorder)
     transcript = _base_transcript()
     _answer(transcript, await _call(provider, transcript))
@@ -1257,9 +1211,7 @@ async def test_a_400_naming_the_rewritten_turn_is_a_refusal_whatever_its_wording
 
 @pytest.mark.asyncio
 async def test_a_400_naming_another_message_is_not_a_refusal(replay_on):
-    recorder = _StreamRecorder(
-        _TURN_1, _status_error(400, "messages.0.content: text content blocks must be non-empty")
-    )
+    recorder = _StreamRecorder(_TURN_1, _status_error(400, "messages.0.content: text content blocks must be non-empty"))
     provider = _provider(recorder)
     transcript = _base_transcript()
     _answer(transcript, await _call(provider, transcript))
@@ -1271,9 +1223,7 @@ async def test_a_400_naming_another_message_is_not_a_refusal(replay_on):
 
 @pytest.mark.asyncio
 async def test_any_other_400_on_a_replaying_request_is_not_swallowed(replay_on):
-    recorder = _StreamRecorder(
-        _TURN_1, _status_error(400, "tools.0.input_schema: does not support oneOf")
-    )
+    recorder = _StreamRecorder(_TURN_1, _status_error(400, "tools.0.input_schema: does not support oneOf"))
     provider = _provider(recorder)
     transcript = _base_transcript()
     _answer(transcript, await _call(provider, transcript))
@@ -1349,9 +1299,7 @@ def test_only_the_structured_error_message_is_read():
         "error": {"type": "invalid_request_error", "message": "max_tokens: too large"},
         "request": {"note": "thinking blocks"},
     }
-    response = httpx.Response(
-        400, json=body, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    )
+    response = httpx.Response(400, json=body, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
     exc = anthropic.BadRequestError(f"Error code: 400 - {body}", response=response, body=body)
     assert "thinking blocks" in str(exc)
     assert rejects_replayed_blocks(exc) is False
@@ -1361,9 +1309,7 @@ def _unstructured_400(text: str) -> anthropic.BadRequestError:
     """A 400 with no ``error.message`` (a proxy page, a malformed body): only
     the SDK's rendering carries the words."""
     body = {"detail": text}
-    response = httpx.Response(
-        400, json=body, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    )
+    response = httpx.Response(400, json=body, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
     return anthropic.BadRequestError(f"Error code: 400 - {body}", response=response, body=body)
 
 
@@ -1386,9 +1332,7 @@ def test_a_400_without_a_structured_message_is_never_a_replay_refusal(text):
 async def test_an_unstructured_400_on_a_replaying_request_is_not_retried(replay_on):
     """The classifiers read ``body.error.message`` only: a proxy 400 whose
     other fields name a thinking block or the replayed turn propagates."""
-    recorder = _StreamRecorder(
-        _TURN_1, _unstructured_400("messages.1.content.0.thinking.signature: thinking blocks")
-    )
+    recorder = _StreamRecorder(_TURN_1, _unstructured_400("messages.1.content.0.thinking.signature: thinking blocks"))
     provider = _provider(recorder)
     transcript = _base_transcript()
     _answer(transcript, await _call(provider, transcript))
@@ -1417,8 +1361,7 @@ def test_retry_error_is_the_structured_message_or_the_status_alone():
 _SDK_BASE_URL = "https://api.anthropic.com"
 # The words every classifier looks for, as a user may well type them.
 _TRIGGER_WORDS = (
-    "Why can thinking blocks not be modified, what does 'prompt is too long' mean, "
-    "and what is messages.1.content?"
+    "Why can thinking blocks not be modified, what does 'prompt is too long' mean, and what is messages.1.content?"
 )
 
 
@@ -1441,9 +1384,7 @@ def _sdk_error(response: httpx.Response) -> anthropic.APIStatusError:
         http_client=httpx.Client(transport=httpx.MockTransport(lambda _request: response)),
     )
     with client, pytest.raises(anthropic.APIStatusError) as info:
-        client.messages.create(
-            model=MODEL, max_tokens=1, messages=[{"role": "user", "content": "hi"}]
-        )
+        client.messages.create(model=MODEL, max_tokens=1, messages=[{"role": "user", "content": "hi"}])
     return info.value
 
 
@@ -1490,18 +1431,14 @@ _ERROR_SHAPES = [
         id="anthropic-413",
     ),
     pytest.param(
-        _json_response(
-            400, _anthropic_body("invalid_request_error", "tools.0.input_schema: does not support oneOf")
-        ),
+        _json_response(400, _anthropic_body("invalid_request_error", "tools.0.input_schema: does not support oneOf")),
         "tools.0.input_schema: does not support oneOf",
         False,
         id="anthropic-400-other",
     ),
     # A gateway that re-wraps the API's error in the same envelope (LiteLLM).
     pytest.param(
-        _json_response(
-            400, {"error": {"message": _LITELLM_MESSAGE, "type": None, "param": None, "code": "400"}}
-        ),
+        _json_response(400, {"error": {"message": _LITELLM_MESSAGE, "type": None, "param": None, "code": "400"}}),
         _LITELLM_MESSAGE,
         True,
         id="litellm-400-wrapped-refusal",
@@ -1554,9 +1491,7 @@ _ERROR_SHAPES = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("response", "message", "refused"), _ERROR_SHAPES)
-async def test_every_error_shape_is_classified_on_its_structured_message(
-    replay_on, response, message, refused
-):
+async def test_every_error_shape_is_classified_on_its_structured_message(replay_on, response, message, refused):
     """Each error as the SDK raises it: the message the classifiers read, and
     whether a request that re-sent blocks is retried without them. A refusal a
     proxy re-wraps in another envelope is not recognised - the price of never
@@ -1875,9 +1810,7 @@ class _StreamOnlyLLM(_StubLLM):
 
 @pytest.mark.asyncio
 async def test_streaming_chat_carries_the_chat_stream_companions():
-    response = await _streaming_chat(
-        _StreamOnlyLLM(), [ChatMessage(role="user", content="q")], None, max_tokens=64
-    )
+    response = await _streaming_chat(_StreamOnlyLLM(), [ChatMessage(role="user", content="q")], None, max_tokens=64)
     assert response._provider_extra == {EXTRA_KEY: "capture"}
     assert response.trace_metadata == {"thinking_replay": {"outcome": "stripped"}}
 

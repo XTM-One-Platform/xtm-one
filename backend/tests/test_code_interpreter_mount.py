@@ -34,7 +34,8 @@ _ID_B = "7d0e11aa-2222-4333-8444-555566667777"
 def test_a_mount_name_is_flat_safe_and_tagged_with_its_file_id():
     name = code_interpreter.safe_mount_name
     assert (
-        name("Filigran_Americas_Coverage_Model TD.html", _ID_A) == "Filigran_Americas_Coverage_Model TD-0f3c9a1b222243338444555566667777.html"
+        name("Filigran_Americas_Coverage_Model TD.html", _ID_A)
+        == "Filigran_Americas_Coverage_Model TD-0f3c9a1b222243338444555566667777.html"
     )
     assert name("../../etc/passwd", _ID_A) == "passwd-0f3c9a1b222243338444555566667777"
     assert name("a/b\\c:d*e?.csv", _ID_A) == "c_d_e_-0f3c9a1b222243338444555566667777.csv"
@@ -181,7 +182,9 @@ async def test_execute_python_mounts_the_inputs_and_never_collects_them_as_outpu
         "print(json.load(open('attachments/index.json'))[0]['path'])\n"
         "open('out.txt', 'w').write('written by the code')\n"
     )
-    index = json.dumps([{"file_id": _ID_A, "filename": "data.csv", "path": "attachments/data-0f3c9a1b222243338444555566667777.csv"}])
+    index = json.dumps(
+        [{"file_id": _ID_A, "filename": "data.csv", "path": "attachments/data-0f3c9a1b222243338444555566667777.csv"}]
+    )
     result = await code_interpreter.execute_python(
         code,
         timeout=120,

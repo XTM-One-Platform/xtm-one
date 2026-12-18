@@ -289,10 +289,14 @@ def parse_activation_check(raw: object, *, strict_placeholders: bool = True) -> 
     if not _TOOL_NAME.match(tool):
         return None, f"activation_check needs the name of the tool to call. {_FORMAT_HELP}", True
     if infer_tool_type(tool) != "read":
-        return None, (
-            f"activation_check calls read-only tools only: '{tool}' reads as a tool that "
-            "changes something. Name a list / get / search tool."
-        ), True
+        return (
+            None,
+            (
+                f"activation_check calls read-only tools only: '{tool}' reads as a tool that "
+                "changes something. Name a list / get / search tool."
+            ),
+            True,
+        )
     arguments = raw.get("arguments")
     if arguments is None:
         arguments = {}

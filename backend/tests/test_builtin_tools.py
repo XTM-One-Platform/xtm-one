@@ -68,14 +68,10 @@ class _ImageToolDB:
     """
 
     def add(self, obj: Any) -> None:
-        raise AssertionError(
-            "generate_image must not write on the caller session"
-        )
+        raise AssertionError("generate_image must not write on the caller session")
 
     async def flush(self) -> None:
-        raise AssertionError(
-            "generate_image must not flush the caller session"
-        )
+        raise AssertionError("generate_image must not flush the caller session")
 
 
 class _FakeOwnSession:
@@ -125,9 +121,7 @@ async def test_generate_image_uses_preassigned_ids_without_flushing(monkeypatch)
         lambda: _FakeOwnSession(added),
     )
 
-    _, executor = await build_image_generation_tool(
-        db, str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    _, executor = await build_image_generation_tool(db, str(uuid.uuid4()), str(uuid.uuid4()))
     result = await executor.execute_tool(
         ToolCall(
             id=str(uuid.uuid4()),
@@ -164,9 +158,7 @@ async def test_generate_image_s3_fallback_uses_chat_image_url_without_flushing(m
         lambda: _FakeOwnSession(added),
     )
 
-    _, executor = await build_image_generation_tool(
-        db, str(uuid.uuid4()), str(uuid.uuid4())
-    )
+    _, executor = await build_image_generation_tool(db, str(uuid.uuid4()), str(uuid.uuid4()))
     result = await executor.execute_tool(
         ToolCall(
             id=str(uuid.uuid4()),
@@ -316,9 +308,7 @@ async def test_generate_image_falls_back_to_the_same_model_on_another_provider(m
 
 def test_load_mcp_tools_skips_cancelled_connect_result(monkeypatch):
     mcp_id = uuid.uuid4()
-    fake_server = SimpleNamespace(
-        id=mcp_id, name="Screaming Frog", transport="streamable_http", discovered_tools=None
-    )
+    fake_server = SimpleNamespace(id=mcp_id, name="Screaming Frog", transport="streamable_http", discovered_tools=None)
     db = _FakeDB([fake_server])
     add_calls: list[list[Any]] = []
     recorded_failures: list[str] = []
@@ -375,9 +365,7 @@ def test_load_mcp_tools_skips_an_entry_that_is_not_a_server_id(monkeypatch):
     monkeypatch.setattr(
         "app.api.v1.helpers.build_mcp_runtime",
         _async_runtime(
-            lambda srv: MCPServerRuntime(
-                name=srv.name, transport="streamable_http", url="http://localhost:9999/mcp"
-            )
+            lambda srv: MCPServerRuntime(name=srv.name, transport="streamable_http", url="http://localhost:9999/mcp")
         ),
     )
 
@@ -428,10 +416,7 @@ def test_invalid_task_id_message_bounds_large_string_before_repr():
     assert "Invalid task_id format: expected a UUID string" in message
     # Bounded output: even at the max budget + repr quoting + prefix,
     # the final message stays comfortably under a kilobyte.
-    assert len(message) < 1024, (
-        f"oversized task_id must produce a bounded message; observed "
-        f"{len(message)} chars"
-    )
+    assert len(message) < 1024, f"oversized task_id must produce a bounded message; observed {len(message)} chars"
     assert "…" in message
 
 
@@ -469,8 +454,7 @@ def test_invalid_task_id_message_avoids_expensive_repr_on_containers():
         # Type-placeholder fast path: a bounded ``<X>`` string (e.g.
         # ``<dict>``), NOT a walked container repr.
         assert f"<{type_name}>" in message, (
-            f"container input must produce a bounded ``<{type_name}>`` "
-            f"placeholder; got {message!r}"
+            f"container input must produce a bounded ``<{type_name}>`` placeholder; got {message!r}"
         )
         # No element from the huge structure should have leaked in.
         assert "9999" not in message
@@ -491,8 +475,7 @@ def test_invalid_task_id_message_preserves_repr_for_atomic_scalars():
     ):
         message = _invalid_task_id_message(raw)
         assert expected in message, (
-            f"atomic scalar {raw!r} should round-trip its repr in the "
-            f"error message; got {message!r}"
+            f"atomic scalar {raw!r} should round-trip its repr in the error message; got {message!r}"
         )
 
 
@@ -502,9 +485,7 @@ async def test_sub_agent_tools_return_friendly_message_for_invalid_task_id(monke
         return None
 
     async def _unexpected_statuses(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError(
-            "get_task_statuses should not be called for invalid UUID task ids"
-        )
+        raise AssertionError("get_task_statuses should not be called for invalid UUID task ids")
 
     async def _unexpected_result(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("get_task_result should not be called for invalid UUID task ids")
@@ -767,9 +748,7 @@ async def test_get_task_result_short_answer_has_no_paging_note(monkeypatch):
 @pytest.mark.parametrize("bad_task_ids", [None, 12345])
 async def test_multi_task_tools_reject_non_string_task_ids(monkeypatch, bad_task_ids):
     async def _unexpected_statuses(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError(
-            "get_task_statuses should not be called for invalid UUID task ids"
-        )
+        raise AssertionError("get_task_statuses should not be called for invalid UUID task ids")
 
     async def _unexpected_result(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("get_task_result should not be called for invalid UUID task ids")
@@ -819,14 +798,10 @@ async def test_check_task_status_skips_wait_when_all_ids_invalid(monkeypatch):
         sleep_calls.append(seconds)
 
     async def _unexpected_statuses(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError(
-            "get_task_statuses should not be called when every task_id is invalid"
-        )
+        raise AssertionError("get_task_statuses should not be called when every task_id is invalid")
 
     monkeypatch.setattr("asyncio.sleep", _record_sleep)
-    monkeypatch.setattr(
-        "app.services.sub_agent.get_task_statuses", _unexpected_statuses
-    )
+    monkeypatch.setattr("app.services.sub_agent.get_task_statuses", _unexpected_statuses)
 
     _, executor = build_sub_agent_tools(
         db=SimpleNamespace(),
@@ -866,9 +841,7 @@ async def test_check_task_status_waits_only_on_valid_ids_in_mixed_batch(monkeypa
 
     waited_with: list[list[str]] = []
 
-    async def _fake_wait(
-        task_ids: Any, _user_id: Any, *_args: Any, **_kwargs: Any
-    ) -> Any:
+    async def _fake_wait(task_ids: Any, _user_id: Any, *_args: Any, **_kwargs: Any) -> Any:
         ids = list(task_ids)
         waited_with.append(ids)
         return {tid: {"status": "completed"} for tid in ids}
@@ -926,17 +899,13 @@ async def test_clear_collected_removes_var_and_persists():
     # The tool is exposed only when a session store is provided.
     assert any(d.name == "clear_collected" for d in definitions)
 
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name="clear_collected", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name="clear_collected", arguments={}))
     assert not result.is_error
     assert "$collected" not in session_vars
     assert persist_calls == [1]
 
     # Idempotent: clearing again reports nothing to clear and does not re-persist.
-    result2 = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name="clear_collected", arguments={})
-    )
+    result2 = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name="clear_collected", arguments={}))
     assert not result2.is_error
     assert "Nothing to clear" in result2.content
     assert persist_calls == [1]

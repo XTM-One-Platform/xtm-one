@@ -39,9 +39,7 @@ class _QueueDB:
         self.sql: list[str] = []
 
     async def execute(self, statement):
-        self.sql.append(
-            str(statement.compile(compile_kwargs={"literal_binds": True}))
-        )
+        self.sql.append(str(statement.compile(compile_kwargs={"literal_binds": True})))
         value = self._results.pop(0) if self._results else None
         return _ScalarResult(value)
 

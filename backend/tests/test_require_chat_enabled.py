@@ -66,9 +66,7 @@ class _FakeDb:
         )
 
     async def commit(self):
-        raise AssertionError(
-            "DB commit() must NOT be called when require_chat_enabled raises"
-        )
+        raise AssertionError("DB commit() must NOT be called when require_chat_enabled raises")
 
 
 # ── Direct invocation: unit-level contract ────────────────────────────────
@@ -117,10 +115,7 @@ async def test_require_chat_enabled_raises_403_when_chat_is_disabled(monkeypatch
     assert "chat is unavailable" in detail
     assert "trial" in detail or "enterprise" in detail
     assert "https://filigran.io/contact/" in detail
-    assert (
-        "https://filigran.io/filigran-xtm-one-enterprise-edition-trial/"
-        in detail
-    )
+    assert "https://filigran.io/filigran-xtm-one-enterprise-edition-trial/" in detail
 
 
 # ── TestClient integration: confirm Depends() actually fires ──────────────
@@ -168,8 +163,7 @@ def test_probe_returns_403_when_chat_is_disabled(chat_gate_client, monkeypatch):
     response = chat_gate_client.get("/probe")
 
     assert response.status_code == 403, (
-        f"expected 403 from the require_chat_enabled gate; got "
-        f"{response.status_code}: {response.text!r}"
+        f"expected 403 from the require_chat_enabled gate; got {response.status_code}: {response.text!r}"
     )
     detail = response.json().get("detail", "").lower()
     assert "chat is unavailable" in detail, (
@@ -193,8 +187,7 @@ def test_probe_returns_200_when_chat_is_enabled(chat_gate_client, monkeypatch):
     response = chat_gate_client.get("/probe")
 
     assert response.status_code == 200, (
-        f"expected 200 (gate must be a no-op when chat is enabled); "
-        f"got {response.status_code}: {response.text!r}"
+        f"expected 200 (gate must be a no-op when chat is enabled); got {response.status_code}: {response.text!r}"
     )
     assert response.json() == {"status": "ok"}
 
@@ -251,17 +244,13 @@ def test_chat_routes_still_enforce_chat_availability_gate():
     # ``await`` prefix so the helper's own ``async def is_chat_enabled(...)``
     # signature in ``platform.py`` doesn't satisfy the assertion (which
     # would let a regression drop the ``Depends`` line and still pass).
-    depends_pattern = re.compile(
-        r"Depends\(\s*require_chat_enabled\s*[,\)]"
-    )
+    depends_pattern = re.compile(r"Depends\(\s*require_chat_enabled\s*[,\)]")
     # ``is_chat_licensed`` counts too: it *is* the CE-only tier check, split out
     # of ``is_chat_enabled`` so a **read** can ask the licence without the AI
     # toggle (FR-008). A caller pairing it with ``is_ai_enabled`` has the
     # same two gates ``is_chat_enabled`` applies, spelled apart so each refusal
     # can state its own reason.
-    inline_pattern = re.compile(
-        r"\bawait\s+is_chat_(?:enabled|licensed)\s*\("
-    )
+    inline_pattern = re.compile(r"\bawait\s+is_chat_(?:enabled|licensed)\s*\(")
 
     for mod in (
         chat_api,
@@ -278,9 +267,7 @@ def test_chat_routes_still_enforce_chat_availability_gate():
         # because some modules also have ``"""require_chat_enabled
         # (...)"""`` examples in their docstrings.
         stripped = _strip_docstrings_and_comments(source)
-        assert depends_pattern.search(stripped) or inline_pattern.search(
-            stripped
-        ), (
+        assert depends_pattern.search(stripped) or inline_pattern.search(stripped), (
             f"{mod.__name__} no longer wires the chat-availability "
             f"gate as actual call syntax (matched against "
             f"{depends_pattern.pattern!r} or {inline_pattern.pattern!r} "
@@ -320,9 +307,7 @@ def _strip_docstrings_and_comments(source: str) -> str:
 
     docstring_spans: list[tuple[int, int]] = []
     for node in ast.walk(tree):
-        if isinstance(
-            node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-        ):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             doc_node = ast.get_docstring(node, clean=False)
             if doc_node is None:
                 continue
@@ -332,9 +317,7 @@ def _strip_docstrings_and_comments(source: str) -> str:
                 and isinstance(body0.value, ast.Constant)
                 and isinstance(body0.value.value, str)
             ):
-                docstring_spans.append(
-                    (body0.lineno, body0.end_lineno or body0.lineno)
-                )
+                docstring_spans.append((body0.lineno, body0.end_lineno or body0.lineno))
 
     lines = source.splitlines(keepends=True)
     blanked = list(lines)

@@ -100,9 +100,7 @@ _ESCALATION_TYPES: frozenset[str] = frozenset({"blocked", "google_safe"})
 # ---------------------------------------------------------------------------
 
 
-def sign_domaintools_params(
-    api_username: str, api_key: str, uri_path: str
-) -> dict[str, str]:
+def sign_domaintools_params(api_username: str, api_key: str, uri_path: str) -> dict[str, str]:
     """Build the HMAC-SHA256 signed auth query params for a request.
 
     DomainTools' recommended scheme: sign ``api_username + timestamp +
@@ -128,9 +126,7 @@ def _parse_token(token: str) -> tuple[str, str]:
     intact, and each segment is stripped so pasted whitespace never breaks
     the HMAC signature.
     """
-    api_username, api_key = (
-        part.strip() for part in parse_compound_token(token, 2, greedy_last=True)
-    )
+    api_username, api_key = (part.strip() for part in parse_compound_token(token, 2, greedy_last=True))
     return api_username, api_key
 
 
@@ -200,8 +196,7 @@ def _body_error(data: Any) -> str | None:
             messages = err.get("messages")
             if isinstance(messages, dict) and messages:
                 fields = "; ".join(
-                    f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else v}"
-                    for k, v in messages.items()
+                    f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in messages.items()
                 )
                 detail = f"{detail} ({fields})"
             return f"Error: {_PROVIDER} returned code {code}: {detail}"
@@ -225,21 +220,9 @@ def _risk_summary(result: dict) -> str:
 
 def _fmt_iris_domain(result: dict) -> str:
     """Compact one-entry summary of an Iris Investigate/Enrich domain result."""
-    ips = [
-        str(_v(ip.get("address")))
-        for ip in (result.get("ip") or [])[:3]
-        if _v(ip.get("address"))
-    ]
-    ns = [
-        str(_v(n.get("host")))
-        for n in (result.get("name_server") or [])[:2]
-        if _v(n.get("host"))
-    ]
-    mx = [
-        str(_v(m.get("host")))
-        for m in (result.get("mx") or [])[:2]
-        if _v(m.get("host"))
-    ]
+    ips = [str(_v(ip.get("address"))) for ip in (result.get("ip") or [])[:3] if _v(ip.get("address"))]
+    ns = [str(_v(n.get("host"))) for n in (result.get("name_server") or [])[:2] if _v(n.get("host"))]
+    mx = [str(_v(m.get("host"))) for m in (result.get("mx") or [])[:2] if _v(m.get("host"))]
     active = "active" if result.get("active") else "inactive"
     lines = [
         f"  {result.get('domain', '?')} [{active}] {_risk_summary(result)}",
@@ -249,12 +232,8 @@ def _fmt_iris_domain(result: dict) -> str:
                 None,
                 [
                     f"created: {_v(result.get('create_date')) or 'N/A'}",
-                    f"expires: {_v(result.get('expiration_date'))}"
-                    if _v(result.get("expiration_date"))
-                    else "",
-                    f"registrar: {_trunc(_v(result.get('registrar')), 40)}"
-                    if _v(result.get("registrar"))
-                    else "",
+                    f"expires: {_v(result.get('expiration_date'))}" if _v(result.get("expiration_date")) else "",
+                    f"registrar: {_trunc(_v(result.get('registrar')), 40)}" if _v(result.get("registrar")) else "",
                     f"registrant: {_trunc(_v(result.get('registrant_org')) or _v(result.get('registrant_name')), 40)}"
                     if _v(result.get("registrant_org")) or _v(result.get("registrant_name"))
                     else "",
@@ -305,9 +284,7 @@ def _pivot_hints(result: dict, threshold: int = 500) -> list[str]:
 
 def _fmt_detect_domain(d: dict) -> str:
     """Compact one-entry summary of an Iris Detect watchlist domain."""
-    escalations = ", ".join(
-        e.get("escalation_type", "?") for e in (d.get("escalations") or [])
-    )
+    escalations = ", ".join(e.get("escalation_type", "?") for e in (d.get("escalations") or []))
     bits = [
         f"  [{d.get('id', '?')}] {d.get('domain', '?')} ({d.get('state', '?')})"
         f" risk {d.get('risk_score', 'N/A')}"
@@ -318,9 +295,7 @@ def _fmt_detect_domain(d: dict) -> str:
                 None,
                 [
                     f"discovered: {str(d.get('discovered_date', ''))[:19]}",
-                    f"changed: {str(d.get('changed_date', ''))[:19]}"
-                    if d.get("changed_date")
-                    else "",
+                    f"changed: {str(d.get('changed_date', ''))[:19]}" if d.get("changed_date") else "",
                     f"tld: {d.get('tld', '?')}",
                     "MX: yes" if d.get("mx_exists") else "",
                     f"escalations: {escalations}" if escalations else "",
@@ -515,10 +490,7 @@ def build_tools(
         if len(results) == 1:
             hints = _pivot_hints(results[0])
             if hints:
-                out += (
-                    "\nGuided pivots (shared by few domains - pass to "
-                    "search_domaintools_iris): " + "; ".join(hints)
-                )
+                out += "\nGuided pivots (shared by few domains - pass to search_domaintools_iris): " + "; ".join(hints)
         if response.get("has_more_results") and response.get("position"):
             out += format_pagination_hint(response["position"], "position")
         return out
@@ -662,16 +634,12 @@ def build_tools(
     # 2. RISK + REPUTATION
     # ══════════════════════════════════════════════════════════════════════
 
-    async def get_domaintools_risk_score(
-        domain: str, include_evidence: bool = False
-    ) -> str:
+    async def get_domaintools_risk_score(domain: str, include_evidence: bool = False) -> str:
         """Get a domain's risk score and component scores (optionally evidence)."""
         if not (domain or "").strip():
             return "Error: 'domain' is required."
         path = "/v1/risk/evidence/" if include_evidence else "/v1/risk/"
-        data, err = await _api(
-            "get", path, f"get risk score for {domain}", params={"domain": domain.strip()}
-        )
+        data, err = await _api("get", path, f"get risk score for {domain}", params={"domain": domain.strip()})
         if err:
             return err
         response = data.get("response") or {}
@@ -688,18 +656,14 @@ def build_tools(
             lines.append(" | ".join(bits))
         return "\n".join(lines)
 
-    async def get_domaintools_reputation(
-        domain: str, include_reasons: bool = True
-    ) -> str:
+    async def get_domaintools_reputation(domain: str, include_reasons: bool = True) -> str:
         """Get a domain's reputation risk score with contributing reasons."""
         if not (domain or "").strip():
             return "Error: 'domain' is required."
         params = {"domain": domain.strip()}
         if include_reasons:
             params["include_reasons"] = "true"
-        data, err = await _api(
-            "get", "/v1/reputation/", f"get reputation for {domain}", params=params
-        )
+        data, err = await _api("get", "/v1/reputation/", f"get reputation for {domain}", params=params)
         if err:
             return err
         response = data.get("response") or {}
@@ -732,10 +696,7 @@ def build_tools(
         website = response.get("website_data") or {}
         lines = [f"Domain profile: {d}"]
         if registrant:
-            lines.append(
-                f"Registrant: {registrant.get('name', 'N/A')} "
-                f"(owns {registrant.get('domains', '?')} domains)"
-            )
+            lines.append(f"Registrant: {registrant.get('name', 'N/A')} (owns {registrant.get('domains', '?')} domains)")
         if registration:
             lines.append(
                 f"Registration: created {registration.get('created', 'N/A')} | "
@@ -748,9 +709,7 @@ def build_tools(
                 f"Server: {server.get('ip_address', 'N/A')} "
                 f"({server.get('other_domains', '?')} other domains on this IP)"
             )
-        name_servers = [
-            ns.get("server", "?") for ns in (response.get("name_servers") or [])[:4]
-        ]
+        name_servers = [ns.get("server", "?") for ns in (response.get("name_servers") or [])[:4]]
         if name_servers:
             lines.append(f"Name servers: {', '.join(name_servers)}")
         if history:
@@ -803,18 +762,13 @@ def build_tools(
         q = (query or "").strip().lower()
         if _is_unsafe_path_segment(q):
             return "Error: 'query' must be a bare domain name or IP address."
-        data, err = await _api(
-            "get", f"/v1/{q}/whois/parsed", f"get parsed WHOIS for {q}"
-        )
+        data, err = await _api("get", f"/v1/{q}/whois/parsed", f"get parsed WHOIS for {q}")
         if err:
             return err
         response = data.get("response") or {}
         parsed = response.get("parsed_whois") or {}
         if not parsed:
-            return (
-                f"No parsed WHOIS data for {q}. The raw record may still be "
-                "available via get_domaintools_whois."
-            )
+            return f"No parsed WHOIS data for {q}. The raw record may still be available via get_domaintools_whois."
         lines = [f"Parsed WHOIS for {q}"]
         if parsed.get("domain"):
             registrar = parsed.get("registrar") or {}
@@ -823,10 +777,7 @@ def build_tools(
                 f"Updated: {parsed.get('updated_date', 'N/A')} | "
                 f"Expires: {parsed.get('expired_date', 'N/A')}"
             )
-            lines.append(
-                f"Registrar: {registrar.get('name', 'N/A')} "
-                f"(IANA {registrar.get('iana_id') or 'N/A'})"
-            )
+            lines.append(f"Registrar: {registrar.get('name', 'N/A')} (IANA {registrar.get('iana_id') or 'N/A'})")
             ns = parsed.get("name_servers") or []
             if ns:
                 lines.append(f"Name servers: {', '.join(map(str, ns[:6]))}")
@@ -867,9 +818,7 @@ def build_tools(
             params["limit"] = max(1, min(int(limit or 10), 100))
             if offset:
                 params["offset"] = max(0, int(offset))
-        data, err = await _api(
-            "get", f"/v1/{d}/whois/history/", f"get WHOIS history for {d}", params=params
-        )
+        data, err = await _api("get", f"/v1/{d}/whois/history/", f"get WHOIS history for {d}", params=params)
         if err:
             return err
         response = data.get("response") or {}
@@ -907,9 +856,7 @@ def build_tools(
         d = (domain or "").strip().lower()
         if _is_unsafe_path_segment(d):
             return "Error: 'domain' must be a bare domain name (e.g. example.com)."
-        data, err = await _api(
-            "get", f"/v1/{d}/hosting-history/", f"get hosting history for {d}"
-        )
+        data, err = await _api("get", f"/v1/{d}/hosting-history/", f"get hosting history for {d}")
         if err:
             return err
         response = data.get("response") or {}
@@ -957,9 +904,7 @@ def build_tools(
             params["exclude_fields"] = exclude_fields
         if offset:
             params["offset"] = max(0, int(offset))
-        data, err = await _api(
-            "get", "/v1/domain-history/", f"get domain history for {d}", params=params
-        )
+        data, err = await _api("get", "/v1/domain-history/", f"get domain history for {d}", params=params)
         if err:
             return err
         response = data.get("response") or {}
@@ -1058,9 +1003,7 @@ def build_tools(
                 params["country"] = country
             if server:
                 params["server"] = server
-        data, err = await _api(
-            "get", "/v1/reverse-ip-whois/", "reverse IP WHOIS lookup", params=params
-        )
+        data, err = await _api("get", "/v1/reverse-ip-whois/", "reverse IP WHOIS lookup", params=params)
         if err:
             return err
         response = data.get("response") or {}
@@ -1082,16 +1025,12 @@ def build_tools(
                 f"{r.get('server', '?')}"
             )
 
-        out = format_entity_list(
-            records, _fmt, noun="IP range", total=response.get("total_count")
-        )
+        out = format_entity_list(records, _fmt, noun="IP range", total=response.get("total_count"))
         if response.get("has_more_pages"):
             out += f"\n[More pages available - pass page={int(page or 1) + 1} (max 5)]"
         return out
 
-    async def search_domaintools_reverse_nameserver(
-        hostname: str, limit: int = 50
-    ) -> str:
+    async def search_domaintools_reverse_nameserver(hostname: str, limit: int = 50) -> str:
         """List domains that share a name server (primary or secondary)."""
         h = (hostname or "").strip().lower()
         if _is_unsafe_path_segment(h):
@@ -1136,9 +1075,7 @@ def build_tools(
         params: dict[str, Any] = {"terms": terms.strip(), "scope": scope, "mode": mode}
         if exclude:
             params["exclude"] = exclude
-        data, err = await _api(
-            "get", "/v1/reverse-whois/", "reverse WHOIS search", params=params
-        )
+        data, err = await _api("get", "/v1/reverse-whois/", "reverse WHOIS search", params=params)
         if err:
             return err
         response = data.get("response") or {}
@@ -1180,9 +1117,7 @@ def build_tools(
             params["domain_status"] = domain_status
         if days_back:
             params["days_back"] = max(1, min(int(days_back), 6))
-        data, err = await _api(
-            "get", "/v1/mark-alert/", "check brand monitor", params=params
-        )
+        data, err = await _api("get", "/v1/mark-alert/", "check brand monitor", params=params)
         if err:
             return err
         response = data.get("response") or {}
@@ -1214,9 +1149,7 @@ def build_tools(
             params["exclude"] = exclude
         if days_back:
             params["days_back"] = max(1, min(int(days_back), 6))
-        data, err = await _api(
-            "get", "/v1/registrant-alert/", "check registrant monitor", params=params
-        )
+        data, err = await _api("get", "/v1/registrant-alert/", "check registrant monitor", params=params)
         if err:
             return err
         response = data.get("response") or {}
@@ -1226,11 +1159,7 @@ def build_tools(
             return (
                 f"  {a.get('domain', '?')} [{a.get('match_type', '?')}] - "
                 f"owner: {_trunc(a.get('current_owner'), 50) or 'N/A'}"
-                + (
-                    f" (was: {_trunc(a.get('last_owner'), 50)})"
-                    if a.get("last_owner")
-                    else ""
-                )
+                + (f" (was: {_trunc(a.get('last_owner'), 50)})" if a.get("last_owner") else "")
             )
 
         header = f"Registrant monitor '{query}' for {response.get('date', 'today')}:\n"
@@ -1251,10 +1180,7 @@ def build_tools(
         """Check daily domain changes on an IP, name server, or IP registrant."""
         mtype = (monitor_type or "").strip().lower()
         if mtype not in _INFRA_MONITORS:
-            return (
-                "Error: monitor_type must be one of "
-                f"{', '.join(sorted(_INFRA_MONITORS))}."
-            )
+            return f"Error: monitor_type must be one of {', '.join(sorted(_INFRA_MONITORS))}."
         if not (query or "").strip():
             return "Error: 'query' is required (IP address, name server hostname, or registrant terms)."
         params: dict[str, Any] = {"query": query.strip(), "page": max(1, int(page or 1))}
@@ -1281,8 +1207,7 @@ def build_tools(
                 if items:
                     lines.append(f"{label}:")
                     lines.extend(
-                        f"  {r.get('range', '?')} - {_trunc(r.get('organization'), 50)} "
-                        f"({r.get('country', '?')})"
+                        f"  {r.get('range', '?')} - {_trunc(r.get('organization'), 50)} ({r.get('country', '?')})"
                         for r in items[:25]
                     )
             if response.get("has_more_pages"):
@@ -1296,15 +1221,12 @@ def build_tools(
             after = a.get("new_ip_address") or a.get("new_name_server") or "-"
             return f"  {a.get('domain', '?')} [{a.get('action', '?')}] {before} -> {after}"
 
-        out = (
-            f"{mtype} monitor '{query}' for {response.get('date', 'today')}:\n"
-            + format_entity_list(
-                alerts,
-                _fmt,
-                noun="domain change",
-                total=int(response.get("total") or 0) or None,
-                empty_msg="No domain changes matched today.",
-            )
+        out = f"{mtype} monitor '{query}' for {response.get('date', 'today')}:\n" + format_entity_list(
+            alerts,
+            _fmt,
+            noun="domain change",
+            total=int(response.get("total") or 0) or None,
+            empty_msg="No domain changes matched today.",
         )
         page_count = int(response.get("page_count") or 1)
         if page_count > int(page or 1):
@@ -1334,9 +1256,7 @@ def build_tools(
                 )
             params["include_counts"] = "true"
             params["datetime_counts_since"] = datetime_counts_since
-        data, err = await _api(
-            "get", "/v1/iris-detect/monitors/", "list Detect monitors", params=params
-        )
+        data, err = await _api("get", "/v1/iris-detect/monitors/", "list Detect monitors", params=params)
         if err:
             return err
         monitors = data.get("monitors") or []
@@ -1396,9 +1316,7 @@ def build_tools(
         if monitor_id:
             params["monitor_id"] = monitor_id
         if risk_score_ranges:
-            params["risk_score_ranges[]"] = [
-                r.strip() for r in risk_score_ranges.split(",") if r.strip()
-            ]
+            params["risk_score_ranges[]"] = [r.strip() for r in risk_score_ranges.split(",") if r.strip()]
         if tlds:
             params["tlds[]"] = [t.strip().lstrip(".") for t in tlds.split(",") if t.strip()]
         if mx_exists in ("true", "false"):
@@ -1454,10 +1372,7 @@ def build_tools(
         """Manage Iris Detect: monitors CRUD, domain triage, and escalations."""
         act = (action or "").strip().lower()
         if act not in _DETECT_ACTIONS:
-            return (
-                f"Error: unknown action '{action}'. Supported actions: "
-                f"{', '.join(sorted(_DETECT_ACTIONS))}."
-            )
+            return f"Error: unknown action '{action}'. Supported actions: {', '.join(sorted(_DETECT_ACTIONS))}."
 
         if act == "create_monitor":
             if len((term or "").strip()) < 3:
@@ -1466,16 +1381,10 @@ def build_tools(
             if match_substring_variations is not None:
                 body["match_substring_variations"] = match_substring_variations
             if text_exclusions:
-                body["text_exclusions"] = [
-                    t.strip() for t in text_exclusions.split(",") if t.strip()
-                ]
+                body["text_exclusions"] = [t.strip() for t in text_exclusions.split(",") if t.strip()]
             if nameserver_exclusions:
-                body["nameserver_exclusions"] = [
-                    n.strip() for n in nameserver_exclusions.split(",") if n.strip()
-                ]
-            data, err = await _api(
-                "post", "/v1/iris-detect/monitors/", "create Detect monitor", json_body=body
-            )
+                body["nameserver_exclusions"] = [n.strip() for n in nameserver_exclusions.split(",") if n.strip()]
+            data, err = await _api("post", "/v1/iris-detect/monitors/", "create Detect monitor", json_body=body)
             if err:
                 return err
             monitor = data.get("monitor") or {}
@@ -1495,13 +1404,9 @@ def build_tools(
             if match_substring_variations is not None:
                 body["match_substring_variations"] = match_substring_variations
             if text_exclusions:
-                body["text_exclusions"] = [
-                    t.strip() for t in text_exclusions.split(",") if t.strip()
-                ]
+                body["text_exclusions"] = [t.strip() for t in text_exclusions.split(",") if t.strip()]
             if nameserver_exclusions:
-                body["nameserver_exclusions"] = [
-                    n.strip() for n in nameserver_exclusions.split(",") if n.strip()
-                ]
+                body["nameserver_exclusions"] = [n.strip() for n in nameserver_exclusions.split(",") if n.strip()]
             if not body:
                 return (
                     "Error: update_monitor requires at least one of "
@@ -1574,10 +1479,7 @@ def build_tools(
         if err:
             return err
         escalations = data.get("escalations") or []
-        return (
-            f"{len(escalations)} domain(s) escalated as '{esc}'. Escalated domains "
-            "are also added to the watchlist."
-        )
+        return f"{len(escalations)} domain(s) escalated as '{esc}'. Escalated domains are also added to the watchlist."
 
     # ══════════════════════════════════════════════════════════════════════
     # REGISTER ALL TOOLS
@@ -1596,24 +1498,16 @@ def build_tools(
     executor.register("get_domaintools_hosting_history", get_domaintools_hosting_history)
     executor.register("get_domaintools_domain_history", get_domaintools_domain_history)
     executor.register("search_domaintools_reverse_ip", search_domaintools_reverse_ip)
-    executor.register(
-        "search_domaintools_reverse_ip_whois", search_domaintools_reverse_ip_whois
-    )
-    executor.register(
-        "search_domaintools_reverse_nameserver", search_domaintools_reverse_nameserver
-    )
+    executor.register("search_domaintools_reverse_ip_whois", search_domaintools_reverse_ip_whois)
+    executor.register("search_domaintools_reverse_nameserver", search_domaintools_reverse_nameserver)
     executor.register("search_domaintools_reverse_whois", search_domaintools_reverse_whois)
     executor.register("check_domaintools_brand_monitor", check_domaintools_brand_monitor)
-    executor.register(
-        "check_domaintools_registrant_monitor", check_domaintools_registrant_monitor
-    )
+    executor.register("check_domaintools_registrant_monitor", check_domaintools_registrant_monitor)
     executor.register(
         "check_domaintools_infrastructure_monitor",
         check_domaintools_infrastructure_monitor,
     )
-    executor.register(
-        "list_domaintools_detect_monitors", list_domaintools_detect_monitors
-    )
+    executor.register("list_domaintools_detect_monitors", list_domaintools_detect_monitors)
     executor.register("list_domaintools_detect_domains", list_domaintools_detect_domains)
     executor.register("manage_domaintools_detect", manage_domaintools_detect)
 
@@ -1676,24 +1570,48 @@ def build_tools(
                     "email": {"type": "string", "description": "Email from WHOIS, DNS SOA, or SSL"},
                     "email_domain": {"type": "string", "description": "Apex domain of a WHOIS/SOA email"},
                     "nameserver_host": {"type": "string", "description": "Full name server hostname (ns1.example.net)"},
-                    "nameserver_domain": {"type": "string", "description": "Registered domain of the name server (example.net)"},
+                    "nameserver_domain": {
+                        "type": "string",
+                        "description": "Registered domain of the name server (example.net)",
+                    },
                     "mailserver_host": {"type": "string", "description": "Full mail server hostname"},
                     "mailserver_domain": {"type": "string", "description": "Registered domain of the mail server"},
                     "registrant": {"type": "string", "description": "Substring match on the WHOIS registrant"},
-                    "registrant_org": {"type": "string", "description": "Substring match on the registrant organization"},
+                    "registrant_org": {
+                        "type": "string",
+                        "description": "Substring match on the registrant organization",
+                    },
                     "registrar": {"type": "string", "description": "Exact match on the WHOIS registrar"},
                     "ssl_hash": {"type": "string", "description": "SSL certificate SHA-1 hash"},
                     "redirect_domain": {"type": "string", "description": "Domains observed redirecting to this domain"},
                     "google_analytics": {"type": "string", "description": "Google Analytics tracking code"},
                     "whois": {"type": "string", "description": "Free-text search of the most recent WHOIS record"},
                     "tagged_with_any": {"type": "string", "description": "Comma-separated Iris tags (OR logic)"},
-                    "search_hash": {"type": "string", "description": "Encoded search exported from the Iris Investigate UI"},
+                    "search_hash": {
+                        "type": "string",
+                        "description": "Encoded search exported from the Iris Investigate UI",
+                    },
                     "tld": {"type": "string", "description": "Limit to a TLD (e.g. 'com')"},
                     "create_date": {"type": "string", "description": "Only domains created on this date (YYYY-MM-DD)"},
-                    "active": {"type": "string", "enum": ["true", "false"], "description": "Filter by active DNS/registry status"},
-                    "risk_score_min": {"type": "integer", "default": 0, "description": "Only domains with risk score above this value (0-100)"},
-                    "first_seen_since": {"type": "string", "description": "Domains first seen on/after this ISO-8601 datetime"},
-                    "first_seen_within": {"type": "integer", "default": 0, "description": "Domains first seen within the last N seconds (e.g. 86400)"},
+                    "active": {
+                        "type": "string",
+                        "enum": ["true", "false"],
+                        "description": "Filter by active DNS/registry status",
+                    },
+                    "risk_score_min": {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "Only domains with risk score above this value (0-100)",
+                    },
+                    "first_seen_since": {
+                        "type": "string",
+                        "description": "Domains first seen on/after this ISO-8601 datetime",
+                    },
+                    "first_seen_within": {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "Domains first seen within the last N seconds (e.g. 86400)",
+                    },
                     "ip_country_code": {"type": "string", "description": "Country code of the IP A-record"},
                     "sort_by": {
                         "type": "string",
@@ -2019,7 +1937,11 @@ def build_tools(
                 "properties": {
                     "query": {"type": "string", "description": "Brand term(s); | = logical AND"},
                     "exclude": {"type": "string", "description": "Terms to exclude (| = logical AND)"},
-                    "domain_status": {"type": "string", "enum": ["new", "on-hold"], "description": "Limit to one status (default: both)"},
+                    "domain_status": {
+                        "type": "string",
+                        "enum": ["new", "on-hold"],
+                        "description": "Limit to one status (default: both)",
+                    },
                     "days_back": {"type": "integer", "default": 0, "description": "Search up to 6 days back"},
                 },
                 "required": ["query"],
@@ -2089,7 +2011,11 @@ def build_tools(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "include_counts": {"type": "boolean", "default": False, "description": "Include new/watched/changed/escalated counts"},
+                    "include_counts": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Include new/watched/changed/escalated counts",
+                    },
                     "datetime_counts_since": {
                         "type": "string",
                         "description": "Required with include_counts: ISO-8601 datetime OR negative seconds (e.g. '-86400')",
@@ -2118,23 +2044,41 @@ def build_tools(
                 "type": "object",
                 "properties": {
                     "state": {"type": "string", "enum": ["new", "watched", "ignored"], "default": "new"},
-                    "monitor_id": {"type": "string", "description": "Limit to one monitor (from list_domaintools_detect_monitors)"},
+                    "monitor_id": {
+                        "type": "string",
+                        "description": "Limit to one monitor (from list_domaintools_detect_monitors)",
+                    },
                     "risk_score_ranges": {
                         "type": "string",
                         "description": "Comma-separated ranges: 0-0, 1-39, 40-69, 70-99, 100-100",
                     },
                     "tlds": {"type": "string", "description": "Comma-separated TLD filters (e.g. 'com,net')"},
-                    "mx_exists": {"type": "string", "enum": ["true", "false"], "description": "Filter on MX record presence (phishing-readiness signal)"},
+                    "mx_exists": {
+                        "type": "string",
+                        "enum": ["true", "false"],
+                        "description": "Filter on MX record presence (phishing-readiness signal)",
+                    },
                     "discovered_since": {"type": "string", "description": "ISO-8601 datetime or negative seconds"},
-                    "changed_since": {"type": "string", "description": "ISO-8601 datetime or negative seconds (watched domains)"},
+                    "changed_since": {
+                        "type": "string",
+                        "description": "ISO-8601 datetime or negative seconds (watched domains)",
+                    },
                     "escalated_since": {"type": "string", "description": "ISO-8601 datetime or negative seconds"},
                     "search": {"type": "string", "description": "Substring match on the domain name"},
                     "sort": {"type": "string", "enum": ["discovered_date", "changed_date", "risk_score"]},
                     "order": {"type": "string", "enum": ["asc", "desc"]},
-                    "include_domain_data": {"type": "boolean", "default": False, "description": "Include DNS + WHOIS/RDAP detail (halves the max limit)"},
+                    "include_domain_data": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Include DNS + WHOIS/RDAP detail (halves the max limit)",
+                    },
                     "offset": {"type": "integer", "default": 0},
                     "limit": {"type": "integer", "default": 25, "description": "Max 100 (50 with include_domain_data)"},
-                    "preview": {"type": "boolean", "default": False, "description": "Testing only: 2 results, bypasses the hourly limit"},
+                    "preview": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Testing only: 2 results, bypasses the hourly limit",
+                    },
                 },
                 "required": [],
             },
@@ -2174,8 +2118,14 @@ def build_tools(
                         "type": "boolean",
                         "description": "Enable or disable substring-variation matching; omit to leave the monitor's current setting unchanged",
                     },
-                    "text_exclusions": {"type": "string", "description": "Comma-separated strings to exclude from matches"},
-                    "nameserver_exclusions": {"type": "string", "description": "Comma-separated NS patterns to exclude (wildcards allowed)"},
+                    "text_exclusions": {
+                        "type": "string",
+                        "description": "Comma-separated strings to exclude from matches",
+                    },
+                    "nameserver_exclusions": {
+                        "type": "string",
+                        "description": "Comma-separated NS patterns to exclude (wildcards allowed)",
+                    },
                 },
                 "required": ["action"],
             },

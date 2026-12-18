@@ -230,8 +230,12 @@ async def conflict_answer(
     """
     lead = f"Error: merging '{head}' into '{branch}' of {repo} conflicts, so nothing was merged."
     resp, err = await _common.safe_request(
-        client, "get", f"{repo_url}/compare/{_enc(branch)}...{_enc(head)}", _PROVIDER,
-        f"compare {branch}...{head} in {repo}", headers=headers,
+        client,
+        "get",
+        f"{repo_url}/compare/{_enc(branch)}...{_enc(head)}",
+        _PROVIDER,
+        f"compare {branch}...{head} in {repo}",
+        headers=headers,
     )
     if err:
         return f"{lead} The merge base could not be read: {err}"
@@ -246,7 +250,8 @@ async def conflict_answer(
         tip = theirs_compare.get("base_commit")
         now = _coerce_str(tip.get("sha")) if isinstance(tip, dict) else ""
         return (
-            f"No change: '{branch}' of {repo} already contains '{head}'" + (f"; its head is {now}." if now else ".")
+            f"No change: '{branch}' of {repo} already contains '{head}'"
+            + (f"; its head is {now}." if now else ".")
             + " Nothing was written."
         )
     base_commit = theirs_compare.get("merge_base_commit")
@@ -254,8 +259,12 @@ async def conflict_answer(
     if not merge_base:
         return f"{lead} GitHub did not return the merge base of the two refs."
     resp, err = await _common.safe_request(
-        client, "get", f"{repo_url}/compare/{merge_base}...{_enc(branch)}", _PROVIDER,
-        f"compare {merge_base[:8]}...{branch} in {repo}", headers=headers,
+        client,
+        "get",
+        f"{repo_url}/compare/{merge_base}...{_enc(branch)}",
+        _PROVIDER,
+        f"compare {merge_base[:8]}...{branch} in {repo}",
+        headers=headers,
     )
     if err:
         return f"{lead} The branch's side could not be read: {err}"
@@ -268,7 +277,9 @@ async def conflict_answer(
         # A compare stops at 300 files: the paths it did not list are read from the trees, so none is hidden.
         from_trees = await _changes_from_trees(client, headers, repo, repo_url, merge_base, branch, head)
         if isinstance(from_trees, str):
-            tree_note = f"A compare listed {_COMPARE_FILE_CAP} files, its cap, and the trees could not be read: {from_trees}"
+            tree_note = (
+                f"A compare listed {_COMPARE_FILE_CAP} files, its cap, and the trees could not be read: {from_trees}"
+            )
         else:
             theirs, ours = from_trees
     changed = sorted(set(theirs) & set(ours))
@@ -502,8 +513,10 @@ def register(
         verdict = _rest_signature_verdict(commit if isinstance(commit, dict) else {})
         signed = ""
         if verdict is not None:
-            signed = " GitHub reports it as verified." if verdict.verified else (
-                f" GitHub reports it as {verdict.reason or 'not verified'}."
+            signed = (
+                " GitHub reports it as verified."
+                if verdict.verified
+                else (f" GitHub reports it as {verdict.reason or 'not verified'}.")
             )
         return f"Merged '{head}' into branch '{branch}' of {repo}: merge commit {merge_sha}.{signed}"
 

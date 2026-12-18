@@ -292,17 +292,21 @@ class GoogleSheetTools:
         )
         label = f"spreadsheet {spreadsheet_id}"
         if err:
-            return None, label, failure(
-                resp,
-                err,
-                action=action,
-                label=label,
-                need=_READ_SHEET,
-                role="a viewer",
-                not_found=(
-                    f"Error: Google Sheets cannot find {label}: it does not exist, was deleted, is "
-                    "not shared with the connected Google account, or is not a Google Sheet (read "
-                    "an uploaded Excel file with read_google_doc). Check the spreadsheet ID or link."
+            return (
+                None,
+                label,
+                failure(
+                    resp,
+                    err,
+                    action=action,
+                    label=label,
+                    need=_READ_SHEET,
+                    role="a viewer",
+                    not_found=(
+                        f"Error: Google Sheets cannot find {label}: it does not exist, was deleted, is "
+                        "not shared with the connected Google account, or is not a Google Sheet (read "
+                        "an uploaded Excel file with read_google_doc). Check the spreadsheet ID or link."
+                    ),
                 ),
             )
         meta = resp.json()
@@ -322,14 +326,26 @@ class GoogleSheetTools:
         range_sheet, cells = split_range(range_)
         title = str(sheet or "").strip()
         if range_sheet and title and range_sheet != title:
-            return None, None, "", "", (
-                f"Error: range names sheet '{range_sheet}' but sheet is '{title}': give the sheet "
-                "once, and the range as cells (A1:F200)."
+            return (
+                None,
+                None,
+                "",
+                "",
+                (
+                    f"Error: range names sheet '{range_sheet}' but sheet is '{title}': give the sheet "
+                    "once, and the range as cells (A1:F200)."
+                ),
             )
         if cells and not _CELLS_RE.fullmatch(cells):
-            return None, None, "", "", (
-                f"Error: range '{cells}' is not cells in A1 notation, such as A1:F200, A:C or 2:10. "
-                "Name the sheet with sheet."
+            return (
+                None,
+                None,
+                "",
+                "",
+                (
+                    f"Error: range '{cells}' is not cells in A1 notation, such as A1:F200, A:C or 2:10. "
+                    "Name the sheet with sheet."
+                ),
             )
         meta, label, err = await self._open(client, sid, action, need)
         if err:
@@ -367,9 +383,7 @@ class GoogleSheetTools:
     async def _write(
         self, client: AutoRefreshClient, method: str, url: str, action: str, label: str, **kwargs: Any
     ) -> tuple[dict | None, str | None]:
-        resp, err = await safe_request(
-            client, method, url, _PROVIDER, action, expected_statuses=set(), **kwargs
-        )
+        resp, err = await safe_request(client, method, url, _PROVIDER, action, expected_statuses=set(), **kwargs)
         if err:
             return None, failure(resp, err, action=action, label=label, need=_WRITE_SHEET, role="an editor")
         return resp.json(), None
@@ -509,9 +523,7 @@ class GoogleSheetTools:
             wanted = _norm(filter_value)
             header = numbered[:1]
             numbered = [
-                (number, row)
-                for number, row in numbered[1:]
-                if _norm(row[index] if index < len(row) else "") == wanted
+                (number, row) for number, row in numbered[1:] if _norm(row[index] if index < len(row) else "") == wanted
             ]
         limit = _bounded(max_rows, _DEFAULT_READ_ROWS, 1, _MAX_READ_ROWS)
         shown = numbered[:limit]
@@ -649,9 +661,7 @@ class GoogleSheetTools:
         sheet: str = "",
         value_input_option: str = "RAW",
     ) -> str:
-        return await self._keyed_write(
-            spreadsheet_id, key_column, rows, sheet, value_input_option, append_missing=True
-        )
+        return await self._keyed_write(spreadsheet_id, key_column, rows, sheet, value_input_option, append_missing=True)
 
     async def _keyed_write(
         self,
@@ -693,7 +703,9 @@ class GoogleSheetTools:
                 state = "is repeated in" if key_index is not None else "is not a column of"
                 return f"Error: key_column '{key}' {state} the header row of {where}. Its columns: {_header_names(header)}."
             letter = column_letter(key_index)
-            data, resp, err = await self._values(client, sid, f"{quoted_sheet(title)}!{letter}2:{letter}", by_column=True)
+            data, resp, err = await self._values(
+                client, sid, f"{quoted_sheet(title)}!{letter}2:{letter}", by_column=True
+            )
             if data is None:
                 return failure(resp, err, action=action, label=label, need=_READ_SHEET, role="a viewer")
             found: dict[str, list[int]] = {}
@@ -728,9 +740,7 @@ class GoogleSheetTools:
                     return err
                 updated = int(result.get("totalUpdatedRows") or len(updates))
             done = (
-                f"Updated {updated} row(s) of {where} (row {', '.join(str(n) for n, _ in updates)})"
-                if updates
-                else ""
+                f"Updated {updated} row(s) of {where} (row {', '.join(str(n) for n, _ in updates)})" if updates else ""
             )
             appended = ""
             if appends:
@@ -775,9 +785,8 @@ class GoogleSheetTools:
             )
         if err:
             return err
-        return (
-            f"Cleared the values of {data.get('clearedRange', a1)} in {label} (formatting kept)."
-            + _sheet_url(meta, props)
+        return f"Cleared the values of {data.get('clearedRange', a1)} in {label} (formatting kept)." + _sheet_url(
+            meta, props
         )
 
     # -- delete_google_sheet_rows ---------------------------------------------
@@ -1092,7 +1101,11 @@ class GoogleSheetTools:
                     "properties": {
                         "spreadsheet_id": spreadsheet_id,
                         "sheet": {"type": "string", "description": "The sheet (tab) title"},
-                        "start_row": {"type": "integer", "description": "The first row deleted (1-based)", "minimum": 1},
+                        "start_row": {
+                            "type": "integer",
+                            "description": "The first row deleted (1-based)",
+                            "minimum": 1,
+                        },
                         "row_count": {
                             "type": "integer",
                             "description": f"How many rows (default 1, at most {_MAX_DELETE_ROWS})",
@@ -1107,9 +1120,7 @@ class GoogleSheetTools:
         ]
 
 
-def _positioned(
-    items: list[dict], header: list, where: str, first: int = 0
-) -> tuple[list[list] | None, str | None]:
+def _positioned(items: list[dict], header: list, where: str, first: int = 0) -> tuple[list[list] | None, str | None]:
     """Object rows as arrays placed under their headers (null where a row names no value).
 
     *first* is the index of ``items[0]`` in the tool's ``rows``, for the errors.

@@ -65,14 +65,10 @@ class ExtractionLimits:
             ("min_operations", self.min_operations),
         ):
             if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-                raise ValueError(
-                    f"extraction limit {field_name!r} must be a positive integer, "
-                    f"got {value!r}"
-                )
+                raise ValueError(f"extraction limit {field_name!r} must be a positive integer, got {value!r}")
         if self.max_operations < self.min_operations:
             raise ValueError(
-                "extraction limit 'max_operations' must be at least "
-                f"{self.min_operations}, got {self.max_operations}"
+                f"extraction limit 'max_operations' must be at least {self.min_operations}, got {self.max_operations}"
             )
 
 

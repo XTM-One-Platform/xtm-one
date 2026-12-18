@@ -22,8 +22,10 @@ MIGRATION = pathlib.Path(__file__).parents[1] / "alembic" / "versions" / "a4732s
 
 
 def test_the_sign_in_read_is_the_partial_index_predicate_written_into_the_sql():
-    compiled = select(AuditLog.id).where(security_audit._completed_sign_in()).compile(
-        dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True}
+    compiled = (
+        select(AuditLog.id)
+        .where(security_audit._completed_sign_in())
+        .compile(dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True})
     )
     assert str(compiled).split("WHERE", 1)[1].strip().replace("audit_logs.", "") == PREDICATE
     assert compiled.params == {}

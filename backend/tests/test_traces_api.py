@@ -349,10 +349,7 @@ def test_list_traces_filters_by_failure_cause(monkeypatch):
             compile_kwargs={"literal_binds": True},
         )
     ).lower()
-    assert (
-        "llm_traces.failure_cause in ('provider_rate_limited', 'context_overflow')"
-        in compiled
-    )
+    assert "llm_traces.failure_cause in ('provider_rate_limited', 'context_overflow')" in compiled
 
 
 def test_list_traces_unrecorded_selects_unclassified_rows(monkeypatch):
@@ -1288,7 +1285,9 @@ def test_create_score_updates_existing_feedback_instead_of_duplicating(monkeypat
         created_at=datetime.now(UTC) - timedelta(minutes=5),
     )
     action_at = datetime.now(UTC)
-    fake_db = _FakeDb(execute_results=_score_write_results(_trace_obj(user_id=user.id), [existing], action_at=action_at))
+    fake_db = _FakeDb(
+        execute_results=_score_write_results(_trace_obj(user_id=user.id), [existing], action_at=action_at)
+    )
 
     async def _groups(_db, _user_id):
         return []
@@ -1742,11 +1741,11 @@ def test_delete_trace_admin_success(monkeypatch):
     # payload objects that the rows point at (see the offload test below).
     fake_db = _FakeDb(
         execute_results=[
-            _ScalarResult(trace),          # trace detail
-            _ScalarResult(admin.email),    # detail: owner email
-            _ScalarResult(trace),          # spans: visibility check
-            _ScalarListResult([]),         # spans
-            _ScalarResult(trace),          # delete_trace: visibility check
+            _ScalarResult(trace),  # trace detail
+            _ScalarResult(admin.email),  # detail: owner email
+            _ScalarResult(trace),  # spans: visibility check
+            _ScalarListResult([]),  # spans
+            _ScalarResult(trace),  # delete_trace: visibility check
         ],
         scalar_results=[],
     )
@@ -2061,7 +2060,7 @@ def test_analytics_cost_by_model_uses_daily_stats_for_long_period(monkeypatch):
                         total_cost=3.0,
                     )
                 ]
-            )
+            ),
         ]
     )
     user = _user()
@@ -2084,9 +2083,7 @@ def test_analytics_cost_by_model_uses_daily_stats_for_long_period(monkeypatch):
 
 def test_analytics_cost_over_time_shape(monkeypatch):
     fake_db = _FakeDb(
-        execute_results=[
-            _RowResult([SimpleNamespace(date="2026-06-19", model="gpt-5.3-codex", cost=1.2)])
-        ]
+        execute_results=[_RowResult([SimpleNamespace(date="2026-06-19", model="gpt-5.3-codex", cost=1.2)])]
     )
     user = _user()
 
@@ -2104,11 +2101,7 @@ def test_analytics_cost_over_time_shape(monkeypatch):
 
 
 def test_analytics_volume_over_time_shape(monkeypatch):
-    fake_db = _FakeDb(
-        execute_results=[
-            _RowResult([SimpleNamespace(date="2026-06-19", source="assignment", count=8)])
-        ]
-    )
+    fake_db = _FakeDb(execute_results=[_RowResult([SimpleNamespace(date="2026-06-19", source="assignment", count=8)])])
     user = _user()
 
     async def _groups(_db, _user_id):
@@ -2128,7 +2121,9 @@ def test_analytics_latency_shape(monkeypatch):
     fake_db = _FakeDb(
         execute_results=[
             _RowResult([SimpleNamespace(p50=1.0, p75=2.0, p90=3.0, p95=4.0, p99=5.0)]),
-            _RowResult([SimpleNamespace(model="gpt-5.3-codex", p50=1.0, p75=2.0, p90=3.0, p95=4.0, p99=5.0, trace_count=7)]),
+            _RowResult(
+                [SimpleNamespace(model="gpt-5.3-codex", p50=1.0, p75=2.0, p90=3.0, p95=4.0, p99=5.0, trace_count=7)]
+            ),
             _RowResult([SimpleNamespace(date="2026-06-19", p50=1.3)]),
         ]
     )
@@ -2199,10 +2194,14 @@ _AGENT_ROW = {
 def test_a_cost_by_agent_row_links_only_where_the_caller_may_open_the_agent():
     """The link is the server's answer, set only with ``can_open``."""
     row = {**_AGENT_ROW, "agent_name": "Support Bot"}
-    opened = traces_api._cost_by_agent_item(row, {}, {"agent_status": "active", "can_open": True, "last_known_name": None})
+    opened = traces_api._cost_by_agent_item(
+        row, {}, {"agent_status": "active", "can_open": True, "last_known_name": None}
+    )
     assert (opened.can_open, opened.agent_url, opened.agent_status) == (True, f"/agents/{row['agent_id']}", "active")
 
-    shut = traces_api._cost_by_agent_item(row, {}, {"agent_status": "disabled", "can_open": False, "last_known_name": None})
+    shut = traces_api._cost_by_agent_item(
+        row, {}, {"agent_status": "disabled", "can_open": False, "last_known_name": None}
+    )
     assert (shut.can_open, shut.agent_url, shut.agent_status) == (False, None, "disabled")
 
 
@@ -2569,9 +2568,7 @@ def test_span_payload_reports_a_payload_that_was_never_stored(monkeypatch):
 def test_span_payload_surfaces_an_object_storage_failure(monkeypatch):
     admin = _user(is_admin=True)
     trace = _trace_obj(user_id=admin.id)
-    span = _payload_span(
-        output={"__xtm_offload__": 1, "object_name": "traces/a/b/output.json"}
-    )
+    span = _payload_span(output={"__xtm_offload__": 1, "object_name": "traces/a/b/output.json"})
     store = _PayloadStore(trace=trace, span=span)
 
     async def _groups(_db, _user_id):
@@ -2690,10 +2687,7 @@ def test_span_media_returns_the_blob_bytes(monkeypatch, media_storage):
     monkeypatch.setattr(traces_api, "get_user_group_ids", _groups)
 
     with _client(_FakeDb(), admin, trace_store=store) as client:
-        resp = client.get(
-            f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media"
-            f"?field=input&sha256={_MEDIA_SHA}"
-        )
+        resp = client.get(f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media?field=input&sha256={_MEDIA_SHA}")
 
     assert resp.status_code == 200
     assert resp.content == _MEDIA_PNG
@@ -2722,10 +2716,7 @@ def test_span_media_is_addressed_by_digest_not_object_name(monkeypatch, media_st
     monkeypatch.setattr(traces_api, "get_user_group_ids", _groups)
 
     with _client(_FakeDb(), admin, trace_store=store) as client:
-        resp = client.get(
-            f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media"
-            f"?field=input&sha256={'0' * 64}"
-        )
+        resp = client.get(f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media?field=input&sha256={'0' * 64}")
 
     assert resp.status_code == 404
     assert media_storage.downloaded == []
@@ -2744,8 +2735,7 @@ def test_span_media_rejects_a_malformed_digest(monkeypatch, media_storage):
 
     with _client(_FakeDb(), admin, trace_store=store) as client:
         resp = client.get(
-            f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media"
-            "?field=input&sha256=../../etc/passwd"
+            f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media?field=input&sha256=../../etc/passwd"
         )
 
     assert resp.status_code == 400
@@ -2767,10 +2757,7 @@ def test_span_media_reports_a_blob_that_was_never_stored(monkeypatch, media_stor
     monkeypatch.setattr(traces_api, "get_user_group_ids", _groups)
 
     with _client(_FakeDb(), admin, trace_store=store) as client:
-        resp = client.get(
-            f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media"
-            f"?field=input&sha256={_MEDIA_SHA}"
-        )
+        resp = client.get(f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media?field=input&sha256={_MEDIA_SHA}")
 
     assert resp.status_code == 410
     assert "bucket unreachable" in resp.json()["detail"]
@@ -2780,9 +2767,7 @@ def test_span_media_resolves_through_an_offloaded_payload(monkeypatch, media_sto
     """Media stays reachable when the payload holding it was offloaded too."""
     admin = _user(is_admin=True)
     trace = _trace_obj(user_id=admin.id)
-    span = _payload_span(
-        input={"__xtm_offload__": 1, "object_name": "traces/a/b/input.json"}
-    )
+    span = _payload_span(input={"__xtm_offload__": 1, "object_name": "traces/a/b/input.json"})
     store = _PayloadStore(trace=trace, span=span)
 
     async def _groups(_db, _user_id):
@@ -2795,10 +2780,7 @@ def test_span_media_resolves_through_an_offloaded_payload(monkeypatch, media_sto
     monkeypatch.setattr(traces_api, "resolve_payload", _fake_resolve)
 
     with _client(_FakeDb(), admin, trace_store=store) as client:
-        resp = client.get(
-            f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media"
-            f"?field=input&sha256={_MEDIA_SHA}"
-        )
+        resp = client.get(f"/api/v1/traces/{trace.id}/spans/{span.id}/payload/media?field=input&sha256={_MEDIA_SHA}")
 
     assert resp.status_code == 200
     assert resp.content == _MEDIA_PNG
@@ -2816,9 +2798,7 @@ def test_trace_media_resolves_against_the_trace_row(monkeypatch, media_storage):
     monkeypatch.setattr(traces_api, "get_user_group_ids", _groups)
 
     with _client(_FakeDb(), admin, trace_store=store) as client:
-        resp = client.get(
-            f"/api/v1/traces/{trace.id}/payload/media?field=input&sha256={_MEDIA_SHA}"
-        )
+        resp = client.get(f"/api/v1/traces/{trace.id}/payload/media?field=input&sha256={_MEDIA_SHA}")
 
     assert resp.status_code == 200
     assert resp.content == _MEDIA_PNG

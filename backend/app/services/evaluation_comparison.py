@@ -90,7 +90,4 @@ def compare_scores(
     margin: float = NOISE_MARGIN_POINTS,
 ) -> list[MetricComparison]:
     """Every ``COMPARED_METRICS`` entry of two runs, in that order."""
-    return [
-        compare_metric(metric, baseline.get(metric), candidate.get(metric), margin)
-        for metric in COMPARED_METRICS
-    ]
+    return [compare_metric(metric, baseline.get(metric), candidate.get(metric), margin) for metric in COMPARED_METRICS]

@@ -323,14 +323,10 @@ async def list_agent_account_replies(
     if status_filter:
         query = query.where(AgentAccountReply.status == status_filter)
     if account_id:
-        query = query.where(
-            AgentAccountReply.account_id == parse_path_id(account_id, not_found_detail=_NOT_FOUND)
-        )
+        query = query.where(AgentAccountReply.account_id == parse_path_id(account_id, not_found_detail=_NOT_FOUND))
     rows = (await db.execute(query)).all()
     ratings = await _reply_ratings(db, [reply.id for reply, _name, _provider in rows])
-    return [
-        _serialize_reply(reply, name, ratings.get(reply.id), provider=provider) for reply, name, provider in rows
-    ]
+    return [_serialize_reply(reply, name, ratings.get(reply.id), provider=provider) for reply, name, provider in rows]
 
 
 async def _load_reply(db: AsyncSession, reply_id: str, user: User) -> tuple[AgentAccountReply, AgentAccount]:
@@ -608,9 +604,7 @@ async def list_account_replies(
         order.insert(0, (name.asc() if direction == "asc" else name.desc()).nulls_last())
     elif direction == "asc":
         order = [AgentAccountReply.created_at.asc(), AgentAccountReply.id.asc()]
-    replies = (
-        await db.execute(query.order_by(*order).limit(limit).offset(offset))
-    ).scalars().all()
+    replies = (await db.execute(query.order_by(*order).limit(limit).offset(offset))).scalars().all()
     ratings = await _reply_ratings(db, [reply.id for reply in replies])
     return AgentAccountReplyPage(
         items=[
@@ -679,7 +673,5 @@ async def agent_account_notifications(provider_key: str, request: Request) -> Re
     except (ValueError, RecursionError):
         raise HTTPException(status_code=400, detail="Invalid notification payload") from None
     for account_id, entry in await accept_notifications(provider, entries):
-        spawn_channel_task(
-            handle_notification(account_id, provider.key, entry), name="agent-account-notification"
-        )
+        spawn_channel_task(handle_notification(account_id, provider.key, entry), name="agent-account-notification")
     return Response(status_code=status.HTTP_202_ACCEPTED)

@@ -54,15 +54,13 @@ def test_dropping_the_only_typed_target_keeps_the_others_delegate() -> None:
     every handover type (the legacy mode): they keep running as delegate."""
     typed = "550e8400-e29b-41d4-a716-446655440000"
     untyped = "11111111-1111-1111-1111-111111111111"
-    ids, types, _ = sanitize_handover_config(
-        [untyped], {typed: "consult"}, None, types_before={typed: "consult"}
-    )
+    ids, types, _ = sanitize_handover_config([untyped], {typed: "consult"}, None, types_before={typed: "consult"})
 
     assert ids == [untyped]
     assert types == {untyped: "delegate"}
-    assert _sanitize_handover_for_storage(
-        [untyped], {typed: "consult"}, None, types_before={typed: "consult"}
-    )[1] == {untyped: "delegate"}
+    assert _sanitize_handover_for_storage([untyped], {typed: "consult"}, None, types_before={typed: "consult"})[1] == {
+        untyped: "delegate"
+    }
 
 
 @pytest.mark.parametrize("types_before", [None, {}], ids=["new-agent", "legacy-agent"])
@@ -153,12 +151,8 @@ def test_failed_handover_validation_does_not_mutate_agent_in_place() -> None:
     assert exc_info.value.status_code == 400
 
     # ── Invariant: agent attributes are EXACTLY as they were on entry ──
-    assert agent.handover_agent_ids == original_ids, (
-        "validation failure must NOT mutate handover_agent_ids in place"
-    )
-    assert agent.handover_types == original_types, (
-        "validation failure must NOT mutate handover_types in place"
-    )
+    assert agent.handover_agent_ids == original_ids, "validation failure must NOT mutate handover_agent_ids in place"
+    assert agent.handover_types == original_types, "validation failure must NOT mutate handover_types in place"
     assert agent.handover_conditions == original_conditions, (
         "validation failure must NOT mutate handover_conditions in place"
     )
@@ -222,9 +216,7 @@ def test_sanitize_handover_for_storage_preserves_nullable_shapes() -> None:
     assert types == {valid_id: "consult"}
     assert conditions == {valid_id: "route"}
 
-    empty_ids, empty_types, empty_conditions = _sanitize_handover_for_storage(
-        None, None, None
-    )
+    empty_ids, empty_types, empty_conditions = _sanitize_handover_for_storage(None, None, None)
     assert empty_ids is None
     assert empty_types is None
     assert empty_conditions is None

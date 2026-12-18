@@ -132,7 +132,9 @@ def test_analytics_schemas_shape():
         ]
     )
     cost_over_time = CostOverTimeResponse(series=[CostOverTimePoint(date="2026-06-20", model="gpt", cost=2.3)])
-    volume_over_time = VolumeOverTimeResponse(series=[VolumeOverTimePoint(date="2026-06-20", source="assignment", count=7)])
+    volume_over_time = VolumeOverTimeResponse(
+        series=[VolumeOverTimePoint(date="2026-06-20", source="assignment", count=7)]
+    )
     latency = LatencyResponse(
         overall=LatencyOverall(p50=10.0, p75=20.0, p90=30.0, p95=40.0, p99=50.0),
         by_model=[LatencyByModelItem(model="gpt", p50=10.0, p75=20.0, p90=30.0, p95=40.0, p99=50.0, trace_count=7)],
@@ -152,7 +154,13 @@ def test_analytics_schemas_shape():
             )
         ]
     )
-    errors = ErrorsResponse(items=[ErrorItem(error_message="boom", count=2, last_seen="2026-06-20T10:00:00Z", agent_name="Support Bot", model="gpt")])
+    errors = ErrorsResponse(
+        items=[
+            ErrorItem(
+                error_message="boom", count=2, last_seen="2026-06-20T10:00:00Z", agent_name="Support Bot", model="gpt"
+            )
+        ]
+    )
 
     assert summary_prev.trace_count == 10
     assert summary.trace_count == 12

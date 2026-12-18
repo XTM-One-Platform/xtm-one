@@ -29,8 +29,20 @@ CURRENT = {
 
 USAGES = {
     "payload_usages": [
-        {"usage_type": "inject", "usage_id": "i1", "usage_name": "Sweep A", "usage_scenario_id": "s1", "usage_scenario_name": "Scn"},
-        {"usage_type": "inject", "usage_id": "i2", "usage_name": "Sweep B", "usage_scenario_id": "s1", "usage_scenario_name": "Scn"},
+        {
+            "usage_type": "inject",
+            "usage_id": "i1",
+            "usage_name": "Sweep A",
+            "usage_scenario_id": "s1",
+            "usage_scenario_name": "Scn",
+        },
+        {
+            "usage_type": "inject",
+            "usage_id": "i2",
+            "usage_name": "Sweep B",
+            "usage_scenario_id": "s1",
+            "usage_scenario_name": "Scn",
+        },
     ],
     "payload_usages_hidden_count": 0,
 }

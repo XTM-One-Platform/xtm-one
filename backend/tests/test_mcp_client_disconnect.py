@@ -52,9 +52,7 @@ async def test_disconnect_suppresses_athrow_already_running():
     """RuntimeError 'athrow(): asynchronous generator is already running' is suppressed."""
     conn = _make_connection()
     conn._exit_stack = AsyncMock(spec=AsyncExitStack)
-    conn._exit_stack.aclose.side_effect = RuntimeError(
-        "athrow(): asynchronous generator is already running"
-    )
+    conn._exit_stack.aclose.side_effect = RuntimeError("athrow(): asynchronous generator is already running")
     # Should not raise
     await conn.disconnect()
     assert conn._connected is False
@@ -65,9 +63,7 @@ async def test_disconnect_suppresses_aclose_already_running():
     """RuntimeError 'aclose(): asynchronous generator is already running' is suppressed."""
     conn = _make_connection()
     conn._exit_stack = AsyncMock(spec=AsyncExitStack)
-    conn._exit_stack.aclose.side_effect = RuntimeError(
-        "aclose(): asynchronous generator is already running"
-    )
+    conn._exit_stack.aclose.side_effect = RuntimeError("aclose(): asynchronous generator is already running")
     # Should not raise
     await conn.disconnect()
     assert conn._connected is False
@@ -119,9 +115,7 @@ async def test_disconnect_cleans_up_stderr_capture_on_error():
     """_stderr_capture is stopped even when a suppressed error occurs."""
     conn = _make_connection()
     conn._exit_stack = AsyncMock(spec=AsyncExitStack)
-    conn._exit_stack.aclose.side_effect = RuntimeError(
-        "aclose(): asynchronous generator is already running"
-    )
+    conn._exit_stack.aclose.side_effect = RuntimeError("aclose(): asynchronous generator is already running")
 
     mock_capture = SimpleNamespace(stopped=False)
 
@@ -150,9 +144,7 @@ async def test_disconnect_cleans_up_stderr_capture_when_runtime_error_propagates
     """
     conn = _make_connection()
     conn._exit_stack = AsyncMock(spec=AsyncExitStack)
-    conn._exit_stack.aclose.side_effect = RuntimeError(
-        "some unexpected error not matching teardown noise"
-    )
+    conn._exit_stack.aclose.side_effect = RuntimeError("some unexpected error not matching teardown noise")
 
     mock_capture = SimpleNamespace(stopped=False)
 
@@ -167,9 +159,7 @@ async def test_disconnect_cleans_up_stderr_capture_when_runtime_error_propagates
     with pytest.raises(RuntimeError, match="some unexpected error"):
         await conn.disconnect()
 
-    assert conn._connected is False, (
-        "post-disconnect invariant: _connected must be False even on re-raise"
-    )
+    assert conn._connected is False, "post-disconnect invariant: _connected must be False even on re-raise"
     assert mock_capture.stopped, (
         "stderr_capture.stop() must run via finally even when the cleanup "
         "helper re-raises — otherwise the stderr reader thread and pipe FDs "

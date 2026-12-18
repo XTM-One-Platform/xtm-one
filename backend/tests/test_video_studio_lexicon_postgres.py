@@ -88,11 +88,18 @@ async def test_the_lexicon_is_seeded_once_read_by_all_and_versioned_by_an_admini
             saved = await client.put(f"{_BASE}/pronunciation-lexicon", json={"entries": added, "note": "Add SOAR."})
             assert saved.status_code == 200, saved.text
             assert saved.json()["version"] == 2 and saved.json()["entries"][-1]["text"] == "SOAR"
-            bad = await client.put(f"{_BASE}/pronunciation-lexicon", json={"entries": [{"text": "X", "say": "x", "match": "anywhere"}]})
+            bad = await client.put(
+                f"{_BASE}/pronunciation-lexicon", json={"entries": [{"text": "X", "say": "x", "match": "anywhere"}]}
+            )
             assert bad.status_code == 422 and "Entry 1 (match)" in bad.json()["detail"]
             twice = await client.put(
                 f"{_BASE}/pronunciation-lexicon",
-                json={"entries": [{"text": "THREAD", "say": "thread", "match": "case_insensitive"}, {"text": "Thread", "say": "t"}]},
+                json={
+                    "entries": [
+                        {"text": "THREAD", "say": "thread", "match": "case_insensitive"},
+                        {"text": "Thread", "say": "t"},
+                    ]
+                },
             )
             assert twice.status_code == 422 and 'both write "Thread"' in twice.json()["detail"]
             versions = (await client.get(f"{_BASE}/pronunciation-lexicon/versions")).json()["items"]
@@ -111,7 +118,9 @@ async def test_the_lexicon_is_seeded_once_read_by_all_and_versioned_by_an_admini
             )
             assert audited == 2
             # The newest version under a video's own entries.
-            merged = await lexicon_store.for_voiceover(db, Voiceover(pronunciations=[{"text": "CTEM", "say": "see-tem-program"}]))
+            merged = await lexicon_store.for_voiceover(
+                db, Voiceover(pronunciations=[{"text": "CTEM", "say": "see-tem-program"}])
+            )
         assert merged.version == 3
         assert [e.say for e in merged.entries if e.text == "CTEM"] == ["see-tem-program"]
         assert "SOAR" not in {e.text for e in merged.entries}

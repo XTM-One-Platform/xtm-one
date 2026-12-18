@@ -187,8 +187,13 @@ async def test_read_tool_defaults():
     assert bundle.language == "python"
     assert bundle.manifest.timeout == 30
     assert bundle.test_cases == [
-        {"name": "dry", "inputs": {"domain": "example.com"}, "dry_run": True,
-         "expect": {"contains": ["DRY"]}, "expect_error": False}
+        {
+            "name": "dry",
+            "inputs": {"domain": "example.com"},
+            "dry_run": True,
+            "expect": {"contains": ["DRY"]},
+            "expect_error": False,
+        }
     ]
     assert bundle.test_code.startswith("def test_x")
     assert bundle.files == ["tools/whois/tool.yaml", "tools/whois/main.py", "tools/whois/test_main.py"]
@@ -226,9 +231,10 @@ def _user(role: str, name: str) -> User:
 
 @pytest.fixture
 async def db():
-    async with scratch_database(
-        "ctsrc", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as scratch, scratch.sessions() as session:
+    async with (
+        scratch_database("ctsrc", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch,
+        scratch.sessions() as session,
+    ):
         session.info["sessions"] = scratch.sessions  # a second connection, for the lock test
         yield session
 
@@ -249,9 +255,7 @@ def repo(monkeypatch):
         has_tests = bool(test_cases or test_code)
         status = "failed" if "FAIL" in code else ("passed" if has_tests else "no_tests")
         results = [{"kind": "case", "name": "dry", "status": status, "message": "boom" if status == "failed" else None}]
-        return custom_tool_tests.summarize(
-            results if has_tests else [], started=0, dry_run_only=False
-        )
+        return custom_tool_tests.summarize(results if has_tests else [], started=0, dry_run_only=False)
 
     monkeypatch.setattr(custom_tool_tests, "run_tool_tests", fake_tests)
 
@@ -483,7 +487,10 @@ async def test_a_personal_source_is_its_owners_only(db, repo, monkeypatch):
         sources_api.CustomToolSourceCreate(
             name="mine", provider="gitlab", repository="https://gitlab.com/grp/proj.git", path="/tools/"
         ),
-        None, alice, db, None,
+        None,
+        alice,
+        db,
+        None,
     )
     assert created.repository == "grp/proj" and created.path == "tools" and created.can_manage
     assert created.repository_url == "https://gitlab.com/grp/proj"
@@ -501,7 +508,10 @@ async def test_a_personal_source_is_its_owners_only(db, repo, monkeypatch):
             sources_api.CustomToolSourceCreate(
                 name="company", provider="github", repository="acme/tools", is_company_managed=True
             ),
-            None, bob, db, None,
+            None,
+            bob,
+            db,
+            None,
         )
     assert refused.value.status_code == 403
 

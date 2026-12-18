@@ -190,8 +190,8 @@ CTI_SKILLS: list[dict] = [
             "infrastructure across the IOC graph: decision trees by indicator type "
             "with the exact integration tool for each pivot, pivot-quality scoring, "
             "a worked multi-hop example and a pivot-chain documentation template. "
-            "Load it when asked \"what else is connected to this IP / domain / hash "
-            "/ cert / actor?\", to grow a seed IOC into a campaign cluster, or to "
+            'Load it when asked "what else is connected to this IP / domain / hash '
+            '/ cert / actor?", to grow a seed IOC into a campaign cluster, or to '
             "walk past an investigation's first hop."
         ),
         "compatibility": "Uses VirusTotal, Shodan, urlscan, GreyNoise, AbuseIPDB, DomainTools, abuse.ch, GTI, MISP, OpenCTI, Ransomware.live and CrowdStrike integrations when connected; reports skipped sources otherwise.",
@@ -267,7 +267,7 @@ CTI_SKILLS: list[dict] = [
             "sandbox interpretation (process, file, registry and network "
             "behaviour), sources by question across sandboxes and threat "
             "intelligence, ATT&CK mapping and an analysis report template. Load it "
-            "when asked \"what does this binary do?\", to analyse a hash or attached "
+            'when asked "what does this binary do?", to analyse a hash or attached '
             "sample in depth, or when a hash investigation flags a novel sample."
         ),
         "compatibility": "Uses VirusTotal (reports, behaviour, relationships), ANY.RUN, CrowdStrike Falcon Sandbox and Intel, GTI, abuse.ch MalwareBazaar, MITRE ATT&CK, MISP and OpenCTI integrations when connected; code_interpreter reads attached files as data only.",
@@ -746,8 +746,8 @@ CTI_SKILLS: list[dict] = [
             "Writes vendor-agnostic Sigma detection rules in YAML: rule structure, "
             "log source categories, field modifiers, condition logic, ATT&CK tags, "
             "quality checklist, and how to test the logic against a connected SIEM. "
-            "Load it when the user asks for a Sigma rule (\"write a Sigma rule for "
-            "X\"), a behavioural detection for a technique, or when a hash "
+            'Load it when the user asks for a Sigma rule ("write a Sigma rule for '
+            'X"), a behavioural detection for a technique, or when a hash '
             "investigation or malware analysis surfaces behaviour worth detecting "
             "across SIEMs."
         ),
@@ -767,7 +767,7 @@ CTI_SKILLS: list[dict] = [
             "practices, naming convention, syntax checking and validation against "
             "sample corpora (VirusTotal retrohunt and livehunt, ANY.RUN YARA "
             "search, MalwareBazaar). Load it when the user asks for a YARA rule "
-            "(\"write YARA for this sample or family\") or when a hash investigation "
+            '("write YARA for this sample or family") or when a hash investigation '
             "or malware analysis surfaces a sample worth a static-content rule."
         ),
         "compatibility": "Uses VirusTotal (hunting and retrohunt), ANY.RUN, abuse.ch MalwareBazaar, Intel 471, Ransomware.live, Recorded Future and OpenCTI integrations when connected, plus the code interpreter for syntax checks; works without them in writing-only mode.",

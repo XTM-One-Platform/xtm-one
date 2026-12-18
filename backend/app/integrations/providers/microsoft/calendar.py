@@ -467,9 +467,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 next_url = data.get("@odata.nextLink")
                 next_params = None
                 if len(events) >= _CALENDAR_EVENTS_MAX:
-                    truncated = (
-                        next_url is not None or len(events) > _CALENDAR_EVENTS_MAX
-                    )
+                    truncated = next_url is not None or len(events) > _CALENDAR_EVENTS_MAX
                     events = events[:_CALENDAR_EVENTS_MAX]
                     break
             if not events:
@@ -497,9 +495,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     end_day = (e.get("end", {}).get("dateTime", "") or "")[:10]
                     try:
                         s_date = datetime.fromisoformat(start_day).date()
-                        last_date = datetime.fromisoformat(end_day).date() - timedelta(
-                            days=1
-                        )
+                        last_date = datetime.fromisoformat(end_day).date() - timedelta(days=1)
                         when = (
                             f"{start_day} (all day)"
                             if last_date <= s_date
@@ -508,10 +504,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     except ValueError:
                         when = f"{start_day} (all day)"
                 else:
-                    when = (
-                        f"{e.get('start', {}).get('dateTime', '')} - "
-                        f"{e.get('end', {}).get('dateTime', '')}"
-                    )
+                    when = f"{e.get('start', {}).get('dateTime', '')} - {e.get('end', {}).get('dateTime', '')}"
                 line = f"{prefix}{subject} | {when}"
                 if location:
                     line += f" | {location}"
@@ -524,10 +517,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     line += f" | series_id: {e['seriesMasterId']}"
                 lines.append(line)
             if truncated:
-                lines.append(
-                    f"... (truncated at {_CALENDAR_EVENTS_MAX} events; narrow the "
-                    "date range to see the rest)"
-                )
+                lines.append(f"... (truncated at {_CALENDAR_EVENTS_MAX} events; narrow the date range to see the rest)")
             return ToolResult(tool_call_id="", content="\n".join(lines), structured=events)
 
     async def create_microsoft_calendar_event(
@@ -589,9 +579,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         if err:
             return err
         attendee_list = [a.strip() for a in attendees.split(",") if a.strip()]
-        invitees = [
-            {"emailAddress": {"address": addr}, "type": "required"} for addr in attendee_list
-        ]
+        invitees = [{"emailAddress": {"address": addr}, "type": "required"} for addr in attendee_list]
         async with _client() as client:
             payload: dict = {
                 "subject": subject,
@@ -698,9 +686,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
     # ── Calendar Management Tools ──────────────────────────────────────
 
-    async def get_microsoft_calendar_event(
-        event_id: str, calendar_id: str = ""
-    ) -> str:
+    async def get_microsoft_calendar_event(event_id: str, calendar_id: str = "") -> str:
         """Get details of a specific calendar event by ID.
 
         Pass ``calendar_id`` to read an event from a specific calendar
@@ -782,16 +768,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 if meeting_err:
                     result += f"Teams meeting options: could not be read ({meeting_err})\n"
                 else:
-                    result += (
-                        "Teams meeting options:\n"
-                        + "".join(f"  {line}\n" for line in _format_meeting_options(meeting))
+                    result += "Teams meeting options:\n" + "".join(
+                        f"  {line}\n" for line in _format_meeting_options(meeting)
                     )
             if attendee_lines:
-                result += (
-                    f"Attendees ({len(attendees)}):\n"
-                    + "\n".join(attendee_lines)
-                    + "\n"
-                )
+                result += f"Attendees ({len(attendees)}):\n" + "\n".join(attendee_lines) + "\n"
             if body_content:
                 result += f"\nDescription:\n{body_content[:1000]}\n"
             web_link = e.get("webLink", "")
@@ -801,9 +782,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             # which carry a cloud-file (reference) attachment's URL.
             links = _body_links(e.get("body", {}).get("content", ""))
             if links:
-                attachments_block += (
-                    "Links in the description:\n" + "\n".join(f"- {url}" for url in links) + "\n"
-                )
+                attachments_block += "Links in the description:\n" + "\n".join(f"- {url}" for url in links) + "\n"
             return result + attachments_block
 
     async def update_microsoft_calendar_event(
@@ -875,10 +854,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             payload["location"] = {"displayName": location}
         if attendees:
             attendee_list = [a.strip() for a in attendees.split(",") if a.strip()]
-            payload["attendees"] = [
-                {"emailAddress": {"address": addr}, "type": "required"}
-                for addr in attendee_list
-            ]
+            payload["attendees"] = [{"emailAddress": {"address": addr}, "type": "required"} for addr in attendee_list]
         if sensitivity:
             payload["sensitivity"] = sensitivity
         if not payload and not files and not meeting_options:
@@ -955,9 +931,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 answer = "\n".join([answer or f"Calendar event {event_id}: Teams meeting options updated.", *report])
             return answer
 
-    async def delete_microsoft_calendar_event(
-        event_id: str, calendar_id: str = "", comment: str = ""
-    ) -> str:
+    async def delete_microsoft_calendar_event(event_id: str, calendar_id: str = "", comment: str = "") -> str:
         """Delete (cancel) a calendar event in Outlook.
 
         When you organize a meeting with attendees it is cancelled through
@@ -1011,10 +985,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 return err
             answer = f"Calendar event {event_id} deleted.{scope}"
             if event.get("isOrganizer") is False and attendees:
-                answer += (
-                    " You are not its organizer: it is removed from your calendar only, "
-                    "and nobody is notified."
-                )
+                answer += " You are not its organizer: it is removed from your calendar only, and nobody is notified."
             if comment:
                 answer += (
                     " The comment was not sent: only the organizer of a meeting with "
@@ -1056,8 +1027,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             )
         if proposed and not send_response:
             return (
-                "Error: proposed_new_time is sent to the organizer with the response, "
-                "so it needs send_response=true."
+                "Error: proposed_new_time is sent to the organizer with the response, so it needs send_response=true."
             )
         event_key = event_id.strip() if isinstance(event_id, str) else ""
         if not event_key:
@@ -1188,9 +1158,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             lines.append(scope)
         return "\n".join(lines)
 
-    async def list_microsoft_event_occurrences(
-        series_id: str, start: str, end: str, calendar_id: str = ""
-    ) -> str:
+    async def list_microsoft_event_occurrences(series_id: str, start: str, end: str, calendar_id: str = "") -> str:
         """List the occurrences of a recurring series between two dates.
 
         ``series_id`` may also be the id of one of its occurrences. Times are
@@ -1262,9 +1230,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
             def in_window(occurrence: dict) -> bool:
                 day = ((occurrence.get("start") or {}).get("dateTime") or "")[:10]
-                return (not first_day or day >= first_day.isoformat()) and (
-                    not last_day or day <= last_day.isoformat()
-                )
+                return (not first_day or day >= first_day.isoformat()) and (not last_day or day <= last_day.isoformat())
 
             occurrences: list[dict] = []
             truncated = False
@@ -1279,9 +1245,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 kw: dict = {"params": next_params} if next_params else {}
                 if prefer:
                     kw["headers"] = prefer
-                resp, err = await _throttled_request(
-                    client, "get", next_url, _PROVIDER, "list event occurrences", **kw
-                )
+                resp, err = await _throttled_request(client, "get", next_url, _PROVIDER, "list event occurrences", **kw)
                 if err:
                     return err
                 data = resp.json() or {}
@@ -1359,10 +1323,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     flags.append("default")
                 flags.append("editable" if c.get("canEdit") else "read-only")
                 owner_part = f" | owner: {owner_addr}" if owner_addr else ""
-                lines.append(
-                    f"{c.get('name', 'Untitled')} ({', '.join(flags)})"
-                    f"{owner_part} | id: {c.get('id', '')}"
-                )
+                lines.append(f"{c.get('name', 'Untitled')} ({', '.join(flags)}){owner_part} | id: {c.get('id', '')}")
             return "\n".join(lines)
 
     async def get_microsoft_free_busy(
@@ -1436,10 +1397,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 me = me_resp.json()
                 self_addr = me.get("mail") or me.get("userPrincipalName")
                 if not self_addr:
-                    return (
-                        "Error: could not resolve your email address for the "
-                        "free/busy lookup."
-                    )
+                    return "Error: could not resolve your email address for the free/busy lookup."
                 schedules = [self_addr]
 
             start_iso = start.strftime("%Y-%m-%dT%H:%M:%S")
@@ -1487,15 +1445,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 if not view or set(view) <= {"0"}:
                     blocks.append(f"{who}: Free for the whole window.")
                 else:
-                    legend = ", ".join(
-                        sorted(
-                            {
-                                _AVAILABILITY_VIEW_LABELS.get(ch, ch)
-                                for ch in view
-                                if ch != "0"
-                            }
-                        )
-                    )
+                    legend = ", ".join(sorted({_AVAILABILITY_VIEW_LABELS.get(ch, ch) for ch in view if ch != "0"}))
                     blocks.append(
                         f"{who}: Has {legend} time in the window (no detailed "
                         f"blocks visible). Availability map "
@@ -1612,23 +1562,18 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     },
                     "start_datetime": {
                         "type": "string",
-                        "description": (
-                            "Start of the range, ISO 8601. Defaults to now (UTC)."
-                        ),
+                        "description": ("Start of the range, ISO 8601. Defaults to now (UTC)."),
                         "default": "",
                     },
                     "end_datetime": {
                         "type": "string",
-                        "description": (
-                            "End of the range, ISO 8601. Defaults to start + days."
-                        ),
+                        "description": ("End of the range, ISO 8601. Defaults to start + days."),
                         "default": "",
                     },
                     "days": {
                         "type": "integer",
                         "description": (
-                            "Window size in days when start or end is missing. "
-                            "Must be a positive integer."
+                            "Window size in days when start or end is missing. Must be a positive integer."
                         ),
                         "default": 7,
                     },

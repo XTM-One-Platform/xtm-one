@@ -250,9 +250,7 @@ def classify_tool_name(tool_name: str) -> tuple[str, ClassifiedBy]:
     # reads where the token is a noun (``get_opengrc_crq_run``,
     # ``list_opengrc_crq_run_history``), which is why the leading verb wins in
     # the first place.
-    if any(joiner in tokens for joiner in ("or", "and")) and any(
-        token in WRITE_TOKENS for token in tokens
-    ):
+    if any(joiner in tokens for joiner in ("or", "and")) and any(token in WRITE_TOKENS for token in tokens):
         return "write", "write_token"
     if tokens[0] in READ_VERBS:
         return "read", "read_verb"

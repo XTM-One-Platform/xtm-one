@@ -29,7 +29,9 @@ USER_ID = uuid.uuid4()
 
 
 def _take() -> VideoTake:
-    script = validate_take_script({"start_url": "https://app.example.com/", "steps": [{"action": "wait", "seconds": 1}]})
+    script = validate_take_script(
+        {"start_url": "https://app.example.com/", "steps": [{"action": "wait", "seconds": 1}]}
+    )
     return VideoTake(id=uuid.uuid4(), user_id=USER_ID, name="Dashboard tour", status=JOB_PENDING, script=script)
 
 

@@ -186,12 +186,7 @@ class TheHiveIntegration(BaseIntegration):
         # (missing base_url yields a ``||key`` compound token) must surface a
         # clear configuration error, not a relative-URL request failure.
         if not base_url:
-            return {
-                "error": (
-                    "TheHive base URL is not configured - set base_url in the "
-                    "integration's extra config."
-                )
-            }
+            return {"error": ("TheHive base URL is not configured - set base_url in the integration's extra config.")}
         if not (api_key or "").strip():
             return {"error": "TheHive API key is not configured."}
         async with egress_client(timeout=15) as client:
@@ -306,9 +301,7 @@ def _clamp(limit: Any, default: int = 25) -> int:
 def _ms_to_str(ms: Any) -> str:
     """Convert an epoch-milliseconds timestamp to a readable UTC date string."""
     try:
-        return datetime.fromtimestamp(int(ms) / 1000, tz=UTC).strftime(
-            "%Y-%m-%d %H:%M UTC"
-        )
+        return datetime.fromtimestamp(int(ms) / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
     except (TypeError, ValueError, OSError, OverflowError):
         return str(ms)
 
@@ -368,10 +361,7 @@ def _fmt_case(case: dict, *, detail: bool = False) -> str:
     tlp = case.get("tlpLabel") or _TLP_LABELS.get(case.get("tlp", -1), "?")
 
     lines = [f"Case #{number}: {title}"]
-    lines.append(
-        f"  Status: {status} ({stage}) | Severity: {severity} | TLP: {tlp}"
-        f" | Assignee: {assignee}"
-    )
+    lines.append(f"  Status: {status} ({stage}) | Severity: {severity} | TLP: {tlp} | Assignee: {assignee}")
     lines.append(f"  ID: {case.get('_id', '?')}")
     tags = case.get("tags") or []
     if tags:
@@ -481,20 +471,14 @@ def _fmt_comment(comment: dict) -> str:
     author = comment.get("createdBy") or comment.get("_createdBy", "?")
     created = comment.get("createdAt") or comment.get("_createdAt")
     when = _ms_to_str(created) if created else "?"
-    return (
-        f"--- {author} ({when}, id: {comment.get('_id', '?')}) ---\n"
-        f"{_trunc(comment.get('message', ''), 600)}"
-    )
+    return f"--- {author} ({when}, id: {comment.get('_id', '?')}) ---\n{_trunc(comment.get('message', ''), 600)}"
 
 
 def _fmt_log(log: dict) -> str:
     author = log.get("owner") or log.get("_createdBy", "?")
     created = log.get("date") or log.get("_createdAt")
     when = _ms_to_str(created) if created else "?"
-    return (
-        f"--- {author} ({when}, id: {log.get('_id', '?')}) ---\n"
-        f"{_trunc(log.get('message', ''), 600)}"
-    )
+    return f"--- {author} ({when}, id: {log.get('_id', '?')}) ---\n{_trunc(log.get('message', ''), 600)}"
 
 
 # ---------------------------------------------------------------------------
@@ -502,9 +486,7 @@ def _fmt_log(log: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     base_raw, api_key = parse_compound_token(token, 2, greedy_last=True)
     base_url = thehive_api_base(base_raw)
 
@@ -559,9 +541,7 @@ def build_tools(
         return f"\n\nCase link: {base_url}/cases/{case_id}/details" if case_id else ""
 
     def _hint(count: int, limit: int, skip: int) -> str:
-        return format_pagination_hint(
-            str(skip + count) if count >= limit else None, param_name="skip"
-        )
+        return format_pagination_hint(str(skip + count) if count >= limit else None, param_name="skip")
 
     # ══════════════════════════════════════════════════════════════════════
     # 0. CURRENT USER
@@ -596,9 +576,7 @@ def build_tools(
             perms = me.get("permissions") or []
             if perms:
                 lines.append(f"  Permissions: {', '.join(str(p) for p in perms[:15])}")
-            lines.append(
-                "\nUse the login value as 'assignee' when assigning cases or tasks."
-            )
+            lines.append("\nUse the login value as 'assignee' when assigning cases or tasks.")
             return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -634,10 +612,7 @@ def build_tools(
         if severity:
             sev = _parse_severity(severity)
             if sev is None:
-                return [], (
-                    "Error: severity must be one of low, medium, high, critical "
-                    "(or 1-4)."
-                )
+                return [], ("Error: severity must be one of low, medium, high, critical (or 1-4).")
             clauses.append({"_eq": {"_field": "severity", "_value": sev}})
         if assignee:
             clauses.append({"_eq": {"_field": "assignee", "_value": assignee}})
@@ -817,8 +792,7 @@ def build_tools(
                 return jerr
             return (
                 f"Case created: #{case.get('number', '?')} - "
-                f"{case.get('title', title)} (id: {case.get('_id', '?')})"
-                + _case_link(case)
+                f"{case.get('title', title)} (id: {case.get('_id', '?')})" + _case_link(case)
             )
 
     async def update_thehive_case(
@@ -914,10 +888,7 @@ def build_tools(
         }
         if impact_status:
             if impact_status not in _IMPACT_STATUSES:
-                return (
-                    "Error: impact_status must be one of "
-                    f"{', '.join(sorted(_IMPACT_STATUSES))}."
-                )
+                return f"Error: impact_status must be one of {', '.join(sorted(_IMPACT_STATUSES))}."
             payload["impactStatus"] = impact_status
 
         async with egress_client(timeout=30) as client:
@@ -957,10 +928,7 @@ def build_tools(
             case, jerr = _json_dict(resp)
             if jerr:
                 return jerr
-            return (
-                f"Cases merged into case #{case.get('number', '?')} "
-                f"(id: {case.get('_id', '?')})" + _case_link(case)
-            )
+            return f"Cases merged into case #{case.get('number', '?')} (id: {case.get('_id', '?')})" + _case_link(case)
 
     # ══════════════════════════════════════════════════════════════════════
     # 2. ALERTS
@@ -1145,10 +1113,7 @@ def build_tools(
             alert, jerr = _json_dict(resp)
             if jerr:
                 return jerr
-            return (
-                f"Alert created: {alert.get('title', title)} "
-                f"(id: {alert.get('_id', '?')})"
-            )
+            return f"Alert created: {alert.get('title', title)} (id: {alert.get('_id', '?')})"
 
     async def update_thehive_alert(
         alert_id: str,
@@ -1246,8 +1211,7 @@ def build_tools(
                 return jerr
             return (
                 f"Alert promoted to case #{case.get('number', '?')} - "
-                f"{case.get('title', '?')} (id: {case.get('_id', '?')})"
-                + _case_link(case)
+                f"{case.get('title', '?')} (id: {case.get('_id', '?')})" + _case_link(case)
             )
 
     async def merge_thehive_alert_into_case(alert_id: str, case_id: str) -> str:
@@ -1274,10 +1238,7 @@ def build_tools(
             case, jerr = _json_dict(resp)
             if jerr:
                 return jerr
-            return (
-                f"Alert merged into case #{case.get('number', case_ref)}"
-                + _case_link(case)
-            )
+            return f"Alert merged into case #{case.get('number', case_ref)}" + _case_link(case)
 
     # ══════════════════════════════════════════════════════════════════════
     # 3. OBSERVABLES
@@ -1322,9 +1283,7 @@ def build_tools(
             operations.append(filter_op)
         operations.append(_page_op(limit, skip))
         async with egress_client(timeout=30) as client:
-            data, err = await _query(
-                client, operations, f"list observables for {target_desc}"
-            )
+            data, err = await _query(client, operations, f"list observables for {target_desc}")
             if err:
                 return err
             observables = data
@@ -1401,9 +1360,7 @@ def build_tools(
             if jerr:
                 return jerr
             created_list = created if isinstance(created, list) else [created]
-            ids = [
-                o.get("_id", "?") for o in created_list if isinstance(o, dict)
-            ]
+            ids = [o.get("_id", "?") for o in created_list if isinstance(o, dict)]
             return (
                 f"Added {len(values)} {data_type} observable"
                 f"{'s' if len(values) != 1 else ''} to {target_desc}"
@@ -1500,9 +1457,7 @@ def build_tools(
             operations.append(filter_op)
         operations.append(_page_op(limit, skip))
         async with egress_client(timeout=30) as client:
-            data, err = await _query(
-                client, operations, f"list tasks for {target_desc}"
-            )
+            data, err = await _query(client, operations, f"list tasks for {target_desc}")
             if err:
                 return err
             tasks = data
@@ -1558,10 +1513,7 @@ def build_tools(
             task, jerr = _json_dict(resp)
             if jerr:
                 return jerr
-            return (
-                f"Task created in case {case_ref}: {task.get('title', title)} "
-                f"(id: {task.get('_id', '?')})"
-            )
+            return f"Task created in case {case_ref}: {task.get('title', title)} (id: {task.get('_id', '?')})"
 
     async def update_thehive_task(
         task_id: str,
@@ -1582,10 +1534,7 @@ def build_tools(
         payload: dict[str, Any] = {}
         if status:
             if status not in _TASK_STATUSES:
-                return (
-                    "Error: status must be one of "
-                    f"{', '.join(sorted(_TASK_STATUSES))}."
-                )
+                return f"Error: status must be one of {', '.join(sorted(_TASK_STATUSES))}."
             payload["status"] = status
         if title:
             payload["title"] = title
@@ -1618,9 +1567,7 @@ def build_tools(
             done = " Task completed." if payload.get("status") == "Completed" else ""
             return f"Task {task_id} updated successfully.{done}"
 
-    async def list_thehive_task_logs(
-        task_id: str, limit: int = 25, skip: int = 0
-    ) -> str:
+    async def list_thehive_task_logs(task_id: str, limit: int = 25, skip: int = 0) -> str:
         """List the work logs of a TheHive task (analyst findings/progress).
 
         Use skip for pagination.
@@ -1650,9 +1597,7 @@ def build_tools(
             )
             return result + _hint(len(logs), limit, skip)
 
-    async def add_thehive_task_log(
-        task_id: str, message: str, include_in_timeline: bool = False
-    ) -> str:
+    async def add_thehive_task_log(task_id: str, message: str, include_in_timeline: bool = False) -> str:
         """Add a work log to a TheHive task to document findings or progress.
 
         message supports markdown. Set include_in_timeline=true to surface the
@@ -1687,9 +1632,7 @@ def build_tools(
     # 5. COMMENTS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_thehive_comments(
-        case_id: str = "", alert_id: str = "", limit: int = 25, skip: int = 0
-    ) -> str:
+    async def list_thehive_comments(case_id: str = "", alert_id: str = "", limit: int = 25, skip: int = 0) -> str:
         """List comments on a TheHive case or alert (newest first).
 
         Provide either case_id or alert_id. Use skip for pagination.
@@ -1725,9 +1668,7 @@ def build_tools(
             )
             return result + _hint(len(comments), limit, skip)
 
-    async def add_thehive_comment(
-        message: str, case_id: str = "", alert_id: str = ""
-    ) -> str:
+    async def add_thehive_comment(message: str, case_id: str = "", alert_id: str = "") -> str:
         """Add a comment to a TheHive case or alert.
 
         Provide either case_id or alert_id. message supports markdown.
@@ -1790,34 +1731,24 @@ def build_tools(
             if jerr:
                 return jerr
             if not isinstance(analyzers, list) or not analyzers:
-                return (
-                    "No Cortex analyzers available. Check that a Cortex "
-                    "connector is configured in TheHive."
-                )
+                return "No Cortex analyzers available. Check that a Cortex connector is configured in TheHive."
             lines = [f"Available analyzers ({len(analyzers)}):"]
             for a in analyzers:
                 if not isinstance(a, dict):
                     continue
                 types = ", ".join(a.get("dataTypeList") or [])
                 cortex_ids = ", ".join(a.get("cortexIds") or [])
-                lines.append(
-                    f"  {a.get('name', '?')} v{a.get('version', '?')} "
-                    f"(id: {a.get('id', '?')})"
-                )
+                lines.append(f"  {a.get('name', '?')} v{a.get('version', '?')} (id: {a.get('id', '?')})")
                 if a.get("description"):
                     lines.append(f"    {_trunc(a['description'], 140)}")
                 if types:
                     lines.append(f"    Data types: {types}")
                 if cortex_ids:
                     lines.append(f"    Cortex server: {cortex_ids}")
-            lines.append(
-                "\nRun one with run_thehive_analyzer(analyzer_id, observable_id)."
-            )
+            lines.append("\nRun one with run_thehive_analyzer(analyzer_id, observable_id).")
             return "\n".join(lines)
 
-    async def run_thehive_analyzer(
-        analyzer_id: str, observable_id: str, cortex_id: str = ""
-    ) -> str:
+    async def run_thehive_analyzer(analyzer_id: str, observable_id: str, cortex_id: str = "") -> str:
         """Run a Cortex analyzer on a TheHive observable (enrichment).
 
         analyzer_id and observable_id come from list_thehive_analyzers and
@@ -1846,10 +1777,7 @@ def build_tools(
                     return jerr
                 cortex_ids = analyzer.get("cortexIds") or []
                 if not cortex_ids:
-                    return (
-                        f"Error: analyzer {analyzer_id} has no Cortex server - "
-                        "pass cortex_id explicitly."
-                    )
+                    return f"Error: analyzer {analyzer_id} has no Cortex server - pass cortex_id explicitly."
                 resolved_cortex = str(cortex_ids[0])
             resp, err = await safe_request(
                 client,
@@ -1981,9 +1909,7 @@ def build_tools(
     # 8. CONSOLIDATED MANAGE (long tail incl. destructive)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def manage_thehive_item(
-        action: str, item_id: str, message: str = ""
-    ) -> str:
+    async def manage_thehive_item(action: str, item_id: str, message: str = "") -> str:
         """Manage TheHive items - follow/unfollow alerts, edit/delete entities.
 
         action: follow_alert, unfollow_alert, update_comment (requires

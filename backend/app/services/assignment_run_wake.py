@@ -343,8 +343,7 @@ def format_wake_prompt(run: AssignmentRun, assignment_name: str | None) -> str:
     if len(body) > WAKE_RESULT_CHARS:
         body = body[:WAKE_RESULT_CHARS].rstrip()
         parts.append(
-            f"The text below was cut at {WAKE_RESULT_CHARS} characters; the run holds the rest "
-            f"(get_run({run.id}))."
+            f"The text below was cut at {WAKE_RESULT_CHARS} characters; the run holds the rest (get_run({run.id}))."
         )
     parts.extend([heading, body])
     return "\n\n".join(parts)

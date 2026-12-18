@@ -487,9 +487,7 @@ async def resolve_mention_targets(
                     agent_id=agent_id,
                     name=name,
                     icon=icon,
-                    refusal=notice(
-                        "mention_over_limit", language, name=name, limit=MAX_MENTIONED_AGENTS
-                    ),
+                    refusal=notice("mention_over_limit", language, name=name, limit=MAX_MENTIONED_AGENTS),
                     over_limit=True,
                 )
             )
@@ -559,17 +557,13 @@ async def conversation_agent_target(db: AsyncSession, agent_id: Any) -> MentionT
         return MentionTarget(agent_id="", name=None)
     from app.models.agent import Agent
 
-    row = (
-        await db.execute(select(Agent.name, Agent.icon).where(Agent.id == agent_id))
-    ).one_or_none()
+    row = (await db.execute(select(Agent.name, Agent.icon).where(Agent.id == agent_id))).one_or_none()
     if row is None:
         return MentionTarget(agent_id=str(agent_id), name=None)
     return MentionTarget(agent_id=str(agent_id), name=row[0], icon=row[1] or None)
 
 
-async def run_on_own_session(
-    agent: Any, run: Callable[[AsyncSession, Any], Awaitable[str]]
-) -> str:
+async def run_on_own_session(agent: Any, run: Callable[[AsyncSession, Any], Awaitable[str]]) -> str:
     """Run one mentioned agent on a database session of its own.
 
     The request's session is never handed to a mentioned run: a run that fails
@@ -827,9 +821,7 @@ def _is_cancellation(text: str) -> bool:
     return (text or "").strip() == _cancelled_message()
 
 
-async def _await_run(
-    run_task: asyncio.Future, cancel: asyncio.Event, remaining: float, grace_seconds: float
-) -> bool:
+async def _await_run(run_task: asyncio.Future, cancel: asyncio.Event, remaining: float, grace_seconds: float) -> bool:
     """Wait for one run; True when it finished, False when it must be cut.
 
     The run has the remaining budget, and ``grace_seconds`` more once

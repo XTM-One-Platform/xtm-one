@@ -181,14 +181,16 @@ def build_agent_card(
     requirement = [{"oauth2ClientCredentials": []}]
     # v1.0 names only: the v0.3 spellings (``url``, ``preferredTransport``,
     # ``additionalInterfaces``, ``security``) were removed in #5257.
-    card.update({
-        "securityRequirements": requirement,
-        "supportedInterfaces": [
-            {
-                "url": f"{endpoint}/jsonrpc",
-                "protocolBinding": "JSONRPC",
-                "protocolVersion": proto.PROTOCOL_VERSION_1_0,
-            }
-        ],
-    })
+    card.update(
+        {
+            "securityRequirements": requirement,
+            "supportedInterfaces": [
+                {
+                    "url": f"{endpoint}/jsonrpc",
+                    "protocolBinding": "JSONRPC",
+                    "protocolVersion": proto.PROTOCOL_VERSION_1_0,
+                }
+            ],
+        }
+    )
     return card

@@ -74,9 +74,7 @@ def _make_app(*, s3_executor: ThreadPoolExecutor | None = None):
     if s3_executor is not None:
         executor = s3_executor
     else:
-        executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="s3-health-check"
-        )
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="s3-health-check")
         _owned_executors.append(executor)
 
     @app.get("/api/health")
@@ -112,9 +110,7 @@ def _make_app(*, s3_executor: ThreadPoolExecutor | None = None):
                 def _bucket_exists() -> bool:
                     return file_storage.client.bucket_exists(file_storage._bucket)
 
-                exists = await asyncio.get_running_loop().run_in_executor(
-                    executor, _bucket_exists
-                )
+                exists = await asyncio.get_running_loop().run_in_executor(executor, _bucket_exists)
                 if not exists:
                     raise RuntimeError("bucket not found")
                 return "ok"
@@ -245,8 +241,7 @@ async def test_s3_check_runs_off_event_loop():
 
     assert resp.status_code == 200
     assert calls_from_thread == [True], (
-        "bucket_exists was NOT offloaded to a worker thread — "
-        "it ran in the event loop thread instead"
+        "bucket_exists was NOT offloaded to a worker thread — it ran in the event loop thread instead"
     )
 
 
@@ -280,9 +275,7 @@ async def test_slow_s3_returns_503_within_timeout():
             import httpx
 
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as ac:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
                 resp = await ac.get("/api/health/ready")
     finally:
         release.set()
@@ -330,9 +323,7 @@ async def test_liveness_not_blocked_by_slow_s3():
             import httpx
 
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as ac:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
                 # Start the slow readiness check in background
                 ready_task = asyncio.create_task(ac.get("/api/health/ready"))
                 # Wait until S3 check has started (so the ready task is "stuck")
@@ -465,9 +456,7 @@ async def test_stuck_s3_worker_does_not_spawn_more_threads():
             import httpx
 
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as ac:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
                 resp = await ac.get("/api/health/ready")
     finally:
         blocker.set()

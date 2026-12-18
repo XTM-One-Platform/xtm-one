@@ -102,7 +102,7 @@ def test_no_ownership_branch_references_group_sharing():
 
 
 def test_mine_and_shared_are_a_disjoint_partition_keyed_on_owner():
-    """"mine" and "shared" partition the visible set by the run owner.
+    """ "mine" and "shared" partition the visible set by the run owner.
 
     "mine" keys on ``user_id == me`` (no company-managed exclusion) while
     "shared" keys on ``is_company_managed`` AND a not-me owner. The two are

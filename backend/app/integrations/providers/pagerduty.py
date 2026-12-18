@@ -124,9 +124,7 @@ def _summary(ref: Any) -> str:
 
 
 def _format_incident(inc: dict[str, Any], *, detail: bool = False) -> str:
-    assignees = ", ".join(
-        _summary(a.get("assignee")) for a in inc.get("assignments") or [] if isinstance(a, dict)
-    )
+    assignees = ", ".join(_summary(a.get("assignee")) for a in inc.get("assignments") or [] if isinstance(a, dict))
     lines = [
         f"#{inc.get('incident_number', '?')} {_clean(inc.get('title'))} (id: {_clean(inc.get('id'), 32)})",
         f"  Status: {_clean(inc.get('status'), 20)} | Urgency: {_clean(inc.get('urgency'), 10)}"
@@ -152,9 +150,7 @@ def _more(data: dict[str, Any], offset: int, count: int) -> str:
     return ""
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     region, from_email, api_key = parse_pagerduty_token(token)
     if not api_key:
         return []
@@ -278,9 +274,7 @@ def build_tools(
                 "type": "escalation_policy_reference",
             }
         if assignees:
-            incident["assignments"] = [
-                {"assignee": {"id": a, "type": "user_reference"}} for a in assignees
-            ]
+            incident["assignments"] = [{"assignee": {"id": a, "type": "user_reference"}} for a in assignees]
         if incident_key:
             # PagerDuty de-duplicates open incidents on this key.
             incident["incident_key"] = str(incident_key)[:255]
@@ -323,9 +317,7 @@ def build_tools(
         if assignees is None:
             return _bad_id("assignee_ids")
         if assignees:
-            change["assignments"] = [
-                {"assignee": {"id": a, "type": "user_reference"}} for a in assignees
-            ]
+            change["assignments"] = [{"assignee": {"id": a, "type": "user_reference"}} for a in assignees]
         if resolution:
             if change.get("status") != "resolved":
                 return "Error: a resolution note goes with status='resolved'."

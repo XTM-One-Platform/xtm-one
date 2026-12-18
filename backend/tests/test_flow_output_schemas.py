@@ -271,10 +271,19 @@ async def test_trigger_parameters_and_visible_event_types_are_declared():
         {"nodes": [{"id": "a1", "kind": "agent", "config": {"agent_id": "not-a-uuid"}}]},
         {},
         # Edge ends and handles that are not strings, into an agent node.
-        {"nodes": [{"id": "a1", "kind": "agent"}], "edges": [{"source": ["x"], "target": "a1", "target_handle": {"y": 1}}]},
-        {"nodes": [{"id": "a1", "kind": "agent"}], "edges": [{"source": {"x": 1}, "target": "a1", "target_handle": "output"}]},
         {
-            "nodes": [{"id": "so", "kind": "capability.structured_output", "config": {"schema": WIRED}}, {"id": "a1", "kind": "agent"}],
+            "nodes": [{"id": "a1", "kind": "agent"}],
+            "edges": [{"source": ["x"], "target": "a1", "target_handle": {"y": 1}}],
+        },
+        {
+            "nodes": [{"id": "a1", "kind": "agent"}],
+            "edges": [{"source": {"x": 1}, "target": "a1", "target_handle": "output"}],
+        },
+        {
+            "nodes": [
+                {"id": "so", "kind": "capability.structured_output", "config": {"schema": WIRED}},
+                {"id": "a1", "kind": "agent"},
+            ],
             "edges": [{"source": "so", "target": "a1", "target_handle": ["output"]}],
         },
         {"nodes": [{"id": "a1", "kind": "agent"}], "edges": [{"source": "a1", "target": ["a1"]}]},

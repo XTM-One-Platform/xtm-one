@@ -58,9 +58,7 @@ VIEW_CAPABILITIES: frozenset[str] = frozenset({CTEM_SIGNALS_VIEW, CTEM_CASES_VIE
 VIEW_ONLY_MESSAGE = "Your CTEM access is read only: the capability ctem.cases.decide is needed to change this."
 
 #: What a person with no CTEM capability is told (#2441, #5157).
-NO_ACCESS_MESSAGE = (
-    "You have no CTEM access: an administrator gives one of your groups a role with a CTEM capability."
-)
+NO_ACCESS_MESSAGE = "You have no CTEM access: an administrator gives one of your groups a role with a CTEM capability."
 
 
 def _as_uuid(value: object) -> uuid.UUID | None:

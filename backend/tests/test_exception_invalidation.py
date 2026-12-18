@@ -107,9 +107,7 @@ async def test_stale_preference_is_revoked_with_the_right_reason():
     preference = _preference()
     db = _FakeDB([preference])
 
-    revoked = await invalidate_stale_approvals(
-        db, user_id=uuid.uuid4(), tool_keys={"delete_entity"}
-    )
+    revoked = await invalidate_stale_approvals(db, user_id=uuid.uuid4(), tool_keys={"delete_entity"})
 
     assert revoked == [preference]
     assert preference.revoked_at is not None
@@ -117,11 +115,9 @@ async def test_stale_preference_is_revoked_with_the_right_reason():
 
 
 async def test_reason_distinguishes_a_tool_change_from_a_user_revocation():
-    """"Why is this asking me again?" must stay answerable."""
+    """ "Why is this asking me again?" must stay answerable."""
     preference = _preference()
-    await invalidate_stale_approvals(
-        _FakeDB([preference]), user_id=uuid.uuid4(), tool_keys={"delete_entity"}
-    )
+    await invalidate_stale_approvals(_FakeDB([preference]), user_id=uuid.uuid4(), tool_keys={"delete_entity"})
 
     assert preference.revoked_reason != REASON_USER_REVOKED
 
@@ -130,9 +126,7 @@ async def test_several_stale_tools_are_revoked_together():
     prefs = [_preference("delete_entity"), _preference("send_report")]
     db = _FakeDB(prefs)
 
-    revoked = await invalidate_stale_approvals(
-        db, user_id=uuid.uuid4(), tool_keys={"delete_entity", "send_report"}
-    )
+    revoked = await invalidate_stale_approvals(db, user_id=uuid.uuid4(), tool_keys={"delete_entity", "send_report"})
 
     assert len(revoked) == 2
     assert all(p.revoked_at is not None for p in revoked)
@@ -150,9 +144,7 @@ async def test_no_matching_preference_is_not_an_error():
     """Racing with the user's own revocation must not blow up the pause."""
     db = _FakeDB([])
 
-    assert await invalidate_stale_approvals(
-        db, user_id=uuid.uuid4(), tool_keys={"delete_entity"}
-    ) == []
+    assert await invalidate_stale_approvals(db, user_id=uuid.uuid4(), tool_keys={"delete_entity"}) == []
 
 
 # --- the engine actually drains it --------------------------------------

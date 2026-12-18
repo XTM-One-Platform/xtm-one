@@ -233,11 +233,7 @@ def test_declared_quality_keys_are_exactly_the_published_ones_and_withdrawn_ones
     fails here. A withdrawn key is never redefined, so no stored score changes
     meaning.
     """
-    declared = {
-        d.key
-        for d in build_registry(quality, performance_metrics).definitions
-        if d.half == "quality"
-    }
+    declared = {d.key for d in build_registry(quality, performance_metrics).definitions if d.half == "quality"}
     assert declared == _PUBLISHED_METRIC_KEYS, (
         "a missing or renamed key breaks the stored scores keyed by it: restore it; "
         "a new key is published on purpose: add it to _PUBLISHED_METRIC_KEYS"
@@ -301,9 +297,7 @@ def _imports(path: Path) -> set[str]:
             # `from .. import sibling` carries the module name in the alias list, so
             # recording the anchor alone would hide the sibling from every check below.
             out.add(".".join(anchor))
-            out.update(
-                ".".join([*anchor, alias.name]) for alias in node.names if alias.name != "*"
-            )
+            out.update(".".join([*anchor, alias.name]) for alias in node.names if alias.name != "*")
     return out
 
 
@@ -335,9 +329,7 @@ _BOUNDARIES = [
 
 
 @pytest.mark.parametrize(("namespace", "init_only", "forbidden"), _BOUNDARIES)
-def test_namespace_import_boundaries(
-    namespace: str, init_only: bool, forbidden: tuple[str, ...] | None
-) -> None:
+def test_namespace_import_boundaries(namespace: str, init_only: bool, forbidden: tuple[str, ...] | None) -> None:
     own = f"{SUITE}.{namespace}"
     files = [ROOT / namespace / "__init__.py"] if init_only else _namespace_files(namespace)
 
@@ -347,10 +339,7 @@ def test_namespace_import_boundaries(
         return any(imported.startswith(f"{SUITE}.{other}") for other in forbidden)
 
     offenders = sorted(
-        f"{path.relative_to(ROOT)}: {imported}"
-        for path in files
-        for imported in _imports(path)
-        if crosses(imported)
+        f"{path.relative_to(ROOT)}: {imported}" for path in files for imported in _imports(path) if crosses(imported)
     )
     assert offenders == [], f"{namespace} crosses its import boundary: {offenders}"
 
@@ -363,8 +352,7 @@ def test_no_suite_module_imports_platform_code() -> None:
     """
     files = sorted(ROOT.rglob("*.py"))
     assert files, (
-        f"no modules found under {ROOT}: the metric suite has been renamed or moved, "
-        "and this guard is scanning nothing"
+        f"no modules found under {ROOT}: the metric suite has been renamed or moved, and this guard is scanning nothing"
     )
     offenders: list[str] = []
     for path in files:
@@ -409,7 +397,8 @@ META = MetricMetadata(
     label="Test",
     kind="prf",
     primary_measure="f1",
-    direction=MetricDirection.higher_is_better, rollup="mean",
+    direction=MetricDirection.higher_is_better,
+    rollup="mean",
 )
 
 
@@ -460,7 +449,8 @@ def test_metadata_empty_key_rejected() -> None:
             label="x",
             kind="prf",
             primary_measure="f1",
-            direction=MetricDirection.higher_is_better, rollup="mean",
+            direction=MetricDirection.higher_is_better,
+            rollup="mean",
         )
 
 
@@ -484,9 +474,7 @@ def test_to_json_preserves_non_ascii() -> None:
 
 
 def test_to_json_rejects_nan() -> None:
-    r = ScoreResult.model_construct(
-        status=MetricStatus.scored, value=math.nan, detail={}, error=None, metadata=META
-    )
+    r = ScoreResult.model_construct(status=MetricStatus.scored, value=math.nan, detail={}, error=None, metadata=META)
     with pytest.raises(ValueError):
         r.to_json()
 
@@ -524,9 +512,7 @@ def test_detail_is_deeply_immutable() -> None:
 
 def test_immutability_preserves_canonical_serialization() -> None:
     detail = {"b": [3, 2, 1], "a": {"n": 1}}
-    r = ScoreResult(
-        status=MetricStatus.scored, value=1.0, detail=dict(detail), metadata=META
-    )
+    r = ScoreResult(status=MetricStatus.scored, value=1.0, detail=dict(detail), metadata=META)
     # Frozen representation still round-trips to the documented JSON shape.
     assert r.to_dict()["detail"] == {"b": [3, 2, 1], "a": {"n": 1}}
     assert r.to_json() == r.to_json()
@@ -542,7 +528,8 @@ _META = PerformanceMetadata(
     kind="duration",
     primary_measure="wall_clock",
     unit=MetricUnit.milliseconds,
-    direction=MetricDirection.lower_is_better, rollup="mean",
+    direction=MetricDirection.lower_is_better,
+    rollup="mean",
 )
 
 
@@ -646,9 +633,7 @@ def test_results_metadata_and_telemetry_are_frozen(instance: BaseModel, field: s
 
 
 def test_to_json_sorts_keys() -> None:
-    result = PerformanceResult(
-        status=MetricStatus.scored, value=1.5, detail={"z": 1, "a": 2}, metadata=_META
-    )
+    result = PerformanceResult(status=MetricStatus.scored, value=1.5, detail={"z": 1, "a": 2}, metadata=_META)
     rendered = result.to_json()
     assert rendered.index('"a"') < rendered.index('"z"')
 
@@ -678,6 +663,7 @@ def test_round_trip_preserves_the_value_and_refuses_non_finite() -> None:
 
 
 # ── metadata identity: a `performance.` key and a known kind ──
+
 
 def _metadata(**overrides: object) -> PerformanceMetadata:
     fields: dict[str, object] = {
@@ -769,12 +755,19 @@ def test_each_metric_rolls_up_as_its_definition_says(fresh_registry) -> None:
     "build",
     [
         lambda: MetricMetadata(
-            key="q.k", label="q", kind="quality", primary_measure="v",
+            key="q.k",
+            label="q",
+            kind="quality",
+            primary_measure="v",
             direction=MetricDirection.higher_is_better,
         ),
         lambda: PerformanceMetadata(
-            key="performance.k", label="p", kind="count", primary_measure="v",
-            unit=MetricUnit.count, direction=MetricDirection.lower_is_better,
+            key="performance.k",
+            label="p",
+            kind="count",
+            primary_measure="v",
+            unit=MetricUnit.count,
+            direction=MetricDirection.lower_is_better,
         ),
     ],
     ids=["quality", "performance"],
@@ -809,8 +802,12 @@ def _pooled_result(value: float, **detail) -> PerformanceResult:
         value=value,
         detail=detail,
         metadata=PerformanceMetadata(
-            key="performance.fake.rate", label="rate", kind="rate", primary_measure="rate",
-            unit=MetricUnit.ratio, direction=MetricDirection.lower_is_better,
+            key="performance.fake.rate",
+            label="rate",
+            kind="rate",
+            primary_measure="rate",
+            unit=MetricUnit.ratio,
+            direction=MetricDirection.lower_is_better,
             rollup=MetricRollup.pooled,
         ),
     )
@@ -828,7 +825,16 @@ def _pooled_result(value: float, **detail) -> PerformanceResult:
         (0.5, {POOLED_NUMERATOR: float("nan"), POOLED_DENOMINATOR: 2}),
         (0.4, {POOLED_NUMERATOR: 1, POOLED_DENOMINATOR: 2}),
     ],
-    ids=["no_counts", "no_denominator", "zero_denominator", "more_than_all", "bool", "negative", "nan", "value_mismatch"],
+    ids=[
+        "no_counts",
+        "no_denominator",
+        "zero_denominator",
+        "more_than_all",
+        "bool",
+        "negative",
+        "nan",
+        "value_mismatch",
+    ],
 )
 def test_a_scored_pooled_result_requires_consistent_counts(value, detail) -> None:
     with pytest.raises(ValidationError):
@@ -841,9 +847,7 @@ def test_a_scored_pooled_result_with_consistent_counts_is_accepted() -> None:
 
 def test_pooled_counts_may_be_weighted() -> None:
     """A weighted share (fields' credit over their weights) is not a whole number."""
-    check_rollup_counts(
-        MetricRollup.pooled, True, 75.0, {POOLED_NUMERATOR: 1.5, POOLED_DENOMINATOR: 2.0}, scale=100.0
-    )
+    check_rollup_counts(MetricRollup.pooled, True, 75.0, {POOLED_NUMERATOR: 1.5, POOLED_DENOMINATOR: 2.0}, scale=100.0)
 
 
 @pytest.mark.parametrize(
@@ -859,7 +863,11 @@ def test_a_scored_macro_result_requires_its_class_counts(classes) -> None:
 
 def test_a_scored_macro_result_with_class_counts_is_accepted() -> None:
     check_rollup_counts(
-        MetricRollup.macro, True, 50.0, {MACRO_CLASSES: {"a": {"tp": 1, "fp": 0, "fn": 0, "f1": 100.0}, "b": {"tp": 0, "fp": 1, "fn": 0}}}, scale=100.0
+        MetricRollup.macro,
+        True,
+        50.0,
+        {MACRO_CLASSES: {"a": {"tp": 1, "fp": 0, "fn": 0, "f1": 100.0}, "b": {"tp": 0, "fp": 1, "fn": 0}}},
+        scale=100.0,
     )
 
 

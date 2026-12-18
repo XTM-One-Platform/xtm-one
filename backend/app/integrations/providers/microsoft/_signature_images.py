@@ -193,7 +193,7 @@ async def embed_signature_images(
         await drop_unreferenced_inline_images(request, client, message_url, content, listed, provider=provider)
         return content, note
     start = content.index(block)
-    updated = content[:start] + rewrite_sources(block, embedded) + content[start + len(block):]
+    updated = content[:start] + rewrite_sources(block, embedded) + content[start + len(block) :]
     await drop_unreferenced_inline_images(request, client, message_url, updated, listed, provider=provider)
     return updated, note
 
@@ -219,7 +219,11 @@ async def signature_attachments(
     inline attachment's.
     """
     resp, err = await request(
-        client, "get", f"{message_url}/attachments", provider, "list attachments",
+        client,
+        "get",
+        f"{message_url}/attachments",
+        provider,
+        "list attachments",
         params={"$select": "id,name,isInline"},
     )
     if err or resp is None:
@@ -232,7 +236,10 @@ async def signature_attachments(
         cid = ""
         if name.startswith(prefix) and attachment_id and inline is not False:
             detail, detail_err = await request(
-                client, "get", f"{message_url}/attachments/{_url_encode(attachment_id, safe='')}", provider,
+                client,
+                "get",
+                f"{message_url}/attachments/{_url_encode(attachment_id, safe='')}",
+                provider,
                 "read signature image",
             )
             if not detail_err and detail is not None:
@@ -244,7 +251,9 @@ async def signature_attachments(
                 if inline is None and "isInline" in data:
                     inline = bool(data.get("isInline"))
         listed.append(
-            ListedAttachment(id=attachment_id, name=name, is_inline=inline if isinstance(inline, bool) else None, content_id=cid)
+            ListedAttachment(
+                id=attachment_id, name=name, is_inline=inline if isinstance(inline, bool) else None, content_id=cid
+            )
         )
     return listed, None
 
@@ -287,7 +296,10 @@ async def drop_unreferenced_inline_images(
             kept_ids.add(cid)
             continue
         _, err = await request(
-            client, "delete", f"{message_url}/attachments/{_url_encode(attachment.id, safe='')}", provider,
+            client,
+            "delete",
+            f"{message_url}/attachments/{_url_encode(attachment.id, safe='')}",
+            provider,
             "remove unused signature image",
         )
         if err:
@@ -330,7 +342,7 @@ async def inline_signature_images(content: str, block: str) -> tuple[str, list[d
     if not embedded:
         return content, [], note
     start = content.index(block)
-    rewritten = content[:start] + rewrite_sources(block, embedded) + content[start + len(block):]
+    rewritten = content[:start] + rewrite_sources(block, embedded) + content[start + len(block) :]
     return rewritten, [graph_attachment(image) for image in embedded.values()], note
 
 

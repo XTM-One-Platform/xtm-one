@@ -62,8 +62,19 @@ async def test_loop_calls_are_chained_and_rebuild_to_each_prompt():
     root = _root()
     prompts = [
         [SYSTEM, {"role": "user", "content": "q1"}],
-        [SYSTEM, {"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}, {"role": "user", "content": "q2"}],
-        [SYSTEM, {"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}, {"role": "user", "content": "q2"}, {"role": "assistant", "content": "a2"}],
+        [
+            SYSTEM,
+            {"role": "user", "content": "q1"},
+            {"role": "assistant", "content": "a1"},
+            {"role": "user", "content": "q2"},
+        ],
+        [
+            SYSTEM,
+            {"role": "user", "content": "q1"},
+            {"role": "assistant", "content": "a1"},
+            {"role": "user", "content": "q2"},
+            {"role": "assistant", "content": "a2"},
+        ],
     ]
     _loop(root, prompts)
     trace, spans = _flush(root)

@@ -278,8 +278,14 @@ AI_SECURITY_FLEET: dict = {
             "collaboration_instruction": "Builds the AI tests, launched only after approval",
         },
         {"agent": "ctem-risk-quantifier", "collaboration_instruction": "AI risk scenario in OpenCRQ"},
-        {"agent": "ctem-remediation-coordinator", "collaboration_instruction": "Fixes ticketed after approval, then re-tested"},
-        {"agent": "cti-ttp-harvester-filigran-ai", "collaboration_instruction": "TTP extraction consulted by the ATLAS mapping"},
+        {
+            "agent": "ctem-remediation-coordinator",
+            "collaboration_instruction": "Fixes ticketed after approval, then re-tested",
+        },
+        {
+            "agent": "cti-ttp-harvester-filigran-ai",
+            "collaboration_instruction": "TTP extraction consulted by the ATLAS mapping",
+        },
         {"agent": "ctem-assistant", "collaboration_instruction": "Entry point; delegates AI security questions"},
         {"agent": "deep-investigation-agent", "collaboration_instruction": "Open-source context on an AI campaign"},
     ],

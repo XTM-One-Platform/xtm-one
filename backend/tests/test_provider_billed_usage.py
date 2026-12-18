@@ -65,9 +65,7 @@ def test_bedrock_chat_usage_carries_the_cache_counters_and_is_priced():
     }
     provider._client = SimpleNamespace(converse=lambda **_kwargs: response)
 
-    result = asyncio.run(
-        provider.chat([ChatMessage(role="user", content="hi")], model="anthropic.claude-sonnet-4")
-    )
+    result = asyncio.run(provider.chat([ChatMessage(role="user", content="hi")], model="anthropic.claude-sonnet-4"))
 
     assert result.usage["cache_read_input_tokens"] == 2_000_000
     assert result.usage["cache_creation_input_tokens"] == 400_000
@@ -80,9 +78,11 @@ def test_bedrock_chat_usage_carries_the_cache_counters_and_is_priced():
 def test_a_cache_only_bedrock_record_is_kept():
     """A prompt read entirely from the cache reports 0 ``inputTokens``; the
     record must still reach the budget and the traces, not collapse to ``{}``."""
-    assert _usage_from_bedrock(
-        {"inputTokens": 0, "outputTokens": 0, "cacheReadInputTokens": 5_000}
-    ) == {"prompt_tokens": 0, "completion_tokens": 0, "cache_read_input_tokens": 5_000}
+    assert _usage_from_bedrock({"inputTokens": 0, "outputTokens": 0, "cacheReadInputTokens": 5_000}) == {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cache_read_input_tokens": 5_000,
+    }
     assert _usage_from_bedrock({"inputTokens": 0, "outputTokens": 0}) == {}
 
 

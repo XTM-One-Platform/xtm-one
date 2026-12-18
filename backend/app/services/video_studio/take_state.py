@@ -106,7 +106,9 @@ def earlier_finds(takes: Iterable[Any]) -> dict[str, EarlierFind]:
     return found
 
 
-async def load_earlier_finds(db: Any, *, take_id: object, user_id: object, profile_id: object) -> dict[str, EarlierFind]:
+async def load_earlier_finds(
+    db: Any, *, take_id: object, user_id: object, profile_id: object
+) -> dict[str, EarlierFind]:
     """:func:`earlier_finds` of the ready recordings *user_id* made with *profile_id* in the last
     :data:`EARLIER_HOURS`, *take_id* aside; empty without a profile or a person."""
     from sqlalchemy import select
@@ -151,7 +153,11 @@ class PageState:
     def as_dict(self) -> dict:
         said: dict[str, Any] = {"url": self.url, "title": self.title}
         if self.count is not None:
-            said["candidates"] = {"of": self.looked_for, "count": self.count, **({"visible": self.visible} if self.visible is not None else {})}
+            said["candidates"] = {
+                "of": self.looked_for,
+                "count": self.count,
+                **({"visible": self.visible} if self.visible is not None else {}),
+            }
         return said
 
     def words(self) -> str:
@@ -164,7 +170,9 @@ class PageState:
         if not self.count:
             return said + f", where nothing matches its {self.looked_for}"
         shown = "none of them shown" if not self.visible else f"{self.visible} shown"
-        return said + f", where {self.count} element{'s' if self.count != 1 else ''} match its {self.looked_for} ({shown})"
+        return (
+            said + f", where {self.count} element{'s' if self.count != 1 else ''} match its {self.looked_for} ({shown})"
+        )
 
 
 async def _visible(locator: Any, count: int) -> int:
@@ -328,7 +336,11 @@ def opened_words(
         if resumed:
             said = f"{resumed}, {said}"
     if isinstance(opened.get("cleared"), dict):
-        how = "start_url opened as given" if (opened.get("reset") or {}).get("url_query", True) else "the page reloaded where it stood"
+        how = (
+            "start_url opened as given"
+            if (opened.get("reset") or {}).get("url_query", True)
+            else "the page reloaded where it stood"
+        )
         said += f" - page state reset before step 0: {cleared_words(opened['cleared'])}; {how}"
     elif opened.get("carried") is False:
         said += " - a new browser, no saved session carrying a page state"

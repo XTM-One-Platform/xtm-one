@@ -57,9 +57,7 @@ class _Session:
         for value in stmt.compile().params.values():
             values = value if isinstance(value, (list, tuple)) else [value]
             wanted.update(str(v) for v in values if isinstance(v, uuid.UUID))
-        return _Result(
-            row for row in self._rows if isinstance(row, entity) and str(row.id) in wanted
-        )
+        return _Result(row for row in self._rows if isinstance(row, entity) and str(row.id) in wanted)
 
     def add(self, obj):
         self.added.append(obj)
@@ -76,18 +74,14 @@ class _Session:
         return None
 
 
-_READER = SimpleNamespace(
-    id=uuid.uuid4(), email="r@example.com", full_name="Reader", is_admin=False, role="user"
-)
+_READER = SimpleNamespace(id=uuid.uuid4(), email="r@example.com", full_name="Reader", is_admin=False, role="user")
 
 
 def _published(include: bool | None):
     """A published agent with one personal and one company-managed tool; the
     personal one alone names a variable."""
     owner = uuid.uuid4()
-    variable = Variable(
-        id=uuid.uuid4(), user_id=owner, name="PERSONAL_TOKEN_HOST", value="h", is_secret=False
-    )
+    variable = Variable(id=uuid.uuid4(), user_id=owner, name="PERSONAL_TOKEN_HOST", value="h", is_secret=False)
     personal = CustomTool(
         id=uuid.uuid4(),
         user_id=owner,
@@ -95,9 +89,7 @@ def _published(include: bool | None):
         js_function=f"return '{{{{var_id.{variable.id}}}}}'",
         is_company_managed=False,
     )
-    shared = CustomTool(
-        id=uuid.uuid4(), name="Company lookup", js_function="return 1", is_company_managed=True
-    )
+    shared = CustomTool(id=uuid.uuid4(), name="Company lookup", js_function="return 1", is_company_managed=True)
     agent = Agent(
         id=uuid.uuid4(),
         user_id=owner,
@@ -159,15 +151,11 @@ async def test_an_agent_the_backfill_never_reached_keeps_todays_download():
 async def test_the_catalog_page_names_what_the_download_leaves_out():
     agent, session, _ = _published(include=False)
 
-    response = await public_catalog.get_public_agent(
-        agent_id=str(agent.id), user=_READER, db=session
-    )
+    response = await public_catalog.get_public_agent(agent_id=str(agent.id), user=_READER, db=session)
 
     assert json.loads(response.body)["download_omitted_custom_tools"] == ["My scraper"]
     agent.catalog_include_personal_tools = True
-    response = await public_catalog.get_public_agent(
-        agent_id=str(agent.id), user=_READER, db=session
-    )
+    response = await public_catalog.get_public_agent(agent_id=str(agent.id), user=_READER, db=session)
     assert json.loads(response.body)["download_omitted_custom_tools"] == []
 
 

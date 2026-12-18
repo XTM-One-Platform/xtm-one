@@ -29,11 +29,22 @@ BRIEF = {"t": [1.0, 2.0], "frames": 61, "synthesised": 49, "fps": 60, "step": 1,
 
 def _take(*stretches: dict, sparse: list | None = None) -> timeline.TakeMedia:
     events = [
-        {"step": 0, "action": "click", "t0": 0.5, "ta": 0.9, "t1": 1.0, "ok": True, "box": {"x": 100, "y": 100, "w": 80, "h": 30}},
+        {
+            "step": 0,
+            "action": "click",
+            "t0": 0.5,
+            "ta": 0.9,
+            "t1": 1.0,
+            "ok": True,
+            "box": {"x": 100, "y": 100, "w": 80, "h": 30},
+        },
         {"step": 1, "action": "wait", "t0": 1.0, "ta": 1.0, "t1": 7.5, "ok": True},
     ]
     take = timeline.TakeMedia(TAKE, 8.0, 1600, 900, 1.5, 60, 480, events=events)
-    take.stepping = [{**stretch, "share": round(stretch["synthesised"] / stretch["frames"], 3), "gl": "software"} for stretch in stretches]
+    take.stepping = [
+        {**stretch, "share": round(stretch["synthesised"] / stretch["frames"], 3), "gl": "software"}
+        for stretch in stretches
+    ]
     take.sparse = list(sparse or [])
     return take
 
@@ -55,7 +66,10 @@ def _stepping(take: timeline.TakeMedia, *scenes: dict) -> list:
 def test_a_brief_transition_painted_at_12_fps_is_an_advisory_at_speed_1():
     [found] = _stepping(_take(BRIEF), {"id": "r"})
     assert found.severity == "advisory" and found.scene_id == "r"
-    assert "stepping motion at step 1 (canvas#graph moved 1.0 s: 49 of its 61 frames at 60 fps synthesised" in found.message
+    assert (
+        "stepping motion at step 1 (canvas#graph moved 1.0 s: 49 of its 61 frames at 60 fps synthesised"
+        in found.message
+    )
     assert "painted at 12 fps over 1.0 s on screen, a keyframe held 0.10 s at most" in found.message
     grade = capture_rate.stepping_grade(BRIEF)
     assert grade is not None and grade.severity == "advisory"
@@ -81,7 +95,9 @@ def test_slowing_a_scene_never_hides_its_stepping_nor_is_offered_as_a_fix():
         [found] = _stepping(take, {"id": "r", "speed": 0.75})
         assert found.severity == "dense"
         assert "or slow the scene" not in found.message
-        assert "slowing the scene would not smooth it: a slowed scene shows one painted frame at a time" in found.message
+        assert (
+            "slowing the scene would not smooth it: a slowed scene shows one painted frame at a time" in found.message
+        )
     # At speed 1 over painted instants kept, a dense stretch no longer offers a slowdown that would blend it.
     [held] = _stepping(_take({**BRIEF, "hold": 0.4}, sparse=kept), {"id": "r"})
     assert held.severity == "dense" and "or slow the scene" not in held.message

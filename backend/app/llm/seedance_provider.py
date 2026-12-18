@@ -133,7 +133,9 @@ class SeedanceProvider(BaseLLMProvider):
         except VideoAPIError as exc:
             if exc.code == 401:
                 raise VideoGenerationError("ModelArk refused the API key.") from None
-            raise VideoGenerationError(f"ModelArk refused the request (HTTP {exc.code or 'error'}): {exc.message}") from None
+            raise VideoGenerationError(
+                f"ModelArk refused the request (HTTP {exc.code or 'error'}): {exc.message}"
+            ) from None
         return list(_MODELS)
 
     def _task(self, task_id: str) -> Callable[[], Awaitable[JobState]]:

@@ -220,9 +220,7 @@ async def test_an_admin_resolves_a_workspace_they_do_not_own() -> None:
         bobs = await create_workspace(session, user_id=bob.id, name="Bob's")
         await session.commit()
 
-        assert (
-            await resolve_workspace_scope(session, admin, str(bobs.id))
-        ).id == bobs.id
+        assert (await resolve_workspace_scope(session, admin, str(bobs.id))).id == bobs.id
 
 
 # ── The CHECK keeps scope and column in step ─────────────────────────────────
@@ -325,9 +323,7 @@ async def test_resolve_workset_refuses_the_scope_without_a_workspace() -> None:
         user = await _make_user(session, email="a@example.com")
         await session.commit()
         with pytest.raises(WorksetSourceError):
-            await resolve_workset(
-                session, user, key="k", scope=COORDINATION_SCOPE_WORKSPACE
-            )
+            await resolve_workset(session, user, key="k", scope=COORDINATION_SCOPE_WORKSPACE)
 
 
 @pytest.mark.asyncio
@@ -339,9 +335,7 @@ async def test_resolve_workset_refuses_a_workspace_on_another_scope() -> None:
         ws = await create_workspace(session, user_id=user.id, name="W")
         await session.commit()
         with pytest.raises(WorksetSourceError):
-            await resolve_workset(
-                session, user, key="k", scope="global", workspace_id=ws.id
-            )
+            await resolve_workset(session, user, key="k", scope="global", workspace_id=ws.id)
 
 
 # ── Deleting a workspace: two RESTRICTs, two different reasons ───────────────
@@ -409,9 +403,7 @@ async def test_purging_a_workspace_takes_the_workset_corpus_with_it() -> None:
             workspace_id=ws.id,
         )
         # Give it a corpus KB, which is what a cascade would have orphaned.
-        kb = KnowledgeBase(
-            id=uuid.uuid4(), user_id=user.id, name="corpus", is_system_managed=True
-        )
+        kb = KnowledgeBase(id=uuid.uuid4(), user_id=user.id, name="corpus", is_system_managed=True)
         session.add(kb)
         await session.flush()
         workset.knowledge_base_id = kb.id
@@ -424,9 +416,7 @@ async def test_purging_a_workspace_takes_the_workset_corpus_with_it() -> None:
         from app.models.knowledge_base import KnowledgeDocument
         from app.models.workset import WorksetItem
 
-        foreign_kb = KnowledgeBase(
-            id=uuid.uuid4(), user_id=user.id, name="Somebody else's corpus"
-        )
+        foreign_kb = KnowledgeBase(id=uuid.uuid4(), user_id=user.id, name="Somebody else's corpus")
         session.add(foreign_kb)
         await session.flush()
         owned_doc = KnowledgeDocument(
@@ -487,15 +477,8 @@ async def test_purging_a_workspace_takes_the_workset_corpus_with_it() -> None:
             "an owned document must not outlive the workset"
         )
         assert (
-            (
-                await session.execute(
-                    select(Embedding).where(Embedding.knowledge_base_id == kb.id)
-                )
-            )
-            .scalars()
-            .all()
-            == []
-        ), "the vectors must go too — this is the leak the criterion names"
+            await session.execute(select(Embedding).where(Embedding.knowledge_base_id == kb.id))
+        ).scalars().all() == [], "the vectors must go too — this is the leak the criterion names"
 
         # The other half: a borrowed document keeps its own knowledge base.
         assert await session.get(KnowledgeDocument, borrowed_doc.id) is not None, (
@@ -533,12 +516,6 @@ async def test_shared_state_rows_cascade_with_the_workspace() -> None:
         await session.commit()
 
         remaining = (
-            (
-                await session.execute(
-                    select(SharedState).where(SharedState.workspace_id == ws.id)
-                )
-            )
-            .scalars()
-            .all()
+            (await session.execute(select(SharedState).where(SharedState.workspace_id == ws.id))).scalars().all()
         )
         assert remaining == []

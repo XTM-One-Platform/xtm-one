@@ -293,7 +293,9 @@ async def request_handoff(
     )
     if text:
         summary += f" Their message: {text}"
-    await _notify(db, signer.id, title=f"Sign in to '{name}'", summary=summary, integration=integration, kind="requested")
+    await _notify(
+        db, signer.id, title=f"Sign in to '{name}'", summary=summary, integration=integration, kind="requested"
+    )
     await _audit(
         db,
         actor,
@@ -419,7 +421,9 @@ async def publish_connected(done: ConnectedSignIn | None) -> str | None:
             event_id=f"integration-connected-{done.integration_id}-{uuid.uuid4().hex[:12]}",
         )
     except Exception as exc:
-        logger.warning("integration.connected not raised for %s: %s", done.integration_id, format_exception_message(exc))
+        logger.warning(
+            "integration.connected not raised for %s: %s", done.integration_id, format_exception_message(exc)
+        )
         return None
 
 

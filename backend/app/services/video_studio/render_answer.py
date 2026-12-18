@@ -110,7 +110,9 @@ class RenderAnswer:
 
     def compact_text(self) -> str:
         """The verdict, every finding, the headline lines and the platform lines; the by-design and facts counted."""
-        lines = [self.verdict().replace("By design and facts below are no findings", "By design and facts are no findings")]
+        lines = [
+            self.verdict().replace("By design and facts below are no findings", "By design and facts are no findings")
+        ]
         if self.findings:
             lines.append("Findings:")
             lines.extend(f"- {_finding_text(item)}" for item in self.findings)
@@ -278,7 +280,9 @@ def of_checks(checks: dict | None) -> RenderAnswer:
             item = {"insert": label, "scene": report.get("scene_id"), "what": measured.text}
             if neighbour:
                 # Measured on this preview's frames of the join: numbers, never a deferral to another preview.
-                answer.facts.append({**item, "what": f"a neighbour's, measured on this preview's frames of the join: {measured.text}"})
+                answer.facts.append(
+                    {**item, "what": f"a neighbour's, measured on this preview's frames of the join: {measured.text}"}
+                )
             elif measured.cls == insert_checks.BY_DESIGN:
                 answer.by_design.append({**item, "because": measured.because})
             else:

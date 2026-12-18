@@ -236,9 +236,7 @@ async def test_sync_notion_pages_error_collector_populated_on_failure(monkeypatc
         lambda: _FailingController(),
     )
     monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(
-        "app.services.kb_sync._delete_stale_documents", AsyncMock(return_value=0)
-    )
+    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", AsyncMock(return_value=0))
     monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
     monkeypatch.setattr("httpx.AsyncClient", lambda **kw: _FakeClientCtx())
 
@@ -363,9 +361,7 @@ async def test_execute_sync_source_increments_partial_fail_count(monkeypatch):
         AsyncMock(return_value=(["doc-1"], 2)),
     )
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 3
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 3)
 
     await kb_sync_scheduler.execute_sync_source(db, source, kb, "system")
 
@@ -439,17 +435,12 @@ async def test_execute_sync_source_no_partial_alert_below_threshold(monkeypatch)
     )
     log_activity = AsyncMock()
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", log_activity)
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 3
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 3)
 
     await kb_sync_scheduler.execute_sync_source(db, source, kb, "system")
 
     # Counter went 0 → 1, still below threshold of 3 — no sync_alert.
-    sync_alert_calls = [
-        c for c in log_activity.await_args_list
-        if len(c.args) >= 3 and c.args[2] == "sync_alert"
-    ]
+    sync_alert_calls = [c for c in log_activity.await_args_list if len(c.args) >= 3 and c.args[2] == "sync_alert"]
     assert len(sync_alert_calls) == 0, "must not emit sync_alert below threshold"
 
 
@@ -470,9 +461,7 @@ async def test_execute_sync_source_alert_fires_only_on_crossing_not_above(monkey
         AsyncMock(return_value=(["doc-1"], 1)),
     )
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 3
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 3)
     # Patch the alert emitter to confirm it is NOT called.
     monkeypatch.setattr(kb_sync_scheduler, "_emit_partial_fail_alert", emit_alert)
 
@@ -497,9 +486,7 @@ async def test_execute_sync_source_zero_threshold_disables_partial_alert(monkeyp
         AsyncMock(return_value=(["doc-1"], 5)),
     )
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 0
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 0)
     monkeypatch.setattr(kb_sync_scheduler, "_emit_partial_fail_alert", emit_alert)
 
     await kb_sync_scheduler.execute_sync_source(db, source, kb, "system")
@@ -523,9 +510,7 @@ async def test_execute_sync_source_emits_partial_fail_alert_at_threshold(monkeyp
         AsyncMock(return_value=(["doc-1"], 1)),  # 1 page error
     )
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
-    monkeypatch.setattr(
-        kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 3
-    )
+    monkeypatch.setattr(kb_sync_scheduler.settings, "kb_sync_partial_fail_alert_threshold", 3)
     monkeypatch.setattr(kb_sync_scheduler, "_emit_partial_fail_alert", emit_alert)
 
     await kb_sync_scheduler.execute_sync_source(db, source, kb, "system")

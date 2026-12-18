@@ -239,9 +239,7 @@ def _trace_switches_note() -> str | None:
 def _parse_period(period: str | None) -> tuple[datetime | None, str | None]:
     value = (period or "7d").strip().lower()
     if value not in _ALLOWED_PERIODS:
-        return None, (
-            "Error: invalid period. Allowed values are 24h, 7d, 30d, 90d."
-        )
+        return None, ("Error: invalid period. Allowed values are 24h, 7d, 30d, 90d.")
     return datetime.now(UTC) - _ALLOWED_PERIODS[value], None
 
 
@@ -515,9 +513,7 @@ async def _own_trace_of_run(
     return None, _run_traces_refusal(value, candidates, listing_tool="inspect_my_traces")
 
 
-async def _own_run_root_traces(
-    db: AsyncSession, value: str, *, own_agent_id: str | None
-) -> list[tuple[Any, str]]:
+async def _own_run_root_traces(db: AsyncSession, value: str, *, own_agent_id: str | None) -> list[tuple[Any, str]]:
     """``(trace id, name)`` of every root trace of the calling agent recorded by
     the run *value* names (a run id or its 8+ hex prefix), oldest first.
 
@@ -1495,9 +1491,7 @@ async def _agents_gone(db: AsyncSession, agent_ids: set[str]) -> set[str]:
     if not wanted:
         return set()
     try:
-        alive = (
-            await db.execute(select(Agent.id).where(Agent.id.in_([uuid.UUID(a) for a in wanted])))
-        ).scalars().all()
+        alive = (await db.execute(select(Agent.id).where(Agent.id.in_([uuid.UUID(a) for a in wanted])))).scalars().all()
     except Exception as exc:
         logger.warning("Could not tell deleted agents apart: %s", format_exception_message(exc))
         return set()
@@ -1808,8 +1802,7 @@ def _live_run_summary(
         "note": (
             "This run, still in progress: figures from the steps ended so far"
             + (
-                f", summed over its {resumes + 1 - untraced} segments with a stored trace "
-                f"(resumed {resumes} time(s))"
+                f", summed over its {resumes + 1 - untraced} segments with a stored trace (resumed {resumes} time(s))"
                 if resumes
                 else ""
             )
@@ -1943,10 +1936,7 @@ async def _fetch_traces(
     # The spans of every trace of the answer share one size budget, as the
     # previews share theirs.
     listing_budget = [_SPAN_LISTING_BUDGET_CHARS]
-    traces = [
-        _trace_summary(row[0], budget=budget if list_spans and search is None else None)
-        for row in trace_rows
-    ]
+    traces = [_trace_summary(row[0], budget=budget if list_spans and search is None else None) for row in trace_rows]
     if search is not None:
         for item in traces:
             item.pop("rollup", None)
@@ -2187,8 +2177,7 @@ async def _payload_page(
                 value = await resolve_payload(raw)
             except Exception as exc:
                 logger.warning(
-                    "get_trace_payload could not read the stored payload for "
-                    "trace %s field %s: %s",
+                    "get_trace_payload could not read the stored payload for trace %s field %s: %s",
                     trace_id,
                     field,
                     format_exception_message(exc),
@@ -2534,9 +2523,7 @@ def build_trace_tools(
                     user,
                     entity_id=target_uuid,
                     summary=(
-                        f"Inspected traces for agent {target_uuid}"
-                        if target_uuid
-                        else "Inspected traces across agents"
+                        f"Inspected traces for agent {target_uuid}" if target_uuid else "Inspected traces across agents"
                     ),
                     details={
                         "calling_agent_id": agent_id,
@@ -2595,10 +2582,7 @@ def build_trace_tools(
             try:
                 parsed_trace_id = uuid.UUID((trace_id or "").strip())
             except (TypeError, ValueError, AttributeError):
-                return (
-                    "Error: trace_id must be a valid UUID, or its first 8+ "
-                    "hexadecimal characters."
-                )
+                return "Error: trace_id must be a valid UUID, or its first 8+ hexadecimal characters."
 
         # The synthetic trace-root span the trace UI shows as ``t-<trace_id>``
         # carries the trace's own payloads, so it resolves against the trace row
@@ -2621,10 +2605,7 @@ def build_trace_tools(
                 )
 
         if checked_field in _SPAN_ONLY_FIELDS and parsed_span_id is None and span_prefix is None:
-            return (
-                f"Error: {checked_field} exists on a span, not on the trace — "
-                "pass the span_id of the step you want."
-            )
+            return f"Error: {checked_field} exists on a span, not on the trace — pass the span_id of the step you want."
 
         # Coerced up here with every other argument, not down at the slice: a
         # model that sends ``offset: null`` would otherwise fail *after* the ACL
@@ -2633,9 +2614,7 @@ def build_trace_tools(
         # an ERROR-level stack trace, in place of a one-line argument error.
         try:
             checked_offset = max(0, int(offset if offset is not None else 0))
-            checked_max_chars = int(
-                max_chars if max_chars is not None else _PAYLOAD_PAGE_DEFAULT_CHARS
-            )
+            checked_max_chars = int(max_chars if max_chars is not None else _PAYLOAD_PAGE_DEFAULT_CHARS)
         except (TypeError, ValueError):
             return "Error: offset and max_chars must be integers."
 
@@ -2685,9 +2664,7 @@ def build_trace_tools(
                         if trace_prefix is None:
                             # A full id that is no visible trace: maybe the id
                             # of a run of this agent, whose trace is read.
-                            by_run, refusal = await _own_trace_of_run(
-                                _db, trace_id, own_agent_id=own_agent_id
-                            )
+                            by_run, refusal = await _own_trace_of_run(_db, trace_id, own_agent_id=own_agent_id)
                             if refusal:
                                 return refusal
                             if by_run is not None:
@@ -2793,9 +2770,7 @@ def build_trace_tools(
                         _db,
                         user,
                         entity_id=trace_agent_id or str(parsed_trace_id),
-                        summary=(
-                            f"Read {checked_field} payload of trace {parsed_trace_id}"
-                        ),
+                        summary=(f"Read {checked_field} payload of trace {parsed_trace_id}"),
                         details={
                             "calling_agent_id": agent_id,
                             "trace_id": str(parsed_trace_id),
@@ -2978,9 +2953,7 @@ def build_trace_tools(
                     "include_reasoning": {
                         "type": "boolean",
                         "default": False,
-                        "description": (
-                            "Return the model's reasoning. Claude may decline a call carrying it."
-                        ),
+                        "description": ("Return the model's reasoning. Claude may decline a call carrying it."),
                     },
                 },
                 "required": ["trace_id"],

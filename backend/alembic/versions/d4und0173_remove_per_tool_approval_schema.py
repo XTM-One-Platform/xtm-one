@@ -109,39 +109,27 @@ def upgrade() -> None:
 
     # --- assignment_runs columns --------------------------------------------
     if inspector.has_table("assignment_runs"):
-        stale = [
-            c
-            for c in _ASSIGNMENT_RUN_COLUMNS
-            if _column_exists(conn, "assignment_runs", c)
-        ]
+        stale = [c for c in _ASSIGNMENT_RUN_COLUMNS if _column_exists(conn, "assignment_runs", c)]
         if stale:
             terminate_lock_holders(conn, "assignment_runs")
             set_lock_timeout(conn)
             for column in stale:
-                op.execute(
-                    f"ALTER TABLE assignment_runs DROP COLUMN IF EXISTS {column}"
-                )
+                op.execute(f"ALTER TABLE assignment_runs DROP COLUMN IF EXISTS {column}")
 
     # --- integrations.requires_approval --------------------------------------
-    if inspector.has_table("integrations") and _column_exists(
-        conn, "integrations", "requires_approval"
-    ):
+    if inspector.has_table("integrations") and _column_exists(conn, "integrations", "requires_approval"):
         terminate_lock_holders(conn, "integrations")
         set_lock_timeout(conn)
         op.execute("ALTER TABLE integrations DROP COLUMN IF EXISTS requires_approval")
 
     # --- platform_registrations approval columns ------------------------------
     if inspector.has_table(_PLATFORM_REG):
-        stale = [
-            c for c in _PLATFORM_REG_COLUMNS if _column_exists(conn, _PLATFORM_REG, c)
-        ]
+        stale = [c for c in _PLATFORM_REG_COLUMNS if _column_exists(conn, _PLATFORM_REG, c)]
         if stale:
             terminate_lock_holders(conn, _PLATFORM_REG)
             set_lock_timeout(conn)
             for column in stale:
-                op.execute(
-                    f"ALTER TABLE {_PLATFORM_REG} DROP COLUMN IF EXISTS {column}"
-                )
+                op.execute(f"ALTER TABLE {_PLATFORM_REG} DROP COLUMN IF EXISTS {column}")
 
     # --- agents.human_in_the_loop: default back to FALSE + fleet reset --------
     if not inspector.has_table("agents"):
@@ -152,9 +140,7 @@ def upgrade() -> None:
     op.execute("ALTER TABLE agents ALTER COLUMN human_in_the_loop SET DEFAULT FALSE")
     # Idempotent by predicate — see the module docstring for why this resets
     # every row rather than trying to tell deliberate TRUEs from backfilled ones.
-    op.execute(
-        "UPDATE agents SET human_in_the_loop = FALSE WHERE human_in_the_loop = true"
-    )
+    op.execute("UPDATE agents SET human_in_the_loop = FALSE WHERE human_in_the_loop = true")
 
 
 def downgrade() -> None:
@@ -165,17 +151,12 @@ def downgrade() -> None:
     if inspector.has_table("agents"):
         terminate_lock_holders(conn, "agents")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE agents ALTER COLUMN human_in_the_loop SET DEFAULT TRUE"
-        )
+        op.execute("ALTER TABLE agents ALTER COLUMN human_in_the_loop SET DEFAULT TRUE")
 
     if inspector.has_table(_PLATFORM_REG):
         terminate_lock_holders(conn, _PLATFORM_REG)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {_PLATFORM_REG} ADD COLUMN IF NOT EXISTS "
-            "supports_approval_prompts BOOLEAN"
-        )
+        op.execute(f"ALTER TABLE {_PLATFORM_REG} ADD COLUMN IF NOT EXISTS supports_approval_prompts BOOLEAN")
         op.execute(
             f"ALTER TABLE {_PLATFORM_REG} ADD COLUMN IF NOT EXISTS "
             "approval_policy VARCHAR(20) NOT NULL DEFAULT 'require'"
@@ -184,30 +165,18 @@ def downgrade() -> None:
             f"ALTER TABLE {_PLATFORM_REG} ADD COLUMN IF NOT EXISTS "
             "approval_policy_set_by VARCHAR(20) NOT NULL DEFAULT 'default'"
         )
-        op.execute(
-            f"ALTER TABLE {_PLATFORM_REG} ADD COLUMN IF NOT EXISTS "
-            "approval_support_seen_at TIMESTAMPTZ"
-        )
+        op.execute(f"ALTER TABLE {_PLATFORM_REG} ADD COLUMN IF NOT EXISTS approval_support_seen_at TIMESTAMPTZ")
 
     if inspector.has_table("integrations"):
         terminate_lock_holders(conn, "integrations")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE integrations ADD COLUMN IF NOT EXISTS "
-            "requires_approval BOOLEAN NOT NULL DEFAULT TRUE"
-        )
+        op.execute("ALTER TABLE integrations ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT TRUE")
 
     if inspector.has_table("assignment_runs"):
         terminate_lock_holders(conn, "assignment_runs")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE assignment_runs ADD COLUMN IF NOT EXISTS "
-            "pending_approvals JSON"
-        )
-        op.execute(
-            "ALTER TABLE assignment_runs ADD COLUMN IF NOT EXISTS "
-            "approval_decisions JSON"
-        )
+        op.execute("ALTER TABLE assignment_runs ADD COLUMN IF NOT EXISTS pending_approvals JSON")
+        op.execute("ALTER TABLE assignment_runs ADD COLUMN IF NOT EXISTS approval_decisions JSON")
         op.execute(
             "ALTER TABLE assignment_runs ADD COLUMN IF NOT EXISTS "
             "triggered_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL"
@@ -262,9 +231,7 @@ def downgrade() -> None:
             sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("revoked_reason", sa.String(30), nullable=True),
         )
-        op.create_index(
-            "ix_tool_approval_preferences_user_id", _PREFERENCES, ["user_id"]
-        )
+        op.create_index("ix_tool_approval_preferences_user_id", _PREFERENCES, ["user_id"])
         op.create_index(
             "ix_tool_approval_preferences_user_active",
             _PREFERENCES,

@@ -81,9 +81,7 @@ def _listen(monkeypatch, messages, *, rounds_alive: int = 50):
 
 def test_a_stop_signal_reaches_the_runner_and_keeps_the_socket(monkeypatch):
     control = "runner:control:r-1"
-    _, websocket, sent = _listen(
-        monkeypatch, [{"channel": control, "data": runner_transport.stop_signal("cmd-9")}]
-    )
+    _, websocket, sent = _listen(monkeypatch, [{"channel": control, "data": runner_transport.stop_signal("cmd-9")}])
     assert sent == [{"type": "stop", "command_id": "cmd-9"}]
     websocket.close.assert_not_awaited()
 
@@ -122,7 +120,12 @@ def _route(monkeypatch, cmd, *, manages: bool = False):
 
 def _cmd(status: str, owner: uuid.UUID, kind: str = "run_shell"):
     return SimpleNamespace(
-        id=uuid.uuid4(), kind=kind, status=status, user_id=owner, runner_id=uuid.uuid4(), payload={"command": "sleep 60"}
+        id=uuid.uuid4(),
+        kind=kind,
+        status=status,
+        user_id=owner,
+        runner_id=uuid.uuid4(),
+        payload={"command": "sleep 60"},
     )
 
 
@@ -221,7 +224,12 @@ def test_a_stopped_result_carries_who_asked():
 
     cmd = _stored({"command": "x", STOPPED_BY_KEY: {"user_id": "u-1", "name": "Ada"}})
     result = runner_transport._with_stopped_by(cmd, {"exit_code": None, "stopped": "user", "stdout": "a"})
-    assert result == {"exit_code": None, "stopped": "user", "stdout": "a", "stopped_by": {"user_id": "u-1", "name": "Ada"}}
+    assert result == {
+        "exit_code": None,
+        "stopped": "user",
+        "stdout": "a",
+        "stopped_by": {"user_id": "u-1", "name": "Ada"},
+    }
 
 
 def test_a_runner_never_chooses_who_stopped_it():

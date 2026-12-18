@@ -190,8 +190,13 @@ def register(
 
             # -- The commit to revert and its parent ----------------------------
             resp, err = await _common.safe_request(
-                client, "get", f"{repo_url}/git/commits/{sha}", _PROVIDER, f"read commit {sha[:8]} of {repo}",
-                headers=headers, expected_statuses={404, 422},
+                client,
+                "get",
+                f"{repo_url}/git/commits/{sha}",
+                _PROVIDER,
+                f"read commit {sha[:8]} of {repo}",
+                headers=headers,
+                expected_statuses={404, 422},
             )
             if err:
                 if resp is not None and resp.status_code in (404, 422):
@@ -215,8 +220,12 @@ def register(
             message_lines = _coerce_str(reverted.get("message")).splitlines()
             subject = message_lines[0] if message_lines else sha[:8]
             resp, err = await _common.safe_request(
-                client, "get", f"{repo_url}/git/commits/{parent_sha}", _PROVIDER,
-                f"read commit {parent_sha[:8]} of {repo}", headers=headers,
+                client,
+                "get",
+                f"{repo_url}/git/commits/{parent_sha}",
+                _PROVIDER,
+                f"read commit {parent_sha[:8]} of {repo}",
+                headers=headers,
             )
             if err:
                 return err
@@ -227,8 +236,13 @@ def register(
 
             # -- The branch tip ---------------------------------------------------
             resp, err = await _common.safe_request(
-                client, "get", f"{repo_url}/git/ref/heads/{_enc(base_branch)}", _PROVIDER,
-                f"read branch {base_branch} of {repo}", headers=headers, expected_statuses={404},
+                client,
+                "get",
+                f"{repo_url}/git/ref/heads/{_enc(base_branch)}",
+                _PROVIDER,
+                f"read branch {base_branch} of {repo}",
+                headers=headers,
+                expected_statuses={404},
             )
             if err:
                 if resp is not None and resp.status_code == 404:
@@ -239,7 +253,11 @@ def register(
             if not _GIT_OBJECT_ID_RE.fullmatch(tip):
                 return f"Error: GitHub did not return the tip commit of branch '{base_branch}' in {repo}."
             resp, err = await _common.safe_request(
-                client, "get", f"{repo_url}/git/commits/{tip}", _PROVIDER, f"read commit {tip[:8]} of {repo}",
+                client,
+                "get",
+                f"{repo_url}/git/commits/{tip}",
+                _PROVIDER,
+                f"read commit {tip[:8]} of {repo}",
                 headers=headers,
             )
             if err:
@@ -250,8 +268,13 @@ def register(
                 return f"Error: GitHub did not return the tree of commit {tip[:8]} in {repo}."
             if not same_branch:
                 resp, err = await _common.safe_request(
-                    client, "get", f"{repo_url}/git/ref/heads/{_enc(target)}", _PROVIDER,
-                    f"check branch {target} of {repo}", headers=headers, expected_statuses={404},
+                    client,
+                    "get",
+                    f"{repo_url}/git/ref/heads/{_enc(target)}",
+                    _PROVIDER,
+                    f"check branch {target} of {repo}",
+                    headers=headers,
+                    expected_statuses={404},
                 )
                 if not err:
                     return (
@@ -264,8 +287,13 @@ def register(
             # -- The three trees --------------------------------------------------
             async def tree_of(tree_sha: str, what: str) -> tuple[dict[str, _Entry], str | None]:
                 resp, err = await _common.safe_request(
-                    client, "get", f"{repo_url}/git/trees/{tree_sha}", _PROVIDER, f"read the {what} tree of {repo}",
-                    headers=headers, params={"recursive": "1"},
+                    client,
+                    "get",
+                    f"{repo_url}/git/trees/{tree_sha}",
+                    _PROVIDER,
+                    f"read the {what} tree of {repo}",
+                    headers=headers,
+                    params={"recursive": "1"},
                 )
                 if err:
                     return {}, err
@@ -295,7 +323,8 @@ def register(
                 return err
 
             changed = sorted(
-                path for path in set(parent_entries) | set(reverted_entries)
+                path
+                for path in set(parent_entries) | set(reverted_entries)
                 if parent_entries.get(path) != reverted_entries.get(path)
             )
             if not changed:
@@ -365,7 +394,11 @@ def register(
                                 "nothing was created."
                             )
                         resp, err = await _common.safe_request(
-                            client, "post", f"{repo_url}/git/blobs", _PROVIDER, f"upload '{path}' to {repo}",
+                            client,
+                            "post",
+                            f"{repo_url}/git/blobs",
+                            _PROVIDER,
+                            f"upload '{path}' to {repo}",
                             headers=_json_headers(headers),
                             json={"content": base64.b64encode(raw).decode("ascii"), "encoding": "base64"},
                         )
@@ -422,9 +455,7 @@ def register(
                     no_op=True,
                 )
 
-            text = _coerce_str(message).strip() or (
-                f"revert: {subject}\n\nThis reverts commit {sha}."
-            )
+            text = _coerce_str(message).strip() or (f"revert: {subject}\n\nThis reverts commit {sha}.")
 
             # -- A commit GitHub signs, whenever the revert fits one --------------
             unsigned_why = ""
@@ -459,13 +490,28 @@ def register(
                     break
             if not unsigned_why:
                 return await _signed_revert(
-                    client, repo, repo_url, sha, base_branch, target, same_branch, tip, text, additions, deletions,
+                    client,
+                    repo,
+                    repo_url,
+                    sha,
+                    base_branch,
+                    target,
+                    same_branch,
+                    tip,
+                    text,
+                    additions,
+                    deletions,
                     (restored, deleted, merged, kept, already),
                 )
             if same_branch and not allow_unsigned:
                 resp, err = await _common.safe_request(
-                    client, "get", f"{repo_url}/pulls", _PROVIDER, f"list the open pull requests of {target}",
-                    headers=headers, params={"head": f"{owner}:{target}", "state": "open", "per_page": "1"},
+                    client,
+                    "get",
+                    f"{repo_url}/pulls",
+                    _PROVIDER,
+                    f"list the open pull requests of {target}",
+                    headers=headers,
+                    params={"head": f"{owner}:{target}", "state": "open", "per_page": "1"},
                 )
                 if err:
                     return f"{err}\nNothing was created in {repo}."
@@ -481,8 +527,13 @@ def register(
 
             # -- One tree, one commit, one ref (Git Data API, unsigned) -----------
             resp, err = await _common.safe_request(
-                client, "post", f"{repo_url}/git/trees", _PROVIDER, f"build the reverted tree of {repo}",
-                headers=_json_headers(headers), json={"base_tree": tip_tree, "tree": tree_entries},
+                client,
+                "post",
+                f"{repo_url}/git/trees",
+                _PROVIDER,
+                f"build the reverted tree of {repo}",
+                headers=_json_headers(headers),
+                json={"base_tree": tip_tree, "tree": tree_entries},
             )
             if err:
                 return f"{err}\nNothing was created in {repo}."
@@ -490,8 +541,13 @@ def register(
             if not _GIT_OBJECT_ID_RE.fullmatch(new_tree):
                 return f"Error: GitHub did not return the reverted tree for {repo}; nothing was created."
             resp, err = await _common.safe_request(
-                client, "post", f"{repo_url}/git/commits", _PROVIDER, f"create the revert commit in {repo}",
-                headers=_json_headers(headers), json={"message": text, "tree": new_tree, "parents": [tip]},
+                client,
+                "post",
+                f"{repo_url}/git/commits",
+                _PROVIDER,
+                f"create the revert commit in {repo}",
+                headers=_json_headers(headers),
+                json={"message": text, "tree": new_tree, "parents": [tip]},
             )
             if err:
                 return f"{err}\nNothing was created in {repo}."
@@ -502,8 +558,12 @@ def register(
             reason = unsigned_why
             signing_note = _git_data_signing_note(reason, _rest_signature_verdict(created))
             resp, err = await _common.safe_request(
-                client, "get", f"{repo_url}/git/ref/heads/{_enc(base_branch)}", _PROVIDER,
-                f"re-read branch {base_branch} of {repo}", headers=headers,
+                client,
+                "get",
+                f"{repo_url}/git/ref/heads/{_enc(base_branch)}",
+                _PROVIDER,
+                f"re-read branch {base_branch} of {repo}",
+                headers=headers,
             )
             if err:
                 return f"{err}\nCommit {new_commit[:8]} was created but no branch points at it.\n{signing_note}"
@@ -513,14 +573,24 @@ def register(
                 return f"{_moved_tip_refusal(base_branch, repo, current)}\n{signing_note}"
             if same_branch:
                 resp, err = await _common.safe_request(
-                    client, "patch", f"{repo_url}/git/refs/heads/{_enc(target)}", _PROVIDER,
-                    f"move branch {target} of {repo} to the revert commit", headers=_json_headers(headers),
-                    json={"sha": new_commit, "force": False}, expected_statuses=set(),
+                    client,
+                    "patch",
+                    f"{repo_url}/git/refs/heads/{_enc(target)}",
+                    _PROVIDER,
+                    f"move branch {target} of {repo} to the revert commit",
+                    headers=_json_headers(headers),
+                    json={"sha": new_commit, "force": False},
+                    expected_statuses=set(),
                 )
             else:
                 resp, err = await _common.safe_request(
-                    client, "post", f"{repo_url}/git/refs", _PROVIDER, f"create branch {target} in {repo}",
-                    headers=_json_headers(headers), json={"ref": f"refs/heads/{target}", "sha": new_commit},
+                    client,
+                    "post",
+                    f"{repo_url}/git/refs",
+                    _PROVIDER,
+                    f"create branch {target} in {repo}",
+                    headers=_json_headers(headers),
+                    json={"ref": f"refs/heads/{target}", "sha": new_commit},
                     expected_statuses=set(),
                 )
             if err:
@@ -576,8 +646,13 @@ def register(
         if not same_branch:
             # The new branch starts at the base tip, so the signed commit lands on it.
             _, err = await _common.safe_request(
-                client, "post", f"{repo_url}/git/refs", _PROVIDER, f"create branch {target} in {repo}",
-                headers=_json_headers(headers), json={"ref": f"refs/heads/{target}", "sha": tip},
+                client,
+                "post",
+                f"{repo_url}/git/refs",
+                _PROVIDER,
+                f"create branch {target} in {repo}",
+                headers=_json_headers(headers),
+                json={"ref": f"refs/heads/{target}", "sha": tip},
             )
             if err:
                 return f"{err}\nNothing was created in {repo}."
@@ -599,7 +674,10 @@ def register(
         counts = ", ".join(
             f"{len(paths)} {label}"
             for label, paths in (
-                ("restored", restored), ("deleted", deleted), ("merged", merged), ("kept from the branch", kept)
+                ("restored", restored),
+                ("deleted", deleted),
+                ("merged", merged),
+                ("kept from the branch", kept),
             )
             if paths
         )

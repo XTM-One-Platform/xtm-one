@@ -176,17 +176,13 @@ def test_many_short_sections_never_exceed_the_embedding_input():
     ],
     ids=["short-sections", "paragraphs"],
 )
-def test_chunks_within_the_embedding_input_keep_their_boundaries(
-    monkeypatch, text, size, overlap
-):
+def test_chunks_within_the_embedding_input_keep_their_boundaries(monkeypatch, text, size, overlap):
     """Only a chunk past the embedding limit is re-split: every other chunk is
     exactly the plain join it always was, so collections keep their chunks."""
     import app.services.chunking as chunking
 
     guarded = chunking.chunk_text(text, chunk_size=size, chunk_overlap=overlap)
-    monkeypatch.setattr(
-        chunking, "_merged_chunks", lambda parts, *_args: ["\n\n".join(parts)]
-    )
+    monkeypatch.setattr(chunking, "_merged_chunks", lambda parts, *_args: ["\n\n".join(parts)])
     assert guarded == chunking.chunk_text(text, chunk_size=size, chunk_overlap=overlap)
 
 
@@ -208,9 +204,7 @@ def test_create_request_refuses_an_overlap_reaching_the_size():
     assert CreateKnowledgeBaseRequest(name="Wiki").chunk_overlap == 128
 
 
-@pytest.mark.parametrize(
-    ("field", "raw"), [("chunk_overlap", True), ("chunk_size", "512"), ("chunk_size", 512.0)]
-)
+@pytest.mark.parametrize(("field", "raw"), [("chunk_overlap", True), ("chunk_size", "512"), ("chunk_size", 512.0)])
 def test_create_request_refuses_non_integers_before_coercion(field, raw):
     """Lax `int` would store `true` as 1 and "512" as 512: checked on the raw value."""
     with pytest.raises(ValidationError) as exc:
@@ -226,9 +220,7 @@ def test_create_endpoint_answers_422_with_the_range():
         return {"ok": True}
 
     client = TestClient(app)
-    refused = client.post(
-        "/kb", json={"name": "Wiki", "chunk_size": 512, "chunk_overlap": 600}
-    )
+    refused = client.post("/kb", json={"name": "Wiki", "chunk_size": 512, "chunk_overlap": 600})
     assert refused.status_code == 422
     assert "chunk_overlap must be between 0 and half" in refused.text
     not_an_int = client.post("/kb", json={"name": "Wiki", "chunk_overlap": True})
@@ -271,9 +263,7 @@ async def test_import_refuses_out_of_range_chunk_parameters():
     )
     db = AsyncMock()
     with pytest.raises(HTTPException) as exc:
-        await kb_mod.import_knowledge_base(
-            files=[package], user=user, db=db, _agentic_gate=None
-        )
+        await kb_mod.import_knowledge_base(files=[package], user=user, db=db, _agentic_gate=None)
     assert exc.value.status_code == 422
     assert "chunk_overlap must be between 0 and half" in exc.value.detail
     db.add.assert_not_called()
@@ -290,9 +280,7 @@ async def test_import_refuses_non_integer_chunk_parameters(size, overlap):
     )
     db = AsyncMock()
     with pytest.raises(HTTPException) as exc:
-        await kb_mod.import_knowledge_base(
-            files=[package], user=user, db=db, _agentic_gate=None
-        )
+        await kb_mod.import_knowledge_base(files=[package], user=user, db=db, _agentic_gate=None)
     assert exc.value.status_code == 400
     assert "must be an integer" in exc.value.detail
     assert exc.value.detail.startswith("Invalid manifest.json:")
@@ -303,9 +291,7 @@ def test_exported_manifest_parses_back():
     """Strict chunk fields still accept every manifest an export writes."""
     from app.api.v1.schemas.knowledge_base import KBExportManifest
 
-    manifest = KBExportManifest.model_validate_json(
-        _export_zip_manifest_json(chunk_size=512, chunk_overlap=128)
-    )
+    manifest = KBExportManifest.model_validate_json(_export_zip_manifest_json(chunk_size=512, chunk_overlap=128))
     assert (manifest.knowledge_base.chunk_size, manifest.knowledge_base.chunk_overlap) == (
         512,
         128,
@@ -314,9 +300,7 @@ def test_exported_manifest_parses_back():
 
 
 def _export_zip_manifest_json(*, chunk_size: int, chunk_overlap: int) -> bytes:
-    with zipfile.ZipFile(
-        io.BytesIO(_export_zip(chunk_size=chunk_size, chunk_overlap=chunk_overlap))
-    ) as zf:
+    with zipfile.ZipFile(io.BytesIO(_export_zip(chunk_size=chunk_size, chunk_overlap=chunk_overlap))) as zf:
         return zf.read("manifest.json")
 
 

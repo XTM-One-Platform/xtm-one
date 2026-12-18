@@ -53,9 +53,7 @@ class _StubDB:
 
     async def execute(self, stmt):
         try:
-            self.where_texts.append(
-                str(stmt.whereclause) if stmt.whereclause is not None else ""
-            )
+            self.where_texts.append(str(stmt.whereclause) if stmt.whereclause is not None else "")
         except Exception:  # pragma: no cover - defensive only
             self.where_texts.append("")
         value = self._results.pop(0) if self._results else None
@@ -94,9 +92,7 @@ def _user(*, is_admin: bool) -> SimpleNamespace:
 
 
 def _request() -> SimpleNamespace:
-    return SimpleNamespace(
-        client=SimpleNamespace(host="127.0.0.1"), headers={}, url="/authorize"
-    )
+    return SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={}, url="/authorize")
 
 
 @pytest.fixture
@@ -124,24 +120,18 @@ def _oauth_stubs(monkeypatch):
         return AUTHORIZE_URL
 
     monkeypatch.setattr(discovery_module, "ensure_mcp_oauth_client", _ensure)
-    monkeypatch.setattr(
-        oauth_module, "build_authorize_url_for_mcp_server", _build, raising=True
-    )
+    monkeypatch.setattr(oauth_module, "build_authorize_url_for_mcp_server", _build, raising=True)
     return calls
 
 
 async def _call_authorize(srv, user, db) -> dict:
-    return await start_mcp_oauth(
-        server_id=str(srv.id), request=_request(), user=user, db=db
-    )
+    return await start_mcp_oauth(server_id=str(srv.id), request=_request(), user=user, db=db)
 
 
 # ── the admin gate ──────────────────────────────────────────────────────
 
 
-async def test_non_admin_cannot_authorize_a_company_managed_server(
-    monkeypatch, _no_audit, _oauth_stubs
-):
+async def test_non_admin_cannot_authorize_a_company_managed_server(monkeypatch, _no_audit, _oauth_stubs):
     """The token is shared platform-wide, so a plain user must be refused —
     and refused *before* any client registration or redirect is built."""
     srv = _server()
@@ -160,9 +150,7 @@ async def test_non_admin_cannot_authorize_a_company_managed_server(
     assert _oauth_stubs["built_for"] is None
 
 
-async def test_admin_gets_an_authorize_url_for_a_company_managed_server(
-    monkeypatch, _no_audit, _oauth_stubs
-):
+async def test_admin_gets_an_authorize_url_for_a_company_managed_server(monkeypatch, _no_audit, _oauth_stubs):
     """The regression: an admin must be able to connect the server instead of
     reading a 400 that made the OAuth mode unusable."""
     srv = _server()
@@ -217,12 +205,8 @@ async def test_callback_finds_a_company_managed_server_despite_null_owner(
     async def _discover(_db, _srv):
         return None
 
-    monkeypatch.setattr(
-        callbacks_module, "exchange_code_for_tokens_with_mcp_server", _exchange
-    )
-    monkeypatch.setattr(
-        callbacks_module, "_discover_tools_after_authorization", _discover
-    )
+    monkeypatch.setattr(callbacks_module, "exchange_code_for_tokens_with_mcp_server", _exchange)
+    monkeypatch.setattr(callbacks_module, "_discover_tools_after_authorization", _discover)
     monkeypatch.setattr(callbacks_module, "encrypt_value", lambda v: f"enc:{v}")
     monkeypatch.setattr(token_refresh_module, "redis_client", AsyncMock(return_value=AsyncMock()))
 
@@ -241,6 +225,4 @@ async def test_callback_finds_a_company_managed_server_despite_null_owner(
     assert srv.oauth_status == "connected"
     assert srv.access_token_enc == "enc:tok-abc"
     assert srv.refresh_token_enc == "enc:ref-abc"
-    assert "is_company_managed" in db.where_texts[1], (
-        "the fallback lookup must select on the company-managed flag"
-    )
+    assert "is_company_managed" in db.where_texts[1], "the fallback lookup must select on the company-managed flag"

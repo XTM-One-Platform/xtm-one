@@ -139,13 +139,9 @@ async def test_two_users_in_one_workspace_collide_on_one_row() -> None:
         await session.flush()
         key = f"{workspace_namespace(ws.id)}:incident"
 
-        session.add(
-            SharedState(id=uuid.uuid4(), user_id=alice.id, key=key, workspace_id=ws.id)
-        )
+        session.add(SharedState(id=uuid.uuid4(), user_id=alice.id, key=key, workspace_id=ws.id))
         await session.flush()
-        session.add(
-            SharedState(id=uuid.uuid4(), user_id=bob.id, key=key, workspace_id=ws.id)
-        )
+        session.add(SharedState(id=uuid.uuid4(), user_id=bob.id, key=key, workspace_id=ws.id))
         with pytest.raises(IntegrityError):
             await session.flush()
 
@@ -167,11 +163,7 @@ async def test_two_users_unfiled_keep_their_own_rows() -> None:
             ]
         )
         await session.flush()  # two rows, no collision
-        rows = (
-            (await session.execute(select(SharedState).where(SharedState.key == "incident")))
-            .scalars()
-            .all()
-        )
+        rows = (await session.execute(select(SharedState).where(SharedState.key == "incident"))).scalars().all()
         assert len(rows) == 2
         assert all(r.workspace_id is None for r in rows)
 
@@ -200,12 +192,7 @@ async def test_the_same_key_in_two_workspaces_is_two_rows() -> None:
             ]
         )
         await session.flush()
-        assert (
-            len(
-                (await session.execute(select(SharedState))).scalars().all()
-            )
-            == 2
-        )
+        assert len((await session.execute(select(SharedState))).scalars().all()) == 2
 
 
 @pytest.mark.asyncio
@@ -233,20 +220,24 @@ async def test_one_workspace_corpus_is_shared_between_two_users() -> None:
         await session.commit()
 
         first = await resolve_workset(
-            session, alice, key="reports",
-            scope=COORDINATION_SCOPE_WORKSPACE, workspace_id=ws.id,
+            session,
+            alice,
+            key="reports",
+            scope=COORDINATION_SCOPE_WORKSPACE,
+            workspace_id=ws.id,
         )
         await session.commit()
         second = await resolve_workset(
-            session, bob, key="reports",
-            scope=COORDINATION_SCOPE_WORKSPACE, workspace_id=ws.id,
+            session,
+            bob,
+            key="reports",
+            scope=COORDINATION_SCOPE_WORKSPACE,
+            workspace_id=ws.id,
         )
         await session.commit()
 
         assert first.id == second.id, "two people, one workspace, one corpus"
-        assert (
-            len((await session.execute(select(Workset))).scalars().all()) == 1
-        )
+        assert len((await session.execute(select(Workset))).scalars().all()) == 1
 
 
 @pytest.mark.asyncio
@@ -309,43 +300,22 @@ async def test_a_read_only_grantee_cannot_delete_or_resolve_workspace_state(
         assert await get_state(user_id=str(bob_id), key=namespaced) is not None
 
         # ...and may not remove or close it, by key or by id.
-        assert (
-            await delete_state(user_id=str(bob_id), key=namespaced, writer=_PERSON)
-            is False
-        )
-        assert (
-            await delete_state_by_id(
-                user_id=str(bob_id), state_id=str(row_id), writer=_PERSON
-            )
-            is False
-        )
-        assert (
-            await resolve_state(user_id=str(bob_id), key=namespaced, writer=_PERSON)
-            is None
-        )
-        assert (
-            await resolve_state_by_id(
-                user_id=str(bob_id), state_id=str(row_id), writer=_PERSON
-            )
-            is None
-        )
+        assert await delete_state(user_id=str(bob_id), key=namespaced, writer=_PERSON) is False
+        assert await delete_state_by_id(user_id=str(bob_id), state_id=str(row_id), writer=_PERSON) is False
+        assert await resolve_state(user_id=str(bob_id), key=namespaced, writer=_PERSON) is None
+        assert await resolve_state_by_id(user_id=str(bob_id), state_id=str(row_id), writer=_PERSON) is None
 
         async with sessions() as session:
             survivor = (await session.execute(select(SharedState))).scalars().one()
             assert survivor.status != "resolved", "resolve slipped through"
 
         # The owner still can — the gate must not lock everyone out.
-        assert (
-            await resolve_state(user_id=str(alice_id), key=namespaced, writer=_PERSON)
-            is not None
-        )
+        assert await resolve_state(user_id=str(alice_id), key=namespaced, writer=_PERSON) is not None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name_the_workspace", [True, False])
-async def test_a_read_only_grantee_cannot_overwrite_workspace_state(
-    monkeypatch, name_the_workspace: bool
-) -> None:
+async def test_a_read_only_grantee_cannot_overwrite_workspace_state(monkeypatch, name_the_workspace: bool) -> None:
     """The write gate reads the row, not the argument.
 
     Leaving `workspace_id` out while sending the namespaced key used to skip
@@ -365,9 +335,7 @@ async def test_a_read_only_grantee_cannot_overwrite_workspace_state(
             ws_id, bob_id, alice_id = ws.id, bob.id, alice.id
 
         namespaced = f"workspace:{ws_id}:plan"
-        await upsert_state(
-            user_id=str(alice_id), key=namespaced, value={"v": 1}, writer=_PERSON
-        )
+        await upsert_state(user_id=str(alice_id), key=namespaced, value={"v": 1}, writer=_PERSON)
         with pytest.raises(WorkspaceWriteRefusedError):
             await upsert_state(
                 user_id=str(bob_id),
@@ -406,8 +374,11 @@ async def test_a_read_only_grantee_cannot_open_a_workspace_corpus() -> None:
 
         with pytest.raises(WorksetSourceError, match="permission"):
             await resolve_workset(
-                session, bob, key="reports",
-                scope=COORDINATION_SCOPE_WORKSPACE, workspace_id=ws.id,
+                session,
+                bob,
+                key="reports",
+                scope=COORDINATION_SCOPE_WORKSPACE,
+                workspace_id=ws.id,
             )
 
         # And nothing was created on the way to the refusal.
@@ -433,13 +404,19 @@ async def test_a_stranger_cannot_open_a_workspace_corpus() -> None:
 
         with pytest.raises(WorksetSourceError, match="permission"):
             await resolve_workset(
-                session, mallory, key="reports",
-                scope=COORDINATION_SCOPE_WORKSPACE, workspace_id=ws.id,
+                session,
+                mallory,
+                key="reports",
+                scope=COORDINATION_SCOPE_WORKSPACE,
+                workspace_id=ws.id,
             )
         with pytest.raises(WorksetSourceError, match="permission"):
             await resolve_workset(
-                session, mallory, key="reports",
-                scope=COORDINATION_SCOPE_WORKSPACE, workspace_id=ws.id,
+                session,
+                mallory,
+                key="reports",
+                scope=COORDINATION_SCOPE_WORKSPACE,
+                workspace_id=ws.id,
                 write=False,
             )
 
@@ -464,13 +441,9 @@ async def test_a_namespace_listing_is_filtered_before_the_page_is_cut(
         mine = f"workspace:{ws_id}:plan"
         await upsert_state(user_id=str(alice_id), key=mine, value={"v": 1}, writer=_PERSON)
         for n in range(3):
-            await upsert_state(
-                user_id=str(alice_id), key=f"other-{n}", value={"v": n}, writer=_PERSON
-            )
+            await upsert_state(user_id=str(alice_id), key=f"other-{n}", value={"v": n}, writer=_PERSON)
 
-        page = await list_states(
-            user_id=str(alice_id), limit=1, key_prefix=f"workspace:{ws_id}:"
-        )
+        page = await list_states(user_id=str(alice_id), limit=1, key_prefix=f"workspace:{ws_id}:")
         assert [s["key"] for s in page] == [mine]
 
 
@@ -489,20 +462,29 @@ async def test_a_read_only_grantee_can_read_a_workspace_corpus() -> None:
 
         with pytest.raises(WorksetSourceError, match="no such workset"):
             await resolve_workset(
-                session, bob, key="reports",
-                scope=COORDINATION_SCOPE_WORKSPACE, workspace_id=ws.id,
+                session,
+                bob,
+                key="reports",
+                scope=COORDINATION_SCOPE_WORKSPACE,
+                workspace_id=ws.id,
                 write=False,
             )
         assert (await session.execute(select(Workset))).scalars().all() == []
 
         created = await resolve_workset(
-            session, alice, key="reports",
-            scope=COORDINATION_SCOPE_WORKSPACE, workspace_id=ws.id,
+            session,
+            alice,
+            key="reports",
+            scope=COORDINATION_SCOPE_WORKSPACE,
+            workspace_id=ws.id,
         )
         await session.commit()
         read = await resolve_workset(
-            session, bob, key="reports",
-            scope=COORDINATION_SCOPE_WORKSPACE, workspace_id=ws.id,
+            session,
+            bob,
+            key="reports",
+            scope=COORDINATION_SCOPE_WORKSPACE,
+            workspace_id=ws.id,
             write=False,
         )
         assert read.id == created.id
@@ -615,28 +597,11 @@ async def test_the_visible_clause_admits_a_readable_workspace_row() -> None:
         await session.commit()
 
         # Bob with the tier: visible.
-        rows = (
-            (
-                await session.execute(
-                    select(SharedState).where(_visible_clause(bob.id, [ws.id]))
-                )
-            )
-            .scalars()
-            .all()
-        )
+        rows = (await session.execute(select(SharedState).where(_visible_clause(bob.id, [ws.id])))).scalars().all()
         assert len(rows) == 1
 
         # Bob without it: nothing. An empty IN must render false, not true.
-        assert (
-            (
-                await session.execute(
-                    select(SharedState).where(_visible_clause(bob.id, []))
-                )
-            )
-            .scalars()
-            .all()
-            == []
-        )
+        assert (await session.execute(select(SharedState).where(_visible_clause(bob.id, [])))).scalars().all() == []
 
 
 @pytest.mark.asyncio
@@ -663,16 +628,7 @@ async def test_the_author_loses_a_filed_row_when_they_lose_the_workspace() -> No
         )
         await session.commit()
 
-        assert (
-            (
-                await session.execute(
-                    select(SharedState).where(_visible_clause(alice.id, []))
-                )
-            )
-            .scalars()
-            .all()
-            == []
-        )
+        assert (await session.execute(select(SharedState).where(_visible_clause(alice.id, [])))).scalars().all() == []
 
 
 # ── The write tier on every MUTATING path, not just create ──────────────────
@@ -743,20 +699,14 @@ async def test_read_only_can_read_the_entry_but_not_change_it() -> None:
             # fires here because Bob names no workspace, he just writes a key
             # that already exists in one.
             with pytest.raises(WorkspaceWriteRefusedError):
-                await upsert_state(
-                    user_id=bob_id, key=key, value={"seen": 2}, writer=_PERSON
-                )
+                await upsert_state(user_id=bob_id, key=key, value={"seen": 2}, writer=_PERSON)
 
             # Delete: answered as "nothing removed", indistinguishable from a
             # missing key so the refusal leaks no existence.
             assert await delete_state(user_id=bob_id, key=key, writer=_PERSON) is False
 
         async with sessions() as session:
-            row = (
-                (await session.execute(select(SharedState).where(SharedState.key == key)))
-                .scalars()
-                .one()
-            )
+            row = (await session.execute(select(SharedState).where(SharedState.key == key))).scalars().one()
             assert row.value == {"seen": 1}, "the read-only grantee changed it"
 
 
@@ -767,7 +717,5 @@ async def test_a_config_grantee_can_change_the_entry() -> None:
     async with _temp_database() as sessions:
         key, bob_id, _ = await _workspace_entry(sessions, permission="config")
         async with _pointed_at_db(sessions):
-            out = await upsert_state(
-                user_id=bob_id, key=key, value={"seen": 2}, writer=_PERSON
-            )
+            out = await upsert_state(user_id=bob_id, key=key, value={"seen": 2}, writer=_PERSON)
             assert out["value"]["seen"] == 2

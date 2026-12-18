@@ -104,9 +104,7 @@ async def test_empty_then_recovery_emits_empty_response_retry_subspan(monkeypatc
     assert len(captured) == 1
     iter_gen = captured[0]
     rescue_calls = [
-        c
-        for c in iter_gen.start_observation.call_args_list
-        if c.kwargs.get("name") == "attempt:empty_response_retry"
+        c for c in iter_gen.start_observation.call_args_list if c.kwargs.get("name") == "attempt:empty_response_retry"
     ]
     assert len(rescue_calls) == 1
     kwargs = rescue_calls[0].kwargs
@@ -170,11 +168,9 @@ async def test_empty_response_retry_error_records_error_span(monkeypatch):
     # keep the exception type visible in the trace — critical for
     # ``asyncio.CancelledError`` whose ``str()`` is empty.
     rescue_ends = [c for c in end_calls if "error" in c]
-    assert any(
-        isinstance(c.get("error"), RuntimeError)
-        and "rescue boom" in str(c["error"])
-        for c in rescue_ends
-    ), f"expected rescue end_span with RuntimeError('rescue boom'), got: {rescue_ends}"
+    assert any(isinstance(c.get("error"), RuntimeError) and "rescue boom" in str(c["error"]) for c in rescue_ends), (
+        f"expected rescue end_span with RuntimeError('rescue boom'), got: {rescue_ends}"
+    )
 
 
 @pytest.mark.asyncio
@@ -230,10 +226,7 @@ async def test_empty_response_retry_propagates_cancellederror_after_closing_gen(
         )
 
     rescue_ends = [c for c in end_calls if "error" in c]
-    assert any(
-        isinstance(c.get("error"), asyncio.CancelledError)
-        for c in rescue_ends
-    ), (
+    assert any(isinstance(c.get("error"), asyncio.CancelledError) for c in rescue_ends), (
         f"expected rescue end_span with CancelledError so the facade "
         f"records the cancellation reason before propagating; got: {rescue_ends}"
     )
@@ -260,9 +253,7 @@ class _EmptyThenRetryingLLM(BaseLLMProvider):
             attempts["n"] += 1
             if attempts["n"] == 1:
                 raise RuntimeError("transient")
-            return ChatResponse(
-                content="recovered", model="stub", stop_reason="end_turn"
-            )
+            return ChatResponse(content="recovered", model="stub", stop_reason="end_turn")
 
         return await retry_llm_call(
             _inner,
@@ -296,9 +287,7 @@ class _EmptyEmptyThenRecoveryLLM(BaseLLMProvider):
         self.calls += 1
         if self.calls <= 2:
             return ChatResponse(content="", model="stub", stop_reason="end_turn")
-        return ChatResponse(
-            content="recovered at iteration 2", model="stub", stop_reason="end_turn"
-        )
+        return ChatResponse(content="recovered at iteration 2", model="stub", stop_reason="end_turn")
 
     async def chat_stream(self, messages, **kwargs):
         yield "x"
@@ -481,9 +470,7 @@ async def test_retry_inside_empty_response_recovery_nests_under_rescue_gen(
     # Iteration generation must NOT see any attempt:retry:* events —
     # the retry happened inside the rescue gen.
     iter_retry_calls = [
-        c
-        for c in iter_gen.start_observation.call_args_list
-        if c.kwargs.get("name", "").startswith("attempt:retry:")
+        c for c in iter_gen.start_observation.call_args_list if c.kwargs.get("name", "").startswith("attempt:retry:")
     ]
     assert iter_retry_calls == []
 
@@ -556,9 +543,7 @@ async def test_large_context_empty_response_semantic_compacts_and_recovers(monke
     # ~88k chars of history with NO tool results — the regular tool-result
     # prune cannot shrink this, so semantic compaction must rescue it.
     for i in range(22):
-        messages.append(
-            ChatMessage(role="assistant", content=f"turn-{i}-" + ("x" * 4_000))
-        )
+        messages.append(ChatMessage(role="assistant", content=f"turn-{i}-" + ("x" * 4_000)))
 
     response = await al.run_agent_loop(
         llm=llm,
@@ -575,14 +560,9 @@ async def test_large_context_empty_response_semantic_compacts_and_recovers(monke
     assert llm.context_sizes[-1] < llm.context_sizes[0]
     assert llm.context_sizes[-1] <= 60_000
     # A compaction summary marker must be present in the surviving messages.
-    assert any(
-        al._SEMANTIC_COMPACTION_MARKER in (m.content or "") for m in messages
-    )
+    assert any(al._SEMANTIC_COMPACTION_MARKER in (m.content or "") for m in messages)
     # The original task and the most recent turns are kept verbatim.
-    assert any(
-        m.role == "user" and "Summarise the incident." in (m.content or "")
-        for m in messages
-    )
+    assert any(m.role == "user" and "Summarise the incident." in (m.content or "") for m in messages)
     assert any("turn-21-" in (m.content or "") for m in messages)
 
 
@@ -615,9 +595,7 @@ async def test_empty_recovery_falls_back_to_emergency_prune_when_summary_unavail
         ChatMessage(role="user", content="Summarise the incident."),
     ]
     for i in range(22):
-        messages.append(
-            ChatMessage(role="assistant", content=f"turn-{i}-" + ("x" * 4_000))
-        )
+        messages.append(ChatMessage(role="assistant", content=f"turn-{i}-" + ("x" * 4_000)))
 
     response = await al.run_agent_loop(
         llm=llm,
@@ -694,9 +672,7 @@ class _LargeContextTruncatingThenSynthesisLLM(BaseLLMProvider):
                 content="",
                 model="stub",
                 stop_reason="max_tokens",
-                tool_calls=[
-                    ToolCall(id=f"call-{self.calls}", name="noop", arguments={})
-                ],
+                tool_calls=[ToolCall(id=f"call-{self.calls}", name="noop", arguments={})],
             )
         # Tool-free backstop synthesis call → produce a substantial answer so
         # the >=100-char guard is satisfied and no stronger-prompt retry runs.
@@ -747,9 +723,7 @@ async def test_budget_exhaustion_backstop_does_not_emergency_compact_large_conte
     # regular tool-result prune is a no-op here, so the only thing that could
     # shrink it is emergency compaction (which this path must avoid).
     for i in range(22):
-        messages.append(
-            ChatMessage(role="assistant", content=f"turn-{i}-" + ("z" * 4_000))
-        )
+        messages.append(ChatMessage(role="assistant", content=f"turn-{i}-" + ("z" * 4_000)))
 
     response = await al.run_agent_loop(
         llm=llm,
@@ -794,9 +768,7 @@ class _StreamingEmptyThenRecoveryLLM(BaseLLMProvider):
 
     async def chat(self, messages, **kwargs):
         # Fallback for non-streaming paths (backstop if streaming retry fails).
-        return ChatResponse(
-            content="backstop answer", model="stub", stop_reason="end_turn"
-        )
+        return ChatResponse(content="backstop answer", model="stub", stop_reason="end_turn")
 
     async def chat_stream(self, messages, **kwargs):
         self.stream_calls += 1
@@ -912,9 +884,7 @@ async def test_streaming_empty_response_retry_also_empty_falls_through_to_backst
     )
 
     # Both the primary and retry streaming calls were made and both were empty.
-    assert llm.stream_calls >= 2, (
-        f"Expected at least 2 streaming calls (primary + retry), got {llm.stream_calls}"
-    )
+    assert llm.stream_calls >= 2, f"Expected at least 2 streaming calls (primary + retry), got {llm.stream_calls}"
     # The backstop ran and produced content (call 3).
     assert response.content.startswith("backstop synthesis")
     # consecutive_empty_responses was incremented, so the backstop took the
@@ -949,9 +919,7 @@ async def test_streaming_empty_response_retry_emits_empty_response_retry_subspan
     assert len(captured) == 1
     iter_gen = captured[0]
     rescue_calls = [
-        c
-        for c in iter_gen.start_observation.call_args_list
-        if c.kwargs.get("name") == "attempt:empty_response_retry"
+        c for c in iter_gen.start_observation.call_args_list if c.kwargs.get("name") == "attempt:empty_response_retry"
     ]
     assert len(rescue_calls) == 1
     kwargs = rescue_calls[0].kwargs

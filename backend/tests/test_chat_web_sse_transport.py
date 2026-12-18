@@ -120,9 +120,7 @@ async def _reached(event: asyncio.Event, send: asyncio.Task) -> None:
 
 
 def _auth(env, *, origin: str = "tab-1") -> chat_module.ChatConnectionAuth:
-    return chat_module.ChatConnectionAuth(
-        user_id=env.user_id, session=SimpleNamespace(), origin=origin
-    )
+    return chat_module.ChatConnectionAuth(user_id=env.user_id, session=SimpleNamespace(), origin=origin)
 
 
 def _stream(env, frame: dict, *, origin: str = "tab-1"):
@@ -200,9 +198,7 @@ class _StalledClient(_Asgi):
         self.messages.append(message)
 
 
-async def test_a_send_stream_whose_client_stops_reading_ends_and_the_turn_stores_its_answer(
-    web_env, monkeypatch
-):
+async def test_a_send_stream_whose_client_stops_reading_ends_and_the_turn_stores_its_answer(web_env, monkeypatch):
     """The response is completed all the same: one the application leaves
     open is a server error to uvicorn, and the client reads the stream's end
     once it reads again."""
@@ -280,9 +276,7 @@ class _Records(logging.Handler):
         self.records.append(record)
 
 
-@pytest.mark.parametrize(
-    "stream", [_stalling_events_stream, _stalling_send_stream], ids=["events", "send"]
-)
+@pytest.mark.parametrize("stream", [_stalling_events_stream, _stalling_send_stream], ids=["events", "send"])
 async def test_a_stream_whose_client_stops_reading_ends_without_a_server_error(monkeypatch, stream):
     """Under uvicorn itself: a client that stops reading (no FIN) fills the
     socket until a write times out. The response is completed, not left open
@@ -332,9 +326,7 @@ async def test_a_stream_whose_client_stops_reading_ends_without_a_server_error(m
     assert [r.getMessage() for r in records.records if r.levelno >= logging.ERROR] == []
 
 
-@pytest.mark.parametrize(
-    "stream", [_stalling_events_stream, _stalling_send_stream], ids=["events", "send"]
-)
+@pytest.mark.parametrize("stream", [_stalling_events_stream, _stalling_send_stream], ids=["events", "send"])
 async def test_a_stream_whose_client_never_reads_again_gives_its_request_up(monkeypatch, stream):
     """Under uvicorn itself: a client that stops reading and never reads
     again (alive, no FIN) holds its request only up to the abandon bound: the
@@ -438,9 +430,7 @@ async def test_an_events_stream_whose_client_stops_reading_ends(web_env, monkeyp
     assert client.completed
 
 
-async def test_a_runtime_error_that_is_not_a_client_gone_is_a_failure_the_client_is_told(
-    web_env, monkeypatch, caplog
-):
+async def test_a_runtime_error_that_is_not_a_client_gone_is_a_failure_the_client_is_told(web_env, monkeypatch, caplog):
     async def _broken(_session):
         raise RuntimeError("session store broke")
 
@@ -493,9 +483,7 @@ def _unnamed(frames: list[dict]) -> list[dict]:
 
 
 @pytest.mark.parametrize("ending", ["stop", "loop_failure", "store_failure"])
-async def test_every_end_of_a_send_names_its_turn_and_only_a_provisional_end_says_so(
-    web_env, monkeypatch, ending
-):
+async def test_every_end_of_a_send_names_its_turn_and_only_a_provisional_end_says_so(web_env, monkeypatch, ending):
     """A Stop and a failed loop end the turn provisionally, then with its
     stored end; a turn that cannot store its reply ends with the error that
     stopped it. Every frame, the send's acknowledgement included, names the turn."""
@@ -625,7 +613,8 @@ async def test_a_send_that_fails_after_its_turn_started_ends_on_a_sentence_namin
 def _marker_refreshers() -> list[asyncio.Task]:
     """The live tasks refreshing a turn's processing marker."""
     return [
-        t for t in asyncio.all_tasks()
+        t
+        for t in asyncio.all_tasks()
         if not t.done() and getattr(t.get_coro(), "__name__", "") == "_refresh_turn_marker"
     ]
 
@@ -721,9 +710,7 @@ async def test_stop_reaches_the_turn_on_this_replica_and_on_another(web_env, mon
     assert asgi.frames[-1]["type"] == "cancelled"
 
 
-async def test_a_stop_while_the_answer_is_stored_stops_the_background_work_and_keeps_the_answer(
-    web_env, monkeypatch
-):
+async def test_a_stop_while_the_answer_is_stored_stops_the_background_work_and_keeps_the_answer(web_env, monkeypatch):
     """No pass reads the stream's inbox once the agent loop returned: the route
     itself records the Stop and stops the background work, once."""
     monkeypatch.setattr(chat_module, "_stop_conversation_work", _REAL_STOP_CONVERSATION_WORK)
@@ -966,9 +953,7 @@ async def test_a_skip_wait_request_names_the_turn_it_is_for(web_env):
 
 
 def _steer_request(env, content: str = "also check the logs"):
-    return chat_web_stream.WebChatSteerRequest(
-        conversation_id=str(env.conv.id), content=content, steer_id="bubble-1"
-    )
+    return chat_web_stream.WebChatSteerRequest(conversation_id=str(env.conv.id), content=content, steer_id="bubble-1")
 
 
 def _request(client_id: str = "tab-1"):
@@ -1267,14 +1252,17 @@ async def test_a_restore_says_whether_older_messages_exist(page_env, monkeypatch
     monkeypatch.setattr(general_assistant_link, "turn_stand_in", _no_stand_in)
 
     conv = SimpleNamespace(
-        id=page_env.conv.id, user_id=page_env.user.id, agent_id=None, original_agent_id=None, workspace_id=None, channel="web"
+        id=page_env.conv.id,
+        user_id=page_env.user.id,
+        agent_id=None,
+        original_agent_id=None,
+        workspace_id=None,
+        channel="web",
     )
     newest_first = [_message("user" if n % 2 else "assistant", f"m{n}", n % 60) for n in range(stored, 0, -1)]
     body = chat_web_stream.WebChatSessionRequest(conversation_id=str(conv.id))
 
-    restored = await chat_web_stream.open_web_chat_session(
-        body, db=_PageDb(conv, newest_first), user=page_env.user
-    )
+    restored = await chat_web_stream.open_web_chat_session(body, db=_PageDb(conv, newest_first), user=page_env.user)
     platform_restored, _has_more = await platform_module.restore_chat_session_window(
         _RowsDb(newest_first), page_env.user, conv, supports_artifacts=False
     )
@@ -1285,7 +1273,9 @@ async def test_a_restore_says_whether_older_messages_exist(page_env, monkeypatch
     # The web chat names who answers a conversation without an agent; the
     # platform route, which answers with the agent asked for, names none.
     assert restored.agent_name == "General Assistant" and platform_restored.agent_name is None
-    assert restored.model_dump(exclude=turn_state | {"agent_name"}) == platform_restored.model_dump(exclude={"agent_name"})
+    assert restored.model_dump(exclude=turn_state | {"agent_name"}) == platform_restored.model_dump(
+        exclude={"agent_name"}
+    )
     assert "has_more" not in platform_restored.model_dump()
 
 
@@ -1317,7 +1307,9 @@ def _shared_with_caller(monkeypatch, conv):
 
 async def test_a_restore_reads_a_conversation_shared_with_the_caller(page_env, monkeypatch):
     owner_id = uuid.uuid4()
-    conv = SimpleNamespace(id=uuid.uuid4(), user_id=owner_id, agent_id=None, original_agent_id=None, workspace_id=None, channel="web")
+    conv = SimpleNamespace(
+        id=uuid.uuid4(), user_id=owner_id, agent_id=None, original_agent_id=None, workspace_id=None, channel="web"
+    )
     _shared_with_caller(monkeypatch, conv)
     rows = [_message("assistant", "a1", 2), _message("user", "q1", 1)]
 

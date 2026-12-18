@@ -300,14 +300,20 @@ def parse_screen(raw: Any) -> ScreenSpec:
     quad = raw.get("quad")
     if quad is None:
         return ScreenSpec(file_id, (), fit, light)
-    if not isinstance(quad, list) or len(quad) != 4 or not all(isinstance(p, list | tuple) and len(p) == 2 for p in quad):
+    if (
+        not isinstance(quad, list)
+        or len(quad) != 4
+        or not all(isinstance(p, list | tuple) and len(p) == 2 for p in quad)
+    ):
         raise ScreenError(
             "screen.quad is the screen's four corners [x, y] in the start picture's pixels: "
             "top left, top right, bottom right, bottom left."
         )
     points = tuple((_number(p[0], "screen.quad"), _number(p[1], "screen.quad")) for p in quad)
     if not _convex(points):
-        raise ScreenError("screen.quad is not a convex quadrilateral: give the four corners in order, around the screen.")
+        raise ScreenError(
+            "screen.quad is not a convex quadrilateral: give the four corners in order, around the screen."
+        )
     return ScreenSpec(file_id, points, fit, light)
 
 
@@ -601,11 +607,15 @@ def despill_clamp(rgb: Any, key: Key, where: Any = None) -> Any:
     if secondary:
         # A secondary (magenta): its weak channel lifted to the lesser of the two it is made of.
         lifted = np.maximum(out[..., weakest], np.minimum(out[..., strongest], out[..., second]))
-        out[..., weakest] = lifted if where is None else np.where(np.asarray(where, dtype=bool), lifted, out[..., weakest])
+        out[..., weakest] = (
+            lifted if where is None else np.where(np.asarray(where, dtype=bool), lifted, out[..., weakest])
+        )
         return out
     others = np.maximum(out[..., second], out[..., weakest])
     clamped = np.minimum(out[..., strongest], others)
-    out[..., strongest] = clamped if where is None else np.where(np.asarray(where, dtype=bool), clamped, out[..., strongest])
+    out[..., strongest] = (
+        clamped if where is None else np.where(np.asarray(where, dtype=bool), clamped, out[..., strongest])
+    )
     return out
 
 
@@ -861,7 +871,9 @@ def _surfaces(
     import numpy as np
     from scipy import ndimage
 
-    candidate = in_hue_band(hsv[..., 0] * 360.0, band) & (hsv[..., 1] >= FIND_MIN_SATURATION) & (hsv[..., 2] >= FIND_MIN_VALUE)
+    candidate = (
+        in_hue_band(hsv[..., 0] * 360.0, band) & (hsv[..., 1] >= FIND_MIN_SATURATION) & (hsv[..., 2] >= FIND_MIN_VALUE)
+    )
     labels, count = ndimage.label(candidate)
     if count == 0:
         return
@@ -953,7 +965,9 @@ def _key_hued(colour: Any, band: tuple[float, float]) -> bool:
     return bool(in_hue_band(h * 360.0, band)) and s >= FIND_MIN_SATURATION and v >= FIND_MIN_VALUE
 
 
-def _not_a_screen(surface: Any, points: Any, corners: Any, pixels: Any, luma: Any, band: tuple[float, float]) -> str | None:
+def _not_a_screen(
+    surface: Any, points: Any, corners: Any, pixels: Any, luma: Any, band: tuple[float, float]
+) -> str | None:
     """Why the *surface* found (its outline *points*, its quad *corners*) is no screen; ``None`` when it is one.
 
     A screen is four straight edges (:data:`MIN_EDGE_STRAIGHTNESS`) around a key-coloured or dark fill that is not
@@ -1219,7 +1233,9 @@ def _to_plane(values: Any, corners: Any, grid: tuple[int, int]) -> Any:
         targets.append(v)
     coefficients = [float(c) for c in np.linalg.solve(np.array(rows, dtype=float), np.array(targets, dtype=float))]
     image = Image.fromarray(np.ascontiguousarray(values, dtype=np.float32), "F")
-    return np.asarray(image.transform((gw, gh), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR))
+    return np.asarray(
+        image.transform((gw, gh), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR)
+    )
 
 
 def _from_plane(values: Any, corners: Any, shape: tuple[int, int]) -> Any:
@@ -1238,7 +1254,13 @@ def _from_plane(values: Any, corners: Any, shape: tuple[int, int]) -> Any:
     image = Image.fromarray(np.ascontiguousarray(values, dtype=np.float32), "F")
     height, width = shape
     return np.asarray(
-        image.transform((width, height), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BILINEAR, fillcolor=0.0)
+        image.transform(
+            (width, height),
+            Image.Transform.PERSPECTIVE,
+            coefficients,
+            resample=Image.Resampling.BILINEAR,
+            fillcolor=0.0,
+        )
     )
 
 
@@ -1466,7 +1488,9 @@ def composite(
 
     height, width = frame.shape[:2]
     # To the bezel, or a little past the fitted edges: the matte keeps what is in front, no rim of the key is left.
-    corners = np.asarray(bezel, dtype=float) if bezel is not None else _grown(np.asarray(corners, dtype=float), _EDGE_GROW)
+    corners = (
+        np.asarray(bezel, dtype=float) if bezel is not None else _grown(np.asarray(corners, dtype=float), _EDGE_GROW)
+    )
     low, high = corners.min(axis=0), corners.max(axis=0)
     x0, y0 = max(0, math.floor(low[0]) - 2), max(0, math.floor(low[1]) - 2)
     x1, y1 = min(width, math.ceil(high[0]) + 3), min(height, math.ceil(high[1]) + 3)
@@ -1475,7 +1499,9 @@ def composite(
     local = tuple((float(x - x0), float(y - y0)) for x, y in corners)
     coefficients = perspective_coefficients(local, picture.width, picture.height)
     warped = np.asarray(
-        picture.transform((x1 - x0, y1 - y0), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BICUBIC),
+        picture.transform(
+            (x1 - x0, y1 - y0), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BICUBIC
+        ),
         dtype=np.float32,
     )
     coverage = warped[..., 3] / 255.0

@@ -105,9 +105,7 @@ def test_seventeen_windows_builds_of_one_cve_are_one_signal_per_release_family()
 
 def test_os_builds_are_read_only_when_they_carry_a_revision() -> None:
     assert pa.os_builds_of({"os_version": "10.0.17763.9000"}) == {"10.0.17763.9000"}
-    assert pa.os_builds_of({"os_version": {"value": "Windows 10.0.17763.9000", "source": "mdm"}}) == {
-        "10.0.17763.9000"
-    }
+    assert pa.os_builds_of({"os_version": {"value": "Windows 10.0.17763.9000", "source": "mdm"}}) == {"10.0.17763.9000"}
     assert pa.os_builds_of({"os_build": "17763", "os_version": "1809"}) == set()
 
 
@@ -149,9 +147,10 @@ def test_the_gate_decides_a_family_only_reach_on_the_os_build() -> None:
     decided = gate.decide(_profile(), facts, primary_assets=below, today=TODAY)
     if decided.record["reconcile"].get("fixed_versions"):
         assert decided.record.get("reason_code") != "version_not_verified"
-        assert gate.decide(_profile(), facts, primary_assets=fixed, today=TODAY).record["reconcile"][
-            "primary_assets"
-        ] == []
+        assert (
+            gate.decide(_profile(), facts, primary_assets=fixed, today=TODAY).record["reconcile"]["primary_assets"]
+            == []
+        )
     held = gate.decide(_profile(), facts, primary_assets=unknown, today=TODAY)
     assert held.outcome == "to_validate"
 
@@ -174,7 +173,9 @@ def test_only_a_changed_gate_field_reads_as_a_change() -> None:
 
 
 def test_an_update_delivery_keeps_the_key_of_the_recorded_object() -> None:
-    row = next(r for r in listeners.LISTENERS if r.trigger_path == "new_vulnerability" and "vulnerability" in r.object_types)
+    row = next(
+        r for r in listeners.LISTENERS if r.trigger_path == "new_vulnerability" and "vulnerability" in r.object_types
+    )
     data = {
         "type": "vulnerability",
         "id": "vulnerability--0001",

@@ -52,18 +52,14 @@ class Evaluation(Base):
 
     __tablename__ = "evaluations"
     __table_args__ = (
-        CheckConstraint(
-            "timeout_seconds >= 60", name="ck_evaluations_timeout_seconds_min"
-        ),
+        CheckConstraint("timeout_seconds >= 60", name="ck_evaluations_timeout_seconds_min"),
         CheckConstraint(
             "reuse_default IN ('off', 'on')",
             name="ck_evaluations_reuse_default",
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -73,27 +69,17 @@ class Evaluation(Base):
 
     # Three-tier visibility
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
     # Per-group permission tier, the same shape as the other shared entities.
     # NULL keeps a grant at read_only, ``get_group_permission``'s default.
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing, shaped like the group
     # columns and keyed by User UUID; see ``app.models.agent`` for the rationale
     # and ``app.api.v1.helpers.user_visible_filter`` for enforcement.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # Display
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -112,38 +98,28 @@ class Evaluation(Base):
     trigger_config: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
     # When True, each agent is also tested with its own configured model
-    use_agent_default_model: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True
-    )
+    use_agent_default_model: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     # Additional models to test – each agent is tested with each model
     # e.g. ["claude-sonnet-5", "gpt-4o"]
     model_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
 
     # Disabled additional models kept in config but excluded from execution.
-    disabled_model_ids: Mapped[list] = mapped_column(
-        JSON, nullable=False, default=list
-    )
+    disabled_model_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
 
     # "llm_only" (the persona and the entry alone) or "full_loop" (the agent as
     # configured, the default); any other stored value runs as LLM Only.
-    execution_mode: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="full_loop"
-    )
+    execution_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="full_loop")
 
     # A Full Loop run checks prompts and answers with the prompt guard, as chat
     # does. Off by default: its semantic and ``llm:`` rules cost model
     # calls on every entry, and only the author knows if the guard is under test.
-    apply_prompt_guards: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    apply_prompt_guards: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # A Full Loop run holds tool calls that need approval, as chat does.
     # Off by default: nobody approves during a run, so a held call would score
     # the gate, not the agent.
-    require_tool_approval: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    require_tool_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # "parallel" (all runs at once) or "sequential" (one run at a time)
     run_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="parallel")
@@ -153,9 +129,7 @@ class Evaluation(Base):
 
     # The judge's response budget on every run, so long verdicts are not
     # cut; 256..131072, enforced by the schema.
-    judge_max_tokens: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=8192, server_default=sa.text("8192")
-    )
+    judge_max_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=8192, server_default=sa.text("8192"))
 
     # Custom judge system prompt (defaults to built-in prompt if null)
     evaluator_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -180,9 +154,7 @@ class Evaluation(Base):
 
     # Quality source: only "judge". "f1" is retired: create and update refuse it,
     # but a stored row, or its import or copy, can still hold it.
-    quality_source: Mapped[str] = mapped_column(
-        String(10), nullable=False, default="judge"
-    )
+    quality_source: Mapped[str] = mapped_column(String(10), nullable=False, default="judge")
 
     # Consistency penalty factor (k) for the penalized mean formula:
     # run_score = mean - k * std_dev.  Higher k penalizes inconsistency more.
@@ -203,31 +175,21 @@ class Evaluation(Base):
     #   {"field_modes": {"/severity": "exact"}, "field_weights": {"/summary": 2.0}}
     # Scoring intent, so on the evaluation: two evaluations of one dataset can
     # weigh a field differently. An unset field is derived from the schema.
-    field_scoring_overrides: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    field_scoring_overrides: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # The judge runs when this is NULL or holds "judge" (``[]`` turns it off).
     # "judge" is the only key; any other is refused on write.
-    scorer_selection: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    scorer_selection: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     # 'off' | 'on'; a trigger may also pass 'inherit'. The application default is
     # 'on'; the server default stays 'off', as changing it takes a migration.
-    reuse_default: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="on", server_default="off"
-    )
+    reuse_default: Mapped[str] = mapped_column(String(20), nullable=False, default="on", server_default="off")
 
     # The metric keys composing Overall Quality / Performance. NULL
     # inherits every available metric; [] selects none, so the headline is N/A.
     # The update writes NULL as a value, never as "no change".
-    overall_quality_metrics: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
-    overall_performance_metrics: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    overall_quality_metrics: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
+    overall_performance_metrics: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     # The score columns the Activity tab shows, the same for everyone who opens
     # the evaluation: overall scores (``judge``, ``quality``, ``performance``) and
@@ -243,18 +205,12 @@ class Evaluation(Base):
     # the evaluation engine gate reads to run it whatever the mode, while
     # Platform Health is available. Set only by server code; never copied, exported or
     # imported.
-    concierge_built: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=sa.false()
-    )
+    concierge_built: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa.false())
 
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    last_triggered_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -323,9 +279,7 @@ class EvaluationExternalSubject(Base):
 
     __tablename__ = "evaluation_external_subjects"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     evaluation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluations.id", ondelete="CASCADE"),
@@ -343,9 +297,7 @@ class EvaluationExternalSubject(Base):
     # (``BARE_MODEL_OUTPUT_FORMAT_JSON``): JSON asked of the provider and the
     # answer delivered as an agent declared as a JSON producer delivers it.
     output_format: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class EvaluationAgent(_Subject, Base):
@@ -378,9 +330,7 @@ class EvaluationAgent(_Subject, Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     evaluation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluations.id", ondelete="CASCADE"),
@@ -407,17 +357,12 @@ class EvaluationAgent(_Subject, Base):
     # ``Evaluation.tags``.
     tags: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default=None)
     # The evaluation's baseline agent; at most one (``uq_eval_agent_baseline``).
-    is_baseline: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=sa.false()
-    )
+    is_baseline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa.false())
     # How this agent's raw output maps onto the shape the family scores;
     # NULL scores the raw output.
-    output_extractor: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    output_extractor: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
 
 class EvaluationRun(_Subject, Base):
     """A single execution of one agent with one model, or of one flow, against the full dataset."""
@@ -436,9 +381,7 @@ class EvaluationRun(_Subject, Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     evaluation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluations.id", ondelete="CASCADE"),
@@ -482,9 +425,7 @@ class EvaluationRun(_Subject, Base):
     # execution took over. Not a foreign key: executions are never pruned, and no
     # ON DELETE may erase which one produced a result. A NULL owner is handled by
     # ``services/evaluation/run_ownership.py``.
-    owner_execution_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    owner_execution_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # What triggered this evaluation
     trigger_reason: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -520,9 +461,7 @@ class EvaluationRun(_Subject, Base):
     # change: turning its judge on would read a past judge-off run, whose entries
     # store 0.0, as a headline of 0. NULL (an older run) reads as judge-on, which
     # it was.
-    scorer_selection: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    scorer_selection: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     # The mode this run executed in, ``llm_only``, ``full_loop``, ``skip_llm``,
     # ``flow`` or ``bare_model``, stamped at start. Not the ``execution_mode`` run parameter,
@@ -580,9 +519,7 @@ class EvaluationRun(_Subject, Base):
 
     # {dataset_id: version_number} pinned at trigger time. NULL: an older run,
     # rendered from the live entries.
-    pinned_dataset_versions: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    pinned_dataset_versions: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Key/value tags, editable per run; merged over the agent's and the
     # evaluation's at read time (``services/evaluation/tags.py``). NULL = none.
@@ -590,9 +527,7 @@ class EvaluationRun(_Subject, Base):
 
     # The results with an ``execution_anomaly_kind``, counted so they
     # stay visible.
-    anomaly_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
+    anomaly_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
 
     # Placebo-controlled comparison. ``real`` is the agent as
     # configured - every run outside a comparison; ``placebo`` replaces
@@ -600,20 +535,14 @@ class EvaluationRun(_Subject, Base):
     # (``PlaceboBuild.snapshot()``); ``no_target`` removes it. Each trial of an
     # arm is one run (``trial_index``, 0 outside a comparison); the runs of one
     # comparison share ``placebo_comparison_id``.
-    arm: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="real", server_default="real"
-    )
-    trial_index: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
+    arm: Mapped[str] = mapped_column(String(20), nullable=False, default="real", server_default="real")
+    trial_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
     placebo_target: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     placebo_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     # No foreign key, as ``owner_execution_id``: a run's table never needs the
     # comparisons' (scratch schemas built from a table list stay valid), and
     # both go with their evaluation (CASCADE).
-    placebo_comparison_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    placebo_comparison_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # The launch that created this run: every run one launch creates
     # (a Run, a schedule, a placebo comparison, a bulk re-run, an import...)
     # shares it, written once at creation; a rescore, a resume or a takeover
@@ -621,19 +550,11 @@ class EvaluationRun(_Subject, Base):
     # launch on it. NULL on a run stored before the column, grouped by the
     # minute it was created and its trigger instead. No foreign key: a launch
     # is no row of its own.
-    launch_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    launch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
-    started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class EvaluationResult(Base):
@@ -655,9 +576,7 @@ class EvaluationResult(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluation_runs.id", ondelete="CASCADE"),
@@ -700,9 +619,7 @@ class EvaluationResult(Base):
     # Durations, the agent's timeline, each metric's result, the chain ledger and
     # the extracted answer (``dev-docs/reference/evaluations.md`` §10, Stored results).
     # ``traces`` stays while traces move to EvaluationResultTrace links.
-    execution_details: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    execution_details: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # The snapshot entry this result was scored against, rendered instead of the
     # live entry.
@@ -713,13 +630,9 @@ class EvaluationResult(Base):
     )
 
     # SHA-256 of the reuse-relevant inputs, indexed for reuse lookup.
-    input_fingerprint: Mapped[str | None] = mapped_column(
-        String(64), nullable=True, index=True
-    )
+    input_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     # This prediction was reused from a prior run, not re-executed.
-    is_reused: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=sa.text("false")
-    )
+    is_reused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa.text("false"))
     reused_from_result_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluation_results.id", ondelete="SET NULL"),
@@ -733,9 +646,7 @@ class EvaluationResult(Base):
     # not make: the same, and shown as left out in the headlines' coverage.
     # "confirmation_seeking", the agent asking instead of finishing: judged and
     # counted.
-    execution_anomaly_kind: Mapped[str | None] = mapped_column(
-        String(24), nullable=True
-    )
+    execution_anomaly_kind: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
     # The judge gave no usable, complete verdict: unparsable, truncated
     # or missing a sub-score. Excluded from every run aggregate, never scored
@@ -744,9 +655,7 @@ class EvaluationResult(Base):
         Boolean, nullable=False, default=False, server_default=sa.text("false")
     )
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class EvaluationPlaceboComparison(Base):
@@ -760,9 +669,7 @@ class EvaluationPlaceboComparison(Base):
 
     __tablename__ = "evaluation_placebo_comparisons"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     evaluation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluations.id", ondelete="CASCADE"),
@@ -770,9 +677,7 @@ class EvaluationPlaceboComparison(Base):
         index=True,
     )
     # pending → running → completed | failed | cancelled
-    status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="pending", server_default="pending"
-    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
     seed: Mapped[str] = mapped_column(String(64), nullable=False)
     corpus_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     config: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
@@ -780,12 +685,8 @@ class EvaluationPlaceboComparison(Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     results: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     warnings: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class EvaluationResultTrace(Base):
@@ -805,9 +706,7 @@ class EvaluationResultTrace(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     result_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluation_results.id", ondelete="CASCADE"),
@@ -822,12 +721,8 @@ class EvaluationResultTrace(Base):
         nullable=False,
         index=True,
     )
-    trace_role: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="agent", server_default="agent"
-    )
-    trace_order: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=1, server_default="1"
-    )
+    trace_role: Mapped[str] = mapped_column(String(16), nullable=False, default="agent", server_default="agent")
+    trace_order: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -845,9 +740,7 @@ class EvaluationEpisode(Base):
         UniqueConstraint("correlation_id", name="uq_eval_episode_correlation_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("evaluation_runs.id", ondelete="CASCADE"),
@@ -874,18 +767,10 @@ class EvaluationEpisode(Base):
         JSONB, nullable=False, default=list, server_default=sa.text("'[]'::jsonb")
     )
 
-    waiting_since: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    callback_deadline: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, index=True
-    )
-    resumed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    waiting_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    callback_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # First user-visible answer and final answer after full continuation.
     first_turn_output: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -899,14 +784,10 @@ class EvaluationEpisode(Base):
     steps: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     participants: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
 
-    callback_payload: Mapped[dict | None] = mapped_column(
-        JSONB, nullable=True, default=None
-    )
+    callback_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default=None)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

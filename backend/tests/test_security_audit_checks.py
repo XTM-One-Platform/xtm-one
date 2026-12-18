@@ -145,7 +145,9 @@ async def test_the_xtm_hub_decides_an_oidc_sign_in(monkeypatch):
 async def test_the_allowed_domains_restrict_an_oidc_sign_in_the_xtm_hub_admits(monkeypatch):
     """The Hub decides who signs in through OIDC; the domains still decide who gets a new account."""
     monkeypatch.setattr(settings, "xtm_hub_admin_group", "xtm-one-admins")
-    findings = await _sso_findings(_sso_row(oidc_enabled=True, oidc_auto_create_users=True, allowed_domains="example.com"))
+    findings = await _sso_findings(
+        _sso_row(oidc_enabled=True, oidc_auto_create_users=True, allowed_domains="example.com")
+    )
     assert "authentication.sso_accounts_provisioned" not in findings
     finding = findings["authentication.sso_account_creation_restricted"]
     assert (finding.severity, finding.control) == ("pass", "authentication.sso_account_creation")
@@ -1069,7 +1071,11 @@ async def test_traces_keep_their_payloads_by_default_as_context():
     findings: list[security_audit.AuditFinding] = []
     await security_audit._check_trace_payloads(findings, None)
     [finding] = findings
-    assert (finding.id, finding.severity, finding.control) == ("llm.trace_payloads_stored", "info", "llm.trace_payloads")
+    assert (finding.id, finding.severity, finding.control) == (
+        "llm.trace_payloads_stored",
+        "info",
+        "llm.trace_payloads",
+    )
     assert "for 90 day(s)" in finding.description
     assert "Store full payloads" in finding.recommendation
 
@@ -1080,7 +1086,11 @@ async def test_payloads_off_passes_the_trace_payloads_control():
     await security_audit._check_trace_payloads(findings, row)
     [finding] = findings
     # The pipeline reads the switch now: it is enforced, not ignored.
-    assert (finding.id, finding.severity, finding.control) == ("llm.trace_payloads_not_stored", "pass", "llm.trace_payloads")
+    assert (finding.id, finding.severity, finding.control) == (
+        "llm.trace_payloads_not_stored",
+        "pass",
+        "llm.trace_payloads",
+    )
     assert "Store full payloads is off in Settings > Usage and quotas > Observability" in finding.description
     assert "for 30 day(s)" in finding.description
     assert "does not read" not in finding.description
@@ -1093,7 +1103,11 @@ async def test_storage_off_passes_the_trace_payloads_control():
         findings: list[security_audit.AuditFinding] = []
         await security_audit._check_trace_payloads(findings, row)
         [finding] = findings
-        assert (finding.id, finding.severity, finding.control) == ("llm.trace_storage_off", "pass", "llm.trace_payloads")
+        assert (finding.id, finding.severity, finding.control) == (
+            "llm.trace_storage_off",
+            "pass",
+            "llm.trace_payloads",
+        )
         assert "no new trace is written" in finding.description
         assert "7-day retention" in finding.description
 

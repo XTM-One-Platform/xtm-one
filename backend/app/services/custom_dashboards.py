@@ -321,9 +321,7 @@ async def check_platform_integrations(db: AsyncSession, user_id: uuid.UUID | Non
         return
     from app.services.platform_access import visible_platform_integrations
 
-    usable = (
-        {(str(i.id), i.provider) for i in await visible_platform_integrations(db, user_id)} if user_id else set()
-    )
+    usable = {(str(i.id), i.provider) for i in await visible_platform_integrations(db, user_id)} if user_id else set()
     for widget in widgets:
         if (str(widget.get("integration_id")), widget.get("source")) not in usable:
             raise DashboardSpecError(
@@ -332,7 +330,9 @@ async def check_platform_integrations(db: AsyncSession, user_id: uuid.UUID | Non
             )
 
 
-async def _sync_refreshed_sources(db: AsyncSession, dashboard: CustomDashboard, spec: dict, writer_id: uuid.UUID | None) -> None:
+async def _sync_refreshed_sources(
+    db: AsyncSession, dashboard: CustomDashboard, spec: dict, writer_id: uuid.UUID | None
+) -> None:
     """The snapshots of the sources refreshed on the server, after a save (``dashboard_refresh.sync_snapshots``)."""
     from app.core.feature_flags import is_feature_enabled
     from app.services.dashboard_refresh import sync_snapshots
@@ -392,7 +392,12 @@ async def duplicate_dashboard(db: AsyncSession, dashboard: CustomDashboard, *, u
         spec = json.loads(text)
     try:
         copy = await save_dashboard(
-            db, user_id=user_id, spec_payload=spec, source="manual", summary=f"duplicated '{dashboard.title}'", new_id=new_id
+            db,
+            user_id=user_id,
+            spec_payload=spec,
+            source="manual",
+            summary=f"duplicated '{dashboard.title}'",
+            new_id=new_id,
         )
     except DashboardSpecError:
         # Refused (a widget reading through an integration the person cannot use): no copied file stays behind.
@@ -506,7 +511,10 @@ async def edit_dashboard(
         title is None
         and subtitle is None
         and isinstance(operations, list)
-        and (all(isinstance(op, dict) and op.get("op") == "layout" for op in operations) or _placement_only(current, spec))
+        and (
+            all(isinstance(op, dict) and op.get("op") == "layout" for op in operations)
+            or _placement_only(current, spec)
+        )
     )
     changed = check_platform_widgets_allowed(current, spec)
     await check_platform_integrations(db, acting_user_id, changed)
@@ -544,7 +552,11 @@ def _placement_only(previous: dict, current: dict) -> bool:
         definition = upgrade(spec)
         for layout in ((definition.get("layout") or {}).get("layoutDefinitions") or {}).values():
             if isinstance(layout, dict):
-                entries = [{k: v for k, v in e.items() if k != "position"} for e in layout.get("structure") or [] if isinstance(e, dict)]
+                entries = [
+                    {k: v for k, v in e.items() if k != "position"}
+                    for e in layout.get("structure") or []
+                    if isinstance(e, dict)
+                ]
                 layout["structure"] = sorted(entries, key=lambda e: str(e.get("item")))
         return json.dumps(definition, sort_keys=True, default=str)
 
@@ -585,7 +597,11 @@ def _summarize_change(previous: dict, current: dict, title: str | None, subtitle
     for label, ids in (("added", added), ("changed", changed), ("removed", removed)):
         if ids:
             parts.append(f"{label} {', '.join(str(i) for i in ids[:5])}{' …' if len(ids) > 5 else ''}")
-    for key, label in (("inputs", "changed inputs"), ("defaults", "changed defaults"), ("expressions", "changed expressions")):
+    for key, label in (
+        ("inputs", "changed inputs"),
+        ("defaults", "changed defaults"),
+        ("expressions", "changed expressions"),
+    ):
         if (old.get(key) or {}) != (new.get(key) or {}):
             parts.append(label)
     if [t for t in old["layout"]["tabs"]["items"]] != [t for t in new["layout"]["tabs"]["items"]]:

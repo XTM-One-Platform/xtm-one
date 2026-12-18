@@ -29,9 +29,7 @@ _VARIABLE_KEY_RULE = (
 )
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_openaev_tag(
         action: str = "",
         tag_id: str = "",
@@ -49,7 +47,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/tags/search", "search tags",
+                base_url,
+                headers,
+                "post",
+                "/api/tags/search",
+                "search tags",
                 json=_search_body(size=min(limit, 100), text_search=search or None),
             )
             if err:
@@ -121,7 +123,10 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/kill_chain_phases/search",
+                base_url,
+                headers,
+                "post",
+                "/api/kill_chain_phases/search",
                 "search kill chain phases",
                 json=_search_body(size=min(limit, 100), text_search=search or None),
             )
@@ -132,8 +137,8 @@ def register(
             if not items:
                 return "No kill chain phases found."
             return f"Kill chain phases ({len(items)}):\n" + "\n".join(
-                f"- {p.get('phase_name', '?')} ({p.get('phase_kill_chain_name', '?')}) "
-                f"(id: {p.get('phase_id')})" for p in items
+                f"- {p.get('phase_name', '?')} ({p.get('phase_kill_chain_name', '?')}) (id: {p.get('phase_id')})"
+                for p in items
             )
         if action in ("create", "upsert"):
             if not (kill_chain_name and name and shortname):
@@ -151,14 +156,18 @@ def register(
             body = _body()
             if not body:
                 return "Provide at least one field to update."
-            _, err = await _api(base_url, headers, "put", f"/api/kill_chain_phases/{phase_id}", "update kill chain phase", json=body)
+            _, err = await _api(
+                base_url, headers, "put", f"/api/kill_chain_phases/{phase_id}", "update kill chain phase", json=body
+            )
             if err:
                 return err
             return f"Updated kill chain phase {phase_id}."
         if action == "delete":
             if not phase_id:
                 return "phase_id is required for action 'delete'."
-            _, err = await _api(base_url, headers, "delete", f"/api/kill_chain_phases/{phase_id}", "delete kill chain phase")
+            _, err = await _api(
+                base_url, headers, "delete", f"/api/kill_chain_phases/{phase_id}", "delete kill chain phase"
+            )
             if err:
                 return err
             return f"Deleted kill chain phase {phase_id}."
@@ -196,7 +205,10 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/attack_patterns/search",
+                base_url,
+                headers,
+                "post",
+                "/api/attack_patterns/search",
                 "search attack patterns",
                 json=_search_body(size=min(limit, 100), text_search=search or None),
             )
@@ -208,7 +220,8 @@ def register(
                 return "No attack patterns found."
             return f"Attack patterns ({len(items)}):\n" + "\n".join(
                 f"- {a.get('attack_pattern_external_id', '?')} {a.get('attack_pattern_name', '')} "
-                f"(id: {a.get('attack_pattern_id')})" for a in items
+                f"(id: {a.get('attack_pattern_id')})"
+                for a in items
             )
         if action in ("create", "update"):
             if action == "create" and (not name or not external_id):
@@ -219,9 +232,18 @@ def register(
             if action == "update" and not body:
                 return "Provide at least one field to update."
             if action == "create":
-                resp, err = await _api(base_url, headers, "post", "/api/attack_patterns", "create attack pattern", json=body)
+                resp, err = await _api(
+                    base_url, headers, "post", "/api/attack_patterns", "create attack pattern", json=body
+                )
             else:
-                resp, err = await _api(base_url, headers, "put", f"/api/attack_patterns/{attack_pattern_id}", "update attack pattern", json=body)
+                resp, err = await _api(
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/attack_patterns/{attack_pattern_id}",
+                    "update attack pattern",
+                    json=body,
+                )
             if err:
                 return err
             a = resp.json()
@@ -230,7 +252,9 @@ def register(
         if action == "delete":
             if not attack_pattern_id:
                 return "attack_pattern_id is required for action 'delete'."
-            _, err = await _api(base_url, headers, "delete", f"/api/attack_patterns/{attack_pattern_id}", "delete attack pattern")
+            _, err = await _api(
+                base_url, headers, "delete", f"/api/attack_patterns/{attack_pattern_id}", "delete attack pattern"
+            )
             if err:
                 return err
             return f"Deleted attack pattern {attack_pattern_id}."
@@ -270,8 +294,8 @@ def register(
             if not items:
                 return "No variables found."
             return f"Variables ({len(items)}):\n" + "\n".join(
-                f"- {v.get('variable_key', '?')} = {v.get('variable_value', '')} "
-                f"(id: {v.get('variable_id')})" for v in items
+                f"- {v.get('variable_key', '?')} = {v.get('variable_value', '')} (id: {v.get('variable_id')})"
+                for v in items
             )
         if action in ("create", "update") and key and not _VARIABLE_KEY.fullmatch(key):
             return _VARIABLE_KEY_RULE
@@ -298,7 +322,8 @@ def register(
             listed = resp.json()
             current = next(
                 (
-                    v for v in (listed if isinstance(listed, list) else [])
+                    v
+                    for v in (listed if isinstance(listed, list) else [])
                     if isinstance(v, dict) and v.get("variable_id") == variable_id
                 ),
                 None,
@@ -308,10 +333,7 @@ def register(
                     f"Error: variable {variable_id} was not found on this {scope}. "
                     "List the variables to get a valid variable_id."
                 )
-            body = {
-                field: current.get(field)
-                for field in ("variable_key", "variable_value", "variable_description")
-            }
+            body = {field: current.get(field) for field in ("variable_key", "variable_value", "variable_description")}
             body.update(changes)
             _, err = await _api(base_url, headers, "put", f"{base}/{variable_id}", "update variable", json=body)
             if err:

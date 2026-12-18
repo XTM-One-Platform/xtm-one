@@ -48,9 +48,7 @@ from typing import Any
 #: have to name it identically or neither can recognise the other. Versioned
 #: in the URI itself, because that is the only way an incompatible change can
 #: be told apart from the original by a client that knows only the old one.
-PARTNER_DISCOVERY_URI = (
-    "https://filigran.io/a2a/extensions/partner-agent-discovery/v1"
-)
+PARTNER_DISCOVERY_URI = "https://filigran.io/a2a/extensions/partner-agent-discovery/v1"
 
 #: The route, relative to the A2A router's own prefix. What the endpoint is
 #: DECORATED with.
@@ -74,7 +72,7 @@ _DESCRIPTION = (
     "left by one card per agent and no standard way to enumerate them. GET "
     f"{PARTNER_DISCOVERY_PATH} on this origin, presenting the OAuth "
     "client-credentials bearer this card's security scheme describes; the "
-    "answer is {\"agents\": [{\"name\", \"card_url\"}]}. Callers "
+    'answer is {"agents": [{"name", "card_url"}]}. Callers '
     "authenticating with a federated token (Microsoft Entra, Google) are not "
     "served: the endpoint identifies the partner by its minted registration."
 )

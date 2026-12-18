@@ -167,9 +167,7 @@ def is_admin_oversight_read(user: User, runner: Runner, group_ids: list[str]) ->
     return not can_manage_as(user.id, False, runner, group_ids)
 
 
-async def _audit_runner_history_oversight(
-    db: AsyncSession, user: User, runner: Runner, request: Request
-) -> None:
+async def _audit_runner_history_oversight(db: AsyncSession, user: User, runner: Runner, request: Request) -> None:
     """Record an admin's oversight read of a colleague's command history.
 
     Throttled through a Redis marker so the polling card writes one entry per
@@ -190,8 +188,7 @@ async def _audit_runner_history_oversight(
     except Exception as exc:
         redis = None
         logger.warning(
-            "Runner history oversight marker unavailable (auditing anyway) for "
-            "admin=%s runner=%s: %s",
+            "Runner history oversight marker unavailable (auditing anyway) for admin=%s runner=%s: %s",
             user.id,
             runner.id,
             format_exception_message(exc),
@@ -199,9 +196,7 @@ async def _audit_runner_history_oversight(
 
     owner_email: str | None = None
     if runner.user_id is not None:
-        owner_result = await db.execute(
-            select(User.email).where(User.id == runner.user_id)
-        )
+        owner_result = await db.execute(select(User.email).where(User.id == runner.user_id))
         owner_email = owner_result.scalar_one_or_none()
 
     await log_audit(
@@ -213,8 +208,7 @@ async def _audit_runner_history_oversight(
         entity_name=runner.name,
         summary=(
             f"Admin '{user.email}' read the command history of runner "
-            f"'{runner.name}'"
-            + (f" owned by '{owner_email}'" if owner_email else "")
+            f"'{runner.name}'" + (f" owned by '{owner_email}'" if owner_email else "")
         ),
         details={
             "runner_id": str(runner.id),
@@ -319,9 +313,7 @@ async def create_enrollment_key(
         raise HTTPException(status_code=422, detail="Invalid permission_mode")
     invalid = set(body.default_capabilities) - set(RUNNER_CAPABILITIES)
     if invalid:
-        raise HTTPException(
-            status_code=422, detail=f"Unknown capabilities: {sorted(invalid)}"
-        )
+        raise HTTPException(status_code=422, detail=f"Unknown capabilities: {sorted(invalid)}")
     if body.enroll_as_company_managed and not user.is_admin:
         raise HTTPException(
             status_code=403,
@@ -332,9 +324,7 @@ async def create_enrollment_key(
     ttl = body.ttl_seconds
     if ttl is None and body.max_uses == 1:
         ttl = settings.runner_enrollment_ttl_seconds
-    expires_at = (
-        datetime.now(UTC) + timedelta(seconds=ttl) if ttl and ttl > 0 else None
-    )
+    expires_at = datetime.now(UTC) + timedelta(seconds=ttl) if ttl and ttl > 0 else None
 
     key = RunnerEnrollmentKey(
         user_id=user.id,
@@ -429,36 +419,24 @@ async def enroll_runner(
 
     key = await resolve_enrollment_key(body.enrollment_key, db)
     if key is None:
-        raise HTTPException(
-            status_code=401, detail="Invalid or expired enrollment key"
-        )
+        raise HTTPException(status_code=401, detail="Invalid or expired enrollment key")
 
     # Consume the key atomically: lock the row and re-check active / expiry /
     # remaining-uses INSIDE this transaction. Without the lock two concurrent
     # enrollments can both pass a max_uses=1 gate before either increments
     # use_count (TOCTOU), enrolling two runners off a single-use key.
-    locked = await db.execute(
-        select(RunnerEnrollmentKey)
-        .where(RunnerEnrollmentKey.id == key.id)
-        .with_for_update()
-    )
+    locked = await db.execute(select(RunnerEnrollmentKey).where(RunnerEnrollmentKey.id == key.id).with_for_update())
     key = locked.scalar_one_or_none()
     if key is None or not key.is_active:
-        raise HTTPException(
-            status_code=401, detail="Invalid or expired enrollment key"
-        )
+        raise HTTPException(status_code=401, detail="Invalid or expired enrollment key")
     if key.expires_at is not None:
         expires = key.expires_at
         if expires.tzinfo is None:
             expires = expires.replace(tzinfo=UTC)
         if expires < datetime.now(UTC):
-            raise HTTPException(
-                status_code=401, detail="Invalid or expired enrollment key"
-            )
+            raise HTTPException(status_code=401, detail="Invalid or expired enrollment key")
     if key.max_uses is not None and key.use_count >= key.max_uses:
-        raise HTTPException(
-            status_code=409, detail="Enrollment key has no uses remaining"
-        )
+        raise HTTPException(status_code=409, detail="Enrollment key has no uses remaining")
 
     # Re-enrollment convergence: the same machine enrolling again (reinstall,
     # credential loss, install-script re-run on a machine that already has the
@@ -474,9 +452,7 @@ async def enroll_runner(
     existing: Runner | None = None
     if machine_id:
         scope_filter = (
-            Runner.is_company_managed.is_(True)
-            if key.enroll_as_company_managed
-            else (Runner.user_id == key.user_id)
+            Runner.is_company_managed.is_(True) if key.enroll_as_company_managed else (Runner.user_id == key.user_id)
         )
         found = await db.execute(
             select(Runner)
@@ -630,18 +606,11 @@ async def list_runners(
     # ``/runners/{id}``). ``scope=all`` is the detail pages' read: an admin
     # editing a colleague's agent or assignment sees the machines it targets.
     result = await db.execute(
-        user_visible_query(
-            Runner, user.id, group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        )
+        user_visible_query(Runner, user.id, group_ids, is_admin=list_scope_admin_bypass(scope, user))
     )
     runners = result.scalars().all()
     now = datetime.now(UTC)
-    return [
-        serialize_runner(
-            r, now=now, can_manage=can_manage(user, r, group_ids)
-        )
-        for r in runners
-    ]
+    return [serialize_runner(r, now=now, can_manage=can_manage(user, r, group_ids)) for r in runners]
 
 
 @router.get("/capabilities")
@@ -655,9 +624,7 @@ async def list_capabilities():
     }
 
 
-async def _get_visible_runner(
-    runner_id: str, user: User, db: AsyncSession
-) -> tuple[Runner, list[str]]:
+async def _get_visible_runner(runner_id: str, user: User, db: AsyncSession) -> tuple[Runner, list[str]]:
     # By-id fetch for the detail / manage / revoke / delete endpoints. This
     # DELIBERATELY keeps the is_admin bypass (unlike list_runners):
     # administrative action on a KNOWN runner id is the same contract every
@@ -668,9 +635,7 @@ async def _get_visible_runner(
     rid = parse_path_id(runner_id, not_found_detail="Runner not found")
     group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(Runner, user.id, group_ids, is_admin=user.is_admin).where(
-            Runner.id == rid
-        )
+        user_visible_query(Runner, user.id, group_ids, is_admin=user.is_admin).where(Runner.id == rid)
     )
     runner = result.scalar_one_or_none()
     if runner is None:
@@ -714,9 +679,7 @@ async def update_runner(
     if body.capabilities is not None:
         invalid = set(body.capabilities) - set(RUNNER_CAPABILITIES)
         if invalid:
-            raise HTTPException(
-                status_code=422, detail=f"Unknown capabilities: {sorted(invalid)}"
-            )
+            raise HTTPException(status_code=422, detail=f"Unknown capabilities: {sorted(invalid)}")
         runner.capabilities = body.capabilities
     if body.name is not None:
         runner.name = body.name.strip()[:200]
@@ -743,9 +706,7 @@ async def update_runner(
         keep_grants=wants_access_restriction(body, runner),
     )
     if not runner.is_company_managed:
-        await apply_group_share_fields(
-            db, runner, body, partial=True, null_keeps_stored=True
-        )
+        await apply_group_share_fields(db, runner, body, partial=True, null_keeps_stored=True)
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
@@ -882,13 +843,11 @@ async def list_runner_commands(
         stmt = stmt.options(defer(RunnerCommand.result))
     stmt = stmt.order_by(RunnerCommand.created_at.desc()).limit(limit)
     result = await db.execute(stmt)
-    return [
-        serialize_command(c, include_result=include_result)
-        for c in result.scalars().all()
-    ]
+    return [serialize_command(c, include_result=include_result) for c in result.scalars().all()]
 
 
 # ── HITL command approval (users/admins) ─────────────────────────────────────
+
 
 def _remember_shell_decision(runner: Runner, cmd: RunnerCommand, field: str) -> bool:
     """Persist the command string into ``field`` (allow/block list) on the
@@ -921,16 +880,12 @@ async def _lock_held_command(db: AsyncSession, command_id: object) -> RunnerComm
     take them in, so a decision that also writes the runner (``remember``)
     never deadlocks against a revoke that is ending the runner's commands.
     """
-    runner_id = await db.scalar(
-        select(RunnerCommand.runner_id).where(RunnerCommand.id == command_id)
-    )
+    runner_id = await db.scalar(select(RunnerCommand.runner_id).where(RunnerCommand.id == command_id))
     if runner_id is None:
         return None
     await db.execute(select(Runner.id).where(Runner.id == runner_id).with_for_update())
     return (
-        await db.execute(
-            select(RunnerCommand).where(RunnerCommand.id == command_id).with_for_update()
-        )
+        await db.execute(select(RunnerCommand).where(RunnerCommand.id == command_id).with_for_update())
     ).scalar_one_or_none()
 
 
@@ -1176,9 +1131,7 @@ async def list_runner_jobs(
         return {"available": False, "reason": status_, "jobs": []}
     result = await runner_transport.await_result(command_id, timeout=JOBS_LIST_WAIT_SECONDS)
     if result is None or result.get("status") not in COMMAND_TERMINAL_STATUSES:
-        await runner_transport.give_up_on_command(
-            command_id, "The Machines page stopped waiting for the job list."
-        )
+        await runner_transport.give_up_on_command(command_id, "The Machines page stopped waiting for the job list.")
         return {"available": False, "reason": "no_answer", "jobs": []}
     body = result.get("result") if result.get("status") == "completed" else None
     jobs = body.get("jobs") if isinstance(body, dict) else None
@@ -1205,9 +1158,7 @@ async def runner_heartbeat(
     )
     # Protocol floor on the fallback transport too: tell an out-of-date runner
     # to self-update (it stops claiming commands and runs its updater).
-    if runner_version_below(
-        body.get("agent_version"), settings.runner_min_supported_version
-    ):
+    if runner_version_below(body.get("agent_version"), settings.runner_min_supported_version):
         return {
             "ok": True,
             "update_required": True,
@@ -1285,9 +1236,7 @@ def _result_upload_limit() -> int:
     )
 
 
-def _form_refusal(
-    exc: StarletteHTTPException, body: BoundedReceive
-) -> tuple[int, str, str]:
+def _form_refusal(exc: StarletteHTTPException, body: BoundedReceive) -> tuple[int, str, str]:
     """The status, detail and agent-facing reason for a form the parser refused."""
     limit_mib = runner_transport.RUNNER_MAX_RESULT_META_BYTES // (1024 * 1024)
     if body.exceeded:
@@ -1347,9 +1296,7 @@ async def submit_command_result(
         # Not a refusal: the runner retries an upload whose connection dropped
         # (``is_transient`` in ``apps/runner/src/api.rs``), and a result that
         # never arrives is the command lease's to recover.
-        raise HTTPException(
-            status_code=400, detail="There was an error parsing the body"
-        ) from exc
+        raise HTTPException(status_code=400, detail="There was an error parsing the body") from exc
     except StarletteHTTPException as exc:
         status_code, detail, reason = _form_refusal(exc, body)
         await _refuse_result(
@@ -1375,9 +1322,7 @@ async def submit_command_result(
         await form.close()
 
 
-async def _lock_awaited_command(
-    db: AsyncSession, cid: uuid.UUID, runner: Runner
-) -> RunnerCommand | None:
+async def _lock_awaited_command(db: AsyncSession, cid: uuid.UUID, runner: Runner) -> RunnerCommand | None:
     """The command a result is uploaded for, locked; ``None`` once it is finished."""
     # Claim the result transition ATOMICALLY: lock the command row for this
     # transaction so concurrent at-least-once deliveries serialize here. The
@@ -1386,9 +1331,7 @@ async def _lock_awaited_command(
     # result wins" true end to end (artifact + sidecar + result write), not
     # just for the final status update. The lock is released by the commit in
     # ``submit_result`` (which therefore must run on THIS session).
-    locked = await db.execute(
-        select(RunnerCommand).where(RunnerCommand.id == cid).with_for_update()
-    )
+    locked = await db.execute(select(RunnerCommand).where(RunnerCommand.id == cid).with_for_update())
     cmd = locked.scalar_one_or_none()
     if cmd is None or cmd.runner_id != runner.id:
         raise HTTPException(status_code=404, detail="Command not found")
@@ -1461,9 +1404,7 @@ async def _accept_command_result(
     except json.JSONDecodeError:
         meta_obj = None
     if not isinstance(meta_obj, dict):
-        await _refuse_result(
-            db, cmd, 422, "Invalid meta JSON", reason="its data is not a JSON object."
-        )
+        await _refuse_result(db, cmd, 422, "Invalid meta JSON", reason="its data is not a JSON object.")
 
     # A runner reports exactly one of the protocol's result statuses. An
     # unrecognized value (a malformed or newer runner) must NOT be coerced to
@@ -1472,8 +1413,7 @@ async def _accept_command_result(
     result_status = meta_obj.get("status", "completed")
     if result_status not in RUNNER_RESULT_STATUSES:
         unsupported = (
-            f"Unsupported result status '{result_status}' "
-            f"(expected one of: {', '.join(RUNNER_RESULT_STATUSES)})"
+            f"Unsupported result status '{result_status}' (expected one of: {', '.join(RUNNER_RESULT_STATUSES)})"
         )
         await _refuse_result(db, cmd, 422, unsupported, reason=f"{unsupported}.")
 
@@ -1503,9 +1443,7 @@ async def _accept_command_result(
         filename = file.filename or "runner-result.bin"
         content_type = file.content_type or "application/octet-stream"
         conversation_id = str(cmd.conversation_id) if cmd.conversation_id else None
-        assignment_run_id = (
-            str(cmd.assignment_run_id) if cmd.assignment_run_id else None
-        )
+        assignment_run_id = str(cmd.assignment_run_id) if cmd.assignment_run_id else None
         file_att = await _persist_generated_file(
             user_id=str(cmd.user_id) if cmd.user_id else "",
             filename=filename,
@@ -1524,9 +1462,7 @@ async def _accept_command_result(
         # it is permanently visible to the agent and in the sidecar.
         sha256 = hashlib.sha256(raw).hexdigest()
         reported = (result_payload or {}).get("sha256")
-        sha256_verified = (
-            reported.lower() == sha256 if isinstance(reported, str) else None
-        )
+        sha256_verified = reported.lower() == sha256 if isinstance(reported, str) else None
 
         integrity: dict = {
             "sha256": sha256,
@@ -1693,9 +1629,7 @@ _PLATFORM_INSTALLER = {
     ("linux", "arm64"): "xtm-one-runner-linux-arm64.AppImage",
 }
 
-_RUNNER_PLATFORMS_WITH_DIST = tuple(
-    dict.fromkeys(os_key for os_key, _ in _PLATFORM_INSTALLER)
-)
+_RUNNER_PLATFORMS_WITH_DIST = tuple(dict.fromkeys(os_key for os_key, _ in _PLATFORM_INSTALLER))
 
 # Alternate Linux package formats (same build, different packaging), per arch.
 _LINUX_FORMAT_NAMES = ("appimage", "deb", "rpm")
@@ -1878,18 +1812,12 @@ def _artifacts_table(base: str) -> dict[str, dict[str, dict]]:
 def _platform_entry(base: str, os_key: str, arch: str) -> dict:
     """Installer (+ Linux package formats) for one (OS, arch) pair."""
     asset = _PLATFORM_INSTALLER[(os_key, arch)]
-    entry: dict = {
-        "installer_url": (
-            _dist_url(base, asset) if _dist_file(asset) is not None else None
-        )
-    }
+    entry: dict = {"installer_url": (_dist_url(base, asset) if _dist_file(asset) is not None else None)}
     if os_key == "linux":
         entry["formats"] = {}
         for fmt in _LINUX_FORMAT_NAMES:
             name = _LINUX_FORMATS[(arch, fmt)]
-            entry["formats"][fmt] = (
-                _dist_url(base, name) if _dist_file(name) is not None else None
-            )
+            entry["formats"][fmt] = _dist_url(base, name) if _dist_file(name) is not None else None
     return entry
 
 
@@ -1907,9 +1835,7 @@ def _platforms_table(base: str) -> dict[str, dict]:
         arches = {a: _platform_entry(base, os_key, a) for a in _RUNNER_ARCHES}
         entry = dict(arches[_DEFAULT_ARCH])
         entry["architectures"] = arches
-        entry["universal"] = (
-            len({_PLATFORM_INSTALLER[(os_key, a)] for a in _RUNNER_ARCHES}) == 1
-        )
+        entry["universal"] = len({_PLATFORM_INSTALLER[(os_key, a)] for a in _RUNNER_ARCHES}) == 1
         table[os_key] = entry
     return table
 
@@ -1971,9 +1897,7 @@ async def update_manifest(
     _require_enabled()
     requested_flavor = (flavor or _DEFAULT_FLAVOR).strip().lower()
     if requested_flavor not in _RUNNER_FLAVORS:
-        raise HTTPException(
-            status_code=400, detail=f"Unknown runner flavor '{flavor}'"
-        )
+        raise HTTPException(status_code=400, detail=f"Unknown runner flavor '{flavor}'")
     base = _external_base(request)
     dist_version = _dist_version()
     artifacts = _artifacts_table(base)
@@ -1983,9 +1907,7 @@ async def update_manifest(
         "version": settings.app_version,
         "runner_version": dist_version or None,
         "min_supported_version": settings.runner_min_supported_version or None,
-        "download_configured": any(
-            p["installer_url"] is not None for p in platforms.values()
-        ),
+        "download_configured": any(p["installer_url"] is not None for p in platforms.values()),
         "platforms": platforms,
         "artifacts": artifacts,
         "install_scripts": _scripts_table(base),
@@ -2008,9 +1930,7 @@ async def update_manifest(
             "sha256_url": entry.get("sha256_url"),
             "signature_url": entry.get("signature_url"),
             "update_available": update_available,
-            "needs_update": runner_version_below(
-                current_version, settings.runner_min_supported_version
-            ),
+            "needs_update": runner_version_below(current_version, settings.runner_min_supported_version),
         }
     return out
 
@@ -2100,9 +2020,7 @@ async def download_runner(platform: str, arch: str = _DEFAULT_ARCH):
 
 
 @router.get("/updater/{target}/{arch}/{current_version}")
-async def runner_updater(
-    request: Request, target: str, arch: str, current_version: str
-):
+async def runner_updater(request: Request, target: str, arch: str, current_version: str):
     """Tauri v2 updater endpoint the GUI app's bundle updater polls.
 
     The updater substitutes its own ``{target}`` / ``{arch}`` /
@@ -2134,9 +2052,7 @@ async def runner_updater(
     if not version or not platforms:
         return Response(status_code=204)
     marker = _dist_file("VERSION")
-    pub_date = datetime.fromtimestamp(marker.stat().st_mtime, tz=UTC).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    pub_date = datetime.fromtimestamp(marker.stat().st_mtime, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
         "version": version,
         "notes": f"XTM One Desktop {version}",
@@ -2158,6 +2074,4 @@ async def get_runner(
 ):
     _require_enabled()
     runner, group_ids = await _get_visible_runner(runner_id, user, db)
-    return serialize_runner(
-        runner, can_manage=can_manage(user, runner, group_ids)
-    )
+    return serialize_runner(runner, can_manage=can_manage(user, runner, group_ids))

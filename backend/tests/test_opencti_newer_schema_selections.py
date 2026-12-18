@@ -72,9 +72,7 @@ def _stub(monkeypatch, *, knows_ssvc: bool, refusal_as_http_400: bool = False) -
 async def _get_entity() -> Any:
     executor = CallableToolExecutor()
     build_tools(TOKEN, executor, autonomous=False)
-    return await executor.execute_tool(
-        ToolCall(id="c1", name="get_opencti_entity", arguments={"entity_id": "v1"})
-    )
+    return await executor.execute_tool(ToolCall(id="c1", name="get_opencti_entity", arguments={"entity_id": "v1"}))
 
 
 def test_every_newer_selection_is_spelled_as_in_the_fragment():
@@ -112,7 +110,9 @@ async def test_a_refusal_naming_another_field_is_reported_not_retried(monkeypatc
 
     async def _fake_safe_request(client, method, url, provider, action, **kwargs):
         sent.append(kwargs["json"]["query"])
-        return _Resp({"errors": [{"message": 'Cannot query field "x_opencti_cvss_base_score" on type "Vulnerability".'}]}), None
+        return _Resp(
+            {"errors": [{"message": 'Cannot query field "x_opencti_cvss_base_score" on type "Vulnerability".'}]}
+        ), None
 
     monkeypatch.setattr(opencti_common, "safe_request", _fake_safe_request)
     result = await _get_entity()

@@ -93,17 +93,13 @@ class ExposureStatus(BaseModel):
 
 
 async def _load_agent(db: AsyncSession, agent_id: uuid.UUID) -> Agent:
-    agent = (
-        await db.execute(select(Agent).where(Agent.id == agent_id))
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     return agent
 
 
-async def _status_of(
-    request: Request, db: AsyncSession, exposure
-) -> ExposureStatus:
+async def _status_of(request: Request, db: AsyncSession, exposure) -> ExposureStatus:
     """Project a live exposure into its status.
 
     Kept as its own function even with one caller: it is the single definition

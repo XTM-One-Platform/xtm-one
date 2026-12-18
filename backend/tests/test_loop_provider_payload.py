@@ -221,12 +221,16 @@ def test_the_signature_is_counted_when_no_thought_text_comes_back():
     call = _lookup_call(1)
     parts = _gemini_parts(call, thought_chars=0)
     turn = ChatMessage(role="assistant", content="", tool_calls=[call], _provider_extra={_GEMINI_PARTS: parts})
-    text_chars, _images, _files = GeminiProvider._measure_gemini_payload(None, [types.Content(role="model", parts=parts)])
+    text_chars, _images, _files = GeminiProvider._measure_gemini_payload(
+        None, [types.Content(role="model", parts=parts)]
+    )
 
     assert text_chars == _call_chars(call) + _SIGNATURE_WIRE_CHARS
     assert llm_base.message_payload_chars(turn) == text_chars
     unsigned = _gemini_parts(call, thought_chars=0, signed=False)
-    assert GeminiProvider._measure_gemini_payload(None, [types.Content(role="model", parts=unsigned)])[0] == _call_chars(call)
+    assert GeminiProvider._measure_gemini_payload(None, [types.Content(role="model", parts=unsigned)])[
+        0
+    ] == _call_chars(call)
 
 
 def test_function_calls_and_responses_weigh_what_they_carry():
@@ -246,7 +250,9 @@ def test_function_calls_and_responses_weigh_what_they_carry():
 
     payload = {"result": "r" * 3_000}
     reply = types.Part.from_function_response(name="update_record", response=payload)
-    text_chars, _images, _files = GeminiProvider._measure_gemini_payload(None, [types.Content(role="user", parts=[reply])])
+    text_chars, _images, _files = GeminiProvider._measure_gemini_payload(
+        None, [types.Content(role="user", parts=[reply])]
+    )
     assert text_chars == len("update_record") + len(json.dumps(payload))
 
 

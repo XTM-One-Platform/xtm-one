@@ -87,9 +87,7 @@ class Annotation(Base):
         Index("ix_annotations_agent_updated", "agent_id", "updated_at"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     target_type: Mapped[str] = mapped_column(String(32), nullable=False)
     target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     #: The XTM One user who rated; ``None`` for a platform rater (``rater_ref``).
@@ -102,9 +100,7 @@ class Annotation(Base):
     rater_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
     #: Where the rating was given: ``web``, or the platform a reaction came from
     #: (``services.reaction_feedback.SOURCES``).
-    source: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="web", server_default="web"
-    )
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="web", server_default="web")
     #: The reaction that gave a platform rating (normalized), ``None`` for ``web``.
     emoji: Mapped[str | None] = mapped_column(String(32), nullable=True)
     agent_id: Mapped[uuid.UUID] = mapped_column(
@@ -152,9 +148,7 @@ class AnnotationScore(Base):
         ),
         # One score per criterion per rating; each also serves the lookup
         # behind its rating's ON DELETE CASCADE.
-        UniqueConstraint(
-            "annotation_id", "criterion_id", name="uq_annotation_scores_annotation_criterion"
-        ),
+        UniqueConstraint("annotation_id", "criterion_id", name="uq_annotation_scores_annotation_criterion"),
         UniqueConstraint(
             "message_feedback_id",
             "criterion_id",
@@ -164,9 +158,7 @@ class AnnotationScore(Base):
         Index("ix_annotation_scores_criterion_id", "criterion_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     annotation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("annotations.id", ondelete="CASCADE"),

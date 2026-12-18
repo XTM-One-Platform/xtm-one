@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-_PATH = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "u5251orggrp01_drop_organization_context_group_id.py"
+_PATH = (
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "u5251orggrp01_drop_organization_context_group_id.py"
+)
 
 
 def _migration():

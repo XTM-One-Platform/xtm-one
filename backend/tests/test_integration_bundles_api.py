@@ -109,11 +109,7 @@ class _FakeDb:
                     else:
                         id_values.append(v)
             if id_values:
-                rows = [
-                    self.integrations[str(v)]
-                    for v in id_values
-                    if str(v) in self.integrations
-                ]
+                rows = [self.integrations[str(v)] for v in id_values if str(v) in self.integrations]
                 return _Result(rows=rows)
             provider = next((v for k, v in params.items() if "provider" in k), None)
             if provider is None:
@@ -283,9 +279,7 @@ def test_custom_provider_disable_blocks_create_integration(
     )
     assert resp_import.status_code == 200, resp_import.text
 
-    resp_disable = client.put(
-        "/api/v1/integrations/admin/custom/custom-demo/enabled/false"
-    )
+    resp_disable = client.put("/api/v1/integrations/admin/custom/custom-demo/enabled/false")
     assert resp_disable.status_code == 200, resp_disable.text
 
     create_resp = client.post(
@@ -346,9 +340,7 @@ def test_export_existing_integration_includes_instance_config(
     )
     db.integrations[str(integration.id)] = integration
 
-    export_resp = client.get(
-        f"/api/v1/integrations/admin/export/custom:custom-demo?integration_id={integration.id}"
-    )
+    export_resp = client.get(f"/api/v1/integrations/admin/export/custom:custom-demo?integration_id={integration.id}")
     assert export_resp.status_code == 200, export_resp.text
 
     parsed = parse_integration_bundle_zip(export_resp.content)
@@ -747,9 +739,7 @@ def test_disabled_custom_provider_stops_tool_resolution(
     assert create_resp.status_code == 201, create_resp.text
     integration_id = create_resp.json()["id"]
 
-    disable_resp = client.put(
-        "/api/v1/integrations/admin/custom/youtube-integration/enabled/false"
-    )
+    disable_resp = client.put("/api/v1/integrations/admin/custom/youtube-integration/enabled/false")
     assert disable_resp.status_code == 200, disable_resp.text
 
     test_tool_resp = client.post(
@@ -789,11 +779,7 @@ def test_export_native_provider_uses_platform_version(bundles_client):
     assert export_resp.status_code == 200, export_resp.text
 
     parsed = parse_integration_bundle_zip(export_resp.content)
-    expected = (
-        app_settings.app_version
-        if is_valid_semver(app_settings.app_version)
-        else "1.0.0"
-    )
+    expected = app_settings.app_version if is_valid_semver(app_settings.app_version) else "1.0.0"
     assert parsed.metadata.version == expected
     # The download filename embeds the same version.
     assert f"-{expected}.zip" in export_resp.headers["content-disposition"]
@@ -1124,9 +1110,7 @@ def test_uninstall_custom_provider_cleans_integrations_and_bindings(
     assert agent.integration_bindings == {}
 
 
-def test_catalog_exposes_disabled_providers_to_members_only_on_request(
-    bundles_client, monkeypatch
-):
+def test_catalog_exposes_disabled_providers_to_members_only_on_request(bundles_client, monkeypatch):
     """Members see admin-disabled providers only when they ask for them.
 
     The marketplace opts in so it can render a greyed-out tile with a
@@ -1153,9 +1137,7 @@ def test_catalog_exposes_disabled_providers_to_members_only_on_request(
     assert default_resp.status_code == 200, default_resp.text
     assert not any(i["provider"] == "slack" for i in default_resp.json())
 
-    included_resp = client.get(
-        "/api/v1/integrations/catalog?category=integration&include_disabled=true"
-    )
+    included_resp = client.get("/api/v1/integrations/catalog?category=integration&include_disabled=true")
     assert included_resp.status_code == 200, included_resp.text
     slack = next(i for i in included_resp.json() if i["provider"] == "slack")
     assert slack["is_disabled"] is True

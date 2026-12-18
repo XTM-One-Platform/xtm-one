@@ -185,7 +185,9 @@ def test_a_pre_flight_on_a_worker_with_queued_previews_says_the_shared_estimate_
     assert idle.expected_seconds < shared.seconds < 1.25 * idle.expected_seconds
     assert shared.preview_slots == 1 and shared.preview_capacity == 2
     minutes = render_preflight._duration(shared.seconds)
-    headline = f"about {minutes} on a worker shared with 5 scene previews and 1 recording (about 28 min on an idle worker)"
+    headline = (
+        f"about {minutes} on a worker shared with 5 scene previews and 1 recording (about 28 min on an idle worker)"
+    )
     line = said.line()
     assert line.startswith(f"Expected to take {headline}: 10,087 frames at 3840x2160")
     assert (
@@ -193,11 +195,16 @@ def test_a_pre_flight_on_a_worker_with_queued_previews_says_the_shared_estimate_
         "kind's last 20 at most) and 1 recording (1 running, about 2.0 CPUs each, in the worker's own process, never "
         "measured apart)."
     ) in line
-    assert "Scene previews draw at background priority, and only in the preview slots a render leaves (1 of 2 beside this one)" in line
+    assert (
+        "Scene previews draw at background priority, and only in the preview slots a render leaves (1 of 2 beside this one)"
+        in line
+    )
     # Kept on the render: its card's ETA reads the shared estimate, its correction the idle one; get_video_jobs says both.
     kept = said.as_dict()
     assert kept["expected_seconds"] == round(shared.seconds) and kept["idle_seconds"] == 28 * 60
-    assert [job["kind"] for job in kept["load"]["jobs"]] == ["scene preview"] * 2 + ["recording"] + ["scene preview"] * 3
+    assert [job["kind"] for job in kept["load"]["jobs"]] == ["scene preview"] * 2 + ["recording"] + [
+        "scene preview"
+    ] * 3
     row = VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), quality="ultra", status="pending", preflight=kept)
     assert f"The pre-flight expected {headline}: 10,087 frames" in render_preflight.said_of(row)
     # An idle worker: the bare estimate, as before.
@@ -225,7 +232,10 @@ class _LoadDb:
             *[("video_preview", "pending", None, {"render_id": str(uuid.uuid4())}) for _ in range(6)],
         ]
         # The last previews took 80 s on 3 CPUs, the last recordings 120 s.
-        self.previews = [(now - timedelta(seconds=80 + i), now - timedelta(seconds=i), {"cpu_seconds": 240.0, "total_seconds": 80.0}) for i in range(3)]
+        self.previews = [
+            (now - timedelta(seconds=80 + i), now - timedelta(seconds=i), {"cpu_seconds": 240.0, "total_seconds": 80.0})
+            for i in range(3)
+        ]
         self.takes = [(now - timedelta(seconds=120 + i), now - timedelta(seconds=i)) for i in range(3)]
         self.started_previews = [(self.p1, now - timedelta(seconds=30)), (self.p2, now - timedelta(seconds=70))]
         self.started_takes = [(self.t1, now - timedelta(seconds=20))]
@@ -248,7 +258,9 @@ class _LoadDb:
         return SimpleNamespace(all=lambda: rows)
 
 
-def test_the_committed_load_is_read_on_the_render_worker_running_the_fewest_jobs_with_its_share_of_the_queue(monkeypatch):
+def test_the_committed_load_is_read_on_the_render_worker_running_the_fewest_jobs_with_its_share_of_the_queue(
+    monkeypatch,
+):
     now = datetime(2026, 10, 23, 18, 0, tzinfo=UTC)
     db = _LoadDb(now)
 
@@ -267,7 +279,11 @@ def test_the_committed_load_is_read_on_the_render_worker_running_the_fewest_jobs
     # Each preview at the 3 CPUs and 80 s the last ones measured, less what it ran; the recording at its 2 CPUs.
     assert running[0].cpus == pytest.approx(3.0) and running[0].measured and running[0].seconds == pytest.approx(50.0)
     assert running[1].seconds == pytest.approx(10.0)
-    assert running[2].cpus == cpu_share.RECORDING_CPUS and not running[2].measured and running[2].seconds == pytest.approx(100.0)
+    assert (
+        running[2].cpus == cpu_share.RECORDING_CPUS
+        and not running[2].measured
+        and running[2].seconds == pytest.approx(100.0)
+    )
     # 6 previews queued for 2 workers that draw renders: 3 of them its worker's.
     queued = [job for job in found if not job.running]
     assert [(job.kind, job.seconds, job.cpus) for job in queued] == [("scene preview", 80.0, 3.0)] * 3
@@ -295,10 +311,18 @@ class _CompetitorDb:
         ids = {str(value) for value in statement.whereclause.right.value}
         found = [value for (name, key), value in self.objects.items() if name == entity and key in ids]
         if entity == "User":
-            people = [(uuid.UUID(key), value.full_name, value.email) for (name, key), value in self.objects.items() if name == entity and key in ids]
+            people = [
+                (uuid.UUID(key), value.full_name, value.email)
+                for (name, key), value in self.objects.items()
+                if name == entity and key in ids
+            ]
             return SimpleNamespace(all=lambda: people)
         if entity == "VideoProject":
-            titles = [(uuid.UUID(key), value.title) for (name, key), value in self.objects.items() if name == entity and key in ids]
+            titles = [
+                (uuid.UUID(key), value.title)
+                for (name, key), value in self.objects.items()
+                if name == entity and key in ids
+            ]
             return SimpleNamespace(all=lambda: titles)
         return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: found))
 
@@ -307,7 +331,9 @@ def test_get_video_jobs_lists_the_jobs_sharing_a_render_s_worker_with_owner_vide
     alice, bob = uuid.uuid4(), uuid.uuid4()
     launch, pitch = uuid.uuid4(), uuid.uuid4()
     own_execution = uuid.uuid4()
-    render = VideoRender(id=uuid.uuid4(), project_id=launch, user_id=alice, quality="ultra", status="running", execution_id=own_execution)
+    render = VideoRender(
+        id=uuid.uuid4(), project_id=launch, user_id=alice, quality="ultra", status="running", execution_id=own_execution
+    )
     mine = SimpleNamespace(id=uuid.uuid4(), user_id=alice, project_id=launch, scene_id="s03")
     bobs = SimpleNamespace(id=uuid.uuid4(), user_id=bob, project_id=pitch, scene_id="s07")
     take = SimpleNamespace(id=uuid.uuid4(), user_id=bob, name="Login demo", scene_id=None)
@@ -370,7 +396,9 @@ def test_get_video_jobs_lists_the_jobs_sharing_a_render_s_worker_with_owner_vide
         "background_priority": True,
     }
     # A render no worker runs yet has nothing sharing its worker; the cancel rule is the one cancel_video_job applies.
-    objects[("OrchestrationExecution", str(own_execution))] = SimpleNamespace(id=own_execution, state="pending", lease_owner=None)
+    objects[("OrchestrationExecution", str(own_execution))] = SimpleNamespace(
+        id=own_execution, state="pending", lease_owner=None
+    )
     assert asyncio.run(cpu_share.competitors(_CompetitorDb(objects, rows), render, caller)) == []
     assert jobs.may_cancel(mine, caller) and not jobs.may_cancel(bobs, caller)
 
@@ -425,7 +453,9 @@ def test_the_render_s_record_keeps_its_estimate_contention_and_real_time_for_the
     # Its pre-flight said 31 min beside the load, 28 min on an idle worker: the correction reads its idle-worker time.
     expected = {**_preflight().as_dict(), "raw_seconds": 1680, "expected_seconds": 1860, "idle_seconds": 1680}
     assert render_history.estimate_error(expected, measured) == (1680.0, pytest.approx(2100.0 * 0.8))
-    told = render_preflight.said_of(SimpleNamespace(preflight=expected, measured=measured, quality="ultra", status="ready"))
+    told = render_preflight.said_of(
+        SimpleNamespace(preflight=expected, measured=measured, quality="ultra", status="ready")
+    )
     assert (
         "Its pages got 6.4 of the worker's 8 CPUs on average (80% of the CPU used), beside 2 scene previews; the rest of "
         "its container used 1.60 CPUs: about 28 min on an idle worker, what the next estimates are corrected by, against "

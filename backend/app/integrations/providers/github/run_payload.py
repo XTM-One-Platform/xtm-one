@@ -68,12 +68,7 @@ def shape_github_run_payload(event_key: str, payload: dict) -> dict:
     if isinstance(commits, list):
         shaped["commits"] = [_shape_commit(c) for c in commits]
         last = commits[-1] if commits else None
-        if (
-            isinstance(head, dict)
-            and isinstance(last, dict)
-            and head.get("id")
-            and head.get("id") == last.get("id")
-        ):
+        if isinstance(head, dict) and isinstance(last, dict) and head.get("id") and head.get("id") == last.get("id"):
             shaped.pop("head_commit", None)
         elif head is not None:
             shaped["head_commit"] = _shape_commit(head)

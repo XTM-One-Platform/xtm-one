@@ -72,9 +72,7 @@ def refused_for_unattended(provider: str, holder: Any, acting_user_id: Any) -> b
     return provider in MODULE_PROVIDERS and not acts_as(holder, acting_user_id)
 
 
-def service_account_refusal(
-    provider: str, integration: Any, acting_user_id: Any, *, registered: bool
-) -> str | None:
+def service_account_refusal(provider: str, integration: Any, acting_user_id: Any, *, registered: bool) -> str | None:
     """The reason an organization-context sync must not read *integration*'s credential for
     *acting_user_id*, or ``None`` when the call acts as that person or the deployment is
     not *registered* (its static key is then the only way in, used as before)."""

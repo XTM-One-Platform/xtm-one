@@ -198,7 +198,11 @@ async def _names(db: AsyncSession, model, columns, ids: set[uuid.UUID]) -> dict[
 
 
 async def _responses(
-    db: AsyncSession, user: User, target: Any, target_handler: proposals.ProposalHandler, rows: list[ImprovementProposal]
+    db: AsyncSession,
+    user: User,
+    target: Any,
+    target_handler: proposals.ProposalHandler,
+    rows: list[ImprovementProposal],
 ) -> list[ImprovementProposalResponse]:
     """The proposals of one target, as its managers read them."""
     users = await _names(
@@ -207,7 +211,9 @@ async def _responses(
         (User.full_name, User.email),
         {uid for row in rows for uid in (row.requested_by_user_id, row.decided_by_user_id) if uid},
     )
-    evaluations = await _names(db, Evaluation, (Evaluation.name,), {row.evaluation_id for row in rows if row.evaluation_id})
+    evaluations = await _names(
+        db, Evaluation, (Evaluation.name,), {row.evaluation_id for row in rows if row.evaluation_id}
+    )
     authors = await _names(db, Agent, (Agent.name,), {row.author_agent_id for row in rows if row.author_agent_id})
     user_group_ids = await get_user_group_ids(db, user.id)
     deciders: dict[str, bool] = {}
@@ -407,9 +413,7 @@ async def request_persona_rewrite(
         raise _refusal(exc) from exc
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(
-            status_code=409, detail="This agent already has a persona rewrite in progress."
-        ) from exc
+        raise HTTPException(status_code=409, detail="This agent already has a persona rewrite in progress.") from exc
     [response] = await _responses(db, user, agent, PERSONA, [proposal])
     return response
 

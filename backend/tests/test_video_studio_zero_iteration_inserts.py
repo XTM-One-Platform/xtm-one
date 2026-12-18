@@ -66,7 +66,9 @@ def _still(shape: str = "flat") -> np.ndarray:
 
 
 def _close(quad, expected, tolerance: float = 0.004) -> bool:
-    return all(abs(x - ex) < tolerance and abs(y - ey) < tolerance for (x, y), (ex, ey) in zip(quad, expected, strict=True))
+    return all(
+        abs(x - ex) < tolerance and abs(y - ey) < tolerance for (x, y), (ex, ey) in zip(quad, expected, strict=True)
+    )
 
 
 # ── The surface, measured ─────────────────────────────────────────────────
@@ -85,19 +87,26 @@ def test_a_flat_screen_is_flat_seen_at_an_angle_or_not_and_a_curved_one_says_how
     # Seen at an angle, a flat screen is flat: the perspective warp covers it, said as a fact, in degrees.
     oblique = surface_refine.measure_bezel(_still("oblique"))
     assert oblique is not None and oblique.flatness.flat and oblique.flatness.error == 0.0
-    assert oblique.flatness.angle == pytest.approx(0.5, abs=0.01) and oblique.flatness.angle_words() == "left side 50% taller than right"
+    assert (
+        oblique.flatness.angle == pytest.approx(0.5, abs=0.01)
+        and oblique.flatness.angle_words() == "left side 50% taller than right"
+    )
     assert oblique.flatness.words() == "seen at 42 degrees" and oblique.flatness.fault() is None
     # The record a shot and a save keep reads back as it was measured.
     again = surface_refine.Bezel.from_dict(oblique.as_dict())
     assert again.flatness.words() == oblique.flatness.words() and again.flatness.flat and again.quad == oblique.quad
-    assert again.flatness.inliers == oblique.flatness.inliers and again.flatness.angle == pytest.approx(oblique.flatness.angle, abs=1e-3)
+    assert again.flatness.inliers == oblique.flatness.inliers and again.flatness.angle == pytest.approx(
+        oblique.flatness.angle, abs=1e-3
+    )
     # An older record - its sides seen at an angle, no bow - reads back flat: by design.
     legacy = {"sides": [640.0, 280.0, 640.0, 420.0], "bows": [0.0002, 0.0, 0.0002, 0.0], "error": 0.5, "flat": False}
     assert surface_refine.Flatness.from_dict(legacy).flat
 
 
 def test_a_quad_given_is_measured_against_the_bezel_near_it():
-    near = surface_refine.measure_bezel(_still(), given=((0.252, 0.238), (0.752, 0.238), (0.752, 0.766), (0.252, 0.766)))
+    near = surface_refine.measure_bezel(
+        _still(), given=((0.252, 0.238), (0.752, 0.238), (0.752, 0.766), (0.252, 0.766))
+    )
     assert near is not None and near.found_by == "seed" and near.error < insert_bezels.SNAP_MAX_SHARE
     assert _close(near.quad, SCREEN)
     off = surface_refine.measure_bezel(_still(), given=((0.27, 0.25), (0.77, 0.25), (0.77, 0.78), (0.27, 0.78)))
@@ -149,7 +158,9 @@ def test_the_save_writes_the_bezel_of_a_quad_left_out_and_snaps_one_given_close_
     assert not parse_video_spec(resolved.authored).scenes[0].overlays[0].auto_quad
     # A quad 0.3% off is snapped to the bezel, said; saved again, it is the bezel and nothing is written.
     close = ((0.252, 0.238), (0.752, 0.238), (0.752, 0.766), (0.252, 0.766))
-    snapped = insert_bezels.resolve(validate_video_spec(_clip_spec(_insert(quad=close))), [_measured(close, _bezel(given=close))])
+    snapped = insert_bezels.resolve(
+        validate_video_spec(_clip_spec(_insert(quad=close))), [_measured(close, _bezel(given=close))]
+    )
     assert snapped.changed and "snapped to it" in snapped.notes[0]
     stored = snapped.authored["scenes"][0]["overlays"][0]["quad"]
     again = _bezel(given=tuple(map(tuple, stored)))
@@ -163,7 +174,9 @@ def test_the_save_refuses_a_frame_with_no_bezel_and_a_quad_far_off_without_a_num
     assert problem.path == "scenes.0.overlays.0.quad" and "no bezel on frame 12" in problem.message
     assert "the frame is attached" in problem.message and empty.refused == [_measured(None, None)]
     far = ((0.27, 0.25), (0.77, 0.25), (0.77, 0.78), (0.27, 0.78))
-    refused = insert_bezels.resolve(validate_video_spec(_clip_spec(_insert(quad=far))), [_measured(far, _bezel(given=far))])
+    refused = insert_bezels.resolve(
+        validate_video_spec(_clip_spec(_insert(quad=far))), [_measured(far, _bezel(given=far))]
+    )
     [problem] = refused.problems
     assert "% of the frame's width off the bezel" in problem.message and "leave its quad out" in problem.message
     assert not NUMBERS.search(problem.message)
@@ -292,7 +305,9 @@ def test_a_take_that_bends_its_screen_says_so_first_words_the_regeneration(monke
 
 
 def _six_second_take() -> timeline.TakeMedia:
-    return timeline.TakeMedia(take_id=TAKE, duration=6.0, css_width=1600, css_height=900, pixel_ratio=1.0, fps=30, frame_count=180)
+    return timeline.TakeMedia(
+        take_id=TAKE, duration=6.0, css_width=1600, css_height=900, pixel_ratio=1.0, fps=30, frame_count=180
+    )
 
 
 def _recording_spec(extend_mode: str = "hold") -> dict:
@@ -300,7 +315,13 @@ def _recording_spec(extend_mode: str = "hold") -> dict:
         "title": "Demo",
         "freestyle": True,
         "scenes": [
-            {"id": "r1", "type": "recording", "take_id": TAKE, "narration": "Nine seconds of words.", "extend_mode": extend_mode},
+            {
+                "id": "r1",
+                "type": "recording",
+                "take_id": TAKE,
+                "narration": "Nine seconds of words.",
+                "extend_mode": extend_mode,
+            },
         ],
     }
 
@@ -322,7 +343,12 @@ def test_a_6_s_recording_under_a_9_s_narration_is_refused_at_save_with_the_speed
     speed = float(re.search(r"speed (0\.\d+) \(it then plays (\d+\.\d) s\)", frozen.message).group(1))
     # The planner's own arithmetic: at that speed the recording lasts the scene, a hundredth faster it does not.
     spec = parse_video_spec(validate_video_spec(_recording_spec()))
-    planned = timeline.plan(spec, timeline.PlanMedia(takes={TAKE: _six_second_take()}, voices={"r1": timeline.VoiceMedia(9.0)}), fps=30, theme={})
+    planned = timeline.plan(
+        spec,
+        timeline.PlanMedia(takes={TAKE: _six_second_take()}, voices={"r1": timeline.VoiceMedia(9.0)}),
+        fps=30,
+        theme={},
+    )
     need = planned.document["scenes"][0]["time_map"][-1][0] - timeline.EXTEND_MIN
     assert timeline.recording_seconds(_six_second_take(), speed=speed) >= need
     assert timeline.recording_seconds(_six_second_take(), speed=speed + 0.01) < need
@@ -354,12 +380,17 @@ def _looped_spec() -> dict:
 
 def test_an_insert_of_12_s_on_an_8_s_looped_clip_says_where_the_seam_falls_and_the_duration_that_ends_before_it():
     spec = parse_video_spec(validate_video_spec(_looped_spec()))
-    media = timeline.PlanMedia(clips={"c1": timeline.ClipMedia(8.0, 1280, 720, 24.0, 192)}, voices={"c1": timeline.VoiceMedia(12.0)})
+    media = timeline.PlanMedia(
+        clips={"c1": timeline.ClipMedia(8.0, 1280, 720, 24.0, 192)}, voices={"c1": timeline.VoiceMedia(12.0)}
+    )
     document = timeline.plan(spec, media, fps=30, theme={}).document
     facts = quality.ContentFacts(shots={LOOPED: quality.ShotFacts("Booth", JOB_READY)}, spoken={"c1": 12.0})
     [seam] = [f for f in quality.content_findings(spec, document, facts, None) if f.kind == "insert_loop_seam"]
     assert seam.severity in render_checks.BLOCKING_SEVERITIES and seam.scene_id == "c1"
-    assert "past its clip's loop seam at 8.0 s" in seam.message and "give it duration 8 (it ends at the seam)" in seam.message
+    assert (
+        "past its clip's loop seam at 8.0 s" in seam.message
+        and "give it duration 8 (it ends at the seam)" in seam.message
+    )
     assert "extend_mode zoom" in seam.message
 
 
@@ -373,10 +404,20 @@ def _four_faults():
                 "title": "Everything",
                 "freestyle": True,
                 "scenes": [
-                    {"id": "s1", "type": "clip", "clip_id": CLIP, "overlays": [_insert(quad=[list(p) for p in SCREEN])]},
+                    {
+                        "id": "s1",
+                        "type": "clip",
+                        "clip_id": CLIP,
+                        "overlays": [_insert(quad=[list(p) for p in SCREEN])],
+                    },
                     _recording_spec()["scenes"][0],
                     _looped_spec()["scenes"][0],
-                    {"id": "s4", "type": "clip", "clip_id": OFF_CLIP, "overlays": [_insert(quad=[list(p) for p in SCREEN])]},
+                    {
+                        "id": "s4",
+                        "type": "clip",
+                        "clip_id": OFF_CLIP,
+                        "overlays": [_insert(quad=[list(p) for p in SCREEN])],
+                    },
                 ],
             }
         )
@@ -408,7 +449,11 @@ def test_a_spec_with_four_static_faults_is_refused_once_with_all_four(monkeypatc
     assert {"insert_flatness", "frozen_hold", "insert_loop_seam", "insert_bezel"} <= set(kinds)
     # The one only a regeneration fixes says so in its first words.
     assert kinds["insert_flatness"].message.startswith(f"Regenerate the shot `{CLIP}` with a flat screen")
-    assert all(f.severity in render_checks.BLOCKING_SEVERITIES for f in kinds.values() if f.kind in ("insert_flatness", "frozen_hold", "insert_loop_seam", "insert_bezel"))
+    assert all(
+        f.severity in render_checks.BLOCKING_SEVERITIES
+        for f in kinds.values()
+        if f.kind in ("insert_flatness", "frozen_hold", "insert_loop_seam", "insert_bezel")
+    )
     # No finding asks for a number to type back.
     assert not any(NUMBERS.search(f.message) for f in found)
 
@@ -418,22 +463,38 @@ def test_a_spec_with_four_static_faults_is_refused_once_with_all_four(monkeypatc
     class _Db:
         async def get(self, model, key, **_options):
             return SimpleNamespace(
-                status=JOB_READY, file_id=uuid.uuid4(), expired_at=None, params={}, width=None, height=None,
-                viewport_width=None, viewport_height=None, pixel_ratio=1.0, name=None,
+                status=JOB_READY,
+                file_id=uuid.uuid4(),
+                expired_at=None,
+                params={},
+                width=None,
+                height=None,
+                viewport_width=None,
+                viewport_height=None,
+                pixel_ratio=1.0,
+                name=None,
             )
 
     monkeypatch.setattr(quality, "check_video_quality", checked)
     project = SimpleNamespace(id=uuid.uuid4(), revision=3, scene_previews=None)
     effective = validate_video_spec(
-        {"title": "Everything", "freestyle": True, "scenes": [_recording_spec()["scenes"][0], _looped_spec()["scenes"][0]]}
+        {
+            "title": "Everything",
+            "freestyle": True,
+            "scenes": [_recording_spec()["scenes"][0], _looped_spec()["scenes"][0]],
+        }
     )
-    reasons = asyncio.run(render_checks.static_reasons(_Db(), project, SimpleNamespace(id=uuid.uuid4()), effective, quality="high"))
+    reasons = asyncio.run(
+        render_checks.static_reasons(_Db(), project, SimpleNamespace(id=uuid.uuid4()), effective, quality="high")
+    )
     listed = "\n".join(reason.message for reason in reasons)
     for kind in ("insert_flatness", "frozen_hold", "insert_loop_seam", "insert_bezel"):
         assert f"({kind}, dense)" in listed
     # A scene's preview is refused on its own faults alone.
     [own] = asyncio.run(
-        render_checks.static_reasons(_Db(), project, SimpleNamespace(id=uuid.uuid4()), effective, quality="draft", scene_id="c1")
+        render_checks.static_reasons(
+            _Db(), project, SimpleNamespace(id=uuid.uuid4()), effective, quality="draft", scene_id="c1"
+        )
     )
     assert own.scene_id == "c1" and "loop seam" in own.message
 
@@ -446,8 +507,14 @@ def test_a_flat_screen_left_to_its_footage_passes_its_lint_with_no_human_edit():
     spec = parse_video_spec(resolved.authored)
     media = timeline.PlanMedia(clips={"s1": timeline.ClipMedia(8.0, 1280, 720, 24.0, 192)})
     document = timeline.plan(spec, media, fps=30, theme={}).document
-    facts = quality.ContentFacts(shots={CLIP: quality.ShotFacts("Booth", JOB_READY, width=1280, height=720)}, bezels=measured)
-    blocking = [f for f in quality.content_findings(spec, document, facts, None) if f.severity in render_checks.BLOCKING_SEVERITIES]
+    facts = quality.ContentFacts(
+        shots={CLIP: quality.ShotFacts("Booth", JOB_READY, width=1280, height=720)}, bezels=measured
+    )
+    blocking = [
+        f
+        for f in quality.content_findings(spec, document, facts, None)
+        if f.severity in render_checks.BLOCKING_SEVERITIES
+    ]
     assert blocking == []
 
 
@@ -464,13 +531,24 @@ def test_an_insert_off_its_bezel_is_told_the_fix_never_the_corners():
     lead, remedy = insert_checks._alignment_remedy(frames, list(range(6, 10)), frames[0], at)
     assert remedy["text"].startswith("the surface moves under it from t=") and "track: true" in remedy["text"]
     # A bezel seen at an angle is flat: no regeneration for it.
-    oblique = {**frames[0], "refined": [[0.25, 0.2], [0.75, 0.3], [0.75, 0.7], [0.25, 0.8]], "edge_bows": [0.0, 0.0, 0.0, 0.0]}
+    oblique = {
+        **frames[0],
+        "refined": [[0.25, 0.2], [0.75, 0.3], [0.75, 0.7], [0.25, 0.8]],
+        "edge_bows": [0.0, 0.0, 0.0, 0.0],
+    }
     lead, _remedy = insert_checks._alignment_remedy(frames, sorted(frames), oblique, at)
     assert lead == ""
     # A bezel whose edge bows, its points confirming it: only a regeneration fixes it, said first.
-    bowed = {**frames[0], "edge_bows": [0.08, 0.0, 0.0, 0.0], "edge_inliers": [0.3, 1.0, 1.0, 1.0], "edge_residuals": [0.01, 0.0, 0.0, 0.0]}
+    bowed = {
+        **frames[0],
+        "edge_bows": [0.08, 0.0, 0.0, 0.0],
+        "edge_inliers": [0.3, 1.0, 1.0, 1.0],
+        "edge_residuals": [0.01, 0.0, 0.0, 0.0],
+    }
     lead, remedy = insert_checks._alignment_remedy(frames, sorted(frames), bowed, at)
-    assert lead.startswith("Regenerate the shot with a flat screen") and "curved (its top edge bows 8%" in remedy["text"]
+    assert (
+        lead.startswith("Regenerate the shot with a flat screen") and "curved (its top edge bows 8%" in remedy["text"]
+    )
     assert remedy["kind"] == insert_checks.REGENERATE_FLAT
     # The same bow most of its points deny is a line of the screen's content: no regeneration.
     denied = {**bowed, "edge_inliers": [0.9, 1.0, 1.0, 1.0], "edge_residuals": [0.001, 0.0, 0.0, 0.0]}

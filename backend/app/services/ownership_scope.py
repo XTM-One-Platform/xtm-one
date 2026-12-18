@@ -85,10 +85,7 @@ def ownership_clause(
         if not company_rows_mine_by_user and company_column is not None:
             user_term = and_(user_term, company_column.is_not(True))
         terms = [user_term]
-        terms.extend(
-            and_(column.is_not(None), column.in_(owned_agents))
-            for column in agent_columns
-        )
+        terms.extend(and_(column.is_not(None), column.in_(owned_agents)) for column in agent_columns)
         mine = or_(*terms)
     if ownership == MINE:
         return mine

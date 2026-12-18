@@ -165,17 +165,11 @@ class TracingDispatcher:
         redis_provider: Callable[[], Any] | None = None,
     ) -> None:
         self._sinks = sinks or [build_trace_write_sink(), LangfuseSink()]
-        self._queue = asyncio.Queue[
-            tuple[TraceData, list[SpanData]] | tuple[None, None]
-        ](
+        self._queue = asyncio.Queue[tuple[TraceData, list[SpanData]] | tuple[None, None]](
             maxsize=queue_maxsize or settings.tracing_queue_maxsize
         )
-        self._overflow_ttl_seconds = (
-            overflow_ttl_seconds or settings.tracing_overflow_ttl_seconds
-        )
-        self._overflow_max_entries = (
-            overflow_max_entries or settings.tracing_overflow_max_entries
-        )
+        self._overflow_ttl_seconds = overflow_ttl_seconds or settings.tracing_overflow_ttl_seconds
+        self._overflow_max_entries = overflow_max_entries or settings.tracing_overflow_max_entries
         self._redis_provider = redis_provider or redis_client
         self._worker_task: asyncio.Task | None = None
         self.tracing_errors = 0
@@ -304,11 +298,7 @@ class TracingDispatcher:
         deadline = asyncio.get_running_loop().time() + timeout_seconds
         while asyncio.get_running_loop().time() < deadline:
             await self.drain_overflow_to_queue()
-            if (
-                self._queue.empty()
-                and self._active_flushes == 0
-                and await self._overflow_len() == 0
-            ):
+            if self._queue.empty() and self._active_flushes == 0 and await self._overflow_len() == 0:
                 return True
             await asyncio.sleep(0.05)
         return False
@@ -344,7 +334,12 @@ class TracingDispatcher:
                 await sink.flush_trace(trace, spans)
             except Exception as exc:
                 self.tracing_errors += 1
-                logger.warning("Tracing sink failed (%s): %s", sink.__class__.__name__, format_exception_message(exc), exc_info=True)
+                logger.warning(
+                    "Tracing sink failed (%s): %s",
+                    sink.__class__.__name__,
+                    format_exception_message(exc),
+                    exc_info=True,
+                )
 
 
 def get_tracing_dispatcher() -> TracingDispatcher:

@@ -235,7 +235,9 @@ async def locate_point(page: Any, point: Any, *, viewport: tuple[int, int], wait
         try:
             await element.wait_for(state="visible", timeout=wait * 1000)
         except Exception:
-            raise TargetNotFoundError(f"no element {point.within!r} shown on the page to place {_point_words(point)} on") from None
+            raise TargetNotFoundError(
+                f"no element {point.within!r} shown on the page to place {_point_words(point)} on"
+            ) from None
         box = await element.bounding_box()
         if not box or box["width"] <= 0 or box["height"] <= 0:
             raise TargetNotFoundError(f"the element {point.within!r} has no size on the page") from None
@@ -330,7 +332,10 @@ async def read_menu(page: Any, wait: float) -> dict | None:
             menu = None
         if isinstance(menu, dict) and isinstance(menu.get("box"), list) and len(menu["box"]) == 4:
             left, top, width, height = (round(float(v), 1) for v in menu["box"])
-            read = {"items": [str(item)[:120] for item in menu.get("items") or []], "box": {"x": left, "y": top, "w": width, "h": height}}
+            read = {
+                "items": [str(item)[:120] for item in menu.get("items") or []],
+                "box": {"x": left, "y": top, "w": width, "h": height},
+            }
             titles = [str(title)[:_MENU_TITLE_CHARS] for title in menu.get("titles") or [] if str(title).strip()]
             if titles:
                 read["titles"] = titles
@@ -353,7 +358,11 @@ def _titles_node(title: str, name: str) -> bool:
     if title == name or title.endswith(" " + name) or name.endswith(" " + title):
         return True
     stem = title.removesuffix("\u2026").removesuffix("...").rstrip()
-    return stem != title and len(stem) >= 3 and (name.startswith(stem) or any(part.startswith(stem) for part in name.split(" ")))
+    return (
+        stem != title
+        and len(stem) >= 3
+        and (name.startswith(stem) or any(part.startswith(stem) for part in name.split(" ")))
+    )
 
 
 def menu_check(menu: dict | None, target: Target) -> tuple[dict | None, str | None]:

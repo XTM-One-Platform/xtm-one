@@ -103,9 +103,7 @@ async def _agent_owner_id(db: AsyncSession, agent_id: str) -> uuid.UUID | None:
     if agent_uuid is None:
         return None
     return (
-        await db.execute(
-            select(User.id).join(Agent, Agent.user_id == User.id).where(Agent.id == agent_uuid)
-        )
+        await db.execute(select(User.id).join(Agent, Agent.user_id == User.id).where(Agent.id == agent_uuid))
     ).scalar_one_or_none()
 
 
@@ -137,19 +135,14 @@ async def _audit_memory_write_match(
         return
     if owner_id is None:
         logger.warning(
-            "Nova rule match on a memory write of agent %s, which has no owner "
-            "to anchor its audit entry on",
+            "Nova rule match on a memory write of agent %s, which has no owner to anchor its audit entry on",
             agent_id,
         )
         return
-    await log_system_audit(
-        db, actor=_MEMORY_GUARD_AUDIT_ACTOR, anchor_user_id=owner_id, **event
-    )
+    await log_system_audit(db, actor=_MEMORY_GUARD_AUDIT_ACTOR, anchor_user_id=owner_id, **event)
 
 
-async def _screen_memory_write(
-    content: str, *, agent_id: str, user_id: str, source: str
-) -> None:
+async def _screen_memory_write(content: str, *, agent_id: str, user_id: str, source: str) -> None:
     """Evaluate a stored memory *content* with the connected Nova guard.
 
     A stored memory is re-read into the system prompt on every later run, so
@@ -172,9 +165,7 @@ async def _screen_memory_write(
     async with async_session() as read_db:
         if not await any_provider_connected(read_db, "nova"):
             return
-        owner_id = (
-            await _agent_owner_id(read_db, agent_id) if safe_uuid(user_id) is None else None
-        )
+        owner_id = await _agent_owner_id(read_db, agent_id) if safe_uuid(user_id) is None else None
 
     async with async_session() as guard_db:
         matches = await evaluate_prompt(StatementScopedSession(guard_db), content, user_id=user_id or None)
@@ -205,9 +196,7 @@ async def _screen_memory_write(
 async def _run_memory_screen(pool: _ScreenPool, content: str, **ids: str) -> None:
     try:
         async with pool.slots:
-            await asyncio.wait_for(
-                _screen_memory_write(content, **ids), timeout=_MEMORY_SCREEN_TIMEOUT_SECS
-            )
+            await asyncio.wait_for(_screen_memory_write(content, **ids), timeout=_MEMORY_SCREEN_TIMEOUT_SECS)
     except Exception as exc:
         logger.warning(
             "Memory write screening failed (agent=%s, source=%s): %s",
@@ -217,9 +206,7 @@ async def _run_memory_screen(pool: _ScreenPool, content: str, **ids: str) -> Non
         )
 
 
-def _spawn_memory_screen(
-    content: str, *, agent_id: str, user_id: str, source: str
-) -> asyncio.Task | None:
+def _spawn_memory_screen(content: str, *, agent_id: str, user_id: str, source: str) -> asyncio.Task | None:
     """Screen a memory write after it was stored, as a tracked background task.
 
     The write and the tool's answer never wait on it. The task is held until it
@@ -387,22 +374,14 @@ def build_memory_store_tool(
             if entry is not None:
                 # What was stored (``persist_memory`` sanitises it) is what a
                 # later prompt re-reads, so it is what is screened.
-                _spawn_memory_screen(
-                    entry.content, agent_id=agent_id, user_id=user_id, source=source
-                )
+                _spawn_memory_screen(entry.content, agent_id=agent_id, user_id=user_id, source=source)
             if stored_type == TRADECRAFT_MEMORY_TYPE:
                 # ``persist_memory`` returns None when semantic dedup matched an
                 # existing entry. Reporting that as a fresh write would leave the
                 # agent believing it had added something new.
                 if entry is None:
-                    return (
-                        "Already known - an equivalent tradecraft entry exists, so "
-                        "nothing was added."
-                    )
-                return (
-                    "Tradecraft recorded. It is shared across every operator and "
-                    "survives the end of this run."
-                )
+                    return "Already known - an equivalent tradecraft entry exists, so nothing was added."
+                return "Tradecraft recorded. It is shared across every operator and survives the end of this run."
             return f"Memory stored successfully (type: {stored_type})." + _supersession_note(
                 entry, stored_type, subject_key, supersedes, superseded
             )
@@ -415,9 +394,7 @@ def build_memory_store_tool(
             logger.error("Failed to store memory: %s", format_exception_message(e), exc_info=True)
             return "Failed to store memory. Please try again later."
 
-    async def _invalidate_memory(
-        entry_id: str | None = None, subject_key: str | None = None
-    ) -> str:
+    async def _invalidate_memory(entry_id: str | None = None, subject_key: str | None = None) -> str:
         from app.core.database import async_session
         from app.services.persistent_memory import (
             may_manage_shared_memory,
@@ -565,8 +542,7 @@ def _supersession_note(
         )
     if supersedes and str(safe_uuid(supersedes)) not in superseded:
         note += (
-            f" Entry {supersedes[:64]} was not superseded: it is not an active entry "
-            "of the memory this session writes."
+            f" Entry {supersedes[:64]} was not superseded: it is not an active entry of the memory this session writes."
         )
     if stored_type == STATE_MEMORY_TYPE and not subject_key:
         note += " Without a subject_key, no later state entry can supersede it."
@@ -590,10 +566,7 @@ def _retirement_answer(outcome, *, entry_id: str | None, subject_key: str | None
             )
             if part
         )
-        answer = (
-            "Nothing retired: no active entry of the memory this session writes "
-            f"matches {named}."
-        )
+        answer = f"Nothing retired: no active entry of the memory this session writes matches {named}."
     if outcome.left_shared:
         noun, verb = ("entry", "stays") if outcome.left_shared == 1 else ("entries", "stay")
         answer += (

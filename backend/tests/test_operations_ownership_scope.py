@@ -26,9 +26,7 @@ from app.services.ownership_scope import ownership_clause
 
 
 def _sql(clause) -> str:
-    return str(
-        select(WorkItem.id).where(clause).compile(dialect=postgresql.dialect())
-    ).lower()
+    return str(select(WorkItem.id).where(clause).compile(dialect=postgresql.dialect())).lower()
 
 
 def _clause(ownership, user_uuid=None):
@@ -79,12 +77,8 @@ def test_every_term_is_null_guarded_so_shared_is_exactly_the_complement():
 
 
 def test_an_anonymous_caller_owns_nothing():
-    mine = ownership_clause(
-        "mine", user_uuid=None, user_column=WorkItem.user_id, agent_columns=()
-    )
-    shared = ownership_clause(
-        "shared_only", user_uuid=None, user_column=WorkItem.user_id, agent_columns=()
-    )
+    mine = ownership_clause("mine", user_uuid=None, user_column=WorkItem.user_id, agent_columns=())
+    shared = ownership_clause("shared_only", user_uuid=None, user_column=WorkItem.user_id, agent_columns=())
     assert "false" in _sql(mine)
     assert "not false" in _sql(shared) or "true" in _sql(shared)
 
@@ -105,9 +99,7 @@ def test_work_items_mine_counts_owner_and_creator_agents():
 
 def test_shared_state_mine_is_user_or_owner_agent():
     clause = shared_state_service._ownership_clause("mine", uuid.uuid4())
-    sql = str(
-        select(SharedState.id).where(clause).compile(dialect=postgresql.dialect())
-    ).lower()
+    sql = str(select(SharedState.id).where(clause).compile(dialect=postgresql.dialect())).lower()
     assert "shared_states.user_id = " in sql or ".user_id = " in sql
     assert "owner_agent_id in (select agents.id" in sql
     assert shared_state_service._ownership_clause("all", uuid.uuid4()) is None
@@ -116,9 +108,7 @@ def test_shared_state_mine_is_user_or_owner_agent():
 def test_worksets_mine_is_user_or_owner_agent():
     user = SimpleNamespace(id=uuid.uuid4())
     (clause,) = worksets_api._owned(user, "mine")
-    sql = str(
-        select(Workset.id).where(clause).compile(dialect=postgresql.dialect())
-    ).lower()
+    sql = str(select(Workset.id).where(clause).compile(dialect=postgresql.dialect())).lower()
     assert "owner_agent_id in (select agents.id" in sql
     assert worksets_api._owned(user, None) == []
     with pytest.raises(HTTPException):

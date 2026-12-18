@@ -93,9 +93,7 @@ class _FakeSession:
 
 
 def _user(**overrides) -> SimpleNamespace:
-    base = dict(
-        id=uuid.uuid4(), role="user", full_name="Dana Lee", is_admin=False
-    )
+    base = dict(id=uuid.uuid4(), role="user", full_name="Dana Lee", is_admin=False)
     base.update(overrides)
     return SimpleNamespace(**base)
 
@@ -173,9 +171,7 @@ def _build(
     if source_file is not None:
         harness.session._results.append(_Result(one=source_file))
 
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: harness.session, raising=False
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: harness.session, raising=False)
 
     async def _fake_manage(db, model_cls, user, entity_id, **kwargs):
         if manage_error is not None:
@@ -184,9 +180,7 @@ def _build(
             raise HTTPException(status_code=404, detail="Template container not found")
         return container
 
-    monkeypatch.setattr(
-        "app.api.v1.helpers.get_manageable_entity", _fake_manage, raising=False
-    )
+    monkeypatch.setattr("app.api.v1.helpers.get_manageable_entity", _fake_manage, raising=False)
 
     async def _fake_audit(db, **kwargs):
         harness.audits.append(kwargs)
@@ -230,14 +224,10 @@ def _build(
             return b"binary-bytes"
 
         async def upload(self, *, data, filename, content_type, prefix):
-            harness.uploads.append(
-                {"filename": filename, "prefix": prefix, "size": len(data)}
-            )
+            harness.uploads.append({"filename": filename, "prefix": prefix, "size": len(data)})
             return f"{prefix}/{filename}"
 
-    monkeypatch.setattr(
-        "app.services.file_storage.file_storage", _Storage(), raising=False
-    )
+    monkeypatch.setattr("app.services.file_storage.file_storage", _Storage(), raising=False)
 
     _defs, executor = build_template_authoring_tools(
         db=None,  # type: ignore[arg-type]
@@ -249,9 +239,7 @@ def _build(
 def _call(executor, name: str, arguments: dict) -> str:
     from app.tools.base import ToolCall
 
-    result = asyncio.run(
-        executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments))
-    )
+    result = asyncio.run(executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments)))
     return result.content
 
 
@@ -456,7 +444,9 @@ def test_a_theme_value_that_loads_a_url_is_refused_by_name(monkeypatch):
         "update_template",
         {
             "template_id": str(container.id),
-            "extra_metadata": {"theme_variants": {"light": {"surface": "-webkit-cross-fade('//e.com/a.png', '//e.com/b.png', 50%)"}}},
+            "extra_metadata": {
+                "theme_variants": {"light": {"surface": "-webkit-cross-fade('//e.com/a.png', '//e.com/b.png', 50%)"}}
+            },
         },
     )
     assert not harness.session.committed
@@ -476,10 +466,7 @@ def test_the_whitelist_comes_from_the_renderer_constant_not_a_copy():
     from app.services.presentations import THEME_CONFIG_KEYS, THEME_FILE_ID_KEYS
     from app.services.template_containers import validate_theme_config
 
-    proposed = {
-        k: (str(uuid.uuid4()) if k in THEME_FILE_ID_KEYS else "#000000")
-        for k in THEME_CONFIG_KEYS
-    }
+    proposed = {k: (str(uuid.uuid4()) if k in THEME_FILE_ID_KEYS else "#000000") for k in THEME_CONFIG_KEYS}
     accepted, problems = validate_theme_config(proposed)
     assert set(accepted) == set(THEME_CONFIG_KEYS)
     assert problems == []
@@ -815,9 +802,7 @@ def test_update_records_no_change_for_metadata_that_already_reads_that_way(monke
     assert container.extra_metadata == stored
     assert not harness.session.committed
     assert harness.audits == []
-    assert out == (
-        "No change on `Acme Deck`: extra_metadata already read that way, so nothing was written."
-    ), out
+    assert out == ("No change on `Acme Deck`: extra_metadata already read that way, so nothing was written."), out
 
     # The same for a scheme the template already declares, alongside an echo
     # of the stored kind: both named, nothing written.
@@ -888,17 +873,11 @@ def test_the_builtin_marker_is_the_seed_tag_not_a_guessed_name():
     from app.services.template_container_seed import BUILTIN_TAG
     from app.services.template_containers import is_builtin_container
 
-    assert is_builtin_container(
-        _container(is_company_managed=True, tags=[BUILTIN_TAG])
-    )
+    assert is_builtin_container(_container(is_company_managed=True, tags=[BUILTIN_TAG]))
     # An admin-created company-managed container is NOT a built-in.
-    assert not is_builtin_container(
-        _container(is_company_managed=True, tags=["brand"])
-    )
+    assert not is_builtin_container(_container(is_company_managed=True, tags=["brand"]))
     # Nor is a private container that merely carries the tag.
-    assert not is_builtin_container(
-        _container(is_company_managed=False, tags=[BUILTIN_TAG])
-    )
+    assert not is_builtin_container(_container(is_company_managed=False, tags=[BUILTIN_TAG]))
 
 
 # ── AC: an agent never publishes org-wide ─────────────────────────────────────
@@ -924,9 +903,7 @@ def test_no_write_tool_exposes_a_company_managed_parameter():
 def test_editing_a_company_managed_container_warns_that_it_is_org_wide(monkeypatch):
     """An admin may still edit one — the reply has to say who sees the change."""
     shared = _container(is_company_managed=True, tags=["brand"])
-    executor, _h = _build(
-        monkeypatch, actor=_user(role="admin", is_admin=True), container=shared
-    )
+    executor, _h = _build(monkeypatch, actor=_user(role="admin", is_admin=True), container=shared)
     out = _call(
         executor,
         "update_template",
@@ -997,9 +974,7 @@ def test_attach_copies_the_bytes_instead_of_repointing_the_source_row(monkeypatc
 
     container = _container()
     source = _asset()
-    executor, harness = _build(
-        monkeypatch, container=container, source_file=source
-    )
+    executor, harness = _build(monkeypatch, container=container, source_file=source)
 
     out = _call(
         executor,
@@ -1090,9 +1065,7 @@ def test_attach_rejects_a_non_uuid_file_id_without_opening_a_session(monkeypatch
 def test_detach_cannot_reach_an_asset_of_another_container(monkeypatch):
     """Asset lookup is scoped to the container, never a bare id."""
     container = _container()
-    executor, harness = _build(
-        monkeypatch, container=container, assets=[_asset()]
-    )
+    executor, harness = _build(monkeypatch, container=container, assets=[_asset()])
     out = _call(
         executor,
         "detach_template_asset",
@@ -1241,9 +1214,7 @@ def test_update_with_no_fields_says_so_instead_of_committing(monkeypatch):
         ("delete_template", {}, "delete"),
     ],
 )
-def test_every_container_mutation_is_audited_with_the_acting_user(
-    monkeypatch, tool, arguments, action
-):
+def test_every_container_mutation_is_audited_with_the_acting_user(monkeypatch, tool, arguments, action):
     """An agent write is attributable."""
     actor = _user()
     container = _container()
@@ -1278,15 +1249,11 @@ def test_asset_mutations_are_audited_against_the_container(monkeypatch):
 
 def test_delete_removes_the_container_and_its_binaries(monkeypatch):
     container = _container()
-    executor, harness = _build(
-        monkeypatch, container=container, assets=[_asset(), _asset()]
-    )
+    executor, harness = _build(monkeypatch, container=container, assets=[_asset(), _asset()])
 
     out = _call(executor, "delete_template", {"template_id": str(container.id)})
 
-    assert harness.deleted_attachment_filters == [
-        {"template_container_id": container.id}
-    ]
+    assert harness.deleted_attachment_filters == [{"template_container_id": container.id}]
     assert harness.session.deleted == [container]
     # Decks already generated keep their own spec — say so rather than let the
     # agent tell the user their presentations are gone.
@@ -1301,16 +1268,12 @@ def _validate(monkeypatch, container, *, deck=None, **arguments) -> str:
 
     actor = _user()
     session = _FakeSession([_Result(one=container)])
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: session, raising=False
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: session, raising=False)
 
     async def _fake_groups(db, uid):
         return []
 
-    monkeypatch.setattr(
-        "app.api.v1.helpers.get_user_group_ids", _fake_groups, raising=False
-    )
+    monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _fake_groups, raising=False)
 
     async def _fake_load_deck(db, deck_id, *, user_id, user_group_ids=None):
         # Same shape as the real visibility-aware loader: the row plus
@@ -1335,9 +1298,7 @@ def _validate(monkeypatch, container, *, deck=None, **arguments) -> str:
 
 
 def test_validate_passes_a_well_formed_template(monkeypatch):
-    container = _container(
-        theme_config={"background": "#0b1020", "foreground": "#fff", "accent": "#0bf"}
-    )
+    container = _container(theme_config={"background": "#0b1020", "foreground": "#fff", "accent": "#0bf"})
     out = _validate(monkeypatch, container)
     assert "is valid" in out
 
@@ -1357,9 +1318,7 @@ def test_validate_flags_an_existing_bad_layout_id(monkeypatch):
 
 
 def test_validate_checks_a_draft_spec_against_the_template(monkeypatch):
-    container = _container(
-        aspect_ratio="16:9", layouts=[{"id": "title"}, {"id": "section"}]
-    )
+    container = _container(aspect_ratio="16:9", layouts=[{"id": "title"}, {"id": "section"}])
     out = _validate(
         monkeypatch,
         container,
@@ -1368,9 +1327,11 @@ def test_validate_checks_a_draft_spec_against_the_template(monkeypatch):
             "aspect_ratio": "4:3",
             "slides": [
                 {"layout": "title", "title": "Hello"},
-                {"layout": "content", "title": "KPIs", "blocks": [
-                    {"type": "metrics_grid", "items": [{"label": "Users", "value": "12"}]}
-                ]},
+                {
+                    "layout": "content",
+                    "title": "KPIs",
+                    "blocks": [{"type": "metrics_grid", "items": [{"label": "Users", "value": "12"}]}],
+                },
             ],
         },
     )
@@ -1392,9 +1353,7 @@ def test_validate_flags_a_deck_that_is_not_linked_to_the_template(monkeypatch):
             "slides": [{"layout": "title", "title": "Hello"}],
         },
     )
-    out = _validate(
-        monkeypatch, container, deck=deck, presentation_id=str(deck.id)
-    )
+    out = _validate(monkeypatch, container, deck=deck, presentation_id=str(deck.id))
     assert "not linked to this template" in out
 
 
@@ -1414,16 +1373,12 @@ def test_validate_writes_nothing(monkeypatch):
 
     container = _container()
     session = _FakeSession([_Result(one=container)])
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: session, raising=False
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: session, raising=False)
 
     async def _fake_groups(db, uid):
         return []
 
-    monkeypatch.setattr(
-        "app.api.v1.helpers.get_user_group_ids", _fake_groups, raising=False
-    )
+    monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _fake_groups, raising=False)
     _defs, executor = build_template_authoring_tools(
         db=None,  # type: ignore[arg-type]
         user_id=str(uuid.uuid4()),
@@ -1477,9 +1432,7 @@ def test_the_generator_agent_persona_teaches_the_three_traps():
 
 def test_the_generator_agent_icon_exists_in_the_frontend_icon_map():
     """An unmapped icon renders as nothing in the agent list."""
-    constants = (
-        BACKEND_ROOT.parent / "frontend/src/lib/constants.ts"
-    ).read_text(encoding="utf-8")
+    constants = (BACKEND_ROOT.parent / "frontend/src/lib/constants.ts").read_text(encoding="utf-8")
     icon_map = constants.split("export const ICON_MAP")[1].split("};")[0]
     assert f"\n  {_designer()['icon']},\n" in icon_map
 
@@ -1531,12 +1484,7 @@ def test_the_write_path_never_imports_the_vector_pipeline(rel_path):
         elif isinstance(node, ast.ImportFrom) and node.module:
             modules.add(node.module)
             modules.update(f"{node.module}.{a.name}" for a in node.names)
-    offenders = [
-        m
-        for m in modules
-        for bad in _FORBIDDEN_IMPORT_MODULES
-        if m == bad or m.startswith(f"{bad}.")
-    ]
+    offenders = [m for m in modules for bad in _FORBIDDEN_IMPORT_MODULES if m == bad or m.startswith(f"{bad}.")]
     assert not offenders, f"{rel_path} imports RAG machinery: {sorted(offenders)}"
 
 
@@ -1603,9 +1551,7 @@ def test_a_shared_viewer_can_still_read_a_conversation_file():
 
 def test_a_stranger_still_cannot_read_a_conversation_file():
     """The counterpart: no access level means no bytes."""
-    assert not _file_access_probe(
-        _conversation_file(uuid.uuid4()), _user(), share_level=None
-    )
+    assert not _file_access_probe(_conversation_file(uuid.uuid4()), _user(), share_level=None)
 
 
 def test_chat_keeps_exposing_the_authorizer_under_its_old_name():

@@ -41,9 +41,7 @@ def test_only_an_image_in_scope_is_signed():
 
 
 def test_the_scope_is_compared_without_case():
-    out, images = resolve_channel_images(
-        f"![c](/api/v1/chat/files/{_MINE.upper()})", _BASE, allowed_ids={_MINE}
-    )
+    out, images = resolve_channel_images(f"![c](/api/v1/chat/files/{_MINE.upper()})", _BASE, allowed_ids={_MINE})
     assert len(images) == 1 and "/public?token=" in out
 
 

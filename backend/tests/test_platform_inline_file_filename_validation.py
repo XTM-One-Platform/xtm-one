@@ -73,10 +73,7 @@ class TestInlineFileFilenameValidation:
         Windows agent forwarding native paths.
         """
         f = InlineFile(filename=raw, data="")
-        assert f.filename == expected, (
-            f"path-shaped {raw!r} must be stripped to {expected!r}; "
-            f"observed {f.filename!r}"
-        )
+        assert f.filename == expected, f"path-shaped {raw!r} must be stripped to {expected!r}; observed {f.filename!r}"
 
     @pytest.mark.parametrize("raw", [".", "..", "./", "../"])
     def test_pure_path_component_rejected(self, raw):

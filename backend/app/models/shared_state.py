@@ -113,9 +113,7 @@ class SharedState(Base):
         Index("ix_shared_states_workspace", "workspace_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -151,9 +149,7 @@ class SharedState(Base):
 
     # Exact-match key, unique per user, per workspace, or per owner agent for
     # an unfiled company-managed row (see the partial unique indexes).
-    key: Mapped[str] = mapped_column(
-        String(CORRELATION_KEY_MAX_LENGTH), nullable=False
-    )
+    key: Mapped[str] = mapped_column(String(CORRELATION_KEY_MAX_LENGTH), nullable=False)
 
     # Optional human-friendly label for the entry.
     label: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -170,13 +166,9 @@ class SharedState(Base):
 
     # Lifecycle status: "active" (live) or "resolved" (concluded). Resolved
     # entries drop out of active reads and are purged after a retention window.
-    status: Mapped[str] = mapped_column(
-        String(20), default=SHARED_STATE_ACTIVE_STATUS, nullable=False
-    )
+    status: Mapped[str] = mapped_column(String(20), default=SHARED_STATE_ACTIVE_STATUS, nullable=False)
     # When the entry was resolved (drives the retention sweep). NULL while active.
-    resolved_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # The run holding the entry as a lease: an ``AssignmentRun`` or,
     # for a background task with no run of its own, its ``SubAgentTask``,
@@ -185,9 +177,7 @@ class SharedState(Base):
     # entry over and the tick's release (``release_ended_run_holds``) clears
     # it, each with a dated note. No key, like ``work_items.claimed_by_run_id``:
     # the run is read by id and a purged run reads as ended.
-    held_by_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    held_by_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Lifecycle (#11696): what ends the entry, so the platform retires it.
     # ``is_lease``: created by a ``hold="take"`` to hold a lease; resolved when
@@ -213,9 +203,7 @@ class SharedState(Base):
     # Append-only annotation log: [{"at": iso, "agent_id": str|None, "note": str}].
     notes: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

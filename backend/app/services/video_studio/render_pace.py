@@ -663,7 +663,9 @@ class PaceWatch:
         if not self.slow:
             if not self.neighbours or self.recent_cpus is None:
                 return status
-            return f"{status} - {share_words(self.recent_cpus, self.cpus, self.recent_share, self.neighbours)}"[:STAGE_ROOM]
+            return f"{status} - {share_words(self.recent_cpus, self.cpus, self.recent_share, self.neighbours)}"[
+                :STAGE_ROOM
+            ]
         found = self.breakdown()
         if found is None:
             return status

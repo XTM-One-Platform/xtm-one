@@ -53,7 +53,9 @@ def test_a_window_scroll_is_paced_on_the_offsets_its_keyframes_painted(tmp_path,
         raise AssertionError("a window's keyframes say what they painted: nothing is read off their pixels")
 
     monkeypatch.setattr(scroll_pacing, "register", unread)
-    paced = scroll_pacing.pace(frames, events, workdir=str(tmp_path), fps=30, pixel_ratio=RATIO, painted=_painted(frames))
+    paced = scroll_pacing.pace(
+        frames, events, workdir=str(tmp_path), fps=30, pixel_ratio=RATIO, painted=_painted(frames)
+    )
     [scroll] = events[0]["scrolls"]
     assert scroll["paced"] and scroll["offsets"] == "painted" and scroll["fps"] == 30.0
     during = [(t, name) for t, name in paced.frames if START <= t < END]
@@ -105,7 +107,9 @@ async def test_the_screencast_keeps_the_offset_each_frame_painted(tmp_path):
     data = base64.b64encode(buffer.getvalue()).decode()
     screencast = capture._Screencast(_Session(), str(tmp_path), max_frames=10)
     screencast.t_start = time.time()
-    screencast._on_frame({"sessionId": 1, "data": data, "metadata": {"timestamp": time.time(), "scrollOffsetY": 1240.5}})
+    screencast._on_frame(
+        {"sessionId": 1, "data": data, "metadata": {"timestamp": time.time(), "scrollOffsetY": 1240.5}}
+    )
     screencast._on_frame({"sessionId": 2, "data": data, "metadata": {"timestamp": time.time()}})
     await screencast.stop()
     first, second = (name for _t, name in screencast.frames)
@@ -146,5 +150,9 @@ async def test_the_wheel_turns_on_a_60_hz_clock_over_the_step_s_seconds():
 
 def test_a_scroll_step_without_seconds_takes_its_pace_s_speed():
     assert capture.scroll_seconds(2000, "natural") == pytest.approx(2000 / 1500)
-    assert capture.scroll_seconds(2000, "fast") < capture.scroll_seconds(2000, "natural") < capture.scroll_seconds(2000, "slow")
+    assert (
+        capture.scroll_seconds(2000, "fast")
+        < capture.scroll_seconds(2000, "natural")
+        < capture.scroll_seconds(2000, "slow")
+    )
     assert capture.scroll_seconds(50, "slow") == 0.35 and capture.scroll_seconds(20000, "slow") == 4.0

@@ -90,9 +90,7 @@ class A2AExposure(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     agent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("agents.id", ondelete="CASCADE"),
@@ -102,9 +100,7 @@ class A2AExposure(Base):
 
     # Opaque, and minted fresh on every exposure - never derived from the
     # agent's UUID, and never reused across rows even after revocation.
-    card_token: Mapped[str] = mapped_column(
-        String(64), unique=True, nullable=False, index=True
-    )
+    card_token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
 
     # The identity external work executes as, mirroring
     # ``Assignment.run_as_user_id`` - the platform's existing answer for
@@ -156,9 +152,7 @@ class A2AExposure(Base):
     # ``integration_bindings`` — the same Tools-tab mechanism as every other
     # integration — and resolved per request from the agent, so it needs no
     # exposure-side mirror that could drift.
-    revoked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     # The per-exposure opt-in of #2202, off by default: a partner's task on
@@ -179,9 +173,7 @@ class A2AExposure(Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -214,9 +206,7 @@ class A2AContext(Base):
         Index("ix_a2a_contexts_client_id_ctx", "client_id", "id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # The registration that created it. Not a foreign key for the same reason
     # A2ATask.client_id is not: a registration is identified by its OAuth
@@ -242,9 +232,7 @@ class A2AContext(Base):
         index=True,
     )
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -267,9 +255,7 @@ class A2APushConfig(Base):
 
     __tablename__ = "a2a_push_configs"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     task_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("a2a_tasks.id", ondelete="CASCADE"),
@@ -291,14 +277,10 @@ class A2APushConfig(Base):
     auth_scheme: Mapped[str | None] = mapped_column(String(40), nullable=True)
     auth_credentials: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    delivery_state: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="pending"
-    )
+    delivery_state: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -330,9 +312,7 @@ class A2ATask(Base):
         Index("ix_a2a_tasks_client_id_task", "client_id", "id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # The context this task belongs to. No default: a random identifier would
     # satisfy the column and point at no context row, which is exactly the
     # grouping-nothing state this replaced.
@@ -364,9 +344,7 @@ class A2ATask(Base):
     # Which agent produced the answer, when a transfer moved it off the agent
     # the partner addressed. NULL means no transfer, never "unknown". No FK:
     # deleting the agent later must neither erase the attribution nor block.
-    responding_agent_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    responding_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     message_id: Mapped[str] = mapped_column(String(128), nullable=False)
     # What the partner spoke when it submitted. Recorded rather than
@@ -381,24 +359,18 @@ class A2ATask(Base):
     # Cancellation must cross replicas: the request cancelling a task rarely
     # lands on the replica running it, so the in-process asyncio event alone
     # would silently do nothing.
-    cancel_requested_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Reaper bookkeeping. A run whose replica died leaves a stale heartbeat;
     # without this the task stays pollable forever.
-    lease_heartbeat_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, index=True
-    )
+    lease_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     reaped: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # Set once the task's terminal state has been published and its callbacks
     # told. Recorded rather than derived: "have we said this yet" is not a fact
     # about the task's state, and without it the sweep that catches a missed
     # announcement would repeat it every minute.
-    terminal_announced_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    terminal_announced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     #: What this task asked its caller, while the run that asked is over.
     #: Set makes the task report ``input-required``; cleared by the answer.
@@ -407,13 +379,9 @@ class A2ATask(Base):
     caller_question: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Rounds of clarification this task has had. Bounded: two agents can ask
     #: each other for precision indefinitely, and neither gets bored.
-    clarification_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=text("0")
-    )
+    clarification_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -527,9 +495,7 @@ class A2AIntegrationSettings(Base):
 
     __tablename__ = "a2a_integration_settings"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # Unique: one settings row per integration. CASCADE is FR-008 — deleting
     # the integration removes its credentials and this row in one act, so no
     # orphan verdict can outlive the registration it describes.
@@ -550,14 +516,10 @@ class A2AIntegrationSettings(Base):
     # follows it (``error`` while ``credential_error_code`` is set), so a
     # rejected credential is visible on the integration, not only on its
     # per-card targets. Never a secret: a code, the mint's error text, times.
-    last_token_minted_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_token_minted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     credential_error_code: Mapped[str | None] = mapped_column(String(48), nullable=True)
     credential_error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
-    credential_error_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    credential_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Inbound ``oauth_a2a`` only: the last token request this integration's
     # credential refused (#105), shown to its managers so an operator can tell
@@ -635,9 +597,7 @@ OUTCOME_STILL_RUNNING = "still_running"
 MECHANISM_ASKED = "asked"
 MECHANISM_CALLED_BACK = "called_back"
 
-DELEGATION_MECHANISMS: frozenset[str] = frozenset(
-    {MECHANISM_ASKED, MECHANISM_CALLED_BACK}
-)
+DELEGATION_MECHANISMS: frozenset[str] = frozenset({MECHANISM_ASKED, MECHANISM_CALLED_BACK})
 
 
 class A2AClientTarget(Base):
@@ -665,9 +625,7 @@ class A2AClientTarget(Base):
 
     __tablename__ = "a2a_client_targets"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # CASCADE for the same reason the settings row cascades (FR-008): deleting
     # the integration retires the credential and everything verified under it
     # in one act, so no verdict outlives the registration it describes.
@@ -695,9 +653,7 @@ class A2AClientTarget(Base):
     # refused, so a partner cannot move us mid-life (FR-034).
     pinned_origin: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Recorded, never defaulted at request time (FR-023).
-    agreed_protocol_version: Mapped[str | None] = mapped_column(
-        String(16), nullable=True
-    )
+    agreed_protocol_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # Which A2A binding ``invocation_url`` speaks - JSONRPC or HTTP+JSON.
     # Stored beside the endpoint because it is the same decision: a card
     # declares a SET of interfaces, and the one verification chose is an
@@ -713,9 +669,7 @@ class A2AClientTarget(Base):
     # scheme, input and output content types, signature presence. What
     # "materially changed" is computed against (FR-019).
     card_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    accepted_card_fingerprint: Mapped[str | None] = mapped_column(
-        String(64), nullable=True
-    )
+    accepted_card_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     signature_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     # Fail-closed default. A row exists before verification, so a registration
@@ -726,9 +680,7 @@ class A2AClientTarget(Base):
         String(16), nullable=False, default=USABILITY_UNUSABLE, server_default=text("'unusable'")
     )
     unusable_reason: Mapped[str | None] = mapped_column(String(48), nullable=True)
-    last_verified_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Operator-facing detail. Never a credential value: it is rendered in the
     # UI and written to the audit trail (FR-004).
     last_verification_error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -739,9 +691,7 @@ class A2AClientTarget(Base):
     consecutive_transient_failures: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
-    circuit_open_until: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    circuit_open_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_failure_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     # Where this partner said it lists the agents our credential reaches, from
@@ -830,9 +780,7 @@ class A2ADelegation(Base):
         Index("ix_a2a_delegations_run", "run_ref"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # The partner. Attribution keys on what was recorded HERE at submission
     # time and is never inferred from the agent's current bindings — two
     # registrations may be bound to one agent and would otherwise each report
@@ -893,9 +841,7 @@ class A2ADelegation(Base):
     # running, and a callback that finally arrives is the answer the caller was
     # promised rather than a contradiction. This column is what lets the
     # callback route tell the two timeouts apart.
-    abandoned_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    abandoned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # When an abandoned row was made outstanding again by a partner that
     # finally spoke. The floor measures SILENCE, and ``submitted_at`` is older
     # than the abandonment cutoff by definition for any row that reached this
@@ -903,9 +849,7 @@ class A2ADelegation(Base):
     # callback re-opened seconds ago, and every retry of the partner's
     # delivery starts the loop again. ``submitted_at`` stays immutable: it is
     # what the history renders as the submission time.
-    reopened_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # When this side decided to cancel the partner's task. Telling the partner
     # is detached (N partners are N network calls, off the path that asked),
     # so this is written before any partner is called - for a run tree in the
@@ -914,9 +858,7 @@ class A2ADelegation(Base):
     # once the row concludes, like ``abandoned_at``: it is what a collect or a
     # callback that raced the cancel reads to leave the cancelled caller alone.
     # Distinct from abandonment, which cancels nothing.
-    cancel_pending_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    cancel_pending_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Minted per delegation when a callback is registered, and presented back
     # by the partner. Encrypted at rest like every other partner credential,
     # and never reused across delegations — a leaked one exposes one exchange.
@@ -935,12 +877,8 @@ class A2ADelegation(Base):
     # attempt that published the row holds it while it polls. The partner has
     # its 200 and will not call again, so whoever releases the claim collects
     # rather than leaving an answer that is already waiting to the floor.
-    callback_seen_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    callback_claimed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    callback_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    callback_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     conversation_ref: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("conversations.id", ondelete="CASCADE"),
@@ -953,12 +891,8 @@ class A2ADelegation(Base):
     # How many ``input-required`` round trips this exchange took. NOT a limit
     # — the run's existing budgets bound it (FR-048) — but the number that
     # makes turn-farming visible rather than merely bounded.
-    continuation_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=text("0")
-    )
+    continuation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
-    terminal_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    terminal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

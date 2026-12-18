@@ -63,10 +63,7 @@ def upgrade() -> None:
         op.execute("ALTER TABLE integrations ADD COLUMN IF NOT EXISTS tool_slug VARCHAR(32)")
     while True:
         rows = conn.execute(
-            sa.text(
-                "SELECT id, provider, name FROM integrations "
-                "WHERE tool_slug IS NULL ORDER BY id LIMIT :limit"
-            ),
+            sa.text("SELECT id, provider, name FROM integrations WHERE tool_slug IS NULL ORDER BY id LIMIT :limit"),
             {"limit": _BATCH_SIZE},
         ).fetchall()
         if not rows:

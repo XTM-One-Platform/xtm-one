@@ -37,12 +37,7 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
 
-_REVISION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "o1crq2opencrq1_rename_opengrc_to_opencrq.py"
-)
+_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "o1crq2opencrq1_rename_opengrc_to_opencrq.py"
 _OLD = "opengrc-assistant"
 _NEW = "opencrq-assistant"
 
@@ -132,9 +127,7 @@ async def _count(engine: AsyncEngine, model) -> int:
         return (await db.execute(select(func.count()).select_from(model))).scalar_one()
 
 
-async def _assert_refused(
-    engine: AsyncEngine, duplicate_id: uuid.UUID, historical_id: uuid.UUID, reason: str
-) -> None:
+async def _assert_refused(engine: AsyncEngine, duplicate_id: uuid.UUID, historical_id: uuid.UUID, reason: str) -> None:
     with pytest.raises(RuntimeError) as excinfo:
         await _rename(engine)
     message = str(excinfo.value)
@@ -157,10 +150,10 @@ async def test_a_freshly_seeded_duplicate_is_cleared_and_the_history_keeps_its_r
             # is only right while the seeder marks the bindings it writes.
             await seed_builtin_intent_bindings(db, platform_mode="xtm_one")
             seeded = (
-                await db.execute(
-                    select(IntentBinding.is_builtin).where(IntentBinding.agent_id == duplicate)
-                )
-            ).scalars().all()
+                (await db.execute(select(IntentBinding.is_builtin).where(IntentBinding.agent_id == duplicate)))
+                .scalars()
+                .all()
+            )
         assert seeded, "the seeder wrote no intent binding for the duplicate built-in"
         assert all(flag is True for flag in seeded)
 
@@ -246,9 +239,7 @@ async def test_an_intent_binding_with_no_marker_counts_as_history():
     """
     async with _temp_database() as engine:
         async with engine.begin() as conn:
-            await conn.execute(
-                text("ALTER TABLE intent_bindings ALTER COLUMN is_builtin DROP NOT NULL")
-            )
+            await conn.execute(text("ALTER TABLE intent_bindings ALTER COLUMN is_builtin DROP NOT NULL"))
         async with AsyncSession(engine) as db:
             historical, _, _ = await _historical_agent(db)
             duplicate = await _agent(db, _NEW)
@@ -304,10 +295,7 @@ async def test_a_reference_through_names_that_need_quoting_counts_as_history():
     async with _temp_database() as engine:
         async with engine.begin() as conn:
             await conn.execute(
-                text(
-                    'CREATE TABLE "LegacyAgentLinks" '
-                    '(id serial PRIMARY KEY, "agentId" uuid REFERENCES agents (id))'
-                )
+                text('CREATE TABLE "LegacyAgentLinks" (id serial PRIMARY KEY, "agentId" uuid REFERENCES agents (id))')
             )
         async with AsyncSession(engine) as db:
             historical, _, _ = await _historical_agent(db)

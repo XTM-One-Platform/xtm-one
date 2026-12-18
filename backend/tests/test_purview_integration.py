@@ -126,9 +126,7 @@ def test_account_name_kwarg_overrides_token_field():
 def test_map_base_url_normalizes_account_forms():
     assert map_base_url("acme") == "https://acme.purview.azure.com"
     assert map_base_url("acme.purview.azure.com") == "https://acme.purview.azure.com"
-    assert (
-        map_base_url("https://acme.purview.azure.com/") == "https://acme.purview.azure.com"
-    )
+    assert map_base_url("https://acme.purview.azure.com/") == "https://acme.purview.azure.com"
     assert map_base_url("") == ""
 
 
@@ -139,9 +137,7 @@ def test_map_base_url_normalizes_account_forms():
 
 def test_build_tools_full_surface_both_token_shapes():
     app_only = build_tools(_APP_TOKEN, CallableToolExecutor())
-    delegated = build_tools(
-        "__oauth__", CallableToolExecutor(), token_acquirer=_fake_acquirer
-    )
+    delegated = build_tools("__oauth__", CallableToolExecutor(), token_acquirer=_fake_acquirer)
     assert len(app_only) == len(delegated)
     assert len(app_only) >= 33
     names = {t.name for t in app_only}
@@ -194,12 +190,7 @@ def test_tool_priorities_sort_reads_before_writes_before_destructive():
 
 
 def test_next_skiptoken_extracts_token_from_nextlink():
-    data = {
-        "@odata.nextLink": (
-            "https://graph.microsoft.com/v1.0/security/cases/"
-            "ediscoveryCases?$skiptoken=ABC123"
-        )
-    }
+    data = {"@odata.nextLink": ("https://graph.microsoft.com/v1.0/security/cases/ediscoveryCases?$skiptoken=ABC123")}
     assert next_skiptoken(data) == "ABC123"
     assert next_skiptoken({}) == ""
 
@@ -233,9 +224,7 @@ def _patch_map(monkeypatch, *, resp: _FakeResp | None = None, err: str | None = 
 
 @pytest.mark.asyncio
 async def test_create_ediscovery_case_posts_display_name(monkeypatch):
-    calls = _patch_graph(
-        monkeypatch, resp=_FakeResp(201, {"id": "case-1", "displayName": "Matter A"})
-    )
+    calls = _patch_graph(monkeypatch, resp=_FakeResp(201, {"id": "case-1", "displayName": "Matter A"}))
     handler = _handlers()["create_purview_ediscovery_case"]
     result = await handler(display_name="Matter A", external_id="EXT-9")
 
@@ -277,9 +266,7 @@ async def test_manage_custodian_add_requires_email(monkeypatch):
 async def test_manage_search_estimate_statistics_posts(monkeypatch):
     calls = _patch_graph(monkeypatch)
     handler = _handlers()["manage_purview_ediscovery_search"]
-    result = await handler(
-        action="estimate_statistics", case_id="case-1", search_id="s-1"
-    )
+    result = await handler(action="estimate_statistics", case_id="case-1", search_id="s-1")
     assert calls[0]["method"] == "post"
     assert calls[0]["path"].endswith("/searches/s-1/estimateStatistics")
     assert "async" in result.lower()
@@ -292,13 +279,8 @@ async def test_list_ediscovery_cases_formats_and_paginates(monkeypatch):
         resp=_FakeResp(
             200,
             {
-                "value": [
-                    {"id": "c1", "displayName": "Matter A", "status": "active"}
-                ],
-                "@odata.nextLink": (
-                    "https://graph.microsoft.com/v1.0/security/cases/"
-                    "ediscoveryCases?$skiptoken=NEXT"
-                ),
+                "value": [{"id": "c1", "displayName": "Matter A", "status": "active"}],
+                "@odata.nextLink": ("https://graph.microsoft.com/v1.0/security/cases/ediscoveryCases?$skiptoken=NEXT"),
             },
         ),
     )
@@ -344,9 +326,7 @@ async def test_list_audit_queries_windows_an_answer_graph_did_not_bound(monkeypa
 
 @pytest.mark.asyncio
 async def test_search_audit_log_posts_to_beta_endpoint(monkeypatch):
-    calls = _patch_graph(
-        monkeypatch, resp=_FakeResp(201, {"id": "q-1", "displayName": "search"})
-    )
+    calls = _patch_graph(monkeypatch, resp=_FakeResp(201, {"id": "q-1", "displayName": "search"}))
     handler = _handlers()["search_purview_audit_log"]
     result = await handler(
         start_date="2026-06-01T00:00:00Z",
@@ -408,9 +388,7 @@ def _sharing_record(rid: str, target: str, extra: str = "") -> dict:
 async def test_get_audit_records_returns_id_target_object_site_on_every_record(
     monkeypatch,
 ):
-    records = [
-        _sharing_record(f"rec-{i}", f"user{i}@partner.example") for i in range(5)
-    ]
+    records = [_sharing_record(f"rec-{i}", f"user{i}@partner.example") for i in range(5)]
     _patch_graph(
         monkeypatch,
         resp=_FakeResp(
@@ -418,8 +396,7 @@ async def test_get_audit_records_returns_id_target_object_site_on_every_record(
             {
                 "value": records,
                 "@odata.nextLink": (
-                    "https://graph.microsoft.com/beta/security/auditLog/queries/"
-                    "q-1/records?$skiptoken=PAGE2"
+                    "https://graph.microsoft.com/beta/security/auditLog/queries/q-1/records?$skiptoken=PAGE2"
                 ),
             },
         ),
@@ -488,8 +465,7 @@ def _patch_pages(monkeypatch, pages: list[list[dict]]):
         body: dict[str, Any] = {"value": pages[idx]}
         if idx + 1 < len(pages):
             body["@odata.nextLink"] = (
-                "https://graph.microsoft.com/beta/security/auditLog/queries/"
-                f"q-1/records?$skiptoken=P{idx + 1}"
+                f"https://graph.microsoft.com/beta/security/auditLog/queries/q-1/records?$skiptoken=P{idx + 1}"
             )
         return _FakeResp(200, body), None
 
@@ -558,9 +534,7 @@ async def test_get_audit_records_scan_cap_is_announced(monkeypatch):
 
     monkeypatch.setattr(audit, "_SCAN_MAX_RECORDS", 150)
     calls = _patch_pages(monkeypatch, _shuffled_pages(360, 150))
-    result = await _handlers()["get_purview_audit_records"](
-        query_id="q-1", order="newest_first", skiptoken="ignored"
-    )
+    result = await _handlers()["get_purview_audit_records"](query_id="q-1", order="newest_first", skiptoken="ignored")
     assert len(calls) == 1
     assert "INCOMPLETE: stopped at the 150-record scan cap" in result
     assert "skiptoken is not used with order or a time filter" in result
@@ -627,9 +601,7 @@ async def test_retention_labels_list_sends_no_top_3985(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_retention_label_builds_duration(monkeypatch):
-    calls = _patch_graph(
-        monkeypatch, resp=_FakeResp(201, {"id": "r1", "displayName": "5yr"})
-    )
+    calls = _patch_graph(monkeypatch, resp=_FakeResp(201, {"id": "r1", "displayName": "5yr"}))
     handler = _handlers(delegated=True)["create_purview_retention_label"]
     await handler(display_name="5yr", retention_days=1825)
     body = calls[0]["json"]
@@ -742,9 +714,7 @@ async def test_list_glossaries_handles_bare_array(monkeypatch):
     # The Atlas glossary endpoint returns a bare JSON array, not {value: []}.
     _patch_map(
         monkeypatch,
-        resp=_FakeResp(
-            200, [{"guid": "gl-1", "name": "Business Glossary", "terms": [{}, {}]}]
-        ),
+        resp=_FakeResp(200, [{"guid": "gl-1", "name": "Business Glossary", "terms": [{}, {}]}]),
     )
     handler = _handlers(account_name="acme")["list_purview_glossaries"]
     result = await handler()
@@ -898,8 +868,7 @@ async def test_purge_with_matching_counts_starts_recoverable_purge(monkeypatch):
         monkeypatch,
         estimate=_ESTIMATE,
         post_headers={
-            "Location": "https://graph.microsoft.com/v1.0/security/cases/"
-            "ediscoveryCases/case-1/operations/op-purge"
+            "Location": "https://graph.microsoft.com/v1.0/security/cases/ediscoveryCases/case-1/operations/op-purge"
         },
     )
     handler = _handlers()["manage_purview_ediscovery_search"]
@@ -949,9 +918,7 @@ async def test_purge_refused_without_prior_estimate(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_purge_refused_when_estimate_not_succeeded(monkeypatch):
-    calls = _patch_graph_sequence(
-        monkeypatch, estimate={**_ESTIMATE, "status": "running"}
-    )
+    calls = _patch_graph_sequence(monkeypatch, estimate={**_ESTIMATE, "status": "running"})
     handler = _handlers()["manage_purview_ediscovery_search"]
     result = await handler(
         action="purge",
@@ -1161,9 +1128,7 @@ def _patch_exchange(monkeypatch, rows: list[dict] | None = None, err: str | None
 async def test_block_sender_defaults_to_a_30_day_expiry(monkeypatch):
     calls = _patch_exchange(monkeypatch, rows=[{"Identity": "entry-1"}])
     handler = _handlers()["manage_tenant_allow_block_list"]
-    result = await handler(
-        action="block_sender", sender="Phisher@Example.com", notes="case 42"
-    )
+    result = await handler(action="block_sender", sender="Phisher@Example.com", notes="case 42")
     params = calls[0]["parameters"]
     assert calls[0]["cmdlet"] == "New-TenantAllowBlockListItems"
     assert params["ListType"] == "Sender"
@@ -1192,12 +1157,8 @@ async def test_block_sender_refuses_a_bad_sender_or_expiry(monkeypatch):
     calls = _patch_exchange(monkeypatch)
     handler = _handlers()["manage_tenant_allow_block_list"]
     assert "is required" in await handler(action="block_sender", sender="")
-    assert "not an email address" in await handler(
-        action="block_sender", sender="*@example.com"
-    )
-    assert "between 1 and" in await handler(
-        action="block_sender", sender="example.com", expiry_days=0
-    )
+    assert "not an email address" in await handler(action="block_sender", sender="*@example.com")
+    assert "between 1 and" in await handler(action="block_sender", sender="example.com", expiry_days=0)
     assert calls == []
 
 
@@ -1248,13 +1209,9 @@ async def test_exchange_invoke_posts_cmdlet_with_app_token(monkeypatch):
     monkeypatch.setattr(purview._common, "mint_app_token", _token)
     monkeypatch.setattr(purview._common, "safe_request", _request)
     client = PurviewClient(_APP_TOKEN)
-    rows, err = await client.exchange_invoke(
-        "New-TenantAllowBlockListItems", {"ListType": "Sender"}, "block sender"
-    )
+    rows, err = await client.exchange_invoke("New-TenantAllowBlockListItems", {"ListType": "Sender"}, "block sender")
     assert err is None
     assert rows == [{"Identity": "entry-1"}]
-    assert seen["url"] == (
-        "https://outlook.office365.com/adminapi/beta/tenant-1/InvokeCommand"
-    )
+    assert seen["url"] == ("https://outlook.office365.com/adminapi/beta/tenant-1/InvokeCommand")
     assert seen["json"]["CmdletInput"]["CmdletName"] == "New-TenantAllowBlockListItems"
     assert seen["headers"]["X-AnchorMailbox"].endswith("@tenant-1")

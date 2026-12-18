@@ -248,7 +248,9 @@ def _click(step: int, ta: float, x: float, y: float, w: float = 120.0, h: float 
 
 
 def _page_click(step: int, ta: float, x: float, y: float, w: float, h: float, before: str, after: str) -> dict:
-    return _click(step, ta, x, y, w, h, url_before=f"https://demo.example.com{before}", url=f"https://demo.example.com{after}")
+    return _click(
+        step, ta, x, y, w, h, url_before=f"https://demo.example.com{before}", url=f"https://demo.example.com{after}"
+    )
 
 
 #: A real take of a short demo, 1600x900: open the threats, search, open one, its Knowledge tab.
@@ -275,7 +277,17 @@ _BUSY_EVENTS = [
     *(
         _click(i + 1, 2.0 + 1.3 * i, x, y)
         for i, (x, y) in enumerate(
-            [(60, 120), (1300, 140), (700, 450), (100, 780), (1350, 760), (650, 200), (720, 260), (760, 320), (300, 500)]
+            [
+                (60, 120),
+                (1300, 140),
+                (700, 450),
+                (100, 780),
+                (1350, 760),
+                (650, 200),
+                (720, 260),
+                (760, 320),
+                (300, 500),
+            ]
         )
     ),
 ]
@@ -427,8 +439,12 @@ def test_a_short_demo_follows_its_steps(scenes):
     # A 10-second demo stayed static: the camera now opens wide, zooms in on the search,
     # backs out while the threat's page opens, and zooms in on its tab.
     recording = {"type": "recording", "take_id": TAKE_ID}
-    parsed = _spec(scenes=[recording] if scenes == "alone" else [{"type": "title", "title": "Hi", "duration": 3.0}, recording])
-    plan = timeline.plan(parsed, timeline.PlanMedia(takes={TAKE_ID: _take(_SHORT_DEMO, duration=13.4)}), fps=30, theme={})
+    parsed = _spec(
+        scenes=[recording] if scenes == "alone" else [{"type": "title", "title": "Hi", "duration": 3.0}, recording]
+    )
+    plan = timeline.plan(
+        parsed, timeline.PlanMedia(takes={TAKE_ID: _take(_SHORT_DEMO, duration=13.4)}), fps=30, theme={}
+    )
     scene = next(s for s in plan.document["scenes"] if s["type"] == "recording")
     frames, time_map = scene["camera"], [tuple(p) for p in scene["time_map"]]
     at = {e["step"]: timeline.map_inverse(time_map, e["ta"]) for e in _SHORT_DEMO}
@@ -453,7 +469,11 @@ def test_a_step_already_in_view_is_not_panned_to():
 
 def test_a_step_that_opens_another_page_shows_it_wide():
     opens = _page_click(1, 4.0, 700, 400, 120, 36, "/threats", "/threat/emotet")
-    events = [_click(0, 2.5, 650, 380), opens, _page_click(2, 7.0, 300, 150, 120, 36, "/threat/emotet", "/threat/emotet")]
+    events = [
+        _click(0, 2.5, 650, 380),
+        opens,
+        _page_click(2, 7.0, 300, 150, 120, 36, "/threat/emotet", "/threat/emotet"),
+    ]
     frames = _camera(events, idle="off")
     kinds = [(kind, start) for start, _, kind in _moves(frames)]
     assert [kind for kind, _ in kinds] == ["in", "out", "in", "out"]
@@ -529,7 +549,9 @@ def test_a_pace_and_a_move_length_time_the_camera():
     scale = 2.6 / calm.zoom_in
     assert (slow.zoom_in, slow.zoom_out, slow.pan) == pytest.approx((2.6, calm.zoom_out * scale, calm.pan * scale))
     first_zoom = {
-        seconds: next(end - start for start, end, kind in _moves(_camera(_CLICK_EVENTS, move_seconds=seconds)) if kind == "in")
+        seconds: next(
+            end - start for start, end, kind in _moves(_camera(_CLICK_EVENTS, move_seconds=seconds)) if kind == "in"
+        )
         for seconds in (0.8, 2.0)
     }
     assert first_zoom[2.0] > first_zoom[0.8]
@@ -664,7 +686,10 @@ def test_the_mix_takes_the_voice_stem_and_ducks_music_under_it():
 
 def test_a_bed_without_ducking_keeps_its_level():
     _inputs, graph = encoder.build_mix_filter(
-        duration=20.0, voice=encoder.VoiceTrack("stem.wav"), clips=[], music=encoder.MusicTrack("bed.wav", 0.4, 0.0, ((2.0, 5.0),))
+        duration=20.0,
+        voice=encoder.VoiceTrack("stem.wav"),
+        clips=[],
+        music=encoder.MusicTrack("bed.wav", 0.4, 0.0, ((2.0, 5.0),)),
     )
     assert "volume=0.400" in graph and "eval=frame" not in graph
 
@@ -801,7 +826,11 @@ def test_the_serialized_profile_never_carries_a_secret():
     profiles.save_storage_state(
         profile,
         {"cookies": [{"name": "sid", "value": "secret-cookie"}], "origins": []},
-        probe={"authenticated": True, "url": "https://demo.example.com/", "reason": "start_url renders the application"},
+        probe={
+            "authenticated": True,
+            "url": "https://demo.example.com/",
+            "reason": "start_url renders the application",
+        },
     )
     payload = profiles.serialize_profile(profile, can_manage=True)
     text = repr(payload)
@@ -834,7 +863,9 @@ def test_no_tool_takes_a_profile_credential():
         assert not {"password", "totp_secret"} & set(definition.input_schema.get("properties", {})), definition.name
     import inspect
 
-    assert not {"username", "password", "totp_secret"} & set(inspect.signature(executor.handler("save_browser_profile")).parameters)
+    assert not {"username", "password", "totp_secret"} & set(
+        inspect.signature(executor.handler("save_browser_profile")).parameters
+    )
 
 
 def test_a_typed_text_never_names_its_step_in_the_action_log():

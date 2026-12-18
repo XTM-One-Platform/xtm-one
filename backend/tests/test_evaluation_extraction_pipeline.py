@@ -110,9 +110,7 @@ def test_no_extractor_scores_the_raw_output_through_the_unchanged_path() -> None
         )
     )
 
-    assert json.dumps(through_the_seam, sort_keys=True) == json.dumps(
-        without_the_seam, sort_keys=True
-    )
+    assert json.dumps(through_the_seam, sort_keys=True) == json.dumps(without_the_seam, sort_keys=True)
     assert EXTRACTION_FAILED_KEY not in through_the_seam
     assert through_the_seam["classification.micro_prf"]["status"] == "scored"
     assert through_the_seam["classification.micro_prf"]["value"] == 100.0
@@ -172,9 +170,7 @@ def _tool_score(trace_list: list[dict[str, Any]], payload: str) -> dict[str, dic
             "type": "json_schema",
             "definition": {"type": "object", "properties": {"name": {"type": "string"}}},
         },
-        config=build_quality_config(
-            family="STRUCTURED_JSON", evaluation=None, dataset_refs=[payload]
-        ),
+        config=build_quality_config(family="STRUCTURED_JSON", evaluation=None, dataset_refs=[payload]),
         agent_id="agent-1",
     ).metric_results
 
@@ -527,15 +523,11 @@ SCENARIO = {
 
 
 def _classification(refs: list[str]):
-    return build_quality_config(
-        family="CLASSIFICATION", evaluation=None, dataset_refs=refs
-    )
+    return build_quality_config(family="CLASSIFICATION", evaluation=None, dataset_refs=refs)
 
 
 def _structured(refs: list[str]):
-    return build_quality_config(
-        family="STRUCTURED_JSON", evaluation=None, dataset_refs=refs
-    )
+    return build_quality_config(family="STRUCTURED_JSON", evaluation=None, dataset_refs=refs)
 
 
 def _schema(properties: dict[str, Any]) -> dict[str, Any]:
@@ -602,9 +594,7 @@ def _tool_case(extractor: dict, tool_name: str, payload: str) -> dict:
         reference=reference,
         # The answer itself is prose — the deliverable is only in the tool call.
         agent_output="I have created the artefact as requested.",
-        execution_details={
-            "traces": [traces.tool_trace(tool_name=tool_name, tool_output=payload)]
-        },
+        execution_details={"traces": [traces.tool_trace(tool_name=tool_name, tool_output=payload)]},
         output_schema=_schema({"name": {"type": "string"}}),
         config=_structured([reference]),
     ).metric_results
@@ -618,9 +608,7 @@ def _tool_case(extractor: dict, tool_name: str, payload: str) -> dict:
     ],
     ids=["dashboard-creator", "scenario-creator"],
 )
-def test_a_markdown_agent_scores_its_tool_payload(
-    extractor: dict[str, Any], tool_name: str, payload: str
-) -> None:
+def test_a_markdown_agent_scores_its_tool_payload(extractor: dict[str, Any], tool_name: str, payload: str) -> None:
     results = _tool_case(extractor, tool_name, payload)
     assert EXTRACTION_FAILED_KEY not in results
     assert results["json.field_accuracy"]["status"] == "scored"
@@ -655,9 +643,7 @@ def _record_score(*, extractor: dict[str, Any] | None, agent_output: str = OUTPU
         agent_output=agent_output,
         execution_details={"traces": []},
         output_schema=None,
-        config=build_quality_config(
-            family="CLASSIFICATION", evaluation=None, dataset_refs=[REFERENCE]
-        ),
+        config=build_quality_config(family="CLASSIFICATION", evaluation=None, dataset_refs=[REFERENCE]),
         agent_id="agent-1",
     )
 

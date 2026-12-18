@@ -75,9 +75,7 @@ WAIT_TOOL_NAMES = frozenset({WAIT_TOOL_NAME, CHECK_TASK_STATUS_TOOL_NAME})
 #: set (a drift here would make a partial wake wake on the wrong states).  It is
 #: what lets :func:`execute_wait` tell "one of several watched tasks finished"
 #: from "all of them did" without importing the sub-agent service.
-WAIT_TERMINAL_STATUSES = frozenset(
-    {"completed", "failed", "cancelled", "incomplete"}
-)
+WAIT_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "incomplete"})
 
 # ── Platform policy bounds ────────────────────────────────────────────────
 #: Longest single ``wait`` call, in seconds (platform default, admin-editable
@@ -284,8 +282,7 @@ def normalize_wait_policy_override(raw: object) -> dict[str, int | bool] | None:
     unknown = sorted(set(raw) - WAIT_POLICY_OVERRIDE_KEYS)
     if unknown:
         raise ValueError(
-            f"wait_policy: unknown key(s) {', '.join(unknown)}; "
-            f"allowed: {', '.join(sorted(WAIT_POLICY_OVERRIDE_KEYS))}"
+            f"wait_policy: unknown key(s) {', '.join(unknown)}; allowed: {', '.join(sorted(WAIT_POLICY_OVERRIDE_KEYS))}"
         )
     out: dict[str, int | bool] = {}
     for key in ("per_call_seconds", "total_seconds"):
@@ -788,9 +785,7 @@ async def execute_wait(
                     f"{_describe_statuses(until_ids, done_statuses)}. "
                     "Read the results and continue. " + _POST_WAIT_PROTOCOL
                 )
-                already_msg = await _with_extracts(
-                    already_msg, condition, until_ids
-                )
+                already_msg = await _with_extracts(already_msg, condition, until_ids)
                 return WaitResult(
                     message=already_msg,
                     reason=WAIT_REASON_ALREADY_DONE,
@@ -835,9 +830,7 @@ async def execute_wait(
                 f"No wait needed — {_describe_statuses(task_ids, statuses)}. "
                 "Read the results and continue. " + _POST_WAIT_PROTOCOL
             )
-            already_msg = await _with_extracts(
-                already_msg, condition, task_ids
-            )
+            already_msg = await _with_extracts(already_msg, condition, task_ids)
             return WaitResult(
                 message=already_msg,
                 reason=WAIT_REASON_ALREADY_DONE,
@@ -948,12 +941,8 @@ async def execute_wait(
             "elapsed": _float((carried or {}).get("elapsed"), 0.0) + elapsed,
         }
     if reason == WAIT_REASON_PARTIAL:
-        outcome = _format_partial(
-            task_ids, statuses, budget=budget, elapsed=reported
-        )
-        outcome = await _with_extracts(
-            outcome, condition, _finished_task_ids(task_ids, statuses)
-        )
+        outcome = _format_partial(task_ids, statuses, budget=budget, elapsed=reported)
+        outcome = await _with_extracts(outcome, condition, _finished_task_ids(task_ids, statuses))
     else:
         outcome = _format_outcome(
             requested=requested,
@@ -1122,17 +1111,14 @@ def _format_partial(
     if elapsed >= MIN_GRANTED_WAIT_SECONDS:
         lines.append(f"Waited {format_wait_duration(elapsed)}.")
     lines.append(
-        "Work you were waiting for finished while the rest is still running: "
-        f"{_describe_statuses(finished, statuses)}."
+        f"Work you were waiting for finished while the rest is still running: {_describe_statuses(finished, statuses)}."
     )
     if running:
         lines.append(f"Not yet finished: {_describe_statuses(running, statuses)}.")
     lines.append(_POST_PARTIAL_PROTOCOL)
     remaining_total = budget.remaining_total()
     if remaining_total > 0:
-        lines.append(
-            f"Remaining wait budget for this run: {format_wait_duration(remaining_total)}."
-        )
+        lines.append(f"Remaining wait budget for this run: {format_wait_duration(remaining_total)}.")
     # The prompt's start time is stale by the pause: hand back the live clock (#8660).
     lines.append(clock_sentence())
     return " ".join(lines)

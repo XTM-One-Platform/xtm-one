@@ -48,6 +48,7 @@ def custom_variables_on(monkeypatch):
         security_options, "security_option", lambda key: False if key == "disable_custom_variables" else original(key)
     )
 
+
 ROWS = {
     "columns": [{"key": "sev", "label": "Severity"}],
     "rows": [{"sev": "high"}, {"sev": "low"}, {"sev": "high"}],
@@ -107,7 +108,9 @@ async def _world():
             company = Agent(id=uuid.uuid4(), name="Company", user_id=None, is_company_managed=True)
             db.add_all([agent, muted, company])
             await db.flush()
-            private_job = Assignment(id=uuid.uuid4(), agent_id=agent.id, user_id=owner.id, name="Weekly", trigger_type="manual", prompt="go")
+            private_job = Assignment(
+                id=uuid.uuid4(), agent_id=agent.id, user_id=owner.id, name="Weekly", trigger_type="manual", prompt="go"
+            )
             company_job = Assignment(id=uuid.uuid4(), agent_id=company.id, user_id=None, is_company_managed=True, name="KEV", trigger_type="manual", prompt="go")  # fmt: skip
             db.add_all([private_job, company_job])
             await db.flush()
@@ -123,12 +126,18 @@ async def _world():
             db.add_all([plain, secret])
             await db.flush()
             sources = {
-                "priv": {"type": "assignment", "options": {"assignment_id": str(private_job.id), "shape": "number", "path": "open"}},
+                "priv": {
+                    "type": "assignment",
+                    "options": {"assignment_id": str(private_job.id), "shape": "number", "path": "open"},
+                },
                 "corp": {"type": "assignment", "options": {"assignment_id": str(company_job.id), "shape": "number"}},
                 "var": {"type": "variable", "options": {"variable_id": str(plain.id), "shape": "number"}},
                 "base": {"type": "static", "options": {"shape": "rows", "data": ROWS}},
                 "top": {"type": "derived", "options": {"extends": "base", "steps": [{"op": "top", "field": "sev"}]}},
-                "q": {"type": "ask", "options": {"agent_id": str(agent.id), "question": "How many open findings?", "shape": "number"}},
+                "q": {
+                    "type": "ask",
+                    "options": {"agent_id": str(agent.id), "question": "How many open findings?", "shape": "number"},
+                },
             }
             from app.services.dashboard_definition import validate_definition
 
@@ -263,7 +272,9 @@ def ask_runtime(monkeypatch):
     return runtime
 
 
-async def test_a_question_is_asked_as_the_viewer_and_its_answer_drawn_once_ready(dashboard_studio_enabled, ask_runtime) -> None:
+async def test_a_question_is_asked_as_the_viewer_and_its_answer_drawn_once_ready(
+    dashboard_studio_enabled, ask_runtime
+) -> None:
     async with _world() as (scratch, ids):
         before = await _read(scratch, ids.viewer, ids.dashboard, "q")
         async with _client(scratch.sessions, ids.viewer) as client:
@@ -271,7 +282,11 @@ async def test_a_question_is_asked_as_the_viewer_and_its_answer_drawn_once_ready
         running = await _read(scratch, ids.viewer, ids.dashboard, "q")
         other = await _read(scratch, ids.owner, ids.dashboard, "q")
         task_id = next(iter(ask_runtime.results))
-        ask_runtime.results[task_id] = {"status": "completed", "result": "37", "completed_at": "2026-10-25T10:00:00+00:00"}
+        ask_runtime.results[task_id] = {
+            "status": "completed",
+            "result": "37",
+            "completed_at": "2026-10-25T10:00:00+00:00",
+        }
         answered = await _read(scratch, ids.viewer, ids.dashboard, "q")
     assert before["code"] == "not_run"
     assert asked.json()["code"] == "running"
@@ -284,7 +299,9 @@ async def test_a_question_is_asked_as_the_viewer_and_its_answer_drawn_once_ready
     assert answered["data"] == {"value": 37.0, "change": None}
 
 
-async def test_asking_is_bounded_per_person_and_refused_when_the_count_cannot_be_kept(dashboard_studio_enabled, ask_runtime) -> None:
+async def test_asking_is_bounded_per_person_and_refused_when_the_count_cannot_be_kept(
+    dashboard_studio_enabled, ask_runtime
+) -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids.viewer) as client:
         url = f"/api/v1/custom-dashboards/{ids.dashboard}/data-sources/q/ask"
         codes = [(await client.post(url)).json()["code"] for _ in range(7)]
@@ -315,7 +332,10 @@ async def _write(scratch, user_id, dashboard_id, sid, source) -> httpx.Response:
         current = (await client.get(f"/api/v1/custom-dashboards/{dashboard_id}")).json()
         return await client.patch(
             f"/api/v1/custom-dashboards/{dashboard_id}",
-            json={"revision": current["revision"], "operations": [{"op": "set", "path": f"dataSources.{sid}", "value": source}]},
+            json={
+                "revision": current["revision"],
+                "operations": [{"op": "set", "path": f"dataSources.{sid}", "value": source}],
+            },
         )
 
 
@@ -323,11 +343,19 @@ async def _write(scratch, user_id, dashboard_id, sid, source) -> httpx.Response:
     ("make_source", "fragment"),
     [
         (lambda ids: {"type": "variable", "options": {"variable_id": str(ids.secret)}}, "a secret one never is"),
-        (lambda ids: {"type": "ask", "options": {"agent_id": str(ids.muted), "question": "q"}}, "not an agent you can chat with"),
-        (lambda ids: {"type": "assignment", "options": {"assignment_id": str(uuid.uuid4())}}, "not an assignment you can see"),
+        (
+            lambda ids: {"type": "ask", "options": {"agent_id": str(ids.muted), "question": "q"}},
+            "not an agent you can chat with",
+        ),
+        (
+            lambda ids: {"type": "assignment", "options": {"assignment_id": str(uuid.uuid4())}},
+            "not an assignment you can see",
+        ),
     ],
 )
-async def test_a_writer_points_a_source_only_at_what_they_reach(dashboard_studio_enabled, make_source, fragment) -> None:
+async def test_a_writer_points_a_source_only_at_what_they_reach(
+    dashboard_studio_enabled, make_source, fragment
+) -> None:
     async with _world() as (scratch, ids):
         response = await _write(scratch, ids.owner, ids.dashboard, "extra", make_source(ids))
     assert response.status_code == 422
@@ -345,7 +373,11 @@ async def test_an_admin_writer_gets_no_bypass(dashboard_studio_enabled) -> None:
             await db.commit()
             admin_dashboard = dashboard.id
         refused = await _write(
-            scratch, ids.admin, admin_dashboard, "extra", {"type": "variable", "options": {"variable_id": str(ids.plain)}}
+            scratch,
+            ids.admin,
+            admin_dashboard,
+            "extra",
+            {"type": "variable", "options": {"variable_id": str(ids.plain)}},
         )
     assert refused.status_code == 422
     assert "not a variable you can read" in refused.json()["detail"]
@@ -375,7 +407,9 @@ async def test_with_custom_variables_off_no_variable_is_read_or_added(dashboard_
     )
     async with _world() as (scratch, ids):
         read = await _read(scratch, ids.owner, ids.dashboard, "var")
-        written = await _write(scratch, ids.owner, ids.dashboard, "extra", {"type": "variable", "options": {"variable_id": str(ids.plain)}})
+        written = await _write(
+            scratch, ids.owner, ids.dashboard, "extra", {"type": "variable", "options": {"variable_id": str(ids.plain)}}
+        )
     assert read == {"status": "error", "shape": None, "data": None, "code": "unsupported"}
     assert written.status_code == 422
     assert "custom variables are disabled" in written.json()["detail"]
@@ -392,10 +426,18 @@ async def test_the_schema_route_reads_only_through_the_callers_own_integrations(
             theirs_id = theirs.id
         async with _client(scratch.sessions, ids.owner) as client:
             url = "/api/v1/custom-dashboards/platform-schema"
-            refused = await client.post(url, json={"source": "opencti", "integration_id": str(theirs_id), "kind": "entity_types"})
-            no_key = await client.post(url, json={"source": "opencti", "integration_id": str(theirs_id), "kind": "values"})
-            bad_key = await client.post(url, json={"source": "opencti", "integration_id": str(theirs_id), "kind": "values", "key": "a b"})
-            other = await client.post(url, json={"source": "splunk", "integration_id": str(theirs_id), "kind": "entity_types"})
+            refused = await client.post(
+                url, json={"source": "opencti", "integration_id": str(theirs_id), "kind": "entity_types"}
+            )
+            no_key = await client.post(
+                url, json={"source": "opencti", "integration_id": str(theirs_id), "kind": "values"}
+            )
+            bad_key = await client.post(
+                url, json={"source": "opencti", "integration_id": str(theirs_id), "kind": "values", "key": "a b"}
+            )
+            other = await client.post(
+                url, json={"source": "splunk", "integration_id": str(theirs_id), "kind": "entity_types"}
+            )
     assert refused.json() == {"status": "error", "items": [], "code": "integration_unavailable"}
     assert [r.status_code for r in (no_key, bad_key, other)] == [422, 422, 422]
 

@@ -53,7 +53,12 @@ MADE_FROM = kept_previews.KeptInputs("made-from-the-same-inputs", {"fig": "drawi
 
 async def _file(db, owner: User, name: str, description: str | None = None) -> FileAttachment:
     row = FileAttachment(
-        user_id=owner.id, filename=name, content_type="image/jpeg", size=3, s3_object_name=f"kept/{name}", source="video_render",
+        user_id=owner.id,
+        filename=name,
+        content_type="image/jpeg",
+        size=3,
+        s3_object_name=f"kept/{name}",
+        source="video_render",
         description=description,
     )
     db.add(row)
@@ -92,7 +97,9 @@ def stand_ins(monkeypatch, tmp_path):
         shutil.copyfile(source_path, out_path)
 
     async def probe(_path):
-        return encoder.MediaInfo(duration=24.8, width=1920, height=1080, fps=30.0, frame_count=744, has_audio=True, has_video=True)
+        return encoder.MediaInfo(
+            duration=24.8, width=1920, height=1080, fps=30.0, frame_count=744, has_audio=True, has_video=True
+        )
 
     async def nothing(*_args, **_kwargs):
         return None
@@ -117,7 +124,10 @@ async def _setup(scratch) -> dict:
         db.add(project)
         await db.flush()
         mp4 = await _file(db, owner, "brand-film-fig.mp4", "Preview of scene fig of the video Brand film")
-        frames = [await _file(db, owner, f"brand-film-fig-{name}.jpg", f"The {name} settled frame") for name in ("first", "mid", "last")]
+        frames = [
+            await _file(db, owner, f"brand-film-fig-{name}.jpg", f"The {name} settled frame")
+            for name in ("first", "mid", "last")
+        ]
         proof = await _file(db, owner, "brand-film-fig-voice.jpg", "A finding's frame")
         kept = VideoRender(
             project_id=project.id,
@@ -136,7 +146,14 @@ async def _setup(scratch) -> dict:
             checks={
                 "status": "findings",
                 "findings": [
-                    {"kind": "frozen", "severity": "warn", "at": 22.0, "scene_id": "fig", "message": "still 0.6 s", "data": {"frame_file_id": str(proof.id)}}
+                    {
+                        "kind": "frozen",
+                        "severity": "warn",
+                        "at": 22.0,
+                        "scene_id": "fig",
+                        "message": "still 0.6 s",
+                        "data": {"frame_file_id": str(proof.id)},
+                    }
                 ],
             },
             measured={"kept_as": MADE_FROM.digest, "frames_total": 744, "frames": 744, "seconds": 410.0},
@@ -147,13 +164,26 @@ async def _setup(scratch) -> dict:
         # Two insert scenes' previews, queued first in the video's lane: nothing of them is cached.
         inserts = []
         for scene_id in ("s1", "s3"):
-            row = VideoRender(project_id=project.id, user_id=owner.id, revision=4, quality="standard", status=JOB_PENDING, scene_id=scene_id)
+            row = VideoRender(
+                project_id=project.id,
+                user_id=owner.id,
+                revision=4,
+                quality="standard",
+                status=JOB_PENDING,
+                scene_id=scene_id,
+            )
             db.add(row)
             await db.flush()
             await jobs.enqueue(db, "render", row)
             inserts.append(row)
         await db.commit()
-        return {"owner": owner.id, "project": project.id, "kept": kept, "inserts": [row.id for row in inserts], "proof": proof.id}
+        return {
+            "owner": owner.id,
+            "project": project.id,
+            "kept": kept,
+            "inserts": [row.id for row in inserts],
+            "proof": proof.id,
+        }
 
 
 async def test_a_fully_cached_preview_is_served_before_the_insert_previews_queued_ahead_of_it(stand_ins) -> None:
@@ -198,12 +228,18 @@ async def test_a_fully_cached_preview_is_served_before_the_insert_previews_queue
                 assert insert.status == JOB_PENDING and insert.started_at is None
             # Its job is held behind the serve's grace: the lane's next claims are the insert previews.
             held = await db.get(OrchestrationExecution, served.execution_id)
-            assert held.state == "pending" and held.run_at > datetime.now(UTC) + timedelta(seconds=kept_previews.SERVE_GRACE_SECONDS - 60)
+            assert held.state == "pending" and held.run_at > datetime.now(UTC) + timedelta(
+                seconds=kept_previews.SERVE_GRACE_SECONDS - 60
+            )
         async with scratch.sessions() as db:
             claimed = await engine.claim_due(
                 db, adapter=jobs.PREVIEW_ADAPTER, worker_id="w1", limit=5, deal=VideoPreviewAdapter().deal_claims
             )
-            renders = (await db.execute(select(VideoRender).where(VideoRender.execution_id.in_([c.id for c in claimed])))).scalars().all()
+            renders = (
+                (await db.execute(select(VideoRender).where(VideoRender.execution_id.in_([c.id for c in claimed]))))
+                .scalars()
+                .all()
+            )
             assert {row.scene_id for row in renders} <= {"s1", "s3"} and renders
             await db.rollback()
         # Its answer says it first.

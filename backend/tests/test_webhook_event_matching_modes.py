@@ -332,9 +332,7 @@ def _serve(monkeypatch, *, integration=None, agents=(), assignments=()):
 
     monkeypatch.setattr(webhooks, "async_session", lambda: _Ctx())
     monkeypatch.setattr(webhooks, "enforce_rate_limit", AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None))
-    )
+    monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None)))
     monkeypatch.setattr(webhooks, "_try_verify_webhook_signature", lambda *a, **kw: None)
     monkeypatch.setattr(webhooks, "_verify_assignment_webhook_secret", lambda *a, **kw: None)
     monkeypatch.setattr(webhooks, "_clear_direct_webhook_drift_state", AsyncMock())
@@ -361,9 +359,7 @@ def _github(event: str, action: str = "") -> _Request:
 
 
 def _agent():
-    return SimpleNamespace(
-        id=uuid.uuid4(), name="Reviewer", enabled=True, user_id=None, integration_bindings={}
-    )
+    return SimpleNamespace(id=uuid.uuid4(), name="Reviewer", enabled=True, user_id=None, integration_bindings={})
 
 
 def _assignment(agent, trigger_type: str, config: dict):
@@ -408,9 +404,7 @@ def test_cached_provider_route(mode):
         has_agents=True,
         matchers=(selected, allow_list),
     )
-    sibling = webhooks._match_provider_assignments(
-        routing, "github", "pull_request_review.submitted"
-    )
+    sibling = webhooks._match_provider_assignments(routing, "github", "pull_request_review.submitted")
     own = webhooks._match_provider_assignments(routing, "github", "pull_request.opened")
     assert len(sibling) == (2 if _runs_on_sibling(mode) else 0)
     assert len(own) == 2
@@ -419,20 +413,14 @@ def test_cached_provider_route(mode):
 async def test_integration_url(mode, monkeypatch):
     agent = _agent()
     integration = SimpleNamespace(id=uuid.uuid4(), provider="github", extra_config_enc=None)
-    wf = _assignment(
-        agent, "integration_event", _config(mode, provider="github", event="pull_request")
-    )
+    wf = _assignment(agent, "integration_event", _config(mode, provider="github", event="pull_request"))
     trigger = _serve(monkeypatch, integration=integration, agents=[agent], assignments=[wf])
 
-    await webhooks.receive_integration_webhook(
-        str(integration.id), _github("pull_request_review", "submitted")
-    )
+    await webhooks.receive_integration_webhook(str(integration.id), _github("pull_request_review", "submitted"))
     assert trigger.await_count == (1 if _runs_on_sibling(mode) else 0)
 
     trigger.reset_mock()
-    await webhooks.receive_integration_webhook(
-        str(integration.id), _github("pull_request", "opened")
-    )
+    await webhooks.receive_integration_webhook(str(integration.id), _github("pull_request", "opened"))
     assert trigger.await_count == 1
 
 
@@ -442,9 +430,7 @@ async def test_integration_url_legacy_webhook_allow_list(mode, monkeypatch):
     wf = _assignment(agent, "webhook", _config(mode, path="github", events=["pull_request"]))
     trigger = _serve(monkeypatch, integration=integration, agents=[agent], assignments=[wf])
 
-    await webhooks.receive_integration_webhook(
-        str(integration.id), _github("pull_request_review", "submitted")
-    )
+    await webhooks.receive_integration_webhook(str(integration.id), _github("pull_request_review", "submitted"))
     assert trigger.await_count == (1 if _runs_on_sibling(mode) else 0)
 
 
@@ -481,22 +467,16 @@ async def test_hubspot_per_assignment(mode, monkeypatch):
     assert trigger.await_count == (1 if _runs_on_sibling(mode) else 0)
 
 
-@pytest.mark.parametrize(
-    "event,action", [("pull_request_review", "submitted"), ("ping", "")]
-)
+@pytest.mark.parametrize("event,action", [("pull_request_review", "submitted"), ("ping", "")])
 async def test_per_assignment_url(mode, monkeypatch, event, action):
     """A legacy trigger ran on every GitHub delivery to its dedicated URL,
     the ``ping`` sent when the webhook is created included, and still does."""
     agent = _agent()
     integration = SimpleNamespace(id=uuid.uuid4(), provider="github", extra_config_enc=None)
-    wf = _assignment(
-        agent, "integration_event", _config(mode, provider="github", event="pull_request")
-    )
+    wf = _assignment(agent, "integration_event", _config(mode, provider="github", event="pull_request"))
     trigger = _serve(monkeypatch, integration=integration, agents=[agent], assignments=[wf])
 
-    response = await webhooks.receive_assignment_webhook(
-        str(integration.id), str(wf.id), _github(event, action)
-    )
+    response = await webhooks.receive_assignment_webhook(str(integration.id), str(wf.id), _github(event, action))
     if _runs_on_sibling(mode):
         assert response["count"] == 1
     else:
@@ -509,9 +489,7 @@ async def test_direct_url(mode, monkeypatch):
     wf = _assignment(agent, "webhook", _config(mode, events=["pull_request"]))
     trigger = _serve(monkeypatch, agents=[agent], assignments=[wf])
 
-    await webhooks.receive_direct_assignment_webhook(
-        str(wf.id), _github("pull_request_review", "submitted")
-    )
+    await webhooks.receive_direct_assignment_webhook(str(wf.id), _github("pull_request_review", "submitted"))
     assert trigger.await_count == (1 if _runs_on_sibling(mode) else 0)
 
 

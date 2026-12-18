@@ -88,9 +88,7 @@ def test_case_option_uses_full_unicode_folding() -> None:
 def test_punctuation_strip_splits_rather_than_fuses() -> None:
     policy = ProseNormalizationPolicy(punctuation=PunctuationMode.strip)
     assert policy.tokenize("state-of-the-art") == ("state", "of", "the", "art")
-    assert ProseNormalizationPolicy().tokenize("state-of-the-art") == (
-        "state-of-the-art",
-    )
+    assert ProseNormalizationPolicy().tokenize("state-of-the-art") == ("state-of-the-art",)
 
 
 def test_punctuation_strip_covers_connector_punctuation() -> None:
@@ -155,9 +153,7 @@ def _compose(policy: ProseNormalizationPolicy, text: str) -> str:
     if policy.case is CaseMode.casefold:
         staged = staged.casefold()
     if policy.punctuation is PunctuationMode.strip:
-        staged = "".join(
-            " " if unicodedata.category(ch).startswith("P") else ch for ch in staged
-        )
+        staged = "".join(" " if unicodedata.category(ch).startswith("P") else ch for ch in staged)
     if policy.punctuation is PunctuationMode.edges:
         # The per-token rule is pinned case by case below; here, only that it applies to
         # each whitespace-delimited token and leaves the whitespace to the next stage.
@@ -172,9 +168,7 @@ _POLICIES = [
     ProseNormalizationPolicy(case=CaseMode.casefold),
     ProseNormalizationPolicy(punctuation=PunctuationMode.strip),
     ProseNormalizationPolicy(case=CaseMode.casefold, punctuation=PunctuationMode.edges),
-    ProseNormalizationPolicy(
-        punctuation=PunctuationMode.edges, whitespace=WhitespaceMode.preserve
-    ),
+    ProseNormalizationPolicy(punctuation=PunctuationMode.edges, whitespace=WhitespaceMode.preserve),
     ProseNormalizationPolicy(unicode_form=UnicodeForm.NFKC),
     ProseNormalizationPolicy(
         unicode_form=UnicodeForm.NFKD,
@@ -223,6 +217,7 @@ def test_apostrophised_words_split_under_strip(apostrophe: str) -> None:
 
 
 # ── tokenization: Unicode whitespace, zero-token input, script tradeoffs ──
+
 
 @pytest.mark.parametrize(
     "separator",
@@ -284,17 +279,13 @@ _EDGES = ProseNormalizationPolicy(punctuation=PunctuationMode.edges)
         ),
     ],
 )
-def test_punctuation_edges_trims_only_the_ends_of_each_token(
-    text: str, expected: tuple[str, ...]
-) -> None:
+def test_punctuation_edges_trims_only_the_ends_of_each_token(text: str, expected: tuple[str, ...]) -> None:
     """``edges`` trims what presents a token, never what identifies it."""
     assert _EDGES.tokenize(text) == expected
 
 
 def test_punctuation_edges_leaves_whitespace_to_the_whitespace_option() -> None:
-    policy = ProseNormalizationPolicy(
-        punctuation=PunctuationMode.edges, whitespace=WhitespaceMode.preserve
-    )
+    policy = ProseNormalizationPolicy(punctuation=PunctuationMode.edges, whitespace=WhitespaceMode.preserve)
     assert policy.normalize("a.  b,\n- c") == "a  b\n c"
 
 
@@ -405,16 +396,20 @@ def test_code_fences_are_ordinary_text() -> None:
 
 
 def test_link_text_is_not_extracted() -> None:
-    assert prose_required_phrase_coverage(
-        "see [the report](https://example.test)", ("the report",), _POLICY
-    ).value == 0.0
+    assert (
+        prose_required_phrase_coverage("see [the report](https://example.test)", ("the report",), _POLICY).value == 0.0
+    )
 
 
 def test_markup_phrase_matches_when_supplied_verbatim() -> None:
-    assert prose_required_phrase_coverage(
-        "see [the report](https://example.test)", ("[the report](https://example.test)",),
-        _POLICY,
-    ).value == 100.0
+    assert (
+        prose_required_phrase_coverage(
+            "see [the report](https://example.test)",
+            ("[the report](https://example.test)",),
+            _POLICY,
+        ).value
+        == 100.0
+    )
 
 
 # ── locale independence ──
@@ -560,8 +555,7 @@ POLICIES: list[ProseNormalizationPolicy] = [
 ]
 
 POLICY_IDS: list[str] = [
-    f"{p.unicode_form.value}-{p.case.value}-{p.punctuation.value}-{p.whitespace.value}"
-    for p in POLICIES
+    f"{p.unicode_form.value}-{p.case.value}-{p.punctuation.value}-{p.whitespace.value}" for p in POLICIES
 ]
 
 CORPUS: list[str] = [
@@ -599,9 +593,7 @@ def test_normalization_is_idempotent(policy: ProseNormalizationPolicy) -> None:
         assert policy.normalize(once) == once, text
 
 
-_SEQUENCE_METRICS = pytest.mark.parametrize(
-    "metric", [prose_token_prf, prose_rouge_l], ids=["token_prf", "rouge_l"]
-)
+_SEQUENCE_METRICS = pytest.mark.parametrize("metric", [prose_token_prf, prose_rouge_l], ids=["token_prf", "rouge_l"])
 
 
 @_SEQUENCE_METRICS
@@ -679,10 +671,7 @@ def test_reported_presence_implies_contiguous_subsequence() -> None:
             tokens = policy.tokenize(text)
             phrase_tokens = policy.tokenize(phrase)
             present = detail_list(result, "matched") == [policy.normalize(phrase)]
-            windows = [
-                tuple(tokens[i : i + len(phrase_tokens)])
-                for i in range(len(tokens) - len(phrase_tokens) + 1)
-            ]
+            windows = [tuple(tokens[i : i + len(phrase_tokens)]) for i in range(len(tokens) - len(phrase_tokens) + 1)]
             assert present == (tuple(phrase_tokens) in windows), (text, phrase)
 
 
@@ -705,9 +694,7 @@ def test_total_equals_matched_plus_unmatched(policy: ProseNormalizationPolicy) -
 _STAGES: dict[str, Callable[[str], str]] = {
     "unicode_form": lambda text: unicodedata.normalize("NFKC", text),
     "case": str.casefold,
-    "punctuation": lambda text: "".join(
-        " " if unicodedata.category(ch).startswith("P") else ch for ch in text
-    ),
+    "punctuation": lambda text: "".join(" " if unicodedata.category(ch).startswith("P") else ch for ch in text),
     "whitespace": lambda text: " ".join(text.split()),
 }
 
@@ -766,9 +753,7 @@ def test_no_other_stage_order_reproduces_the_documented_one(order: tuple[str, ..
     stage that breaks the commutation fails here.
     """
     witnesses = [
-        text
-        for text in _ORDER_CORPUS
-        if _apply_in_order(order, text) != _apply_in_order(_DOCUMENTED_ORDER, text)
+        text for text in _ORDER_CORPUS if _apply_in_order(order, text) != _apply_in_order(_DOCUMENTED_ORDER, text)
     ]
 
     if order in _COMMUTING_ORDERS:
@@ -777,9 +762,7 @@ def test_no_other_stage_order_reproduces_the_documented_one(order: tuple[str, ..
 
     assert witnesses, f"no input in _ORDER_CORPUS discriminates {order}"
     for text in witnesses:
-        assert _ALL_STAGES_POLICY.normalize(text) == _apply_in_order(
-            _DOCUMENTED_ORDER, text
-        )
+        assert _ALL_STAGES_POLICY.normalize(text) == _apply_in_order(_DOCUMENTED_ORDER, text)
 
 
 @pytest.mark.parametrize("text", _ORDER_CORPUS)

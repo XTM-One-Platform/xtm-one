@@ -106,9 +106,7 @@ def performance_catalog() -> list[dict]:
 
     units = performance_units()
     # The package's own label, as on the quality half, never one spelled from the key.
-    labels = {
-        d.key: d.label for d in _registry_module.registry().definitions if d.half == "performance"
-    }
+    labels = {d.key: d.label for d in _registry_module.registry().definitions if d.half == "performance"}
     return [
         {
             "key": key,

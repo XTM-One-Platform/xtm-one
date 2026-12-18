@@ -35,7 +35,12 @@ _RECORD = {
     "motion_ssim": 0.61,
     "camera_motion": 0.04,
     "frame_change": 0.22,
-    "stabilisation": {"applied": True, "raw_motion": 0.09, "residual_motion": 0.02, "unstabilised_file_id": FAILED_FILE},
+    "stabilisation": {
+        "applied": True,
+        "raw_motion": 0.09,
+        "residual_motion": 0.02,
+        "unstabilised_file_id": FAILED_FILE,
+    },
     "text_check": {"checked": True, "words": ["Filigran"], "unreadable": []},
 }
 
@@ -75,7 +80,9 @@ def _executor(monkeypatch, shot: VideoClip):
 
 def _job(monkeypatch, shot: VideoClip) -> dict:
     executor = _executor(monkeypatch, shot)
-    result = asyncio.run(executor.execute_tool(ToolCall(id="j", name="get_video_jobs", arguments={"clip_ids": [CLIP_ID]})))
+    result = asyncio.run(
+        executor.execute_tool(ToolCall(id="j", name="get_video_jobs", arguments={"clip_ids": [CLIP_ID]}))
+    )
     assert not result.is_error, result.content
     head = json.loads(result.content.split("\n\n", 1)[0])
     return head["jobs"][0]
@@ -95,7 +102,11 @@ def test_a_shot_made_in_the_background_carries_its_saved_checks(monkeypatch):
     # The job's own fields are unchanged (added, none removed).
     assert (job["kind"], job["status"], job["id"]) == ("clip", "ready", CLIP_ID)
     checks = job["checks"]
-    assert (checks["first_frame_file_id"], checks["mid_frame_file_id"], checks["last_frame_file_id"]) == (FIRST, MID, LAST)
+    assert (checks["first_frame_file_id"], checks["mid_frame_file_id"], checks["last_frame_file_id"]) == (
+        FIRST,
+        MID,
+        LAST,
+    )
     assert checks["frame_qc"] == {"motion_ssim": 0.61, "camera_motion": 0.04, "frame_change": 0.22}
     # The stabilisation as the inline answer says it: the un-stabilised take said kept, never named.
     assert checks["stabilisation"] == {
@@ -111,7 +122,9 @@ def test_a_shot_made_in_the_background_carries_its_saved_checks(monkeypatch):
 
 def test_the_block_equals_what_an_inline_completion_answers(monkeypatch):
     """One helper builds both answers: the inline outcome's check keys are the job's ``checks`` keys."""
-    shot = VideoClip(id=uuid.UUID(CLIP_ID), user_id=USER_ID, status=JOB_READY, model="m", params={"frame_qc": dict(_RECORD)})
+    shot = VideoClip(
+        id=uuid.UUID(CLIP_ID), user_id=USER_ID, status=JOB_READY, model="m", params={"frame_qc": dict(_RECORD)}
+    )
     checks = _job(monkeypatch, shot)["checks"]
     # The inline answer's keys (test_video_studio_job_state._SHAPE) less the ones about the call itself.
     assert set(checks) == {

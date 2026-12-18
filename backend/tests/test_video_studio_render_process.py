@@ -270,6 +270,7 @@ async def test_a_cancelled_render_says_cancelled(row):
 
 async def test_a_render_replaced_while_its_process_went_down_stays_replaced(row, monkeypatch):
     """The row read in progress, cancelled by a newer render before the failure is written."""
+
     async def load(kind, job_id):
         loaded = SimpleNamespace(status=row.status)
         row.status = JOB_CANCELLED  # replaced right after the read

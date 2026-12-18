@@ -73,9 +73,7 @@ def _strip_in_value(value: Any, missing: set[str], removed: list[str]) -> Any:
     return value
 
 
-def _strip_node(
-    node: dict[str, Any], missing: set[str], removed: list[str]
-) -> dict[str, Any]:
+def _strip_node(node: dict[str, Any], missing: set[str], removed: list[str]) -> dict[str, Any]:
     """Return *node* with references to *missing* nodes removed from its config.
 
     Only fields the catalog declares as variable-capable are touched — a
@@ -86,15 +84,12 @@ def _strip_node(
     if not fields:
         return node
     stripped = {
-        key: (_strip_in_value(value, missing, removed) if key in fields else value)
-        for key, value in config.items()
+        key: (_strip_in_value(value, missing, removed) if key in fields else value) for key, value in config.items()
     }
     return {**node, "config": stripped}
 
 
-def split_graph(
-    graph: dict[str, Any], node_ids: list[str]
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def split_graph(graph: dict[str, Any], node_ids: list[str]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Split *graph* on *node_ids*.
 
     Returns ``(parent_graph, child_graph, report)``. Neither input nor output
@@ -134,13 +129,9 @@ def split_graph(
     outsiders = present - selected
 
     removed_from_child: list[str] = []
-    stripped_child_nodes = [
-        _strip_node(node, outsiders, removed_from_child) for node in child_nodes
-    ]
+    stripped_child_nodes = [_strip_node(node, outsiders, removed_from_child) for node in child_nodes]
     removed_from_parent: list[str] = []
-    stripped_parent_nodes = [
-        _strip_node(node, selected, removed_from_parent) for node in parent_nodes
-    ]
+    stripped_parent_nodes = [_strip_node(node, selected, removed_from_parent) for node in parent_nodes]
 
     viewport = {"x": 0, "y": 0, "zoom": 1}
     parent_graph = {
@@ -185,9 +176,7 @@ def _sanitize_param_name(ref: str, taken: set[str]) -> str:
     return name
 
 
-def collapse_graph(
-    graph: dict[str, Any], node_ids: list[str]
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def collapse_graph(graph: dict[str, Any], node_ids: list[str]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Collapse *node_ids* into a sub-flow, leaving a wired ``flow.call``.
 
     The execution contract detach could not offer now exists, so this is the
@@ -206,10 +195,17 @@ def collapse_graph(
     child_nodes = [n for n in nodes if n.get("id") in selected]
     parent_nodes = [n for n in nodes if n.get("id") not in selected]
     if not child_nodes:
-        return graph, {"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}}, {
-            "nodes_detached": 0, "edges_detached": 0, "edges_dropped": 0,
-            "references_removed": [], "parent_references_removed": [],
-        }
+        return (
+            graph,
+            {"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
+            {
+                "nodes_detached": 0,
+                "edges_detached": 0,
+                "edges_dropped": 0,
+                "references_removed": [],
+                "parent_references_removed": [],
+            },
+        )
 
     taken_ids = set(present)
 
@@ -241,6 +237,7 @@ def collapse_graph(
             if ref.partition(".")[0] in selected:
                 return match.group(0)
             return f"{{{{{trigger_id}.payload.{_param_for(ref)}}}}}"
+
         return PLACEHOLDER_RE.sub(replace, text)
 
     def _rewrite_value(value: Any) -> Any:
@@ -259,10 +256,7 @@ def collapse_graph(
         rewritten_child.append(
             {
                 **node,
-                "config": {
-                    key: (_rewrite_value(value) if key in fields else value)
-                    for key, value in config.items()
-                },
+                "config": {key: (_rewrite_value(value) if key in fields else value) for key, value in config.items()},
             }
         )
 
@@ -306,10 +300,15 @@ def collapse_graph(
             rewired += 1
         elif source_in and edge.get("kind") != "value":
             # Outbound exec → continues after the call returns.
-            _add_parent_edge({
-                **edge, "id": _edge_id(), "source": call_id,
-                "source_handle": "out", "kind": "data",
-            })
+            _add_parent_edge(
+                {
+                    **edge,
+                    "id": _edge_id(),
+                    "source": call_id,
+                    "source_handle": "out",
+                    "kind": "data",
+                }
+            )
             rewired += 1
         else:
             dropped.append(edge)
@@ -321,10 +320,16 @@ def collapse_graph(
         has_inbound = {e.get("target") for e in child_edges if e.get("kind") != "value"}
         inbound_targets = [n for n in sorted(child_ids) if n not in has_inbound]
     for target in inbound_targets:
-        child_edges.append({
-            "id": _edge_id(), "source": trigger_id, "source_handle": "out",
-            "target": target, "target_handle": "in", "kind": "data",
-        })
+        child_edges.append(
+            {
+                "id": _edge_id(),
+                "source": trigger_id,
+                "source_handle": "out",
+                "target": target,
+                "target_handle": "in",
+                "kind": "data",
+            }
+        )
 
     # ── Parent side: refs INTO the selection become the call's output ──────
     parent_rewritten: list[str] = []
@@ -338,6 +343,7 @@ def collapse_graph(
                 parent_rewritten.append(ref)
                 return f"{{{{{call_id}.output}}}}"
             return match.group(0)
+
         return PLACEHOLDER_RE.sub(replace, text)
 
     def _parent_rewrite_value(value: Any) -> Any:
@@ -357,8 +363,7 @@ def collapse_graph(
             {
                 **node,
                 "config": {
-                    key: (_parent_rewrite_value(value) if key in fields else value)
-                    for key, value in config.items()
+                    key: (_parent_rewrite_value(value) if key in fields else value) for key, value in config.items()
                 },
             }
         )
@@ -370,30 +375,30 @@ def collapse_graph(
         "x": round(sum(xs) / len(xs)) if xs else 0,
         "y": round(sum(ys) / len(ys)) if ys else 0,
     }
-    rewritten_parent.append({
-        "id": call_id,
-        "kind": "flow.call",
-        "label": "Sous-flow",
-        "position": centroid,
-        "config": {
-            "flow_id": CHILD_FLOW_SENTINEL,
-            "input": "",
-            "arguments": {
-                name: f"{{{{{ref}}}}}" for ref, name in params_by_ref.items()
+    rewritten_parent.append(
+        {
+            "id": call_id,
+            "kind": "flow.call",
+            "label": "Sous-flow",
+            "position": centroid,
+            "config": {
+                "flow_id": CHILD_FLOW_SENTINEL,
+                "input": "",
+                "arguments": {name: f"{{{{{ref}}}}}" for ref, name in params_by_ref.items()},
+            },
+        }
+    )
+    rewritten_child.insert(
+        0,
+        {
+            "id": trigger_id,
+            "kind": "trigger.manual",
+            "position": {"x": (min(xs) if xs else 0) - 360, "y": ys[0] if ys else 0},
+            "config": {
+                "parameters": [{"name": name, "type": "string", "required": False} for name in params_by_ref.values()],
             },
         },
-    })
-    rewritten_child.insert(0, {
-        "id": trigger_id,
-        "kind": "trigger.manual",
-        "position": {"x": (min(xs) if xs else 0) - 360, "y": ys[0] if ys else 0},
-        "config": {
-            "parameters": [
-                {"name": name, "type": "string", "required": False}
-                for name in params_by_ref.values()
-            ],
-        },
-    })
+    )
 
     viewport = {"x": 0, "y": 0, "zoom": 1}
     parent_graph = {
@@ -406,11 +411,7 @@ def collapse_graph(
         "nodes_detached": len(child_nodes),
         "edges_detached": len(child_edges),
         "edges_dropped": len(dropped),
-        "references_removed": sorted(
-            f"{ref} → {trigger_id}.payload.{name}" for ref, name in params_by_ref.items()
-        ),
-        "parent_references_removed": sorted(
-            {f"{ref} → {call_id}.output" for ref in parent_rewritten}
-        ),
+        "references_removed": sorted(f"{ref} → {trigger_id}.payload.{name}" for ref, name in params_by_ref.items()),
+        "parent_references_removed": sorted({f"{ref} → {call_id}.output" for ref in parent_rewritten}),
     }
     return parent_graph, child_graph, report

@@ -131,15 +131,11 @@ def _safe_parse_json(resp: httpx.Response, action: str) -> tuple[Any, str | None
     this module.
     """
     if not resp.content:
-        return None, (
-            f"Error: HiBob API returned an empty response while {action}."
-        )
+        return None, (f"Error: HiBob API returned an empty response while {action}.")
     try:
         return resp.json(), None
     except _json.JSONDecodeError:
-        return None, (
-            f"Error: HiBob API returned an invalid response while {action}."
-        )
+        return None, (f"Error: HiBob API returned an invalid response while {action}.")
 
 
 def _is_closed_goal_update_error(resp: httpx.Response | None) -> bool:
@@ -176,8 +172,7 @@ def _match_document(docs: list[dict], document: str) -> tuple[dict | None, str |
     wanted = str(document or "").strip()
     if not wanted:
         return None, (
-            "Error: document is required - its id, exact name or #position from "
-            "list_hibob_employee_documents."
+            "Error: document is required - its id, exact name or #position from list_hibob_employee_documents."
         )
     for doc in docs:
         if doc.get("id") is not None and str(doc["id"]) == wanted:
@@ -356,9 +351,7 @@ async def _resolve_employee_id(headers: dict, identifier: str) -> tuple[str, str
     }
     is_email_lookup = "@" in stripped
     if is_email_lookup:
-        body["filters"] = [
-            {"fieldPath": "root.email", "operator": "equals", "values": [stripped]}
-        ]
+        body["filters"] = [{"fieldPath": "root.email", "operator": "equals", "values": [stripped]}]
     else:
         body["limit"] = _NAME_LOOKUP_LIMIT
     async with _client() as client:
@@ -399,18 +392,12 @@ async def _resolve_employee_id(headers: dict, identifier: str) -> tuple[str, str
             if not isinstance(employee, dict):
                 continue
 
-            employee_id = _extract_field(
-                employee, "root.id", default=str(employee.get("id", ""))
-            ).strip()
+            employee_id = _extract_field(employee, "root.id", default=str(employee.get("id", ""))).strip()
             if not employee_id:
                 continue
 
-            employee_email = _extract_field(
-                employee, "root.email", default=str(employee.get("email", ""))
-            ).strip()
-            display_name = _extract_field(
-                employee, "root.displayName", "root.fullName", default=""
-            ).strip()
+            employee_email = _extract_field(employee, "root.email", default=str(employee.get("email", ""))).strip()
+            display_name = _extract_field(employee, "root.displayName", "root.fullName", default="").strip()
             if not display_name:
                 first_name = str(employee.get("firstName", "")).strip()
                 last_name = str(employee.get("surname", "")).strip()
@@ -443,10 +430,7 @@ async def _resolve_employee_id(headers: dict, identifier: str) -> tuple[str, str
                 )
             return "", f"No employee found matching '{stripped}'."
         if len(matches) > 1:
-            options = ", ".join(
-                f"{name} ({email}) [ID: {employee_id}]"
-                for employee_id, name, email in matches[:5]
-            )
+            options = ", ".join(f"{name} ({email}) [ID: {employee_id}]" for employee_id, name, email in matches[:5])
             suffix = "..." if len(matches) > 5 else ""
             return (
                 "",
@@ -765,11 +749,7 @@ def _format_employee_detail(emp: dict) -> str:
 
     # Append every other scalar field returned by the API — including custom
     # fields in any category — so nothing is silently dropped.
-    extras = [
-        f"{path}: {val}"
-        for path, val in sorted(_flatten_employee_fields(emp).items())
-        if path not in shown
-    ]
+    extras = [f"{path}: {val}" for path, val in sorted(_flatten_employee_fields(emp).items()) if path not in shown]
     if extras:
         lines.append("Additional fields:")
         lines.extend(f"  {extra}" for extra in extras)
@@ -799,9 +779,7 @@ def _fmt_task_person(val: Any) -> str:
     returns (e.g. a raw employee id in a webhook-style payload).
     """
     if isinstance(val, dict):
-        name = val.get("displayName") or " ".join(
-            p for p in (val.get("firstName"), val.get("surname")) if p
-        ).strip()
+        name = val.get("displayName") or " ".join(p for p in (val.get("firstName"), val.get("surname")) if p).strip()
         extra: list[str] = []
         if val.get("email"):
             extra.append(str(val["email"]))
@@ -827,10 +805,7 @@ def _task_person_haystack(val: Any) -> str:
     since HiBob's Tasks API exposes no such query parameters.
     """
     if isinstance(val, dict):
-        return " ".join(
-            str(val.get(k, ""))
-            for k in ("id", "displayName", "firstName", "surname", "email")
-        ).lower()
+        return " ".join(str(val.get(k, "")) for k in ("id", "displayName", "firstName", "surname", "email")).lower()
     return str(val or "").lower()
 
 
@@ -1262,9 +1237,7 @@ def _manager_id(emp: dict[str, Any]) -> str:
     return ""
 
 
-async def _directory_search(
-    headers: dict[str, str], fields: tuple[str, ...], email: str = ""
-) -> list[dict[str, Any]]:
+async def _directory_search(headers: dict[str, str], fields: tuple[str, ...], email: str = "") -> list[dict[str, Any]]:
     body: dict[str, Any] = {"showInactive": False, "fields": list(fields)}
     if email:
         body["filters"] = [{"fieldPath": "root.email", "operator": "equals", "values": [email]}]
@@ -1323,9 +1296,7 @@ async def lookup_directory_profile(token: str, email: str) -> DirectoryProfile |
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build HiBob integration tools."""
     headers = _build_headers(token)
     persist_file_fn = _kwargs.get("persist_file_fn")
@@ -1375,13 +1346,9 @@ def build_tools(
             body["limit"] = _NAME_LOOKUP_LIMIT
         filters: list[dict] = []
         if email:
-            filters.append(
-                {"fieldPath": "root.email", "operator": "equals", "values": [email]}
-            )
+            filters.append({"fieldPath": "root.email", "operator": "equals", "values": [email]})
         if employee_id:
-            filters.append(
-                {"fieldPath": "root.id", "operator": "equals", "values": [employee_id]}
-            )
+            filters.append({"fieldPath": "root.id", "operator": "equals", "values": [employee_id]})
         if filters:
             body["filters"] = filters
 
@@ -1418,16 +1385,12 @@ def build_tools(
                 return "No employees found matching the criteria."
             total = len(employees)
             limited = employees[:count]
-            result = format_entity_list(
-                limited, _format_employee, noun="employee", total=total
-            )
+            result = format_entity_list(limited, _format_employee, noun="employee", total=total)
             if total > count:
                 result += f"\n(Showing {count} of {total} — increase count or add filters to see more)"
             return result
 
-    async def get_hibob_employee(
-        identifier: str, fields_json: str = "", include_custom_fields: bool = True
-    ) -> str:
+    async def get_hibob_employee(identifier: str, fields_json: str = "", include_custom_fields: bool = True) -> str:
         resolved_id, err = await _resolve_employee_id(headers, identifier)
         if err:
             return err
@@ -1500,9 +1463,7 @@ def build_tools(
                 return "No active employee profiles found."
             total = len(employees)
             limited = employees[:count]
-            result = format_entity_list(
-                limited, _format_employee, noun="active employee", total=total
-            )
+            result = format_entity_list(limited, _format_employee, noun="active employee", total=total)
             if total > count:
                 result += f"\n(Showing {count} of {total} — increase count to see more)"
             return result
@@ -1543,9 +1504,7 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Employee created successfully. ID: {resp.json().get('id', 'unknown')}"
-            )
+            return f"Employee created successfully. ID: {resp.json().get('id', 'unknown')}"
 
     async def update_hibob_employee(employee_id: str, fields_json: str) -> str:
         resolved_id, err = await _resolve_employee_id(headers, employee_id)
@@ -1645,9 +1604,7 @@ def build_tools(
                 return f"No {label.lower()} found for employee {employee_id}."
             if isinstance(entries, list):
                 names = await _list_column_names(headers, table_name, entries)
-                lines = [
-                    f"{label} for employee {employee_id} ({len(entries)} entries):"
-                ]
+                lines = [f"{label} for employee {employee_id} ({len(entries)} entries):"]
                 for e in entries:
                     if not isinstance(e, dict):
                         continue
@@ -1813,9 +1770,7 @@ def build_tools(
                     balance = b.get("balance", "N/A")
                     used = b.get("used", "N/A")
                     pending = b.get("pending", "N/A")
-                    lines.append(
-                        f"  {policy} | Balance: {balance} | Used: {used} | Pending: {pending}"
-                    )
+                    lines.append(f"  {policy} | Balance: {balance} | Used: {used} | Pending: {pending}")
                 return "\n".join(lines)
             # The documented single-object BalanceResult shape.
             if isinstance(data, dict) and data:
@@ -1825,8 +1780,7 @@ def build_tools(
                 if total is not None or rounded is not None:
                     shown = rounded if rounded is not None else total
                     return (
-                        f"Time-off balance for employee {employee_id} "
-                        f"(policy '{policy_type}', as of {point}): {shown}"
+                        f"Time-off balance for employee {employee_id} (policy '{policy_type}', as of {point}): {shown}"
                     )
             # Detect API-level error fields returned inside an otherwise-valid
             # JSON body (HiBob occasionally responds HTTP 2xx with an error
@@ -1903,9 +1857,7 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Time-off request submitted successfully for employee {employee_id}."
-            )
+            return f"Time-off request submitted successfully for employee {employee_id}."
 
     async def get_hibob_timeoff_request(employee_id: str, request_id: str) -> str:
         async with _client() as client:
@@ -1968,11 +1920,7 @@ def build_tools(
                     return "No time-off policy types found."
                 lines = [f"Found {len(types)} time-off policy type(s):"]
                 for t in types:
-                    name = (
-                        t.get("name", t.get("policyType", "N/A"))
-                        if isinstance(t, dict)
-                        else str(t)
-                    )
+                    name = t.get("name", t.get("policyType", "N/A")) if isinstance(t, dict) else str(t)
                     lines.append(f"  - {name}")
                 return "\n".join(lines)
             return _json_dump(data)
@@ -1996,9 +1944,7 @@ def build_tools(
                     lines.append(f"  {k}: {v}")
             for p in data.get("policies", []):
                 if isinstance(p, dict):
-                    lines.append(
-                        f"  Policy: [{p.get('id', 'N/A')}] {p.get('name', p.get('policyName', 'N/A'))}"
-                    )
+                    lines.append(f"  Policy: [{p.get('id', 'N/A')}] {p.get('name', p.get('policyName', 'N/A'))}")
             return "\n".join(lines)
 
     async def list_hibob_timeoff_policies() -> str:
@@ -2048,17 +1994,13 @@ def build_tools(
                 lines = [f"Reason codes for '{policy_type}' ({len(codes)}):"]
                 for c in codes:
                     if isinstance(c, dict):
-                        lines.append(
-                            f"  [{c.get('id', 'N/A')}] {c.get('name', c.get('code', 'N/A'))}"
-                        )
+                        lines.append(f"  [{c.get('id', 'N/A')}] {c.get('name', c.get('code', 'N/A'))}")
                     else:
                         lines.append(f"  - {c}")
                 return "\n".join(lines)
             return _json_dump(data)
 
-    async def add_hibob_timeoff_reason_code(
-        policy_type: str, name: str, code: str = ""
-    ) -> str:
+    async def add_hibob_timeoff_reason_code(policy_type: str, name: str, code: str = "") -> str:
         body: dict[str, Any] = {"name": name}
         if code:
             body["code"] = code
@@ -2169,9 +2111,7 @@ def build_tools(
                 assignee=assignee,
                 workflow=workflow,
             )
-            has_filter = bool(
-                requested_for.strip() or assignee.strip() or workflow.strip()
-            )
+            has_filter = bool(requested_for.strip() or assignee.strip() or workflow.strip())
             if has_filter:
                 empty = (
                     "No OPEN tasks matched the given filter(s). Note: /tasks "
@@ -2180,14 +2120,9 @@ def build_tools(
                 )
             else:
                 empty = "No open tasks found."
-            result = format_entity_list(
-                filtered, _format_task, noun="open task", empty_msg=empty
-            )
+            result = format_entity_list(filtered, _format_task, noun="open task", empty_msg=empty)
             if filtered and len(filtered) != len(tasks):
-                result = (
-                    f"(Filtered to {len(filtered)} of {len(tasks)} open "
-                    f"company task(s).)\n{result}"
-                )
+                result = f"(Filtered to {len(filtered)} of {len(tasks)} open company task(s).)\n{result}"
             return result
 
     async def get_hibob_employee_tasks(
@@ -2241,23 +2176,14 @@ def build_tools(
             scope = f"employee {resolved_id}"
             if status:
                 scope += f" ({status})"
-            filtered = _filter_tasks(
-                tasks, requested_for=requested_for, workflow=workflow
-            )
+            filtered = _filter_tasks(tasks, requested_for=requested_for, workflow=workflow)
             has_filter = bool(requested_for.strip() or workflow.strip())
             empty = (
-                f"No tasks matched the given filter(s) for {scope}."
-                if has_filter
-                else f"No tasks found for {scope}."
+                f"No tasks matched the given filter(s) for {scope}." if has_filter else f"No tasks found for {scope}."
             )
-            result = format_entity_list(
-                filtered, _format_task, noun="task", empty_msg=empty
-            )
+            result = format_entity_list(filtered, _format_task, noun="task", empty_msg=empty)
             if filtered and len(filtered) != len(tasks):
-                result = (
-                    f"(Filtered to {len(filtered)} of {len(tasks)} task(s) for "
-                    f"{scope}.)\n{result}"
-                )
+                result = f"(Filtered to {len(filtered)} of {len(tasks)} task(s) for {scope}.)\n{result}"
             return result
 
     async def complete_hibob_task(task_id: str) -> str:
@@ -2333,10 +2259,7 @@ def build_tools(
         # omitting it returns HTTP 400. Allowed values are csv, xlsx and json.
         fmt = (report_format or "csv").strip().lower()
         if fmt not in ("csv", "xlsx", "json"):
-            return (
-                f"Error: invalid report_format '{report_format}'. "
-                "Must be one of: csv, xlsx, json."
-            )
+            return f"Error: invalid report_format '{report_format}'. Must be one of: csv, xlsx, json."
         params: dict[str, str] = {"format": fmt}
         # humanReadable is only honoured for the json format (resolves list
         # IDs to their display values).
@@ -2362,9 +2285,7 @@ def build_tools(
                 return await deliver_file(
                     data=raw,
                     filename=f"hibob-report-{report_id}.xlsx",
-                    content_type=(
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    ),
+                    content_type=("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
                     source="HiBob",
                     persist_file_fn=persist_file_fn,
                     details=[f"Report {report_id} downloaded as XLSX ({len(raw)} bytes)."],
@@ -2386,9 +2307,7 @@ def build_tools(
                         "include the marker verbatim so the user gets a download card."
                     )
             if fmt == "json" or "json" in ct:
-                data, parse_err = _safe_parse_json(
-                    resp, f"downloading report {report_id}"
-                )
+                data, parse_err = _safe_parse_json(resp, f"downloading report {report_id}")
                 if parse_err:
                     return parse_err
                 return _json_dump(data, 5000) + stored
@@ -2417,11 +2336,7 @@ def build_tools(
         data, parse_err = _safe_parse_json(resp, f"listing documents for {employee_id}")
         if parse_err:
             return None, None, parse_err
-        docs = (
-            data.get("documents", data.get("docs", data))
-            if isinstance(data, dict)
-            else data
-        )
+        docs = data.get("documents", data.get("docs", data)) if isinstance(data, dict) else data
         if not isinstance(docs, list):
             return None, data, None
         return [d for d in docs if isinstance(d, dict)], data, None
@@ -2475,9 +2390,7 @@ def build_tools(
         except httpx.InvalidURL:
             return f"Error: HiBob gave an invalid download link for '{name}': {link}"
         fetch_headers = (
-            {"Authorization": headers["Authorization"]}
-            if host == "hibob.com" or host.endswith(".hibob.com")
-            else {}
+            {"Authorization": headers["Authorization"]} if host == "hibob.com" or host.endswith(".hibob.com") else {}
         )
         async with _client(timeout=60) as client:
             fetched = await fetch_file(
@@ -2515,9 +2428,7 @@ def build_tools(
         endpoint, folder_err = _upload_endpoint(employee_id, folder_type, folder_id)
         if folder_err:
             return ToolResult(tool_call_id="", content=folder_err, is_error=True)
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_DOCUMENT_BYTES, target="HiBob"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_DOCUMENT_BYTES, target="HiBob")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, piped_name, content_type = piped
@@ -2563,9 +2474,7 @@ def build_tools(
             lines = [f"Found {len(folders)} document folder(s):"]
             for f in folders:
                 if isinstance(f, dict):
-                    lines.append(
-                        f"  [{f.get('id', 'N/A')}] {f.get('name', 'Unnamed')} | Type: {f.get('type', 'N/A')}"
-                    )
+                    lines.append(f"  [{f.get('id', 'N/A')}] {f.get('name', 'Unnamed')} | Type: {f.get('type', 'N/A')}")
             return "\n".join(lines)
 
     async def upload_hibob_document_url(
@@ -2607,9 +2516,7 @@ def build_tools(
         if folder_type == "confidential":
             endpoint = f"{_BASE_URL}/docs/people/{employee_id}/confidential/{doc_id}"
         elif folder_type == "custom" and folder_id:
-            endpoint = (
-                f"{_BASE_URL}/docs/people/{employee_id}/folders/{folder_id}/{doc_id}"
-            )
+            endpoint = f"{_BASE_URL}/docs/people/{employee_id}/folders/{folder_id}/{doc_id}"
         else:
             endpoint = f"{_BASE_URL}/docs/people/{employee_id}/shared/{doc_id}"
 
@@ -2654,9 +2561,7 @@ def build_tools(
                     lines.append(f"  {fid} | {name} | Type: {ftype} | Category: {cat}")
             return "\n".join(lines)
 
-    async def create_hibob_field(
-        name: str, category: str, field_type: str, description: str = ""
-    ) -> str:
+    async def create_hibob_field(name: str, category: str, field_type: str, description: str = "") -> str:
         body: dict[str, Any] = {"name": name, "category": category, "type": field_type}
         if description:
             body["description"] = description
@@ -2672,11 +2577,7 @@ def build_tools(
             )
             if err:
                 return err
-            fid = (
-                resp.json().get("id", "unknown")
-                if resp.status_code < 300
-                else "unknown"
-            )
+            fid = resp.json().get("id", "unknown") if resp.status_code < 300 else "unknown"
             return f"Field '{name}' created successfully. ID: {fid}"
 
     async def list_hibob_company_lists() -> str:
@@ -2698,9 +2599,7 @@ def build_tools(
             lines = [f"Found {len(lists)} company list(s):"]
             for lst in lists:
                 if isinstance(lst, dict):
-                    lines.append(
-                        f"  {lst.get('name', 'N/A')} ({len(lst.get('items', []))} items)"
-                    )
+                    lines.append(f"  {lst.get('name', 'N/A')} ({len(lst.get('items', []))} items)")
                 else:
                     lines.append(f"  {lst}")
             return "\n".join(lines)
@@ -2718,28 +2617,20 @@ def build_tools(
             if err:
                 return err
             data = resp.json()
-            items = (
-                data.get("items", data.get("values", data))
-                if isinstance(data, dict)
-                else data
-            )
+            items = data.get("items", data.get("values", data)) if isinstance(data, dict) else data
             if isinstance(items, list):
                 if not items:
                     return f"Company list '{list_name}' is empty."
                 lines = [f"Company list '{list_name}' ({len(items)} items):"]
                 for item in items:
                     if isinstance(item, dict):
-                        lines.append(
-                            f"  [{item.get('id', 'N/A')}] {item.get('name', item.get('value', 'N/A'))}"
-                        )
+                        lines.append(f"  [{item.get('id', 'N/A')}] {item.get('name', item.get('value', 'N/A'))}")
                     else:
                         lines.append(f"  {item}")
                 return "\n".join(lines)
             return _json_dump(data)
 
-    async def add_hibob_list_item(
-        list_name: str, name: str, parent_id: str = ""
-    ) -> str:
+    async def add_hibob_list_item(list_name: str, name: str, parent_id: str = "") -> str:
         body: dict[str, Any] = {"name": name}
         if parent_id:
             body["parentId"] = parent_id
@@ -2757,9 +2648,7 @@ def build_tools(
                 return err
             return f"Item '{name}' added to company list '{list_name}'."
 
-    async def update_hibob_list_item(
-        list_name: str, item_id: str, new_name: str
-    ) -> str:
+    async def update_hibob_list_item(list_name: str, item_id: str, new_name: str) -> str:
         async with _client() as client:
             _, err = await safe_request(
                 client,
@@ -2776,9 +2665,7 @@ def build_tools(
 
     # ── Workforce Planning ────────────────────────────────────────────────
 
-    async def search_hibob_positions(
-        filters_json: str = "", fields_json: str = ""
-    ) -> str:
+    async def search_hibob_positions(filters_json: str = "", fields_json: str = "") -> str:
         # Workforce-planning positions live under the object-search endpoint
         # POST /objects/position/search (NOT /positions/search). Both `fields`
         # and `filters` are required by the API. Supported filter fields:
@@ -2848,9 +2735,7 @@ def build_tools(
                 name = _slash_value(fields_obj, "/position/name", default="Unnamed")
                 status = _slash_value(fields_obj, "/position/status")
                 emp_type = _slash_value(fields_obj, "/position/employmentType")
-                lines.append(
-                    f"  [{pid}] {name} | Status: {status} | Type: {emp_type}"
-                )
+                lines.append(f"  [{pid}] {name} | Status: {status} | Type: {emp_type}")
             return "\n".join(lines)
 
     # ── Attendance ────────────────────────────────────────────────────────
@@ -2919,10 +2804,7 @@ def build_tools(
                 worked = _slash_value(fields_obj, "/attendanceSummary/hoursWorked")
                 payable = _slash_value(fields_obj, "/attendanceSummary/payableHours")
                 overtime = _slash_value(fields_obj, "/attendanceSummary/overtimeHours")
-                lines.append(
-                    f"  Employee {emp} | Worked: {worked}h "
-                    f"| Payable: {payable}h | Overtime: {overtime}h"
-                )
+                lines.append(f"  Employee {emp} | Worked: {worked}h | Payable: {payable}h | Overtime: {overtime}h")
             return "\n".join(lines)
 
     async def get_hibob_attendance_daily(
@@ -2982,9 +2864,7 @@ def build_tools(
             )
             if err:
                 return err
-            data, parse_err = _safe_parse_json(
-                resp, "fetching daily attendance breakdown"
-            )
+            data, parse_err = _safe_parse_json(resp, "fetching daily attendance breakdown")
             if parse_err:
                 return parse_err
             items = data.get("items", []) if isinstance(data, dict) else []
@@ -2997,17 +2877,12 @@ def build_tools(
                 date = _slash_value(fields_obj, "/dailyBreakdown/date")
                 worked = _slash_value(fields_obj, "/dailyBreakdown/hoursWorked")
                 approved = _slash_value(fields_obj, "/dailyBreakdown/isApproved")
-                lines.append(
-                    f"  Employee {emp} | Date: {date} "
-                    f"| Worked: {worked}h | Approved: {approved}"
-                )
+                lines.append(f"  Employee {emp} | Date: {date} | Worked: {worked}h | Approved: {approved}")
             if len(items) > 50:
                 lines.append(f"  ... and {len(items) - 50} more entries")
             return "\n".join(lines)
 
-    async def import_hibob_attendance(
-        entries_json: str, import_method: str = "aggregate"
-    ) -> str:
+    async def import_hibob_attendance(entries_json: str, import_method: str = "aggregate") -> str:
         entries = _parse_json_param(entries_json)
         if not isinstance(entries, list):
             return "Error: entries_json must be a JSON array of attendance entries."
@@ -3081,11 +2956,7 @@ def build_tools(
             )
             if err:
                 return err
-            pid = (
-                resp.json().get("id", "unknown")
-                if resp.status_code < 300
-                else "unknown"
-            )
+            pid = resp.json().get("id", "unknown") if resp.status_code < 300 else "unknown"
             return f"Project '{name}' created successfully. ID: {pid}"
 
     async def update_hibob_project(project_id: str, fields_json: str) -> str:
@@ -3186,25 +3057,19 @@ def build_tools(
             if isinstance(entries, list):
                 if not entries:
                     return f"No entries in custom table {table_id} for employee {employee_id}."
-                lines = [
-                    f"Custom table '{table_id}' for employee {employee_id} ({len(entries)} entries):"
-                ]
+                lines = [f"Custom table '{table_id}' for employee {employee_id} ({len(entries)} entries):"]
                 for e in entries:
                     eid = e.get("id", "N/A")
                     summary = " | ".join(
                         f"{k}: {v}"
                         for k, v in e.items()
-                        if k != "id"
-                        and v is not None
-                        and not isinstance(v, (dict, list))
+                        if k != "id" and v is not None and not isinstance(v, (dict, list))
                     )
                     lines.append(f"  [{eid}] {summary}")
                 return "\n".join(lines)
             return _json_dump(data)
 
-    async def create_hibob_custom_table_entry(
-        employee_id: str, table_id: str, entry_json: str
-    ) -> str:
+    async def create_hibob_custom_table_entry(employee_id: str, table_id: str, entry_json: str) -> str:
         entry = _parse_json_param(entry_json)
         if not isinstance(entry, dict):
             return "Error: entry_json must be a valid JSON object."
@@ -3220,13 +3085,9 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Entry added to custom table '{table_id}' for employee {employee_id}."
-            )
+            return f"Entry added to custom table '{table_id}' for employee {employee_id}."
 
-    async def update_hibob_custom_table_entry(
-        employee_id: str, table_id: str, entry_id: str, entry_json: str
-    ) -> str:
+    async def update_hibob_custom_table_entry(employee_id: str, table_id: str, entry_id: str, entry_json: str) -> str:
         entry = _parse_json_param(entry_json)
         if not isinstance(entry, dict):
             return "Error: entry_json must be a valid JSON object."
@@ -3244,9 +3105,7 @@ def build_tools(
                 return err
             return f"Entry {entry_id} in custom table '{table_id}' updated for employee {employee_id}."
 
-    async def delete_hibob_custom_table_entry(
-        employee_id: str, table_id: str, entry_id: str
-    ) -> str:
+    async def delete_hibob_custom_table_entry(employee_id: str, table_id: str, entry_id: str) -> str:
         async with _client() as client:
             _, err = await safe_request(
                 client,
@@ -3289,13 +3148,9 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Employee {employee_id} invited successfully with wizard {wizard_id}."
-            )
+            return f"Employee {employee_id} invited successfully with wizard {wizard_id}."
 
-    async def set_hibob_employee_start_date(
-        employee_id: str, start_date: str, reason: str = ""
-    ) -> str:
+    async def set_hibob_employee_start_date(employee_id: str, start_date: str, reason: str = "") -> str:
         body: dict[str, Any] = {"startDate": start_date}
         if reason:
             body["reason"] = reason
@@ -3323,17 +3178,15 @@ def build_tools(
         return default
 
     async def search_hibob_goal_types(
-            fields_json: str = "",
-            limit: int = 50,
-            cursor: str = "",
+        fields_json: str = "",
+        limit: int = 50,
+        cursor: str = "",
     ) -> str:
         parsed_fields = _parse_json_param(fields_json) if fields_json else []
         if fields_json and not isinstance(parsed_fields, list):
             return "Error: fields_json must be a JSON array of field IDs."
         body: dict[str, Any] = {
-            "fields": parsed_fields if parsed_fields else [
-                "id", "name", "category", "order", "hierarchyLevel"
-            ],
+            "fields": parsed_fields if parsed_fields else ["id", "name", "category", "order", "hierarchyLevel"],
         }
         # NOTE: filters are NOT supported for goal-types — omit entirely
         if limit > 0:
@@ -3343,10 +3196,13 @@ def build_tools(
 
         async with _client() as client:
             resp, err = await safe_request(
-                client, "post",
+                client,
+                "post",
                 f"{_BASE_URL}/goals/goal-types/search",
-                _PROVIDER, "search goal types",
-                headers=headers, json=body,
+                _PROVIDER,
+                "search goal types",
+                headers=headers,
+                json=body,
             )
             if err:
                 return err
@@ -3365,26 +3221,22 @@ def build_tools(
                 tcategory = _extract_goal_field(f, "category", "N/A")
                 tlevel = _extract_goal_field(f, "hierarchyLevel", "")
                 level_str = f" | HierarchyLevel: {tlevel}" if tlevel != "" else ""
-                lines.append(
-                    f"  [{tid}] {tname} | Category: {tcategory} | Order: {torder}{level_str}"
-                )
+                lines.append(f"  [{tid}] {tname} | Category: {tcategory} | Order: {torder}{level_str}")
             meta = data.get("responseMetadata", {})
             if meta.get("totalCount"):
                 lines.append(f"Total: {meta['totalCount']}")
             return "\n".join(lines)
 
     async def search_hibob_goal_cycles(
-            fields_json: str = "",
-            limit: int = 50,
-            cursor: str = "",
+        fields_json: str = "",
+        limit: int = 50,
+        cursor: str = "",
     ) -> str:
         parsed_fields = _parse_json_param(fields_json) if fields_json else []
         if fields_json and not isinstance(parsed_fields, list):
             return "Error: fields_json must be a JSON array of field IDs."
         body: dict[str, Any] = {
-            "fields": parsed_fields if parsed_fields else [
-                "id", "name", "startDate", "endDate"
-            ],
+            "fields": parsed_fields if parsed_fields else ["id", "name", "startDate", "endDate"],
             # NOTE: filters are NOT supported — passing them causes 400
         }
         if limit > 0:
@@ -3394,10 +3246,13 @@ def build_tools(
 
         async with _client() as client:
             resp, err = await safe_request(
-                client, "post",
+                client,
+                "post",
                 f"{_BASE_URL}/goals/goal-cycles/search",
-                _PROVIDER, "search goal cycles",
-                headers=headers, json=body,
+                _PROVIDER,
+                "search goal cycles",
+                headers=headers,
+                json=body,
             )
             if err:
                 return err
@@ -3445,14 +3300,14 @@ def build_tools(
         return [f"      KR {_format_key_result(kr.get('fields', {}))}" for kr in krs if isinstance(kr, dict)]
 
     async def search_hibob_goals(
-            status: str = "",
-            type_id: str = "",
-            is_private: str = "",
-            fields_json: str = "",
-            filters_json: str = "",
-            limit: int = 50,
-            cursor: str = "",
-            count: int = 50,
+        status: str = "",
+        type_id: str = "",
+        is_private: str = "",
+        fields_json: str = "",
+        filters_json: str = "",
+        limit: int = 50,
+        cursor: str = "",
+        count: int = 50,
         owner: str = "",
         cycle_id: str = "",
         include_key_results: bool = False,
@@ -3494,11 +3349,13 @@ def build_tools(
         if type_id:
             filters.append({"fieldId": "typeId", "operator": "equals", "values": [str(type_id)]})
         if is_private:
-            filters.append({
-                "fieldId": "isPrivate",
-                "operator": "equals",
-                "values": ["true" if is_private.strip().lower() == "true" else "false"],
-            })
+            filters.append(
+                {
+                    "fieldId": "isPrivate",
+                    "operator": "equals",
+                    "values": ["true" if is_private.strip().lower() == "true" else "false"],
+                }
+            )
 
         if filters:
             body["filters"] = filters
@@ -3559,9 +3416,7 @@ def build_tools(
             if server_total and not (owner_id or cycle_id.strip()):
                 lines.append(f"Total (server): {server_total}")
             if walk_pages and next_cursor:
-                lines.append(
-                    f"Stopped after {_GOAL_SEARCH_MAX_PAGES} pages: goals past them were not filtered."
-                )
+                lines.append(f"Stopped after {_GOAL_SEARCH_MAX_PAGES} pages: goals past them were not filtered.")
             return "\n".join(lines)
 
     async def get_hibob_goal(goal_id: str, fields_json: str = "") -> str:
@@ -3575,11 +3430,23 @@ def build_tools(
         if fields_json and not isinstance(parsed_fields, list):
             return "Error: fields_json must be a JSON array of field IDs."
 
-        fields = list(parsed_fields) if parsed_fields else [
-            "id", "title", "status", "owner", "dueDate",
-            "isPrivate", "typeId", "cycleId", "description",
-            "startDate", "alignedGoal",
-        ]
+        fields = (
+            list(parsed_fields)
+            if parsed_fields
+            else [
+                "id",
+                "title",
+                "status",
+                "owner",
+                "dueDate",
+                "isPrivate",
+                "typeId",
+                "cycleId",
+                "description",
+                "startDate",
+                "alignedGoal",
+            ]
+        )
         # ``id`` must always be requested: the result is matched client-side by
         # id below, so a fields_json override that omits ``id`` would otherwise
         # make every goal fail to match and report a spurious "not found".
@@ -3588,9 +3455,7 @@ def build_tools(
 
         body: dict[str, Any] = {
             "fields": fields,
-            "filters": [
-                {"fieldId": "id", "operator": "equals", "values": [str(goal_id)]}
-            ],
+            "filters": [{"fieldId": "id", "operator": "equals", "values": [str(goal_id)]}],
             # Safety net: if a tenant ignores the id filter we still match
             # client-side within the returned page rather than trusting the
             # first arbitrary row.
@@ -3598,10 +3463,13 @@ def build_tools(
         }
         async with _client() as client:
             resp, err = await safe_request(
-                client, "post",
+                client,
+                "post",
                 f"{_BASE_URL}/goals/goals/search",
-                _PROVIDER, f"get goal {goal_id}",
-                headers=headers, json=body,
+                _PROVIDER,
+                f"get goal {goal_id}",
+                headers=headers,
+                json=body,
             )
             if err:
                 return err
@@ -3616,9 +3484,7 @@ def build_tools(
                 (
                     g
                     for g in goals
-                    if isinstance(g, dict)
-                    and str(_extract_goal_field(g.get("fields", {}), "id", ""))
-                    == str(goal_id)
+                    if isinstance(g, dict) and str(_extract_goal_field(g.get("fields", {}), "id", "")) == str(goal_id)
                 ),
                 None,
             )
@@ -3656,10 +3522,10 @@ def build_tools(
             return "\n".join(lines)
 
     async def search_hibob_key_results(
-            goal_id: str,
-            fields_json: str = "",
-            limit: int = 50,
-            cursor: str = "",
+        goal_id: str,
+        fields_json: str = "",
+        limit: int = 50,
+        cursor: str = "",
     ) -> str:
         """
         Search key results for a specific goal.
@@ -3671,9 +3537,7 @@ def build_tools(
 
         body: dict[str, Any] = {
             "fields": parsed_fields if parsed_fields else list(_KEY_RESULT_FIELDS),
-            "filters": [
-                {"fieldId": "goalId", "operator": "equals", "values": [str(goal_id)]}
-            ],
+            "filters": [{"fieldId": "goalId", "operator": "equals", "values": [str(goal_id)]}],
         }
         if limit > 0:
             body["limit"] = limit
@@ -3682,10 +3546,13 @@ def build_tools(
 
         async with _client() as client:
             resp, err = await safe_request(
-                client, "post",
+                client,
+                "post",
                 f"{_BASE_URL}/goals/goals/key-results/search",
-                _PROVIDER, f"search key results for goal {goal_id}",
-                headers=headers, json=body,
+                _PROVIDER,
+                f"search key results for goal {goal_id}",
+                headers=headers,
+                json=body,
             )
             if err:
                 return err
@@ -3704,26 +3571,26 @@ def build_tools(
             return "\n".join(lines)
 
     async def create_hibob_goal(
-            title: str,
-            type_id: str,
-            owner: str,
-            start_date: str,
-            due_date: str,
-            description: str = "",
-            is_private: bool = False,
-            aligned_goal: str = "",
-            type_list_item: str = "",
+        title: str,
+        type_id: str,
+        owner: str,
+        start_date: str,
+        due_date: str,
+        description: str = "",
+        is_private: bool = False,
+        aligned_goal: str = "",
+        type_list_item: str = "",
     ) -> str:
         try:
             type_id_int = int(type_id)
         except (ValueError, TypeError):
             return f"Error: type_id must be a numeric value, got '{type_id}'"
         fields: dict[str, Any] = {
-            "title":     {"value": title},
-            "typeId":    {"value": type_id_int},
-            "owner":     {"value": owner},
+            "title": {"value": title},
+            "typeId": {"value": type_id_int},
+            "owner": {"value": owner},
             "startDate": {"value": start_date},
-            "dueDate":   {"value": due_date},
+            "dueDate": {"value": due_date},
             "isPrivate": {"value": is_private},
         }
         if description:
@@ -3737,15 +3604,16 @@ def build_tools(
         if type_list_item:
             fields["typeListItem"] = {"value": type_list_item}
 
-        body: dict[str, Any] = {
-            "items": [{"objectType": "goal", "fields": fields}]
-        }
+        body: dict[str, Any] = {"items": [{"objectType": "goal", "fields": fields}]}
         async with _client() as client:
             resp, err = await safe_request(
-                client, "post",
+                client,
+                "post",
                 f"{_BASE_URL}/goals/goals",
-                _PROVIDER, f"create goal '{title}'",
-                headers=headers, json=body,
+                _PROVIDER,
+                f"create goal '{title}'",
+                headers=headers,
+                json=body,
             )
             if err:
                 return err
@@ -3769,8 +3637,16 @@ def build_tools(
         that reassigns a goal (#10858).
         """
         updatable_goal_fields = {
-            "title", "description", "dueDate", "startDate", "status",
-            "isPrivate", "cycleId", "typeId", "alignedGoal", "typeListItem",
+            "title",
+            "description",
+            "dueDate",
+            "startDate",
+            "status",
+            "isPrivate",
+            "cycleId",
+            "typeId",
+            "alignedGoal",
+            "typeListItem",
         }
         raw = _parse_json_param(fields_json)
         if not isinstance(raw, dict):
@@ -3787,10 +3663,7 @@ def build_tools(
 
         unknown = set(raw.keys()) - updatable_goal_fields
         if unknown:
-            return (
-                f"Error: unknown field(s): {sorted(unknown)}. "
-                f"Updatable fields are: {sorted(updatable_goal_fields)}"
-            )
+            return f"Error: unknown field(s): {sorted(unknown)}. Updatable fields are: {sorted(updatable_goal_fields)}"
 
         wrapped: dict[str, Any] = {}
         for k, v in raw.items():
@@ -3804,9 +3677,7 @@ def build_tools(
             else:
                 wrapped[k] = {"value": v}
 
-        body: dict[str, Any] = {
-            "items": [{"objectType": "goal", "fields": wrapped}]
-        }
+        body: dict[str, Any] = {"items": [{"objectType": "goal", "fields": wrapped}]}
         async with _client() as client:
             # ``expected_statuses={400}`` opts into receiving the failed
             # response (so we can inspect it for the closed-goal signal) and
@@ -3816,10 +3687,13 @@ def build_tools(
             # closed 400 so genuine validation failures stay visible — only
             # the benign closed-goal case is silenced.
             resp, err = await safe_request(
-                client, "patch",
+                client,
+                "patch",
                 f"{_BASE_URL}/goals/goals/{goal_id}",
-                _PROVIDER, f"update goal {goal_id}",
-                headers=headers, json=body,
+                _PROVIDER,
+                f"update goal {goal_id}",
+                headers=headers,
+                json=body,
                 expected_statuses={400},
             )
             if err:
@@ -3844,27 +3718,30 @@ def build_tools(
     async def delete_hibob_goal(goal_id: str) -> str:
         async with _client() as client:
             _, err = await safe_request(
-                client, "delete",
+                client,
+                "delete",
                 f"{_BASE_URL}/goals/goals/{goal_id}",
-                _PROVIDER, f"delete goal {goal_id}",
+                _PROVIDER,
+                f"delete goal {goal_id}",
                 headers=headers,
             )
             if err:
                 return err
             return f"Goal {goal_id} deleted successfully."
 
-    async def update_hibob_goal_status(
-            goal_id: str, status: str, comment: str = ""
-    ) -> str:
+    async def update_hibob_goal_status(goal_id: str, status: str, comment: str = "") -> str:
         body: dict[str, Any] = {"status": status}
         if comment:
             body["comment"] = comment
         async with _client() as client:
             _, err = await safe_request(
-                client, "patch",
+                client,
+                "patch",
                 f"{_BASE_URL}/goals/goals/{goal_id}/status",
-                _PROVIDER, f"update goal {goal_id} status to {status}",
-                headers=headers, json=body,
+                _PROVIDER,
+                f"update goal {goal_id} status to {status}",
+                headers=headers,
+                json=body,
             )
             if err:
                 return err
@@ -3901,9 +3778,9 @@ def build_tools(
                         f"requires an explicit 'target' for measure type '{measure_type}'."
                     )
             fields: dict[str, Any] = {
-                "title":       {"value": kr["title"]},
+                "title": {"value": kr["title"]},
                 "measureType": {"value": measure_type},
-                "target":      {"value": target},
+                "target": {"value": target},
             }
             if kr.get("description"):
                 fields["description"] = {"value": kr["description"]}
@@ -3917,38 +3794,31 @@ def build_tools(
 
         async with _client() as client:
             resp, err = await safe_request(
-                client, "post",
+                client,
+                "post",
                 f"{_BASE_URL}/goals/goals/{goal_id}/key-results",
-                _PROVIDER, f"create key results for goal {goal_id}",
-                headers=headers, json={"items": items},
+                _PROVIDER,
+                f"create key results for goal {goal_id}",
+                headers=headers,
+                json={"items": items},
             )
             if err:
                 return err
             kr_ids = []
             if resp.status_code < 300:
                 kr_ids = resp.json().get("keyResultIds", [])
-            return (
-                f"{len(items)} key result(s) created for goal {goal_id}. "
-                f"IDs: {kr_ids}"
-            )
+            return f"{len(items)} key result(s) created for goal {goal_id}. IDs: {kr_ids}"
 
     def _is_fractional(value: Any) -> bool:
         """True for a JSON number with a fractional part (0.5, 99.995)."""
-        return (
-            isinstance(value, float)
-            and not isinstance(value, bool)
-            and not value.is_integer()
-        )
+        return isinstance(value, float) and not isinstance(value, bool) and not value.is_integer()
 
     def _same_stored_value(sent: Any, got: Any) -> bool:
         """True when the value HiBob reads back is the value written."""
         if got is None:
             return False
         numeric = (int, float)
-        if (
-            isinstance(sent, numeric) and not isinstance(sent, bool)
-            and not isinstance(got, bool)
-        ):
+        if isinstance(sent, numeric) and not isinstance(sent, bool) and not isinstance(got, bool):
             try:
                 return abs(float(got) - sent) < 1e-9
             except (TypeError, ValueError):
@@ -3958,7 +3828,9 @@ def build_tools(
         return sent == got
 
     async def _kr_value_mismatches(
-            client: Any, goal_id: str, sent: dict[str, dict[str, Any]],
+        client: Any,
+        goal_id: str,
+        sent: dict[str, dict[str, Any]],
     ) -> list[str]:
         """Read the goal's key results back and list every value not stored.
 
@@ -3976,16 +3848,17 @@ def build_tools(
                     read_fields.append(field)
         body = {
             "fields": read_fields,
-            "filters": [
-                {"fieldId": "goalId", "operator": "equals", "values": [str(goal_id)]}
-            ],
+            "filters": [{"fieldId": "goalId", "operator": "equals", "values": [str(goal_id)]}],
             "limit": 100,
         }
         resp, err = await safe_request(
-            client, "post",
+            client,
+            "post",
             f"{_BASE_URL}/goals/goals/key-results/search",
-            _PROVIDER, f"read back key results for goal {goal_id}",
-            headers=headers, json=body,
+            _PROVIDER,
+            f"read back key results for goal {goal_id}",
+            headers=headers,
+            json=body,
         )
         if err or resp is None:
             return [f"values could not be verified: {err or 'no response'}"]
@@ -4005,10 +3878,7 @@ def build_tools(
             for field, value in values.items():
                 got = _extract_goal_field(f, field)
                 if not _same_stored_value(value, got):
-                    problems.append(
-                        f"key result {kr_id} ({measure}): {field} sent {value}, "
-                        f"HiBob stored {got}"
-                    )
+                    problems.append(f"key result {kr_id} ({measure}): {field} sent {value}, HiBob stored {got}")
         return problems
 
     def _decimal_error(goal_id: str, problems: list[str]) -> str:
@@ -4035,9 +3905,7 @@ def build_tools(
         for entry in results if isinstance(results, list) else []:
             if isinstance(entry, dict) and entry.get("success") is False:
                 reason = entry.get("error") or "no reason given"
-                refusals.append(
-                    f"key result {entry.get('keyResultId')}: HiBob refused the update ({reason})"
-                )
+                refusals.append(f"key result {entry.get('keyResultId')}: HiBob refused the update ({reason})")
         return refusals
 
     async def update_hibob_key_results(goal_id: str, key_results_json: str) -> str:
@@ -4069,10 +3937,13 @@ def build_tools(
 
         async with _client() as client:
             resp, err = await safe_request(
-                client, "patch",
+                client,
+                "patch",
                 f"{_BASE_URL}/goals/goals/{goal_id}/key-results",
-                _PROVIDER, f"update key results for goal {goal_id}",
-                headers=headers, json={"items": items},
+                _PROVIDER,
+                f"update key results for goal {goal_id}",
+                headers=headers,
+                json={"items": items},
             )
             if err:
                 return err
@@ -4089,26 +3960,25 @@ def build_tools(
                     )
                 return (
                     f"Error: HiBob accepted the update of goal {goal_id} but did "
-                    "not store every requested field: " + "; ".join(problems)
-                    + "." + hint
+                    "not store every requested field: " + "; ".join(problems) + "." + hint
                 )
             return f"Key results updated for goal {goal_id}."
 
     async def delete_hibob_key_result(goal_id: str, key_result_id: str) -> str:
         async with _client() as client:
             _, err = await safe_request(
-                client, "delete",
+                client,
+                "delete",
                 f"{_BASE_URL}/goals/goals/{goal_id}/key-results/{key_result_id}",
-                _PROVIDER, f"delete key result {key_result_id} of goal {goal_id}",
+                _PROVIDER,
+                f"delete key result {key_result_id} of goal {goal_id}",
                 headers=headers,
             )
             if err:
                 return err
             return f"Key result {key_result_id} deleted from goal {goal_id}."
 
-    async def update_hibob_key_results_progress(
-            goal_id: str, progress_json: str
-    ) -> str:
+    async def update_hibob_key_results_progress(goal_id: str, progress_json: str) -> str:
         """
         progress_json: plain array or {"keyResults": [...], "comment": "..."}
           [{"keyResultId": 200, "currentValue": 75, "notes": "On track"}]
@@ -4149,10 +4019,13 @@ def build_tools(
 
         async with _client() as client:
             _, err = await safe_request(
-                client, "patch",
+                client,
+                "patch",
                 f"{_BASE_URL}/goals/goals/{goal_id}/key-results/progress",
-                _PROVIDER, f"update key results progress for goal {goal_id}",
-                headers=headers, json=body,
+                _PROVIDER,
+                f"update key results progress for goal {goal_id}",
+                headers=headers,
+                json=body,
             )
             if err:
                 return err
@@ -4195,11 +4068,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json()
-            profiles = (
-                data.get("profiles", data.get("results", data))
-                if isinstance(data, dict)
-                else data
-            )
+            profiles = data.get("profiles", data.get("results", data)) if isinstance(data, dict) else data
             if isinstance(profiles, list):
                 if not profiles:
                     return "No job profiles found."
@@ -4208,29 +4077,21 @@ def build_tools(
                     if isinstance(p, dict):
                         title_obj = p.get("/jobProfile/title", {})
                         title_val = (
-                            title_obj.get(
-                                "humanReadable", title_obj.get("value", "N/A")
-                            )
+                            title_obj.get("humanReadable", title_obj.get("value", "N/A"))
                             if isinstance(title_obj, dict)
-                            else str(title_obj) if title_obj else "N/A"
+                            else str(title_obj)
+                            if title_obj
+                            else "N/A"
                         )
                         status_obj = p.get("/jobProfile/status", {})
                         status_val = (
-                            status_obj.get(
-                                "humanReadable", status_obj.get("value", "N/A")
-                            )
+                            status_obj.get("humanReadable", status_obj.get("value", "N/A"))
                             if isinstance(status_obj, dict)
                             else "N/A"
                         )
                         pid_obj = p.get("/jobProfile/id", {})
-                        pid_val = (
-                            pid_obj.get("value", "N/A")
-                            if isinstance(pid_obj, dict)
-                            else "N/A"
-                        )
-                        lines.append(
-                            f"  [{pid_val}] {title_val} | Status: {status_val}"
-                        )
+                        pid_val = pid_obj.get("value", "N/A") if isinstance(pid_obj, dict) else "N/A"
+                        lines.append(f"  [{pid_val}] {title_val} | Status: {status_val}")
                 return "\n".join(lines)
             return _json_dump(data)
 
@@ -4247,11 +4108,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json()
-            roles = (
-                data
-                if isinstance(data, list)
-                else data.get("roles", data.get("results", []))
-            )
+            roles = data if isinstance(data, list) else data.get("roles", data.get("results", []))
             if isinstance(roles, list):
                 if not roles:
                     return "No job roles found."
@@ -4275,11 +4132,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json()
-            families = (
-                data
-                if isinstance(data, list)
-                else data.get("families", data.get("results", []))
-            )
+            families = data if isinstance(data, list) else data.get("families", data.get("results", []))
             if isinstance(families, list):
                 if not families:
                     return "No job families found."
@@ -4303,11 +4156,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json()
-            groups = (
-                data
-                if isinstance(data, list)
-                else data.get("familyGroups", data.get("results", []))
-            )
+            groups = data if isinstance(data, list) else data.get("familyGroups", data.get("results", []))
             if isinstance(groups, list):
                 if not groups:
                     return "No job family groups found."
@@ -4336,9 +4185,7 @@ def build_tools(
                 lines = [f"Job profile fields ({len(fields)}):"]
                 for f in fields:
                     if isinstance(f, dict):
-                        lines.append(
-                            f"  {f.get('id', 'N/A')} | {f.get('name', 'N/A')} | Type: {f.get('type', 'N/A')}"
-                        )
+                        lines.append(f"  {f.get('id', 'N/A')} | {f.get('name', 'N/A')} | Type: {f.get('type', 'N/A')}")
                 return "\n".join(lines)
             return _json_dump(data)
 
@@ -4497,7 +4344,7 @@ def build_tools(
             name="search_hibob_employees",
             source=src,
             priority=0,
-            description='Search for employees in HiBob. The HiBob search API only supports server-side filtering by exact email or employee ID. Without filters, returns employees with human-readable titles and departments. To include CUSTOM fields (e.g. an Equity / Option Grant field) in the output, pass their exact field IDs in fields_json — custom fields are NOT returned by default and are silently omitted otherwise. Discover field IDs with get_hibob_employee_fields_metadata. Use the query parameter to find employees by name (client-side match against the capped name-lookup result set, not exhaustive). If email or employee_id is provided, query is ignored.',
+            description="Search for employees in HiBob. The HiBob search API only supports server-side filtering by exact email or employee ID. Without filters, returns employees with human-readable titles and departments. To include CUSTOM fields (e.g. an Equity / Option Grant field) in the output, pass their exact field IDs in fields_json — custom fields are NOT returned by default and are silently omitted otherwise. Discover field IDs with get_hibob_employee_fields_metadata. Use the query parameter to find employees by name (client-side match against the capped name-lookup result set, not exhaustive). If email or employee_id is provided, query is ignored.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -4895,9 +4742,7 @@ def build_tools(
             description="Get details of a specific time-off policy type including associated policies.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "policy_type": {"type": "string", "description": "Policy type name"}
-                },
+                "properties": {"policy_type": {"type": "string", "description": "Policy type name"}},
                 "required": ["policy_type"],
             },
         ),
@@ -4915,9 +4760,7 @@ def build_tools(
             description="List reason codes for a time-off policy type (e.g. sick leave reasons).",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "policy_type": {"type": "string", "description": "Policy type name"}
-                },
+                "properties": {"policy_type": {"type": "string", "description": "Policy type name"}},
                 "required": ["policy_type"],
             },
         ),
@@ -5013,25 +4856,20 @@ def build_tools(
                     "requested_for": {
                         "type": "string",
                         "description": (
-                            "Filter to tasks requested for this employee "
-                            "(matches id, display name or email)."
+                            "Filter to tasks requested for this employee (matches id, display name or email)."
                         ),
                         "default": "",
                     },
                     "assignee": {
                         "type": "string",
                         "description": (
-                            "Filter to tasks owned by / assigned to this "
-                            "employee (matches id, display name or email)."
+                            "Filter to tasks owned by / assigned to this employee (matches id, display name or email)."
                         ),
                         "default": "",
                     },
                     "workflow": {
                         "type": "string",
-                        "description": (
-                            "Filter to a workflow / task-list name "
-                            "(e.g. 'Offboarding')."
-                        ),
+                        "description": ("Filter to a workflow / task-list name (e.g. 'Offboarding')."),
                         "default": "",
                     },
                 },
@@ -5057,10 +4895,7 @@ def build_tools(
                 "properties": {
                     "employee_id": {
                         "type": "string",
-                        "description": (
-                            "Employee ID, email, or display name (the task "
-                            "assignee/owner)."
-                        ),
+                        "description": ("Employee ID, email, or display name (the task assignee/owner)."),
                     },
                     "task_status": {
                         "type": "string",
@@ -5074,17 +4909,13 @@ def build_tools(
                     "requested_for": {
                         "type": "string",
                         "description": (
-                            "Filter to tasks requested for this subject "
-                            "employee (matches id, display name or email)."
+                            "Filter to tasks requested for this subject employee (matches id, display name or email)."
                         ),
                         "default": "",
                     },
                     "workflow": {
                         "type": "string",
-                        "description": (
-                            "Filter to a workflow / task-list name "
-                            "(e.g. 'Offboarding')."
-                        ),
+                        "description": ("Filter to a workflow / task-list name (e.g. 'Offboarding')."),
                         "default": "",
                     },
                 },
@@ -5149,9 +4980,7 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "employee_id": {"type": "string", "description": "Employee ID"}
-                },
+                "properties": {"employee_id": {"type": "string", "description": "Employee ID"}},
                 "required": ["employee_id"],
             },
         ),
@@ -5410,7 +5239,7 @@ def build_tools(
                     },
                     "employee_ids_json": {
                         "type": "string",
-                        "description": 'JSON array of employee IDs (required), e.g. \'["123456789"]\'.',
+                        "description": "JSON array of employee IDs (required), e.g. '[\"123456789\"]'.",
                     },
                 },
                 "required": ["from_date", "to_date", "employee_ids_json"],
@@ -5434,7 +5263,7 @@ def build_tools(
                     },
                     "employee_ids_json": {
                         "type": "string",
-                        "description": 'JSON array of employee IDs (required), e.g. \'["123456789"]\'.',
+                        "description": "JSON array of employee IDs (required), e.g. '[\"123456789\"]'.",
                     },
                 },
                 "required": ["from_date", "to_date", "employee_ids_json"],
@@ -5625,9 +5454,7 @@ def build_tools(
             description="Revoke an employee's access to Bob (uninvite).",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "employee_id": {"type": "string", "description": "Employee ID"}
-                },
+                "properties": {"employee_id": {"type": "string", "description": "Employee ID"}},
                 "required": ["employee_id"],
             },
         ),

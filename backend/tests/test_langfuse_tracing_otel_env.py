@@ -27,14 +27,8 @@ def test_seed_otel_exporter_limits_sets_defaults_when_missing(monkeypatch):
 
     langfuse_tracing._seed_otel_exporter_limits_from_env()
 
-    assert (
-        os.environ["OTEL_BSP_MAX_EXPORT_BATCH_SIZE"]
-        == langfuse_tracing._DEFAULT_OTEL_BSP_MAX_EXPORT_BATCH_SIZE
-    )
-    assert (
-        os.environ["OTEL_BSP_MAX_QUEUE_SIZE"]
-        == langfuse_tracing._DEFAULT_OTEL_BSP_MAX_QUEUE_SIZE
-    )
+    assert os.environ["OTEL_BSP_MAX_EXPORT_BATCH_SIZE"] == langfuse_tracing._DEFAULT_OTEL_BSP_MAX_EXPORT_BATCH_SIZE
+    assert os.environ["OTEL_BSP_MAX_QUEUE_SIZE"] == langfuse_tracing._DEFAULT_OTEL_BSP_MAX_QUEUE_SIZE
     assert (
         os.environ["OTEL_EXPORTER_OTLP_TRACES_COMPRESSION"]
         == langfuse_tracing._DEFAULT_OTEL_EXPORTER_OTLP_TRACES_COMPRESSION

@@ -90,7 +90,9 @@ _hard_limit: ContextVar[float | None] = ContextVar("ctem_pass_hard_limit", defau
 #: The slack under the hard limit within which a cancellation is read as the budget's own.
 HARD_LIMIT_SLACK_SECONDS = 0.5
 CANCELLED_PAST_BUDGET = "cancelled past its budget; what it did not reach waits for its next due run"
-CANCELLED_EARLY = "cancelled before its budget (process shutdown or caller); what it did not reach waits for its next due run"
+CANCELLED_EARLY = (
+    "cancelled before its budget (process shutdown or caller); what it did not reach waits for its next due run"
+)
 
 
 @contextlib.contextmanager

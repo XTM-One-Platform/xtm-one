@@ -74,9 +74,7 @@ def estimate_tokens_for_length(length: int) -> int:
     return length // _CHARS_PER_TOKEN
 
 
-def should_log_prompt_warning(
-    key: str, *, interval_seconds: float = _WARN_INTERVAL_SECONDS
-) -> bool:
+def should_log_prompt_warning(key: str, *, interval_seconds: float = _WARN_INTERVAL_SECONDS) -> bool:
     """Return True at most once per *interval_seconds* for a given *key*.
 
     In-process debounce (per worker).  Multi-replica deployments may emit
@@ -115,9 +113,7 @@ def section_chars(sections: list[tuple[str, str]]) -> dict[str, int]:
     return out
 
 
-def format_section_breakdown(
-    sections: list[tuple[str, str]], total_chars: int
-) -> str:
+def format_section_breakdown(sections: list[tuple[str, str]], total_chars: int) -> str:
     """Render a per-component size breakdown for a large-prompt warning.
 
     *sections* maps a label to the text it contributed; everything not
@@ -131,10 +127,7 @@ def format_section_breakdown(
     if scaffolding:
         sized.append(("platform_scaffolding", scaffolding))
     sized.sort(key=lambda item: item[1], reverse=True)
-    return ", ".join(
-        f"{label}={size} chars (~{size // _CHARS_PER_TOKEN} tok)"
-        for label, size in sized
-    )
+    return ", ".join(f"{label}={size} chars (~{size // _CHARS_PER_TOKEN} tok)" for label, size in sized)
 
 
 #: Tool sources a turn's ``fixed_context`` names one by one; the rest are summed as ``other``.
@@ -199,9 +192,7 @@ def tool_schema_sizes(tools: Iterable[Any], *, top: int = TOP_TOOL_SOURCES) -> d
     }
 
 
-def fixed_context(
-    sections: list[tuple[str, str]], system_prompt: str, tools: Iterable[Any]
-) -> dict[str, Any]:
+def fixed_context(sections: list[tuple[str, str]], system_prompt: str, tools: Iterable[Any]) -> dict[str, Any]:
     """What a generation of this turn sends before any message: prompt sections and tool schemas.
 
     Sizes only, never content. ``est_tokens`` uses :func:`estimate_tokens_for_length`.

@@ -310,9 +310,9 @@ def test_templates_seeded(backend_server):
     assert resp.status_code == 200
     templates = resp.json()
     assert isinstance(templates, list)
-    assert sorted(t["slug"] for t in templates) == sorted(
-        t["slug"] for t in CTI_TEMPLATES
-    ), f"Expected exactly the CTI templates in xtm_one mode, got {[t['slug'] for t in templates]}"
+    assert sorted(t["slug"] for t in templates) == sorted(t["slug"] for t in CTI_TEMPLATES), (
+        f"Expected exactly the CTI templates in xtm_one mode, got {[t['slug'] for t in templates]}"
+    )
     for template in templates:
         assert template["default_skills"], template["slug"]
         assert len(template["default_skill_ids"]) == len(template["default_skills"]), (

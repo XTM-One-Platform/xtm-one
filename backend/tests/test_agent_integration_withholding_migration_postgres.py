@@ -22,7 +22,9 @@ from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
 
-_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "u2607lend0001_agent_integration_withholding.py"
+_REVISION = (
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "u2607lend0001_agent_integration_withholding.py"
+)
 
 
 def _load_revision():

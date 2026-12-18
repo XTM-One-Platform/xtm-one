@@ -176,11 +176,7 @@ def status_ids_in(fg: dict[str, Any]) -> list[str]:
 
 
 def _status_entries(node: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        s
-        for s in [*(node.get("statuses") or []), *(node.get(_REQUEST_ACCESS_FIELD) or [])]
-        if isinstance(s, dict)
-    ]
+    return [s for s in [*(node.get("statuses") or []), *(node.get(_REQUEST_ACCESS_FIELD) or [])] if isinstance(s, dict)]
 
 
 async def resolve_status_names(
@@ -267,10 +263,7 @@ def describe_resolution(resolved: dict[str, list[str]]) -> str:
     if not resolved:
         return ""
     parts = [f"{value} -> {', '.join(ids)}" for value, ids in resolved.items()]
-    return (
-        "workflow_id filter values set to status template ids (filters take "
-        "template ids): " + "; ".join(parts) + "."
-    )
+    return "workflow_id filter values set to status template ids (filters take template ids): " + "; ".join(parts) + "."
 
 
 _NOTES: ContextVar[list[str] | None] = ContextVar("opencti_workflow_filter_notes", default=None)

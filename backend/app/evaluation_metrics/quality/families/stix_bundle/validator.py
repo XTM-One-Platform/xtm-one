@@ -106,8 +106,7 @@ def stix_semantic_validity(
         detail: dict[str, JSONValue] = {
             "reason": "no_validator_backend",
             "message": (
-                "complete STIX 2.1 semantic validation requires a StixValidator "
-                "backend; supply one explicitly"
+                "complete STIX 2.1 semantic validation requires a StixValidator backend; supply one explicitly"
             ),
         }
         return ScoreResult(
@@ -135,9 +134,7 @@ def stix_semantic_validity(
             tuple(finding.locations),
         ),
     )
-    locations: list[str] = [
-        location for finding in findings for location in finding.locations
-    ]
+    locations: list[str] = [location for finding in findings for location in finding.locations]
     detail = {
         "reason": "semantic_validation_failed",
         "error_code": "stix_invalid",
@@ -153,9 +150,7 @@ def stix_semantic_validity(
         ],
         **pass_fail_counts(False),
     }
-    return ScoreResult(
-        status=MetricStatus.scored, value=0.0, detail=detail, metadata=_META
-    )
+    return ScoreResult(status=MetricStatus.scored, value=0.0, detail=detail, metadata=_META)
 
 
 __all__ = [

@@ -76,9 +76,7 @@ async def _provider_windows(
     return "ok", windows
 
 
-async def scan_context_windows(
-    provider: BaseLLMProvider, models: list[str]
-) -> ContextWindowScan:
+async def scan_context_windows(provider: BaseLLMProvider, models: list[str]) -> ContextWindowScan:
     """The context window of each of *models*, and where it was found."""
     live_lookup, reported = await _provider_windows(provider)
     results: list[ScannedContextWindow] = []

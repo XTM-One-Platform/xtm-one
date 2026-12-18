@@ -155,7 +155,9 @@ async def list_custom_tool_versions(
     return list(result.scalars().all()), int(total or 0)
 
 
-async def get_custom_tool_version(db: AsyncSession, tool_id: uuid.UUID, version_number: int) -> CustomToolVersion | None:
+async def get_custom_tool_version(
+    db: AsyncSession, tool_id: uuid.UUID, version_number: int
+) -> CustomToolVersion | None:
     result = await db.execute(
         select(CustomToolVersion).where(
             CustomToolVersion.tool_id == tool_id, CustomToolVersion.version_number == version_number

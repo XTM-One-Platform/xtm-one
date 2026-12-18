@@ -171,8 +171,7 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
         {
             "name": "generate_image",
             "description": (
-                "Generate an image from a text description using AI. "
-                "Returns the generated image to the user."
+                "Generate an image from a text description using AI. Returns the generated image to the user."
             ),
             "input_schema": {
                 "type": "object",

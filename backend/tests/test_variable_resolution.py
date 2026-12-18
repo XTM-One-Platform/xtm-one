@@ -52,9 +52,7 @@ async def test_a_signed_in_run_resolves_through_the_shared_visibility_helper(as_
 
     await load_variables(db, str(user_id) if as_text else user_id, groups)
 
-    assert _render(db.statements[0].whereclause) == _render(
-        user_visible_filter(Variable, user_id, groups)
-    )
+    assert _render(db.statements[0].whereclause) == _render(user_visible_filter(Variable, user_id, groups))
 
 
 @pytest.mark.parametrize("no_account", [None, "", "anonymous"])
@@ -85,9 +83,7 @@ def _warnings(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
 
 
-async def test_unresolved_variables_are_named_missing_or_not_visible_apart_from_typos(
-    monkeypatch, caplog
-):
+async def test_unresolved_variables_are_named_missing_or_not_visible_apart_from_typos(monkeypatch, caplog):
     deleted, hidden, resolver = str(uuid.uuid4()), str(uuid.uuid4()), uuid.uuid4()
     lookup = AsyncMock(return_value={deleted})
     monkeypatch.setattr(variable_resolver, "missing_variable_ids", lookup)
@@ -114,16 +110,17 @@ async def test_unresolved_variables_are_named_missing_or_not_visible_apart_from_
     assert "Unresolved platform variable(s) in system prompt" in variable_warning
     assert f"resolved as user {resolver}" in variable_warning
     assert f"no such variable (deleted, or copied from another install): {deleted}" in variable_warning
-    assert f"not visible to that identity (share them with it or one of its groups, or make them company-managed): {hidden}" in variable_warning
+    assert (
+        f"not visible to that identity (share them with it or one of its groups, or make them company-managed): {hidden}"
+        in variable_warning
+    )
     assert "Use {{var_id.UUID}}" not in variable_warning
     assert "{{BRAINSTORM_DB_ID}}, {{var_id.not-a-uuid}}" in typo_warning
     assert "Use {{var_id.UUID}}" in typo_warning
     assert deleted not in typo_warning and hidden not in typo_warning
 
 
-async def test_a_run_with_no_user_is_said_to_resolve_company_managed_variables_only(
-    monkeypatch, caplog
-):
+async def test_a_run_with_no_user_is_said_to_resolve_company_managed_variables_only(monkeypatch, caplog):
     hidden = str(uuid.uuid4())
     monkeypatch.setattr(variable_resolver, "missing_variable_ids", AsyncMock(return_value=set()))
 
@@ -166,9 +163,7 @@ async def test_a_fully_rendered_text_logs_and_looks_up_nothing(monkeypatch, capl
 
 
 @pytest.mark.parametrize("run_has_user", [True, False], ids=["run-user", "no-run-user"])
-async def test_an_assignment_run_resolves_as_the_identity_it_acts_as(
-    monkeypatch, caplog, run_has_user
-):
+async def test_an_assignment_run_resolves_as_the_identity_it_acts_as(monkeypatch, caplog, run_has_user):
     """``run.user_id`` (triggering user, run-as user, assignment owner), else
     the agent's owner - the identity quota, integrations and skills act as."""
     from app.api.v1 import helpers
@@ -185,9 +180,7 @@ async def test_an_assignment_run_resolves_as_the_identity_it_acts_as(
     monkeypatch.setattr(variable_resolver, "missing_variable_ids", AsyncMock(return_value=set()))
 
     with caplog.at_level(logging.WARNING, logger="app.services.assignment_helpers"):
-        await _drive_run(
-            monkeypatch, report_integration_id=None, engine_objects=(run, assignment, agent)
-        )
+        await _drive_run(monkeypatch, report_integration_id=None, engine_objects=(run, assignment, agent))
 
     loaded = variable_resolver.load_variables
     loaded.assert_awaited_once()

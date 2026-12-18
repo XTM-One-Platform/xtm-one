@@ -344,10 +344,7 @@ def verify_support_code(
     if len(cleaned) > _MAX_CODE_CHARS:
         raise SupportCodeError("This support code is too long to be valid.")
     if not cleaned.startswith(SUPPORT_CODE_PREFIX):
-        raise SupportCodeError(
-            f"This does not look like a support code — one starts with "
-            f"'{SUPPORT_CODE_PREFIX}'."
-        )
+        raise SupportCodeError(f"This does not look like a support code — one starts with '{SUPPORT_CODE_PREFIX}'.")
     body = cleaned[len(SUPPORT_CODE_PREFIX) :]
     if body.count(".") != 1:
         raise SupportCodeError(
@@ -363,53 +360,37 @@ def verify_support_code(
     # it.
     try:
         public_key = _load_trust_anchor_public_key(ca_pem)
-        public_key.verify(
-            signature, payload_bytes, padding.PKCS1v15(), hashes.SHA256()
-        )
+        public_key.verify(signature, payload_bytes, padding.PKCS1v15(), hashes.SHA256())
     except InvalidSignature as exc:
         raise SupportCodeError(
-            "This support code was not issued by Filigran, or has been "
-            "altered — its signature does not verify."
+            "This support code was not issued by Filigran, or has been altered — its signature does not verify."
         ) from exc
     except Exception as exc:
         logger.warning("Support code signature check failed", exc_info=True)
         raise SupportCodeError(
-            "This support code could not be verified. Contact Filigran "
-            "support if it was issued to you."
+            "This support code could not be verified. Contact Filigran support if it was issued to you."
         ) from exc
 
     try:
         payload = json.loads(payload_bytes.decode())
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise SupportCodeError(
-            "This support code carries an unreadable payload."
-        ) from exc
+        raise SupportCodeError("This support code carries an unreadable payload.") from exc
     if not isinstance(payload, dict):
         raise SupportCodeError("This support code carries an unreadable payload.")
 
-    expected = (
-        {expected_kind} if isinstance(expected_kind, str) else set(expected_kind)
-    )
+    expected = {expected_kind} if isinstance(expected_kind, str) else set(expected_kind)
     kind = str(payload.get("kind") or "")
     if kind not in expected:
         wanted = " or ".join(sorted(_KIND_GRANTS.get(k, k) for k in expected))
         granted = _KIND_GRANTS.get(kind)
         raise SupportCodeError(
             f"This support code is valid but does not grant {wanted}: "
-            + (
-                f"it grants {granted}."
-                if granted
-                else "it grants something this version of the platform "
-                "cannot apply."
-            )
+            + (f"it grants {granted}." if granted else "it grants something this version of the platform cannot apply.")
         )
 
     code_id = str(payload.get("id") or "")
     if not code_id or len(code_id) > _MAX_ID_CHARS:
-        raise SupportCodeError(
-            "This support code has no usable identifier and cannot be tracked "
-            "as used."
-        )
+        raise SupportCodeError("This support code has no usable identifier and cannot be tracked as used.")
 
     scope = payload.get("platform")
     platform_scope = str(scope) if scope else GLOBAL_PLATFORM_SCOPE
@@ -426,15 +407,11 @@ def verify_support_code(
                 "support for a platform-independent code."
             )
         if platform_scope != platform_id:
-            raise SupportCodeError(
-                "This support code was issued for a different platform."
-            )
+            raise SupportCodeError("This support code was issued for a different platform.")
 
     expires_at = _parse_timestamp(payload.get("exp"))
     if expires_at is not None and now > expires_at:
-        raise SupportCodeError(
-            f"This support code expired on {expires_at.date().isoformat()}."
-        )
+        raise SupportCodeError(f"This support code expired on {expires_at.date().isoformat()}.")
 
     note = payload.get("note")
     return SupportCode(
@@ -458,7 +435,6 @@ def verify_support_code(
 # (see ``_clear_pool_counters``).
 _SWEEP_BATCH = 500
 _SWEEP_MAX_KEYS = 100_000
-
 
 
 async def _clear_pool_counters(db: AsyncSession) -> dict:
@@ -511,10 +487,7 @@ async def _clear_pool_counters(db: AsyncSession) -> dict:
         # The durable rows a cold claim seeds these counters from once this
         # transaction is over; a rolled-back recharge puts them back.
         seeds = {
-            _usage_key(row.user_id, _POOL_USAGE_TYPE, None, row.period, row.agent_id): (
-                row.count
-            )
-            for row in removed
+            _usage_key(row.user_id, _POOL_USAGE_TYPE, None, row.period, row.agent_id): (row.count) for row in removed
         }
 
         # The Redis sweep stays INSIDE the lock, and batches rather than moving
@@ -527,9 +500,7 @@ async def _clear_pool_counters(db: AsyncSession) -> dict:
         cleared = 0
         truncated = False
         batch: list[str] = []
-        async for raw_key in redis.scan_iter(
-            match=f"{_USAGE_PREFIX}*:{_POOL_USAGE_TYPE}:*", count=500
-        ):
+        async for raw_key in redis.scan_iter(match=f"{_USAGE_PREFIX}*:{_POOL_USAGE_TYPE}:*", count=500):
             batch.append(raw_key if isinstance(raw_key, str) else raw_key.decode())
             if len(batch) >= _SWEEP_BATCH:
                 cleared += await _stash_counters(redis, stash, batch, seeds)
@@ -569,9 +540,7 @@ async def _clear_pool_counters(db: AsyncSession) -> dict:
         causes_cleared = await clear_refund_causes(
             redis,
             _POOL_USAGE_TYPE,
-            below_global_epoch=await _advance_refund_epoch(
-                redis, _GLOBAL_REFUND_EPOCH
-            ),
+            below_global_epoch=await _advance_refund_epoch(redis, _GLOBAL_REFUND_EPOCH),
         )
         await db.commit()
     except Exception:
@@ -579,8 +548,7 @@ async def _clear_pool_counters(db: AsyncSession) -> dict:
         raise
     await _drop_committed_stash(redis, stash)
     logger.info(
-        "Agent failure pools recharged: %d durable rows, %d live counters and "
-        "%d cause breakdown(s) cleared",
+        "Agent failure pools recharged: %d durable rows, %d live counters and %d cause breakdown(s) cleared",
         deleted,
         cleared,
         causes_cleared,
@@ -605,16 +573,11 @@ async def burn_support_code(
     other is refused - rather than both going on to apply it.
     """
     existing = (
-        await db.execute(
-            select(SupportCodeRedemption).where(
-                SupportCodeRedemption.code_id == verified.code_id
-            )
-        )
+        await db.execute(select(SupportCodeRedemption).where(SupportCodeRedemption.code_id == verified.code_id))
     ).scalar_one_or_none()
     if existing is not None:
         raise SupportCodeError(
-            "This support code has already been used, on "
-            f"{existing.redeemed_at.date().isoformat()}."
+            f"This support code has already been used, on {existing.redeemed_at.date().isoformat()}."
         )
 
     db.add(
@@ -632,9 +595,7 @@ async def burn_support_code(
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise SupportCodeError(
-            "This support code has already been used."
-        ) from exc
+        raise SupportCodeError("This support code has already been used.") from exc
 
 
 async def redeem_pool_recharge_code(
@@ -651,9 +612,7 @@ async def redeem_pool_recharge_code(
     """
     from app.enterprise.xtm_ca import XTM_CA_PEM
 
-    verified = verify_support_code(
-        code, XTM_CA_PEM, settings.platform_id or None
-    )
+    verified = verify_support_code(code, XTM_CA_PEM, settings.platform_id or None)
     return await apply_pool_recharge(db, verified, redeemed_by_user_id)
 
 
@@ -700,9 +659,7 @@ def _cause_breakdown(counts: dict[str, int], total: int) -> list[dict]:
     """
     ordered = [
         {"cause": cause, "count": count}
-        for cause, count in sorted(
-            counts.items(), key=lambda kv: (-kv[1], kv[0])
-        )
+        for cause, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         if count > 0
     ]
     remainder = total - sum(item["count"] for item in ordered)
@@ -772,9 +729,7 @@ async def get_pool_status(db: AsyncSession) -> dict:
         merged: dict[tuple[str, str], int] = {}
         rows = (
             await db.execute(
-                select(
-                    QuotaUsage.user_id, QuotaUsage.agent_id, QuotaUsage.count
-                ).where(
+                select(QuotaUsage.user_id, QuotaUsage.agent_id, QuotaUsage.count).where(
                     QuotaUsage.usage_type == usage_type,
                     QuotaUsage.period == window.key,
                     QuotaUsage.agent_id.is_not(None),
@@ -815,9 +770,7 @@ async def get_pool_status(db: AsyncSession) -> dict:
     # whether it is one provider outage or forty agents that cannot resolve a
     # model. Read for exactly the users whose counters make each total,
     # so a user whose counters are gone cannot leave their causes behind.
-    pool_causes = await read_refund_causes(
-        _POOL_USAGE_TYPE, window.key, user_ids={user for user, _agent in counts}
-    )
+    pool_causes = await read_refund_causes(_POOL_USAGE_TYPE, window.key, user_ids={user for user, _agent in counts})
     free_causes = await read_refund_causes(
         _FREE_REFUND_USAGE_TYPE,
         window.key,
@@ -837,20 +790,14 @@ async def get_pool_status(db: AsyncSession) -> dict:
     builtin_agents: set[str] = set()
     if agent_ids:
         for row in (
-            await db.execute(
-                select(Agent.id, Agent.name, Agent.is_builtin).where(
-                    Agent.id.in_(agent_ids)
-                )
-            )
+            await db.execute(select(Agent.id, Agent.name, Agent.is_builtin).where(Agent.id.in_(agent_ids)))
         ).all():
             agent_names[str(row.id)] = row.name
             if row.is_builtin:
                 builtin_agents.add(str(row.id))
     user_emails: dict[str, str] = {}
     if user_ids:
-        for row in (
-            await db.execute(select(User.id, User.email).where(User.id.in_(user_ids)))
-        ).all():
+        for row in (await db.execute(select(User.id, User.email).where(User.id.in_(user_ids)))).all():
             user_emails[str(row.id)] = row.email
 
     # Worst first — the order the card serves them in. Rows whose agent AND
@@ -862,11 +809,7 @@ async def get_pool_status(db: AsyncSession) -> dict:
     # ``stale_*`` instead.
     all_pairs = set(counts) | set(free_counts)
     rows = sorted(
-        (
-            pair
-            for pair in all_pairs
-            if agent_names.get(pair[1]) or user_emails.get(pair[0])
-        ),
+        (pair for pair in all_pairs if agent_names.get(pair[1]) or user_emails.get(pair[0])),
         key=lambda pair: (
             -counts.get(pair, 0),
             -free_counts.get(pair, 0),
@@ -894,9 +837,7 @@ async def get_pool_status(db: AsyncSession) -> dict:
     # Fail toward "enforced": an unreadable config keeps the card's old reading
     # rather than hiding a real exhaustion.
     platform_cap = await agentic_platform_cap_enforced(db)
-    platform_quota_unlimited = await platform_agentic_quota_is_unlimited(
-        db, platform_cap_enforced=platform_cap
-    )
+    platform_quota_unlimited = await platform_agentic_quota_is_unlimited(db, platform_cap_enforced=platform_cap)
     unlimited_users: set[str] = set()
     if not platform_cap:
         candidates = {user_str for user_str, _agent_str in rows[:_STATUS_MAX_ROWS]}
@@ -930,10 +871,7 @@ async def get_pool_status(db: AsyncSession) -> dict:
             # Never "exhausted" for a user the pool does not apply to: the
             # amber "Spent - now spending actions on failures" reading would be
             # a quota alarm about a quota that does not exist.
-            "exhausted": (
-                _pool_spent((user_str, agent_str))
-                and user_str not in unlimited_users
-            ),
+            "exhausted": (_pool_spent((user_str, agent_str)) and user_str not in unlimited_users),
             # This user's effective agentic quota is unlimited, so failed runs
             # cost them nothing and the pool is not consumed for them. The
             # ``used`` count is history, not a live ration.
@@ -965,20 +903,14 @@ async def get_pool_status(db: AsyncSession) -> dict:
     free_credits = sum(e["free_refunds"] for e in entries) + stale_free
 
     redemptions = (
-        await db.execute(
-            select(SupportCodeRedemption)
-            .order_by(SupportCodeRedemption.redeemed_at.desc())
-            .limit(20)
-        )
-    ).scalars().all()
+        (await db.execute(select(SupportCodeRedemption).order_by(SupportCodeRedemption.redeemed_at.desc()).limit(20)))
+        .scalars()
+        .all()
+    )
     redeemer_ids = {r.redeemed_by_user_id for r in redemptions if r.redeemed_by_user_id}
     redeemer_emails: dict[str, str] = {}
     if redeemer_ids:
-        for row in (
-            await db.execute(
-                select(User.id, User.email).where(User.id.in_(redeemer_ids))
-            )
-        ).all():
+        for row in (await db.execute(select(User.id, User.email).where(User.id.in_(redeemer_ids)))).all():
             redeemer_emails[str(row.id)] = row.email
 
     return {
@@ -1028,11 +960,7 @@ async def get_pool_status(db: AsyncSession) -> dict:
                 "kind": r.kind,
                 "note": r.note,
                 "redeemed_at": r.redeemed_at.isoformat() if r.redeemed_at else None,
-                "redeemed_by": (
-                    redeemer_emails.get(str(r.redeemed_by_user_id))
-                    if r.redeemed_by_user_id
-                    else None
-                ),
+                "redeemed_by": (redeemer_emails.get(str(r.redeemed_by_user_id)) if r.redeemed_by_user_id else None),
             }
             for r in redemptions
         ],

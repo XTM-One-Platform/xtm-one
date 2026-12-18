@@ -28,9 +28,7 @@ _UNSET = object()
 
 
 def _row():
-    return SimpleNamespace(
-        id=uuid.uuid4(), filename="iocs.csv", content_type="text/csv", size=12, source="agent"
-    )
+    return SimpleNamespace(id=uuid.uuid4(), filename="iocs.csv", content_type="text/csv", size=12, source="agent")
 
 
 class _SteerRedis:
@@ -51,9 +49,7 @@ async def _done_frame(response) -> dict:
     async for chunk in response.body_iterator:
         text = chunk.decode() if isinstance(chunk, bytes | bytearray) else chunk
         frames += [
-            json.loads(block.removeprefix("data: "))
-            for block in text.split("\n\n")
-            if block.startswith("data: ")
+            json.loads(block.removeprefix("data: ")) for block in text.split("\n\n") if block.startswith("data: ")
         ]
     (done,) = [frame for frame in frames if frame.get("type") == "done"]
     return done
@@ -99,9 +95,7 @@ async def _send(
         on_event = kwargs.get("on_event")
         for agent_id, agent_name in hops:
             assert on_event is not None, "the platform path must listen for handovers"
-            await on_event(
-                {"status": "transfer_start", "agent_id": agent_id, "agent_name": agent_name}
-            )
+            await on_event({"status": "transfer_start", "agent_id": agent_id, "agent_name": agent_name})
         return ("answered by Beta", landed_on)
 
     collected = rows if rows is not None else []

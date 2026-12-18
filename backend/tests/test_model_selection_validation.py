@@ -82,9 +82,7 @@ async def test_rejects_model_outside_every_catalog_with_suggestions():
     """A retired / hallucinated model id must be rejected, and the error
     must surface the valid catalog so a human or LLM caller can
     self-correct without a second round-trip."""
-    db = _FakeSession(
-        [_cfg("anthropic", ["claude-sonnet-4-6", "claude-haiku-4-5-20251001"])]
-    )
+    db = _FakeSession([_cfg("anthropic", ["claude-sonnet-4-6", "claude-haiku-4-5-20251001"])])
 
     error = await validate_selectable_chat_model(db, "claude-sonnet-4-20250514")
 

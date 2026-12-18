@@ -33,9 +33,7 @@ _WORKSPACE_APPLIES: dict[str, frozenset[str]] = {
 }
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
@@ -115,10 +113,7 @@ def register(
             lines = [f"Workspaces ({len(nodes)}):"]
             for n in nodes:
                 owner = (n.get("owner") or {}).get("name", "?")
-                lines.append(
-                    f"- [{n.get('type')}] {n.get('name')} (id: {n.get('id')}) "
-                    f"- owner: {owner}"
-                )
+                lines.append(f"- [{n.get('type')}] {n.get('name')} (id: {n.get('id')}) - owner: {owner}")
                 if n.get("description"):
                     lines.append(f"    {n['description']}")
             return "\n".join(lines)
@@ -161,11 +156,7 @@ def register(
                 return "type must be 'investigation' or 'dashboard' for action 'create'."
             if not name:
                 return "name is required for action 'create'."
-            query = (
-                "mutation WorkspaceAdd($input: WorkspaceAddInput!) {"
-                "  workspaceAdd(input: $input) { id type name }"
-                "}"
-            )
+            query = "mutation WorkspaceAdd($input: WorkspaceAddInput!) {  workspaceAdd(input: $input) { id type name }}"
             inp: dict = {"type": wtype, "name": name}
             if description:
                 inp["description"] = description
@@ -245,10 +236,7 @@ def register(
         if action == "duplicate":
             if not workspace_id:
                 return "workspace_id is required for action 'duplicate'."
-            src_q = (
-                "query Workspace($id: String!) {"
-                "  workspace(id: $id) { type name description manifest tags } }"
-            )
+            src_q = "query Workspace($id: String!) {  workspace(id: $id) { type name description manifest tags } }"
             data, err = await _gql(src_q, {"id": workspace_id})
             if err:
                 return err
@@ -298,8 +286,14 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "update", "delete",
-                            "duplicate", "add_entities", "remove_entities",
+                            "list",
+                            "get",
+                            "create",
+                            "update",
+                            "delete",
+                            "duplicate",
+                            "add_entities",
+                            "remove_entities",
                         ],
                         "description": "The operation to perform.",
                     },
@@ -318,7 +312,11 @@ def register(
                         "description": "STIX entity IDs for create/add_entities/remove_entities (investigations).",
                     },
                     "search": {"type": "string", "description": "Search term (list)."},
-                    "limit": {"type": "integer", "description": "Max results for 'list' (default 20, max 200).", "default": 20},
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max results for 'list' (default 20, max 200).",
+                        "default": 20,
+                    },
                 },
                 "required": ["action"],
             },

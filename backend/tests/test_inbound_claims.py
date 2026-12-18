@@ -185,13 +185,22 @@ def engine(monkeypatch):
 
 def _mail(agent: Agent):
     assignment = Assignment(
-        id=uuid.uuid4(), agent_id=agent.id, name="Scheduling reply", trigger_type="integration_event",
-        trigger_config={}, prompt="Answer", enabled=True,
+        id=uuid.uuid4(),
+        agent_id=agent.id,
+        name="Scheduling reply",
+        trigger_type="integration_event",
+        trigger_config={},
+        prompt="Answer",
+        enabled=True,
     )
     payload = {
-        "from": "person@example.org", "message_id": "AAMk-1", "conversation_id": "AAQk-1",
-        "internet_message_id": "<Knox@mail.example>", "trigger_type": "integration_event",
-        "event": "new_email", "provider": "microsoft",
+        "from": "person@example.org",
+        "message_id": "AAMk-1",
+        "conversation_id": "AAQk-1",
+        "internet_message_id": "<Knox@mail.example>",
+        "trigger_type": "integration_event",
+        "event": "new_email",
+        "provider": "microsoft",
     }
     context = {"type": "integration_event", "provider": "microsoft", "event": "new_email", "message_id": "AAMk-1"}
     return assignment, payload, context
@@ -237,9 +246,16 @@ def _event(internet_message_id: str | None) -> AccountEvent:
     from datetime import UTC, datetime
 
     return AccountEvent(
-        provider="microsoft_outlook", conversation_type="direct", conversation_id="AAQk-1", thread_id="AAQk-1",
-        message_id="AAMk-2", sender_id="person@example.org", sender_name="Person", text="Tuesday works",
-        created_at=datetime(2026, 11, 2, 10, 56, tzinfo=UTC), internet_message_id=internet_message_id,
+        provider="microsoft_outlook",
+        conversation_type="direct",
+        conversation_id="AAQk-1",
+        thread_id="AAQk-1",
+        message_id="AAMk-2",
+        sender_id="person@example.org",
+        sender_name="Person",
+        text="Tuesday works",
+        created_at=datetime(2026, 11, 2, 10, 56, tzinfo=UTC),
+        internet_message_id=internet_message_id,
     )
 
 

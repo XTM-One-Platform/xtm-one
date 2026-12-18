@@ -427,9 +427,13 @@ async def restart_music(
     if extend and not refit:
         raise MusicError("extend keeps a video's take and composes its tail again: it goes with refit: true.")
     if pad and not refit:
-        raise MusicError("pad keeps a video's take and holds its last chord to the video's length: it goes with refit: true.")
+        raise MusicError(
+            "pad keeps a video's take and holds its last chord to the video's length: it goes with refit: true."
+        )
     if pad and extend:
-        raise MusicError("pad holds the take's last chord with no model, extend composes its ending again with one: pick one.")
+        raise MusicError(
+            "pad holds the take's last chord with no model, extend composes its ending again with one: pick one."
+        )
     await db.refresh(row, with_for_update=True)
     allowed = (JOB_FAILED, JOB_CANCELLED, JOB_READY) if refit else (JOB_FAILED, JOB_CANCELLED)
     if row.status not in allowed:
@@ -443,7 +447,11 @@ async def restart_music(
         params[EXTENDED_FROM] = padding(row, asked_seconds)
         attempt = int(params.get("attempt") or 0) + 1
         params.update(
-            {"duration_seconds": clamp_seconds(asked_seconds), "attempt": attempt, "pads": int(params.get("pads") or 0) + 1}
+            {
+                "duration_seconds": clamp_seconds(asked_seconds),
+                "attempt": attempt,
+                "pads": int(params.get("pads") or 0) + 1,
+            }
         )
         params.pop("notes", None)
         _queue_again(row, params)
@@ -494,7 +502,9 @@ async def restart_music(
                 f"The take's own {row.model} does not continue a clip, and the model that does, {refused}: add "
                 f"credits there, or refit without extend (the whole track composed again with {row.model}){padded}."
             )
-        raise MusicError(f"Nothing was composed again: {refused} - add credits there, or name another music model{padded}.")
+        raise MusicError(
+            f"Nothing was composed again: {refused} - add credits there, or name another music model{padded}."
+        )
     instrumental = changes.get("instrumental")
     request = build_request(
         model=chosen_model,
@@ -752,7 +762,9 @@ def _frozen(source: Any, length: int) -> Any:
     hop = size // 4
     window = np.hanning(size)
     starts = range(0, max(1, len(source) - size + 1), hop)
-    frames = np.stack([source[start : start + size] for start in starts]) if len(source) >= size else source[None, :size]
+    frames = (
+        np.stack([source[start : start + size] for start in starts]) if len(source) >= size else source[None, :size]
+    )
     magnitude = np.abs(np.fft.rfft(frames * window[None, :, None], axis=1)).mean(axis=0)
     count = math.ceil(length / hop) + 4
     phases = np.random.default_rng(6764).uniform(0.0, 2 * np.pi, (count, magnitude.shape[0]))
@@ -1114,7 +1126,9 @@ def bed_length_note(bed: Bed, source_seconds: float) -> str | None:
         head += f" ({playable:.0f} s from its {bed.start:g} s start)"
     head += f" under the {bed.duration:.0f} s video"
     if playable >= bed.duration - 0.05:
-        ending = "its own end lands on the video's end" if bed.ending == "natural" else "it fades out at the video's end"
+        ending = (
+            "its own end lands on the video's end" if bed.ending == "natural" else "it fades out at the video's end"
+        )
         return f"{head}: {ending}."
     if bed.loop:
         return f"{head}: it loops at {playable:.0f} s."

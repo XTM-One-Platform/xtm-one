@@ -63,7 +63,9 @@ def test_a_join_already_on_a_frame_is_unchanged():
 
 
 def test_a_transition_that_lasts_is_placed_as_before():
-    plan = timeline.plan(_clips([7.42, 8.0], {"type": "crossfade", "duration": 0.6}), timeline.PlanMedia(), fps=FPS, theme={})
+    plan = timeline.plan(
+        _clips([7.42, 8.0], {"type": "crossfade", "duration": 0.6}), timeline.PlanMedia(), fps=FPS, theme={}
+    )
     first, second = plan.document["scenes"]
     assert first["end"] == pytest.approx(7.42)
     assert second["start"] == pytest.approx(7.42 - 0.6)
@@ -115,7 +117,9 @@ def _document(cut_frame: int, *, blended: bool = False) -> dict:
                 "type": "title",
                 "start": start - (0.5 if blended else 0.0),
                 "end": duration,
-                "transition_in": {"type": "crossfade", "duration": 0.5} if blended else {"type": "cut", "duration": 0.0},
+                "transition_in": {"type": "crossfade", "duration": 0.5}
+                if blended
+                else {"type": "cut", "duration": 0.0},
             },
         ],
     }
@@ -175,7 +179,9 @@ def test_check_cuts_reads_the_frames_around_each_join_from_the_mp4(monkeypatch, 
     assert len(found) == 1 and found[0].data["frame"] == 445
     # A scene preview starting at 7 s: the finding timed from its own start.
     asked.clear()
-    found = asyncio.run(cut_blend.check_cuts(str(tmp_path / "v.mp4"), _document(445), size=(64, 36), offset=7.0, seconds=2.0))
+    found = asyncio.run(
+        cut_blend.check_cuts(str(tmp_path / "v.mp4"), _document(445), size=(64, 36), offset=7.0, seconds=2.0)
+    )
     assert asked == [(443 - 420, 4, FPS)]
     assert found[0].at == pytest.approx(445 / FPS - 7.0, abs=1e-3)
 
@@ -253,7 +259,9 @@ def test_a_join_too_close_to_the_end_of_a_preview_is_said_not_read(monkeypatch, 
     monkeypatch.setattr(encoder, "gray_frames", gray_frames)
     # A preview from 6 s ending one frame after the join: the frame after the first of the scene coming in is missing.
     check = asyncio.run(
-        cut_blend.read_cuts(str(tmp_path / "v.mp4"), _document(445), size=(64, 36), offset=6.0, seconds=(446 - 360) / FPS)
+        cut_blend.read_cuts(
+            str(tmp_path / "v.mp4"), _document(445), size=(64, 36), offset=6.0, seconds=(446 - 360) / FPS
+        )
     )
     assert check.joins == [] and [s["frame"] for s in check.skipped] == [445]
     assert "1 not read (too close to the start or end of the MP4)" in cut_blend.summary_line(check.as_summary())

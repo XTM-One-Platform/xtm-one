@@ -67,9 +67,7 @@ async def test_every_terminal_execution_state_strands_its_run(terminal_state):
             "so nothing is going to continue this run"
         )
         assert error == STRANDED_RUN_ERROR
-        assert "re-run" in (error or ""), (
-            f"the error does not tell an operator it can be re-run: {error!r}"
-        )
+        assert "re-run" in (error or ""), f"the error does not tell an operator it can be re-run: {error!r}"
         assert "Abandoned by a worker" not in (error or ""), (
             "indistinguishable from the reclaim's error, which names a different cause"
         )
@@ -86,9 +84,7 @@ async def test_every_terminal_execution_state_strands_its_run(terminal_state):
         pytest.param(3, 3, 3, id="every_entry_finished"),
     ],
 )
-async def test_a_stranded_run_fails_and_keeps_every_result_it_recorded(
-    entries, completed, recorded
-):
+async def test_a_stranded_run_fails_and_keeps_every_result_it_recorded(entries, completed, recorded):
     """A stranded run is failed, never completed, and keeps every result it recorded.
 
     A partly done run is never presented as complete on partial data. Nor is one
@@ -121,19 +117,12 @@ async def test_a_stranded_run_fails_and_keeps_every_result_it_recorded(
         async with sm() as s:
             assert await sweep_stranded_runs(s) == 1
         status, _ = await _run_status(sm, run_id)
-        assert status == "failed", (
-            f"a run stranded at {completed} of {entries} was reported {status!r}, "
-            "not failed"
-        )
+        assert status == "failed", f"a run stranded at {completed} of {entries} was reported {status!r}, not failed"
         async with sm() as s:
-            kept = (
-                await s.execute(
-                    select(EvaluationResult).where(EvaluationResult.run_id == run_id)
-                )
-            ).scalars().all()
-        assert sorted(r.agent_output for r in kept) == [
-            f"entry {i}" for i in range(recorded)
-        ], "the sweep destroyed a result the user already paid for"
+            kept = (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalars().all()
+        assert sorted(r.agent_output for r in kept) == [f"entry {i}" for i in range(recorded)], (
+            "the sweep destroyed a result the user already paid for"
+        )
     finally:
         await cleanup()
 
@@ -192,8 +181,7 @@ async def test_the_sweep_leaves_live_work_alone(kwargs, why):
             swept = await sweep_stranded_runs(s)
         status, _ = await _run_status(sm, run_id)
         assert swept == 0 and status == "running", (
-            f"the sweep touched a run it must not have — {why}. "
-            f"swept={swept} status={status!r}"
+            f"the sweep touched a run it must not have — {why}. swept={swept} status={status!r}"
         )
     finally:
         await cleanup()
@@ -220,11 +208,7 @@ async def test_a_run_whose_episode_is_held_is_deferred_not_terminalised():
 
         async def _hold_the_episode():
             async with sm() as s:
-                await s.execute(
-                    select(EvaluationEpisode)
-                    .where(EvaluationEpisode.run_id == run_id)
-                    .with_for_update()
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id).with_for_update())
                 holder_ready.set()
                 await release.wait()
                 await s.rollback()
@@ -236,8 +220,7 @@ async def test_a_run_whose_episode_is_held_is_deferred_not_terminalised():
                 swept = await sweep_stranded_runs(s)
             status, _ = await _run_status(sm, run_id)
             assert (swept, status) == (0, "running"), (
-                f"the run was terminalised around a held episode: "
-                f"swept={swept} status={status!r}"
+                f"the run was terminalised around a held episode: swept={swept} status={status!r}"
             )
         finally:
             release.set()
@@ -269,7 +252,7 @@ async def test_staleness_is_judged_by_the_execution_not_by_the_run():
     try:
         run_id, _, _ = await _stranded_fixture(
             sm,
-            execution_age_seconds=5,       # terminal moments ago → NOT yet stale
+            execution_age_seconds=5,  # terminal moments ago → NOT yet stale
             run_started_age_seconds=86_400,  # but the run began a day ago
         )
         async with sm() as s:
@@ -302,9 +285,7 @@ async def test_two_replicas_sweeping_concurrently_terminalise_each_run_once():
         a, b = await asyncio.gather(_replica(), _replica())
         assert a + b == 4, f"runs swept {a} + {b} times, expected 4 in total"
         async with sm() as s:
-            statuses = [
-                (await s.get(EvaluationRun, r)).status for r in run_ids
-            ]
+            statuses = [(await s.get(EvaluationRun, r)).status for r in run_ids]
         assert statuses == ["failed"] * 4, statuses
     finally:
         await cleanup()
@@ -436,12 +417,9 @@ async def test_the_sweep_tells_an_operator_which_run_it_closed_and_why(caplog):
             async with sm() as s:
                 assert await sweep_stranded_runs(s) == 1
         messages = [r.getMessage() for r in caplog.records]
-        assert any(str(run_id) in m for m in messages), (
-            f"no log names the run that was closed out: {messages}"
-        )
+        assert any(str(run_id) in m for m in messages), f"no log names the run that was closed out: {messages}"
         assert any(str(execution_id) in m for m in messages), (
-            "the log does not name the execution that owned it, so an operator "
-            f"cannot trace why: {messages}"
+            f"the log does not name the execution that owned it, so an operator cannot trace why: {messages}"
         )
     finally:
         await cleanup()
@@ -477,11 +455,7 @@ async def test_the_sweep_reaches_a_run_the_repair_itself_declined_to_touch():
 
         async def _predecessor_holding_the_row():
             async with sm() as s:
-                await s.execute(
-                    select(EvaluationEpisode)
-                    .where(EvaluationEpisode.run_id == run_id)
-                    .with_for_update()
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id).with_for_update())
                 holder_ready.set()
                 await release.wait()
                 await s.rollback()  # the predecessor dies
@@ -510,13 +484,17 @@ async def test_the_sweep_reaches_a_run_the_repair_itself_declined_to_touch():
         )
         async with sm() as s:
             still_running = (
-                await s.execute(
-                    select(EvaluationEpisode).where(
-                        EvaluationEpisode.run_id == run_id,
-                        EvaluationEpisode.status == "running",
+                (
+                    await s.execute(
+                        select(EvaluationEpisode).where(
+                            EvaluationEpisode.run_id == run_id,
+                            EvaluationEpisode.status == "running",
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert len(still_running) == 1, (
             "after the holder died the episode should be 'running' again with "
             "nothing left that will look at it — that is the stranded state"
@@ -524,9 +502,7 @@ async def test_the_sweep_reaches_a_run_the_repair_itself_declined_to_touch():
 
         # No further trigger for this evaluation. The sweep alone must reach it.
         async with sm() as s:
-            assert await sweep_stranded_runs(s) == 1, (
-                "the run the repair declined to touch was never reached"
-            )
+            assert await sweep_stranded_runs(s) == 1, "the run the repair declined to touch was never reached"
         status, _ = await _run_status(sm, run_id)
         assert status == "failed", f"left {status!r}"
     finally:
@@ -549,9 +525,7 @@ async def test_a_swept_run_carries_a_duration_like_every_other_failed_run():
             assert await sweep_stranded_runs(s) == 1
         async with sm() as s:
             run = await s.get(EvaluationRun, run_id)
-        assert run.duration_seconds is not None, (
-            "a swept run has no duration, unlike every other failed run"
-        )
+        assert run.duration_seconds is not None, "a swept run has no duration, unlike every other failed run"
         assert run.duration_seconds > 0, run.duration_seconds
     finally:
         await cleanup()
@@ -577,11 +551,7 @@ async def test_a_replica_never_waits_on_a_run_another_replica_holds():
 
         async def _other_replica_holding_the_run():
             async with sm() as s:
-                await s.execute(
-                    select(EvaluationRun)
-                    .where(EvaluationRun.id == run_id)
-                    .with_for_update()
-                )
+                await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id).with_for_update())
                 holder_ready.set()
                 await release.wait()
                 await s.rollback()
@@ -628,11 +598,7 @@ async def test_a_callback_accepted_mid_sweep_is_not_swept_away():
         run_id, _, _ = await _stranded_fixture(sm, episodes=("running",))
         async with sm() as s:
             correlation_id = (
-                await s.execute(
-                    select(EvaluationEpisode.correlation_id).where(
-                        EvaluationEpisode.run_id == run_id
-                    )
-                )
+                await s.execute(select(EvaluationEpisode.correlation_id).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
 
         async with sm() as s:
@@ -644,11 +610,7 @@ async def test_a_callback_accepted_mid_sweep_is_not_swept_away():
                 rendered = str(statement).lower()
                 # The unlocked parked pre-filter: the only statement selecting
                 # the episode's run_id without FOR UPDATE. The callback lands here.
-                if (
-                    not fired
-                    and "evaluation_episodes.run_id \nfrom" in rendered
-                    and "for update" not in rendered
-                ):
+                if not fired and "evaluation_episodes.run_id \nfrom" in rendered and "for update" not in rendered:
                     fired.append(True)
                     async with sm() as callback_session:
                         await ConversationContinuationService.resume_from_callback(
@@ -671,11 +633,7 @@ async def test_a_callback_accepted_mid_sweep_is_not_swept_away():
         async with sm() as s:
             run = await s.get(EvaluationRun, run_id)
             episode = (
-                await s.execute(
-                    select(EvaluationEpisode).where(
-                        EvaluationEpisode.run_id == run_id
-                    )
-                )
+                await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
 
         assert episode.status == "resumed", (
@@ -683,8 +641,7 @@ async def test_a_callback_accepted_mid_sweep_is_not_swept_away():
             "effect, so this test proves nothing about the sweep"
         )
         assert swept == 0, (
-            f"the sweep reported taking {swept} run(s) although a callback had "
-            "been accepted for this one"
+            f"the sweep reported taking {swept} run(s) although a callback had been accepted for this one"
         )
         assert run.status == "running", (
             f"the run reads {run.status!r}: it was closed after its callback was "
@@ -710,9 +667,7 @@ async def test_a_misconfigured_grace_period_cannot_abolish_the_grace_period(
     from app.core.config import settings as app_settings
     from app.services.evaluation_continuation import sweep_stranded_runs
 
-    monkeypatch.setattr(
-        app_settings, "evaluation_stranded_run_grace_seconds", -3600
-    )
+    monkeypatch.setattr(app_settings, "evaluation_stranded_run_grace_seconds", -3600)
 
     sm, cleanup = await _make_db()
     try:
@@ -727,8 +682,7 @@ async def test_a_misconfigured_grace_period_cannot_abolish_the_grace_period(
             "seconds ago — the negative grace inverted the cutoff"
         )
         assert status == "running", (
-            f"the run reads {status!r}: a misconfigured setting closed it with "
-            "no grace window at all"
+            f"the run reads {status!r}: a misconfigured setting closed it with no grace window at all"
         )
     finally:
         await cleanup()
@@ -756,9 +710,7 @@ async def test_a_full_batch_costs_a_fraction_of_the_reconciler_heartbeat_budget(
     try:
         batch = app_settings.orchestration_claim_batch
         for _ in range(batch):
-            run_id, _, entry_ids = await _stranded_fixture(
-                sm, episodes=("running",), entries=10
-            )
+            run_id, _, entry_ids = await _stranded_fixture(sm, episodes=("running",), entries=10)
             async with sm() as s:
                 for i, entry_id in enumerate(entry_ids[:7]):
                     s.add(
@@ -780,8 +732,7 @@ async def test_a_full_batch_costs_a_fraction_of_the_reconciler_heartbeat_budget(
             elapsed = time.perf_counter() - started
 
         assert swept == batch, (
-            f"the pass took {swept} of {batch} runs, so the figure below is not "
-            "the cost of a full batch"
+            f"the pass took {swept} of {batch} runs, so the figure below is not the cost of a full batch"
         )
         assert elapsed < 15, (
             f"a full batch took {elapsed:.2f}s against a 0.145s measurement — "
@@ -811,13 +762,7 @@ async def test_the_sweep_leaves_no_episode_of_its_run_non_terminal():
 
         async with sm() as s:
             statuses = sorted(
-                (
-                    await s.execute(
-                        select(EvaluationEpisode.status).where(
-                            EvaluationEpisode.run_id == run_id
-                        )
-                    )
-                )
+                (await s.execute(select(EvaluationEpisode.status).where(EvaluationEpisode.run_id == run_id)))
                 .scalars()
                 .all()
             )
@@ -845,9 +790,7 @@ async def test_a_swept_run_reports_the_same_progress_a_reconciled_one_would():
     sm, cleanup = await _make_db()
     try:
         # Seven already finished, one stranded: the run the sweep has to close.
-        run_id, _, _ = await _stranded_fixture(
-            sm, entries=10, episodes=("running",) + ("completed",) * 7
-        )
+        run_id, _, _ = await _stranded_fixture(sm, entries=10, episodes=("running",) + ("completed",) * 7)
         async with sm() as s:
             row = await s.get(EvaluationRun, run_id)
             row.completed_entries = 7
@@ -946,11 +889,7 @@ async def test_the_sweeps_candidate_scan_is_index_backed():
         statement, parameters = captured[0]
         async with sm() as s:
             conn = await s.connection()
-            plan = "\n".join(
-                (await conn.exec_driver_sql(f"EXPLAIN {statement}", parameters))
-                .scalars()
-                .all()
-            )
+            plan = "\n".join((await conn.exec_driver_sql(f"EXPLAIN {statement}", parameters)).scalars().all())
 
         assert "ix_evaluation_runs_stranded_candidates" in plan, (
             "the sweep's candidate query does not use the partial index built "
@@ -974,9 +913,7 @@ async def test_detection_happens_on_the_first_pass_after_the_grace_elapses(
     from app.services.evaluation_continuation import sweep_stranded_runs
 
     grace = 300
-    monkeypatch.setattr(
-        app_settings, "evaluation_stranded_run_grace_seconds", grace
-    )
+    monkeypatch.setattr(app_settings, "evaluation_stranded_run_grace_seconds", grace)
 
     sm, cleanup = await _make_db()
     try:
@@ -1027,24 +964,17 @@ async def test_an_episode_status_the_sweep_does_not_know_defers_the_run(caplog):
         status, _ = await _run_status(sm, run_id)
         async with sm() as s:
             episode_status = (
-                await s.execute(
-                    select(EvaluationEpisode.status).where(
-                        EvaluationEpisode.run_id == run_id
-                    )
-                )
+                await s.execute(select(EvaluationEpisode.status).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
 
         assert (swept, status) == (0, "running"), (
-            f"the sweep took a run holding an episode in an unrecognised state "
-            f"(swept={swept}, run={status!r})"
+            f"the sweep took a run holding an episode in an unrecognised state (swept={swept}, run={status!r})"
         )
         assert episode_status == "awaiting_human", (
-            f"the episode was driven to {episode_status!r} by a sweep that does "
-            "not know what that state means"
+            f"the episode was driven to {episode_status!r} by a sweep that does not know what that state means"
         )
         assert any("awaiting_human" in r.getMessage() for r in caplog.records), (
-            "the sweep deferred silently — an operator has no way to learn that "
-            "a status needs classifying"
+            "the sweep deferred silently — an operator has no way to learn that a status needs classifying"
         )
     finally:
         await cleanup()
@@ -1068,20 +998,12 @@ async def test_a_run_naming_an_execution_that_no_longer_exists_is_left_alone():
         run_id, execution_id, _ = await _stranded_fixture(sm)
         # Delete the execution the run names, leaving the id dangling (no FK).
         async with sm() as s:
-            await s.execute(
-                delete(OrchestrationExecution).where(
-                    OrchestrationExecution.id == execution_id
-                )
-            )
+            await s.execute(delete(OrchestrationExecution).where(OrchestrationExecution.id == execution_id))
             await s.commit()
 
         async with sm() as s:
             still_dangling = (
-                await s.execute(
-                    select(EvaluationRun.owner_execution_id).where(
-                        EvaluationRun.id == run_id
-                    )
-                )
+                await s.execute(select(EvaluationRun.owner_execution_id).where(EvaluationRun.id == run_id))
             ).scalar_one()
         assert still_dangling == execution_id, (
             "the owner id was cleared when its execution went away, so a "
@@ -1127,11 +1049,7 @@ async def test_runs_parked_on_callbacks_cannot_crowd_out_a_stranded_one():
         # Sorts after every parked run, so the test is deterministic.
         last_id = uuid.UUID("ffffffff-ffff-4fff-8fff-ffffffffffff")
         async with sm() as s:
-            await s.execute(
-                update(EvaluationRun)
-                .where(EvaluationRun.id == stranded_id)
-                .values(id=last_id)
-            )
+            await s.execute(update(EvaluationRun).where(EvaluationRun.id == stranded_id).values(id=last_id))
             await s.commit()
 
         async with sm() as s:
@@ -1146,8 +1064,7 @@ async def test_runs_parked_on_callbacks_cannot_crowd_out_a_stranded_one():
             "any future pass either"
         )
         assert swept == 1, (
-            f"the pass closed {swept} runs; only the stranded one should be "
-            "taken, and no parked run may be touched"
+            f"the pass closed {swept} runs; only the stranded one should be taken, and no parked run may be touched"
         )
     finally:
         await cleanup()
@@ -1174,10 +1091,7 @@ async def test_the_grace_floor_tracks_the_retry_budget_it_is_derived_from(monkey
         monkeypatch.setattr(app_settings, "orchestration_default_max_attempts", attempts)
         floor = stranded_run_grace_floor_seconds()
         worst_case = (
-            sum(
-                orchestration_engine._backoff_seconds(a)
-                for a in range(1, attempts + 1)
-            )
+            sum(orchestration_engine._backoff_seconds(a) for a in range(1, attempts + 1))
             + app_settings.orchestration_lease_seconds * attempts
         )
         assert floor >= worst_case, (
@@ -1186,9 +1100,7 @@ async def test_the_grace_floor_tracks_the_retry_budget_it_is_derived_from(monkey
             "would race it"
         )
         seen[attempts] = floor
-    assert seen[12] > seen[7] > seen[3] > seen[1], (
-        f"the floor does not track the attempt budget: {seen}"
-    )
+    assert seen[12] > seen[7] > seen[3] > seen[1], f"the floor does not track the attempt budget: {seen}"
 
 
 # ── runs an upgrade leaves without an owner ──────────────────────────
@@ -1208,15 +1120,9 @@ async def _unowned_run(sm, *, names="its_evaluation", **kwargs):
     async with sm() as s:
         run = await s.get(EvaluationRun, run_id)
         if names == "nothing":
-            await s.execute(
-                delete(OrchestrationExecution).where(
-                    OrchestrationExecution.id == execution_id
-                )
-            )
+            await s.execute(delete(OrchestrationExecution).where(OrchestrationExecution.id == execution_id))
         else:
-            evaluation_id = (
-                run.evaluation_id if names == "its_evaluation" else uuid.uuid4()
-            )
+            evaluation_id = run.evaluation_id if names == "its_evaluation" else uuid.uuid4()
             await s.execute(
                 update(OrchestrationExecution)
                 .where(OrchestrationExecution.id == execution_id)
@@ -1272,8 +1178,7 @@ async def test_a_run_an_upgrade_left_unowned_fails_with_its_episodes():
             ("failed", UPGRADE_INTERRUPTED_RUN_ERROR),
         ], f"the run's episodes were not closed with it: {episodes}"
         assert run.completed_entries == 2, (
-            f"completed_entries reads {run.completed_entries}, not the 2 "
-            "terminal episodes"
+            f"completed_entries reads {run.completed_entries}, not the 2 terminal episodes"
         )
         assert run.completed_at is not None
         assert run.duration_seconds is not None and run.duration_seconds > 0
@@ -1295,9 +1200,7 @@ async def test_an_unowned_run_whose_evaluation_has_a_live_execution_is_left_alon
 
     sm, cleanup = await _make_db()
     try:
-        run_id, _ = await _unowned_run(
-            sm, execution_state=execution_state, episodes=("running",)
-        )
+        run_id, _ = await _unowned_run(sm, execution_state=execution_state, episodes=("running",))
 
         async with sm() as s:
             swept = await sweep_stranded_runs(s)
@@ -1305,11 +1208,7 @@ async def test_an_unowned_run_whose_evaluation_has_a_live_execution_is_left_alon
         status, _ = await _run_status(sm, run_id)
         async with sm() as s:
             episode_status = (
-                await s.execute(
-                    select(EvaluationEpisode.status).where(
-                        EvaluationEpisode.run_id == run_id
-                    )
-                )
+                await s.execute(select(EvaluationEpisode.status).where(EvaluationEpisode.run_id == run_id))
             ).scalar_one()
         assert (swept, status, episode_status) == (0, "running", "running"), (
             f"the sweep closed an unowned run while a {execution_state!r} "
@@ -1340,8 +1239,7 @@ async def test_only_a_live_execution_of_its_own_evaluation_holds_an_unowned_run(
 
         status, _ = await _run_status(sm, run_id)
         assert (swept, status) == (1, "failed"), (
-            f"an unowned run with {names!r} named was not swept "
-            f"(swept={swept}, status={status!r})"
+            f"an unowned run with {names!r} named was not swept (swept={swept}, status={status!r})"
         )
     finally:
         await cleanup()
@@ -1371,9 +1269,7 @@ async def test_the_sweep_leaves_live_work_of_an_unowned_run_alone(kwargs):
             swept = await sweep_stranded_runs(s)
 
         status, _ = await _run_status(sm, run_id)
-        assert (swept, status) == (0, "running"), (
-            f"the sweep closed an unowned run holding live work ({kwargs})"
-        )
+        assert (swept, status) == (0, "running"), f"the sweep closed an unowned run holding live work ({kwargs})"
     finally:
         await cleanup()
 
@@ -1394,9 +1290,7 @@ async def test_an_unowned_run_started_inside_the_grace_period_is_left_alone():
             swept = await sweep_stranded_runs(s)
 
         status, _ = await _run_status(sm, run_id)
-        assert (swept, status) == (0, "running"), (
-            "the sweep closed an unowned run that started moments ago"
-        )
+        assert (swept, status) == (0, "running"), "the sweep closed an unowned run that started moments ago"
     finally:
         await cleanup()
 

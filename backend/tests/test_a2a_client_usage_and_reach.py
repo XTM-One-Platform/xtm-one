@@ -56,9 +56,7 @@ class TestNoInwardReach:
     def test_the_tool_takes_no_identity_argument(self):
         # A tool argument naming a user would let a model's output choose
         # whose data a delegation runs under.
-        schema = tool.build_delegation_tool(
-            _Integration(), _Settings()
-        ).input_schema["properties"]
+        schema = tool.build_delegation_tool(_Integration(), _Settings()).input_schema["properties"]
         for forbidden in ("user", "user_id", "run_as", "as_user", "agent_id"):
             assert forbidden not in schema
 
@@ -66,9 +64,7 @@ class TestNoInwardReach:
         # Nor a destination or a bound: each is registration state or a
         # platform limit, and exposing one would let model output influence
         # where work goes or how long it may run.
-        schema = tool.build_delegation_tool(
-            _Integration(), _Settings()
-        ).input_schema["properties"]
+        schema = tool.build_delegation_tool(_Integration(), _Settings()).input_schema["properties"]
         assert set(schema) == {"message", "continue_task_id"}
 
 

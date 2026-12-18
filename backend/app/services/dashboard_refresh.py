@@ -105,20 +105,25 @@ def _next_due(source: dict, now: datetime) -> datetime:
     return NEVER
 
 
-async def sync_snapshots(db: AsyncSession, dashboard: CustomDashboard, definition: dict, writer_id: uuid.UUID | None) -> None:
+async def sync_snapshots(
+    db: AsyncSession, dashboard: CustomDashboard, definition: dict, writer_id: uuid.UUID | None
+) -> None:
     """After a save: one row per source refreshed on the server, a changed one read again by its writer."""
     sources = {sid: s for sid, s in (definition.get("dataSources") or {}).items() if _mode(s)}
     rows = {
         row.source_id: row
         for row in (
-            await db.execute(select(CustomDashboardSourceSnapshot).where(CustomDashboardSourceSnapshot.dashboard_id == dashboard.id))
+            await db.execute(
+                select(CustomDashboardSourceSnapshot).where(CustomDashboardSourceSnapshot.dashboard_id == dashboard.id)
+            )
         ).scalars()
     }
     gone = [sid for sid in rows if sid not in sources]
     if gone:
         await db.execute(
             delete(CustomDashboardSourceSnapshot).where(
-                CustomDashboardSourceSnapshot.dashboard_id == dashboard.id, CustomDashboardSourceSnapshot.source_id.in_(gone)
+                CustomDashboardSourceSnapshot.dashboard_id == dashboard.id,
+                CustomDashboardSourceSnapshot.source_id.in_(gone),
             )
         )
     now = datetime.now(UTC)
@@ -131,7 +136,12 @@ async def sync_snapshots(db: AsyncSession, dashboard: CustomDashboard, definitio
         if row is None:
             db.add(
                 CustomDashboardSourceSnapshot(
-                    dashboard_id=dashboard.id, source_id=sid, publisher_id=publisher, source_key=key, due_at=now, trigger=trigger_of(source)
+                    dashboard_id=dashboard.id,
+                    source_id=sid,
+                    publisher_id=publisher,
+                    source_key=key,
+                    due_at=now,
+                    trigger=trigger_of(source),
                 )
             )
         else:
@@ -151,13 +161,20 @@ async def mark_event(db_factory, triggers: list[str]) -> int:
     try:
         async with db_factory() as db:
             rows = (
-                await db.execute(
-                    select(CustomDashboardSourceSnapshot)
-                    .where(CustomDashboardSourceSnapshot.trigger.in_(triggers), CustomDashboardSourceSnapshot.due_at > now)
-                    .limit(MAX_MARKED)
-                    .with_for_update(skip_locked=True)
+                (
+                    await db.execute(
+                        select(CustomDashboardSourceSnapshot)
+                        .where(
+                            CustomDashboardSourceSnapshot.trigger.in_(triggers),
+                            CustomDashboardSourceSnapshot.due_at > now,
+                        )
+                        .limit(MAX_MARKED)
+                        .with_for_update(skip_locked=True)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             for row in rows:
                 soonest = row.refreshed_at + EVENT_COALESCE if row.refreshed_at else now
                 row.due_at = min(row.due_at, max(now, soonest))
@@ -195,7 +212,9 @@ async def hear_platform_event(name: str, payload: dict) -> None:
             for dashboard_id, source_id in await _reading_assignment(async_session, str(payload["assignment_id"])):
                 await notify_updated(dashboard_id, source_id)
         except Exception as exc:
-            logger.warning("Telling the dashboards of assignment %s failed: %r", payload.get("assignment_id"), str(exc)[:200])
+            logger.warning(
+                "Telling the dashboards of assignment %s failed: %r", payload.get("assignment_id"), str(exc)[:200]
+            )
 
 
 #: Dashboards a completed run's answer is pushed to, at most.
@@ -219,7 +238,10 @@ async def _reading_assignment(db_factory, assignment_id: str) -> list[tuple[uuid
     found = []
     for dashboard_id, spec in rows:
         for sid, source in (upgrade(spec).get("dataSources") or {}).items():
-            if source.get("type") == "assignment" and str((source.get("options") or {}).get("assignment_id")) == assignment_id:
+            if (
+                source.get("type") == "assignment"
+                and str((source.get("options") or {}).get("assignment_id")) == assignment_id
+            ):
                 found.append((dashboard_id, sid))
     return found
 
@@ -238,7 +260,8 @@ async def snapshot_of(db: AsyncSession, dashboard_id: object, source_id: str, so
     row = (
         await db.execute(
             select(CustomDashboardSourceSnapshot).where(
-                CustomDashboardSourceSnapshot.dashboard_id == dashboard_uuid, CustomDashboardSourceSnapshot.source_id == source_id
+                CustomDashboardSourceSnapshot.dashboard_id == dashboard_uuid,
+                CustomDashboardSourceSnapshot.source_id == source_id,
             )
         )
     ).scalar_one_or_none()
@@ -247,7 +270,11 @@ async def snapshot_of(db: AsyncSession, dashboard_id: object, source_id: str, so
         # The source that holds it: a derived source drawing this one shows its snapshot, and is refreshed through it.
         "source_id": source_id,
         "mode": mode,
-        "every": source["options"].get("refresh") if mode == "server" else source["options"].get("cron") if mode == "schedule" else None,
+        "every": source["options"].get("refresh")
+        if mode == "server"
+        else source["options"].get("cron")
+        if mode == "schedule"
+        else None,
         "refreshed_at": row.refreshed_at.isoformat() if row is not None and row.refreshed_at else None,
         "publisher": (publisher.full_name or publisher.email) if publisher is not None else None,
     }
@@ -290,14 +317,18 @@ async def refresh_due(db_factory, *, now: datetime | None = None) -> int:
     now = now or datetime.now(UTC)
     async with db_factory() as db:
         rows = (
-            await db.execute(
-                select(CustomDashboardSourceSnapshot)
-                .where(CustomDashboardSourceSnapshot.due_at <= now)
-                .order_by(CustomDashboardSourceSnapshot.due_at)
-                .limit(BATCH)
-                .with_for_update(skip_locked=True)
+            (
+                await db.execute(
+                    select(CustomDashboardSourceSnapshot)
+                    .where(CustomDashboardSourceSnapshot.due_at <= now)
+                    .order_by(CustomDashboardSourceSnapshot.due_at)
+                    .limit(BATCH)
+                    .with_for_update(skip_locked=True)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         taken = [(row.id, row.dashboard_id, row.source_id) for row in rows]
         for row in rows:
             row.due_at = now + LEASE
@@ -307,7 +338,9 @@ async def refresh_due(db_factory, *, now: datetime | None = None) -> int:
         if await refresh_row(db_factory, row_id):
             done += 1
         else:
-            logger.info("Dashboard source %s/%s was not read (changed or gone since it was due)", dashboard_id, source_id)
+            logger.info(
+                "Dashboard source %s/%s was not read (changed or gone since it was due)", dashboard_id, source_id
+            )
     return done
 
 
@@ -328,7 +361,12 @@ async def refresh_row(db_factory, row_id: uuid.UUID, *, _seen: frozenset[uuid.UU
             read_at = datetime.now(UTC)
             result = with_changes(row.result, row.refreshed_at, result)  # type: ignore[arg-type]
             holding, started = evaluate_alerts(source, result, row.alert_state or [])
-            row.result, row.refreshed_at, row.due_at, row.alert_state = result, read_at, _next_due(source, read_at), holding
+            row.result, row.refreshed_at, row.due_at, row.alert_state = (
+                result,
+                read_at,
+                _next_due(source, read_at),
+                holding,
+            )
             dashboard_id, source_id, publisher_id = row.dashboard_id, row.source_id, row.publisher_id
             dashboard = await db.get(CustomDashboard, dashboard_id)
             children = _dependants(upgrade(dashboard.spec), source_id) if dashboard is not None else []
@@ -340,7 +378,9 @@ async def refresh_row(db_factory, row_id: uuid.UUID, *, _seen: frozenset[uuid.UU
                             CustomDashboardSourceSnapshot.source_id.in_(children),
                         )
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
                 if children
                 else []
             )
@@ -431,7 +471,9 @@ def evaluate_alerts(source: dict, result: dict, held: list) -> tuple[list[str], 
     return holding, [a for a in alerts if a["id"] in holding and a["id"] not in held]
 
 
-async def alert_people(db_factory, dashboard_id: uuid.UUID, source_id: str, publisher_id, started: list[dict], figure) -> None:
+async def alert_people(
+    db_factory, dashboard_id: uuid.UUID, source_id: str, publisher_id, started: list[dict], figure
+) -> None:
     """Tell the dashboard's owner and the source's publisher that an alert starts to hold: a notification in their
     bell (an activity, ``notification_feed``), pushed to their open pages. Never raises."""
     import json
@@ -473,7 +515,8 @@ async def snapshot_row_id(db: AsyncSession, dashboard_id: uuid.UUID, source_id: 
     return (
         await db.execute(
             select(CustomDashboardSourceSnapshot.id).where(
-                CustomDashboardSourceSnapshot.dashboard_id == dashboard_id, CustomDashboardSourceSnapshot.source_id == source_id
+                CustomDashboardSourceSnapshot.dashboard_id == dashboard_id,
+                CustomDashboardSourceSnapshot.source_id == source_id,
             )
         )
     ).scalar_one_or_none()

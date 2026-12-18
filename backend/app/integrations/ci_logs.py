@@ -331,7 +331,11 @@ def _failure_blocks(lines: list[str]) -> list[list[str]]:
         if _SECTION.match(line):
             block = [line]
             i += 1
-            while i < n and not (_SECTION_END.match(lines[i]) and not _SECTION.match(lines[i])) and len(block) < MAX_SECTION_LINES:
+            while (
+                i < n
+                and not (_SECTION_END.match(lines[i]) and not _SECTION.match(lines[i]))
+                and len(block) < MAX_SECTION_LINES
+            ):
                 if _SECTION.match(lines[i]):
                     break
                 block.append(lines[i])
@@ -704,5 +708,7 @@ def format_summary(summary: Summary, *, title: str, log_chars: int | None = None
         lines.append(chunk)
         current = step
     if dropped:
-        lines.append(f"\n[{dropped} more failure block(s) not shown: the summary is capped at {MAX_SUMMARY_CHARS:,} characters; pass to_workspace_path for the whole log]")
+        lines.append(
+            f"\n[{dropped} more failure block(s) not shown: the summary is capped at {MAX_SUMMARY_CHARS:,} characters; pass to_workspace_path for the whole log]"
+        )
     return "\n".join(lines)

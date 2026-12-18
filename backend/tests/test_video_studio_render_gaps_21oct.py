@@ -115,12 +115,24 @@ def test_the_pre_flight_says_the_page_peak_the_pages_opened_and_both_durations()
     roomy = render_preflight.estimate(frames=7317, size=UHD, quality="ultra", cpus=8, ceiling=64 * _GIB, workers=1)
     assert roomy.pages == 7 and "It draws on all 7 of the worker's pages: each page peaks at about" in roomy.line()
     kept = roomy.as_dict()
-    assert kept["page_peak_bytes"] == roomy.page_peak_bytes and kept["wanted_pages"] == 7 and kept["model"] == render_preflight.ESTIMATE_MODEL
+    assert (
+        kept["page_peak_bytes"] == roomy.page_peak_bytes
+        and kept["wanted_pages"] == 7
+        and kept["model"] == render_preflight.ESTIMATE_MODEL
+    )
 
 
 def test_a_render_longer_than_the_split_on_its_pages_is_drawn_across_the_workers_there():
     slow = render_preflight.Rates(render_preflight.DEFAULT_PAGE_RATE / 4)
-    common = {"frames": 7317, "size": UHD, "quality": "ultra", "cpus": 8, "ceiling": 16 * _GIB, "rate": slow, "scenes": 19}
+    common = {
+        "frames": 7317,
+        "size": UHD,
+        "quality": "ultra",
+        "cpus": 8,
+        "ceiling": 16 * _GIB,
+        "rate": slow,
+        "scenes": 19,
+    }
     alone = render_preflight.estimate(**common, workers=1)
     assert alone.seconds > 30 * 60 and alone.ranges == 1
     shared = render_preflight.estimate(**common, workers=3)
@@ -142,7 +154,9 @@ async def test_a_frame_goes_to_its_encoder_a_chunk_at_a_time():
         async def drain(self):
             return None
 
-    pipe = encoder.FramePipeEncoder(out_path="seg.mp4", fps=60, frame_format="png", crf=15, preset="slow", width=3840, height=2160, threads=2)
+    pipe = encoder.FramePipeEncoder(
+        out_path="seg.mp4", fps=60, frame_format="png", crf=15, preset="slow", width=3840, height=2160, threads=2
+    )
     pipe._process = SimpleNamespace(stdin=_Stdin())
     frame = bytes(5 * (1 << 20) + 17)
     await pipe.write(frame)
@@ -188,19 +202,35 @@ def _document(*scenes, fps=60, fade=0.0) -> dict:
             "start": start,
             "end": end,
             "transition_in": {"type": "crossfade" if tin else "cut", "duration": tin},
-            "inserts": [{"src": f"insert/s{index}.{n}", "t0": t0, "t1": t1, "kind": "video"} for n, (t0, t1) in enumerate(inserts)],
+            "inserts": [
+                {"src": f"insert/s{index}.{n}", "t0": t0, "t1": t1, "kind": "video"}
+                for n, (t0, t1) in enumerate(inserts)
+            ],
         }
         for index, (start, end, tin, inserts) in enumerate(scenes)
     ]
     duration = max(end for _start, end, _tin, _inserts in scenes)
-    return {"fps": fps, "frames": round(duration * fps), "duration": duration, "fade_in": fade, "fade_out": fade, "scenes": planned}
+    return {
+        "fps": fps,
+        "frames": round(duration * fps),
+        "duration": duration,
+        "fade_in": fade,
+        "fade_out": fade,
+        "scenes": planned,
+    }
 
 
 def test_a_frame_is_of_the_kind_of_what_it_shows():
     # An insert from 1 s to 5.8 s, the next scene's transition in from 5.4 s to 6 s.
     document = _document((0.0, 6.0, 0.0, [(1.0, 5.8)]), (5.4, 10.0, 0.6, []), fps=10)
     kinds = render_preflight.FrameKinds.of(document)
-    assert [kinds.kind(n) for n in (0, 20, 55, 59, 70)] == ["plain", "insert", "transition_insert", "transition", "plain"]
+    assert [kinds.kind(n) for n in (0, 20, 55, 59, 70)] == [
+        "plain",
+        "insert",
+        "transition_insert",
+        "transition",
+        "plain",
+    ]
     assert kinds.counts() == {"plain": 50, "transition": 2, "insert": 44, "transition_insert": 4}
 
 
@@ -218,7 +248,15 @@ def test_each_kind_of_frame_is_drawn_at_what_a_page_measured_for_it():
         frames=1000,
         seconds=430,
         kinds=_drawn_kinds((600, 60.0), (400, 800.0)),
-        stages={"media": 10.0, "inserts": 40.0, "frames": 430.0, "checks": 60.0, "audio": 5.0, "mux": 2.0, "store": 3.0},
+        stages={
+            "media": 10.0,
+            "inserts": 40.0,
+            "frames": 430.0,
+            "checks": 60.0,
+            "audio": 5.0,
+            "mux": 2.0,
+            "store": 3.0,
+        },
         total_seconds=550.0,
         insert_seconds=20.0,
     )
@@ -262,9 +300,18 @@ def test_contended_pages_draw_at_the_rate_contended_pages_measured():
     assert few == pytest.approx(full * render_preflight.DEFAULT_CONTENTION)
     # Measured on contended pages: their own rate, the factor going the other way for full ones.
     measured_contended = render_preflight.Rates(render_preflight.DEFAULT_PAGE_RATE, contended=True)
-    assert render_preflight.frames_per_second(measured_contended, size=UHD, quality="ultra", pages=3, cpus=8) / 3 == pytest.approx(full)
+    assert render_preflight.frames_per_second(
+        measured_contended, size=UHD, quality="ultra", pages=3, cpus=8
+    ) / 3 == pytest.approx(full)
     # The renders read are those of the regime asked when any was measured in it.
-    row = lambda pages, cpus, seconds: ("ultra", 3840, 2160, 30_000, {"pages": pages, "cpus": cpus, "frames": 1800, "seconds": seconds}, None)  # noqa: E731
+    row = lambda pages, cpus, seconds: (  # noqa: E731
+        "ultra",
+        3840,
+        2160,
+        30_000,
+        {"pages": pages, "cpus": cpus, "frames": 1800, "seconds": seconds},
+        None,
+    )
     rows = [row(3, 8, 900), row(7, 8, 300)]
     asked = asyncio.run(render_preflight.measured_rates(_Rows(rows), "ultra", contended_pages=True))
     assert asked.contended is True and asked.measured == 1
@@ -279,7 +326,12 @@ def test_the_estimate_is_corrected_by_the_errors_of_the_last_ones_and_says_them(
     def row(said, took, *, on=shape, drew_on=None, costs_from="platform"):
         pages, cpus = drew_on or (on.pages, on.cpus)
         measured = {"pages": pages, "cpus": cpus, "frames": 7714, "seconds": took - 60, "total_seconds": took}
-        recorded = {"model": render_preflight.ESTIMATE_MODEL, "raw_seconds": said, "shape": on.as_dict(), "costs_from": costs_from}
+        recorded = {
+            "model": render_preflight.ESTIMATE_MODEL,
+            "raw_seconds": said,
+            "shape": on.as_dict(),
+            "costs_from": costs_from,
+        }
         return (uuid.uuid4(), measured, recorded)
 
     rows = [row(1800, 2820), row(1200, 1500), row(900, 1000)]
@@ -288,8 +340,18 @@ def test_the_estimate_is_corrected_by_the_errors_of_the_last_ones_and_says_them(
     assert [item.render for item in errors] == [str(found[0]) for found in rows]
     rates = render_preflight.Rates(render_preflight.DEFAULT_PAGE_RATE, errors=errors)
     assert rates.correction == pytest.approx(1500 / 1200)
-    raw = render_preflight.estimate(frames=7317, size=UHD, quality="ultra", pages=3, cpus=8, ceiling=16 << 30, rate=dataclasses.replace(rates, errors=()))
-    said = render_preflight.estimate(frames=7317, size=UHD, quality="ultra", pages=3, cpus=8, ceiling=16 << 30, rate=rates)
+    raw = render_preflight.estimate(
+        frames=7317,
+        size=UHD,
+        quality="ultra",
+        pages=3,
+        cpus=8,
+        ceiling=16 << 30,
+        rate=dataclasses.replace(rates, errors=()),
+    )
+    said = render_preflight.estimate(
+        frames=7317, size=UHD, quality="ultra", pages=3, cpus=8, ceiling=16 << 30, rate=rates
+    )
     assert said.seconds == pytest.approx(raw.seconds * 1.25) and said.raw_seconds == pytest.approx(raw.seconds)
     named = ", ".join(f"`{str(found[0])[:8]}`" for found in rows[:2]) + f" and `{str(rows[2][0])[:8]}`"
     assert (
@@ -300,10 +362,15 @@ def test_the_estimate_is_corrected_by_the_errors_of_the_last_ones_and_says_them(
     assert said.as_dict()["errors"][0] == [1800, 2820, str(rows[0][0])]
     assert said.as_dict()["shape"] == {"pages": 3, "cpus": 8, "memory_mib": 16384}
     # Uncorrected on a shape no estimate was followed by a render: said so.
-    assert "Not corrected: no earlier ultra estimate of this model on this worker shape (3 pages of 8 CPUs" in raw.line()
+    assert (
+        "Not corrected: no earlier ultra estimate of this model on this worker shape (3 pages of 8 CPUs" in raw.line()
+    )
     # The last 5 of them, not the last one.
     many = [row(600 + 60 * index, 1200) for index in range(7)]
-    assert len(asyncio.run(render_history.estimate_errors(_ErrorRows(many), "ultra", shape=shape, costs_from="platform"))) == 5
+    assert (
+        len(asyncio.run(render_history.estimate_errors(_ErrorRows(many), "ultra", shape=shape, costs_from="platform")))
+        == 5
+    )
     # Another worker shape (its pages, its memory), a render drawn on other pages than estimated, an estimate made from
     # its video's own render, another model, a render that kept frames: none is an error of this one.
     other_model = row(1800, 2820)
@@ -318,13 +385,18 @@ def test_the_estimate_is_corrected_by_the_errors_of_the_last_ones_and_says_them(
         other_model,
         kept,
     ]
-    assert asyncio.run(render_history.estimate_errors(_ErrorRows(strangers), "ultra", shape=shape, costs_from="platform")) == ()
+    assert (
+        asyncio.run(render_history.estimate_errors(_ErrorRows(strangers), "ultra", shape=shape, costs_from="platform"))
+        == ()
+    )
     # Never past its bounds.
     wild = render_preflight.Rates(1.0, errors=((60, 6000),))
     assert wild.correction == render_preflight.CORRECTION_BOUNDS[1]
     # A finished render says what its own estimate missed by.
     _id, measured, preflight = row(1800, 2820)
-    told = render_preflight.said_of(SimpleNamespace(preflight={**preflight, "expected_seconds": 1800}, measured=measured))
+    told = render_preflight.said_of(
+        SimpleNamespace(preflight={**preflight, "expected_seconds": 1800}, measured=measured)
+    )
     assert "It took 47 min against the 30 min said (+57%)" in told
     assert "corrected by the errors of the last 5" in told
 
@@ -342,7 +414,15 @@ def test_a_pre_flight_reads_the_kinds_and_the_inserts_off_the_spec_its_plan_does
                         "id": "b",
                         "type": "clip",
                         "clip_id": CLIP_ID,
-                        "overlays": [{"type": "screen_insert", "source": {"clip_id": CLIP_ID}, "quad": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5], [0.1, 0.5]], "start": 1.0, "duration": 2.0}],
+                        "overlays": [
+                            {
+                                "type": "screen_insert",
+                                "source": {"clip_id": CLIP_ID},
+                                "quad": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5], [0.1, 0.5]],
+                                "start": 1.0,
+                                "duration": 2.0,
+                            }
+                        ],
                     },
                 ],
             }
@@ -354,7 +434,23 @@ def test_a_pre_flight_reads_the_kinds_and_the_inserts_off_the_spec_its_plan_does
     assert inserted == pytest.approx(2.0) and kinds["insert"] == 120
     assert sum(kinds.values()) == math.ceil(plan.duration * 60) and kinds["transition"] > 0
     # Its narration at the length it was spoken, where it was: the frames the render draws.
-    narrated = parse_video_spec(validate_video_spec({"title": "Film", "freestyle": True, "scenes": [{"id": "a", "type": "title", "title": "Hi", "duration": 2, "narration": "One two three four five six."}]}))
+    narrated = parse_video_spec(
+        validate_video_spec(
+            {
+                "title": "Film",
+                "freestyle": True,
+                "scenes": [
+                    {
+                        "id": "a",
+                        "type": "title",
+                        "title": "Hi",
+                        "duration": 2,
+                        "narration": "One two three four five six.",
+                    }
+                ],
+            }
+        )
+    )
     paced = timeline.estimate_plan(narrated, {}).duration
     spoken = timeline.estimate_plan(narrated, {}, voices={"a": 9.0}).duration
     assert spoken > paced and spoken >= 9.0
@@ -365,18 +461,35 @@ def test_a_pre_flight_reads_the_kinds_and_the_inserts_off_the_spec_its_plan_does
 
 def _held_clip(narration_seconds: float, *, extend_mode: str = "hold", next_scene: bool = True):
     scenes = [
-        {"id": "s1", "type": "clip", "clip_id": CLIP_ID, "narration": "Look at it.", "audio": False, "extend_mode": extend_mode},
+        {
+            "id": "s1",
+            "type": "clip",
+            "clip_id": CLIP_ID,
+            "narration": "Look at it.",
+            "audio": False,
+            "extend_mode": extend_mode,
+        },
     ]
     if next_scene:
         scenes.append({"id": "s2", "type": "title", "title": "Next", "duration": 3})
     spec = parse_video_spec(
-        validate_video_spec({"title": "Film", "freestyle": True, "default_transition": {"type": "crossfade", "duration": 0.6}, "scenes": scenes})
+        validate_video_spec(
+            {
+                "title": "Film",
+                "freestyle": True,
+                "default_transition": {"type": "crossfade", "duration": 0.6},
+                "scenes": scenes,
+            }
+        )
     )
     media = timeline.PlanMedia(
-        clips={"s1": timeline.ClipMedia(4.0, 1280, 720, 24.0, 96)}, voices={"s1": timeline.VoiceMedia(narration_seconds)}
+        clips={"s1": timeline.ClipMedia(4.0, 1280, 720, 24.0, 96)},
+        voices={"s1": timeline.VoiceMedia(narration_seconds)},
     )
     document = timeline.plan(spec, media, fps=30, theme={}).document
-    facts = quality.ContentFacts(shots={CLIP_ID: quality.ShotFacts("Monitor", JOB_READY)}, spoken={"s1": narration_seconds})
+    facts = quality.ContentFacts(
+        shots={CLIP_ID: quality.ShotFacts("Monitor", JOB_READY)}, spoken={"s1": narration_seconds}
+    )
     return spec, document, facts
 
 
@@ -419,9 +532,7 @@ def test_a_narration_not_spoken_yet_is_said_at_the_reading_pace():
 
 def test_an_inserts_crops_are_cut_where_its_scene_is_on_screen_alone():
     # A scene from 5.4 s, its transition in 0.6 s, the next one's from 11.4 s: its insert runs the whole scene.
-    document = _document(
-        (0.0, 6.0, 0.0, []), (5.4, 12.0, 0.6, [(0.0, 6.6)]), (11.4, 16.0, 0.6, []), fps=30
-    )
+    document = _document((0.0, 6.0, 0.0, []), (5.4, 12.0, 0.6, [(0.0, 6.6)]), (11.4, 16.0, 0.6, []), fps=30)
     inserts = {"insert/s1.0": SimpleNamespace(label="Scene s1: its screen insert 0", logo=None, light=None, key=None)}
     placed = insert_checks.placed_inserts(document, inserts)
     where = placed["insert/s1.0"]
@@ -434,18 +545,25 @@ def test_an_inserts_crops_are_cut_where_its_scene_is_on_screen_alone():
     assert first == math.ceil(6.0 * 30) + 1 and last == math.ceil(11.4 * 30) - 2
     # A video fade from black is no frame of its own either.
     faded = _document((0.0, 6.0, 0.0, [(0.0, 6.0)]), (5.4, 9.0, 0.6, []), fps=30, fade=1.0)
-    early = insert_checks.crop_frames(insert_checks.placed_inserts(faded, {"insert/s0.0": inserts["insert/s1.0"]}), fps=30)["insert/s0.0"]
+    early = insert_checks.crop_frames(
+        insert_checks.placed_inserts(faded, {"insert/s0.0": inserts["insert/s1.0"]}), fps=30
+    )["insert/s0.0"]
     assert min(early) / 30 >= 1.0 and max(early) / 30 < 5.4
     # The answer says where they were cut.
     report = {
         "key": "insert/s1.0",
         "label": "Scene s1: its screen insert 0",
         "frames": 3,
-        "crops": [{"frame": n, "word": w, "file_id": str(uuid.uuid4())} for n, w in zip(sorted(crops), ("first", "middle", "last"), strict=True)],
+        "crops": [
+            {"frame": n, "word": w, "file_id": str(uuid.uuid4())}
+            for n, w in zip(sorted(crops), ("first", "middle", "last"), strict=True)
+        ],
         "cropped_within": list(insert_checks.crop_window(where)),
     }
     [line] = render_checks.insert_lines({"inserts": [report]})
-    assert "the first and last frames its scene owns alone, after its transition in and before its transition out" in line
+    assert (
+        "the first and last frames its scene owns alone, after its transition in and before its transition out" in line
+    )
 
 
 def test_a_preview_window_settles_where_its_scene_owns_its_frames():
@@ -479,7 +597,10 @@ class _ErrorRows(_Rows):
         def columns(render_id, measured, recorded):
             return (
                 render_id,
-                *(text(measured.get(name)) for name in ("pages", "cpus", "frames_reused", "frames_inherited", "ranges", "total_seconds")),
+                *(
+                    text(measured.get(name))
+                    for name in ("pages", "cpus", "frames_reused", "frames_inherited", "ranges", "total_seconds")
+                ),
                 measured.get("insert_frames"),
                 measured.get("pace"),
                 measured.get("contention"),
@@ -546,7 +667,9 @@ async def test_an_idle_render_slot_takes_the_next_dealt_preview_while_the_previe
     spawned: list[tuple[uuid.UUID, str, str | None]] = []
     monkeypatch.setattr(engine, "claim_due", claim_due)
     monkeypatch.setattr(reconciler, "async_session", _Session)
-    monkeypatch.setattr(reconciler, "_spawn_execution_task", lambda eid, name, _worker, slot=None: spawned.append((eid, name, slot)))
+    monkeypatch.setattr(
+        reconciler, "_spawn_execution_task", lambda eid, name, _worker, slot=None: spawned.append((eid, name, slot))
+    )
     monkeypatch.setattr(reconciler, "_inflight_by_adapter", {jobs.PREVIEW_ADAPTER: 2})
     first = dealt[0]
     taken = await reconciler._lend_idle_slots(render_lane, adapters, "w1", 1, 10)

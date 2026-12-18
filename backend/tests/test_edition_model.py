@@ -118,9 +118,7 @@ def _make_license_pair(
         .not_valid_before(not_valid_before or now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=365))
         .add_extension(x509.UnrecognizedExtension(LICENSE_OID_TYPE, b"standard"), critical=False)
-        .add_extension(
-            x509.UnrecognizedExtension(LICENSE_OID_PRODUCT, b"filigran xtm"), critical=False
-        )
+        .add_extension(x509.UnrecognizedExtension(LICENSE_OID_PRODUCT, b"filigran xtm"), critical=False)
     )
     if agentic_ai is not None:
         builder = builder.add_extension(
@@ -143,9 +141,7 @@ def _make_license_pair(
         (LICENSE_OID_YEARLY_QUOTA, yearly_quota),
     ):
         if quota is not None:
-            builder = builder.add_extension(
-                x509.UnrecognizedExtension(oid, str(quota).encode()), critical=False
-            )
+            builder = builder.add_extension(x509.UnrecognizedExtension(oid, str(quota).encode()), critical=False)
     client_cert = builder.sign(ca_key, hashes.SHA256())
     return (
         client_cert.public_bytes(Encoding.PEM).decode(),
@@ -282,17 +278,18 @@ def test_copilot_mode_has_no_edition():
 
 def test_there_are_exactly_two_editions():
     """No third constant may creep back in (the retired ``ee_platform`` tier)."""
-    editions = {
-        name: value
-        for name, value in vars(platform_api).items()
-        if name.startswith("EDITION_")
-    }
+    editions = {name: value for name, value in vars(platform_api).items() if name.startswith("EDITION_")}
     assert editions == {
         "EDITION_ENTERPRISE": "enterprise",
         "EDITION_COMMUNITY": "community",
     }
-    for retired in ("DEPLOYMENT_TIER_XTM_LICENSED", "DEPLOYMENT_TIER_EE_PLATFORM",
-                    "DEPLOYMENT_TIER_CE_ONLY", "ACTIVATION_TIER_CATALOG", "ActivationTierInfo"):
+    for retired in (
+        "DEPLOYMENT_TIER_XTM_LICENSED",
+        "DEPLOYMENT_TIER_EE_PLATFORM",
+        "DEPLOYMENT_TIER_CE_ONLY",
+        "ACTIVATION_TIER_CATALOG",
+        "ActivationTierInfo",
+    ):
         assert not hasattr(platform_api, retired), retired
 
 
@@ -385,9 +382,7 @@ def _xtm_info(validated: bool, **quotas) -> SimpleNamespace:
     )
 
 
-async def _config(
-    monkeypatch, *, validated: bool, has_ee: bool, branding=None, **quotas
-) -> PlatformConfigResponse:
+async def _config(monkeypatch, *, validated: bool, has_ee: bool, branding=None, **quotas) -> PlatformConfigResponse:
     """Run ``get_platform_config`` in XTM One mode against doubles.
 
     With ``branding``, the real branding payload is built from it instead of
@@ -482,7 +477,11 @@ async def test_an_uncapped_license_period_is_reported_as_null(monkeypatch):
     assert cfg.xtm_license.agentic_quotas.monthly is None
 
     uncapped = await _config(monkeypatch, validated=True, has_ee=False)
-    assert (uncapped.agentic_quotas.daily, uncapped.agentic_quotas.monthly, uncapped.agentic_quotas.yearly) == (None, None, None)
+    assert (uncapped.agentic_quotas.daily, uncapped.agentic_quotas.monthly, uncapped.agentic_quotas.yearly) == (
+        None,
+        None,
+        None,
+    )
 
 
 @pytest.mark.asyncio
@@ -494,10 +493,15 @@ async def test_config_serves_the_light_wordmark_until_an_operator_sets_a_logo(mo
 
     bundled = await _config(monkeypatch, validated=True, has_ee=False, branding=Branding(name="XTM One"))
     assert (bundled.platform_logo, bundled.platform_logo_light) == ("/xtp-one.svg", "/xtp-one-light.svg")
-    assert (bundled.platform_emblem, bundled.platform_emblem_light) == ("/xtm-one-emblem.svg", "/xtm-one-emblem-light.svg")
+    assert (bundled.platform_emblem, bundled.platform_emblem_light) == (
+        "/xtm-one-emblem.svg",
+        "/xtm-one-emblem-light.svg",
+    )
 
     own = await _config(
-        monkeypatch, validated=True, has_ee=False,
+        monkeypatch,
+        validated=True,
+        has_ee=False,
         branding=Branding(name="Acme", logo="data:image/png;base64,QUFB"),
     )
     assert own.platform_logo == "/api/v1/platform/branding/asset/logo"
@@ -533,9 +537,7 @@ async def _license_ceilings(monkeypatch, pem: str, ca_pem: str) -> tuple:
         "get_platform_settings",
         AsyncMock(return_value=SimpleNamespace(enterprise_license=pem, created_at=None)),
     )
-    monkeypatch.setattr(
-        licensing, "get_xtm_license_info", lambda **_kwargs: decode_xtm_license_pem(pem, ca_pem)
-    )
+    monkeypatch.setattr(licensing, "get_xtm_license_info", lambda **_kwargs: decode_xtm_license_pem(pem, ca_pem))
     return (
         await quota_module.get_xtm_agentic_ceilings(object()),
         await quota_module._resolve_xtm_agentic_config(object()),
@@ -562,9 +564,7 @@ async def test_a_0_claim_has_no_ceiling_whatever_the_license_start_date(monkeypa
     then) may start after the issuer stopped writing 0 - it stays uncapped."""
     issuer_change = datetime(2026, 9, 27, tzinfo=UTC)
     start = max(issuer_change + timedelta(days=1), datetime.now(UTC) + timedelta(days=30))
-    pem, ca_pem = _make_license_pair(
-        daily_quota=0, monthly_quota=0, yearly_quota=0, not_valid_before=start
-    )
+    pem, ca_pem = _make_license_pair(daily_quota=0, monthly_quota=0, yearly_quota=0, not_valid_before=start)
     info = decode_xtm_license_pem(pem, ca_pem)
     assert info.license_validated
     assert info.license_start_date > issuer_change
@@ -665,9 +665,7 @@ def test_the_refusal_names_a_remedy_that_exists_in_each_mode(
     assert deps.chat_unavailable_detail() == deps.CHAT_UNAVAILABLE_PREFIX + detail
 
 
-_XTM_ONE_REFUSAL_CONSTANTS = frozenset(
-    {"ENTERPRISE_EDITION_REQUIRED_DETAIL", "CHAT_UNAVAILABLE_ENTERPRISE_DETAIL"}
-)
+_XTM_ONE_REFUSAL_CONSTANTS = frozenset({"ENTERPRISE_EDITION_REQUIRED_DETAIL", "CHAT_UNAVAILABLE_ENTERPRISE_DETAIL"})
 
 
 def _names_a_refusal_constant(node: ast.AST) -> bool:
@@ -723,9 +721,7 @@ def test_every_licence_gate_raises_the_mode_aware_sentence() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("platform_mode", ["xtm_one", "copilot"])
-async def test_the_llm_proxies_refuse_with_the_reason(
-    monkeypatch: pytest.MonkeyPatch, platform_mode: str
-) -> None:
+async def test_the_llm_proxies_refuse_with_the_reason(monkeypatch: pytest.MonkeyPatch, platform_mode: str) -> None:
     """The OpenAI-compatible and Anthropic proxies (Cursor, Claude Code) are
     the easiest way around the UI: AI switched off answers the contract code,
     an absent licence the mode-aware chat sentence, and a licensed AI-on

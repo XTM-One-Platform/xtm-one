@@ -213,9 +213,7 @@ async def test_ensure_platform_default_leaves_empty_defaults_when_told_to(
         ),
     ],
 )
-def test_platform_filled_models_names_what_the_platform_writes(
-    provider, default_model, available_models, expected
-):
+def test_platform_filled_models_names_what_the_platform_writes(provider, default_model, available_models, expected):
     """The values the BYOLLM boot seed does not count as an administrator's:
     the first chat model of the catalog, the provider's built-in embedding and
     image models, and an embedding-only endpoint's own model."""
@@ -336,7 +334,9 @@ class _SlowDecisionProvider:
 
 
 def _decision_configs(monkeypatch, delays: dict[str, float]):
-    configs = [SimpleNamespace(id=uuid.uuid4(), provider="ollama", api_key_enc=name, default_model=None) for name in delays]
+    configs = [
+        SimpleNamespace(id=uuid.uuid4(), provider="ollama", api_key_enc=name, default_model=None) for name in delays
+    ]
 
     async def _provider_for_config(cfg):
         return _SlowDecisionProvider(cfg.api_key_enc, delays[cfg.api_key_enc])
@@ -657,8 +657,7 @@ def test_management_guard_detail_message_covers_all_mutation_paths(monkeypatch):
     # for create / update / delete / rename paths.
     for verb in ("add", "edit", "rename", "delete"):
         assert verb in detail, (
-            f"detail must mention {verb!r} so the 403 stays honest on "
-            f"the corresponding endpoint; got {detail!r}"
+            f"detail must mention {verb!r} so the 403 stays honest on the corresponding endpoint; got {detail!r}"
         )
     assert "MODELS_ENV_PROVIDING_ONLY=true" in detail
     # The reverse: when env-only mode is off the guard must be a no-op
@@ -700,8 +699,7 @@ def test_serialize_platform_settings_carries_env_provider_flags():
 
     assert payload["models_env_providing_only"] is True
     assert "has_env_providers" in payload, (
-        "shape must include `has_env_providers` so PUT /platform "
-        "response and GET /platform response stay consistent"
+        "shape must include `has_env_providers` so PUT /platform response and GET /platform response stay consistent"
     )
     assert isinstance(payload["has_env_providers"], bool)
 
@@ -770,11 +768,7 @@ def test_default_model_first_pass_filters_to_env_seeded_rows():
     assert fallback_idx > 0, "Fallback marker not found after first pass"
     first_pass_block = source[first_idx:fallback_idx]
 
-    code_only = "\n".join(
-        line
-        for line in first_pass_block.splitlines()
-        if not line.lstrip().startswith("#")
-    )
+    code_only = "\n".join(line for line in first_pass_block.splitlines() if not line.lstrip().startswith("#"))
 
     assert "user_id.is_(None)" in code_only, (
         "DEFAULT_MODEL env-seeded first-pass MUST filter "
@@ -824,9 +818,7 @@ def test_embedding_image_provider_id_lookups_filter_to_env_seeded_rows():
         lookback = source[max(0, anchor_idx - 1500) : anchor_idx]
         # Strip comments so the explanatory block above the filter
         # doesn't satisfy the assertion.
-        code_only = "\n".join(
-            line for line in lookback.splitlines() if not line.lstrip().startswith("#")
-        )
+        code_only = "\n".join(line for line in lookback.splitlines() if not line.lstrip().startswith("#"))
         assert "user_id.is_(None)" in code_only, (
             f"The provider_id lookup that feeds {anchor!r} MUST filter "
             f"LLMProviderConfig on `user_id.is_(None)` — env-seeded boot "
@@ -869,18 +861,12 @@ def test_default_model_fallback_does_not_filter_by_user_id():
     # Matched without the colon: the condition carries the BYOLLM seed-once
     # gate (``and _env_may_seed(...)``) and wraps across lines.
     routing_idx = source.find("if routing_default_model", fallback_idx)
-    fallback_block = source[
-        fallback_idx : routing_idx if routing_idx > 0 else len(source)
-    ]
+    fallback_block = source[fallback_idx : routing_idx if routing_idx > 0 else len(source)]
 
     # Strip Python comments before pattern-matching so the explanatory
     # comment block that documents *why* the fallback no longer uses
     # ``existing_by_name`` does not trip the assertion.
-    code_only_lines = [
-        line
-        for line in fallback_block.splitlines()
-        if not line.lstrip().startswith("#")
-    ]
+    code_only_lines = [line for line in fallback_block.splitlines() if not line.lstrip().startswith("#")]
     code_only = "\n".join(code_only_lines)
 
     assert "user_id.is_(None)" not in code_only, (
@@ -941,9 +927,7 @@ def test_embedding_dimensions_seeding_is_unconditional():
     # and confirm the fresh-config guard is ABSENT (ignoring comment lines so
     # the explanatory NOTE above the guard cannot trip the assertion).
     lookback = source[max(0, anchor_idx - 800) : anchor_idx]
-    code_only = "\n".join(
-        line for line in lookback.splitlines() if not line.lstrip().startswith("#")
-    )
+    code_only = "\n".join(line for line in lookback.splitlines() if not line.lstrip().startswith("#"))
     assert "not ps.embedding_dimensions" not in code_only, (
         "DEFAULT_EMBEDDING_DIMENSIONS must be seeded unconditionally (env wins "
         "on every restart) now that the embedding defaults are env-managed and "

@@ -41,7 +41,9 @@ ZONE_LOGO = "00000000-0000-4000-8000-00000000a001"
 NODE_LOGO = "00000000-0000-4000-8000-00000000b002"
 
 
-def _block(*, nodes: list[dict] | None = None, edges: list[dict] | None = None, zones: list[dict] | None = None) -> dict:
+def _block(
+    *, nodes: list[dict] | None = None, edges: list[dict] | None = None, zones: list[dict] | None = None
+) -> dict:
     return {
         "type": "architecture",
         "nodes": nodes
@@ -97,14 +99,21 @@ def test_frame_defaults_to_true_and_false_is_kept():
 )
 def test_every_shape_and_emphasis_takes_frame_false(shape: dict, emphasis: str):
     node = {"id": "s", "label": "Subject", **shape, "emphasis": emphasis, "frame": False, "row": 1, "col": 1}
-    stored = _stored(_block(nodes=[node, {"id": "t", "label": "Other", "row": 2, "col": 1}], edges=[{"source": "s", "target": "t"}]))
+    stored = _stored(
+        _block(nodes=[node, {"id": "t", "label": "Other", "row": 2, "col": 1}], edges=[{"source": "s", "target": "t"}])
+    )
     assert stored["nodes"][0]["frame"] is False
     assert stored["nodes"][0]["emphasis"] == emphasis
 
 
 def test_frame_takes_a_boolean_only():
     assert "nodes.0.frame" in _refused(
-        _block(nodes=[{"id": "a", "label": "A", "frame": "none", "row": 1, "col": 1}, {"id": "b", "label": "B", "row": 1, "col": 2}])
+        _block(
+            nodes=[
+                {"id": "a", "label": "A", "frame": "none", "row": 1, "col": 1},
+                {"id": "b", "label": "B", "row": 1, "col": 2},
+            ]
+        )
     )
 
 
@@ -130,12 +139,20 @@ def test_a_zone_label_is_optional_only_when_a_logo_or_chips_head_the_zone():
 
 
 def test_a_zone_takes_an_icon_or_a_logo_not_both():
-    message = _refused(_block(zones=[{"label": "Platform", "icon": "layers", "logo_file_id": ZONE_LOGO, "row": 1, "col": 1, "col_span": 2}]))
+    message = _refused(
+        _block(
+            zones=[
+                {"label": "Platform", "icon": "layers", "logo_file_id": ZONE_LOGO, "row": 1, "col": 1, "col_span": 2}
+            ]
+        )
+    )
     assert "give a zone an icon OR a logo_file_id, not both" in message
 
 
 def test_a_zone_logo_id_is_bounded_like_a_node_logo_id():
-    assert "zones.0.logo_file_id" in _refused(_block(zones=[{"logo_file_id": "x" * 37, "row": 1, "col": 1, "col_span": 2}]))
+    assert "zones.0.logo_file_id" in _refused(
+        _block(zones=[{"logo_file_id": "x" * 37, "row": 1, "col": 1, "col_span": 2}])
+    )
 
 
 @pytest.mark.parametrize(
@@ -183,7 +200,15 @@ def test_an_unknown_zone_logo_is_refused_on_save_with_the_words_a_node_logo_gets
                 {"id": "a", "label": "A", "row": 1, "col": 1, **({"logo_file_id": ghost} if holder == "node" else {})},
                 {"id": "b", "label": "B", "row": 1, "col": 2},
             ],
-            zones=[{"label": "Z", "row": 1, "col": 1, "col_span": 2, **({"logo_file_id": ghost} if holder == "zone" else {})}],
+            zones=[
+                {
+                    "label": "Z",
+                    "row": 1,
+                    "col": 1,
+                    "col_span": 2,
+                    **({"logo_file_id": ghost} if holder == "zone" else {}),
+                }
+            ],
         )
         spec = validate_spec(_deck(block))
         with pytest.raises(PresentationSpecError) as exc:
@@ -225,7 +250,7 @@ def test_the_renderer_draws_a_frameless_node_with_no_shape_and_meets_it_on_its_c
     layout = (FRONTEND / "blocks" / "architecture-layout.ts").read_text(encoding="utf-8")
     css = (FRONTEND / "presentation.css").read_text(encoding="utf-8")
     assert 'data-frame={node.frame ? undefined : "false"}' in view
-    assert '{!node.frame ? (' in view and 'className="deck-arch-node-hit"' in view
+    assert "{!node.frame ? (" in view and 'className="deck-arch-node-hit"' in view
     # The hit area paints nothing until a keyboard focus rings it.
     assert ".deck-root .deck-arch-node-hit {\n  fill: transparent;\n  stroke: none;\n}" in css
     assert ".deck-root .deck-arch-node:focus-visible .deck-arch-node-hit {" in css
@@ -335,7 +360,13 @@ def test_frameless_nodes_paint_no_border_surface_shadow_or_glow_and_the_zone_log
         browser.close()
     assert len(styles) == 2
     for style in styles:
-        assert style == {"shapes": 0, "fill": "rgba(0, 0, 0, 0)", "stroke": "none", "filter": "none", "nodeFilter": "none"}
+        assert style == {
+            "shapes": 0,
+            "fill": "rgba(0, 0, 0, 0)",
+            "stroke": "none",
+            "filter": "none",
+            "nodeFilter": "none",
+        }
     scale = svg["w"] / geometry["viewBox"][0]
     assert abs(scale - 1) < 1e-3, "the fixture page draws the figure at 1:1"
 
@@ -397,7 +428,12 @@ def test_the_editable_pptx_carries_the_drawing_where_the_page_painted_it_with_no
         browser.close()
 
     def inside_drawing(x: float, y: float, w: float, h: float) -> bool:
-        return x >= svg["x"] - 1 and y >= svg["y"] - 1 and x + w <= svg["x"] + svg["w"] + 1 and y + h <= svg["y"] + svg["h"] + 1
+        return (
+            x >= svg["x"] - 1
+            and y >= svg["y"] - 1
+            and x + w <= svg["x"] + svg["w"] + 1
+            and y + h <= svg["y"] + svg["h"] + 1
+        )
 
     drawn = [item for item in slide["items"] if inside_drawing(item["x"], item["y"], item["w"], item["h"])]
     assert [item["kind"] for item in drawn] == ["image"], drawn
@@ -421,7 +457,12 @@ def test_the_editable_pptx_carries_the_drawing_where_the_page_painted_it_with_no
     sx, sy = image.width / width, image.height / height
 
     def picture_at(x: float, y: float) -> tuple:
-        return image.getpixel((min(image.width - 1, round((svg["x"] + x - left) * sx)), min(image.height - 1, round((svg["y"] + y - top) * sy))))
+        return image.getpixel(
+            (
+                min(image.width - 1, round((svg["x"] + x - left) * sx)),
+                min(image.height - 1, round((svg["y"] + y - top) * sy)),
+            )
+        )
 
     def page_at(x: float, y: float) -> tuple:
         return shot.getpixel((round(svg["x"] + x), round(svg["y"] + y)))
@@ -442,7 +483,19 @@ def test_the_fixture_carries_no_deck_content():
     geometry = GEOMETRY.read_text(encoding="utf-8")
     assert ZONE_LOGO not in html and NODE_LOGO not in html
     assert "presentations/" not in html and "file_id" not in geometry
-    texts = {"Platform", "Partner", "Capabilities", "Detect", "Respond", "Report", "Product A", "Product B", "Product C", "Feeds", "Uses"}
+    texts = {
+        "Platform",
+        "Partner",
+        "Capabilities",
+        "Detect",
+        "Respond",
+        "Report",
+        "Product A",
+        "Product B",
+        "Product C",
+        "Feeds",
+        "Uses",
+    }
     for text in texts:
         assert f"<tspan>{text}</tspan>" in html, text
     assert html.count("<tspan>") == len(texts)

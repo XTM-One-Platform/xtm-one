@@ -148,7 +148,9 @@ async def test_the_revision_moves_the_persona_rewrites_in_and_back():
 
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM persona_improvements"))
-            await conn.execute(text("UPDATE improvement_proposals SET status = 'kept' WHERE id = :id"), {"id": evaluating})
+            await conn.execute(
+                text("UPDATE improvement_proposals SET status = 'kept' WHERE id = :id"), {"id": evaluating}
+            )
         await _migrate(engine, revision.downgrade)
 
         async with engine.connect() as conn:
@@ -186,7 +188,9 @@ async def test_a_downgrade_closes_a_legacy_open_rewrite_before_writing_back_the_
                 ),
                 {"agent": agent_id, "n": revision._BATCH},
             )
-            await conn.execute(text("UPDATE improvement_proposals SET status = 'rejected' WHERE id = :id"), {"id": legacy})
+            await conn.execute(
+                text("UPDATE improvement_proposals SET status = 'rejected' WHERE id = :id"), {"id": legacy}
+            )
             await conn.execute(
                 text(
                     "INSERT INTO improvement_proposals (id, proposal_type, target_type, target_id, agent_id, status, "
@@ -261,13 +265,17 @@ async def test_a_rerun_walks_past_a_batch_it_copied_before(monkeypatch):
                 )
             )
             for index, agent_id in enumerate(agents):
-                await conn.execute(Agent.__table__.insert().values(id=agent_id, name=f"Agent {index}", user_id=owner_id))
+                await conn.execute(
+                    Agent.__table__.insert().values(id=agent_id, name=f"Agent {index}", user_id=owner_id)
+                )
         await _migrate(engine, revision._create_legacy_table)
         first = [(await _legacy_row(engine, agent_id, "kept"))[0] for agent_id in agents[:2]]
         await _migrate(engine, revision.upgrade)
         # A batch of one: the rows copied before fill the first batches, and the
         # walk goes on to the one written since.
-        monkeypatch.setattr(revision, "_LEGACY_IDS", revision._LEGACY_IDS.replace(f"LIMIT {revision._BATCH}", "LIMIT 1"))
+        monkeypatch.setattr(
+            revision, "_LEGACY_IDS", revision._LEGACY_IDS.replace(f"LIMIT {revision._BATCH}", "LIMIT 1")
+        )
         written, _ = await _legacy_row(engine, agents[2], "kept")
         later = uuid.UUID(int=(1 << 128) - 1)  # past every row copied before
         async with engine.begin() as conn:

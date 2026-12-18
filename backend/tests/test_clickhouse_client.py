@@ -149,7 +149,9 @@ async def test_a_refused_skip_index_never_takes_the_trace_store_down(monkeypatch
     assert client._schema_key in client._schema_ready_keys
     assert executed.count(_ASSIGNMENT_COLUMN_SQL) == 1
     assert [sql for sql in executed if sql in _ASSIGNMENT_INDEXES_SQL] == _ASSIGNMENT_INDEXES_SQL
-    skipped = [record for record in caplog.records if "Optional ClickHouse schema statement skipped" in record.getMessage()]
+    skipped = [
+        record for record in caplog.records if "Optional ClickHouse schema statement skipped" in record.getMessage()
+    ]
     assert len(skipped) == 2
 
 

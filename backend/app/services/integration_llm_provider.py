@@ -227,9 +227,7 @@ async def adopt_provider(
     ensure_llm_provider_management_allowed()
     # A replaced key is a provider edit: serialized with deletions like one.
     await lock_provider_configs(db)
-    config = (
-        await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.id == config_id))
-    ).scalar_one_or_none()
+    config = (await db.execute(select(LLMProviderConfig).where(LLMProviderConfig.id == config_id))).scalar_one_or_none()
     if config is None:
         raise LinkRefusedError("Provider config not found", status=404)
     if config.provider != feed.llm_provider:
@@ -243,9 +241,7 @@ async def adopt_provider(
     if config.source_integration_id is not None and config.source_integration_id != integration.id:
         raise LinkRefusedError("This provider is already fed by another integration.")
     if any(other.id != config.id for other in await linked_configs(db, integration.id)):
-        raise LinkRefusedError(
-            "This integration already feeds a platform LLM provider: unlink it first."
-        )
+        raise LinkRefusedError("This integration already feeds a platform LLM provider: unlink it first.")
     config.source_integration_id = integration.id
     config.api_key_enc = encrypt_value(feed.stored_credential(integration))
     try:

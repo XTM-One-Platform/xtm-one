@@ -20,9 +20,7 @@ async def agentic_ai_available(_db) -> None:
     return None
 
 
-def stub_agentic_gate(
-    monkeypatch, refusal: str | None = None, *, transient: bool = False
-) -> None:
+def stub_agentic_gate(monkeypatch, refusal: str | None = None, *, transient: bool = False) -> None:
     """Make every background gate check answer ``refusal`` (``None``: AI may run).
 
     ``transient`` marks the refusal as one nothing was read for, as a database

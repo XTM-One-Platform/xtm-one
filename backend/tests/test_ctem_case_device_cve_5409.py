@@ -188,7 +188,10 @@ async def test_the_sweep_folds_a_pre_existing_per_device_case_keeping_the_earlie
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cve_case = _case(
-        ["patch:vulnerability/cve-2026-96951"], NOW - timedelta(days=2), severity="P2", sla_due_at=NOW + timedelta(days=3)
+        ["patch:vulnerability/cve-2026-96951"],
+        NOW - timedelta(days=2),
+        severity="P2",
+        sla_due_at=NOW + timedelta(days=3),
     )
     # A per-device case opened before the fix: its row records no CVE, only its signal's evidence does.
     device = _case(

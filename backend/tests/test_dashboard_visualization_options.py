@@ -42,7 +42,9 @@ def _definition(viz: dict, shape: str = "series", data: dict | None = None) -> d
         "visualizations": {"viz": {"dataSources": {"primary": "main"}, **viz}},
         "layout": {
             "tabs": {"items": [{"layoutId": "main", "label": "Main"}]},
-            "layoutDefinitions": {"main": {"structure": [{"item": "viz", "position": {"x": 0, "y": 0, "w": 6, "h": 8}}]}},
+            "layoutDefinitions": {
+                "main": {"structure": [{"item": "viz", "position": {"x": 0, "y": 0, "w": 6, "h": 8}}]}
+            },
         },
     }
 
@@ -89,7 +91,15 @@ def test_what_the_grammar_does_not_hold_is_refused(text, error):
 def test_every_data_type_has_an_options_model_and_the_new_types_are_data_types():
     assert set(OPTIONS_BY_TYPE) == set(DATA_TYPES)
     assert set(NEW_TYPES) <= set(DATA_TYPES)
-    assert {TYPE_TO_VIEW[t] for t in NEW_TYPES} == {"scatter", "bubble", "punchcard", "icon", "radial", "filler", "marker"}
+    assert {TYPE_TO_VIEW[t] for t in NEW_TYPES} == {
+        "scatter",
+        "bubble",
+        "punchcard",
+        "icon",
+        "radial",
+        "filler",
+        "marker",
+    }
     assert set(VIEW_TO_TYPE) - {None} == set(PLATFORM_VIEWS)
 
 
@@ -137,11 +147,19 @@ def test_options_are_stored_under_their_camel_case_names():
     ("viz_type", "options", "error"),
     [
         ("xtm.line", {"stackmode": "stacked"}, "options.stackmode: Extra inputs are not permitted"),
-        ("xtm.line", {"legendDisplay": "sideways"}, "options.legendDisplay: Input should be 'right', 'left', 'top', 'bottom' or 'off'"),
+        (
+            "xtm.line",
+            {"legendDisplay": "sideways"},
+            "options.legendDisplay: Input should be 'right', 'left', 'top', 'bottom' or 'off'",
+        ),
         ("xtm.area", {"resultLimit": 5}, "options.resultLimit: Input should be greater than or equal to 10"),
         ("xtm.area", {"lineWidth": 60}, "options.lineWidth: Input should be less than or equal to 6"),
         ("xtm.line", {"seriesColors": ["red"]}, "options.seriesColors.0: a colour is #rgb, #rrggbb or one of"),
-        ("xtm.line", {"seriesColors": ["url(javascript:x)"]}, "options.seriesColors.0: String should have at most 7 characters"),
+        (
+            "xtm.line",
+            {"seriesColors": ["url(javascript:x)"]},
+            "options.seriesColors.0: String should have at most 7 characters",
+        ),
         ("xtm.line", {"annotationColor": "#abcd"}, "options.annotationColor: a colour is #rgb, #rrggbb or one of"),
         ("xtm.pie", {"collapseThreshold": 0.9}, "options.collapseThreshold: Input should be less than or equal to 0.5"),
         ("xtm.pie", {"stackMode": "stacked"}, "options.stackMode: Extra inputs are not permitted"),
@@ -149,10 +167,26 @@ def test_options_are_stored_under_their_camel_case_names():
         ("xtm.singlevalue", {"majorColor": "var(--x)"}, "options.majorColor: a colour is #rgb, #rrggbb or one of"),
         ("xtm.singlevalue", {"numberPrecision": 9}, "options.numberPrecision: Input should be less than or equal to 6"),
         ("xtm.singlevalue", {"icon": "shield"}, "options.icon: Extra inputs are not permitted"),
-        ("xtm.singlevalueicon", {"icon": "shieldd-check"}, "options.icon: unknown icon 'shieldd-check'; did you mean shield-check"),
-        ("xtm.markergauge", {"gaugeRanges": [{"from": 0, "to": 5, "value": "danger", "label": "x"}]}, "options.gaugeRanges.0.label: Extra inputs are not permitted"),
-        ("xtm.table", {"columnFormat": {"a": {"width": 5}}}, "options.columnFormat.a.width: Input should be greater than or equal to 40"),
-        ("xtm.table", {"columnFormat": {"a": {"cellType": "html"}}}, "options.columnFormat.a.cellType: Input should be 'text', 'array' or 'sparkline'"),
+        (
+            "xtm.singlevalueicon",
+            {"icon": "shieldd-check"},
+            "options.icon: unknown icon 'shieldd-check'; did you mean shield-check",
+        ),
+        (
+            "xtm.markergauge",
+            {"gaugeRanges": [{"from": 0, "to": 5, "value": "danger", "label": "x"}]},
+            "options.gaugeRanges.0.label: Extra inputs are not permitted",
+        ),
+        (
+            "xtm.table",
+            {"columnFormat": {"a": {"width": 5}}},
+            "options.columnFormat.a.width: Input should be greater than or equal to 40",
+        ),
+        (
+            "xtm.table",
+            {"columnFormat": {"a": {"cellType": "html"}}},
+            "options.columnFormat.a.cellType: Input should be 'text', 'array' or 'sparkline'",
+        ),
         ("xtm.table", {"tableFormat": {"rowColors": ["#fff", "nope"]}}, "options.tableFormat.rowColors."),
         ("xtm.table", {"count": 0}, "options.count: Input should be greater than or equal to 1"),
         ("xtm.list", {"count": 3}, "options.count: Extra inputs are not permitted"),
@@ -190,7 +224,9 @@ def test_the_singlevalue_family_and_the_gauges_read_their_options():
         "icon": "shield-check",
         "iconPosition": "above",
     }
-    assert validate_options("xtm.markergauge", {"gaugeRanges": [{"from": 0, "to": 50, "value": "success"}], "orientation": "vertical"}) == {
+    assert validate_options(
+        "xtm.markergauge", {"gaugeRanges": [{"from": 0, "to": 50, "value": "success"}], "orientation": "vertical"}
+    ) == {
         "gaugeRanges": [{"from": 0.0, "to": 50.0, "value": "success"}],
         "orientation": "vertical",
     }
@@ -219,7 +255,9 @@ def test_a_definition_validates_its_visualizations_options_and_keeps_the_panel_c
         validate_definition(_definition({"type": "xtm.line", "options": {"legendDisplay": "sideways"}}))
     assert "  - visualizations.viz: options.legendDisplay: Input should be" in str(caught.value)
     with pytest.raises(DefinitionError) as caught:
-        validate_definition(_definition({"type": "xtm.line", "options": {"link": {"label": "x", "href": "https://evil.example"}}}))
+        validate_definition(
+            _definition({"type": "xtm.line", "options": {"link": {"label": "x", "href": "https://evil.example"}}})
+        )
     assert "  - visualizations.viz: options.link.href: href must be a path" in str(caught.value)
 
 
@@ -231,14 +269,35 @@ def test_each_new_type_is_a_valid_visualization(viz_type):
 
 def test_a_platform_widget_may_take_a_new_view_that_suits_its_data():
     number = NativeCheck(native={}, shape="number", native_type="kev_findings", title=None, preferred_view="number")
-    assert [resolve_view(number, view) for view in ("icon", "radial", "filler", "marker")] == ["icon", "radial", "filler", "marker"]
+    assert [resolve_view(number, view) for view in ("icon", "radial", "filler", "marker")] == [
+        "icon",
+        "radial",
+        "filler",
+        "marker",
+    ]
     rows = NativeCheck(native={}, shape="rows", native_type="list", title=None, preferred_view="table")
     assert resolve_view(rows, "punchcard") == "punchcard"
     with pytest.raises(NativeError, match="view 'radial' cannot draw rows data"):
         resolve_view(rows, "radial")
     assert SHAPE_VIEWS["series"] == ("line", "area", "bar", "scatter", "heatmap", "radar")
-    assert SHAPE_VIEWS["distribution"] == ("distribution", "donut", "hbar", "bar", "treemap", "radar", "polar", "wordcloud")
-    assert SHAPE_VIEWS["outcomes"] == ("outcomematrix", "pathgraph", "exposureconsole", "scoregauge", "ringgauge", "domaincards")
+    assert SHAPE_VIEWS["distribution"] == (
+        "distribution",
+        "donut",
+        "hbar",
+        "bar",
+        "treemap",
+        "radar",
+        "polar",
+        "wordcloud",
+    )
+    assert SHAPE_VIEWS["outcomes"] == (
+        "outcomematrix",
+        "pathgraph",
+        "exposureconsole",
+        "scoregauge",
+        "ringgauge",
+        "domaincards",
+    )
 
 
 def test_a_platform_widget_with_a_new_view_round_trips_through_the_definition():

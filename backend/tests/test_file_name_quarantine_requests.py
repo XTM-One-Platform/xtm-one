@@ -240,7 +240,10 @@ async def _chat_upload(monkeypatch, filename: str, data: bytes, content_type: st
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("data", "content_type"),
-    [(b"Meeting notes: the plan keeps three pods.\n" * 5, "text/plain"), (b"\x89PNG\r\n\x1a\n" + b"0" * 32, "image/png")],
+    [
+        (b"Meeting notes: the plan keeps three pods.\n" * 5, "text/plain"),
+        (b"\x89PNG\r\n\x1a\n" + b"0" * 32, "image/png"),
+    ],
     ids=["text", "image"],
 )
 @pytest.mark.parametrize("hostile", ["instructions", "closing_marker", "bracket_and_extension"])
@@ -264,9 +267,7 @@ async def test_the_widget_document_text_names_the_file_by_id(hostile):
 
     file_id = uuid.uuid4()
     name = _HOSTILE_NAMES[hostile] + ".txt"
-    text = await widget_uploads.document_text(
-        b"Meeting notes: three pods.", name, "text/plain", file_id=file_id
-    )
+    text = await widget_uploads.document_text(b"Meeting notes: three pods.", name, "text/plain", file_id=file_id)
     blank = await widget_uploads.document_text(b"  ", name, "text/plain", file_id=file_id)
 
     _assert_fenced([text, blank])

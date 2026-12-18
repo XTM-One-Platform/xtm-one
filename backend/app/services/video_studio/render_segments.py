@@ -142,7 +142,11 @@ def frames_kept_until(render: Any, now: datetime | None = None) -> datetime | No
     from app.models.video_studio import JOB_FAILED
 
     drawing = getattr(render, "drawing", None)
-    if getattr(render, "status", None) != JOB_FAILED or not isinstance(drawing, dict) or not drawing.get(FRAMES_KEPT_UNTIL):
+    if (
+        getattr(render, "status", None) != JOB_FAILED
+        or not isinstance(drawing, dict)
+        or not drawing.get(FRAMES_KEPT_UNTIL)
+    ):
         return None
     try:
         until = datetime.fromisoformat(str(drawing[FRAMES_KEPT_UNTIL]))
@@ -172,19 +176,31 @@ async def keep_failed(
     from app.services.file_storage import file_storage
 
     try:
-        stored = [name for name in await file_storage.list_object_names(prefix_of(render_id, digest)) if name.endswith(".mp4")]
+        stored = [
+            name for name in await file_storage.list_object_names(prefix_of(render_id, digest)) if name.endswith(".mp4")
+        ]
         if not stored:
             return None
         until = (now or _now()) + timedelta(seconds=RENDER_FAILED_KEEP_SECONDS)
-        marker = {"render": render_id, "digest": digest, "fps": int(fps), "size": [int(size[0]), int(size[1])], "until": until.isoformat()}
+        marker = {
+            "render": render_id,
+            "digest": digest,
+            "fps": int(fps),
+            "size": [int(size[0]), int(size[1])],
+            "until": until.isoformat(),
+        }
         with tempfile.TemporaryDirectory(prefix="render-kept-") as scratch:
             local = Path(scratch) / KEPT_FILE
             local.write_text(json.dumps(marker), encoding="utf-8")
             await file_storage.upload_path(str(local), kept_marker_of(render_id), "application/json")
     except Exception as exc:
-        logger.info("Video render %s: its frames not kept after its failed checks: %s", render_id, format_exception_message(exc))
+        logger.info(
+            "Video render %s: its frames not kept after its failed checks: %s", render_id, format_exception_message(exc)
+        )
         return None
-    logger.info("Video render %s: %d segments of digest %s kept until %s", render_id, len(stored), digest, until.isoformat())
+    logger.info(
+        "Video render %s: %d segments of digest %s kept until %s", render_id, len(stored), digest, until.isoformat()
+    )
     return until
 
 
@@ -242,7 +258,11 @@ async def adopt_kept(
         marker = await kept_of(candidate)
         if marker is None or marker["until"] <= moment:
             continue
-        if marker["digest"] != digest or int(marker.get("fps") or 0) != int(fps) or list(marker.get("size") or []) != [int(size[0]), int(size[1])]:
+        if (
+            marker["digest"] != digest
+            or int(marker.get("fps") or 0) != int(fps)
+            or list(marker.get("size") or []) != [int(size[0]), int(size[1])]
+        ):
             logger.info(
                 "Video render %s: the frames render %s kept (digest %s) are of another drawing (digest %s): forgotten",
                 render_id,
@@ -267,14 +287,25 @@ async def adopt_kept(
                     else:
                         await _copy(name, f"{prefix_of(render_id)}{CHECKS_DIR}/{name[len(checks) :]}", Path(scratch))
         except Exception as exc:
-            logger.info("Video render %s: the frames render %s kept not copied: %s", render_id, candidate, format_exception_message(exc))
+            logger.info(
+                "Video render %s: the frames render %s kept not copied: %s",
+                render_id,
+                candidate,
+                format_exception_message(exc),
+            )
             continue
         if not frames:
             continue
         with contextlib.suppress(Exception):
             await forget(candidate)
         frames.sort()
-        logger.info("Video render %s: %d segments of digest %s taken from the frames failed render %s kept", render_id, len(frames), digest, candidate)
+        logger.info(
+            "Video render %s: %d segments of digest %s taken from the frames failed render %s kept",
+            render_id,
+            len(frames),
+            digest,
+            candidate,
+        )
         return {"render": candidate, "digest": digest, "segments": len(frames), "frames": frames}
     return None
 
@@ -299,7 +330,9 @@ async def forget_unless_kept(render_id: str, now: datetime | None = None) -> int
         if await still_kept(render_id, now) is not None:
             return 0
     except Exception as exc:  # unread: forgotten as any ended render's
-        logger.info("Video render %s: whether it keeps its frames was not read: %s", render_id, format_exception_message(exc))
+        logger.info(
+            "Video render %s: whether it keeps its frames was not read: %s", render_id, format_exception_message(exc)
+        )
     return await forget(render_id)
 
 
@@ -351,7 +384,9 @@ async def restore_check_place(render_id: str, path: Path) -> bool:
         part.replace(path)
         return True
     except Exception as exc:  # none stored, or unread: the check starts from its beginning
-        logger.debug("Video render %s: no check place %s restored: %s", render_id, path.name, format_exception_message(exc))
+        logger.debug(
+            "Video render %s: no check place %s restored: %s", render_id, path.name, format_exception_message(exc)
+        )
         return False
     finally:
         with contextlib.suppress(OSError):
@@ -515,10 +550,22 @@ def _evidence_files(audits: Path) -> list[str]:
         found = json.loads(audits.read_text(encoding="utf-8")) or {}
     except (OSError, ValueError):
         return []
-    proofs = [proof["file"] for part in found.values() for proof in (part.get("evidence") or {}).values() if proof.get("file")]
+    proofs = [
+        proof["file"] for part in found.values() for proof in (part.get("evidence") or {}).values() if proof.get("file")
+    ]
     crops = [name for part in found.values() for name in (part.get("crops") or {}).values() if name]
-    alone = sorted({shot["file"] for part in found.values() for shot in (part.get("alone") or {}).values() if shot.get("file")})
-    toned = sorted({name for part in found.values() for tones in (part.get("blend") or {}).values() for name in tones.values() if name})
+    alone = sorted(
+        {shot["file"] for part in found.values() for shot in (part.get("alone") or {}).values() if shot.get("file")}
+    )
+    toned = sorted(
+        {
+            name
+            for part in found.values()
+            for tones in (part.get("blend") or {}).values()
+            for name in tones.values()
+            if name
+        }
+    )
     return proofs + crops + alone + toned
 
 
@@ -735,12 +782,23 @@ async def handed_over(render_id: str) -> bool:
         async with async_session() as db:
             found = await db.execute(
                 select(successor.id)
-                .join(VideoRender, and_(VideoRender.superseded_by_id == successor.id, VideoRender.quality == successor.quality))
-                .where(VideoRender.id == uid, VideoRender.scene_id.is_(None), successor.status.in_((JOB_PENDING, JOB_RUNNING)))
+                .join(
+                    VideoRender,
+                    and_(VideoRender.superseded_by_id == successor.id, VideoRender.quality == successor.quality),
+                )
+                .where(
+                    VideoRender.id == uid,
+                    VideoRender.scene_id.is_(None),
+                    successor.status.in_((JOB_PENDING, JOB_RUNNING)),
+                )
             )
             return found.first() is not None
     except Exception as exc:  # unread: its segments go as any ended render's
-        logger.info("Video render %s: whether it hands its segments over was not read: %s", render_id, format_exception_message(exc))
+        logger.info(
+            "Video render %s: whether it hands its segments over was not read: %s",
+            render_id,
+            format_exception_message(exc),
+        )
         return False
 
 
@@ -833,7 +891,12 @@ async def take_over(
         try:
             names = await file_storage.list_object_names(prefix)
         except Exception as exc:
-            logger.info("Video render %s: the segments of render %s not listed: %s", render_id, previous, format_exception_message(exc))
+            logger.info(
+                "Video render %s: the segments of render %s not listed: %s",
+                render_id,
+                previous,
+                format_exception_message(exc),
+            )
             continue
         listed = set(names)
         stored = sorted(
@@ -850,9 +913,17 @@ async def take_over(
                 continue
             target = directory / segment_name(a, b)
             try:
-                await _take_one(name, target, {**record, "render": previous, "revision": record.get("revision", revision)}, listed)
+                await _take_one(
+                    name, target, {**record, "render": previous, "revision": record.get("revision", revision)}, listed
+                )
             except Exception as exc:  # a segment not taken is drawn again
-                logger.info("Video render %s: segment %s of render %s not taken: %s", render_id, target.name, previous, format_exception_message(exc))
+                logger.info(
+                    "Video render %s: segment %s of render %s not taken: %s",
+                    render_id,
+                    target.name,
+                    previous,
+                    format_exception_message(exc),
+                )
                 with contextlib.suppress(OSError):
                     target.unlink()
                 continue
@@ -883,7 +954,10 @@ async def take_over(
             render_id,
             sum(b - a for run in runs for a, b in run["pieces"]),
             "what it stored under an earlier digest, on the worker before" if own else "the renders it replaced",
-            "; ".join(f"frames {run['frames'][0]}-{run['frames'][1]} of render {run['render']} (revision {run['revision']})" for run in runs),
+            "; ".join(
+                f"frames {run['frames'][0]}-{run['frames'][1]} of render {run['render']} (revision {run['revision']})"
+                for run in runs
+            ),
         )
     return runs
 

@@ -45,7 +45,14 @@ def _float_wav(path: Path, samples: np.ndarray, channels: int = 2) -> None:
 
 
 def test_the_words_of_a_narration_are_read_as_a_label_is():
-    assert speech_timing.tokens("XTM One, then OpenCTI's 6,000 users.") == ["xtm", "one", "then", "opencti's", "6,000", "users"]
+    assert speech_timing.tokens("XTM One, then OpenCTI's 6,000 users.") == [
+        "xtm",
+        "one",
+        "then",
+        "opencti's",
+        "6,000",
+        "users",
+    ]
     assert speech_timing.tokens("") == []
 
 

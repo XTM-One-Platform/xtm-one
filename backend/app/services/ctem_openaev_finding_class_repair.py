@@ -260,7 +260,9 @@ def _redecide(rows: list[CtemSignal], classes: list[str], at: datetime) -> None:
         row.updated_at = at
 
 
-async def _set_aside(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], classes: list[str], at: datetime) -> bool:
+async def _set_aside(
+    db: AsyncSession, case: CtemCase, rows: list[CtemSignal], classes: list[str], at: datetime
+) -> bool:
     """Close on *case* the members of *rows* (notes, passive, orphan, unlinked) and re-decide them by class.
 
     The case itself stays open with its weakness members. Answers whether anything was set aside.

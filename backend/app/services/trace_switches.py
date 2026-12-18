@@ -253,7 +253,9 @@ async def _reachable_objects(values: list[Any]) -> set[str] | None:
                 reachable.update(collect_media_object_names(await resolve_payload(value)))
             except Exception as exc:
                 logger.warning(
-                    "Could not read the offloaded object %s: %s", value.get("object_name"), format_exception_message(exc)
+                    "Could not read the offloaded object %s: %s",
+                    value.get("object_name"),
+                    format_exception_message(exc),
                 )
                 return None
     return reachable

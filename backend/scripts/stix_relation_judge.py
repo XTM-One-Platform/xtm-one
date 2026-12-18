@@ -7,6 +7,7 @@ Per run: precision = matched predicted / predicted, recall = distinct gold match
 entries with gold relationships; the control's acceptance rate is reported (a judge accepting them is not
 to be trusted). Writes <out>/<position>.json (resumes).
 usage (backend/, OPENAI_API_KEY): uv run --no-sync python scripts/stix_relation_judge.py <export.zip> <out dir>"""
+
 import asyncio
 import io
 import json
@@ -55,8 +56,10 @@ async def main() -> None:
     runs = {}
     for rd in d["evaluation_runs"]:
         name = json.loads(export.read(f"dependencies/agents/agent-{rd['agent_index']}.json"))["agent"]["name"]
-        runs[name] = {r["entry_ref"]["entry_position"]: r.get("agent_output") or ""
-                      for r in json.loads(export.read(rd["results_path"]))["results"]}
+        runs[name] = {
+            r["entry_ref"]["entry_position"]: r.get("agent_output") or ""
+            for r in json.loads(export.read(rd["results_path"]))["results"]
+        }
     model = os.environ.get("JUDGE_MODEL", "gpt-6.1-sol")
     effort = normalize_openai_reasoning_effort("max", model) or "high"
     client = openai.AsyncOpenAI()
@@ -91,13 +94,21 @@ async def main() -> None:
         listed += controls
         rng.shuffle(listed)
         gold_lines = "\n".join(f"G{i + 1}: [{s[0]}] {s[1]} --{s[2]}--> [{s[3]}] {s[4]}" for i, s in enumerate(gold))
-        cand_lines = "\n".join(f"C{i + 1}: [{t[0]}] {t[1]} --{t[2]}--> [{t[3]}] {t[4]}" for i, (_, t) in enumerate(listed))
+        cand_lines = "\n".join(
+            f"C{i + 1}: [{t[0]}] {t[1]} --{t[2]}--> [{t[3]}] {t[4]}" for i, (_, t) in enumerate(listed)
+        )
         async with gate:
             response = await client.responses.create(
-                model=model, reasoning={"effort": effort}, instructions=SYSTEM,
-                input=f"GOLD:\n{gold_lines}\n\nCANDIDATES:\n{cand_lines}")
+                model=model,
+                reasoning={"effort": effort},
+                instructions=SYSTEM,
+                input=f"GOLD:\n{gold_lines}\n\nCANDIDATES:\n{cand_lines}",
+            )
         raw = response.output_text or "{}"
-        matches = {m.get("candidate"): m.get("gold") for m in json.loads(raw[raw.find("{"):raw.rfind("}") + 1]).get("matches", [])}
+        matches = {
+            m.get("candidate"): m.get("gold")
+            for m in json.loads(raw[raw.find("{") : raw.rfind("}") + 1]).get("matches", [])
+        }
         rows = [{"who": who, "triple": list(t), "gold": matches.get(f"C{i + 1}")} for i, (who, t) in enumerate(listed)]
         path.write_text(json.dumps({"gold": len(gold), "rows": rows}))
         print(entry["position"], len(gold), "gold", len(listed), "listed", flush=True)
@@ -122,9 +133,12 @@ async def main() -> None:
             per[name].append((p, rr, 2 * p * rr / (p + rr) if p + rr else 0.0))
     for name, rows in per.items():
         n = len(rows)
-        print(f"{Path(sys.argv[1]).stem:20s} {name[:30]:30s} n={n} judge-matched relationships macro "
-              f"P {100 * sum(r[0] for r in rows) / n:5.1f} R {100 * sum(r[1] for r in rows) / n:5.1f} "
-              f"F1 {100 * sum(r[2] for r in rows) / n:5.1f}")
+        print(
+            f"{Path(sys.argv[1]).stem:20s} {name[:30]:30s} n={n} judge-matched relationships macro "
+            f"P {100 * sum(r[0] for r in rows) / n:5.1f} R {100 * sum(r[1] for r in rows) / n:5.1f} "
+            f"F1 {100 * sum(r[2] for r in rows) / n:5.1f}"
+        )
     print(f"control triples accepted: {control[1]}/{control[0]}")
+
 
 asyncio.run(main())

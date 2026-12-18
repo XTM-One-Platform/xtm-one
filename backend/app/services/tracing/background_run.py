@@ -484,7 +484,9 @@ async def close_lost_background_run(
         submit_trace_for_flush(trace, spans)
         return trace.id
     except Exception:
-        logger.warning("Could not record the trace of lost background task %s", getattr(task, "id", None), exc_info=True)
+        logger.warning(
+            "Could not record the trace of lost background task %s", getattr(task, "id", None), exc_info=True
+        )
         return None
 
 
@@ -515,5 +517,7 @@ def record_lost_background_run(
             is not None
         )
     except Exception:
-        logger.warning("Could not record the trace of lost background task %s", getattr(task, "id", None), exc_info=True)
+        logger.warning(
+            "Could not record the trace of lost background task %s", getattr(task, "id", None), exc_info=True
+        )
         return False

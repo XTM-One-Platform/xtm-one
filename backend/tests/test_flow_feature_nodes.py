@@ -182,9 +182,7 @@ async def test_the_tool_node_offers_the_new_suites_only_with_their_switch(monkey
     monkeypatch.setattr("app.core.feature_flags.is_feature_enabled", lambda _flag: enabled)
     monkeypatch.setattr(settings, "runners_enabled", enabled)
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=False)
-    sources = await catalog_sources(
-        _Db(), user, is_admin=False, only=frozenset({"tools"}), user_group_ids=[]
-    )
+    sources = await catalog_sources(_Db(), user, is_admin=False, only=frozenset({"tools"}), user_group_ids=[])
     offered = {o["value"] for o in sources["tools"]}
     suites = {"builtin:video_studio", "builtin:deep_investigation", "builtin:computer_use"}
     assert (suites <= offered) is enabled
@@ -207,7 +205,7 @@ async def test_a_note_goes_through_the_service_with_the_flows_writer(monkeypatch
 
     assert result.error is None
     assert result.outputs == {"work_item_id": "w1", "status": "in_progress", "_tainted": False}
-    (args, kwargs), = update.calls
+    ((args, kwargs),) = update.calls
     assert args == (item_id,)
     assert kwargs["note"] == "half done"
     assert kwargs["user_id"] == str(walker.user.id)
@@ -325,7 +323,7 @@ async def test_the_work_goes_to_the_orchestrator_in_the_fleets_workspace(monkeyp
 
     assert result.error is None
     assert result.outputs == {"work_item_id": "item-1", "_tainted": False}
-    (_args, kwargs), = create.calls
+    ((_args, kwargs),) = create.calls
     assert kwargs["owner_agent_id"] == str(fleet.orchestrator_agent_id)
     assert kwargs["workspace_id"] == fleet.workspace_id
     assert kwargs["priority"] == "medium"
@@ -454,7 +452,7 @@ async def test_a_text_source_is_added_audited_and_queued(monkeypatch):
     assert result.error is None
     doc_id = str(spies["text"].result.id)
     assert result.outputs == {"document_id": doc_id, "knowledge_base_id": str(kb.id), "_tainted": False}
-    (_args, kwargs), = spies["text"].calls
+    ((_args, kwargs),) = spies["text"].calls
     assert kwargs == {"filename": "Brief", "content": "Scope: edge", "source_type": "text"}
     assert spies["audit"].calls[0][1]["entity_id"] == workspace.id
     # The knowledge base (its row lock released before the document), then the
@@ -643,9 +641,7 @@ async def test_an_export_without_a_file_is_an_error(result):
     walker = _walker()
     _document_tool(walker, result)
 
-    outcome = await walker._exec_export_document(
-        "action.export_presentation", {"presentation_id": str(uuid.uuid4())}
-    )
+    outcome = await walker._exec_export_document("action.export_presentation", {"presentation_id": str(uuid.uuid4())})
 
     assert outcome.error is not None
     assert outcome.outputs == {}
@@ -916,9 +912,7 @@ def _flow(*, events=("video.render.finished",), filter_=None, scope="own", graph
     ), node
 
 
-def _dispatch_fakes(
-    monkeypatch, flow, node, *, role="user", seen=False, held=False, readable=(), manageable=None
-):
+def _dispatch_fakes(monkeypatch, flow, node, *, role="user", seen=False, held=False, readable=(), manageable=None):
     db = _Db(role)
     _own_session_triggers(monkeypatch, db)
 
@@ -1072,9 +1066,17 @@ def _agent_row(**fields):
     ("make", "is_admin", "manages"),
     [
         (lambda me, grp: _agent_row(user_id=me), False, True),
-        (lambda me, grp: _agent_row(shared_user_ids=[str(me)], shared_user_permissions={str(me): "config"}), False, True),
+        (
+            lambda me, grp: _agent_row(shared_user_ids=[str(me)], shared_user_permissions={str(me): "config"}),
+            False,
+            True,
+        ),
         (lambda me, grp: _agent_row(shared_group_ids=[grp], shared_group_permissions={grp: "config"}), False, True),
-        (lambda me, grp: _agent_row(shared_user_ids=[str(me)], shared_user_permissions={str(me): "read_only"}), False, False),
+        (
+            lambda me, grp: _agent_row(shared_user_ids=[str(me)], shared_user_permissions={str(me): "read_only"}),
+            False,
+            False,
+        ),
         (lambda me, grp: _agent_row(shared_group_ids=[grp], shared_group_permissions={grp: "read_only"}), False, False),
         (lambda me, grp: _agent_row(), False, False),
         (lambda me, grp: _agent_row(is_company_managed=True), False, False),
@@ -1128,7 +1130,9 @@ def test_a_flow_nodes_write_names_the_flow_on_its_events():
     from app.services.work_item import update_events
 
     flow_id = uuid.uuid4()
-    item = SimpleNamespace(id=uuid.uuid4(), status="in_progress", user_id=OWNER, is_company_managed=False, workspace_id=None)
+    item = SimpleNamespace(
+        id=uuid.uuid4(), status="in_progress", user_id=OWNER, is_company_managed=False, workspace_id=None
+    )
 
     events = update_events(
         item,
@@ -1177,9 +1181,7 @@ async def test_a_flow_never_wakes_on_the_end_of_an_assignment_it_triggers(monkey
     await flow_triggers.dispatch_flow_platform_event("run.completed", event)
     assert create.calls == []
 
-    await flow_triggers.dispatch_flow_platform_event(
-        "run.completed", {**event, "assignment_id": str(uuid.uuid4())}
-    )
+    await flow_triggers.dispatch_flow_platform_event("run.completed", {**event, "assignment_id": str(uuid.uuid4())})
     assert len(create.calls) == 1
 
 
@@ -1282,4 +1284,3 @@ async def test_a_given_up_run_cancels_the_render_it_waits_on(monkeypatch, waitin
 
     expected = [(("render", render), {"reason": "The flow run was cancelled."})] if cancelled else []
     assert [(args[1:], kwargs) for args, kwargs in cancels.calls] == expected
-

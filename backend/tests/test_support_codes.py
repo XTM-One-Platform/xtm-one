@@ -43,9 +43,11 @@ _SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "mint_suppor
 
 def _keypair():
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public_pem = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    ).decode()
+    public_pem = (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
     return key, public_pem
 
 
@@ -82,9 +84,7 @@ def signing_key(monkeypatch):
 
 def test_a_reset_code_verifies_where_resets_are_accepted():
     key, public_pem = _keypair()
-    verified = verify_support_code(
-        _mint(key, note="POC-118"), public_pem, None, expected_kind=SUPPORTED_KINDS
-    )
+    verified = verify_support_code(_mint(key, note="POC-118"), public_pem, None, expected_kind=SUPPORTED_KINDS)
     assert verified.kind == PLATFORM_QUOTA_RESET_KIND
     assert verified.note == "POC-118"
 
@@ -119,9 +119,7 @@ def test_a_recharge_code_is_not_a_reset():
 def test_a_kind_this_platform_does_not_know_is_refused_as_such():
     key, public_pem = _keypair()
     with pytest.raises(SupportCodeError) as refused:
-        verify_support_code(
-            _mint(key, kind="future_grant"), public_pem, None, expected_kind=SUPPORTED_KINDS
-        )
+        verify_support_code(_mint(key, kind="future_grant"), public_pem, None, expected_kind=SUPPORTED_KINDS)
     assert str(refused.value) == (
         "This support code is valid but does not grant a reset of the "
         "platform-wide usage counters or an agent failure pool recharge: it "
@@ -131,9 +129,7 @@ def test_a_kind_this_platform_does_not_know_is_refused_as_such():
 
 def test_the_signed_payload_travels_with_the_verified_code():
     key, public_pem = _keypair()
-    verified = verify_support_code(
-        _mint(key, periods=["daily"]), public_pem, None, expected_kind=SUPPORTED_KINDS
-    )
+    verified = verify_support_code(_mint(key, periods=["daily"]), public_pem, None, expected_kind=SUPPORTED_KINDS)
     assert verified.claims["periods"] == ["daily"]
     assert verified.claims["kind"] == PLATFORM_QUOTA_RESET_KIND
 
@@ -144,9 +140,7 @@ def test_the_signed_payload_travels_with_the_verified_code():
 
 
 def _scope(key, public_pem, **claims):
-    verified = verify_support_code(
-        _mint(key, **claims), public_pem, None, expected_kind=SUPPORTED_KINDS
-    )
+    verified = verify_support_code(_mint(key, **claims), public_pem, None, expected_kind=SUPPORTED_KINDS)
     return platform_quota_reset_scope(verified)
 
 
@@ -210,26 +204,16 @@ def test_verify_redeemable_code_refuses_a_bad_scope_before_any_database(signing_
 
 def test_verify_redeemable_code_accepts_both_kinds(signing_key):
     assert verify_redeemable_code(_mint(signing_key)).kind == PLATFORM_QUOTA_RESET_KIND
-    assert (
-        verify_redeemable_code(_mint(signing_key, kind=POOL_RECHARGE_KIND)).kind
-        == POOL_RECHARGE_KIND
-    )
+    assert verify_redeemable_code(_mint(signing_key, kind=POOL_RECHARGE_KIND)).kind == POOL_RECHARGE_KIND
 
 
 def test_the_audit_trail_names_what_a_code_granted(signing_key):
-    reset = verify_redeemable_code(
-        _mint(signing_key, id="reset-1", quota_types=["agentic"], periods=["monthly"])
-    )
+    reset = verify_redeemable_code(_mint(signing_key, id="reset-1", quota_types=["agentic"], periods=["monthly"]))
     assert describe_grant(reset) == (
-        "Reset the platform-wide usage counters (agentic; current monthly "
-        "windows) with support code reset-1"
+        "Reset the platform-wide usage counters (agentic; current monthly windows) with support code reset-1"
     )
-    recharge = verify_redeemable_code(
-        _mint(signing_key, id="recharge-1", kind=POOL_RECHARGE_KIND)
-    )
-    assert describe_grant(recharge) == (
-        "Recharged all agent failure pools with support code recharge-1"
-    )
+    recharge = verify_redeemable_code(_mint(signing_key, id="recharge-1", kind=POOL_RECHARGE_KIND))
+    assert describe_grant(recharge) == ("Recharged all agent failure pools with support code recharge-1")
 
 
 # ---------------------------------------------------------------------------
@@ -285,9 +269,7 @@ def test_a_reset_minted_by_the_script_verifies_with_its_scope(tmp_path):
         "POC-118",
     )
     assert minted.returncode == 0, minted.stderr
-    verified = verify_support_code(
-        minted.stdout.strip(), public_pem, None, expected_kind=SUPPORTED_KINDS
-    )
+    verified = verify_support_code(minted.stdout.strip(), public_pem, None, expected_kind=SUPPORTED_KINDS)
     assert verified.kind == PLATFORM_QUOTA_RESET_KIND
     assert verified.note == "POC-118"
     assert platform_quota_reset_scope(verified) == (("agentic",), ("daily", "monthly"))

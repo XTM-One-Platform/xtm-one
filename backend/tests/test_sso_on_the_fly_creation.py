@@ -131,9 +131,7 @@ async def test_existing_account_is_still_linked_by_email():
     the account, the first SSO login binds the subject to it. It must keep
     working with the toggle off, or the toggle would defeat its own purpose.
     """
-    provisioned = User(
-        email="bob@example.com", full_name="Bob", role="user", is_active=True
-    )
+    provisioned = User(email="bob@example.com", full_name="Bob", role="user", is_active=True)
     db = _FakeDb(by_email=provisioned)
 
     user = await _get_or_create_sso_user(
@@ -175,9 +173,7 @@ def test_not_provisioned_redirect_carries_only_the_opaque_marker(monkeypatch):
 
     response = _sso_error_redirect("not_provisioned")
 
-    assert response.headers["location"] == (
-        "https://app.example.com/login?sso_error=not_provisioned"
-    )
+    assert response.headers["location"] == ("https://app.example.com/login?sso_error=not_provisioned")
 
 
 def test_saml_acs_refusal_uses_303_so_the_browser_follows_with_get(monkeypatch):
@@ -209,20 +205,14 @@ async def test_idp_email_case_does_not_matter_for_linking_or_creation():
     The lookup is by ``lower(email)`` against the lowercased address, and a
     new account is stored lowercased, so the same person never gets two rows.
     """
-    existing = User(
-        email="first.last@example.com", full_name="F L", role="user", is_active=True
-    )
+    existing = User(email="first.last@example.com", full_name="F L", role="user", is_active=True)
     db = _RecordingDb(by_email=existing)
 
-    user = await _get_or_create_sso_user(
-        db, "  First.Last@Example.com ", "F L", "oidc", "subject-1"
-    )
+    user = await _get_or_create_sso_user(db, "  First.Last@Example.com ", "F L", "oidc", "subject-1")
 
     assert user is existing
     assert db.email_params == ["first.last@example.com"]
 
-    created = await _get_or_create_sso_user(
-        _RecordingDb(), "New.Person@Example.com", "N P", "saml", "subject-2"
-    )
+    created = await _get_or_create_sso_user(_RecordingDb(), "New.Person@Example.com", "N P", "saml", "subject-2")
 
     assert created.email == "new.person@example.com"

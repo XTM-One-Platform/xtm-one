@@ -127,9 +127,7 @@ class AssignmentPromptHandler:
         )
         return Applied(version_number=None, status=STATUS_WATCHING)
 
-    async def is_still_applied(
-        self, db: AsyncSession, proposal: ImprovementProposal, target: AssignmentTarget
-    ) -> bool:
+    async def is_still_applied(self, db: AsyncSession, proposal: ImprovementProposal, target: AssignmentTarget) -> bool:
         return (target.assignment.prompt or "") == proposal.proposed_content
 
     async def rollback(

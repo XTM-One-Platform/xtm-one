@@ -124,15 +124,9 @@ def expired_message(refusal: str, *, was_held: bool) -> str:
     if not was_held:
         return message
     if settings.ai_unavailable_hold_max_seconds <= 0:
-        return (
-            f"{message} It was held waiting for {waited_for} again until "
-            "holding was turned off on this platform."
-        )
+        return f"{message} It was held waiting for {waited_for} again until holding was turned off on this platform."
     hours = settings.ai_unavailable_hold_max_seconds / 3600
-    return (
-        f"{message} It was held for {hours:g} hour(s) waiting for {waited_for} "
-        "again, the maximum on this platform."
-    )
+    return f"{message} It was held for {hours:g} hour(s) waiting for {waited_for} again, the maximum on this platform."
 
 
 def failure_cause_of(refusal: str):

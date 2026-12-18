@@ -35,7 +35,9 @@ def _fleet_owned_personas() -> list[tuple[str, str]]:
             if not agent or agent["slug"] in seen or "fleet" not in (agent.get("tags") or []):
                 continue
             seen.add(agent["slug"])
-            out.append((agent["slug"], _resolve_seed_content("agent_persona", agent.get("persona", agent["slug"])) or ""))
+            out.append(
+                (agent["slug"], _resolve_seed_content("agent_persona", agent.get("persona", agent["slug"])) or "")
+            )
     return out
 
 

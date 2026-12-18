@@ -91,15 +91,9 @@ def _envelope(alarms: list[dict], total: int | None = None) -> dict[str, Any]:
 
 def test_socradar_api_base_normalises_paste_forms():
     assert socradar_api_base("") == "https://platform.socradar.com/api"
-    assert (
-        socradar_api_base(" https://platform.socradar.com/api/ ")
-        == "https://platform.socradar.com/api"
-    )
+    assert socradar_api_base(" https://platform.socradar.com/api/ ") == "https://platform.socradar.com/api"
     # A pasted platform host without the /api prefix gets it appended.
-    assert (
-        socradar_api_base("https://platform.socradar.com")
-        == "https://platform.socradar.com/api"
-    )
+    assert socradar_api_base("https://platform.socradar.com") == "https://platform.socradar.com/api"
 
 
 # ---------------------------------------------------------------------------
@@ -134,9 +128,7 @@ def test_build_tools_returns_definitions_with_dummy_token():
 
 
 def test_all_tools_use_socradar_source_and_sorted_priority():
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=CallableToolExecutor()
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=CallableToolExecutor())
     assert all(t.source == "integration:socradar" for t in tools)
     priorities = {t.name: t.priority for t in tools}
     assert priorities["list_socradar_incidents"] == 0
@@ -158,9 +150,7 @@ def test_missing_company_id_returns_no_tools():
 
 @pytest.mark.asyncio
 async def test_list_incidents_params_envelope_and_pagination(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: _envelope([_alarm()], total=42)
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: _envelope([_alarm()], total=42))
     result = await executor.execute_tool(
         ToolCall(
             id="c1",
@@ -195,15 +185,11 @@ async def test_list_incidents_params_envelope_and_pagination(monkeypatch):
 async def test_list_incidents_rejects_invalid_enums(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: _envelope([]))
     bad_status = await executor.execute_tool(
-        ToolCall(
-            id="c2", name="list_socradar_incidents", arguments={"status": "NUKED"}
-        )
+        ToolCall(id="c2", name="list_socradar_incidents", arguments={"status": "NUKED"})
     )
     assert "status values must be among" in bad_status.content
     bad_sev = await executor.execute_tool(
-        ToolCall(
-            id="c3", name="list_socradar_incidents", arguments={"severities": "EXTREME"}
-        )
+        ToolCall(id="c3", name="list_socradar_incidents", arguments={"severities": "EXTREME"})
     )
     assert "severities values must be among" in bad_sev.content
     assert recorder.calls == []
@@ -216,9 +202,7 @@ async def test_list_incidents_handles_bare_list_payload(monkeypatch):
         monkeypatch,
         lambda m, u: {"is_success": True, "data": [_alarm(7)]},
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c4", name="list_socradar_incidents", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c4", name="list_socradar_incidents", arguments={}))
     assert not result.is_error
     assert "#7" in result.content
 
@@ -229,9 +213,7 @@ async def test_envelope_failure_is_surfaced(monkeypatch):
         monkeypatch,
         lambda m, u: {"is_success": False, "message": "Check your API key."},
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c5", name="list_socradar_incidents", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c5", name="list_socradar_incidents", arguments={}))
     assert "Check your API key." in result.content
 
 
@@ -243,9 +225,7 @@ async def test_envelope_failure_is_surfaced(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_incident_uses_notification_ids_and_formats_detail(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: _envelope([_alarm(555)]))
-    result = await executor.execute_tool(
-        ToolCall(id="c6", name="get_socradar_incident", arguments={"alarm_id": "555"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c6", name="get_socradar_incident", arguments={"alarm_id": "555"}))
     assert not result.is_error
     assert "#555" in result.content
     assert "Related entities:" in result.content
@@ -258,9 +238,7 @@ async def test_get_incident_uses_notification_ids_and_formats_detail(monkeypatch
 @pytest.mark.asyncio
 async def test_get_incident_not_found(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: _envelope([]))
-    result = await executor.execute_tool(
-        ToolCall(id="c7", name="get_socradar_incident", arguments={"alarm_id": "999"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c7", name="get_socradar_incident", arguments={"alarm_id": "999"}))
     assert "No incident found" in result.content
 
 
@@ -271,9 +249,7 @@ async def test_get_incident_not_found(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_change_status_maps_reason_to_numeric_code(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"is_success": True, "data": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"is_success": True, "data": {}})
     result = await executor.execute_tool(
         ToolCall(
             id="c8",
@@ -318,9 +294,7 @@ async def test_change_status_rejects_invalid_reason(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_add_comment_body(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"is_success": True, "data": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"is_success": True, "data": {}})
     result = await executor.execute_tool(
         ToolCall(
             id="c10",
@@ -362,9 +336,7 @@ async def test_add_comment_requires_numeric_alarm_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_assign_incident_splits_emails(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"is_success": True, "data": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"is_success": True, "data": {}})
     result = await executor.execute_tool(
         ToolCall(
             id="c12",
@@ -383,9 +355,7 @@ async def test_assign_incident_splits_emails(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_manage_tags_add_and_remove_verbs(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"is_success": True, "data": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"is_success": True, "data": {}})
     added = await executor.execute_tool(
         ToolCall(
             id="c13",
@@ -519,9 +489,7 @@ def _findings_envelope(items: list[dict], total: int | None = None) -> dict[str,
 
 @pytest.mark.asyncio
 async def test_dark_web_routes_source_and_maps_params(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: _findings_envelope([_finding()], total=57)
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: _findings_envelope([_finding()], total=57))
     result = await executor.execute_tool(
         ToolCall(
             id="d1",
@@ -552,9 +520,7 @@ async def test_dark_web_routes_source_and_maps_params(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_dark_web_date_sources_use_alarm_id_camel_case(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: _findings_envelope([_finding(1)])
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: _findings_envelope([_finding(1)]))
     result = await executor.execute_tool(
         ToolCall(
             id="d2",
@@ -580,9 +546,7 @@ async def test_dark_web_date_sources_use_alarm_id_camel_case(monkeypatch):
 async def test_dark_web_guards_invalid_source_and_param_combos(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     bad_source = await executor.execute_tool(
-        ToolCall(
-            id="d3", name="search_socradar_dark_web", arguments={"source": "onion"}
-        )
+        ToolCall(id="d3", name="search_socradar_dark_web", arguments={"source": "onion"})
     )
     assert "source must be one of" in bad_source.content
     bad_search = await executor.execute_tool(
@@ -629,9 +593,7 @@ async def test_dark_web_guards_invalid_source_and_param_combos(monkeypatch):
 async def test_brand_protection_routes_category_and_filters(monkeypatch):
     executor, recorder = _build(
         monkeypatch,
-        lambda m, u: _findings_envelope(
-            [_finding(77, domain="examp1e.com", riskScore=88)], total=3
-        ),
+        lambda m, u: _findings_envelope([_finding(77, domain="examp1e.com", riskScore=88)], total=3),
     )
     result = await executor.execute_tool(
         ToolCall(
@@ -674,9 +636,7 @@ async def test_brand_protection_rejects_unknown_category(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_fraud_protection_filters_and_expired_flag(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: _findings_envelope([_finding(5)], total=1)
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: _findings_envelope([_finding(5)], total=1))
     result = await executor.execute_tool(
         ToolCall(
             id="f1",
@@ -783,9 +743,7 @@ async def test_finding_secret_flags_read_as_not_captured(monkeypatch):
         monkeypatch,
         lambda m, u: _findings_envelope([_finding(2, cvv=False, password="", bin="411111")]),
     )
-    result = await executor.execute_tool(
-        ToolCall(id="flags", name="list_socradar_fraud_protection", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="flags", name="list_socradar_fraud_protection", arguments={}))
     assert "bin: 411111" in result.content
     assert "cvv: not captured" in result.content
     assert "password: not captured" in result.content
@@ -824,9 +782,7 @@ async def test_unknown_source_shape_never_shows_a_value(monkeypatch):
     ],
 )
 async def test_content_preview_is_masked(monkeypatch, preview, masked):
-    executor, _ = _build(
-        monkeypatch, lambda m, u: _findings_envelope([_finding(4, contentPreview=preview)])
-    )
+    executor, _ = _build(monkeypatch, lambda m, u: _findings_envelope([_finding(4, contentPreview=preview)]))
     result = await executor.execute_tool(
         ToolCall(id="prev", name="search_socradar_dark_web", arguments={"source": "botnet_data"})
     )
@@ -863,9 +819,7 @@ def _stolen_credentials_alarm() -> dict[str, Any]:
 @pytest.mark.asyncio
 async def test_stolen_credentials_alarm_renders_presence_never_by_value(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: _envelope([_stolen_credentials_alarm()]))
-    result = await executor.execute_tool(
-        ToolCall(id="sc", name="get_socradar_incident", arguments={"alarm_id": "777"})
-    )
+    result = await executor.execute_tool(ToolCall(id="sc", name="get_socradar_incident", arguments={"alarm_id": "777"}))
     assert not result.is_error
     for secret in _FAKE_SECRETS:
         assert secret not in result.content
@@ -876,8 +830,7 @@ async def test_stolen_credentials_alarm_renders_presence_never_by_value(monkeypa
     assert "    credential: captured" in result.content
     assert f"    card_number: {_FAKE_CARD_MASKED}" in result.content
     assert (
-        "Content fields: credential_details, log_content_link, asset_match, "
-        "session_token, card_cvv"
+        "Content fields: credential_details, log_content_link, asset_match, session_token, card_cvv"
     ) in result.content
     assert "    credential_details: captured" in result.content
     assert "    asset_match: acme.example" in result.content
@@ -961,9 +914,7 @@ async def test_alarm_related_entities_and_assets_fail_closed(monkeypatch):
         {"key": "Stealer Log Line", "value": f"https://acme.example/login jdoe {_FAKE_PASSWORD}"},
     ]
     executor, _ = _build(monkeypatch, lambda m, u: _envelope([alarm]))
-    result = await executor.execute_tool(
-        ToolCall(id="re", name="get_socradar_incident", arguments={"alarm_id": "780"})
-    )
+    result = await executor.execute_tool(ToolCall(id="re", name="get_socradar_incident", arguments={"alarm_id": "780"}))
     lines = result.content.splitlines()
     start = lines.index("  Related entities:")
     assert lines[start : start + 6] == [
@@ -984,9 +935,7 @@ async def test_unknown_alarm_type_lists_content_field_names_only(monkeypatch):
     alarm["alarm_type_details"] = {"alarm_main_type": "Brand New Type", "alarm_sub_type": ""}
     alarm["content"] = {"dns_information": _UNKNOWN_VALUE, "notes": _UNKNOWN_VALUE}
     executor, _ = _build(monkeypatch, lambda m, u: _envelope([alarm]))
-    result = await executor.execute_tool(
-        ToolCall(id="ut", name="get_socradar_incident", arguments={"alarm_id": "778"})
-    )
+    result = await executor.execute_tool(ToolCall(id="ut", name="get_socradar_incident", arguments={"alarm_id": "778"}))
     assert "Content fields: dns_information, notes" in result.content
     assert _UNKNOWN_VALUE not in result.content
 
@@ -994,9 +943,7 @@ async def test_unknown_alarm_type_lists_content_field_names_only(monkeypatch):
 @pytest.mark.asyncio
 async def test_declared_alarm_content_field_is_shown(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: _envelope([_alarm(779)]))
-    result = await executor.execute_tool(
-        ToolCall(id="bp", name="get_socradar_incident", arguments={"alarm_id": "779"})
-    )
+    result = await executor.execute_tool(ToolCall(id="bp", name="get_socradar_incident", arguments={"alarm_id": "779"}))
     assert "    dns_information: ns1.evil.example" in result.content
 
 
@@ -1063,9 +1010,7 @@ async def test_list_digital_assets_rejects_unknown_type(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_add_digital_asset_builds_per_type_payloads(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"is_success": True, "data": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"is_success": True, "data": {}})
     added = await executor.execute_tool(
         ToolCall(
             id="a3",
@@ -1111,17 +1056,13 @@ async def test_add_digital_asset_builds_per_type_payloads(monkeypatch):
             arguments={"asset_type": "cloudBuckets", "asset_name": "acme-data"},
         )
     )
-    assert "cloud_platform_name and access_state are required" in (
-        bucket_guarded.content
-    )
+    assert "cloud_platform_name and access_state are required" in (bucket_guarded.content)
     assert len(recorder.calls) == 2
 
 
 @pytest.mark.asyncio
 async def test_manage_digital_asset_routes_fp_and_monitoring(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"is_success": True, "data": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"is_success": True, "data": {}})
     fp = await executor.execute_tool(
         ToolCall(
             id="a7",
@@ -1195,9 +1136,7 @@ async def test_manage_digital_asset_routes_fp_and_monitoring(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_takedown_routes_kind_and_payload(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"is_success": True, "data": {}}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"is_success": True, "data": {}})
     domain = await executor.execute_tool(
         ToolCall(
             id="t1",
@@ -1349,9 +1288,7 @@ async def test_audit_logs_filters_and_formatting(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_status_reports_company_scope(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: _envelope([_alarm()], total=1337))
-    result = await executor.execute_tool(
-        ToolCall(id="c18", name="get_socradar_status", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c18", name="get_socradar_status", arguments={}))
     assert not result.is_error
     assert "company ID 424242" in result.content
     assert "1337" in result.content

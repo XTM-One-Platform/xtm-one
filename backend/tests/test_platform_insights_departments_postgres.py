@@ -123,40 +123,99 @@ def _traces(people: dict[str, User], agents: dict[str, uuid.UUID], runs: dict[st
             agent = "sales" if 13 <= index < 25 else "finance" if 25 <= index < 33 else "helpdesk"
             trace_id = uuid.uuid4()
             parent_id = parent_id or trace_id
-            yield "chat", {
-                "id": trace_id, "user_id": people[name].id, "agent_id": agents[agent], "source": "agent-chat",
-                "model": "model-a", "cost": 0.01 * (1 + index % 5), "started_at": started,
-            }
+            yield (
+                "chat",
+                {
+                    "id": trace_id,
+                    "user_id": people[name].id,
+                    "agent_id": agents[agent],
+                    "source": "agent-chat",
+                    "model": "model-a",
+                    "cost": 0.01 * (1 + index % 5),
+                    "started_at": started,
+                },
+            )
         for _ in range(3):
-            yield "assignment", {
-                "id": uuid.uuid4(), "user_id": None, "agent_id": agents["finance"], "source": "assignment",
-                "assignment_run_id": runs["finance"], "model": "model-b", "cost": 0.05, "started_at": started,
-            }
-        yield "assignment", {
-            "id": uuid.uuid4(), "user_id": None, "agent_id": agents["helpdesk"], "source": "assignment",
-            "assignment_run_id": runs["helpdesk"], "model": "model-b", "cost": 0.04, "started_at": started,
-        }
+            yield (
+                "assignment",
+                {
+                    "id": uuid.uuid4(),
+                    "user_id": None,
+                    "agent_id": agents["finance"],
+                    "source": "assignment",
+                    "assignment_run_id": runs["finance"],
+                    "model": "model-b",
+                    "cost": 0.05,
+                    "started_at": started,
+                },
+            )
+        yield (
+            "assignment",
+            {
+                "id": uuid.uuid4(),
+                "user_id": None,
+                "agent_id": agents["helpdesk"],
+                "source": "assignment",
+                "assignment_run_id": runs["helpdesk"],
+                "model": "model-b",
+                "cost": 0.04,
+                "started_at": started,
+            },
+        )
         if parent_id is not None:
-            yield "sub_agent", {
-                "id": uuid.uuid4(), "user_id": None, "agent_id": agents["helpdesk"], "source": "agent-chat",
-                "parent_trace_id": parent_id, "model": "model-a", "cost": 0.02, "started_at": started,
-            }
+            yield (
+                "sub_agent",
+                {
+                    "id": uuid.uuid4(),
+                    "user_id": None,
+                    "agent_id": agents["helpdesk"],
+                    "source": "agent-chat",
+                    "parent_trace_id": parent_id,
+                    "model": "model-a",
+                    "cost": 0.02,
+                    "started_at": started,
+                },
+            )
         if days_ago % 12 == 0:
-            yield "system", {
-                "id": uuid.uuid4(), "user_id": None, "agent_id": None, "source": "memory",
-                "model": "model-b", "cost": 0.01, "started_at": started,
-            }
+            yield (
+                "system",
+                {
+                    "id": uuid.uuid4(),
+                    "user_id": None,
+                    "agent_id": None,
+                    "source": "memory",
+                    "model": "model-b",
+                    "cost": 0.01,
+                    "started_at": started,
+                },
+            )
         if days_ago % 18 == 0:
-            yield "unpriced", {
-                "id": uuid.uuid4(), "user_id": people["u33"].id, "agent_id": agents["helpdesk"],
-                "source": "agent-chat", "model": UNPRICED_MODEL, "cost": None, "started_at": started,
-            }
+            yield (
+                "unpriced",
+                {
+                    "id": uuid.uuid4(),
+                    "user_id": people["u33"].id,
+                    "agent_id": agents["helpdesk"],
+                    "source": "agent-chat",
+                    "model": UNPRICED_MODEL,
+                    "cost": None,
+                    "started_at": started,
+                },
+            )
         if days_ago % 30 == 0:
             for person, agent in (("u02", "researcher"), ("u14", "writer")):
-                yield "deleted_agent", {
-                    "id": uuid.uuid4(), "user_id": people[person].id, "agent_id": agents[agent],
-                    "source": "agent-chat", "model": "model-a", "cost": 0.03, "started_at": started,
-                }
+                yield (
+                    "deleted_agent",
+                    {
+                        "id": uuid.uuid4(),
+                        "user_id": people[person].id,
+                        "agent_id": agents[agent],
+                        "source": "agent-chat",
+                        "model": "model-a",
+                        "cost": 0.03,
+                        "started_at": started,
+                    },
+                )
 
 
 _INSERT_TRACE = text(
@@ -211,7 +270,11 @@ async def _tenant():
             runs: dict[str, uuid.UUID] = {}
             for key, owner, acting in (("finance", "u25", "u26"), ("helpdesk", "u01", None)):
                 assignment = Assignment(
-                    agent_id=agents[key], user_id=people[owner].id, name=f"{key} digest", trigger_type="schedule", prompt="x"
+                    agent_id=agents[key],
+                    user_id=people[owner].id,
+                    name=f"{key} digest",
+                    trigger_type="schedule",
+                    prompt="x",
                 )
                 session.add(assignment)
                 await session.flush()
@@ -225,9 +288,7 @@ async def _tenant():
 
             tenant = Tenant(db.sessions, people, groups, agents, {}, runs)
             for kind, row in _traces(people, agents, runs):
-                await session.execute(
-                    _INSERT_TRACE, {"assignment_run_id": None, "parent_trace_id": None, **row}
-                )
+                await session.execute(_INSERT_TRACE, {"assignment_run_id": None, "parent_trace_id": None, **row})
                 tenant.counts[kind] += 1
                 tenant.total_cost += row["cost"] or 0.0
             await session.commit()
@@ -307,7 +368,11 @@ async def test_department_rows_partition_the_total_and_the_admin_counts_once():
         assert result["totals"]["total_cost"] == pytest.approx(tenant.total_cost, abs=0.01)
         assert sum(row["value"] for row in result["rows"]) == pytest.approx(result["totals"]["total_cost"], abs=0.01)
         assert {row["dimension"] for row in result["rows"]} <= {
-            "Engineering", "Sales", "Finance", "Unassigned", "Unattributed (no person)"
+            "Engineering",
+            "Sales",
+            "Finance",
+            "Unassigned",
+            "Unattributed (no person)",
         }
 
         people = await _call(admin, metric="traces", group_by="user", split_by="department", period="1y", limit=200)
@@ -356,7 +421,9 @@ async def test_complement_and_exclusions_are_group_arithmetic():
             finance_team["totals"]["total_cost"], abs=1e-6
         )
         # Nothing but the excluded people's usage left: no member of the group in the rest.
-        by_user = await _call(admin, metric="cost", group_by="user", period="1y", exclude_group_ids=["Finance Team"], limit=200)
+        by_user = await _call(
+            admin, metric="cost", group_by="user", period="1y", exclude_group_ids=["Finance Team"], limit=200
+        )
         members = {f"{person}@example.test" for person in [*FINANCE_TEAM, "u00"]}
         assert not members & {row["dimension"] for row in by_user["rows"]}
 
@@ -426,9 +493,7 @@ async def test_the_budget_question_in_two_calls():
         assert current not in projection["basis_months"]
         assert len(projection["projected_total"]) == 14
 
-        top = await _call(
-            admin, metric="cost", group_by="agent", department_ids=["Engineering"], period="1y", limit=5
-        )
+        top = await _call(admin, metric="cost", group_by="agent", department_ids=["Engineering"], period="1y", limit=5)
         assert 0 < len(top["rows"]) <= 5
         assert all(row["dimension"] != row["dimension_id"] for row in top["rows"])
         assert top["attribution"] == "attributed"
@@ -447,14 +512,20 @@ async def test_the_unpriced_model_is_listed_and_a_dated_price_fills_its_cost_fro
         async with tenant.sessions() as session:
             session.add(
                 LLMModelPrice(
-                    provider="custom", model_id=UNPRICED_MODEL, input_price_per_1m=1, output_price_per_1m=2,
-                    effective_from=effective, is_custom=True,
+                    provider="custom",
+                    model_id=UNPRICED_MODEL,
+                    input_price_per_1m=1,
+                    output_price_per_1m=2,
+                    effective_from=effective,
+                    is_custom=True,
                 )
             )
             await session.commit()
             await reprice_null_costs(session, model=UNPRICED_MODEL, enforce_effective_from=True)
             rows = (
-                await session.execute(select(LLMTrace.started_at, LLMTrace.total_cost).where(LLMTrace.model == UNPRICED_MODEL))
+                await session.execute(
+                    select(LLMTrace.started_at, LLMTrace.total_cost).where(LLMTrace.model == UNPRICED_MODEL)
+                )
             ).all()
         assert rows
         for started_at, cost in rows:
@@ -644,7 +715,8 @@ async def test_the_mapping_is_an_administrators_and_the_export_reads_the_callers
             body = {
                 "departments": [*mapping["departments"], {"name": "Marketing", "directory_values": ["Mktg"]}],
                 "rules": [
-                    {"group_id": rule["group_id"], "department": rule["department"]} for rule in reversed(mapping["rules"])
+                    {"group_id": rule["group_id"], "department": rule["department"]}
+                    for rule in reversed(mapping["rules"])
                 ],
                 "settings": mapping["settings"],
             }
@@ -657,7 +729,12 @@ async def test_the_mapping_is_an_administrators_and_the_export_reads_the_callers
 
             imported = await client.post(
                 "/api/v1/insights/departments/directory",
-                json={"entries": [{"email": "U33@example.test", "department": "mktg"}, {"email": "ghost@example.test", "department": "X"}]},
+                json={
+                    "entries": [
+                        {"email": "U33@example.test", "department": "mktg"},
+                        {"email": "ghost@example.test", "department": "X"},
+                    ]
+                },
             )
             assert imported.json()["updated"] == 1 and imported.json()["unknown_emails"] == ["ghost@example.test"]
             preview = (await client.get("/api/v1/insights/departments/preview")).json()

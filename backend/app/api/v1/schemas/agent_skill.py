@@ -258,4 +258,3 @@ class SkillLicenseResponse(BaseModel):
     text: str | None = None
     #: True when ``text`` was cut at the display limit.
     truncated: bool = False
-

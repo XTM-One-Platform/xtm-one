@@ -186,7 +186,9 @@ def test_a_masked_secret_extra_key_keeps_its_stored_value(tools):
 
 def test_delete_removes_the_default_and_a_missing_one_is_a_404(tools):
     tools.db.add(
-        OAuthDefault(provider="defender", client_id_enc=encrypt_value(CLIENT_ID), client_secret_enc=encrypt_value(CLIENT_SECRET))
+        OAuthDefault(
+            provider="defender", client_id_enc=encrypt_value(CLIENT_ID), client_secret_enc=encrypt_value(CLIENT_SECRET)
+        )
     )
     assert json.loads(tools.call("delete_oauth_default", provider="defender")) == {"deleted": "defender"}
     assert tools.db.rows == {} and tools.audits[-1]["action"] == "delete"

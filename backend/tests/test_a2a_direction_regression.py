@@ -104,9 +104,7 @@ class TestDirectionGatesExposure:
         # call another. Exposure must follow only the inbound half.
         inbound, outbound = uuid.uuid4(), uuid.uuid4()
         agent = _agent_binding(oauth_a2a=inbound, entra_a2a=outbound)
-        session = _FakeSession(
-            {inbound: DIRECTION_INBOUND, outbound: DIRECTION_OUTBOUND}
-        )
+        session = _FakeSession({inbound: DIRECTION_INBOUND, outbound: DIRECTION_OUTBOUND})
         assert binds_a2a(session, agent) is True
         assert inbound_integration_ids(session, agent) == [inbound]
 
@@ -156,6 +154,4 @@ class TestHookCallSitesResolveDirection:
 
         for fn in (hooks._sync_new_agent_exposure, hooks._sync_implicit_exposure):
             src = inspect.getsource(fn)
-            assert "binds_a2a(session, agent)" in src, (
-                f"{fn.__name__} must resolve direction, not provider membership"
-            )
+            assert "binds_a2a(session, agent)" in src, f"{fn.__name__} must resolve direction, not provider membership"

@@ -105,7 +105,11 @@ def test_no_device_node_is_said(monkeypatch):
 def test_a_refused_lane_ends_its_reason_with_the_container_evidence(monkeypatch, lane):
     _probes(
         monkeypatch,
-        {"webgl": "unavailable_software", "canvas_2d": "unavailable_software", "renderer": "ANGLE (Google, SwiftShader Device)"},
+        {
+            "webgl": "unavailable_software",
+            "canvas_2d": "unavailable_software",
+            "renderer": "ANGLE (Google, SwiftShader Device)",
+        },
         {"webgl": "enabled", "canvas_2d": "enabled", "renderer": LLVMPIPE},
     )
 
@@ -123,7 +127,11 @@ def test_a_refused_lane_ends_its_reason_with_the_container_evidence(monkeypatch,
 
 
 def test_a_failing_evidence_read_keeps_the_refusal(monkeypatch, lane):
-    _probes(monkeypatch, {"webgl": "unavailable_software", "renderer": "SwiftShader"}, {"webgl": "enabled", "renderer": LLVMPIPE})
+    _probes(
+        monkeypatch,
+        {"webgl": "unavailable_software", "renderer": "SwiftShader"},
+        {"webgl": "enabled", "renderer": LLVMPIPE},
+    )
 
     async def evidence():
         raise RuntimeError("boom")

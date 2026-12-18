@@ -85,9 +85,7 @@ class _Session:
 
 
 async def _call(executor, name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
 
 
 # ── pure helpers ───────────────────────────────────────────────────────────

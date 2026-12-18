@@ -159,9 +159,7 @@ class TestDowngrades:
         # a VERIFYING signature and now does not is evidence — the partner
         # stopped doing something it demonstrably could.
         row = _row(signature_state=SIGNATURE_VERIFIED)
-        assert detect_downgrade(row, _verdict(signature_state=SIGNATURE_UNSIGNED)).reason == (
-            "signature_downgraded"
-        )
+        assert detect_downgrade(row, _verdict(signature_state=SIGNATURE_UNSIGNED)).reason == ("signature_downgraded")
 
     def test_dropping_the_agreed_version_is_a_downgrade(self):
         row = _row(agreed_protocol_version="1.0")
@@ -269,9 +267,7 @@ class TestStaleness:
     def test_a_verdict_past_the_threshold_is_stale(self):
         from app.core.config import settings as app_settings
 
-        old = datetime.now(UTC) - timedelta(
-            seconds=app_settings.a2a_client_verdict_staleness_seconds + 60
-        )
+        old = datetime.now(UTC) - timedelta(seconds=app_settings.a2a_client_verdict_staleness_seconds + 60)
         assert registration.verdict_is_stale(_row(last_verified_at=old)) is True
 
     def test_a_naive_timestamp_does_not_raise(self):

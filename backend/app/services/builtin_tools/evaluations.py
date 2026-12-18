@@ -120,9 +120,7 @@ async def _three_tier_trigger_refusal(
 ) -> str | None:
     """Why a trigger kept to *user_id*'s three tiers is refused, if it is: the
     evaluation, and every agent it runs, must be in them."""
-    visible = await db.execute(
-        user_visible_query(Evaluation, user_id, group_ids).where(Evaluation.id == evaluation_id)
-    )
+    visible = await db.execute(user_visible_query(Evaluation, user_id, group_ids).where(Evaluation.id == evaluation_id))
     if visible.scalar_one_or_none() is None:
         return "Error: evaluation not found."
     links = (
@@ -316,8 +314,10 @@ def build_evaluation_tools(
                 # user_visible_query() pre-orders by created_at desc; reset it
                 # so the limit actually returns the most recently *updated*
                 # evaluations instead of sorting on created_at first.
-                q = q.order_by(None).order_by(Evaluation.updated_at.desc()).limit(
-                    _safe_limit(limit, default=_DEFAULT_LIMIT, max_value=_MAX_LIMIT)
+                q = (
+                    q.order_by(None)
+                    .order_by(Evaluation.updated_at.desc())
+                    .limit(_safe_limit(limit, default=_DEFAULT_LIMIT, max_value=_MAX_LIMIT))
                 )
                 rows = await _db.execute(q)
                 evaluations = rows.scalars().all()
@@ -386,9 +386,7 @@ def build_evaluation_tools(
                     **_evaluation_summary(evaluation),
                     # The models of model_ids no provider of the owner offers:
                     # a trigger that includes one is refused.
-                    "unavailable_model_ids": await unserved_model_ids(
-                        _db, evaluation, evaluation.model_ids or []
-                    ),
+                    "unavailable_model_ids": await unserved_model_ids(_db, evaluation, evaluation.model_ids or []),
                     "agent_ids": agent_ids,
                     # Flow subjects (#8257).
                     "flow_ids": flow_ids,
@@ -569,9 +567,7 @@ def build_evaluation_tools(
                 if not agent_tool_admin_bypass(user):
                     # The route below takes the admin bypass of its caller's
                     # role, for the evaluation and for every agent it runs.
-                    refusal = await _three_tier_trigger_refusal(
-                        _db, user.id, group_ids, uuid.UUID(raw_id)
-                    )
+                    refusal = await _three_tier_trigger_refusal(_db, user.id, group_ids, uuid.UUID(raw_id))
                     if refusal is not None:
                         return refusal
 
@@ -655,9 +651,7 @@ def build_evaluation_tools(
                 if cid is not None:
                     comparison_q = comparison_q.where(EvaluationPlaceboComparison.id == cid)
                 comparison = (
-                    await _db.execute(
-                        comparison_q.order_by(EvaluationPlaceboComparison.created_at.desc()).limit(1)
-                    )
+                    await _db.execute(comparison_q.order_by(EvaluationPlaceboComparison.created_at.desc()).limit(1))
                 ).scalar_one_or_none()
                 if comparison is None:
                     return "Error: placebo comparison not found."
@@ -698,9 +692,7 @@ def build_evaluation_tools(
                 if not user.is_admin:
                     return "Error: only admins can compare evaluation runs."
 
-                rows = await _db.execute(
-                    select(EvaluationRun).where(EvaluationRun.id.in_([baseline_id, candidate_id]))
-                )
+                rows = await _db.execute(select(EvaluationRun).where(EvaluationRun.id.in_([baseline_id, candidate_id])))
                 runs = {run.id: run for run in rows.scalars().all()}
                 baseline, candidate = runs.get(baseline_id), runs.get(candidate_id)
                 if baseline is None:
@@ -836,13 +828,9 @@ def build_evaluation_tools(
                         "positive": positive,
                         "negative": negative,
                         "positive_share": round(positive / rated, 3) if rated else None,
-                        "by_kind": {
-                            kind: {"positive": up, "negative": down} for kind, (up, down) in counts.items()
-                        },
+                        "by_kind": {kind: {"positive": up, "negative": down} for kind, (up, down) in counts.items()},
                     },
-                    "weighted_score": _rounded(
-                        aggregate_weighted_score(criteria.statistics, positive, negative)
-                    ),
+                    "weighted_score": _rounded(aggregate_weighted_score(criteria.statistics, positive, negative)),
                     "criteria": [
                         {
                             "key": stats.criterion.key,

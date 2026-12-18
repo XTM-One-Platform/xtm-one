@@ -169,7 +169,7 @@ async def test_an_imported_tool_sends_its_constant_query_whatever_the_model_pass
             ToolCall(
                 id="c1",
                 name="search_xtm_hub_resources",
-                arguments={"variables": variables, "query": "mutation { contactUs(message: \"x\") { success } }"},
+                arguments={"variables": variables, "query": 'mutation { contactUs(message: "x") { success } }'},
             )
         )
 

@@ -212,10 +212,12 @@ async def test_retry_after_decorrelated_jitter_spreads_concurrent_callers():
         sleep_args.append(secs)
 
     async def _run_once() -> None:
-        client = _FakeClient([
-            _make_response(429, headers={"Retry-After": "5"}),
-            _make_response(200),
-        ])
+        client = _FakeClient(
+            [
+                _make_response(429, headers={"Retry-After": "5"}),
+                _make_response(200),
+            ]
+        )
         await safe_request(client, "get", "https://example.com/burst", "TestProvider", "burst call")
 
     with patch("app.integrations.http.asyncio.sleep", side_effect=_capture_sleep):

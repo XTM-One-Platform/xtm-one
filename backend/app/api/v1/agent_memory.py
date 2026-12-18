@@ -240,9 +240,7 @@ async def list_agent_memories(
         )
 
     # Total count (before limit)
-    count_result = await db.execute(
-        select(func.count()).select_from(AgentMemoryEntry).where(*base_filter)
-    )
+    count_result = await db.execute(select(func.count()).select_from(AgentMemoryEntry).where(*base_filter))
     total_count = count_result.scalar() or 0
 
     # Paginated entries; newest first breaks ties whatever the order asked.
@@ -253,11 +251,7 @@ async def list_agent_memories(
     else:
         order = [AgentMemoryEntry.created_at.asc() if direction == "asc" else newest]
     query = (
-        select(AgentMemoryEntry)
-        .where(*base_filter)
-        .order_by(*order, AgentMemoryEntry.id)
-        .limit(limit)
-        .offset(offset)
+        select(AgentMemoryEntry).where(*base_filter).order_by(*order, AgentMemoryEntry.id).limit(limit).offset(offset)
     )
 
     result = await db.execute(query)
@@ -329,9 +323,7 @@ async def search_agent_memory(
 
     # 2. Text (ILIKE) search — catches exact keywords that semantic misses
     scope_filters = [AgentMemoryEntry.agent_id == agent.id]
-    scope_filters.append(
-        (AgentMemoryEntry.user_id.is_(None)) | (AgentMemoryEntry.user_id == user.id)
-    )
+    scope_filters.append((AgentMemoryEntry.user_id.is_(None)) | (AgentMemoryEntry.user_id == user.id))
     superseded = superseded_for_reader(str(user.id))
     text_query = (
         select(AgentMemoryEntry, superseded.label("superseded"))
@@ -385,9 +377,7 @@ def has_full_memory_visibility(agent: Agent, user: User) -> bool:
     return _memory_scope_filter(agent, user) is None
 
 
-def import_scope_error(
-    agent: Agent, user: User, user_ids: set[uuid.UUID]
-) -> str | None:
+def import_scope_error(agent: Agent, user: User, user_ids: set[uuid.UUID]) -> str | None:
     """Why *user* may not write entries scoped to *user_ids* on *agent*, or ``None``.
 
     The read rule of ``_memory_scope_filter``, applied to a write: a caller
@@ -437,9 +427,7 @@ async def import_agent_memories(
     )
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     if not can_manage(user, agent, user_group_ids):
         raise HTTPException(
             status_code=403,

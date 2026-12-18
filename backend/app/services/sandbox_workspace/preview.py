@@ -138,7 +138,12 @@ def match_origin(url: str) -> OriginTarget | None:
         host = ipaddress.ip_address((parsed.hostname or "").strip("[]"))
     except ValueError:
         return None
-    if (parsed.scheme or "").lower() != "http" or port is None or parsed.username is not None or parsed.password is not None:
+    if (
+        (parsed.scheme or "").lower() != "http"
+        or port is None
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
         return None
     if not host.is_private or host.is_loopback or host.is_link_local or host.is_multicast or host.is_unspecified:
         return None

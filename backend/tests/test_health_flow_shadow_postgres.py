@@ -52,7 +52,12 @@ def _graph(cron: str = CRON) -> dict:
     return {
         "nodes": [
             {"id": "t1", "kind": "trigger.schedule", "position": {"x": 0, "y": 0}, "config": {"cron": cron}},
-            {"id": "c1", "kind": "condition.if", "position": {"x": 0, "y": 100}, "config": {"left": "x", "operator": "is_not_empty"}},
+            {
+                "id": "c1",
+                "kind": "condition.if",
+                "position": {"x": 0, "y": 100},
+                "config": {"left": "x", "operator": "is_not_empty"},
+            },
         ],
         "edges": [
             {"id": "e1", "source": "t1", "source_handle": "out", "target": "c1", "target_handle": "in", "kind": "data"}
@@ -164,7 +169,11 @@ async def _database():
 async def _seed(sessions, sandbox: FakeSandbox) -> dict:
     async with sessions() as db:
         owner = User(
-            id=uuid.uuid4(), email=f"owner-{uuid.uuid4().hex[:8]}@example.com", full_name="Owner", hashed_password="x", role="user"
+            id=uuid.uuid4(),
+            email=f"owner-{uuid.uuid4().hex[:8]}@example.com",
+            full_name="Owner",
+            hashed_password="x",
+            role="user",
         )
         db.add(owner)
         await db.flush()
@@ -188,7 +197,9 @@ async def _seed(sessions, sandbox: FakeSandbox) -> dict:
         return {"owner_id": owner.id, "agent_id": agent.id, "assignment_id": assignment.id, "copy_id": copy.id}
 
 
-def _assignment_run(seeded: dict, *, created_at: datetime, context_type: str = "schedule", status: str = "completed") -> AssignmentRun:
+def _assignment_run(
+    seeded: dict, *, created_at: datetime, context_type: str = "schedule", status: str = "completed"
+) -> AssignmentRun:
     return AssignmentRun(
         assignment_id=seeded["assignment_id"],
         agent_id=seeded["agent_id"],
@@ -292,12 +303,7 @@ async def test_a_shadow_that_did_not_hold_creates_no_flow(sandbox):
         now = datetime.now(UTC)
         shadow_id = await _shadow(sessions, seeded, ends_at=now - timedelta(minutes=1))
         async with sessions() as db:
-            db.add_all(
-                [
-                    _assignment_run(seeded, created_at=now - timedelta(days=2, hours=-i))
-                    for i in range(5)
-                ]
-            )
+            db.add_all([_assignment_run(seeded, created_at=now - timedelta(days=2, hours=-i)) for i in range(5)])
             await db.commit()
         # The assignment's answers differ from the flow's every time.
         async with sessions() as db:

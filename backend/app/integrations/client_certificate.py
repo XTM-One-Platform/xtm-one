@@ -88,9 +88,7 @@ def _load_certificates(pem: str) -> list[x509.Certificate]:
     if len(text) > _MAX_CERTIFICATE_CHARS:
         raise ClientCertificateError("The certificate is too large.")
     if "-----BEGIN CERTIFICATE-----" not in text:
-        raise ClientCertificateError(
-            "The certificate must be in PEM format (-----BEGIN CERTIFICATE-----)."
-        )
+        raise ClientCertificateError("The certificate must be in PEM format (-----BEGIN CERTIFICATE-----).")
     try:
         certificates = x509.load_pem_x509_certificates(text.encode("ascii"))
     except (ValueError, UnicodeEncodeError):
@@ -107,9 +105,7 @@ def _load_private_key(pem: str, passphrase: str | None) -> Any:
     if len(text) > _MAX_KEY_CHARS:
         raise ClientCertificateError("The private key is too large.")
     if "PRIVATE KEY-----" not in text:
-        raise ClientCertificateError(
-            "The private key must be in PEM format (-----BEGIN PRIVATE KEY-----)."
-        )
+        raise ClientCertificateError("The private key must be in PEM format (-----BEGIN PRIVATE KEY-----).")
     if passphrase is not None and len(passphrase) > _MAX_PASSPHRASE_CHARS:
         raise ClientCertificateError("The passphrase is too long.")
     password = passphrase.encode("utf-8") if passphrase else None
@@ -117,17 +113,11 @@ def _load_private_key(pem: str, passphrase: str | None) -> Any:
         return serialization.load_pem_private_key(text.encode("ascii"), password=password)
     except TypeError:
         if password is None:
-            raise ClientCertificateError(
-                "The private key is encrypted: enter its passphrase."
-            ) from None
-        raise ClientCertificateError(
-            "The private key is not encrypted: leave the passphrase empty."
-        ) from None
+            raise ClientCertificateError("The private key is encrypted: enter its passphrase.") from None
+        raise ClientCertificateError("The private key is not encrypted: leave the passphrase empty.") from None
     except (ValueError, UnicodeEncodeError):
         if password is not None:
-            raise ClientCertificateError(
-                "The private key could not be opened: check the passphrase."
-            ) from None
+            raise ClientCertificateError("The private key could not be opened: check the passphrase.") from None
         raise ClientCertificateError("The private key is not a valid PEM private key.") from None
     except Exception:  # an unsupported key type
         raise ClientCertificateError("This type of private key is not supported.") from None
@@ -136,9 +126,7 @@ def _load_private_key(pem: str, passphrase: str | None) -> Any:
 def _public_der(key_or_certificate: Any) -> bytes:
     """The SubjectPublicKeyInfo of a private key or a certificate."""
     public = key_or_certificate.public_key()
-    return public.public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
+    return public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
 
 
 def _describe(certificates: list[x509.Certificate]) -> CertificateInfo:
@@ -163,9 +151,7 @@ def _refuse_expired(not_after: datetime) -> None:
         raise ClientCertificateError(f"The certificate expired on {not_after:%Y-%m-%d}.")
 
 
-def parse_client_certificate(
-    certificate: str, private_key: str, passphrase: str | None = None
-) -> CertificateInfo:
+def parse_client_certificate(certificate: str, private_key: str, passphrase: str | None = None) -> CertificateInfo:
     """Validate a certificate + key pair; raises :class:`ClientCertificateError`."""
     certificates = _load_certificates(certificate)
     _refuse_expired(certificates[0].not_valid_after_utc)

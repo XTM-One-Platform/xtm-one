@@ -97,9 +97,7 @@ async def get_file_info(
     return data.get("file") or {}, None
 
 
-async def download_file_bytes(
-    headers: dict[str, str], provider: str, file: dict
-) -> tuple[bytes | None, str | None]:
+async def download_file_bytes(headers: dict[str, str], provider: str, file: dict) -> tuple[bytes | None, str | None]:
     """The bytes of a Slack file (``files.info`` object), or the error."""
     url = download_url(file)
     if not url:
@@ -117,9 +115,7 @@ async def download_file_bytes(
         )
     # httpx drops the Authorization header on a redirect to another origin.
     async with egress_client(timeout=120, follow_redirects=True) as client:
-        resp, err = await safe_request(
-            client, "get", url, provider, "download file", headers=headers
-        )
+        resp, err = await safe_request(client, "get", url, provider, "download file", headers=headers)
     if err:
         return None, err
     content = resp.content or b""

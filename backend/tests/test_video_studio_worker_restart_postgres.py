@@ -91,7 +91,9 @@ async def _queue(sessions, clock: _Clock, *, ago: float = 0.0) -> uuid.UUID:
 
 async def _claim(sessions, worker: str, limit: int = 1) -> list[uuid.UUID]:
     async with sessions() as db:
-        rows = await engine.claim_due(db, adapter=_RENDERS, worker_id=worker, limit=limit, lease_seconds=jobs.RENDER_LEASE_SECONDS)
+        rows = await engine.claim_due(
+            db, adapter=_RENDERS, worker_id=worker, limit=limit, lease_seconds=jobs.RENDER_LEASE_SECONDS
+        )
         ids = [row.id for row in rows]
         await db.commit()
     return ids
@@ -107,7 +109,9 @@ async def test_a_render_whose_worker_was_killed_resumes_within_30_seconds_of_its
         # It draws for five minutes, its lease renewed.
         clock.advance(300)
         async with scratch.sessions() as db:
-            await engine.extend_lease(db, execution_id=drawing, worker_id=killed, lease_seconds=jobs.RENDER_LEASE_SECONDS)
+            await engine.extend_lease(
+                db, execution_id=drawing, worker_id=killed, lease_seconds=jobs.RENDER_LEASE_SECONDS
+            )
             await db.commit()
         # Queued behind it while it drew.
         behind = await _queue(scratch.sessions, clock, ago=30)
@@ -146,7 +150,9 @@ async def test_a_render_whose_worker_was_killed_resumes_within_30_seconds_of_its
         assert await _claim(scratch.sessions, restarted) == [drawing]
         assert clock.now - killed_at < timedelta(seconds=30)
         async with scratch.sessions() as db:
-            row = (await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id == drawing))).scalar_one()
+            row = (
+                await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id == drawing))
+            ).scalar_one()
             queued = await db.get(OrchestrationExecution, behind)
         # A fresh lease of its own, the attempt the dead worker spent counted, and why it was taken back.
         assert row.lease_owner == restarted and row.state == "running" and row.attempt_count == 2
@@ -285,7 +291,10 @@ async def test_a_render_no_worker_resumed_within_its_wait_is_failed_naming_the_w
         assert failed.error.startswith("No worker resumed it in 10 min after it went back to the queue at 38%")
         assert "No worker was running then." in failed.error and "as this same render" in failed.error
         # Marked, so a relaunch of the same revision and quality brings it back as the same job.
-        assert execution.payload[jobs.UNRESUMED_KEY]["progress"] == 38 and execution.payload[jobs.UNRESUMED_KEY]["workers"] == []
+        assert (
+            execution.payload[jobs.UNRESUMED_KEY]["progress"] == 38
+            and execution.payload[jobs.UNRESUMED_KEY]["workers"] == []
+        )
         # A scene preview being made in a render slot lent to it (recorded on its execution): the
         # one waiting first in the queue is the next a render slot takes, and the check records its lane held.
         async with scratch.sessions() as db:
@@ -357,7 +366,9 @@ async def _drawn_by_a_stopped_worker(scratch, tmp_path: Path, *, progress: int) 
         video = VideoProject(user_id=owner.id, title="Film", spec={"title": "Film", "scenes": []})
         db.add(video)
         await db.flush()
-        render = VideoRender(project_id=video.id, user_id=owner.id, revision=video.revision, quality="ultra", stage="Queued")
+        render = VideoRender(
+            project_id=video.id, user_id=owner.id, revision=video.revision, quality="ultra", stage="Queued"
+        )
         db.add(render)
         await db.flush()
         await jobs.enqueue(db, "render", render)
@@ -370,7 +381,9 @@ async def _drawn_by_a_stopped_worker(scratch, tmp_path: Path, *, progress: int) 
             max_attempts=3,
         )
         await db.commit()
-        world = SimpleNamespace(owner=owner.id, video=video.id, render=render.id, execution=render.execution_id, behind=behind.id)
+        world = SimpleNamespace(
+            owner=owner.id, video=video.id, render=render.id, execution=render.execution_id, behind=behind.id
+        )
     # Worker A takes it - the render queued behind it was not there yet when it did - and draws its segments.
     async with scratch.sessions() as db:
         await db.execute(
@@ -388,7 +401,9 @@ async def _drawn_by_a_stopped_worker(scratch, tmp_path: Path, *, progress: int) 
         await render_segments.keep(str(world.render), "digest", piece)
     await jobs.mark("render", world.render, status=JOB_RUNNING, progress=progress)
     # SIGTERM: the render process is handed over, and its execution deferred as the adapter returns it.
-    handed = await render_process.hand_over(str(world.render), RenderExit(kind="handed_over", progress=progress), tmp_path / "worker-a")
+    handed = await render_process.hand_over(
+        str(world.render), RenderExit(kind="handed_over", progress=progress), tmp_path / "worker-a"
+    )
     assert handed.kind == "handover"
     async with scratch.sessions() as db:
         await engine.defer(
@@ -444,7 +459,9 @@ async def test_a_render_whose_worker_stopped_at_half_resumes_on_a_worker_started
             await engine.complete(db, execution_id=world.execution, worker_id="worker-b")
             await db.commit()
         async with scratch.sessions() as db:
-            renders = (await db.execute(select(VideoRender).where(VideoRender.project_id == world.video))).scalars().all()
+            renders = (
+                (await db.execute(select(VideoRender).where(VideoRender.project_id == world.video))).scalars().all()
+            )
             execution = await db.get(OrchestrationExecution, world.execution)
             behind = await db.get(OrchestrationExecution, world.behind)
         assert [row.id for row in renders] == [world.render] and renders[0].execution_id == world.execution
@@ -458,7 +475,13 @@ async def test_a_render_whose_worker_stopped_at_half_resumes_on_a_worker_started
 async def test_a_relaunch_brings_back_the_render_no_worker_resumed_as_the_same_job_first_in_the_queue(
     restarting, tmp_path, monkeypatch
 ) -> None:
-    draining = {"worker_id": "worker-a", "host": "worker-old", "version": "1.4.2", "state": "draining", "signal": "SIGTERM"}
+    draining = {
+        "worker_id": "worker-a",
+        "host": "worker-old",
+        "version": "1.4.2",
+        "state": "draining",
+        "signal": "SIGTERM",
+    }
     monkeypatch.setattr(worker_presence, "present", AsyncMock(return_value=[draining]))
     async with scratch_database(
         "relaunch", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
@@ -469,7 +492,10 @@ async def test_a_relaunch_brings_back_the_render_no_worker_resumed_as_the_same_j
         async with scratch.sessions() as db:
             failed = await db.get(VideoRender, world.render)
         assert failed.status == JOB_FAILED and "went back to the queue at 73%" in failed.error
-        assert "Workers alive then: worker-old (version 1.4.2) was asked to stop (SIGTERM) and took no new job" in failed.error
+        assert (
+            "Workers alive then: worker-old (version 1.4.2) was asked to stop (SIGTERM) and took no new job"
+            in failed.error
+        )
         # Its segments stay for its relaunch.
         assert await render_segments.sweep() == 0 and len(restarting.objects) == 2
         # The relaunch of the same revision at the same quality.
@@ -484,7 +510,9 @@ async def test_a_relaunch_brings_back_the_render_no_worker_resumed_as_the_same_j
             await db.commit()
         assert started.relaunched and not started.reused and started.render.id == world.render
         async with scratch.sessions() as db:
-            renders = (await db.execute(select(VideoRender).where(VideoRender.project_id == world.video))).scalars().all()
+            renders = (
+                (await db.execute(select(VideoRender).where(VideoRender.project_id == world.video))).scalars().all()
+            )
             execution = await db.get(OrchestrationExecution, world.execution)
             behind = await db.get(OrchestrationExecution, world.behind)
         assert [row.id for row in renders] == [world.render] and renders[0].status == JOB_PENDING

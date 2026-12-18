@@ -29,9 +29,7 @@ def test_mark_retire_after_run_pauses_and_names_the_runs():
     runs = [uuid.uuid4()]
     actor = uuid.uuid4()
 
-    details = mark_retire_after_run(
-        assignment, actor_user_id=actor, actor_label="Sam", run_ids=runs
-    )
+    details = mark_retire_after_run(assignment, actor_user_id=actor, actor_label="Sam", run_ids=runs)
 
     assert assignment.enabled is False
     assert assignment.paused_reason == RETIRE_AFTER_RUN_REASON
@@ -41,11 +39,7 @@ def test_mark_retire_after_run_pauses_and_names_the_runs():
 
 
 def test_retiring_clause_waits_for_active_and_queued_runs():
-    sql = str(
-        retiring_clause().compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
-    )
+    sql = str(retiring_clause().compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert f"'{RETIRE_AFTER_RUN_REASON}'" in sql
     assert "NOT (EXISTS" in sql
     for status in (*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS):
@@ -55,9 +49,7 @@ def test_retiring_clause_waits_for_active_and_queued_runs():
 def test_detach_runs_clause_nulls_the_assignment_and_returns_the_runs():
     assignment_id = uuid.uuid4()
     sql = str(
-        detach_runs_clause(assignment_id).compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
+        detach_runs_clause(assignment_id).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
     )
     assert sql.startswith("UPDATE assignment_runs SET assignment_id=NULL")
     assert "WHERE assignment_runs.assignment_id = " in sql
@@ -108,9 +100,9 @@ class _Session:
 
     async def delete(self, obj):
         # The runs are detached before the row goes, so the cascade keeps them.
-        assert any(
-            getattr(s, "is_update", False) for s in self.statements
-        ), "the runs must be detached before the assignment is deleted"
+        assert any(getattr(s, "is_update", False) for s in self.statements), (
+            "the runs must be detached before the assignment is deleted"
+        )
         self.deleted.append(obj)
 
     async def commit(self):

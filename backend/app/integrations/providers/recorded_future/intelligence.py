@@ -48,9 +48,7 @@ _MI_FIELDS = frozenset(
 )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register intelligence + detection + adversary tools and return defs."""
 
     # ── analyst notes ─────────────────────────────────────────────────────
@@ -134,14 +132,11 @@ def register(
         source = note.get("source") or {}
         lines = [
             f"Analyst note: {trunc(attrs.get('title'), 200)}",
-            f"id: {note.get('id', nid)} | source: {source.get('name', '?')} | "
-            f"published: {dt(attrs.get('published'))}",
+            f"id: {note.get('id', nid)} | source: {source.get('name', '?')} | published: {dt(attrs.get('published'))}",
         ]
         topics = attrs.get("topic")
         if isinstance(topics, list) and topics:
-            lines.append(
-                "Topics: " + ", ".join(t.get("name", "?") for t in topics if isinstance(t, dict))
-            )
+            lines.append("Topics: " + ", ".join(t.get("name", "?") for t in topics if isinstance(t, dict)))
         entities = attrs.get("note_entities")
         if isinstance(entities, list) and entities:
             names = ", ".join(e.get("name", "?") for e in entities[:15] if isinstance(e, dict))
@@ -150,9 +145,7 @@ def register(
             lines.append(f"\n{trunc(attrs.get('text'), 1800)}")
         urls = attrs.get("validation_urls")
         if isinstance(urls, list) and urls:
-            lines.append(
-                "Sources: " + ", ".join(u.get("name", "?") for u in urls[:5] if isinstance(u, dict))
-            )
+            lines.append("Sources: " + ", ".join(u.get("name", "?") for u in urls[:5] if isinstance(u, dict)))
         return "\n".join(lines)
 
     # ── detection rules ───────────────────────────────────────────────────
@@ -203,9 +196,7 @@ def register(
 
         def _fmt(r: dict[str, Any]) -> str:
             sub = r.get("rules") or []
-            files = ", ".join(
-                s.get("file_name", "?") for s in sub[:3] if isinstance(s, dict)
-            )
+            files = ", ".join(s.get("file_name", "?") for s in sub[:3] if isinstance(s, dict))
             out = (
                 f"  [{r.get('type', '?')}] {trunc(r.get('title'), 110)}\n"
                 f"    id: {r.get('id', '?')} | updated: {dt(r.get('updated'))}"
@@ -231,9 +222,7 @@ def register(
         return out
 
     # ── links graph ───────────────────────────────────────────────────────
-    async def search_rf_links(
-        entity_ids: str, timeframe: str = "-90d", limit: int = 50
-    ) -> str:
+    async def search_rf_links(entity_ids: str, timeframe: str = "-90d", limit: int = 50) -> str:
         """Find validated relationships for entities in the Recorded Future Links graph.
 
         ``entity_ids`` is a comma-separated list of RF entity ids (resolve names
@@ -271,16 +260,11 @@ def register(
                 continue
             ent = group.get("entity") or {}
             links = group.get("links") or []
-            lines.append(
-                f"{ent.get('name', '?')} ({ent.get('type', '?')}) - {len(links)} link(s):"
-            )
+            lines.append(f"{ent.get('name', '?')} ({ent.get('type', '?')}) - {len(links)} link(s):")
             for link in links[:15]:
                 if not isinstance(link, dict):
                     continue
-                lines.append(
-                    f"  -> {link.get('name', '?')} ({link.get('type', '?')}) "
-                    f"[{link.get('source', '?')}]"
-                )
+                lines.append(f"  -> {link.get('name', '?')} ({link.get('type', '?')}) [{link.get('source', '?')}]")
             if len(links) > 15:
                 lines.append(f"  ... and {len(links) - 15} more")
         return "\n".join(lines)
@@ -317,14 +301,11 @@ def register(
             attrs = a.get("attributes") or {}
             aliases = attrs.get("common_names") or attrs.get("alias") or []
             alias_str = ", ".join(str(x) for x in aliases[:4]) if isinstance(aliases, list) else ""
-            return (
-                f"  {attrs.get('name', a.get('name', '?'))} ({a.get('type', '?')}) "
-                f"- id: {a.get('id', '?')}" + (f" | aka {alias_str}" if alias_str else "")
+            return f"  {attrs.get('name', a.get('name', '?'))} ({a.get('type', '?')}) - id: {a.get('id', '?')}" + (
+                f" | aka {alias_str}" if alias_str else ""
             )
 
-        return format_entity_list(
-            actors, _fmt, noun="threat actor", total=total, empty_msg="No threat actors found."
-        )
+        return format_entity_list(actors, _fmt, noun="threat actor", total=total, empty_msg="No threat actors found.")
 
     def _fmt_map_entry(a: dict[str, Any], score_keys: tuple[str, str]) -> str:
         attrs = a.get("attributes") or a
@@ -337,9 +318,7 @@ def register(
         score_str = f" ({', '.join(scores)})" if scores else ""
         return f"  {name} - id: {a.get('id', '?')}{score_str}"
 
-    async def _threat_map(
-        kind: str, entity_ids: str, category_ids: str, limit: int
-    ) -> str:
+    async def _threat_map(kind: str, entity_ids: str, category_ids: str, limit: int) -> str:
         # The Threat API's map endpoints are POSTs with an optional filter
         # body; an empty body returns the full map.
         body: dict[str, Any] = {}
@@ -366,24 +345,17 @@ def register(
         if isinstance(entries, dict):
             entries = entries.get("threat_map", []) or entries.get("results", [])
         shown = entries[: clamp(limit, 25, hi=100)]
-        score_keys = (
-            ("intent", "opportunity") if kind == "actors" else ("prevalence", "opportunity")
-        )
+        score_keys = ("intent", "opportunity") if kind == "actors" else ("prevalence", "opportunity")
         noun = "ranked threat actor" if kind == "actors" else "ranked malware family"
         return format_entity_list(
             shown,
             lambda a: _fmt_map_entry(a, score_keys),
             noun=noun,
             total=len(entries),
-            empty_msg=(
-                "No threat map data available (an org-scoped threat map may "
-                "not be configured)."
-            ),
+            empty_msg=("No threat map data available (an org-scoped threat map may not be configured)."),
         )
 
-    async def get_rf_threat_map(
-        actor_ids: str = "", category_ids: str = "", limit: int = 25
-    ) -> str:
+    async def get_rf_threat_map(actor_ids: str = "", category_ids: str = "", limit: int = 25) -> str:
         """Get your organisation's threat map: threat actors ranked by risk to you.
 
         Returns the actors most relevant to your primary organisation, ranked by
@@ -394,9 +366,7 @@ def register(
         """
         return await _threat_map("actors", actor_ids, category_ids, limit)
 
-    async def get_rf_malware_threat_map(
-        malware_ids: str = "", category_ids: str = "", limit: int = 25
-    ) -> str:
+    async def get_rf_malware_threat_map(malware_ids: str = "", category_ids: str = "", limit: int = 25) -> str:
         """Get your organisation's malware threat map: families ranked by relevance.
 
         Returns malware families ranked by global prevalence and opportunity to
@@ -407,9 +377,7 @@ def register(
         return await _threat_map("malware", malware_ids, category_ids, limit)
 
     # ── risk history ──────────────────────────────────────────────────────
-    async def get_rf_risk_history(
-        entity_ids: str, from_date: str = "", to_date: str = "", max_rules: int = 10
-    ) -> str:
+    async def get_rf_risk_history(entity_ids: str, from_date: str = "", to_date: str = "", max_rules: int = 10) -> str:
         """Get risk score / risk rule change events for entities over time.
 
         Answers "when did this indicator become malicious and why". Returns
@@ -450,9 +418,7 @@ def register(
                 continue
             attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else item
             ent = item.get("entity") or attrs.get("entity") or {}
-            lines.append(
-                f"{ent.get('name', '?')} ({ent.get('type', '?')}) - id: {ent.get('id', '?')}"
-            )
+            lines.append(f"{ent.get('name', '?')} ({ent.get('type', '?')}) - id: {ent.get('id', '?')}")
             scores = attrs.get("scores") or []
             if isinstance(scores, list) and scores:
                 lines.append("  Risk score changes:")
@@ -460,9 +426,7 @@ def register(
                     if not isinstance(s, dict):
                         continue
                     until = dt(s.get("removed")) or "now"
-                    lines.append(
-                        f"    {s.get('score', '?')} from {dt(s.get('added'))} to {until}"
-                    )
+                    lines.append(f"    {s.get('score', '?')} from {dt(s.get('added'))} to {until}")
             rules = attrs.get("risk_rules") or []
             if isinstance(rules, list) and rules:
                 lines.append(f"  Risk rule changes ({len(rules)} total):")
@@ -470,10 +434,7 @@ def register(
                     if not isinstance(r, dict):
                         continue
                     until = dt(r.get("removed")) or "active"
-                    lines.append(
-                        f"    {r.get('rule', r.get('name', '?'))} "
-                        f"[{dt(r.get('added'))} -> {until}]"
-                    )
+                    lines.append(f"    {r.get('rule', r.get('name', '?'))} [{dt(r.get('added'))} -> {until}]")
                 if len(rules) > cap:
                     lines.append(f"    ... and {len(rules) - cap} more rule changes")
         return "\n".join(lines) if lines else "No risk history returned."
@@ -676,8 +637,7 @@ def register(
                         "type": "boolean",
                         "default": False,
                         "description": (
-                            "Also return the deployable rule source code "
-                            "(truncated); use a small limit with this"
+                            "Also return the deployable rule source code (truncated); use a small limit with this"
                         ),
                     },
                     "limit": {"type": "integer", "default": 10},

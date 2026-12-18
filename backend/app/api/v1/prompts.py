@@ -85,9 +85,7 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 
 
-def _to_response(
-    prompt: Prompt, *, can_manage: bool, owner_name: str | None = None
-) -> PromptResponse:
+def _to_response(prompt: Prompt, *, can_manage: bool, owner_name: str | None = None) -> PromptResponse:
     return PromptResponse(
         id=str(prompt.id),
         user_id=str(prompt.user_id) if prompt.user_id else None,
@@ -127,9 +125,7 @@ async def list_prompts(
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            Prompt, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-        )
+        user_visible_query(Prompt, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
     )
     prompts = result.scalars().all()
     names = await resolve_owner_names(db, prompts)
@@ -152,9 +148,7 @@ async def create_prompt(
     _agentic_gate: None = Depends(require_agentic_ai),
 ):
     """Create a new prompt."""
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed prompts"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed prompts")
 
     prompt = Prompt(
         user_id=user.id,
@@ -194,9 +188,7 @@ async def create_prompt(
     )
     await db.commit()
     await db.refresh(prompt)
-    return _to_response(
-        prompt, can_manage=can_manage(user, prompt), owner_name=user.full_name
-    )
+    return _to_response(prompt, can_manage=can_manage(user, prompt), owner_name=user.full_name)
 
 
 @router.get("/{prompt_id}", response_model=PromptResponse)
@@ -207,14 +199,10 @@ async def get_prompt(
 ):
     """Get a single prompt (must be own, group-shared, company-managed, or admin)."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    prompt = await get_user_prompt(
-        db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin
-    )
+    prompt = await get_user_prompt(db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin)
     owner_name = None
     if prompt.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == prompt.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == prompt.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         prompt,
@@ -321,9 +309,7 @@ async def update_prompt(
     await db.refresh(prompt)
     owner_name = None
     if prompt.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == prompt.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == prompt.user_id))
         owner_name = owner_row.scalar_one_or_none()
     return _to_response(
         prompt,
@@ -341,9 +327,7 @@ async def delete_prompt(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     """Delete a prompt (creator or admin only)."""
-    prompt = await get_manageable_entity(
-        db, Prompt, user, prompt_id, action="delete", entity_label="Prompt"
-    )
+    prompt = await get_manageable_entity(db, Prompt, user, prompt_id, action="delete", entity_label="Prompt")
     await log_audit(
         db,
         user=user,
@@ -362,9 +346,7 @@ async def delete_prompt(
     # instead of every agent in the deployment (the exact check stays
     # authoritative).
     pid = str(prompt.id)
-    agents_result = await db.execute(
-        select(Agent).where(cast(Agent.prompt_ids, Text).contains(pid))
-    )
+    agents_result = await db.execute(select(Agent).where(cast(Agent.prompt_ids, Text).contains(pid)))
     for agent in agents_result.scalars().all():
         if agent.prompt_ids and pid in agent.prompt_ids:
             agent.prompt_ids = [v for v in agent.prompt_ids if v != pid]
@@ -383,9 +365,7 @@ async def get_prompt_versions(
 ):
     """List prompt versions ordered by latest first."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    prompt = await get_user_prompt(
-        db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin
-    )
+    prompt = await get_user_prompt(db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin)
     versions, total = await list_prompt_versions(
         db,
         prompt_id=prompt.id,
@@ -415,12 +395,8 @@ async def diff_prompt_versions(
 ):
     """Compute line-by-line diff between two prompt versions."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    prompt = await get_user_prompt(
-        db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin
-    )
-    left = await get_prompt_version(
-        db, prompt_id=prompt.id, version_number=from_version
-    )
+    prompt = await get_user_prompt(db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin)
+    left = await get_prompt_version(db, prompt_id=prompt.id, version_number=from_version)
     right = await get_prompt_version(db, prompt_id=prompt.id, version_number=to_version)
     if left is None or right is None:
         raise HTTPException(status_code=404, detail="Version not found")
@@ -444,9 +420,7 @@ async def get_prompt_version_detail(
 ):
     """Get a specific prompt version by number."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    prompt = await get_user_prompt(
-        db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin
-    )
+    prompt = await get_user_prompt(db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin)
     version = await get_prompt_version(
         db,
         prompt_id=prompt.id,
@@ -459,10 +433,7 @@ async def get_prompt_version_detail(
     return to_version_detail(
         version,
         author_name=names.get(str(version.author_id)) if version.author_id else None,
-        is_active=(
-            active_version_number is not None
-            and version.version_number == active_version_number
-        ),
+        is_active=(active_version_number is not None and version.version_number == active_version_number),
     )
 
 
@@ -480,9 +451,7 @@ async def rollback_prompt_version(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     """Rollback prompt content to a previous version as a new head version."""
-    prompt = await get_manageable_entity(
-        db, Prompt, user, prompt_id, action="edit", entity_label="Prompt"
-    )
+    prompt = await get_manageable_entity(db, Prompt, user, prompt_id, action="edit", entity_label="Prompt")
     target = await get_prompt_version(
         db,
         prompt_id=prompt.id,
@@ -518,11 +487,7 @@ async def rollback_prompt_version(
     names = await resolve_author_names(db, [active_version])
     return to_version_detail(
         active_version,
-        author_name=(
-            names.get(str(active_version.author_id))
-            if active_version.author_id
-            else None
-        ),
+        author_name=(names.get(str(active_version.author_id)) if active_version.author_id else None),
         # ``rollback_prompt_to_version`` creates a new head version with
         # the target's content, so the freshly-returned ``active_version``
         # IS the active head by construction.  Pass ``is_active=True``
@@ -545,9 +510,7 @@ async def delete_prompt_version(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Admin access required")
     user_group_ids = await get_user_group_ids(db, user.id)
-    prompt = await get_user_prompt(
-        db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin
-    )
+    prompt = await get_user_prompt(db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin)
     version = await get_prompt_version(db, prompt_id=prompt.id, version_number=version_number)
     if version is None:
         raise HTTPException(status_code=404, detail="Version not found")
@@ -593,9 +556,7 @@ async def lock_prompt_version(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Admin access required")
     user_group_ids = await get_user_group_ids(db, user.id)
-    prompt = await get_user_prompt(
-        db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin
-    )
+    prompt = await get_user_prompt(db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin)
     version = await get_prompt_version(db, prompt_id=prompt.id, version_number=version_number)
     if version is None:
         raise HTTPException(status_code=404, detail="Version not found")
@@ -635,9 +596,7 @@ async def unlock_prompt_version(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Admin access required")
     user_group_ids = await get_user_group_ids(db, user.id)
-    prompt = await get_user_prompt(
-        db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin
-    )
+    prompt = await get_user_prompt(db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin)
     version = await get_prompt_version(db, prompt_id=prompt.id, version_number=version_number)
     if version is None:
         raise HTTPException(status_code=404, detail="Version not found")
@@ -677,9 +636,7 @@ async def export_prompt(
 ):
     """Export a prompt as a portable JSON bundle."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    prompt = await get_user_prompt(
-        db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin
-    )
+    prompt = await get_user_prompt(db, user.id, prompt_id, user_group_ids, is_admin=user.is_admin)
 
     bundle = {
         "version": 1,
@@ -697,17 +654,11 @@ async def export_prompt(
     safe_name = prompt.name.lower().replace(" ", "-")
     return JSONResponse(
         content=bundle,
-        headers={
-            "Content-Disposition": build_content_disposition(
-                f"prompt-{safe_name}.json"
-            )
-        },
+        headers={"Content-Disposition": build_content_disposition(f"prompt-{safe_name}.json")},
     )
 
 
-@router.post(
-    "/import", response_model=PromptResponse, status_code=status.HTTP_201_CREATED
-)
+@router.post("/import", response_model=PromptResponse, status_code=status.HTTP_201_CREATED)
 async def import_prompt(
     body: ImportPromptRequest,
     request: Request,
@@ -717,13 +668,9 @@ async def import_prompt(
 ):
     """Import a prompt from an export bundle."""
     if body.version != 1:
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported export version: {body.version}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported export version: {body.version}")
     if body.export_type != "prompt":
-        raise HTTPException(
-            status_code=400, detail=f"Unsupported export type: {body.export_type}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unsupported export type: {body.export_type}")
 
     data = body.prompt
     if not data.get("name"):
@@ -754,6 +701,4 @@ async def import_prompt(
     )
     await db.commit()
     await db.refresh(prompt)
-    return _to_response(
-        prompt, can_manage=can_manage(user, prompt), owner_name=user.full_name
-    )
+    return _to_response(prompt, can_manage=can_manage(user, prompt), owner_name=user.full_name)

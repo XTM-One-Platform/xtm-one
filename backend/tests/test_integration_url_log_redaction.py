@@ -145,9 +145,7 @@ async def test_the_openaev_scoping_skip_logs_no_query_string(
 
     assert calls == [url]
     skipped = [
-        record.getMessage()
-        for record in caplog.records
-        if record.msg.startswith("OpenAEV tenant scoping skipped")
+        record.getMessage() for record in caplog.records if record.msg.startswith("OpenAEV tenant scoping skipped")
     ]
     assert skipped == [
         "OpenAEV tenant scoping skipped, URL not under https://aev.example.test: "

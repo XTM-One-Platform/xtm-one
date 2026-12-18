@@ -94,9 +94,7 @@ def test_byollm_is_off_by_default():
 def test_provider_models_admin_curated_resolves_both_flags(editable, byollm, curated):
     """Either way of opting in curates the catalog; neither cancels the other."""
     assert (
-        Settings(
-            llm_provider_models_editable=editable, byollm_activated=byollm
-        ).provider_models_admin_curated
+        Settings(llm_provider_models_editable=editable, byollm_activated=byollm).provider_models_admin_curated
         is curated
     )
 
@@ -113,12 +111,7 @@ def test_provider_models_admin_curated_resolves_both_flags(editable, byollm, cur
     ],
 )
 def test_provider_management_env_only_lets_byollm_win(env_only, byollm, blocked):
-    assert (
-        Settings(
-            models_env_providing_only=env_only, byollm_activated=byollm
-        ).provider_management_env_only
-        is blocked
-    )
+    assert Settings(models_env_providing_only=env_only, byollm_activated=byollm).provider_management_env_only is blocked
 
 
 # ---------------------------------------------------------------------------
@@ -165,9 +158,7 @@ def _byollm_settings(**overrides):
         "builtin_embedding_server_model": "",
     }
     base.update(overrides)
-    base["provider_models_admin_curated"] = (
-        base["llm_provider_models_editable"] or base["byollm_activated"]
-    )
+    base["provider_models_admin_curated"] = base["llm_provider_models_editable"] or base["byollm_activated"]
     return SimpleNamespace(**base)
 
 

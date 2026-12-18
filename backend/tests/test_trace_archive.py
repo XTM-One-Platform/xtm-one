@@ -37,7 +37,9 @@ class _Store:
         names = sorted(n for n in self.objects if n.startswith(prefix))
         if recursive:
             return names
-        return sorted({prefix + n[len(prefix) :].split("/", 1)[0] + ("/" if "/" in n[len(prefix) :] else "") for n in names})
+        return sorted(
+            {prefix + n[len(prefix) :].split("/", 1)[0] + ("/" if "/" in n[len(prefix) :] else "") for n in names}
+        )
 
     async def delete_many(self, names):
         for name in names:

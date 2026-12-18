@@ -53,11 +53,7 @@ class _FakeDB:
 
         if "agent_skill_package_origins.skill_id IN" in sql:
             wanted = set(params.get("skill_id_1", []))
-            return _Rows(
-                (tool_id, kb_id)
-                for skill_id, tool_id, kb_id in self.origins
-                if skill_id in wanted
-            )
+            return _Rows((tool_id, kb_id) for skill_id, tool_id, kb_id in self.origins if skill_id in wanted)
 
         # Package-managed lookup for the agent's currently bound entities.
         tools = set(params.get("custom_tool_id_1", []))
@@ -65,8 +61,7 @@ class _FakeDB:
         return _Rows(
             (tool_id, kb_id)
             for _skill_id, tool_id, kb_id in self.origins
-            if (tool_id is not None and tool_id in tools)
-            or (kb_id is not None and kb_id in kbs)
+            if (tool_id is not None and tool_id in tools) or (kb_id is not None and kb_id in kbs)
         )
 
 
@@ -260,11 +255,7 @@ def test_package_bindings_route_is_matched_before_the_skill_id_route():
     """A literal path declared after ``GET /{skill_id}`` would never be reached."""
     from app.api.v1.agent_skills import router
 
-    paths = [
-        route.path
-        for route in router.routes
-        if "GET" in getattr(route, "methods", set())
-    ]
+    paths = [route.path for route in router.routes if "GET" in getattr(route, "methods", set())]
     assert paths.index("/package-bindings") < paths.index("/{skill_id}")
 
 
@@ -335,9 +326,7 @@ async def test_package_import_reconciles_only_agents_referencing_the_skill(monke
         reconciled.append(agent)
         return SkillPackageBindingChanges(added_knowledge_base_ids=[str(uuid.uuid4())])
 
-    monkeypatch.setattr(
-        agent_skills_api, "reconcile_agent_skill_package_bindings", _fake_reconcile
-    )
+    monkeypatch.setattr(agent_skills_api, "reconcile_agent_skill_package_bindings", _fake_reconcile)
 
     linked = await agent_skills_api._auto_link_mapped_resources_to_agents(
         _DB(),
@@ -358,9 +347,7 @@ async def test_package_import_without_mapped_resources_does_nothing(monkeypatch)
     async def _boom(*_args, **_kwargs):  # pragma: no cover - must not run
         raise AssertionError("no reconciliation expected")
 
-    monkeypatch.setattr(
-        agent_skills_api, "reconcile_agent_skill_package_bindings", _boom
-    )
+    monkeypatch.setattr(agent_skills_api, "reconcile_agent_skill_package_bindings", _boom)
 
     linked = await agent_skills_api._auto_link_mapped_resources_to_agents(
         object(),
@@ -388,9 +375,7 @@ async def test_package_import_without_mapped_resources_does_nothing(monkeypatch)
         ({"name": "Renamed"}, 0),
     ],
 )
-async def test_update_agent_reconciles_when_the_bindings_could_change(
-    monkeypatch, body_kwargs, expected_calls
-):
+async def test_update_agent_reconciles_when_the_bindings_could_change(monkeypatch, body_kwargs, expected_calls):
     from app.api.v1 import agents as agents_api
     from app.api.v1.schemas.agent import UpdateAgentRequest
     from app.services.skill_package_bindings import SkillPackageBindingChanges
@@ -404,13 +389,9 @@ async def test_update_agent_reconciles_when_the_bindings_could_change(
         agent.knowledge_base_ids = [*(agent.knowledge_base_ids or []), derived_kb_id]
         return SkillPackageBindingChanges(added_knowledge_base_ids=[derived_kb_id])
 
-    monkeypatch.setattr(
-        agents_api, "reconcile_agent_skill_package_bindings", _fake_reconcile
-    )
+    monkeypatch.setattr(agents_api, "reconcile_agent_skill_package_bindings", _fake_reconcile)
 
-    updated_agent, _response = await _invoke_update(
-        monkeypatch, UpdateAgentRequest(**body_kwargs)
-    )
+    updated_agent, _response = await _invoke_update(monkeypatch, UpdateAgentRequest(**body_kwargs))
 
     assert len(calls) == expected_calls
     if expected_calls:

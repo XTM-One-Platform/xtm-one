@@ -120,7 +120,9 @@ def _insert(**values) -> screen_insert.InsertSource:
     )
 
 
-def _drawn(frames: range, *, evidence: Path | None = None, read: Callable[[int, screen_insert.Layer], Any] | None = None) -> dict:
+def _drawn(
+    frames: range, *, evidence: Path | None = None, read: Callable[[int, screen_insert.Layer], Any] | None = None
+) -> dict:
     """*frames* composed as the frame server composes them - the clean surface read over the plate, the bezel locked on
     the first frame, the matte's window read ahead -, their audits kept by the frame server's own evidence rule, and
     what *read* takes of each (``{frame: read(frame, layer)}``)."""
@@ -134,7 +136,16 @@ def _drawn(frames: range, *, evidence: Path | None = None, read: Callable[[int, 
     for n in frames:
         ahead = [(n + k, _frame(n + k)) for k in (1, 2) if n + k < FRAMES]
         layer = screen_insert.compose(
-            insert, picture, (W, H), n, footage=_frame(n), surface=surface, lock=lock, state=state, footage_ahead=ahead, evidence=evidence is not None
+            insert,
+            picture,
+            (W, H),
+            n,
+            footage=_frame(n),
+            surface=surface,
+            lock=lock,
+            state=state,
+            footage_ahead=ahead,
+            evidence=evidence is not None,
         )
         assert layer is not None
         if read is not None:
@@ -143,7 +154,9 @@ def _drawn(frames: range, *, evidence: Path | None = None, read: Callable[[int, 
     return {"surface": surface, "server": server, "read": taken}
 
 
-def _gate(server: compositor.FrameServer, frames: int, folder: Path | None = None, *, keyed: bool = False) -> tuple[list, dict, dict]:
+def _gate(
+    server: compositor.FrameServer, frames: int, folder: Path | None = None, *, keyed: bool = False
+) -> tuple[list, dict, dict]:
     """The render's findings, the insert's report and its frames' audits off *server*'s audits (taken: handed on and
     forgotten by the server), as the render reads them."""
     taken = server.take_audits(0, frames)[KEY]
@@ -151,7 +164,9 @@ def _gate(server: compositor.FrameServer, frames: int, folder: Path | None = Non
     audits = {
         KEY: {
             "frames": taken["frames"],
-            "evidence": {kind: [{**proof, "path": str(where / proof["file"])}] for kind, proof in taken["evidence"].items()},
+            "evidence": {
+                kind: [{**proof, "path": str(where / proof["file"])}] for kind, proof in taken["evidence"].items()
+            },
         }
     }
     placed = {KEY: insert_checks.Placed(KEY, "s1", LABEL, 0.0, frames / FPS, keyed=keyed)}
@@ -189,7 +204,11 @@ def test_the_fixture_is_a_fifth_of_the_quad_on_a_grid_as_coarse_as_a_1080p_frame
     surface = screen_insert.Surface.of(_frame(0), QUAD)
     assert surface.grid[0] == screen_insert.SURFACE_SIDE
     # Closed with a kernel 3 px wide at 1080p, scaled with the frame, never under 3.
-    assert screen_insert.close_width(1.0) == 3 and screen_insert.close_width(H / 1080.0) == 3 and screen_insert.close_width(2.0) == 7
+    assert (
+        screen_insert.close_width(1.0) == 3
+        and screen_insert.close_width(H / 1080.0) == 3
+        and screen_insert.close_width(2.0) == 7
+    )
     # Earlier renders are drawn again, and earlier quality reports read again.
     assert screen_insert.DRAWING_VERSION >= 14 and quality.QUALITY_REPORT_VERSION >= 23
 
@@ -205,7 +224,9 @@ def test_a_still_subject_is_read_at_the_frame_s_resolution_and_no_rule_of_the_so
     assert report["foreground"]["confidence"]["ghost"] == 0
 
 
-def test_the_grid_s_mask_alone_draws_the_rules_across_the_tufts_and_the_gate_reads_it_with_its_frame_and_crop(monkeypatch, tmp_path):
+def test_the_grid_s_mask_alone_draws_the_rules_across_the_tufts_and_the_gate_reads_it_with_its_frame_and_crop(
+    monkeypatch, tmp_path
+):
     # The earlier drawing: the grid's mask brought to the frame, never read again there.
     monkeypatch.setattr(screen_insert.Surface, "_full", lambda self, footage, quad_px, box, seed, read: seed)
     before = _drawn(range(4), read=lambda n, layer: layer)
@@ -219,7 +240,9 @@ def test_the_grid_s_mask_alone_draws_the_rules_across_the_tufts_and_the_gate_rea
         mask = surface.front(_frame(n), QUAD, box, screen_insert.OCCLUSION_FEATHER * H / 1080.0).foreground
         composed, region = _composed(layer, n)
         shown = np.asarray(layer.warped.image.convert("RGB"), dtype=np.float32)
-        share, hits = screen_insert.through_share(composed, region, shown, screen_insert.front_core(mask, inside, 1), H / 1080.0)
+        share, hits = screen_insert.through_share(
+            composed, region, shown, screen_insert.front_core(mask, inside, 1), H / 1080.0
+        )
         measured[n] = (share, hits, composed)
     worst = max(measured, key=lambda n: measured[n][0])
     share, hits, composed = measured[worst]
@@ -237,8 +260,14 @@ def test_the_grid_s_mask_alone_draws_the_rules_across_the_tufts_and_the_gate_rea
         }
     }
     placed = {KEY: insert_checks.Placed(KEY, "s1", LABEL, 0.0, 4 / FPS)}
-    [(finding, proof)] = [(f, p) for f, p in insert_checks.findings(audits, placed, fps=FPS) if f.kind == render_checks.INSERT_THROUGH_FOREGROUND]
-    assert finding.message.startswith(f"insert seen through the foreground at t=0:00.{round(100 * finding.data['worst_at']):02d}: {LABEL}")
+    [(finding, proof)] = [
+        (f, p)
+        for f, p in insert_checks.findings(audits, placed, fps=FPS)
+        if f.kind == render_checks.INSERT_THROUGH_FOREGROUND
+    ]
+    assert finding.message.startswith(
+        f"insert seen through the foreground at t=0:00.{round(100 * finding.data['worst_at']):02d}: {LABEL}"
+    )
     assert "its worst stretch kept at 100%" in finding.message and proof == str(tmp_path / "through.jpg")
     assert finding.data["worst_frame"] == worst and finding.data["action"]["kind"] == insert_checks.REGENERATE_SHOT
     # A block like an audio finding: a picture finding that fails the render, never the harness's.
@@ -249,8 +278,14 @@ def test_the_grid_s_mask_alone_draws_the_rules_across_the_tufts_and_the_gate_rea
     assert "through-crop" not in render_checks.insert_crop_ids(render_checks.Checks(inserts=[report]).as_dict())
     report["through_crop"]["file_id"] = "file-through"
     assert "file-through" in render_checks.insert_crop_ids(render_checks.Checks(inserts=[report]).as_dict())
-    [line] = [m.line() for m in insert_checks.classify(report, {render_checks.INSERT_THROUGH_FOREGROUND}) if "strokes drawn across" in m.text]
-    assert line.startswith("finding (insert_through_foreground): its source's own strokes drawn across what stands in front")
+    [line] = [
+        m.line()
+        for m in insert_checks.classify(report, {render_checks.INSERT_THROUGH_FOREGROUND})
+        if "strokes drawn across" in m.text
+    ]
+    assert line.startswith(
+        "finding (insert_through_foreground): its source's own strokes drawn across what stands in front"
+    )
 
 
 def test_the_insert_forced_over_the_subject_is_read_by_the_frame_server_with_its_crop(monkeypatch, tmp_path):
@@ -276,7 +311,10 @@ def _confident(share_low: float, low: float, *, frames: int = FRAMES, covers: fl
     lows = round(share_low * frames)
     return {
         KEY: {
-            "frames": {n: {"covered": 0.0, "front_confidence": low if n < lows else 0.95, "foreground_share": covers} for n in range(frames)},
+            "frames": {
+                n: {"covered": 0.0, "front_confidence": low if n < lows else 0.95, "foreground_share": covers}
+                for n in range(frames)
+            },
             "evidence": {},
         }
     }
@@ -294,9 +332,15 @@ def test_a_mask_0_3_sure_on_a_fifth_of_the_frames_is_insert_ghost_with_one_actio
     assert chosen["kind"] == insert_checks.REGENERATE_SHOT and finding.fix == chosen["text"]
     # One action: a keyed surface for an unkeyed insert, a subject contrasting with the key for a keyed one.
     assert ("key: green" in chosen["text"]) is not keyed and ("far from the key's" in chosen["text"]) is keyed
-    assert finding.message.startswith(f"insert ghost at t=0:00.00: {LABEL}'s mask of what stands in front of its surface is 30% sure")
+    assert finding.message.startswith(
+        f"insert ghost at t=0:00.00: {LABEL}'s mask of what stands in front of its surface is 30% sure"
+    )
     [report] = insert_checks.reports(audits, placed, fps=FPS)
-    [line] = [m.line() for m in insert_checks.classify(report, {render_checks.INSERT_GHOST}) if "what stands in front covers" in m.text]
+    [line] = [
+        m.line()
+        for m in insert_checks.classify(report, {render_checks.INSERT_GHOST})
+        if "what stands in front covers" in m.text
+    ]
     assert line.startswith("finding (insert_ghost): ") and "sure at its lowest" in line
 
 
@@ -385,7 +429,11 @@ def test_a_green_panel_s_reflection_on_the_floor_is_key_spill_outside_quad_with_
     with Image.open(proof) as shown:
         assert shown.size == (W, H)
     assert report["key_spill"]["frames"] == 3
-    [line] = [m.line() for m in insert_checks.classify(report, {render_checks.KEY_SPILL_OUTSIDE_QUAD}) if "past the quad" in m.text]
+    [line] = [
+        m.line()
+        for m in insert_checks.classify(report, {render_checks.KEY_SPILL_OUTSIDE_QUAD})
+        if "past the quad" in m.text
+    ]
     assert line.startswith("finding (key_spill_outside_quad): its key colour past the quad on ")
 
 
@@ -403,4 +451,6 @@ def test_the_reflection_painted_out_another_screen_or_the_subject_s_own_colour_i
     assert not any(audit.spills_key for audit in own.values())
     # The source's own key hue inside the drawn quad is by design.
     lines = insert_checks.classify({"source_key_hue": 0.02, "drawn_by": {}})
-    assert any(m.line().startswith("by design (its source's own colours): the source's own key hue on 2.00%") for m in lines)
+    assert any(
+        m.line().startswith("by design (its source's own colours): the source's own key hue on 2.00%") for m in lines
+    )

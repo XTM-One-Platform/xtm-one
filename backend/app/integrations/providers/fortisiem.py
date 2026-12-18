@@ -149,9 +149,7 @@ _INCIDENT_FIELDS: list[str] = [
 # Default attribute list for the event query API (comma-separated in the XML).
 _DEFAULT_EVENT_ATTRS = "phRecvTime,reptDevIpAddr,eventType,eventName,rawEventMsg"
 
-_VALID_WATCHLIST_ACTIONS = frozenset(
-    {"create", "set_entry_state", "delete_entry", "delete_watchlist"}
-)
+_VALID_WATCHLIST_ACTIONS = frozenset({"create", "set_entry_state", "delete_entry", "delete_watchlist"})
 
 
 def _sev_icon(severity: Any, category: Any = "") -> str:
@@ -178,9 +176,7 @@ def _ts(value: Any) -> str:
     if value in (None, "", 0, "0"):
         return ""
     try:
-        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError, OSError):
         return str(value)
 
@@ -201,13 +197,7 @@ def _cell(value: Any, max_len: int = 80) -> str:
     """
     if value is None:
         return "null"
-    text = (
-        str(value)
-        .replace("\r", " ")
-        .replace("\n", " ")
-        .replace("\t", " ")
-        .replace("|", "¦")
-    )
+    text = str(value).replace("\r", " ").replace("\n", " ").replace("\t", " ").replace("|", "¦")
     return text[:max_len]
 
 
@@ -295,9 +285,7 @@ def fortisiem_api_base(base_url: str) -> str:
     return f"{(base_url or '').strip().rstrip('/')}/phoenix/rest"
 
 
-def build_fortisiem_headers(
-    organization: str, username: str, password: str
-) -> dict[str, str]:
+def build_fortisiem_headers(organization: str, username: str, password: str) -> dict[str, str]:
     """Build FortiSIEM request headers (HTTP Basic with ``org/user`` login).
 
     FortiSIEM expects the Basic auth login as ``organization/username`` (e.g.
@@ -310,9 +298,7 @@ def build_fortisiem_headers(
     organization = (organization or "").strip()
     username = (username or "").strip()
     login = f"{organization}/{username}" if organization else username
-    basic = base64.b64encode(f"{login}:{(password or '').strip()}".encode()).decode(
-        "ascii"
-    )
+    basic = base64.b64encode(f"{login}:{(password or '').strip()}".encode()).decode("ascii")
     return {
         "Authorization": f"Basic {basic}",
         "Accept": "application/json",
@@ -344,17 +330,17 @@ def build_event_query_xml(constraint: str, attributes: str, low: int, high: int)
     unlike the incident API's milliseconds). User-supplied text is XML-escaped.
     """
     return (
-        "<Reports><Report id=\"\" group=\"report\">"
+        '<Reports><Report id="" group="report">'
         "<Name>XTM One Event Query</Name>"
-        "<CustomerScope groupByEachCustomer=\"true\">"
-        "<Include all=\"true\"/><Exclude/></CustomerScope>"
+        '<CustomerScope groupByEachCustomer="true">'
+        '<Include all="true"/><Exclude/></CustomerScope>'
         "<description/>"
-        f"<SelectClause numEntries=\"All\"><AttrList>{escape(attributes)}</AttrList>"
+        f'<SelectClause numEntries="All"><AttrList>{escape(attributes)}</AttrList>'
         "</SelectClause>"
         f"<ReportInterval><Low>{int(low)}</Low><High>{int(high)}</High>"
         "</ReportInterval>"
-        "<PatternClause window=\"3600\">"
-        "<SubPattern displayName=\"Events\" name=\"Events\">"
+        '<PatternClause window="3600">'
+        '<SubPattern displayName="Events" name="Events">'
         f"<SingleEvtConstr>{escape(constraint)}</SingleEvtConstr>"
         "</SubPattern></PatternClause>"
         "<RelevantFilterAttr/>"
@@ -387,9 +373,7 @@ def _parse_event_results(content: str, attributes: str, max_rows: int) -> str:
     if not columns:
         columns = list(rows[0].keys())
     lines = [
-        f"Event query results ({len(rows)} shown"
-        + (f", totalCount {total}" if total else "")
-        + "):",
+        f"Event query results ({len(rows)} shown" + (f", totalCount {total}" if total else "") + "):",
         " | ".join(columns),
         "-" * min(len(" | ".join(columns)), 120),
     ]
@@ -461,14 +445,11 @@ def build_tools(
     **_kwargs: Any,
 ) -> list[ToolDefinition]:
     """Build FortiSIEM tools from a ``base_url||organization||username||password`` compound token."""
-    base_url, organization, username, password = parse_compound_token(
-        token, 4, greedy_last=True
-    )
+    base_url, organization, username, password = parse_compound_token(token, 4, greedy_last=True)
     base_url = (base_url or "").strip().rstrip("/")
     if not base_url:
         logger.debug(
-            "FortiSIEM base_url is empty - returning no tools. Edit the "
-            "integration and set the Supervisor base URL."
+            "FortiSIEM base_url is empty - returning no tools. Edit the integration and set the Supervisor base URL."
         )
         return []
 
@@ -492,9 +473,7 @@ def build_tools(
             f"Last seen: {_ts(i.get('incidentLastSeen'))}"
         )
 
-    async def _fetch_incidents(
-        client: httpx.AsyncClient, payload: dict, action: str
-    ) -> tuple[dict | None, str | None]:
+    async def _fetch_incidents(client: httpx.AsyncClient, payload: dict, action: str) -> tuple[dict | None, str | None]:
         resp, err = await safe_request(
             client,
             "post",
@@ -535,8 +514,7 @@ def build_tools(
                 return wl_err
             count = (payload or {}).get("entry_count", "?") if isinstance(payload, dict) else "?"
             return (
-                f"Connected to Fortinet FortiSIEM at {base_url}.\n"
-                f"  Watch list entries visible to this account: {count}"
+                f"Connected to Fortinet FortiSIEM at {base_url}.\n  Watch list entries visible to this account: {count}"
             )
 
     # ══════════════════════════════════════════════════════════════════════
@@ -574,26 +552,17 @@ def build_tools(
             }
             code = status_ids.get(status.strip().lower())
             if code is None:
-                return (
-                    "Error: status must be one of active, auto_cleared, "
-                    "manually_cleared, system_cleared."
-                )
+                return "Error: status must be one of active, auto_cleared, manually_cleared, system_cleared."
             filters["status"] = [code]
         if category:
             code = _CATEGORY_IDS.get(category.strip().lower())
             if code is None:
-                return (
-                    "Error: category must be one of availability, performance, "
-                    "change, security, other."
-                )
+                return "Error: category must be one of availability, performance, change, security, other."
             filters["phIncidentCategory"] = [code]
         if resolution:
             code = _RESOLUTION_IDS.get(resolution.strip().lower())
             if code is None:
-                return (
-                    "Error: resolution must be one of none, open, true_positive, "
-                    "false_positive, in_progress."
-                )
+                return "Error: resolution must be one of none, open, true_positive, false_positive, in_progress."
             filters["incidentReso"] = [code]
         payload: dict[str, Any] = {
             "filters": filters,
@@ -615,8 +584,7 @@ def build_tools(
                 incidents = [
                     i
                     for i in incidents
-                    if isinstance(i.get("eventSeverity"), (int, float))
-                    and i["eventSeverity"] >= min_severity
+                    if isinstance(i.get("eventSeverity"), (int, float)) and i["eventSeverity"] >= min_severity
                 ]
             total = data.get("total")
             listing = format_entity_list(incidents, _incident_fmt, noun="incident")
@@ -624,11 +592,7 @@ def build_tools(
                 # ``total`` counts the SERVER-side matches; min_severity is
                 # applied client-side per page, so qualify the hint to avoid
                 # implying every one of those incidents passes the filter.
-                qualifier = (
-                    " the server-side filters (min_severity is applied per page)"
-                    if min_severity > 0
-                    else ""
-                )
+                qualifier = " the server-side filters (min_severity is applied per page)" if min_severity > 0 else ""
                 listing += (
                     f"\n[{total} incidents match{qualifier} in total — pass "
                     f"start={payload['start'] + payload['size']} for the next page.]"
@@ -648,9 +612,7 @@ def build_tools(
             "fields": _INCIDENT_FIELDS,
         }
         async with egress_client(timeout=30) as client:
-            data, err = await _fetch_incidents(
-                client, payload, f"get incident {incident_id}"
-            )
+            data, err = await _fetch_incidents(client, payload, f"get incident {incident_id}")
             if err:
                 return err
             incidents = data.get("data") or []
@@ -673,8 +635,7 @@ def build_tools(
                 f"Detail: {_trunc(i.get('incidentDetail'), 300) or 'N/A'}",
                 f"Reporting device: {i.get('incidentRptDevName') or '?'} "
                 f"({i.get('incidentRptIp') or '?'}) | Org: {i.get('customer') or '?'}",
-                f"First seen: {_ts(i.get('incidentFirstSeen'))} | "
-                f"Last seen: {_ts(i.get('incidentLastSeen'))}",
+                f"First seen: {_ts(i.get('incidentFirstSeen'))} | Last seen: {_ts(i.get('incidentLastSeen'))}",
             ]
             if i.get("attackTactic") or i.get("attackTechnique"):
                 lines.append(
@@ -753,10 +714,7 @@ def build_tools(
             status_ids = {"active": 0, "cleared": 2, "manually_cleared": 2, "system_cleared": 3}
             code = status_ids.get(status.strip().lower())
             if code is None:
-                return (
-                    "Error: status must be one of active, cleared "
-                    "(alias: manually_cleared), system_cleared."
-                )
+                return "Error: status must be one of active, cleared (alias: manually_cleared), system_cleared."
             payload["incidentStatus"] = str(code)
         if external_ticket_id:
             payload["externalTicketId"] = external_ticket_id
@@ -785,9 +743,7 @@ def build_tools(
     # 2. EVENT QUERY (threat hunting)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def _fetch_query_results(
-        client: httpx.AsyncClient, query_id: str, attributes: str, limit: int
-    ) -> str:
+    async def _fetch_query_results(client: httpx.AsyncClient, query_id: str, attributes: str, limit: int) -> str:
         resp, err = await safe_request(
             client,
             "get",
@@ -818,9 +774,7 @@ def build_tools(
         except (TypeError, ValueError):
             hours = 24
         now_s = int(datetime.now(UTC).timestamp())
-        xml_body = build_event_query_xml(
-            query, attributes or _DEFAULT_EVENT_ATTRS, now_s - hours * 3600, now_s
-        )
+        xml_body = build_event_query_xml(query, attributes or _DEFAULT_EVENT_ATTRS, now_s - hours * 3600, now_s)
         async with egress_client(timeout=60) as client:
             resp, err = await safe_request(
                 client,
@@ -843,10 +797,7 @@ def build_tools(
             # The id is interpolated into the progress/results URL paths —
             # never trust even a server-returned value as a path segment.
             if not _QUERY_ID_RE.fullmatch(query_id):
-                return (
-                    "Error: FortiSIEM returned an unexpected event query id: "
-                    f"{_trunc(query_id, 200)}."
-                )
+                return f"Error: FortiSIEM returned an unexpected event query id: {_trunc(query_id, 200)}."
 
             for _ in range(_QUERY_MAX_POLLS):
                 poll_resp, poll_err = await safe_request(
@@ -868,9 +819,7 @@ def build_tools(
                     f"get_fortisiem_event_query_results with this id shortly."
                 )
 
-            results = await _fetch_query_results(
-                client, query_id, attributes or _DEFAULT_EVENT_ATTRS, limit
-            )
+            results = await _fetch_query_results(client, query_id, attributes or _DEFAULT_EVENT_ATTRS, limit)
             return f"Event query {query_id}:\n{results}"
 
     async def get_fortisiem_event_query_results(
@@ -898,17 +847,13 @@ def build_tools(
             pct = _progress_pct(poll_resp.text)
             if pct < 100:
                 return f"Event query {query_id} progress: {max(pct, 0)}% (not yet complete)."
-            return await _fetch_query_results(
-                client, query_id, attributes or _DEFAULT_EVENT_ATTRS, limit
-            )
+            return await _fetch_query_results(client, query_id, attributes or _DEFAULT_EVENT_ATTRS, limit)
 
     # ══════════════════════════════════════════════════════════════════════
     # 3. CMDB (device context)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_fortisiem_devices(
-        include_ips: str = "", exclude_ips: str = "", limit: int = 30
-    ) -> str:
+    async def list_fortisiem_devices(include_ips: str = "", exclude_ips: str = "", limit: int = 30) -> str:
         """List CMDB devices, optionally restricted to an IP range (e.g. 10.0.0.1-10.0.0.100)."""
         if not has_creds:
             return _CREDS_ERROR
@@ -943,14 +888,10 @@ def build_tools(
                 dtype = d.find("deviceType")
                 vendor = dtype.findtext("vendor") if dtype is not None else ""
                 model = dtype.findtext("model") if dtype is not None else ""
-                lines.append(
-                    f"  {name} — IP: {ip} | "
-                    f"Type: {(vendor or '?')} {(model or '')}".rstrip()
-                )
+                lines.append(f"  {name} — IP: {ip} | Type: {(vendor or '?')} {(model or '')}".rstrip())
             if len(devices) > max_rows:
                 lines.append(
-                    f"  ... [{len(devices) - max_rows} more devices not shown — "
-                    f"narrow with include_ips or raise limit]"
+                    f"  ... [{len(devices) - max_rows} more devices not shown — narrow with include_ips or raise limit]"
                 )
             return "\n".join(lines)
 
@@ -1079,10 +1020,7 @@ def build_tools(
             watchlists = [wl for wl in watchlists if isinstance(wl, dict)]
             if not watchlists:
                 return f"'{entry_value}' is not on any watch list."
-            names = ", ".join(
-                f"#{wl.get('id', '?')} {wl.get('displayName') or '(unnamed)'}"
-                for wl in watchlists
-            )
+            names = ", ".join(f"#{wl.get('id', '?')} {wl.get('displayName') or '(unnamed)'}" for wl in watchlists)
             return f"'{entry_value}' is on {len(watchlists)} watch list(s): {names}"
 
     async def add_fortisiem_watchlist_entries(
@@ -1137,8 +1075,7 @@ def build_tools(
                 f"to watch list {watchlist_id}: {', '.join(cleaned[:10])}"
                 + (" ..." if len(cleaned) > 10 else "")
                 + (
-                    f"\n[{skipped} values beyond the 200-per-call cap were NOT "
-                    "added — call again with the remainder.]"
+                    f"\n[{skipped} values beyond the 200-per-call cap were NOT added — call again with the remainder.]"
                     if skipped
                     else ""
                 )
@@ -1158,10 +1095,7 @@ def build_tools(
             return _CREDS_ERROR
         action = (action or "").strip().lower()
         if action not in _VALID_WATCHLIST_ACTIONS:
-            return (
-                "Error: action must be one of "
-                f"{', '.join(sorted(_VALID_WATCHLIST_ACTIONS))}."
-            )
+            return f"Error: action must be one of {', '.join(sorted(_VALID_WATCHLIST_ACTIONS))}."
         async with egress_client(timeout=30) as client:
             if action == "create":
                 if not name:
@@ -1219,10 +1153,7 @@ def build_tools(
                 _, wl_err = _watchlist_payload(resp)
                 if wl_err:
                     return wl_err
-                return (
-                    f"Watch list entry {entry_id} is now "
-                    f"{'enabled' if desired else 'disabled'}."
-                )
+                return f"Watch list entry {entry_id} is now {'enabled' if desired else 'disabled'}."
             if action == "delete_entry":
                 if not entry_id:
                     return "Error: entry_id is required for delete_entry."
@@ -1294,8 +1225,7 @@ def build_tools(
 
             def _fmt(t: dict) -> str:
                 columns = ", ".join(
-                    f"{c.get('name', '?')}({c.get('type', '?')})"
-                    + ("*" if c.get("key") else "")
+                    f"{c.get('name', '?')}({c.get('type', '?')})" + ("*" if c.get("key") else "")
                     for c in (t.get("columnList") or [])[:10]
                 )
                 return (
@@ -1349,8 +1279,7 @@ def build_tools(
                 return f"Lookup table {table_id}: 0 matching rows."
             columns = list(rows[0].keys())
             lines = [
-                f"Lookup table {table_id} rows ({len(rows)} shown, "
-                f"total {data.get('total', '?')}):",
+                f"Lookup table {table_id} rows ({len(rows)} shown, total {data.get('total', '?')}):",
                 " | ".join(columns),
                 "-" * min(len(" | ".join(columns)), 120),
             ]
@@ -1368,9 +1297,7 @@ def build_tools(
     executor.register("get_fortisiem_incident_events", get_fortisiem_incident_events)
     executor.register("update_fortisiem_incident", update_fortisiem_incident)
     executor.register("run_fortisiem_event_query", run_fortisiem_event_query)
-    executor.register(
-        "get_fortisiem_event_query_results", get_fortisiem_event_query_results
-    )
+    executor.register("get_fortisiem_event_query_results", get_fortisiem_event_query_results)
     executor.register("list_fortisiem_devices", list_fortisiem_devices)
     executor.register("get_fortisiem_device", get_fortisiem_device)
     executor.register("list_fortisiem_watchlists", list_fortisiem_watchlists)
@@ -1379,9 +1306,7 @@ def build_tools(
     executor.register("add_fortisiem_watchlist_entries", add_fortisiem_watchlist_entries)
     executor.register("manage_fortisiem_watchlist", manage_fortisiem_watchlist)
     executor.register("list_fortisiem_lookup_tables", list_fortisiem_lookup_tables)
-    executor.register(
-        "get_fortisiem_lookup_table_data", get_fortisiem_lookup_table_data
-    )
+    executor.register("get_fortisiem_lookup_table_data", get_fortisiem_lookup_table_data)
 
     return [
         # ── 0. Connection ──────────────────────────────────────────────────
@@ -1613,9 +1538,7 @@ def build_tools(
             description="Get full CMDB details of one FortiSIEM device by its access IP address.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "ip": {"type": "string", "description": "Device access IP"}
-                },
+                "properties": {"ip": {"type": "string", "description": "Device access IP"}},
                 "required": ["ip"],
             },
             source=_SOURCE,

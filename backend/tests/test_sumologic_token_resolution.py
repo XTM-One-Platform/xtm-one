@@ -74,16 +74,12 @@ def _resolve(monkeypatch):
 
     monkeypatch.setattr(integration_tools, "_try_inline_refresh", _no_refresh)
 
-    async def _runner(
-        extra: dict[str, Any] | None, *, has_api_key: bool = True
-    ) -> str | None:
+    async def _runner(extra: dict[str, Any] | None, *, has_api_key: bool = True) -> str | None:
         api_key_enc = b"blob" if has_api_key else None
         if extra is None:
             integ = _FakeIntegration(extra_config_enc=None, api_key_enc=api_key_enc)
         else:
-            monkeypatch.setattr(
-                integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-            )
+            monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
             # extra_config is read through the vault resolver (#6080), which decrypts in app.core.security.
             monkeypatch.setattr("app.core.security.decrypt_json", integration_tools.decrypt_json)
             integ = _FakeIntegration(extra_config_enc=b"blob", api_key_enc=api_key_enc)
@@ -99,9 +95,7 @@ def _resolve(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_full_credentials_returns_compound(_resolve):
-    token = await _resolve(
-        {"base_url": "https://api.eu.sumologic.com/api/", "access_id": "aid-1"}
-    )
+    token = await _resolve({"base_url": "https://api.eu.sumologic.com/api/", "access_id": "aid-1"})
     # Trailing slash stripped; segments are base_url||access_id||access_key.
     assert token == f"https://api.eu.sumologic.com/api||aid-1||{_ACCESS_KEY}"
     base_url, access_id, access_key = parse_compound_token(token, 3)
@@ -148,7 +142,5 @@ async def test_partial_token_still_builds_tools_with_runtime_guard(_resolve):
     tools = build_tools(token=token, executor=executor)
     assert tools, "a credential-less Sumo Logic token must still expose its tools"
 
-    result = await executor.execute_tool(
-        ToolCall(id="t0", name="get_sumologic_status", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="t0", name="get_sumologic_status", arguments={}))
     assert "credentials are not configured" in result.content.lower()

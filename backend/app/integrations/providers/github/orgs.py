@@ -93,7 +93,9 @@ def register(
             ]
             if o.get("plan"):
                 plan = o["plan"]
-                lines.append(f"Plan: {plan.get('name')} ({plan.get('filled_seats', '?')}/{plan.get('seats', '?')} seats)")
+                lines.append(
+                    f"Plan: {plan.get('name')} ({plan.get('filled_seats', '?')}/{plan.get('seats', '?')} seats)"
+                )
             if o.get("company"):
                 lines.append(f"Company: {o['company']}")
             if o.get("location"):
@@ -258,9 +260,7 @@ def register(
                 desc_str = f" — {desc[:100]}" if desc else ""
                 return f"{t.get('name')} (slug: {t.get('slug')}) [{t.get('privacy', '?')}]{desc_str}"
 
-            return _common.format_entity_list(
-                teams, _fmt, noun="team", empty_msg=f"No teams found in {org}."
-            )
+            return _common.format_entity_list(teams, _fmt, noun="team", empty_msg=f"No teams found in {org}.")
 
     async def get_github_team(org: str, team_slug: str) -> str:
         """Get a team's details plus its members and repositories."""
@@ -311,16 +311,15 @@ def register(
                 params={"per_page": 100},
             )
             members = members_resp.json() if members_resp else []
-            maintainers = {
-                m.get("login") for m in (maint_resp.json() if maint_resp else []) if isinstance(m, dict)
-            }
+            maintainers = {m.get("login") for m in (maint_resp.json() if maint_resp else []) if isinstance(m, dict)}
             repos = repos_resp.json() if repos_resp else []
             repos_count = t.get("repos_count", len(repos))
             if _common.active_repo_scope() is not None:
                 # Under a repository Scope(s) the team's other
                 # repositories are neither named nor counted.
                 repos = [
-                    r for r in (repos if isinstance(repos, list) else [])
+                    r
+                    for r in (repos if isinstance(repos, list) else [])
                     if isinstance(r, dict) and _common.in_repo_scope(r.get("full_name"))
                 ]
                 repos_count = f"{len(repos)} in this Scope(s)"
@@ -392,7 +391,13 @@ def register(
                     valid = {"pull", "triage", "push", "maintain", "admin"}
                     body = {"permission": permission if permission in valid else "push"}
                     resp, err = await _common.safe_request(
-                        client, "put", url, _PROVIDER, f"grant {team_slug} access to {repo}", headers=jheaders, json=body
+                        client,
+                        "put",
+                        url,
+                        _PROVIDER,
+                        f"grant {team_slug} access to {repo}",
+                        headers=jheaders,
+                        json=body,
                     )
                     if err:
                         return err
@@ -447,7 +452,11 @@ def register(
                     "org": {"type": "string", "description": "Organization login"},
                     "role": {"type": "string", "enum": ["all", "admin", "member"], "default": "all"},
                     "count": {"type": "integer", "description": "Max members per page (max 100)", "default": 50},
-                    "after": {"type": "string", "description": "Pagination cursor from a previous call (role=all only)", "default": ""},
+                    "after": {
+                        "type": "string",
+                        "description": "Pagination cursor from a previous call (role=all only)",
+                        "default": "",
+                    },
                 },
                 "required": ["org"],
             },
@@ -516,8 +525,16 @@ def register(
                         "type": "string",
                         "enum": ["add_member", "remove_member", "add_repo", "remove_repo"],
                     },
-                    "username": {"type": "string", "description": "User login (for add_member/remove_member)", "default": ""},
-                    "repo": {"type": "string", "description": "Repository owner/name (for add_repo/remove_repo)", "default": ""},
+                    "username": {
+                        "type": "string",
+                        "description": "User login (for add_member/remove_member)",
+                        "default": "",
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "Repository owner/name (for add_repo/remove_repo)",
+                        "default": "",
+                    },
                     "role": {"type": "string", "enum": ["member", "maintainer"], "default": "member"},
                     "permission": {
                         "type": "string",

@@ -46,9 +46,7 @@ async def _post_and_look_up_on_send(
             outcome["status"] = message["status"]
         elif message["type"] == "http.response.body" and not message.get("more_body"):
             async with sessions() as probe:
-                outcome["found"] = await probe.scalar(
-                    select(User.id).where(User.email == email)
-                )
+                outcome["found"] = await probe.scalar(select(User.id).where(User.email == email))
 
     scope = {
         "type": "http",

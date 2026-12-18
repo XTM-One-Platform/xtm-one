@@ -90,10 +90,7 @@ def test_extract_payload_id_hubspot_event_id():
 
 def test_extract_payload_id_generic_type_and_id():
     payload = {"type": "stix2.indicator", "id": "indicator--abc"}
-    assert (
-        webhooks._extract_payload_dedup_id(payload)
-        == "json:stix2.indicator:indicator--abc"
-    )
+    assert webhooks._extract_payload_dedup_id(payload) == "json:stix2.indicator:indicator--abc"
 
 
 def test_extract_payload_id_returns_none_for_bare_id():
@@ -130,15 +127,11 @@ def test_compute_key_uses_github_delivery_uuid():
     UUID — and we *do* want operators to be able to redeliver from the
     GitHub UI without hitting the dedup cache.  Using
     ``X-GitHub-Delivery`` (rather than the body hash) makes that work."""
-    request = _make_request(
-        {"X-GitHub-Delivery": "11111111-2222-3333-4444-555555555555"}
-    )
+    request = _make_request({"X-GitHub-Delivery": "11111111-2222-3333-4444-555555555555"})
     body = b'{"action": "opened"}'
     key1 = webhooks._compute_webhook_dedup_key(request, body, scope="scope:1")
 
-    request2 = _make_request(
-        {"X-GitHub-Delivery": "99999999-aaaa-bbbb-cccc-dddddddddddd"}
-    )
+    request2 = _make_request({"X-GitHub-Delivery": "99999999-aaaa-bbbb-cccc-dddddddddddd"})
     # Same body, *different* delivery → different keys.
     key2 = webhooks._compute_webhook_dedup_key(request2, body, scope="scope:1")
     assert key1 != key2
@@ -159,9 +152,7 @@ def test_compute_key_falls_back_to_sha256_for_unknown_payload():
     key = webhooks._compute_webhook_dedup_key(request, body, scope="scope:1")
     assert key.startswith("sha256:")
     # Same body + same scope must yield the same hash on every call.
-    assert key == webhooks._compute_webhook_dedup_key(
-        _make_request(), body, scope="scope:1"
-    )
+    assert key == webhooks._compute_webhook_dedup_key(_make_request(), body, scope="scope:1")
 
 
 def test_compute_key_scope_disambiguates_identical_body():
@@ -267,9 +258,7 @@ async def test_claim_second_call_with_pending_returns_generic_duplicate(monkeypa
     monkeypatch.setattr("app.core.redis.redis_client", _redis_client)
 
     # First call: claims the slot.
-    await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=b'{"x": 1}', scope="assignments:abc"
-    )
+    await webhooks._claim_webhook_dedup_slot(_make_request(), body=b'{"x": 1}', scope="assignments:abc")
 
     # Second call (before persist): receives the pending marker.
     is_dup, cached, _ = await webhooks._claim_webhook_dedup_slot(
@@ -295,9 +284,7 @@ async def test_claim_second_call_returns_cached_response(monkeypatch):
     body = b'{"notification_id": "opencti-42"}'
 
     # First call.
-    _, _, key = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:abc"
-    )
+    _, _, key = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:abc")
 
     # Persist the original response.
     await webhooks._persist_webhook_dedup_response(
@@ -310,9 +297,7 @@ async def test_claim_second_call_returns_cached_response(monkeypatch):
     )
 
     # Second call (after persist): receives the cached payload + dedup flag.
-    is_dup, cached, _ = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:abc"
-    )
+    is_dup, cached, _ = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:abc")
 
     assert is_dup is True
     assert cached is not None
@@ -364,12 +349,8 @@ async def test_claim_distinct_scopes_do_not_dedup(monkeypatch):
 
     body = b'{"random": "stuff"}'
 
-    is_dup_a, _, _ = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:A"
-    )
-    is_dup_b, _, _ = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:B"
-    )
+    is_dup_a, _, _ = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:A")
+    is_dup_b, _, _ = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:B")
 
     assert is_dup_a is False
     assert is_dup_b is False
@@ -399,9 +380,7 @@ async def test_claim_fails_open_on_redis_error(monkeypatch, caplog):
     assert is_dup is False
     assert cached is None
     assert key is None  # Signals "skip persist" to the caller
-    assert any(
-        "failing open" in record.message.lower() for record in caplog.records
-    )
+    assert any("failing open" in record.message.lower() for record in caplog.records)
 
 
 @pytest.mark.asyncio
@@ -433,16 +412,12 @@ async def test_persist_serializes_response_to_json(monkeypatch):
     monkeypatch.setattr("app.core.redis.redis_client", _redis_client)
 
     body = b'{"notification_id": "evt-x"}'
-    _, _, key = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:zzz"
-    )
+    _, _, key = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:zzz")
 
     response = {"status": "ok", "triggered": [], "count": 0}
     await webhooks._persist_webhook_dedup_response(key, response)
 
-    is_dup, cached, _ = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:zzz"
-    )
+    is_dup, cached, _ = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:zzz")
     assert is_dup is True
     assert cached == {**response, "deduplicated": True}
 
@@ -471,9 +446,7 @@ async def test_release_deletes_pending_slot_so_retry_proceeds(monkeypatch):
     body = b'{"notification_id": "evt-flaky"}'
 
     # First call claims the slot.
-    _, _, key = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:abc"
-    )
+    _, _, key = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:abc")
     assert fake_redis.store[key] == webhooks._WEBHOOK_DEDUP_PENDING_MARKER
 
     # Simulate the handler raising before persisting → release.
@@ -481,9 +454,7 @@ async def test_release_deletes_pending_slot_so_retry_proceeds(monkeypatch):
     assert key not in fake_redis.store
 
     # Retry: should be treated as the first arrival again.
-    is_dup, _, _ = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:abc"
-    )
+    is_dup, _, _ = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:abc")
     assert is_dup is False
 
 
@@ -545,9 +516,7 @@ async def test_finalize_dedup_persists_and_returns_response(monkeypatch):
     body = b'{"notification_id": "evt-ignored"}'
 
     # First call claims the slot (would normally be inside the handler).
-    _, _, key = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:abc"
-    )
+    _, _, key = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:abc")
 
     # Handler decides this is a no-op and finalises with an "ignored"
     # response.  ``_finalize_dedup`` must (a) persist the response and
@@ -558,9 +527,7 @@ async def test_finalize_dedup_persists_and_returns_response(monkeypatch):
 
     # Retry within the TTL must replay the actual ignored response with
     # the dedup tag — NOT the generic ``"duplicate"`` answer.
-    is_dup, cached, _ = await webhooks._claim_webhook_dedup_slot(
-        _make_request(), body=body, scope="assignments:abc"
-    )
+    is_dup, cached, _ = await webhooks._claim_webhook_dedup_slot(_make_request(), body=body, scope="assignments:abc")
     assert is_dup is True
     assert cached == {**ignored, "deduplicated": True}
 
@@ -778,23 +745,17 @@ def test_try_verify_missing_signature_raises_when_secret_configured(monkeypatch)
     """The hole the review flagged: an integration WITH a ``webhook_secret``
     configured but an unsigned inbound request must 401 (propagated out of
     the helper as an HTTPException, not swallowed)."""
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: '{"webhook_secret": "s3cr3t"}'
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: '{"webhook_secret": "s3cr3t"}')
     with pytest.raises(HTTPException) as ei:
         webhooks._try_verify_webhook_signature(b'{"x":1}', "enc", _make_request({}))
     assert ei.value.status_code == 401
 
 
 def test_try_verify_valid_signature_passes(monkeypatch):
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: '{"webhook_secret": "s3cr3t"}'
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: '{"webhook_secret": "s3cr3t"}')
     body = b'{"action":"opened"}'
     sig = "sha256=" + hmac.new(b"s3cr3t", body, hashlib.sha256).hexdigest()
-    webhooks._try_verify_webhook_signature(
-        body, "enc", _make_request({"X-Hub-Signature-256": sig})
-    )
+    webhooks._try_verify_webhook_signature(body, "enc", _make_request({"X-Hub-Signature-256": sig}))
 
 
 # ---------------------------------------------------------------------------
@@ -812,9 +773,7 @@ async def test_linkedin_provider_missing_signature_raises_401(monkeypatch):
     must 401 instead of falling through to the dedup cache."""
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _enc: "client-secret")
     with pytest.raises(HTTPException) as ei:
-        await webhooks._verify_linkedin_provider_signature(
-            b"{}", "linkedin", "enc-secret", _make_request({})
-        )
+        await webhooks._verify_linkedin_provider_signature(b"{}", "linkedin", "enc-secret", _make_request({}))
     assert ei.value.status_code == 401
 
 
@@ -839,9 +798,7 @@ async def test_linkedin_provider_valid_signature_passes(monkeypatch):
 async def test_linkedin_provider_noop_without_client_secret():
     """No client secret configured → nothing to verify; an absent signature
     must NOT 401 (LinkedIn provider)."""
-    await webhooks._verify_linkedin_provider_signature(
-        b"{}", "linkedin", None, _make_request({})
-    )
+    await webhooks._verify_linkedin_provider_signature(b"{}", "linkedin", None, _make_request({}))
 
 
 async def test_non_linkedin_provider_missing_signature_is_noop(monkeypatch):
@@ -849,9 +806,7 @@ async def test_non_linkedin_provider_missing_signature_is_noop(monkeypatch):
     is NOT LinkedIn-authenticated — it's a no-op (the generic webhook_secret
     path handles those providers), so it must not 401."""
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _enc: "client-secret")
-    await webhooks._verify_linkedin_provider_signature(
-        b"{}", "github", "enc-secret", _make_request({})
-    )
+    await webhooks._verify_linkedin_provider_signature(b"{}", "github", "enc-secret", _make_request({}))
 
 
 async def test_non_linkedin_provider_present_signature_still_verified(monkeypatch):
@@ -905,13 +860,8 @@ def test_should_alert_direct_webhook_miss_threshold_and_realert():
 
     assert webhooks._should_alert_direct_webhook_miss(threshold - 1) is False
     assert webhooks._should_alert_direct_webhook_miss(threshold) is True
-    assert (
-        webhooks._should_alert_direct_webhook_miss(threshold + realert_every - 1)
-        is False
-    )
-    assert (
-        webhooks._should_alert_direct_webhook_miss(threshold + realert_every) is True
-    )
+    assert webhooks._should_alert_direct_webhook_miss(threshold + realert_every - 1) is False
+    assert webhooks._should_alert_direct_webhook_miss(threshold + realert_every) is True
 
 
 # ---------------------------------------------------------------------------
@@ -961,17 +911,14 @@ def _forbid_dedup_claim(monkeypatch):
 
     async def _must_not_claim(*args, **kwargs):
         raise AssertionError(
-            "dedup slot claimed on the miss path — duplicate deliveries "
-            "would stop counting toward drift escalation"
+            "dedup slot claimed on the miss path — duplicate deliveries would stop counting toward drift escalation"
         )
 
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", _must_not_claim)
 
 
 @pytest.mark.asyncio
-async def test_direct_assignment_miss_logs_warning_once_with_source_details(
-    monkeypatch, caplog
-):
+async def test_direct_assignment_miss_logs_warning_once_with_source_details(monkeypatch, caplog):
     assignment_id = str(uuid.uuid4())
     _none_assignment_session_ctx(monkeypatch)
     # Behind a trusted reverse proxy the leftmost XFF value is the real
@@ -989,9 +936,7 @@ async def test_direct_assignment_miss_logs_warning_once_with_source_details(
     request.client = SimpleNamespace(host="10.0.0.1")
 
     with caplog.at_level("WARNING", logger="app.api.v1.webhooks"):
-        response = await webhooks.receive_direct_assignment_webhook(
-            assignment_id, request
-        )
+        response = await webhooks.receive_direct_assignment_webhook(assignment_id, request)
 
     assert response["status"] == "ignored"
     assert response["reason"] == "assignment not found, not a webhook trigger, or disabled"
@@ -1023,9 +968,7 @@ def test_webhook_request_source_ignores_xff_by_default(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_direct_assignment_miss_emits_actionable_error_at_threshold(
-    monkeypatch, caplog
-):
+async def test_direct_assignment_miss_emits_actionable_error_at_threshold(monkeypatch, caplog):
     assignment_id = str(uuid.uuid4())
     _none_assignment_session_ctx(monkeypatch)
 
@@ -1045,9 +988,7 @@ async def test_direct_assignment_miss_emits_actionable_error_at_threshold(
     request.client = SimpleNamespace(host="198.51.100.5")
 
     with caplog.at_level("ERROR", logger="app.api.v1.webhooks"):
-        response = await webhooks.receive_direct_assignment_webhook(
-            assignment_id, request
-        )
+        response = await webhooks.receive_direct_assignment_webhook(assignment_id, request)
 
     assert response["status"] == "ignored"
     assert response["reason"] == "assignment not found, not a webhook trigger, or disabled"
@@ -1060,9 +1001,7 @@ async def test_direct_assignment_miss_emits_actionable_error_at_threshold(
 
 
 @pytest.mark.asyncio
-async def test_drift_alert_downgraded_to_warning_when_dedup_key_exists(
-    monkeypatch, caplog
-):
+async def test_drift_alert_downgraded_to_warning_when_dedup_key_exists(monkeypatch, caplog):
     """When a drift ERROR was already emitted within the 24-hour cross-window
     dedup TTL, the repeated alert must be downgraded to WARNING so the same
     persistent condition does not drain the error budget on every fresh 1-hour
@@ -1087,22 +1026,14 @@ async def test_drift_alert_downgraded_to_warning_when_dedup_key_exists(
     request.client = SimpleNamespace(host="198.51.100.5")
 
     with caplog.at_level("WARNING", logger="app.api.v1.webhooks"):
-        response = await webhooks.receive_direct_assignment_webhook(
-            assignment_id, request
-        )
+        response = await webhooks.receive_direct_assignment_webhook(assignment_id, request)
 
     assert response["status"] == "ignored"
     # Must NOT emit an ERROR — only a WARNING.
-    error_records = [
-        r for r in caplog.records if r.levelname == "ERROR" and "drift" in r.getMessage().lower()
-    ]
+    error_records = [r for r in caplog.records if r.levelname == "ERROR" and "drift" in r.getMessage().lower()]
     assert not error_records, f"Unexpected ERROR log(s): {[r.getMessage() for r in error_records]}"
     # Must emit a WARNING that mentions "recurring".
-    warning_records = [
-        r
-        for r in caplog.records
-        if r.levelname == "WARNING" and "drift recurring" in r.getMessage()
-    ]
+    warning_records = [r for r in caplog.records if r.levelname == "WARNING" and "drift recurring" in r.getMessage()]
     assert warning_records, "Expected 'drift recurring' WARNING log"
     msg = warning_records[0].getMessage()
     assert assignment_id in msg
@@ -1114,6 +1045,7 @@ async def test_drift_alert_dedup_fails_open_on_redis_error(monkeypatch):
     """When Redis is unavailable, ``_check_and_set_drift_alert_dedup`` returns
     ``True`` (fail-open) so the ERROR path is always taken — visibility is
     never silently suppressed due to a cache outage."""
+
     class _FakeRedis:
         async def set(self, *_a, **_kw):
             raise ConnectionError("redis down")
@@ -1200,6 +1132,7 @@ async def test_clear_drift_state_deletes_counter_and_dedup_keys(monkeypatch):
 async def test_clear_drift_state_swallows_redis_errors(monkeypatch):
     """A Redis blip while clearing the drift state must never break the
     delivery path — stale keys simply expire via their TTLs instead."""
+
     class _FakeRedis:
         async def delete(self, *_keys):
             raise ConnectionError("redis down")
@@ -1266,9 +1199,7 @@ async def test_resolved_assignment_clears_drift_state(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_direct_assignment_miss_suppresses_between_first_and_threshold(
-    monkeypatch, caplog
-):
+async def test_direct_assignment_miss_suppresses_between_first_and_threshold(monkeypatch, caplog):
     """Miss counts strictly between the first hit and the alert threshold are
     the whole point of the change: they must produce NO warning and NO error
     (the per-request spam the issue reported).  Also pins the counter key
@@ -1287,14 +1218,10 @@ async def test_direct_assignment_miss_suppresses_between_first_and_threshold(
     request.client = SimpleNamespace(host="198.51.100.5")
 
     with caplog.at_level("WARNING", logger="app.api.v1.webhooks"):
-        response = await webhooks.receive_direct_assignment_webhook(
-            canonical_id.upper(), request
-        )
+        response = await webhooks.receive_direct_assignment_webhook(canonical_id.upper(), request)
 
     assert response["status"] == "ignored"
-    assert not any(
-        "Direct webhook" in rec.getMessage() for rec in caplog.records
-    )
+    assert not any("Direct webhook" in rec.getMessage() for rec in caplog.records)
     record_mock.assert_awaited_once_with(canonical_id)
 
     # The DB lookup must bind the PARSED uuid.UUID (never the raw path
@@ -1366,9 +1293,7 @@ async def test_direct_assignment_miss_toctou_fallback_still_counts(monkeypatch):
     request = _make_request_with_body({"User-Agent": "pytest-agent"}, b'{"foo":"bar"}')
     request.client = SimpleNamespace(host="198.51.100.5")
 
-    response = await webhooks.receive_direct_assignment_webhook(
-        assignment_id, request
-    )
+    response = await webhooks.receive_direct_assignment_webhook(assignment_id, request)
 
     assert response["status"] == "ignored"
     assert response["reason"] == "assignment not found, not a webhook trigger, or disabled"
@@ -1412,15 +1337,11 @@ async def test_direct_assignment_webhook_rejects_invalid_sig_before_dedup(monkey
     monkeypatch.setattr(webhooks, "async_session", lambda: _SessionCtx())
 
     async def _must_not_claim(*args, **kwargs):
-        raise AssertionError(
-            "dedup slot claimed before signature verification — auth bypass!"
-        )
+        raise AssertionError("dedup slot claimed before signature verification — auth bypass!")
 
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", _must_not_claim)
 
-    request = _make_request_with_body(
-        {"X-Hub-Signature-256": "sha256=deadbeef"}, b'{"action":"opened"}'
-    )
+    request = _make_request_with_body({"X-Hub-Signature-256": "sha256=deadbeef"}, b'{"action":"opened"}')
 
     with pytest.raises(HTTPException) as ei:
         await webhooks.receive_direct_assignment_webhook(assignment_id, request)
@@ -1462,9 +1383,7 @@ async def test_direct_assignment_webhook_rejects_missing_sig_before_dedup(monkey
     monkeypatch.setattr(webhooks, "async_session", lambda: _SessionCtx())
 
     async def _must_not_claim(*args, **kwargs):
-        raise AssertionError(
-            "dedup slot claimed before signature verification — auth bypass!"
-        )
+        raise AssertionError("dedup slot claimed before signature verification — auth bypass!")
 
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", _must_not_claim)
 
@@ -1511,14 +1430,10 @@ async def test_provider_webhook_rejects_missing_sig_before_dedup(monkeypatch):
     # snapshot cached by another test can't serve this provider.
     webhooks._invalidate_provider_routing_cache()
     monkeypatch.setattr(webhooks, "async_session", lambda: _SessionCtx())
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: '{"webhook_secret": "s3cr3t"}'
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: '{"webhook_secret": "s3cr3t"}')
 
     async def _must_not_claim(*args, **kwargs):
-        raise AssertionError(
-            "dedup slot claimed before signature verification — auth bypass!"
-        )
+        raise AssertionError("dedup slot claimed before signature verification — auth bypass!")
 
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", _must_not_claim)
 
@@ -1551,15 +1466,10 @@ def _hubspot_session_ctx(monkeypatch):
             return False
 
     monkeypatch.setattr(webhooks, "async_session", lambda: _SessionCtx())
-    monkeypatch.setattr(
-        webhooks, "decrypt_value", lambda _enc: '{"client_secret": "hs-secret"}'
-    )
+    monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: '{"client_secret": "hs-secret"}')
 
     async def _must_not_claim(*args, **kwargs):
-        raise AssertionError(
-            "dedup slot claimed before HubSpot signature verification — "
-            "auth bypass!"
-        )
+        raise AssertionError("dedup slot claimed before HubSpot signature verification — auth bypass!")
 
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", _must_not_claim)
 
@@ -1592,7 +1502,5 @@ async def test_assignment_webhook_hubspot_nonlist_rejected_before_dedup(monkeypa
     request = _make_request_with_body({}, b'{"crafted": "not-a-list"}')
 
     with pytest.raises(HTTPException) as ei:
-        await webhooks.receive_assignment_webhook(
-            integration_id, assignment_id, request
-        )
+        await webhooks.receive_assignment_webhook(integration_id, assignment_id, request)
     assert ei.value.status_code == 401

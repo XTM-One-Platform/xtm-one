@@ -389,9 +389,7 @@ def test_http_exception_detail_reaches_access_line(cap):
 def test_validation_errors_do_not_leak_submitted_secrets(cap):
     """The redacted validation_errors must never contain the submitted payload."""
     client = TestClient(application, raise_server_exceptions=False)
-    resp = client.post(
-        "/api/v1/auth/login", json={"password": "SUPER_SECRET_PW", "x": 1}
-    )
+    resp = client.post("/api/v1/auth/login", json={"password": "SUPER_SECRET_PW", "x": 1})
     assert resp.status_code == 422
     access = [r for r in cap.records if r[1] == "http_request"]
     assert access

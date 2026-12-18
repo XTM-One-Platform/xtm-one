@@ -162,9 +162,7 @@ def fingerprint(input_schema: Mapping[str, Any] | None) -> str:
     Serialisation is key-order-stable so an unchanged schema always yields the
     same digest regardless of how the dict was constructed.
     """
-    canonical = json.dumps(
-        input_schema or {}, sort_keys=True, separators=(",", ":"), default=str
-    )
+    canonical = json.dumps(input_schema or {}, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -212,9 +210,7 @@ def build_action_proposal(
 
 #: Proposal fields a reviewer needs and a bystander who can merely see the run
 #: does not: the call itself, and the id of the connection it goes through.
-DECIDER_ONLY_PROPOSAL_FIELDS = frozenset(
-    {"arguments", "input_schema", "tool_entity_id"}
-)
+DECIDER_ONLY_PROPOSAL_FIELDS = frozenset({"arguments", "input_schema", "tool_entity_id"})
 
 
 def redact_proposals(proposals: list | None) -> list | None:
@@ -229,11 +225,7 @@ def redact_proposals(proposals: list | None) -> list | None:
     if not proposals:
         return proposals
     return [
-        (
-            {k: v for k, v in p.items() if k not in DECIDER_ONLY_PROPOSAL_FIELDS}
-            if isinstance(p, dict)
-            else p
-        )
+        ({k: v for k, v in p.items() if k not in DECIDER_ONLY_PROPOSAL_FIELDS} if isinstance(p, dict) else p)
         for p in proposals
     ]
 
@@ -317,16 +309,12 @@ def standing_approval_covers(
         if not (granted_source and str(granted_source).startswith("mcp:")):
             return False
         if tool_entity_id or granted_entity_id:
-            return bool(tool_entity_id) and str(tool_entity_id) == str(
-                granted_entity_id or ""
-            )
+            return bool(tool_entity_id) and str(tool_entity_id) == str(granted_entity_id or "")
         return tool_source == granted_source
     return not (granted_source and names_its_own_tools(granted_source))
 
 
-def call_always_asks(
-    always_ask_argument: str | None, arguments: Mapping[str, Any] | None
-) -> bool:
+def call_always_asks(always_ask_argument: str | None, arguments: Mapping[str, Any] | None) -> bool:
     """Whether a call sets its tool's ``always_ask_argument``.
 
     Truthiness, as the tool reads its own flag: a value the tool would act on
@@ -450,18 +438,10 @@ def evaluate_gate(
     # connection of that provider by design. ``integration:<provider>:<id>`` is
     # one connection's own switch — and matching only the bare form meant
     # turning off a single Notion connection exempted everybody's.
-    if (
-        tool_source
-        and tool_entity_id
-        and f"{tool_source}:{tool_entity_id}" in exempt_sources
-    ):
-        return GateDecision(
-            action="execute", log_outcome=OUTCOME_INTEGRATION_EXEMPT
-        )
+    if tool_source and tool_entity_id and f"{tool_source}:{tool_entity_id}" in exempt_sources:
+        return GateDecision(action="execute", log_outcome=OUTCOME_INTEGRATION_EXEMPT)
     if tool_source and tool_source in exempt_sources:
-        return GateDecision(
-            action="execute", log_outcome=OUTCOME_INTEGRATION_EXEMPT
-        )
+        return GateDecision(action="execute", log_outcome=OUTCOME_INTEGRATION_EXEMPT)
 
     # 4/5. A standing approval only counts if it still describes this tool. One
     #      granted to another tool of the same name is not this tool's, and is
@@ -474,9 +454,7 @@ def evaluate_gate(
         granted_entity_id=(exception_entity_ids or {}).get(tool_key),
     ):
         if approved_fingerprint == current_fingerprint:
-            return GateDecision(
-                action="execute", log_outcome=OUTCOME_STANDING_EXCEPTION
-            )
+            return GateDecision(action="execute", log_outcome=OUTCOME_STANDING_EXCEPTION)
         # The tool changed materially since consent was given. Gate, and tell
         # the caller to revoke the stale preference so the user sees why the
         # prompt came back.
@@ -496,9 +474,7 @@ VERDICT_REJECT = "reject"
 
 #: Every verdict a reviewer may return. A decision carries no arguments — the
 #: reviewer answers the call the agent proposed — so this is the whole surface.
-APPROVAL_VERDICTS = frozenset(
-    {VERDICT_APPROVE, VERDICT_APPROVE_ALWAYS, VERDICT_REJECT}
-)
+APPROVAL_VERDICTS = frozenset({VERDICT_APPROVE, VERDICT_APPROVE_ALWAYS, VERDICT_REJECT})
 
 #: Set on a decision by the route that received it, never by a client: the
 #: administrator behind the approving session, or ``None``. The turn applying
@@ -507,9 +483,7 @@ APPROVAL_VERDICTS = frozenset(
 DECISION_IMPERSONATED_BY = "approver_impersonated_by"
 
 
-def approver_admin_id(
-    decision: Mapping[str, Any] | None, turn_impersonated_by: object
-) -> uuid.UUID | None:
+def approver_admin_id(decision: Mapping[str, Any] | None, turn_impersonated_by: object) -> uuid.UUID | None:
     """The administrator a "Yes, always" in *decision* is attributed to (FR-017b).
 
     A decision without the field falls back to the turn's impersonation: a
@@ -581,9 +555,7 @@ def mark_paused(outcomes: dict, proposals: object) -> None:
             outcomes[call_id] = OUTCOME_PAUSED
 
 
-def no_approval_channel_message(
-    exc: object, *, mention_admin_setting: bool = True
-) -> str:
+def no_approval_channel_message(exc: object, *, mention_admin_setting: bool = True) -> str:
     """What to tell someone whose surface cannot collect an approval.
 
     Some surfaces install a gate but no way to answer it — a client that did not

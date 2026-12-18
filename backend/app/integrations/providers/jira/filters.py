@@ -17,9 +17,7 @@ def _format_filter(f: dict[str, Any]) -> list[str]:
     return lines
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = api3(base)
 
     async def list_jira_filters(query: str = "", count: int = 30) -> str:
@@ -98,9 +96,7 @@ def register(
             payload: dict[str, Any] = {"name": name, "jql": jql, "favourite": favourite}
             if description:
                 payload["description"] = description
-            resp, err = await jira_request(
-                "post", f"{api}/filter", "create filter", headers=headers, json=payload
-            )
+            resp, err = await jira_request("post", f"{api}/filter", "create filter", headers=headers, json=payload)
             if err:
                 return err
             f = resp.json()
@@ -172,7 +168,11 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Filter name search (omit for favourites)", "default": ""},
+                    "query": {
+                        "type": "string",
+                        "description": "Filter name search (omit for favourites)",
+                        "default": "",
+                    },
                     "count": {"type": "integer", "description": "Max filters (max 50)", "default": 30},
                 },
                 "required": [],

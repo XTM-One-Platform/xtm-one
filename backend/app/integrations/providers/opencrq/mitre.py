@@ -36,18 +36,14 @@ def _entry(row: dict, missing_name: str = "?") -> str:
     return f"{_one_line(row.get('externalId'), 20, '?')} {_one_line(row.get('name'), 200, missing_name)}"
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _external_id(
         client, tenant: str, reference: str, procedure: str, action: str
     ) -> tuple[str | None, str | None]:
         """An ATT&CK ID passes through upper-cased; an OpenCRQ UUID is looked up in the catalogue list."""
         if not _UUID.match(reference):
             return reference.upper(), None
-        rows, err = await _trpc(
-            base_url, headers, procedure, action, tenant_id=tenant, client=client
-        )
+        rows, err = await _trpc(base_url, headers, procedure, action, tenant_id=tenant, client=client)
         if err:
             return None, err
         match = next((r for r in rows or [] if r.get("id") == reference.lower()), None)
@@ -55,16 +51,17 @@ def register(
             return None, f"MITRE entry {reference} not found."
         return match.get("externalId"), None
 
-    async def list_opencrq_mitre_tactics(
-        include_matrix: bool = False, tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_mitre_tactics(include_matrix: bool = False, tenant_id: str = "") -> str:
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         if include_matrix:
             matrix, err = await _trpc(
-                base_url, headers, "mitreAttack.getMatrix",
-                "get MITRE matrix", tenant_id=tenant,
+                base_url,
+                headers,
+                "mitreAttack.getMatrix",
+                "get MITRE matrix",
+                tenant_id=tenant,
             )
             if err:
                 return err
@@ -72,11 +69,7 @@ def register(
             techniques = (matrix or {}).get("techniques") or []
             junctions = (matrix or {}).get("junctions") or []
             by_tactic: dict[str, list[str]] = {}
-            names = {
-                t.get("id"): _entry(t, "")
-                for t in techniques
-                if not t.get("isSubtechnique")
-            }
+            names = {t.get("id"): _entry(t, "") for t in techniques if not t.get("isSubtechnique")}
             for j in junctions:
                 label = names.get(j.get("techniqueId"))
                 if label:
@@ -91,8 +84,11 @@ def register(
                     lines.append(f"    ... and {len(tech) - 20} more.")
             return _quarantined(f"MITRE ATT&CK matrix ({len(tactics)} tactics):", "\n".join(lines), _CATALOGUE)
         tactics, err = await _trpc(
-            base_url, headers, "mitreAttack.getTactics",
-            "list MITRE tactics", tenant_id=tenant,
+            base_url,
+            headers,
+            "mitreAttack.getTactics",
+            "list MITRE tactics",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -112,23 +108,23 @@ def register(
         if err:
             return err
         techniques, err = await _trpc(
-            base_url, headers, "mitreAttack.getTechniques",
-            "list MITRE techniques", tenant_id=tenant,
+            base_url,
+            headers,
+            "mitreAttack.getTechniques",
+            "list MITRE techniques",
+            tenant_id=tenant,
         )
         if err:
             return err
         techniques = techniques or []
         if not include_subtechniques:
-            techniques = [
-                t for t in techniques if not t.get("isSubtechnique")
-            ]
+            techniques = [t for t in techniques if not t.get("isSubtechnique")]
         if search:
             q = search.lower()
             techniques = [
                 t
                 for t in techniques
-                if q in (t.get("name", "") or "").lower()
-                or q in (t.get("externalId", "") or "").lower()
+                if q in (t.get("name", "") or "").lower() or q in (t.get("externalId", "") or "").lower()
             ]
         if not techniques:
             return "No MITRE techniques matched."
@@ -141,30 +137,32 @@ def register(
             f"MITRE techniques ({len(techniques)}, showing {len(shown)}):", "\n".join(lines), _CATALOGUE
         )
 
-    async def get_opencrq_mitre_technique(
-        technique_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_mitre_technique(technique_id: str = "", tenant_id: str = "") -> str:
         technique_id = (technique_id or "").strip()
         if not technique_id:
             return "technique_id is required (UUID or ATT&CK ID like T1566)."
         # One client for the whole handler (tenant resolution + optional
         # external-id resolution + detail) so the calls share a pool.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             external_id, err = await _external_id(
-                client, tenant, technique_id,
-                "mitreAttack.getTechniques", "list MITRE techniques",
+                client,
+                tenant,
+                technique_id,
+                "mitreAttack.getTechniques",
+                "list MITRE techniques",
             )
             if err:
                 return err
             technique, err = await _trpc(
-                base_url, headers, "mitreAttack.getTechniqueByExternalId",
+                base_url,
+                headers,
+                "mitreAttack.getTechniqueByExternalId",
                 "get MITRE technique",
-                input={"externalId": external_id}, tenant_id=tenant,
+                input={"externalId": external_id},
+                tenant_id=tenant,
                 client=client,
             )
         if err:
@@ -173,9 +171,7 @@ def register(
             return f"MITRE technique {technique_id} not found."
         lines = [f"[MitreTechnique] {_entry(technique)}"]
         lines.append(f"  ID: {technique.get('id', 'N/A')}")
-        link = _grc_link(
-            base_url, tenant, "mitre_technique", technique.get("externalId")
-        )
+        link = _grc_link(base_url, tenant, "mitre_technique", technique.get("externalId"))
         if link:
             lines.append(link)
         if technique.get("revoked"):
@@ -191,10 +187,7 @@ def register(
             lines.append(f"  Description: {_one_line(technique['description'], 400)}")
         tactics = technique.get("tactics") or []
         if tactics:
-            lines.append(
-                "  Tactics: "
-                + ", ".join(_entry(t, "") for t in tactics)
-            )
+            lines.append("  Tactics: " + ", ".join(_entry(t, "") for t in tactics))
         subs = technique.get("subTechniques") or []
         if subs:
             lines.append(f"  Sub-techniques ({len(subs)}):")
@@ -207,26 +200,28 @@ def register(
                 lines.append(f"    - {_entry(m)}")
         return _quarantined("", "\n".join(lines), _CATALOGUE)
 
-    async def list_opencrq_mitre_mitigations(
-        search: str = "", mitigation_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_mitre_mitigations(search: str = "", mitigation_id: str = "", tenant_id: str = "") -> str:
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             if mitigation_id:
                 external_id, err = await _external_id(
-                    client, tenant, mitigation_id.strip(),
-                    "mitreAttack.getMitigations", "list MITRE mitigations",
+                    client,
+                    tenant,
+                    mitigation_id.strip(),
+                    "mitreAttack.getMitigations",
+                    "list MITRE mitigations",
                 )
                 if err:
                     return err
                 mitigation, err = await _trpc(
-                    base_url, headers, "mitreAttack.getMitigationByExternalId",
+                    base_url,
+                    headers,
+                    "mitreAttack.getMitigationByExternalId",
                     "get MITRE mitigation",
-                    input={"externalId": external_id}, tenant_id=tenant,
+                    input={"externalId": external_id},
+                    tenant_id=tenant,
                     client=client,
                 )
                 if err:
@@ -235,9 +230,7 @@ def register(
                     return f"MITRE mitigation {mitigation_id} not found."
                 lines = [f"[MitreMitigation] {_entry(mitigation)}"]
                 lines.append(f"  ID: {mitigation.get('id', 'N/A')}")
-                link = _grc_link(
-                    base_url, tenant, "mitre_mitigation", mitigation.get("externalId")
-                )
+                link = _grc_link(base_url, tenant, "mitre_mitigation", mitigation.get("externalId"))
                 if link:
                     lines.append(link)
                 if mitigation.get("description"):
@@ -249,8 +242,12 @@ def register(
                         lines.append(f"    - {_entry(t)}")
                 return _quarantined("", "\n".join(lines), _CATALOGUE)
             mitigations, err = await _trpc(
-                base_url, headers, "mitreAttack.getMitigations",
-                "list MITRE mitigations", tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "mitreAttack.getMitigations",
+                "list MITRE mitigations",
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
@@ -274,13 +271,9 @@ def register(
         )
 
     executor.register("list_opencrq_mitre_tactics", list_opencrq_mitre_tactics)
-    executor.register(
-        "search_opencrq_mitre_techniques", search_opencrq_mitre_techniques
-    )
+    executor.register("search_opencrq_mitre_techniques", search_opencrq_mitre_techniques)
     executor.register("get_opencrq_mitre_technique", get_opencrq_mitre_technique)
-    executor.register(
-        "list_opencrq_mitre_mitigations", list_opencrq_mitre_mitigations
-    )
+    executor.register("list_opencrq_mitre_mitigations", list_opencrq_mitre_mitigations)
 
     return [
         ToolDefinition(
@@ -305,10 +298,7 @@ def register(
         ),
         ToolDefinition(
             name="search_opencrq_mitre_techniques",
-            description=(
-                "Search the MITRE ATT&CK techniques known to OpenCRQ by "
-                "name or ATT&CK ID (e.g. T1566)."
-            ),
+            description=("Search the MITRE ATT&CK techniques known to OpenCRQ by name or ATT&CK ID (e.g. T1566)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -355,10 +345,7 @@ def register(
                     "search": {"type": "string", "description": "Text filter."},
                     "mitigation_id": {
                         "type": "string",
-                        "description": (
-                            "Mitigation ATT&CK ID (e.g. M1013) or OpenCRQ "
-                            "UUID for the detail view."
-                        ),
+                        "description": ("Mitigation ATT&CK ID (e.g. M1013) or OpenCRQ UUID for the detail view."),
                     },
                     **TENANT_PROP,
                 },

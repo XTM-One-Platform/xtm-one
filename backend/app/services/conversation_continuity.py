@@ -250,9 +250,7 @@ async def authors_from_traces(db: AsyncSession, messages: Sequence[Message]) -> 
     try:
         rows = (
             await db.execute(
-                select(LLMTrace.id, LLMTrace.agent_id, LLMTrace.agent_name_snapshot).where(
-                    LLMTrace.id.in_(by_trace)
-                )
+                select(LLMTrace.id, LLMTrace.agent_id, LLMTrace.agent_name_snapshot).where(LLMTrace.id.in_(by_trace))
             )
         ).all()
     except Exception:
@@ -289,9 +287,7 @@ def switch_note(to_name: str, when: datetime) -> str:
 
 
 def _note_metadata(previous: dict | None, target: dict, reason: str, when: datetime) -> str:
-    return json.dumps(
-        {AGENT_SWITCH_KEY: {"from": previous, "to": target, "reason": reason, "at": when.isoformat()}}
-    )
+    return json.dumps({AGENT_SWITCH_KEY: {"from": previous, "to": target, "reason": reason, "at": when.isoformat()}})
 
 
 async def continue_with_agent(
@@ -365,9 +361,7 @@ async def successor_refusal(
         return "An agent cannot be its own successor: choose another agent, or none."
     group_ids = await get_user_group_ids(db, actor_id)
     successor = (
-        await db.execute(
-            select(Agent).where(Agent.id == successor_id, user_visible_filter(Agent, actor_id, group_ids))
-        )
+        await db.execute(select(Agent).where(Agent.id == successor_id, user_visible_filter(Agent, actor_id, group_ids)))
     ).scalar_one_or_none()
     if successor is None:
         return f"Successor agent `{successor_id}` not found, or it is not an agent you can use."

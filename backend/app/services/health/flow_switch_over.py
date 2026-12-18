@@ -72,6 +72,7 @@ WATCH_MIN_RUNS = 5
 FAILURE_SPIKE_RATE = 0.05
 COST_DRIFT = 0.20
 
+
 @dataclass(frozen=True, slots=True)
 class LiveMetrics:
     runs: int
@@ -193,7 +194,16 @@ async def _anchor_user_id(db: AsyncSession, *candidates: uuid.UUID | None) -> uu
     return next((c for c in wanted if c in found), None)
 
 
-async def _audit(db: AsyncSession, *, anchor: uuid.UUID | None, action: str, entity: Any, entity_type: str, summary: str, details: dict) -> None:
+async def _audit(
+    db: AsyncSession,
+    *,
+    anchor: uuid.UUID | None,
+    action: str,
+    entity: Any,
+    entity_type: str,
+    summary: str,
+    details: dict,
+) -> None:
     from app.services.audit import log_system_audit
 
     if anchor is None:
@@ -249,7 +259,9 @@ async def materialize_flow(db: AsyncSession, shadow: FlowShadow, assignment: Ass
     return flow
 
 
-async def switch_over(db: AsyncSession, shadow: FlowShadow, assignment: Assignment, copy: Flow, *, now: datetime) -> Flow:
+async def switch_over(
+    db: AsyncSession, shadow: FlowShadow, assignment: Assignment, copy: Flow, *, now: datetime
+) -> Flow:
     """Hand the assignment's trigger to a production flow: flow active, assignment paused, audited."""
     from app.services.assignment_pause import pause_assignment, record_system_pause_audit
 
@@ -392,9 +404,7 @@ async def take_over(
         refusal = "the assignment has no identity its runs act as, so the flow's triggers could not fire"
     if refusal or not assignment.enabled or await is_paused_by_deactivated_owner(db, assignment):
         why = refusal or "the assignment is no longer running"
-        return await _close(
-            db, shadow, SHADOW_STATUS_CANCELLED, f"Not switched over: {why}.", "failed", now=now
-        )
+        return await _close(db, shadow, SHADOW_STATUS_CANCELLED, f"Not switched over: {why}.", "failed", now=now)
     shadow.note = verdict.note[:1000]
     await switch_over(db, shadow, assignment, copy, now=now)
     return shadow.status
@@ -405,7 +415,12 @@ async def advance_watch(db: AsyncSession, shadow: FlowShadow, assignment: Assign
     flow = await _locked(db, Flow, shadow.production_flow_id)
     if flow is None:
         return await _close(
-            db, shadow, SHADOW_STATUS_REGRESSION_KEPT, "The flow was deleted during the watch.", "regression_kept", now=now
+            db,
+            shadow,
+            SHADOW_STATUS_REGRESSION_KEPT,
+            "The flow was deleted during the watch.",
+            "regression_kept",
+            now=now,
         )
     change = human_change(shadow, assignment, flow, (shadow.verdict or {}).get("applied_version"))
     current = await flow_live_metrics(db, flow.id, since=shadow.switched_at or shadow.ends_at)

@@ -317,9 +317,7 @@ async def load_mcp_tools(
                 mcp_manager.record_failed_server(srv.name)
                 continue
             if srv.discovered_tools:
-                tools = mcp_manager.register_cached_server(
-                    runtime, srv.discovered_tools
-                )
+                tools = mcp_manager.register_cached_server(runtime, srv.discovered_tools)
                 _cached_results.append((str(mcp_id), tools))
             else:
                 _uncached.append((str(mcp_id), runtime))
@@ -382,8 +380,7 @@ async def load_mcp_tools(
         # the asyncio.gather above — this branch fires when the wrapper
         # itself fails (DB error, import error, etc.).
         logger.error(
-            "Failed to load MCP tools (%d MCP server(s) requested) — "
-            "agent will run with NO MCP tools: %s",
+            "Failed to load MCP tools (%d MCP server(s) requested) — agent will run with NO MCP tools: %s",
             len(mcp_ids) if mcp_ids else 0,
             format_exception_message(e),
             exc_info=True,
@@ -431,10 +428,7 @@ async def load_custom_tools(
             substitute_variables,
         )
 
-        ct_uuids = [
-            uuid.UUID(str(cid)) if not isinstance(cid, uuid.UUID) else cid
-            for cid in custom_tool_ids
-        ]
+        ct_uuids = [uuid.UUID(str(cid)) if not isinstance(cid, uuid.UUID) else cid for cid in custom_tool_ids]
         ct_query = await db.execute(
             select(CustomTool).where(
                 CustomTool.id.in_(ct_uuids),
@@ -476,9 +470,7 @@ async def load_custom_tools(
                     # a 401 or a 300-second timeout, both of which consume
                     # agentic-loop iterations without any chance of success.
                     if _unresolved:
-                        masked = ", ".join(
-                            f"{{{{var_id.{uid[:4]}...{uid[-4:]}}}}}" for uid in _unresolved
-                        )
+                        masked = ", ".join(f"{{{{var_id.{uid[:4]}...{uid[-4:]}}}}}" for uid in _unresolved)
                         logger.warning(
                             "Custom tool %r has %d unresolved variable placeholder(s) (%s) — "
                             "the referenced variable(s) could not be resolved; refusing "
@@ -497,9 +489,7 @@ async def load_custom_tools(
 
                     # Inject $files from FileContext with pre-resolved content
                     fc = _executor.file_context
-                    kwargs["$files"] = (
-                        await fc.to_sandbox_files() if fc and not fc.is_empty else []
-                    )
+                    kwargs["$files"] = await fc.to_sandbox_files() if fc and not fc.is_empty else []
                     # Best-effort attribution for per-user sandbox usage
                     # recording (spec 002-sandbox-quota-usage-tracking) — a
                     # malformed user_id must not break tool execution itself,
@@ -545,8 +535,7 @@ async def load_custom_tools(
                             # issue.
                             if not isinstance(item, dict):
                                 logger.warning(
-                                    "Skipping $output_files entry %d for "
-                                    "tool %s: expected an object, got %s",
+                                    "Skipping $output_files entry %d for tool %s: expected an object, got %s",
                                     idx,
                                     _name,
                                     type(item).__name__,
@@ -623,9 +612,7 @@ async def load_custom_tools(
                                 # $output_files entry" surfaces the same
                                 # diagnostic surface for every reason).
                                 logger.warning(
-                                    "Skipping $output_files entry %d for "
-                                    "tool %s (filename=%r): invalid %s "
-                                    "payload",
+                                    "Skipping $output_files entry %d for tool %s (filename=%r): invalid %s payload",
                                     idx,
                                     _name,
                                     filename,
@@ -715,8 +702,7 @@ async def load_custom_tools(
         # agent will quietly run without the user's hand-crafted
         # JavaScript/Python tools and the user has no way to see why.
         logger.error(
-            "Failed to load custom tools (%d custom tool(s) requested) — "
-            "agent will run with NO custom tools: %s",
+            "Failed to load custom tools (%d custom tool(s) requested) — agent will run with NO custom tools: %s",
             len(custom_tool_ids) if custom_tool_ids else 0,
             format_exception_message(e),
             exc_info=True,
@@ -866,11 +852,7 @@ async def load_custom_and_mcp_tools(
 
     # Deterministic replay: preserve each caller's legacy registration
     # order so the on-the-wire tool list cannot change turn-to-turn.
-    first, second = (
-        (mcp_collector, custom_collector)
-        if mcp_first
-        else (custom_collector, mcp_collector)
-    )
+    first, second = (mcp_collector, custom_collector) if mcp_first else (custom_collector, mcp_collector)
     first.replay(composite)
     second.replay(composite)
     return mcp_manager

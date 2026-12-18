@@ -87,9 +87,7 @@ def _descriptors(relationship: str, items: list[str]) -> list[dict[str, str]]:
     return descriptors
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register collection tools and return their definitions."""
 
     async def list_vt_collections(
@@ -283,9 +281,7 @@ def register(
                 return "Error: items (comma-separated IOC values) is required."
             if relationship == "urls" and action == "remove_items":
                 # Removal requires object ids - compute the URL identifier.
-                descriptors = [
-                    {"type": "url", "id": url_identifier(v)} for v in values
-                ]
+                descriptors = [{"type": "url", "id": url_identifier(v)} for v in values]
             else:
                 descriptors = _descriptors(relationship, values)
             verb = "post" if action == "add_items" else "delete"
@@ -301,10 +297,7 @@ def register(
             if err:
                 return err
         did = "added to" if action == "add_items" else "removed from"
-        return (
-            f"{len(values)} {relationship} item(s) {did} "
-            f"collection '{trunc(collection_id, 80)}'."
-        )
+        return f"{len(values)} {relationship} item(s) {did} collection '{trunc(collection_id, 80)}'."
 
     executor.register("list_vt_collections", list_vt_collections)
     executor.register("get_vt_collection", get_vt_collection)
@@ -387,8 +380,7 @@ def register(
                     "raw_items": {
                         "type": "string",
                         "description": (
-                            "Free text containing the IOCs to include - "
-                            "hashes, URLs, domains, IPs (auto-extracted)"
+                            "Free text containing the IOCs to include - hashes, URLs, domains, IPs (auto-extracted)"
                         ),
                     },
                 },
@@ -430,8 +422,7 @@ def register(
                     "items": {
                         "type": "string",
                         "description": (
-                            "Comma-separated IOC values - hashes, raw URLs, "
-                            "domains, or IPs (add_items/remove_items)"
+                            "Comma-separated IOC values - hashes, raw URLs, domains, or IPs (add_items/remove_items)"
                         ),
                     },
                 },

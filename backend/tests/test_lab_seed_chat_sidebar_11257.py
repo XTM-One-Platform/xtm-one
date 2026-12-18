@@ -66,8 +66,15 @@ def test_every_lab_runs_the_seed_and_reads_the_agents_back_on_the_list():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_chat_sidebar"])
-    for part in ("'seed_chat_sidebar.py'", "sys.executable", "env=seed_script_env()", "/chat/conversations?limit=200",
-                 "agent_name", "seeded chat sidebar conversations: ", "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_chat_sidebar.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "/chat/conversations?limit=200",
+        "agent_name",
+        "seeded chat sidebar conversations: ",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seeded = ast.unparse(functions["seed_entities"])
     assert "seed_chat_sidebar(token, base)" in seeded and "skipped['chat sidebar conversations']" in seeded

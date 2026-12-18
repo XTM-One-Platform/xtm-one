@@ -82,18 +82,14 @@ class _FakeGeminiStream:
             raise StopAsyncIteration from None
 
 
-def _gemini_provider(
-    configs: list[types.GenerateContentConfig], chunks: list | None = None
-) -> GeminiProvider:
+def _gemini_provider(configs: list[types.GenerateContentConfig], chunks: list | None = None) -> GeminiProvider:
     provider = GeminiProvider(api_key="dummy")
 
     class _Models:
         async def generate_content_stream(self, *, config, **_kwargs):
             configs.append(config)
             return _FakeGeminiStream(
-                chunks
-                if chunks is not None
-                else [_thought_chunk("Weighing the sources."), _text_chunk("Done.")]
+                chunks if chunks is not None else [_thought_chunk("Weighing the sources."), _text_chunk("Done.")]
             )
 
     provider.client = SimpleNamespace(aio=SimpleNamespace(models=_Models()))
@@ -198,9 +194,7 @@ async def test_gemini_thoughts_stay_out_of_the_answer_and_the_turn_replays_verba
     ``on_token``; and the model turn replays every part as it came, in order.
     On ``generateContent`` a thought signature can ride on any part, so a
     replay that dropped the thought parts could drop a signature with them."""
-    thought = types.Part(
-        text="Listing the hosts first.", thought=True, thought_signature=b"signature-0"
-    )
+    thought = types.Part(text="Listing the hosts first.", thought=True, thought_signature=b"signature-0")
     call = types.Part(
         function_call=types.FunctionCall(name="list_hosts", args={}),
         thought_signature=b"signature-1",
@@ -232,9 +226,7 @@ async def test_gemini_thoughts_stay_out_of_the_answer_and_the_turn_replays_verba
 
     turn = ChatMessage(role="assistant", content="", tool_calls=response.tool_calls)
     turn._provider_extra = response._provider_extra
-    result = ChatMessage(
-        role="tool", content="3", tool_call_id=response.tool_calls[0].id, name="list_hosts"
-    )
+    result = ChatMessage(role="tool", content="3", tool_call_id=response.tool_calls[0].id, name="list_hosts")
     _system, contents = await provider._build_gemini_contents([question, turn, result])
 
     assert contents[1].role == "model"

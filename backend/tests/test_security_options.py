@@ -873,7 +873,9 @@ def test_trust_proxy_headers_switched_on_in_the_ui_is_warned_about(env, monkeypa
         service.publish_security_options({"trust_proxy_headers": True})
     warnings = [r.getMessage() for r in caplog.records if r.name == "app.services.security_options"]
     assert len(warnings) == 1
-    assert warnings[0].startswith('"Trust proxy headers" is on (Settings > Access and security). TRUST_PROXY_HEADERS takes')
+    assert warnings[0].startswith(
+        '"Trust proxy headers" is on (Settings > Access and security). TRUST_PROXY_HEADERS takes'
+    )
     assert "deprecat" not in warnings[0].lower()
     caplog.clear()
     env("TRUST_PROXY_HEADERS", "false")  # the variable wins: the stored value applies nowhere
@@ -1171,7 +1173,10 @@ def test_the_security_audit_reads_the_effective_proxy_trust(env, monkeypatch):
     security_audit._check_proxy_trust(findings)
     assert [f.id for f in findings] == ["network.forwarded_headers_trusted"]
     assert '"Trust proxy headers" (TRUST_PROXY_HEADERS) is on' in findings[0].description
-    assert 'turn off "Trust proxy headers" in Settings > Access and security > Security options' in findings[0].recommendation
+    assert (
+        'turn off "Trust proxy headers" in Settings > Access and security > Security options'
+        in findings[0].recommendation
+    )
 
 
 def test_fail_modes_switch(env):

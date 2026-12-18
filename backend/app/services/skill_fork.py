@@ -77,9 +77,7 @@ def seed_slug(tags: list | None) -> str | None:
 
 def fork_tags(tags: list | None) -> list[str]:
     """*tags* without the seed markers, order kept."""
-    return [
-        t for t in (tags or []) if isinstance(t, str) and t != _SEED_TAG and not t.startswith(_SEED_SLUG_PREFIX)
-    ]
+    return [t for t in (tags or []) if isinstance(t, str) and t != _SEED_TAG and not t.startswith(_SEED_SLUG_PREFIX)]
 
 
 def repoint_skill_ids(agent: Agent, source_id: str, fork_id: str) -> bool:
@@ -152,9 +150,7 @@ async def fork_skill(
     await db.flush()
     result = SkillForkResult(skill=fork)
     result.resources_copied = await copy_skill_resources(db, source.id, fork.id)
-    await create_skill_version(
-        db, skill=fork, author_id=user.id, commit_message=f"Forked from '{source.name}'"
-    )
+    await create_skill_version(db, skill=fork, author_id=user.id, commit_message=f"Forked from '{source.name}'")
 
     if repoint_fleet is not None:
         homes = [

@@ -44,9 +44,7 @@ class AgenticExecutionDaily(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # UTC day the executions were performed on.
     day: Mapped[date] = mapped_column(Date, nullable=False, index=True)

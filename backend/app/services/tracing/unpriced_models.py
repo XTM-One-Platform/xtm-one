@@ -159,9 +159,7 @@ async def notify_unpriced_models(db: AsyncSession, redis: Any, *, now: datetime 
     new = [item for item in unpriced if item["model"] not in known]
     if not new:
         return []
-    admins = (
-        await db.execute(select(User.id).where(User.role == "admin", User.is_active.is_(True)))
-    ).scalars().all()
+    admins = (await db.execute(select(User.id).where(User.role == "admin", User.is_active.is_(True)))).scalars().all()
     if not admins:
         return []
     names = ", ".join(f"{item['model']} ({item['trace_count']} traces)" for item in new[:10])

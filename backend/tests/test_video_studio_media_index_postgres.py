@@ -185,7 +185,9 @@ async def test_what_a_shot_is_made_from_and_what_a_ready_render_drew_stay_in_use
         db.add(owner)
         await db.flush()
         recording, other, drawn = _take(owner, "Flow"), _take(owner, "Other flow"), _take(owner, "Intro")
-        frame = FileAttachment(user_id=owner.id, filename="frame.jpg", content_type="image/jpeg", size=1, s3_object_name="f")
+        frame = FileAttachment(
+            user_id=owner.id, filename="frame.jpg", content_type="image/jpeg", size=1, s3_object_name="f"
+        )
         db.add_all([recording, other, drawn, frame])
         await db.flush()
         start = {"kind": "recording", "id": str(recording.id), "file_id": str(frame.id), "frame_file_id": str(frame.id)}
@@ -256,7 +258,9 @@ async def test_what_a_shot_is_made_from_and_what_a_ready_render_drew_stay_in_use
         retention.mark_for_reindex(video)
         await db.commit()
         assert await retention.media_in_use(db, [("take", drawn.id)]) == set()
-        stored = (await db.execute(select(VideoProject.asset_refs_version).where(VideoProject.id == video.id))).scalar_one()
+        stored = (
+            await db.execute(select(VideoProject.asset_refs_version).where(VideoProject.id == video.id))
+        ).scalar_one()
         assert stored == 3
 
 
@@ -272,15 +276,21 @@ async def test_a_file_a_video_needs_stays_when_the_shot_it_came_with_goes(monkey
             owner = _user("grace@filigran.io")
             db.add(owner)
             await db.flush()
-            video_file = FileAttachment(user_id=owner.id, filename="shot.mp4", content_type="video/mp4", size=1, s3_object_name="shot")
-            poster = FileAttachment(user_id=owner.id, filename="poster.jpg", content_type="image/jpeg", size=1, s3_object_name="poster")
+            video_file = FileAttachment(
+                user_id=owner.id, filename="shot.mp4", content_type="video/mp4", size=1, s3_object_name="shot"
+            )
+            poster = FileAttachment(
+                user_id=owner.id, filename="poster.jpg", content_type="image/jpeg", size=1, s3_object_name="poster"
+            )
             db.add_all([video_file, poster])
             await db.flush()
             shot = _shot(owner, "A cow", file_id=video_file.id, poster_file_id=poster.id)
             db.add(shot)
             await db.flush()
             # Another video shows the shot's poster on a screen of its backdrop: a file only an overlay names.
-            backdrop = FileAttachment(user_id=owner.id, filename="room.png", content_type="image/png", size=1, s3_object_name="room")
+            backdrop = FileAttachment(
+                user_id=owner.id, filename="room.png", content_type="image/png", size=1, s3_object_name="room"
+            )
             db.add(backdrop)
             await db.flush()
             scene = {

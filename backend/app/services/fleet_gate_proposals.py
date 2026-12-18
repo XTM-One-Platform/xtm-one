@@ -84,9 +84,7 @@ DESTRUCTIVE_TOKENS: frozenset[str] = frozenset(
 #: (an email or a signature request goes out in a person's name and cannot be
 #: taken back); a chat, channel or thread message is ``high``.
 SEND_TOKENS: frozenset[str] = frozenset({"forward", "reply", "respond", "send"})
-PERSON_SEND_OBJECTS: frozenset[str] = frozenset(
-    {"draft", "email", "emails", "envelope", "gmail", "mail", "signature"}
-)
+PERSON_SEND_OBJECTS: frozenset[str] = frozenset({"draft", "email", "emails", "envelope", "gmail", "mail", "signature"})
 
 #: The plain action of a proposal per impact class, ``{provider}`` the
 #: integration's name. The page shows the same sentences from its catalogs.
@@ -300,7 +298,9 @@ async def fleet_configuration(db: Any, fleet_id: Any) -> FleetConfiguration:
         providers |= {str(p) for p in (agent.integration_template_bindings or []) if p}
     tools_by_provider = {p: [t.name for t in (build_tools_for_provider(p) or []) if t.name] for p in sorted(providers)}
     labels = {
-        str(k): str(v.get("name") or k) for k, v in PROVIDER_CATALOG.items() if str(k) in providers and isinstance(v, dict)
+        str(k): str(v.get("name") or k)
+        for k, v in PROVIDER_CATALOG.items()
+        if str(k) in providers and isinstance(v, dict)
     }
     return FleetConfiguration(agents, assignments, tools_by_provider, labels)
 

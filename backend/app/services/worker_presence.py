@@ -222,7 +222,9 @@ async def present(*, at_most: int = 256) -> list[dict] | None:
     except Exception as exc:
         logger.debug("Workers present not read: %s", format_exception_message(exc))
         return None
-    records = [record for value in said if (record := _loads(value)) is not None and record.get("state") != STATE_STOPPED]
+    records = [
+        record for value in said if (record := _loads(value)) is not None and record.get("state") != STATE_STOPPED
+    ]
     return sorted(records, key=lambda record: str(record.get("worker_id") or ""))
 
 

@@ -202,8 +202,7 @@ class DueAt:
 def _missing_offset_message(naive: datetime, tz_name: str | None) -> str:
     written = naive.isoformat()
     message = (
-        f"due_at '{written}' has no UTC offset, and a time without one is never "
-        "read as UTC: nothing was scheduled."
+        f"due_at '{written}' has no UTC offset, and a time without one is never read as UTC: nothing was scheduled."
     )
     zone = zone_of(tz_name)
     if zone is None:
@@ -234,15 +233,12 @@ def _missing_offset_message(naive: datetime, tz_name: str | None) -> str:
     )
 
 
-def parse_due_at(
-    value: Any, *, tz_name: str | None = None, now: datetime | None = None
-) -> DueAt:
+def parse_due_at(value: Any, *, tz_name: str | None = None, now: datetime | None = None) -> DueAt:
     """Read ``due_at``: ISO-8601 with its UTC offset, in the future, within the horizon."""
     text = str(value or "").strip()
     if not text:
         raise ScheduledWorkItemError(
-            "due_at is required: an ISO-8601 date and time with its UTC offset, "
-            "for example 2026-10-08T09:00:00+02:00."
+            "due_at is required: an ISO-8601 date and time with its UTC offset, for example 2026-10-08T09:00:00+02:00."
         )
     if text[-1] in "Zz":
         text = f"{text[:-1]}+00:00"
@@ -377,9 +373,7 @@ def build_action(
             try:
                 arguments = json.loads(arguments) if arguments.strip() else {}
             except json.JSONDecodeError as exc:
-                raise ScheduledWorkItemError(
-                    f"arguments is not valid JSON ({exc})."
-                ) from None
+                raise ScheduledWorkItemError(f"arguments is not valid JSON ({exc}).") from None
         action = {
             "mode": "exact",
             "tool": str(tool or "").strip(),
@@ -410,9 +404,7 @@ def validate_action(action: Any) -> str:
         raise ScheduledWorkItemError("payload.action must be an object.")
     mode = action.get("mode")
     if mode not in WORK_ITEM_ACTION_MODES:
-        raise ScheduledWorkItemError(
-            "payload.action.mode must be 'exact' or 'instruction'."
-        )
+        raise ScheduledWorkItemError("payload.action.mode must be 'exact' or 'instruction'.")
     if mode == "exact":
         tool = action.get("tool")
         if not isinstance(tool, str) or not tool.strip():
@@ -435,18 +427,13 @@ def validate_action(action: Any) -> str:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ScheduledWorkItemError("An instruction needs a prompt.")
         if len(prompt) > _MAX_PROMPT_CHARS:
-            raise ScheduledWorkItemError(
-                f"An instruction is limited to {_MAX_PROMPT_CHARS} characters."
-            )
+            raise ScheduledWorkItemError(f"An instruction is limited to {_MAX_PROMPT_CHARS} characters.")
     serves = action.get(SERVES_KEY)
     if serves is not None and (not isinstance(serves, str) or safe_uuid(serves) is None):
-        raise ScheduledWorkItemError(
-            f"payload.action.{SERVES_KEY} must be the id of a work item."
-        )
+        raise ScheduledWorkItemError(f"payload.action.{SERVES_KEY} must be the id of a work item.")
     pinned = action.get("pinned_integrations")
     if pinned is not None and not (
-        isinstance(pinned, dict)
-        and all(isinstance(k, str) and isinstance(v, str) for k, v in pinned.items())
+        isinstance(pinned, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in pinned.items())
     ):
         raise ScheduledWorkItemError("payload.action.pinned_integrations is malformed.")
     for key in _FLAG_KEYS:
@@ -496,9 +483,7 @@ def action_of(payload: Any) -> dict | None:
     return action if isinstance(action, dict) else None
 
 
-_UUID_IN_TEXT = re.compile(
-    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE
-)
+_UUID_IN_TEXT = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 
 
 def served_work_item_ids(item: WorkItem) -> list[uuid.UUID]:
@@ -845,9 +830,7 @@ async def create_scheduled_work_item(
     user_uuid = safe_uuid(user_id)
     agent_uuid = safe_uuid(agent_id)
     if user_uuid is None or agent_uuid is None:
-        raise ScheduledWorkItemError(
-            "Scheduling needs a signed-in person: the action runs as whoever asked for it."
-        )
+        raise ScheduledWorkItemError("Scheduling needs a signed-in person: the action runs as whoever asked for it.")
     mode = validate_action(action)
     title = " ".join(str(title or "").split())[:_MAX_TITLE_CHARS]
     if not title:
@@ -895,10 +878,7 @@ async def create_scheduled_work_item(
             user_uuid,
             action="create",
             item=item,
-            summary=(
-                f"Scheduled '{title}' on agent {agent_name} for "
-                f"{describe_time(due.at, tz_name)}"
-            ),
+            summary=(f"Scheduled '{title}' on agent {agent_name} for {describe_time(due.at, tz_name)}"),
             details={
                 "via": "agent",
                 "agent_id": str(agent_uuid),
@@ -915,9 +895,7 @@ async def create_scheduled_work_item(
     return serialized
 
 
-async def get_scheduled_work_item(
-    item_id: str, *, user_id: str, agent_id: str | None = None
-) -> dict | None:
+async def get_scheduled_work_item(item_id: str, *, user_id: str, agent_id: str | None = None) -> dict | None:
     from app.core.database import async_session
 
     wid, uid = safe_uuid(item_id), safe_uuid(user_id)
@@ -954,16 +932,10 @@ async def list_scheduled_work_items(
     if uid is None:
         return []
     if state not in LIST_STATES:
-        raise ScheduledWorkItemError(
-            f"state must be one of: {', '.join(LIST_STATES)}."
-        )
+        raise ScheduledWorkItemError(f"state must be one of: {', '.join(LIST_STATES)}.")
     now = datetime.now(UTC)
     agent_uuid = safe_uuid(agent_id) if agent_id else None
-    order = (
-        (WorkItem.due_at.asc(), WorkItem.created_at.asc())
-        if state == "upcoming"
-        else (WorkItem.updated_at.desc(),)
-    )
+    order = (WorkItem.due_at.asc(), WorkItem.created_at.asc()) if state == "upcoming" else (WorkItem.updated_at.desc(),)
     async with async_session() as db:
         reach = await cross_person_agents(db, uid, agent_uuid) if agent_uuid is not None else []
         clauses = [_owner_clause(uid, agent_uuid, owner_scope, cross_person_agents=reach)]
@@ -971,10 +943,10 @@ async def list_scheduled_work_items(
         if state_clause is not None:
             clauses.append(state_clause)
         rows = (
-            await db.execute(
-                select(WorkItem).where(*clauses).order_by(*order).limit(min(max(limit, 1), 200))
-            )
-        ).scalars().all()
+            (await db.execute(select(WorkItem).where(*clauses).order_by(*order).limit(min(max(limit, 1), 200))))
+            .scalars()
+            .all()
+        )
         return [serialize(row) for row in rows]
 
 
@@ -1144,17 +1116,11 @@ def _refuse_restart_cut_reschedule(item: WorkItem) -> None:
 
 def _refuse_when_settled(item: WorkItem, verb: str) -> None:
     if item.status in ("claimed", "in_progress"):
-        raise ScheduledWorkItemError(
-            f"'{item.title}' is running now and can no longer be {verb}.", status_code=409
-        )
+        raise ScheduledWorkItemError(f"'{item.title}' is running now and can no longer be {verb}.", status_code=409)
     if item.status == "done":
-        raise ScheduledWorkItemError(
-            f"'{item.title}' already ran: schedule a new one instead.", status_code=409
-        )
+        raise ScheduledWorkItemError(f"'{item.title}' already ran: schedule a new one instead.", status_code=409)
     if item.status == "cancelled":
-        raise ScheduledWorkItemError(
-            f"'{item.title}' was cancelled: schedule a new one instead.", status_code=409
-        )
+        raise ScheduledWorkItemError(f"'{item.title}' was cancelled: schedule a new one instead.", status_code=409)
 
 
 async def cancel_scheduled_work_item(
@@ -1191,8 +1157,7 @@ async def cancel_scheduled_work_item(
                 else "the action was a blocked or missed leftover"
             )
             item.result = (
-                f"Cancelled on {now:%Y-%m-%d %H:%M} UTC by {agent_name or 'another agent'} "
-                f"({reason}), before it ran."
+                f"Cancelled on {now:%Y-%m-%d %H:%M} UTC by {agent_name or 'another agent'} ({reason}), before it ran."
             )
         item.claimed_by_agent_id = None
         item.claimed_at = None
@@ -1346,9 +1311,7 @@ async def edit_scheduled_action(
         if item is None:
             return None
         if item.status != "open":
-            raise ScheduledWorkItemError(
-                f"'{item.title}' can only be edited while it waits to run.", status_code=409
-            )
+            raise ScheduledWorkItemError(f"'{item.title}' can only be edited while it waits to run.", status_code=409)
         before = action_of(item.payload) or {}
         previous_pinned = before.get("pinned_integrations")
         # The integrations an agent account turn pinned are recorded by the
@@ -1561,9 +1524,7 @@ async def deliver_outcome(item_id: uuid.UUID) -> None:
 
     try:
         async with async_session() as db:
-            item = (
-                await db.execute(select(WorkItem).where(WorkItem.id == item_id))
-            ).scalar_one_or_none()
+            item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id))).scalar_one_or_none()
             if item is None or item.user_id is None:
                 return
             if item.status not in ("done", "blocked", "cancelled"):

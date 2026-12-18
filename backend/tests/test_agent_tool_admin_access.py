@@ -186,7 +186,11 @@ async def test_the_security_audit_reports_the_bypass_where_an_admin_s_agent_can_
     )
     await security_audit._check_agent_tool_admin_access(db, findings)
     [finding] = findings
-    assert (finding.id, finding.category, finding.severity) == ("access.admin_reach_private_assignments", "access", "warning")
+    assert (finding.id, finding.category, finding.severity) == (
+        "access.admin_reach_private_assignments",
+        "access",
+        "warning",
+    )
     assert finding.control == "access.agent_tools_strict_admin_access"
     assert (
         "4 agent(s) carrying the agent builder, the flow builder, the fleets, the work items or "
@@ -248,9 +252,7 @@ def test_the_audit_counts_every_suite_whose_tools_take_the_bypass():
         path.relative_to(app).as_posix()
         for path in modules
         if any(
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "agent_tool_admin_bypass"
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "agent_tool_admin_bypass"
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         )
     }
@@ -579,8 +581,7 @@ async def test_the_flow_builder_takes_the_bypass_through_the_helper(monkeypatch,
 def _agent_graph(*agent_ids: str) -> dict:
     return {
         "nodes": [
-            {"id": f"n{i}", "kind": "agent", "config": {"agent_id": agent_id}}
-            for i, agent_id in enumerate(agent_ids)
+            {"id": f"n{i}", "kind": "agent", "config": {"agent_id": agent_id}} for i, agent_id in enumerate(agent_ids)
         ],
         "edges": [],
     }
@@ -612,9 +613,12 @@ async def test_a_flow_an_admin_s_agent_saves_or_runs_keeps_to_the_three_tiers_in
     )
     assert offered == ([False] if strict else [])
     # A save re-checks only what it adds: an id the flow already held stays.
-    assert await check_three_tier_references(
-        object(), admin, graph=_agent_graph(visible, hidden), previous_graph=_agent_graph(hidden)
-    ) == []
+    assert (
+        await check_three_tier_references(
+            object(), admin, graph=_agent_graph(visible, hidden), previous_graph=_agent_graph(hidden)
+        )
+        == []
+    )
     member = SimpleNamespace(id=uuid.uuid4(), is_admin=False)
     assert await check_three_tier_references(object(), member, graph=_agent_graph(hidden)) == []
 
@@ -736,7 +740,9 @@ async def test_the_evaluation_tools_take_the_bypass_through_the_helper(monkeypat
     assert ("runs agents and flows outside your own" in content, ran) == (strict, not strict)
 
     runs = [
-        SimpleNamespace(id=uuid.uuid4(), evaluation_id=evaluation.id, agent_id=agent_id, flow_id=None, status="completed")
+        SimpleNamespace(
+            id=uuid.uuid4(), evaluation_id=evaluation.id, agent_id=agent_id, flow_id=None, status="completed"
+        )
         for _ in range(2)
     ]
     session = _Session([runs, None])
@@ -769,9 +775,22 @@ async def test_an_evaluation_the_tiers_show_hides_the_agents_they_do_not_in_stri
     _defs, executor = evaluations_module.build_evaluation_tools(db=object(), user_id=str(admin.id))
     now = datetime(2026, 9, 1, tzinfo=UTC)
     evaluation = SimpleNamespace(
-        id=uuid.uuid4(), name="Eval", description="", enabled=True, execution_mode="sequential",
-        run_mode="all", use_agent_default_model=True, model_ids=[], disabled_model_ids=[],
-        quality_source="judge", timeout_seconds=60, last_triggered_at=None, created_at=now, updated_at=now, apply_prompt_guards=False, require_tool_approval=False,
+        id=uuid.uuid4(),
+        name="Eval",
+        description="",
+        enabled=True,
+        execution_mode="sequential",
+        run_mode="all",
+        use_agent_default_model=True,
+        model_ids=[],
+        disabled_model_ids=[],
+        quality_source="judge",
+        timeout_seconds=60,
+        last_triggered_at=None,
+        created_at=now,
+        updated_at=now,
+        apply_prompt_guards=False,
+        require_tool_approval=False,
     )
 
     async def _call(tool, answers, **arguments):

@@ -462,9 +462,7 @@ async def test_an_expiry_notice_goes_out_once_per_key_and_threshold(fake_redis):
             # Two days on, the 3-day key enters its last day: its second notice.
             assert await api_key_notices.notify_expiring_api_keys(db, now=now + timedelta(days=2, hours=1)) == 1
         async with scratch.sessions() as db:
-            notified = dict(
-                (await db.execute(select(UserApiKey.name, UserApiKey.expiry_notified_days))).all()
-            )
+            notified = dict((await db.execute(select(UserApiKey.name, UserApiKey.expiry_notified_days))).all())
             assert notified == {"Soon": 1, "Tomorrow": 1, "Later": None}
             titles = sorted(
                 (await db.execute(select(Activity.title).where(Activity.user_id == user.id))).scalars().all()

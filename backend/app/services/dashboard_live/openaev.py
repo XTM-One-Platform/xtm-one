@@ -87,7 +87,13 @@ from . import (
 )
 from ._http import request_json
 
-_ENDPOINTS = {"flat": "count", "temporal-histogram": "series", "structural-histogram": "series", "list": "entities", "average": "average"}
+_ENDPOINTS = {
+    "flat": "count",
+    "temporal-histogram": "series",
+    "structural-histogram": "series",
+    "list": "entities",
+    "average": "average",
+}
 #: The technique widgets read every technique, as OpenAEV raises their limit for them.
 _TECHNIQUE_TYPES = ("security-coverage", "attack-path")
 _COVERAGE_LIMIT = 10_000
@@ -175,7 +181,9 @@ def _status_counts(buckets: list[dict]) -> tuple[float, float, float]:
     counts = {"success": 0.0, "failed": 0.0, "pending": 0.0}
     for bucket in buckets:
         name = str(_bucket_label(bucket) or "").upper()
-        role = "success" if "SUCCESS" in name else "failed" if "FAIL" in name else "pending" if "PENDING" in name else None
+        role = (
+            "success" if "SUCCESS" in name else "failed" if "FAIL" in name else "pending" if "PENDING" in name else None
+        )
         value = number(bucket.get("value"))
         if role and value is not None:
             counts[role] += value
@@ -219,7 +227,11 @@ _GLYPH = "crosshair"
 _STATUS_LABELS: dict[str, dict[str, str]] = {
     "SUCCESS": {"PREVENTION": "Prevented", "DETECTION": "Detected", "VULNERABILITY": "Not vulnerable"},
     "FAILED": {"PREVENTION": "Not Prevented", "DETECTION": "Not Detected", "VULNERABILITY": "Vulnerable"},
-    "PARTIAL": {"PREVENTION": "Partially Prevented", "DETECTION": "Partially Detected", "VULNERABILITY": "Partially Vulnerable"},
+    "PARTIAL": {
+        "PREVENTION": "Partially Prevented",
+        "DETECTION": "Partially Detected",
+        "VULNERABILITY": "Partially Vulnerable",
+    },
     "PENDING": {"PREVENTION": "Pending", "DETECTION": "Pending", "VULNERABILITY": "Pending"},
 }
 _HUMAN_TYPES = ("MANUAL", "CHALLENGE", "ARTICLE")
@@ -263,7 +275,11 @@ def _type_label(key: str) -> str:
 def _type_extras(key: str, *, colored: bool = True) -> dict:
     upper = key.upper()
     known = _TYPES.get(upper)
-    extras = {"key": upper, "successLabel": known[1] if known else "stopped", "icon": known[2] if known else "circle-question-mark"}
+    extras = {
+        "key": upper,
+        "successLabel": known[1] if known else "stopped",
+        "icon": known[2] if known else "circle-question-mark",
+    }
     if colored and known:
         extras["color"] = _TYPE_COLOR
     return extras
@@ -308,7 +324,14 @@ def _domain_parts(series: list[dict]) -> list[tuple]:
         rows = []
         for bucket in _buckets(line):
             status = str(bucket.get("key") or bucket.get("label") or "")
-            rows.append({"label": _status_label(status, kind), "value": bucket.get("value"), "status": _status_role(status), "key": status})
+            rows.append(
+                {
+                    "label": _status_label(status, kind),
+                    "value": bucket.get("value"),
+                    "status": _status_role(status),
+                    "key": status,
+                }
+            )
         counts = {"success": 0.0, "failed": 0.0, "pending": 0.0}
         for bucket in _buckets(line):
             status = str(bucket.get("key") or "").upper()
@@ -328,7 +351,12 @@ def domain_reference(domains: object) -> list[dict]:
     rows.sort(key=lambda d: order.index(d["domain_name"]) if d["domain_name"] in order else len(order))
     placeholders = [{"label": k[:1] + k[1:].lower(), "icon": _type_extras(k)["icon"]} for k in _PLACEHOLDER_TYPES]
     return [
-        {"id": str(d.get("domain_id") or d["domain_name"]), "label": d["domain_name"], "icon": _DOMAINS.get(d["domain_name"], _DOMAIN_ICON), "parts": placeholders}
+        {
+            "id": str(d.get("domain_id") or d["domain_name"]),
+            "label": d["domain_name"],
+            "icon": _DOMAINS.get(d["domain_name"], _DOMAIN_ICON),
+            "parts": placeholders,
+        }
         for d in rows
     ]
 
@@ -366,7 +394,11 @@ def _posture(native: dict, answer: object, *, base_url: str = "", context: dict 
     if widget_type == "posture-radar":
         return series_data(
             [
-                (_status_name(s.get("label")), [(_bucket_label(b), b.get("value"), b.get("key")) for b in _buckets(s)], {"color": _radar_color(s.get("label"), index)})
+                (
+                    _status_name(s.get("label")),
+                    [(_bucket_label(b), b.get("value"), b.get("key")) for b in _buckets(s)],
+                    {"color": _radar_color(s.get("label"), index)},
+                )
                 for index, s in enumerate(series)
             ]
         )
@@ -374,7 +406,9 @@ def _posture(native: dict, answer: object, *, base_url: str = "", context: dict 
         kind = _filter_value(config, "inject_expectation_type") or ""
         label = _type_label(kind) if kind else config.get("title") or (series[0].get("label") if series else "")
         glyph = next((icon for word, icon in _GLYPHS if word in kind.upper()), _GLYPH)
-        return outcomes_data([(label, *_status_counts(_buckets(series[0] if series else None)), [], "", "", [], {"icon": glyph})])
+        return outcomes_data(
+            [(label, *_status_counts(_buckets(series[0] if series else None)), [], "", "", [], {"icon": glyph})]
+        )
     counts = _by_label(series)
     if widget_type == "command-center":
         keys = sorted(counts, key=_gate_rank)
@@ -389,7 +423,20 @@ def _posture(native: dict, answer: object, *, base_url: str = "", context: dict 
     if widget_type == "exposure-score":
         # One outcome per bucket, as it comes.
         return outcomes_data(
-            [(_type_label(k), c["success"], c["failed"], c["pending"], [], "", "", [], _type_extras(k, colored=False)) for k, c in counts.items()]
+            [
+                (
+                    _type_label(k),
+                    c["success"],
+                    c["failed"],
+                    c["pending"],
+                    [],
+                    "",
+                    "",
+                    [],
+                    _type_extras(k, colored=False),
+                )
+                for k, c in counts.items()
+            ]
         )
     # A technique grid without its reference: the techniques tested, as OpenAEV labels them.
     return outcomes_data([(k, c["success"], c["failed"], c["pending"], []) for k, c in counts.items()])
@@ -432,7 +479,11 @@ async def read_reference(client) -> dict:
     patterns: list[dict] = []
     for page in range(_MAX_PATTERN_PAGES):
         answer = await request_json(
-            "POST", f"{base}/attack_patterns/search", client.headers, json_body={"page": page, "size": _PATTERN_PAGE}, what="OpenAEV"
+            "POST",
+            f"{base}/attack_patterns/search",
+            client.headers,
+            json_body={"page": page, "size": _PATTERN_PAGE},
+            what="OpenAEV",
         )
         content = answer.get("content") if isinstance(answer, dict) else None
         rows = [p for p in content if isinstance(p, dict)] if isinstance(content, list) else []
@@ -491,7 +542,10 @@ def _kill_chains(phases: list[dict]) -> list[dict]:
             "id": name,
             "label": _CHAIN_LABELS.get(name.lower(), name),
             "default": name == opening,
-            "groups": [{"id": p["id"], "label": p.get("name") or "-"} for p in sorted(by_chain[name], key=lambda p: p.get("order") or 0)],
+            "groups": [
+                {"id": p["id"], "label": p.get("name") or "-"}
+                for p in sorted(by_chain[name], key=lambda p: p.get("order") or 0)
+            ],
         }
         for name in names
     ]
@@ -514,11 +568,27 @@ def technique_matrix(native: dict, answer: object, reference: dict) -> dict:
             children.setdefault(pattern["parent"], []).append(pattern["id"])
     tops = [p for p in patterns.values() if not p.get("parent")]
     entries = [
-        {"id": p["id"], "label": p.get("name") or p["id"], "code": p.get("external_id"), "phases": p.get("phases") or [], "subIds": children.get(p["id"], [])}
+        {
+            "id": p["id"],
+            "label": p.get("name") or p["id"],
+            "code": p.get("external_id"),
+            "phases": p.get("phases") or [],
+            "subIds": children.get(p["id"], []),
+        }
         for p in tops
     ]
     items = [
-        (patterns[pid].get("name") or pid, got["success"], got["failed"], 0.0, [], "", pid, [], {"code": patterns[pid].get("external_id")})
+        (
+            patterns[pid].get("name") or pid,
+            got["success"],
+            got["failed"],
+            0.0,
+            [],
+            "",
+            pid,
+            [],
+            {"code": patterns[pid].get("external_id")},
+        )
         for pid, got in counts.items()
         if not patterns[pid].get("parent")
     ]
@@ -565,7 +635,9 @@ def injects_link(base_url: str, simulation: str, pattern_id: str) -> str | None:
     return link(base_url, f"/admin/simulations/{quote(simulation, safe='')}?query={encoded}")
 
 
-def attack_path(native: dict, answer: object, reference: dict, injects: object, *, base_url: str = "", exercise: object = None) -> dict:
+def attack_path(
+    native: dict, answer: object, reference: dict, injects: object, *, base_url: str = "", exercise: object = None
+) -> dict:
     """An attack path as OpenAEV draws it: the techniques its simulation's injects carry, each
     placed under every one of its kill chain phases (in their order), linked to the techniques of
     the injects that follow, and opening the simulation's injects on it; the simulation's dates."""
@@ -593,10 +665,28 @@ def attack_path(native: dict, answer: object, reference: dict, injects: object, 
         used.update({p["id"]: p for p in placed})
         got = counts.get(pattern_id, {})
         links = sorted(c for c in children if c in nodes and c != pattern_id and c in patterns)
-        extras = {"code": pattern.get("external_id"), "phases": [p["id"] for p in placed], "link": injects_link(base_url, simulation, pattern_id)}
-        items.append((pattern.get("name") or pattern_id, got.get("success", 0.0), got.get("failed", 0.0), 0.0, [], "", pattern_id, links, extras))
+        extras = {
+            "code": pattern.get("external_id"),
+            "phases": [p["id"] for p in placed],
+            "link": injects_link(base_url, simulation, pattern_id),
+        }
+        items.append(
+            (
+                pattern.get("name") or pattern_id,
+                got.get("success", 0.0),
+                got.get("failed", 0.0),
+                0.0,
+                [],
+                "",
+                pattern_id,
+                links,
+                extras,
+            )
+        )
     # The phases its techniques sit under, in their order (``sortKillChainPhase``: by order alone).
-    groups = [{"id": p["id"], "label": p.get("name") or "-"} for p in sorted(used.values(), key=lambda p: p.get("order") or 0)]
+    groups = [
+        {"id": p["id"], "label": p.get("name") or "-"} for p in sorted(used.values(), key=lambda p: p.get("order") or 0)
+    ]
     timeline = None
     if isinstance(exercise, dict):
         timeline = {"start": exercise.get("exercise_start_date"), "end": exercise.get("exercise_end_date")}
@@ -709,7 +799,13 @@ def _radar_color(label: object, index: int) -> str:
 
 
 #: What every OpenAEV chart shares: axis labels in the secondary text colour, no axis line, the legend below.
-_CHART = {"axisLabelColor": "muted", "hideAxisLines": True, "legendDisplay": "bottom", "niceTicks": True, "legendMarker": "square"}
+_CHART = {
+    "axisLabelColor": "muted",
+    "hideAxisLines": True,
+    "legendDisplay": "bottom",
+    "niceTicks": True,
+    "legendMarker": "square",
+}
 
 
 def _chart_preset(native: dict) -> dict | None:
@@ -805,7 +901,11 @@ _EXPECTATION_COLOR = "#0fbcff"
 _EXPECTATION_RESULTS: dict[str, dict[str, str]] = {
     "SUCCESS": {"PREVENTION": "Prevented", "DETECTION": "Detected", "VULNERABILITY": "Not vulnerable"},
     "FAILED": {"PREVENTION": "Not Prevented", "DETECTION": "Not Detected", "VULNERABILITY": "Vulnerable"},
-    "PARTIAL": {"PREVENTION": "Partially Prevented", "DETECTION": "Partially Detected", "VULNERABILITY": "Partially Vulnerable"},
+    "PARTIAL": {
+        "PREVENTION": "Partially Prevented",
+        "DETECTION": "Partially Detected",
+        "VULNERABILITY": "Partially Vulnerable",
+    },
     "PENDING": {"PREVENTION": "Pending", "DETECTION": "Pending", "VULNERABILITY": "Pending"},
 }
 _HUMAN_EXPECTATIONS = ("HUMAN_RESPONSE", "MANUAL", "ARTICLE", "CHALLENGE")
@@ -819,7 +919,13 @@ _STATUS_SEVERITY: dict[str, str] = {
     **dict.fromkeys(("INFO", "EXECUTING", "PENDING", "SCHEDULED"), "info"),
 }  # fmt: skip
 #: ``FINDING_TYPE_COLORS``: a finding type's chip.
-_FINDING_COLORS = {"CVE": "#f44336", "PortsScan": "#0fbcff", "IPAddress": "#00bcd4", "Hostname": "#9575cd", "Text": "#78909c"}
+_FINDING_COLORS = {
+    "CVE": "#f44336",
+    "PortsScan": "#0fbcff",
+    "IPAddress": "#00bcd4",
+    "Hostname": "#9575cd",
+    "Text": "#78909c",
+}
 _DATE_COLUMNS = frozenset({"base_created_at", "base_updated_at", "execution_date"})
 #: Where a row opens in OpenAEV (``ListNavigationHandler``); other entities do not open.
 _ROW_PATHS = {
@@ -841,10 +947,16 @@ def _number_entity(config: dict) -> str:
 def _expectation_status(row: dict) -> dict | None:
     status = str(row.get("inject_expectation_status") or "").upper()
     kind = str(row.get("inject_expectation_type") or "").upper()
-    label = _EXPECTATION_RESULTS.get(status, {}).get(kind) or (status.capitalize() if kind in _HUMAN_EXPECTATIONS and status else None)
+    label = _EXPECTATION_RESULTS.get(status, {}).get(kind) or (
+        status.capitalize() if kind in _HUMAN_EXPECTATIONS and status else None
+    )
     if not label:
         return None
-    return {"label": label, "color": _STATUS_SEVERITY.get(label.upper(), "neutral"), "icon": _EXPECTATION_ICONS.get(kind, "circle-question-mark")}
+    return {
+        "label": label,
+        "color": _STATUS_SEVERITY.get(label.upper(), "neutral"),
+        "icon": _EXPECTATION_ICONS.get(kind, "circle-question-mark"),
+    }
 
 
 def _list_cell(column: str, row: dict) -> object:
@@ -854,11 +966,18 @@ def _list_cell(column: str, row: dict) -> object:
         return {"label": str(value), "color": _FINDING_COLORS.get(str(value), "#607d8b")}
     if column == "inject_expectation_type" and value:
         key = str(value).upper()
-        return {"label": _EXPECTATION_LABELS.get(key, str(value)), "color": _EXPECTATION_COLOR, "icon": _EXPECTATION_ICONS.get(key, "circle-question-mark")}
+        return {
+            "label": _EXPECTATION_LABELS.get(key, str(value)),
+            "color": _EXPECTATION_COLOR,
+            "icon": _EXPECTATION_ICONS.get(key, "circle-question-mark"),
+        }
     if column == "inject_expectation_status":
         return _expectation_status(row)
     if column in ("status", "inject_status") and value:
-        return {"label": str(value).replace("_", " ").capitalize(), "color": _STATUS_SEVERITY.get(str(value).upper(), "neutral")}
+        return {
+            "label": str(value).replace("_", " ").capitalize(),
+            "color": _STATUS_SEVERITY.get(str(value).upper(), "neutral"),
+        }
     if isinstance(value, list):
         return ", ".join(str(v) for v in value if isinstance(v, str | int | float | bool))
     return value if isinstance(value, str | int | float | bool) else None
@@ -876,11 +995,19 @@ def _row_link(base_url: str, row: dict) -> str | None:
     if entity == "expectation-inject" and row.get("base_inject_side"):
         inject = quote(str(row["base_inject_side"]), safe="")
         simulation = row.get("base_simulation_side")
-        page = f"/admin/simulations/{quote(str(simulation), safe='')}/injects/{inject}" if simulation else f"/admin/atomic_testings/{inject}"
+        page = (
+            f"/admin/simulations/{quote(str(simulation), safe='')}/injects/{inject}"
+            if simulation
+            else f"/admin/atomic_testings/{inject}"
+        )
         return link(base_url, f"{page}?expectation_id={quote(str(row_id or ''), safe='')}")
     if entity == "inject" and row_id:
         simulation = row.get("base_simulation_side")
-        page = f"/admin/simulations/{quote(str(simulation), safe='')}/injects/{quote(str(row_id), safe='')}" if simulation else f"/admin/atomic_testings/{quote(str(row_id), safe='')}"
+        page = (
+            f"/admin/simulations/{quote(str(simulation), safe='')}/injects/{quote(str(row_id), safe='')}"
+            if simulation
+            else f"/admin/atomic_testings/{quote(str(row_id), safe='')}"
+        )
         return link(base_url, page)
     if entity == "vulnerable-endpoint" and row.get("vulnerable_endpoint_id"):
         return link(base_url, f"/admin/assets/{quote(str(row['vulnerable_endpoint_id']), safe='')}")
@@ -900,7 +1027,11 @@ def _row_icon(row: dict) -> str | None:
 
 def list_rows(native: dict, answer: dict, base_url: str = "") -> dict:
     """OpenAEV's list widget: its configured columns, typed as it renders them, a leading icon and a link per row."""
-    entities = [e for e in answer.get("es_datas") or [] if isinstance(e, dict)] if isinstance(answer.get("es_datas"), list) else []
+    entities = (
+        [e for e in answer.get("es_datas") or [] if isinstance(e, dict)]
+        if isinstance(answer.get("es_datas"), list)
+        else []
+    )
     configured = [c for c in native["widget_config"].get("columns") or [] if isinstance(c, str)]
     names = configured or ["base_representative"]
     columns = [(c, c.removeprefix("base_").replace("_", " ").capitalize(), _column_kind(c)) for c in names]
@@ -925,7 +1056,6 @@ def _preset(native: dict) -> dict | None:
     return outcome_presentation(native) or _chart_preset(native)
 
 
-
 def presentation(native: dict) -> dict | None:
     """OpenAEV's look of a widget type as a visualization's options (``dashboard_live.presentation_of``), its
     title written as OpenAEV writes it: in letter-spaced capitals (``WidgetTitle``), and nothing to show said
@@ -942,7 +1072,11 @@ def presentation(native: dict) -> dict | None:
         if view is None:
             return None
         preset = {"view": view, "options": {}}
-    return {**preset, "options": {**preset["options"], "titleStyle": "caps", "emptyMessage": "display", "accentColor": "brand"}}
+    return {
+        **preset,
+        "options": {**preset["options"], "titleStyle": "caps", "emptyMessage": "display", "accentColor": "brand"},
+    }
+
 
 def normalize(native: dict, answer: object, base_url: str = "", *, time_range: str | None = None) -> dict:
     """The closed shape of an OpenAEV ad hoc answer (row links from *base_url*); a number says what it counts
@@ -977,7 +1111,10 @@ def normalize(native: dict, answer: object, base_url: str = "", *, time_range: s
             labels = [_bucket_label(b) for b in buckets]
             item_colors = _breakdown_colors(native, labels, colors[0] if colors else None)
             return distribution_data(
-                [(label, b.get("value"), {"key": b.get("key"), "color": color}) for b, label, color in zip(buckets, labels, item_colors, strict=True)]
+                [
+                    (label, b.get("value"), {"key": b.get("key"), "color": color})
+                    for b, label, color in zip(buckets, labels, item_colors, strict=True)
+                ]
             )
         return series_data(
             [
@@ -1005,17 +1142,29 @@ async def _read_list(client, kind: str, path: str, fields: tuple[str, ...], limi
     if cached is not None:
         return cached.get("rows") or []
     answer = await request_json("GET", f"{client.base_url}{_prefix(client)}{path}", client.headers, what="OpenAEV")
-    rows = [{f: text(row.get(f), 160) for f in fields} for row in (answer if isinstance(answer, list) else [])[:limit] if isinstance(row, dict)]
+    rows = [
+        {f: text(row.get(f), 160) for f in fields}
+        for row in (answer if isinstance(answer, list) else [])[:limit]
+        if isinstance(row, dict)
+    ]
     await _cache_set(key, {"rows": rows}, ttl=REFERENCE_SECONDS)
     return rows
 
 
 async def read_exercise(client, simulation: str) -> dict:
     """A simulation's start and end, as an attack path draws them (``GET /exercises/{id}``)."""
-    answer = await request_json("GET", f"{client.base_url}{_prefix(client)}/exercises/{quote(simulation, safe='')}", client.headers, what="OpenAEV")
+    answer = await request_json(
+        "GET",
+        f"{client.base_url}{_prefix(client)}/exercises/{quote(simulation, safe='')}",
+        client.headers,
+        what="OpenAEV",
+    )
     if not isinstance(answer, dict):
         raise LiveError("upstream_error")
-    return {"exercise_start_date": answer.get("exercise_start_date"), "exercise_end_date": answer.get("exercise_end_date")}
+    return {
+        "exercise_start_date": answer.get("exercise_start_date"),
+        "exercise_end_date": answer.get("exercise_end_date"),
+    }
 
 
 async def fetch(client, request: LiveRequest) -> dict:
@@ -1036,7 +1185,16 @@ async def fetch(client, request: LiveRequest) -> dict:
     data = request_json("POST", f"{client.base_url}{path}", client.headers, json_body=body, what="OpenAEV")
     if widget_type in ("command-center", "average"):
         name, read = (
-            ("platforms", _read_list(client, "platforms", "/security_platforms", ("asset_id", "asset_name", "security_platform_type"), 500))
+            (
+                "platforms",
+                _read_list(
+                    client,
+                    "platforms",
+                    "/security_platforms",
+                    ("asset_id", "asset_name", "security_platform_type"),
+                    500,
+                ),
+            )
             if widget_type == "command-center"
             else ("domains", _read_list(client, "domains", "/domains", ("domain_id", "domain_name"), 200))
         )
@@ -1044,14 +1202,18 @@ async def fetch(client, request: LiveRequest) -> dict:
         if isinstance(answer, BaseException):
             raise answer
         # Without its platforms, the command center orbits its sample set; without the domains, the cards are those with data.
-        return _posture(native, answer, base_url=client.base_url, context={} if isinstance(extra, BaseException) else {name: extra})
+        return _posture(
+            native, answer, base_url=client.base_url, context={} if isinstance(extra, BaseException) else {name: extra}
+        )
     if widget_type not in _TECHNIQUE_TYPES:
         return normalize(native, await data, client.base_url, time_range=body["widget_config"].get("time_range"))
     reads = [data, read_reference(client)]
     if path_request is not None:
         simulation = _filter_value(native["widget_config"], "base_simulation_side") or ""
         reads += [
-            request_json("POST", f"{client.base_url}{path_request[0]}", client.headers, json_body=path_request[1], what="OpenAEV"),
+            request_json(
+                "POST", f"{client.base_url}{path_request[0]}", client.headers, json_body=path_request[1], what="OpenAEV"
+            ),
             read_exercise(client, simulation),
         ]
     answer, reference, *rest = await asyncio.gather(*reads, return_exceptions=True)
@@ -1064,7 +1226,14 @@ async def fetch(client, request: LiveRequest) -> dict:
                 # Its techniques cannot be placed or linked: a failure, never a coverage passed off as the path.
                 raise failed if isinstance(failed, LiveError) else LiveError("upstream_error")
         # Without the simulation's dates, the path is drawn without them.
-        return attack_path(native, answer, reference, injects, base_url=client.base_url, exercise=None if isinstance(exercise, BaseException) else exercise)
+        return attack_path(
+            native,
+            answer,
+            reference,
+            injects,
+            base_url=client.base_url,
+            exercise=None if isinstance(exercise, BaseException) else exercise,
+        )
     if isinstance(reference, BaseException):
         # Without the kill chains, the techniques tested are listed alone.
         return normalize(native, answer)

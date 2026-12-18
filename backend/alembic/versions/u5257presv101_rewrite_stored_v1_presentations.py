@@ -83,8 +83,26 @@ _HORIZONTAL_SPACE_RE = re.compile(r"[ \t\r\f\v]+")
 #: HTML elements that start a new line of words when the fragment is flattened.
 _HTML_BLOCK_TAGS = frozenset(
     {
-        "p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6",
-        "tr", "table", "blockquote", "pre", "section", "article", "header", "footer",
+        "p",
+        "div",
+        "br",
+        "li",
+        "ul",
+        "ol",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "tr",
+        "table",
+        "blockquote",
+        "pre",
+        "section",
+        "article",
+        "header",
+        "footer",
     }
 )
 #: HTML elements whose content is code or an embed, never the author's words.
@@ -111,7 +129,6 @@ def is_retired_slide(slide: Mapping[str, Any]) -> bool:
     if is_retired_layout(layout):
         return True
     return layout == V1_DASHBOARD_LAYOUT and not (_V2_DASHBOARD_FIELDS & set(slide))
-
 
 
 # ── Reading v1 values ────────────────────────────────────────────────────────
@@ -404,7 +421,9 @@ def upgrade_spec(spec: Any) -> Any:
 
 #: Anything that may need a rewrite: a slide wearing a v1 layout id (the v1
 #: ``dashboard`` shape is told apart in Python), or the retired theme name.
-_CANDIDATE_PATTERN = '"layout": ?"(two_columns|comparison|generic|dashboard)"|"theme": ?" *[Ff][Ii][Ll][Ii][Gg][Rr][Aa][Nn] *"'
+_CANDIDATE_PATTERN = (
+    '"layout": ?"(two_columns|comparison|generic|dashboard)"|"theme": ?" *[Ff][Ii][Ll][Ii][Gg][Rr][Aa][Nn] *"'
+)
 
 
 def _is_retired_theme(value: object) -> bool:

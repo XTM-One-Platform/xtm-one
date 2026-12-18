@@ -125,10 +125,20 @@ async def test_the_poller_skips_the_bot_post_and_keeps_the_typed_message(store):
         await handlers["send_teams_bot_channel_message"](team_id=TEAM, channel_id=CHANNEL, message="digest")
     listing = {
         "value": [
-            {"id": "1700000000000", "messageType": "message", "createdDateTime": "2026-09-27T10:00:00Z",
-             "from": {"application": {"id": "client-abc"}}, "body": {"content": "digest"}},
-            {"id": "1700000000999", "messageType": "message", "createdDateTime": "2026-09-27T10:01:00Z",
-             "from": {"user": {"id": "u-1"}}, "body": {"content": "typed"}},
+            {
+                "id": "1700000000000",
+                "messageType": "message",
+                "createdDateTime": "2026-09-27T10:00:00Z",
+                "from": {"application": {"id": "client-abc"}},
+                "body": {"content": "digest"},
+            },
+            {
+                "id": "1700000000999",
+                "messageType": "message",
+                "createdDateTime": "2026-09-27T10:01:00Z",
+                "from": {"user": {"id": "u-1"}},
+                "body": {"content": "typed"},
+            },
         ]
     }
     wf = SimpleNamespace(id=POSTING)
@@ -136,7 +146,9 @@ async def test_the_poller_skips_the_bot_post_and_keeps_the_typed_message(store):
     assert [e["message_id"] for e in events] == ["1700000000999"]
     other = SimpleNamespace(id=OTHER)
     events = await event_poller._poll_microsoft_teams("tok", [f"{TEAM}:{CHANNEL}"], other, store, _Http(listing))
-    assert [e["message_id"] for e in events] == ["1700000000000", "1700000000999"], "another assignment still runs on it"
+    assert [e["message_id"] for e in events] == ["1700000000000", "1700000000999"], (
+        "another assignment still runs on it"
+    )
 
 
 async def test_a_bot_post_outside_an_assignment_run_is_not_recorded(store):

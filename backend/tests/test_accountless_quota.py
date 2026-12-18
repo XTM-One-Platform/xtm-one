@@ -118,9 +118,7 @@ async def _private_session():
 def _per_user_counters(redis: _FakeRedis) -> list[str]:
     """Every usage counter that belongs to somebody - none may appear."""
     return [
-        key
-        for key in redis.store
-        if key.startswith(_USAGE_PREFIX) and not key.startswith(f"{_USAGE_PREFIX}_global:")
+        key for key in redis.store if key.startswith(_USAGE_PREFIX) and not key.startswith(f"{_USAGE_PREFIX}_global:")
     ]
 
 
@@ -156,9 +154,7 @@ def platform(request, monkeypatch):
     _use_store(monkeypatch, redis)
     monkeypatch.setattr(config.settings, "platform_mode", request.param)
     if request.param == "xtm_one":
-        monkeypatch.setattr(
-            quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": LIMIT})
-        )
+        monkeypatch.setattr(quota_module, "get_xtm_agentic_ceilings", AsyncMock(return_value={"daily": LIMIT}))
         period = "daily"
     else:
         monkeypatch.setattr(
@@ -183,9 +179,7 @@ def xtm_one_store_down(monkeypatch):
     monkeypatch.setattr(config.settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(config.settings, "quota_fail_mode", "open")
     monkeypatch.setattr(config.settings, "_environment_fields", frozenset({"quota_fail_mode"}))
-    monkeypatch.setattr(
-        quota_module, "redis_client", AsyncMock(side_effect=ConnectionError("quota store unreachable"))
-    )
+    monkeypatch.setattr(quota_module, "redis_client", AsyncMock(side_effect=ConnectionError("quota store unreachable")))
     return redis
 
 
@@ -432,9 +426,7 @@ async def test_xtm_one_refuses_a_chat_turn_with_no_account_while_the_store_is_do
 
 
 @_CHAT_ENTRY_POINTS
-async def test_a_chat_turn_with_no_account_that_reached_no_model_gets_its_charge_back(
-    platform, monkeypatch, run_turn
-):
+async def test_a_chat_turn_with_no_account_that_reached_no_model_gets_its_charge_back(platform, monkeypatch, run_turn):
     monkeypatch.setattr(
         "app.llm.router.get_llm_for_user",
         AsyncMock(side_effect=ValueError("No LLM provider is configured")),
@@ -924,9 +916,7 @@ async def test_an_assignment_run_with_no_user_is_refused_at_the_ceiling(platform
     assert _count(platform.redis, platform.ceiling_key) == LIMIT
 
 
-async def test_xtm_one_fails_an_assignment_run_with_no_user_while_the_store_is_down(
-    xtm_one_store_down, monkeypatch
-):
+async def test_xtm_one_fails_an_assignment_run_with_no_user_while_the_store_is_down(xtm_one_store_down, monkeypatch):
     run, assignment, agent = _accountless_run()
     engine = _engine(monkeypatch, run, assignment, agent)
 

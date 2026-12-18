@@ -85,7 +85,10 @@ def _view(world: Image.Image, t: float, *, still: bool = False) -> np.ndarray:
     k = 1.0 if still else _scale(t)
     cx, cy = ANCHOR
     canvas = world.transform(
-        world.size, Image.Transform.AFFINE, (1 / k, 0, cx * (1 - 1 / k), 0, 1 / k, cy * (1 - 1 / k)), resample=Image.Resampling.BILINEAR
+        world.size,
+        Image.Transform.AFFINE,
+        (1 / k, 0, cx * (1 - 1 / k), 0, 1 / k, cy * (1 - 1 / k)),
+        resample=Image.Resampling.BILINEAR,
     )
     frame = Image.new("RGB", FRAME, (20, 24, 36))
     frame.paste(canvas, (BOX[0], BOX[1]))
@@ -98,7 +101,9 @@ def _view(world: Image.Image, t: float, *, still: bool = False) -> np.ndarray:
     return np.asarray(frame)
 
 
-def _take(tmp_path, world: Image.Image, *, transform: bool = False, still: bool = False) -> tuple[list[tuple[float, str]], list[dict]]:
+def _take(
+    tmp_path, world: Image.Image, *, transform: bool = False, still: bool = False
+) -> tuple[list[tuple[float, str]], list[dict]]:
     """The keyframes the screencast hands over and the scroll step's event with its log, as the recorder keeps them:
     the window never moves, the canvas under the wheel logged with each turn of it."""
     frames = []
@@ -126,7 +131,14 @@ def _take(tmp_path, world: Image.Image, *, transform: bool = False, still: bool 
         "at": list(CURSOR),
         "ticks": ticks,
     }
-    event = {"step": 1, "action": "scroll", "ok": True, "t0": START, "t1": END, "scrolls": [{"t": [LOG_FROM, LOG_TO], "samples": samples, "surface": surface}]}
+    event = {
+        "step": 1,
+        "action": "scroll",
+        "ok": True,
+        "t0": START,
+        "t1": END,
+        "scrolls": [{"t": [LOG_FROM, LOG_TO], "samples": samples, "surface": surface}],
+    }
     return frames, [event]
 
 
@@ -166,10 +178,16 @@ def test_a_canvas_zoomed_by_the_wheel_plays_at_the_take_s_60_fps(tmp_path, trans
         error = float(np.abs(_graph(shown) - _graph(expected)).mean())
         held = next(frame for when, frame in reversed(frames) if when <= t)
         stepped = float(np.abs(_graph(_decoded(tmp_path, held)) - _graph(expected)).mean())
-        assert error < 3.0 and error <= stepped + 0.5, f"the frame at {t:.3f} s is the graph zoomed {_scale(t):.3f}x: {error:.2f}"
-        assert stepped < 6.0 or error < 0.25 * stepped, f"the frame at {t:.3f} s holds its keyframe: {error:.2f} / {stepped:.2f}"
+        assert error < 3.0 and error <= stepped + 0.5, (
+            f"the frame at {t:.3f} s is the graph zoomed {_scale(t):.3f}x: {error:.2f}"
+        )
+        assert stepped < 6.0 or error < 0.25 * stepped, (
+            f"the frame at {t:.3f} s holds its keyframe: {error:.2f} / {stepped:.2f}"
+        )
         # The toolbar over the canvas and the header above it stand still.
-        assert np.abs(shown[y0:y1, x0:x1] - expected[y0:y1, x0:x1].astype(np.int16)).mean() < 3.0, f"the toolbar at {t:.3f} s"
+        assert np.abs(shown[y0:y1, x0:x1] - expected[y0:y1, x0:x1].astype(np.int16)).mean() < 3.0, (
+            f"the toolbar at {t:.3f} s"
+        )
         assert np.abs(shown[: BOX[1]] - expected[: BOX[1]].astype(np.int16)).mean() < 3.0, f"the header at {t:.3f} s"
     previous = None
     for t, name in during:
@@ -180,7 +198,10 @@ def test_a_canvas_zoomed_by_the_wheel_plays_at_the_take_s_60_fps(tmp_path, trans
         previous = shown
     rate = scroll_pacing.take_rate(events, captured_frames=len(frames), duration=3.5)
     assert (rate.fps, rate.scrolls, rate.paced, rate.steps) == (60.0, True, True, False)
-    assert rate.words() == f"scrolls at 60 fps ({round(60 - scroll['painted'])} frames a second synthesised between keyframes)"
+    assert (
+        rate.words()
+        == f"scrolls at 60 fps ({round(60 - scroll['painted'])} frames a second synthesised between keyframes)"
+    )
 
 
 def test_a_wheel_over_a_canvas_that_zoomed_nothing_moves_nothing(tmp_path):
@@ -193,7 +214,13 @@ def test_a_wheel_over_a_canvas_that_zoomed_nothing_moves_nothing(tmp_path):
     rate = scroll_pacing.take_rate(events, captured_frames=len(frames), duration=3.5)
     assert (rate.scrolls, rate.steps, rate.words()) == (False, False, "2.3 fps painted")
     # A scroll step that moved no scroller, logged before a canvas was looked for: it may have zoomed one.
-    legacy = [{"step": 1, "action": "scroll", "scrolls": [{"painted": 2.1, "fps": 2.1, "paced": False, "why": scroll_pacing.DID_NOT_MOVE}]}]
+    legacy = [
+        {
+            "step": 1,
+            "action": "scroll",
+            "scrolls": [{"painted": 2.1, "fps": 2.1, "paced": False, "why": scroll_pacing.DID_NOT_MOVE}],
+        }
+    ]
     assert scroll_pacing.take_rate(legacy, captured_frames=8, duration=3.5).steps
     # A wheel over a page with no canvas that moved nothing moves nothing too.
     samples = [[0.1 * i, 0, 0, []] for i in range(10)]
@@ -351,7 +378,9 @@ async def test_a_wheel_over_no_canvas_turns_as_before(clock):
 
     page.evaluate = nothing
     recorder = _recorder(page, 60)
-    step = parse_take_script(validate_take_script({"steps": [{"action": "scroll", "by": 600, "seconds": 0.5}]})).steps[0]
+    step = parse_take_script(validate_take_script({"steps": [{"action": "scroll", "by": 600, "seconds": 0.5}]})).steps[
+        0
+    ]
     await recorder._scroll(step)
     [logged] = recorder.scrolls
     assert logged["surface"] is None
@@ -364,10 +393,38 @@ async def test_a_wheel_over_no_canvas_turns_as_before(clock):
 def _events() -> list[dict]:
     return [
         {"step": 0, "action": "goto"},
-        {"step": 1, "action": "scroll", "scrolls": [{"scroller": "canvas", "painted": 2.13, "fps": 60.0, "paced": True}]},
-        {"step": 2, "action": "click", "scrolls": [{"scroller": "window", "painted": 31.0, "fps": 31.0, "paced": False, "why": "painted at its rate"}]},
-        {"step": 3, "action": "scroll", "scrolls": [{"scroller": "element", "painted": 2.4, "fps": 2.4, "paced": False, "why": "two scrollers moved at once"}]},
-        {"step": 4, "action": "scroll", "scrolls": [{"scroller": "window", "painted": 2.0, "fps": 2.0, "paced": False, "why": scroll_pacing.NOTHING_MOVED}]},
+        {
+            "step": 1,
+            "action": "scroll",
+            "scrolls": [{"scroller": "canvas", "painted": 2.13, "fps": 60.0, "paced": True}],
+        },
+        {
+            "step": 2,
+            "action": "click",
+            "scrolls": [
+                {"scroller": "window", "painted": 31.0, "fps": 31.0, "paced": False, "why": "painted at its rate"}
+            ],
+        },
+        {
+            "step": 3,
+            "action": "scroll",
+            "scrolls": [
+                {
+                    "scroller": "element",
+                    "painted": 2.4,
+                    "fps": 2.4,
+                    "paced": False,
+                    "why": "two scrollers moved at once",
+                }
+            ],
+        },
+        {
+            "step": 4,
+            "action": "scroll",
+            "scrolls": [
+                {"scroller": "window", "painted": 2.0, "fps": 2.0, "paced": False, "why": scroll_pacing.NOTHING_MOVED}
+            ],
+        },
     ]
 
 
@@ -412,7 +469,14 @@ async def test_record_browser_demo_s_answer_names_each_scroll_step_s_painted_rat
     monkeypatch.setattr(tool, "async_session", session)
     _definitions, executor = tool.build_video_studio_tools(None, str(user_id))
     answer = await executor.execute_tool(
-        ToolCall(id="c1", name="get_video_recording", arguments={"recording_id": str(take.id), "include_contact_sheet": False})
+        ToolCall(
+            id="c1",
+            name="get_video_recording",
+            arguments={"recording_id": str(take.id), "include_contact_sheet": False},
+        )
     )
     assert "scrolls at 60 fps (58 frames a second synthesised between keyframes)" in answer.content
-    assert "Scroll steps: step 1 (scroll) zoomed a canvas: painted at 2.1 fps, drawn again from its keyframes at 60 fps." in answer.content
+    assert (
+        "Scroll steps: step 1 (scroll) zoomed a canvas: painted at 2.1 fps, drawn again from its keyframes at 60 fps."
+        in answer.content
+    )

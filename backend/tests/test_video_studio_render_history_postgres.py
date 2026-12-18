@@ -71,8 +71,14 @@ async def test_a_video_s_history_and_the_estimates_errors_are_read_from_the_data
     # Newest first: its second render (estimated from the video's own), its first (from the platform's medians), and
     # a render of another estimate model that no error is read from.
     stale = {**second.as_dict(), "model": render_preflight.ESTIMATE_MODEL - 1}
-    rows = [(again, {**second.as_dict(), "costs_from": "video"}), (_measured(film), first.as_dict()), (_measured(film), stale)]
-    async with scratch_database("video_history", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    rows = [
+        (again, {**second.as_dict(), "costs_from": "video"}),
+        (_measured(film), first.as_dict()),
+        (_measured(film), stale),
+    ]
+    async with scratch_database(
+        "video_history", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         async with scratch.sessions() as db:
             video, other, ids = await _seed(db, renders=rows)
         async with scratch.sessions() as db:
@@ -85,15 +91,25 @@ async def test_a_video_s_history_and_the_estimates_errors_are_read_from_the_data
             from_platform = await render_history.estimate_errors(db, "ultra", shape=SHAPE, costs_from="platform")
             assert [item.render for item in from_platform] == [str(ids[1])]
             # Another shape, another quality: nothing.
-            assert await render_history.estimate_errors(db, "ultra", shape=Shape.of(4, 9, CEILING), costs_from="video") == ()
+            assert (
+                await render_history.estimate_errors(db, "ultra", shape=Shape.of(4, 9, CEILING), costs_from="video")
+                == ()
+            )
             assert await render_history.estimate_errors(db, "high", shape=SHAPE, costs_from="video") == ()
             rates = await render_preflight.rates_of(
-                db, "ultra", contended_pages=False, video_id=video.id, shape=SHAPE, scene_types={name for *_t, name in film.scenes}
+                db,
+                "ultra",
+                contended_pages=False,
+                video_id=video.id,
+                shape=SHAPE,
+                scene_types={name for *_t, name in film.scenes},
             )
             assert rates.own is not None and rates.own.render_id == str(ids[0]) and rates.costs_from == "video"
             assert [item.render for item in rates.errors] == [str(ids[0])]
             # Another video, priced from the platform's history: corrected by the platform-priced estimate's error alone.
-            elsewhere = await render_preflight.rates_of(db, "ultra", contended_pages=False, video_id=other.id, shape=SHAPE)
+            elsewhere = await render_preflight.rates_of(
+                db, "ultra", contended_pages=False, video_id=other.id, shape=SHAPE
+            )
             assert elsewhere.own is None and elsewhere.priced == "platform"
             assert [item.render for item in elsewhere.errors] == [str(ids[1])]
 
@@ -102,7 +118,9 @@ async def test_a_malformed_row_never_drops_the_history():
     film = _film()
     said = _estimate(film, None).as_dict()
     broken = {**_measured(film), "pages": "eight", "cpus": {"many": True}}
-    async with scratch_database("video_history_bad", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "video_history_bad", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         async with scratch.sessions() as db:
             video, _other, ids = await _seed(db, renders=[(broken, said), (_measured(film), said)])
         async with scratch.sessions() as db:

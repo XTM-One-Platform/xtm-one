@@ -435,7 +435,12 @@ _BACKEND = Path(__file__).resolve().parents[1]
 # What renders memory for a system prompt. A new caller renders memory into a
 # prompt nobody has fenced yet: fence it with ``wrap_memory`` and list it here.
 _MEMORY_RENDERERS = frozenset(
-    {"format_memory_for_prompt", "format_user_memory_for_prompt", "load_persistent_context", "format_persistent_context"}
+    {
+        "format_memory_for_prompt",
+        "format_user_memory_for_prompt",
+        "load_persistent_context",
+        "format_persistent_context",
+    }
 )
 _FENCED_PATHS = {
     "app/services/agent_chat.py",

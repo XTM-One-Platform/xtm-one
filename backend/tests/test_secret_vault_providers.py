@@ -90,7 +90,9 @@ def memory_vaults(monkeypatch):
     return MemoryVault.stores
 
 
-def _db_config(name: str = "corp", *, grants: Any = None, enabled: bool = True, browsable: bool = False, **settings: str):
+def _db_config(
+    name: str = "corp", *, grants: Any = None, enabled: bool = True, browsable: bool = False, **settings: str
+):
     return database_config(
         name=name,
         type="hashicorp",
@@ -307,12 +309,18 @@ async def test_the_route_check_reads_the_callers_groups_only_when_a_group_is_gra
 
 def test_an_edit_may_not_repoint_an_entity_keeping_a_reference_outside_the_editors_grant(memory_vaults):
     _apply(_db_config(grants=[{"principal": "group", "id": SOC_GROUP, "paths": ["secret/soc"]}]))
-    row = SimpleNamespace(id=str(uuid.uuid4()), api_key_enc=encrypt_value("vault://corp/secret/admin/root#token"), client_secret_enc=None)
+    row = SimpleNamespace(
+        id=str(uuid.uuid4()), api_key_enc=encrypt_value("vault://corp/secret/admin/root#token"), client_secret_enc=None
+    )
     row.__tablename__ = "integrations"
     problem = vault.retained_reference_writer_problem(row, principal=ALICE_PRINCIPAL)
-    assert problem is not None and problem.startswith("api_key holds a reference to vault provider 'corp', you may not write")
+    assert problem is not None and problem.startswith(
+        "api_key holds a reference to vault provider 'corp', you may not write"
+    )
     assert vault.retained_reference_writer_problem(row, replaced={"api_key_enc"}, principal=ALICE_PRINCIPAL) is None
-    granted = SimpleNamespace(id=row.id, api_key_enc=encrypt_value("vault://corp/secret/soc/x#k"), client_secret_enc=None)
+    granted = SimpleNamespace(
+        id=row.id, api_key_enc=encrypt_value("vault://corp/secret/soc/x#k"), client_secret_enc=None
+    )
     granted.__tablename__ = "integrations"
     assert vault.retained_reference_writer_problem(granted, principal=ALICE_PRINCIPAL) is None
 
@@ -409,7 +417,9 @@ async def test_a_provider_that_is_not_browsable_is_picked_by_typing_its_path(soc
 
     _apply(_db_config(grants=[{"principal": "group", "id": SOC_GROUP, "paths": ["secret/soc"]}], browsable=False))
     with pytest.raises(HTTPException) as refused:
-        await list_picker_secrets(name="corp", request=None, prefix="", page_token=None, page_size=100, user=_user(ALICE), db=None)
+        await list_picker_secrets(
+            name="corp", request=None, prefix="", page_token=None, page_size=100, user=_user(ALICE), db=None
+        )
     assert refused.value.status_code == 403
 
 
@@ -498,11 +508,23 @@ async def test_the_provider_list_says_which_credentials_are_set_never_their_valu
 
 def _provider_row(name: str, grants: list[dict[str, Any]]) -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), name=name, display_name=name.title(), type="hashicorp",
+        id=uuid.uuid4(),
+        name=name,
+        display_name=name.title(),
+        type="hashicorp",
         settings={"address": "https://vault.example.com", "auth_method": "token"},
-        credentials_enc=store.encrypt_credentials({"TOKEN": SECRET_VALUE}), enabled=True, grants=grants,
-        browsable=False, cache_seconds=None, last_check_at=None, last_check_ok=None, last_check_reason=None,
-        last_check_detail=None, created_at=None, updated_at=None, updated_by_id=None,
+        credentials_enc=store.encrypt_credentials({"TOKEN": SECRET_VALUE}),
+        enabled=True,
+        grants=grants,
+        browsable=False,
+        cache_seconds=None,
+        last_check_at=None,
+        last_check_ok=None,
+        last_check_reason=None,
+        last_check_detail=None,
+        created_at=None,
+        updated_at=None,
+        updated_by_id=None,
     )
 
 
@@ -538,7 +560,12 @@ async def test_the_provider_list_names_the_grants_of_every_provider_in_one_read(
     monkeypatch.setattr(routes, "_user_names", _no_users)
     listed = await routes.list_secret_vaults(db=_RowsDB())
 
-    assert calls == [[{"principal": "group", "id": SOC_GROUP, "paths": []}, {"principal": "user", "id": ALICE, "paths": ["secret/x"]}]]
+    assert calls == [
+        [
+            {"principal": "group", "id": SOC_GROUP, "paths": []},
+            {"principal": "user", "id": ALICE, "paths": ["secret/x"]},
+        ]
+    ]
     assert [[grant.label for grant in provider.grants] for provider in listed.providers] == [["SOC"], ["Alice"], []]
 
 
@@ -664,7 +691,9 @@ async def test_a_test_that_times_out_names_the_step_that_was_running(memory_vaul
 
 
 async def test_a_configuration_it_cannot_use_fails_the_first_step(monkeypatch):
-    config = database_config(name="corp", type="hashicorp", settings={"address": "ftp://vault"}, credentials={"token": "t"})
+    config = database_config(
+        name="corp", type="hashicorp", settings={"address": "ftp://vault"}, credentials={"token": "t"}
+    )
     report = await run_connection_test(config)
     assert report.steps[0].step == "configuration" and report.steps[0].ok is False
     assert "http(s) URL" in report.steps[0].detail
@@ -679,7 +708,10 @@ def _hashicorp(handler, **settings: str):
     from app.services.vault.hashicorp import HashiCorpVaultProvider
 
     config = database_config(
-        name="corp", type="hashicorp", settings={"address": "https://vault.example.com", **settings}, credentials={"token": "hvs.t"}
+        name="corp",
+        type="hashicorp",
+        settings={"address": "https://vault.example.com", **settings},
+        credentials={"token": "hvs.t"},
     )
     provider = HashiCorpVaultProvider(config)
     provider._client = httpx.AsyncClient(base_url=provider.address, transport=httpx.MockTransport(handler))
@@ -693,11 +725,18 @@ async def test_hashicorp_lists_its_kv_mounts_at_the_top_then_the_metadata_of_a_f
         seen.append(f"{request.method} {request.url.path}?{request.url.query.decode()}")
         assert request.headers["X-Vault-Token"] == "hvs.t"
         if request.url.path == "/v1/sys/internal/ui/mounts":
-            return httpx.Response(200, json={"data": {"secret": {
-                "secret/": {"type": "kv", "options": {"version": "2"}},
-                "cubbyhole/": {"type": "cubbyhole"},
-                "pki/": {"type": "pki"},
-            }}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "secret": {
+                            "secret/": {"type": "kv", "options": {"version": "2"}},
+                            "cubbyhole/": {"type": "cubbyhole"},
+                            "pki/": {"type": "pki"},
+                        }
+                    }
+                },
+            )
         if request.url.path == "/v1/secret/metadata/xtm/":
             return httpx.Response(200, json={"data": {"keys": ["github", "teams/"]}})
         return httpx.Response(404)
@@ -706,7 +745,10 @@ async def test_hashicorp_lists_its_kv_mounts_at_the_top_then_the_metadata_of_a_f
     top = await provider.list_secrets("")
     assert [(entry.path, entry.folder) for entry in top.entries] == [("secret/", True)]
     folder = await provider.list_secrets("secret/xtm/")
-    assert [(entry.path, entry.folder) for entry in folder.entries] == [("secret/xtm/teams/", True), ("secret/xtm/github", False)]
+    assert [(entry.path, entry.folder) for entry in folder.entries] == [
+        ("secret/xtm/teams/", True),
+        ("secret/xtm/github", False),
+    ]
     assert "GET /v1/secret/metadata/xtm/?list=true" in seen
     assert (await provider.list_secrets("secret/empty")).entries == []
     assert await provider.mounts() == [{"path": "secret", "version": "2"}]
@@ -723,7 +765,10 @@ def test_a_database_hashicorp_provider_needs_the_credential_its_method_reads(set
     from app.services.vault.hashicorp import HashiCorpVaultProvider
 
     config = database_config(
-        name="corp", type="hashicorp", settings={"address": "https://vault.example.com", **settings}, credentials=credentials
+        name="corp",
+        type="hashicorp",
+        settings={"address": "https://vault.example.com", **settings},
+        credentials=credentials,
     )
     with pytest.raises(VaultConfigError) as exc:
         HashiCorpVaultProvider(config)
@@ -739,7 +784,10 @@ def _onepassword(handler):
     from app.services.vault.onepassword import OnePasswordVaultProvider
 
     config = database_config(
-        name="op", type="onepassword", settings={"address": "https://connect.example.com"}, credentials={"token": "ops.t"}
+        name="op",
+        type="onepassword",
+        settings={"address": "https://connect.example.com"},
+        credentials={"token": "ops.t"},
     )
     provider = OnePasswordVaultProvider(config)
     provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -753,7 +801,9 @@ def _connect_handler(seen: list[str] | None = None):
         assert request.headers["Authorization"] == "Bearer ops.t"
         path = request.url.path
         if path == "/v1/vaults":
-            return httpx.Response(200, json=[{"id": _OP_VAULT, "name": "Engineering"}, {"id": "x" * 26, "name": "Private"}])
+            return httpx.Response(
+                200, json=[{"id": _OP_VAULT, "name": "Engineering"}, {"id": "x" * 26, "name": "Private"}]
+            )
         if path == f"/v1/vaults/{_OP_VAULT}":
             return httpx.Response(200, json={"id": _OP_VAULT, "name": "Engineering"})
         if path == f"/v1/vaults/{_OP_VAULT}/items":
@@ -763,16 +813,42 @@ def _connect_handler(seen: list[str] | None = None):
                 items = [item for item in items if f'title eq "{item["title"]}"' == wanted]
             return httpx.Response(200, json=items)
         if path == f"/v1/vaults/{_OP_VAULT}/items/{_OP_ITEM}":
-            return httpx.Response(200, json={"id": _OP_ITEM, "title": "Entra demo", "fields": [
-                {"id": "username", "label": "username", "purpose": "USERNAME", "value": "demo@example.test"},
-                {"id": "password", "label": "password", "purpose": "PASSWORD", "type": "CONCEALED", "value": "pw"},
-                {"id": "TOTP_k3j", "label": "one-time password", "type": "OTP", "value": _OP_SEED, "totp": "123456"},
-                {"id": "notesPlain", "label": "notesPlain", "purpose": "NOTES"},
-            ]})
+            return httpx.Response(
+                200,
+                json={
+                    "id": _OP_ITEM,
+                    "title": "Entra demo",
+                    "fields": [
+                        {"id": "username", "label": "username", "purpose": "USERNAME", "value": "demo@example.test"},
+                        {
+                            "id": "password",
+                            "label": "password",
+                            "purpose": "PASSWORD",
+                            "type": "CONCEALED",
+                            "value": "pw",
+                        },
+                        {
+                            "id": "TOTP_k3j",
+                            "label": "one-time password",
+                            "type": "OTP",
+                            "value": _OP_SEED,
+                            "totp": "123456",
+                        },
+                        {"id": "notesPlain", "label": "notesPlain", "purpose": "NOTES"},
+                    ],
+                },
+            )
         if path == f"/v1/vaults/{_OP_VAULT}/items/{'y' * 26}":
-            return httpx.Response(200, json={"id": "y" * 26, "title": "API token", "fields": [
-                {"id": "credential", "label": "credential", "type": "CONCEALED", "value": "tok"},
-            ]})
+            return httpx.Response(
+                200,
+                json={
+                    "id": "y" * 26,
+                    "title": "API token",
+                    "fields": [
+                        {"id": "credential", "label": "credential", "type": "CONCEALED", "value": "tok"},
+                    ],
+                },
+            )
         return httpx.Response(404)
 
     return handler
@@ -836,7 +912,9 @@ def test_onepassword_paths_name_a_vault_and_an_item_and_a_database_provider_need
     assert "a vault then an item" in (provider.path_problem(f"{_OP_VAULT}/{_OP_ITEM}/extra") or "")
     with pytest.raises(VaultConfigError) as exc:
         OnePasswordVaultProvider(
-            database_config(name="op", type="onepassword", settings={"address": "https://connect.example.com"}, credentials={})
+            database_config(
+                name="op", type="onepassword", settings={"address": "https://connect.example.com"}, credentials={}
+            )
         )
     assert "token setting" in str(exc.value)
 
@@ -845,7 +923,11 @@ def test_onepassword_is_declared_in_the_environment_like_every_type():
     from app.services.vault.config import read_declarations
 
     declared = read_declarations(
-        {"SECRET_VAULT_OP_TYPE": "onepassword", "SECRET_VAULT_OP_ADDRESS": "https://connect.example.com", "SECRET_VAULT_OP_TOKEN": "t"}
+        {
+            "SECRET_VAULT_OP_TYPE": "onepassword",
+            "SECRET_VAULT_OP_ADDRESS": "https://connect.example.com",
+            "SECRET_VAULT_OP_TOKEN": "t",
+        }
     )
     assert declared.errors == {}
     assert dict(declared.providers["op"].settings) == {"ADDRESS": "https://connect.example.com", "TOKEN": "t"}
@@ -868,7 +950,11 @@ async def test_the_picker_shows_a_1password_field_by_its_label_and_stores_its_id
     set_resolver(resolver)
     monkeypatch.setattr(secret_vaults, "enforce_rate_limit", _no_rate_limit)
     keys = await secret_vaults.list_picker_keys(
-        "op", SimpleNamespace(), path=f"{_OP_VAULT}/{_OP_ITEM}", user=SimpleNamespace(id=uuid.uuid4(), is_admin=True), db=None
+        "op",
+        SimpleNamespace(),
+        path=f"{_OP_VAULT}/{_OP_ITEM}",
+        user=SimpleNamespace(id=uuid.uuid4(), is_admin=True),
+        db=None,
     )
     assert keys.keys == ["TOTP_k3j", "password", "username"]
     assert keys.labels == {"TOTP_k3j": "one-time password"}
@@ -883,7 +969,10 @@ def test_a_pasted_ca_certificate_that_is_not_pem_is_a_misconfiguration():
     from app.services.vault.base import tls_verify
 
     config = database_config(
-        name="corp", type="hashicorp", settings={"address": "https://v", "ca_cert": "not a certificate"}, credentials={"token": "t"}
+        name="corp",
+        type="hashicorp",
+        settings={"address": "https://v", "ca_cert": "not a certificate"},
+        credentials={"token": "t"},
     )
     with pytest.raises(VaultReadError) as exc:
         tls_verify(config)
@@ -921,19 +1010,28 @@ def test_a_google_service_account_key_is_checked_when_saved_and_names_the_projec
 
     def _gcp(key: str, **settings: str):
         return GoogleSecretManagerProvider(
-            database_config(name="gcp", type="gcp", settings={"auth_method": "service_account_key", **settings}, credentials={"service_account_key": key})
+            database_config(
+                name="gcp",
+                type="gcp",
+                settings={"auth_method": "service_account_key", **settings},
+                credentials={"service_account_key": key},
+            )
         )
 
     with pytest.raises(VaultConfigError, match="not a JSON key file"):
         _gcp("{nope")
     with pytest.raises(VaultConfigError, match="not the JSON key of a service account"):
         _gcp(json.dumps({"type": "authorized_user"}))
-    key = json.dumps({"type": "service_account", "private_key": "pk", "client_email": "x@p.iam", "project_id": "acme-prod"})
+    key = json.dumps(
+        {"type": "service_account", "private_key": "pk", "client_email": "x@p.iam", "project_id": "acme-prod"}
+    )
     assert _gcp(key).project == "acme-prod"
     with pytest.raises(VaultConfigError, match="project id or number"):
         _gcp(key, project="acme/../other")
     # The key's own project is a segment of the API URL too.
-    odd_key = json.dumps({"type": "service_account", "private_key": "pk", "client_email": "x@p.iam", "project_id": "acme/../other"})
+    odd_key = json.dumps(
+        {"type": "service_account", "private_key": "pk", "client_email": "x@p.iam", "project_id": "acme/../other"}
+    )
     with pytest.raises(VaultConfigError, match="project_id of"):
         _gcp(odd_key)
 
@@ -959,16 +1057,26 @@ async def test_azure_signs_in_with_a_client_secret_and_lists_secret_names():
             assert form["grant_type"] == "client_credentials" and form["client_secret"] == "app-secret"
             return httpx.Response(200, json={"access_token": "aad-token", "expires_in": 3600})
         assert request.headers["Authorization"] == "Bearer aad-token"
-        return httpx.Response(200, json={"value": [
-            {"id": "https://acme.vault.azure.net/secrets/github-token", "attributes": {"enabled": True}},
-            {"id": "https://acme.vault.azure.net/secrets/old", "attributes": {"enabled": False}},
-        ]})
+        return httpx.Response(
+            200,
+            json={
+                "value": [
+                    {"id": "https://acme.vault.azure.net/secrets/github-token", "attributes": {"enabled": True}},
+                    {"id": "https://acme.vault.azure.net/secrets/old", "attributes": {"enabled": False}},
+                ]
+            },
+        )
 
     provider = AzureKeyVaultProvider(
         database_config(
             name="az",
             type="azure",
-            settings={"vault_url": "https://acme.vault.azure.net", "auth_method": "client_secret", "tenant_id": "tenant-1", "client_id": "app"},
+            settings={
+                "vault_url": "https://acme.vault.azure.net",
+                "auth_method": "client_secret",
+                "tenant_id": "tenant-1",
+                "client_id": "app",
+            },
             credentials={"client_secret": "app-secret"},
         )
     )
@@ -1021,7 +1129,9 @@ async def test_an_azure_token_is_requested_for_the_key_vault_of_the_vaults_cloud
         asked.append(request.url.params["resource"])
         return httpx.Response(200, json={"access_token": "mi-token", "expires_in": 3600})
 
-    provider = AzureKeyVaultProvider(database_config(name="az", type="azure", settings={"vault_url": vault_url}, credentials={}))
+    provider = AzureKeyVaultProvider(
+        database_config(name="az", type="azure", settings={"vault_url": vault_url}, credentials={})
+    )
     provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     await provider.authenticate()
     assert asked == [resource]
@@ -1031,7 +1141,9 @@ def test_an_azure_vault_on_another_host_stays_an_environment_declaration():
     from app.services.vault.azure import KEY_VAULT_RESOURCE, AzureKeyVaultProvider
 
     provider = AzureKeyVaultProvider(
-        VaultProviderConfig(name="stack", type="azure", settings={"VAULT_URL": "https://kv.vault.local.azurestack.example"})
+        VaultProviderConfig(
+            name="stack", type="azure", settings={"VAULT_URL": "https://kv.vault.local.azurestack.example"}
+        )
     )
     assert provider.resource == KEY_VAULT_RESOURCE
 
@@ -1049,7 +1161,9 @@ def test_a_hashicorp_provider_connected_in_the_ui_never_sends_the_service_accoun
     with pytest.raises(VaultConfigError, match="declared in the environment"):
         HashiCorpVaultProvider(config)
     env = VaultProviderConfig(
-        name="corp", type="hashicorp", settings={"ADDRESS": "https://vault.internal", "AUTH_METHOD": "kubernetes", "ROLE": "xtm-one"}
+        name="corp",
+        type="hashicorp",
+        settings={"ADDRESS": "https://vault.internal", "AUTH_METHOD": "kubernetes", "ROLE": "xtm-one"},
     )
     assert HashiCorpVaultProvider(env).auth_method == "kubernetes"
 
@@ -1062,7 +1176,12 @@ def test_a_provider_connected_in_the_ui_names_no_file_the_platform_would_read():
     config = database_config(
         name="corp",
         type="hashicorp",
-        settings={"address": "https://vault.internal", "auth_method": "approle", "role_id": "r", "jwt_file": "/etc/passwd"},
+        settings={
+            "address": "https://vault.internal",
+            "auth_method": "approle",
+            "role_id": "r",
+            "jwt_file": "/etc/passwd",
+        },
         credentials={"secret_id": "s"},
     )
     assert "JWT_FILE" not in config.settings
@@ -1073,7 +1192,9 @@ def test_a_provider_connected_in_the_ui_names_no_file_the_platform_would_read():
 # ---------------------------------------------------------------------------
 
 
-async def test_an_mcp_refresh_whose_client_secret_vault_fails_keeps_the_server_and_asks_nothing(memory_vaults, monkeypatch, fake_redis):
+async def test_an_mcp_refresh_whose_client_secret_vault_fails_keeps_the_server_and_asks_nothing(
+    memory_vaults, monkeypatch, fake_redis
+):
     from unittest.mock import AsyncMock
 
     from app.services import token_refresh
@@ -1108,12 +1229,23 @@ async def test_an_mcp_refresh_whose_client_secret_vault_fails_keeps_the_server_a
 # ---------------------------------------------------------------------------
 
 
-async def test_the_audit_reports_static_keys_failing_unused_and_open_database_providers(memory_vaults, monkeypatch, fake_redis):
+async def test_the_audit_reports_static_keys_failing_unused_and_open_database_providers(
+    memory_vaults, monkeypatch, fake_redis
+):
     from app.services.vault import audit
 
     rows = [
-        SimpleNamespace(name="open", type="hashicorp", settings={}, enabled=True, last_check_ok=True, last_check_reason=None),
-        SimpleNamespace(name="keyed", type="aws", settings={"auth_method": "access_key"}, enabled=True, last_check_ok=False, last_check_reason="access_denied"),
+        SimpleNamespace(
+            name="open", type="hashicorp", settings={}, enabled=True, last_check_ok=True, last_check_reason=None
+        ),
+        SimpleNamespace(
+            name="keyed",
+            type="aws",
+            settings={"auth_method": "access_key"},
+            enabled=True,
+            last_check_ok=False,
+            last_check_reason="access_denied",
+        ),
     ]
 
     async def _rows(db):

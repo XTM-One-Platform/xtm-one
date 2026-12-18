@@ -96,8 +96,7 @@ def _parse_msg_attachments(
         file_id = att.get("file_id")
         if file_id and conversation_id and message_id:
             att["download_url"] = (
-                f"/api/v1/chat/conversations/{conversation_id}/messages/"
-                f"{message_id}/files/{file_id}/download"
+                f"/api/v1/chat/conversations/{conversation_id}/messages/{message_id}/files/{file_id}/download"
             )
     return valid
 
@@ -206,9 +205,7 @@ async def list_agent_chats(
     list; anyone else who can see the agent gets the stats with an empty list.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
 
     is_restricted = not can_view_agent_chats(user, agent, user_group_ids)
 
@@ -261,11 +258,7 @@ async def list_agent_chats(
     positive_feedback = stats_row.positive_feedback or 0
     negative_feedback = stats_row.negative_feedback or 0
 
-    channel_q = (
-        select(Conversation.channel, func.count())
-        .where(*_conv_filter)
-        .group_by(Conversation.channel)
-    )
+    channel_q = select(Conversation.channel, func.count()).where(*_conv_filter).group_by(Conversation.channel)
     channel_rows = (await db.execute(channel_q)).all()
     channels = [ChannelBreakdown(channel=row[0], count=row[1]) for row in channel_rows]
 
@@ -276,11 +269,7 @@ async def list_agent_chats(
         channels=channels,
         positive_feedback=positive_feedback,
         negative_feedback=negative_feedback,
-        positive_feedback_ratio=(
-            round((positive_feedback / total_feedback) * 100, 1)
-            if total_feedback > 0
-            else None
-        ),
+        positive_feedback_ratio=(round((positive_feedback / total_feedback) * 100, 1) if total_feedback > 0 else None),
     )
 
     if is_restricted:
@@ -314,9 +303,7 @@ async def list_agent_chats(
     user_ids = {c.user_id for c in convs if c.user_id}
     user_map: dict[uuid.UUID, str] = {}
     if user_ids:
-        user_result = await db.execute(
-            select(User.id, User.full_name).where(User.id.in_(user_ids))
-        )
+        user_result = await db.execute(select(User.id, User.full_name).where(User.id.in_(user_ids)))
         for row in user_result:
             user_map[row.id] = row.full_name
 
@@ -353,16 +340,12 @@ async def list_agent_chats(
             )
             .subquery()
         )
-        last_msg_result = await db.execute(
-            select(sub.c.conversation_id, sub.c.content).where(sub.c.rn == 1)
-        )
+        last_msg_result = await db.execute(select(sub.c.conversation_id, sub.c.content).where(sub.c.rn == 1))
         for cid, content in last_msg_result:
             # Strip render markers before the cut (see strip_artifact_markers).
             content = strip_artifact_markers(content or "")
             last_preview_map[cid] = (
-                (content[:MESSAGE_PREVIEW_LENGTH] + "...")
-                if len(content) > MESSAGE_PREVIEW_LENGTH
-                else content
+                (content[:MESSAGE_PREVIEW_LENGTH] + "...") if len(content) > MESSAGE_PREVIEW_LENGTH else content
             )
 
     items = []
@@ -392,9 +375,7 @@ async def _viewable_agent_conversation(
     no such conversation.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
 
     if not can_view_agent_chats(user, agent, user_group_ids):
         raise HTTPException(
@@ -492,9 +473,7 @@ async def list_agent_chat_panel_messages(
     )
 
 
-@router.get(
-    "/{agent_id}/chats/{conversation_id}", response_model=AgentChatDetailResponse
-)
+@router.get("/{agent_id}/chats/{conversation_id}", response_model=AgentChatDetailResponse)
 async def get_agent_chat(
     agent_id: str,
     conversation_id: str,
@@ -517,9 +496,7 @@ async def get_agent_chat(
     # Resolve user name
     user_name = None
     if conv.user_id:
-        user_result = await db.execute(
-            select(User.full_name).where(User.id == conv.user_id)
-        )
+        user_result = await db.execute(select(User.full_name).where(User.id == conv.user_id))
         user_name = user_result.scalar_one_or_none()
 
     # Total visible message count
@@ -604,9 +581,7 @@ async def list_agent_feedback_comments(
     qualitative feedback.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
 
     from app.api.v1.helpers import can_manage
 
@@ -648,14 +623,7 @@ async def list_agent_feedback_comments(
     count_q = select(func.count()).select_from(base_q.subquery())
     total = int((await db.scalar(count_q)) or 0)
 
-    rows = (
-        await db.execute(
-            base_q
-            .order_by(MessageFeedback.updated_at.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-    ).all()
+    rows = (await db.execute(base_q.order_by(MessageFeedback.updated_at.desc()).offset(offset).limit(limit))).all()
 
     items = [
         AgentFeedbackCommentItem(
@@ -693,9 +661,7 @@ async def clear_agent_chats(
     Messages are cascade-deleted via the FK relationship.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
 
     if not can_manage(user, agent, user_group_ids):
         raise HTTPException(
@@ -707,9 +673,11 @@ async def clear_agent_chats(
 
     # Delete all conversations for this agent (messages cascade-deleted via FK)
     result = await db.execute(
-        delete(Conversation).where(
+        delete(Conversation)
+        .where(
             Conversation.agent_id == agent_uuid,
-        ).returning(Conversation.id)
+        )
+        .returning(Conversation.id)
     )
     deleted_ids = list(result.scalars().all())
     deleted_count = len(deleted_ids)

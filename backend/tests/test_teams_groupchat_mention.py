@@ -82,9 +82,7 @@ class TestGraphMessageMentionsBot:
         assert _graph_message_mentions_bot(msg, BOT_APP_ID) is False
 
     def test_other_application_mention_is_not_a_bot_mention(self):
-        msg = _graph_message(
-            [_bot_mention_entry("99999999-8888-7777-6666-555555555555")]
-        )
+        msg = _graph_message([_bot_mention_entry("99999999-8888-7777-6666-555555555555")])
         assert _graph_message_mentions_bot(msg, BOT_APP_ID) is False
 
     def test_no_mentions_returns_false(self):
@@ -169,9 +167,7 @@ async def test_groupchat_mention_recovered_from_graph_copy():
     with ExitStack() as stack:
         for p in _process_patches(graph_msg, handle_mock):
             stack.enter_context(p)
-        await _process_teams_message(
-            inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID
-        )
+        await _process_teams_message(inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID)
 
     handle_mock.assert_awaited_once()
     routed = handle_mock.await_args.args[0]
@@ -185,17 +181,13 @@ async def test_groupchat_without_mention_stays_unmentioned():
     """RSC receive-all chatter (no bot mention on the Graph copy) must NOT
     be promoted to a mention — only_mention keeps suppressing it."""
     inbound = _groupchat_inbound(bot_was_mentioned=False)
-    handle_mock = AsyncMock(
-        return_value=OutboundMessage(text="", suppress=True)
-    )
+    handle_mock = AsyncMock(return_value=OutboundMessage(text="", suppress=True))
     graph_msg = _graph_message([_user_mention_entry()])
 
     with ExitStack() as stack:
         for p in _process_patches(graph_msg, handle_mock):
             stack.enter_context(p)
-        await _process_teams_message(
-            inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID
-        )
+        await _process_teams_message(inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID)
 
     handle_mock.assert_awaited_once()
     routed = handle_mock.await_args.args[0]
@@ -213,9 +205,7 @@ async def test_groupchat_entities_mention_skips_graph_lookup_for_flag():
     with ExitStack() as stack:
         for p in _process_patches(None, handle_mock):
             stack.enter_context(p)
-        await _process_teams_message(
-            inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID
-        )
+        await _process_teams_message(inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID)
 
     handle_mock.assert_awaited_once()
     routed = handle_mock.await_args.args[0]
@@ -232,9 +222,7 @@ async def test_groupchat_graph_fetch_failure_degrades_gracefully():
     with ExitStack() as stack:
         for p in _process_patches(None, handle_mock):
             stack.enter_context(p)
-        await _process_teams_message(
-            inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID
-        )
+        await _process_teams_message(inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID)
 
     handle_mock.assert_awaited_once()
     routed = handle_mock.await_args.args[0]
@@ -259,9 +247,7 @@ async def test_groupchat_mention_without_graph_creds_degrades_gracefully():
                 new=AsyncMock(return_value=None),
             )
         )
-        await _process_teams_message(
-            inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID
-        )
+        await _process_teams_message(inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID)
 
     handle_mock.assert_awaited_once()
     routed = handle_mock.await_args.args[0]
@@ -289,21 +275,15 @@ async def test_graph_creds_acquired_at_most_once_per_message():
     with ExitStack() as stack:
         for p in _process_patches(_graph_message([_bot_mention_entry()]), handle_mock):
             stack.enter_context(p)
-        stack.enter_context(
-            patch("app.channels.teams._get_teams_graph_creds", new=creds_mock)
-        )
-        await _process_teams_message(
-            inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID
-        )
+        stack.enter_context(patch("app.channels.teams._get_teams_graph_creds", new=creds_mock))
+        await _process_teams_message(inbound, "https://smba.trafficmanager.net/emea/", GROUP_CHAT_ID)
 
     assert creds_mock.await_count == 1
     handle_mock.assert_awaited_once()
     routed = handle_mock.await_args.args[0]
     assert routed.metadata["bot_was_mentioned"] is True
     # The shared credentials were also applied to the /shares/ attachment.
-    assert routed.file_attachments[0].auth_headers == {
-        "Authorization": "Bearer graph-token"
-    }
+    assert routed.file_attachments[0].auth_headers == {"Authorization": "Bearer graph-token"}
 
 
 # ---------------------------------------------------------------------------

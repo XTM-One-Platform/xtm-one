@@ -52,12 +52,15 @@ def _gateway(bodies: list[dict]) -> FiligranGatewayProvider:
         body = json.loads(request.content)
         bodies.append(body)
         size = body.get("dimensions", NATIVE)
-        return httpx.Response(200, json={
-            "object": "list",
-            "data": [{"object": "embedding", "index": 0, "embedding": [0.5] * size}],
-            "model": MODEL,
-            "usage": {"prompt_tokens": 1, "total_tokens": 1},
-        })
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.5] * size}],
+                "model": MODEL,
+                "usage": {"prompt_tokens": 1, "total_tokens": 1},
+            },
+        )
 
     return FiligranGatewayProvider(
         api_key="http://gateway.local:8080",
@@ -90,7 +93,9 @@ async def _world(scratch: ScratchDatabase, provider_key: str, *, previous_vector
         config = LLMProviderConfig(provider=provider_key, api_key_enc="x", available_models=[MODEL])
         db.add(config)
         await db.flush()
-        db.add(PlatformSettings(embedding_provider_id=config.id, embedding_model=MODEL, embedding_dimensions=CONFIGURED))
+        db.add(
+            PlatformSettings(embedding_provider_id=config.id, embedding_model=MODEL, embedding_dimensions=CONFIGURED)
+        )
         kb = KnowledgeBase(name=f"kb-{uuid.uuid4().hex[:8]}", user_id=user.id, chunk_count=previous_vectors)
         db.add(kb)
         await db.flush()
@@ -105,25 +110,33 @@ async def _world(scratch: ScratchDatabase, provider_key: str, *, previous_vector
         db.add(doc)
         await db.flush()
         for i in range(previous_vectors):
-            db.add(Embedding(
-                user_id=user.id,
-                knowledge_base_id=kb.id,
-                source_type="document",
-                source_id=str(doc.id),
-                embedding_model=MODEL,
-                embedding_dimensions=NATIVE,
-                content=f"{CONTENT} ({i})",
-                embedding=[0.5] * NATIVE,
-            ))
+            db.add(
+                Embedding(
+                    user_id=user.id,
+                    knowledge_base_id=kb.id,
+                    source_type="document",
+                    source_id=str(doc.id),
+                    embedding_model=MODEL,
+                    embedding_dimensions=NATIVE,
+                    content=f"{CONTENT} ({i})",
+                    embedding=[0.5] * NATIVE,
+                )
+            )
         await db.commit()
         return World(scratch, user.id, kb.id, doc.id)
 
 
 async def _vector_dims(world: World) -> list[int]:
     async with world.scratch.sessions() as db:
-        return list((await db.execute(
-            select(func.vector_dims(Embedding.embedding)).where(Embedding.source_id == str(world.doc_id))
-        )).scalars().all())
+        return list(
+            (
+                await db.execute(
+                    select(func.vector_dims(Embedding.embedding)).where(Embedding.source_id == str(world.doc_id))
+                )
+            )
+            .scalars()
+            .all()
+        )
 
 
 async def _document(world: World) -> KnowledgeDocument:
@@ -212,9 +225,7 @@ async def test_a_refused_re_embed_keeps_the_previous_vectors_searchable(serve):
 
 async def test_reprocessing_a_document_keeps_its_vectors_when_the_re_embed_is_refused(serve):
     serve(_NativeOnly())
-    async with scratch_database(
-        "gwdims", tables=ALL_TABLES, extensions=("vector",), stub_worker_queue=True
-    ) as scratch:
+    async with scratch_database("gwdims", tables=ALL_TABLES, extensions=("vector",), stub_worker_queue=True) as scratch:
         world = await _world(scratch, "azure_openai", previous_vectors=2)
         async with scratch.sessions() as db:
             await kb_api.reprocess_document(
@@ -248,9 +259,7 @@ async def test_a_successful_re_embed_swaps_the_previous_vectors_without_duplicat
 
 async def test_an_edit_whose_re_embed_is_refused_leaves_none_of_the_old_content(serve):
     serve(_NativeOnly())
-    async with scratch_database(
-        "gwdims", tables=ALL_TABLES, extensions=("vector",), stub_worker_queue=True
-    ) as scratch:
+    async with scratch_database("gwdims", tables=ALL_TABLES, extensions=("vector",), stub_worker_queue=True) as scratch:
         world = await _world(scratch, "azure_openai", previous_vectors=2)
         async with scratch.sessions() as db:
             await kb_api.update_document(

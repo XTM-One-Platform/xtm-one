@@ -378,8 +378,10 @@ async def import_dashboard(
         parsed = parse_any(data, filename=filename)
     except InteropError as exc:
         raise PackError(str(exc)) from None
-    name = (_clean_text(title, MAX_TITLE_CHARS) or _clean_text(parsed.name, MAX_TITLE_CHARS) or "Imported dashboard")
-    dashboard = await save_dashboard(db, user_id=user_id, spec_payload=empty_definition(name), source="manual", summary="imported a file")
+    name = _clean_text(title, MAX_TITLE_CHARS) or _clean_text(parsed.name, MAX_TITLE_CHARS) or "Imported dashboard"
+    dashboard = await save_dashboard(
+        db, user_id=user_id, spec_payload=empty_definition(name), source="manual", summary="imported a file"
+    )
     if parsed.widgets:
         await insert_widgets(
             db, user_id=user_id, dashboard=dashboard, widgets=parsed.widgets, inputs=parsed.inputs, bindings=bindings,
@@ -432,7 +434,9 @@ async def insert_widgets(
     operations: list[dict] = _input_operations(dashboard.spec, inputs, resolved)
     inserted: list[str] = []
     for widget in chosen:
-        bound = bind_widget(widget, resolved.get(str(widget.get("source"))) if widget.get("kind") == "platform" else None)
+        bound = bind_widget(
+            widget, resolved.get(str(widget.get("source"))) if widget.get("kind") == "platform" else None
+        )
         wid = str(bound.get("id") or "widget")
         candidate, n = wid, 2
         while candidate in taken:

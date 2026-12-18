@@ -188,9 +188,7 @@ class TestFilterRedactsEmbeddedUrls:
         # _redact_url_for_log returns None for a malformed port — the filter
         # must drop the URL entirely rather than keep a possibly-sensitive one.
         filt = web_fetch_mod._TrafilaturaFilter()
-        record = _make_record(
-            "too large: length 5 for URL https://ex.com:99999999/x?token=sekret"
-        )
+        record = _make_record("too large: length 5 for URL https://ex.com:99999999/x?token=sekret")
         filt.filter(record)
         assert "[redacted-url]" in record.msg
         assert "sekret" not in record.msg
@@ -205,9 +203,7 @@ class TestFilterRedactsEmbeddedUrls:
         # RFC 3986 schemes are case-insensitive — an ``HTTPS://`` URL must
         # not slip through the in-message redaction unredacted.
         filt = web_fetch_mod._TrafilaturaFilter()
-        record = _make_record(
-            "empty HTML tree: HTTPS://user:pass@ex.com/page?token=sekret"
-        )
+        record = _make_record("empty HTML tree: HTTPS://user:pass@ex.com/page?token=sekret")
         filt.filter(record)
         assert "sekret" not in record.msg
         assert "user:pass" not in record.msg
@@ -217,9 +213,7 @@ class TestFilterRedactsEmbeddedUrls:
         filt = web_fetch_mod._TrafilaturaFilter()
         token = web_fetch_mod._traf_current_url.set("https://ctx.example.com/page")
         try:
-            record = _make_record(
-                "empty HTML tree: %s", args=("https://a.com/x?t=1",)
-            )
+            record = _make_record("empty HTML tree: %s", args=("https://a.com/x?t=1",))
             filt.filter(record)
             first = record.msg
             filt.filter(record)
@@ -260,9 +254,7 @@ def test_install_filter_covers_all_trafilatura_loggers(_clean_traf_loggers):
     """The filter is installed on every logger in _TRAF_LOGGER_NAMES."""
     web_fetch_mod._install_trafilatura_filter()
     for name in web_fetch_mod._TRAF_LOGGER_NAMES:
-        assert web_fetch_mod._traf_filter in logging.getLogger(name).filters, (
-            f"_TrafilaturaFilter not found on {name}"
-        )
+        assert web_fetch_mod._traf_filter in logging.getLogger(name).filters, f"_TrafilaturaFilter not found on {name}"
 
 
 # ── _extract_with_trafilatura context-var lifecycle ──────────────────────────
@@ -279,9 +271,7 @@ def test_extract_sets_and_resets_url_context():
     assert web_fetch_mod._traf_current_url.get() is None
 
     with patch.dict("sys.modules", {"trafilatura": MagicMock(extract=fake_extract)}):
-        result = web_fetch_mod._extract_with_trafilatura(
-            "<html><body>hi</body></html>", url="https://ex.com/"
-        )
+        result = web_fetch_mod._extract_with_trafilatura("<html><body>hi</body></html>", url="https://ex.com/")
 
     assert result == "extracted text"
     assert seen_urls == ["https://ex.com/"]
@@ -302,17 +292,14 @@ def test_extract_resets_url_context_on_exception(caplog):
         caplog.at_level(logging.WARNING, logger="app.services.web_fetch"),
         patch.dict("sys.modules", {"trafilatura": MagicMock(extract=boom)}),
     ):
-        result = web_fetch_mod._extract_with_trafilatura(
-            "<html/>", url="https://boom.example.com/"
-        )
+        result = web_fetch_mod._extract_with_trafilatura("<html/>", url="https://boom.example.com/")
 
     assert result == ""  # graceful fallback
     assert web_fetch_mod._traf_current_url.get() is None  # reset even after exception
     messages = [r.getMessage() for r in caplog.records]
-    assert any(
-        "[url=https://boom.example.com/]" in m and "trafilatura exploded" in m
-        for m in messages
-    ), f"Exception-path warning must include URL and exception text; got: {messages}"
+    assert any("[url=https://boom.example.com/]" in m and "trafilatura exploded" in m for m in messages), (
+        f"Exception-path warning must include URL and exception text; got: {messages}"
+    )
 
 
 def test_extract_url_none_context_not_set():
@@ -348,38 +335,25 @@ class TestRedactUrlForLog:
     """_redact_url_for_log strips credentials and tokens, keeps host + path."""
 
     def test_strips_userinfo(self):
-        assert (
-            web_fetch_mod._redact_url_for_log("https://user:secret@example.com/page")
-            == "https://example.com/page"
-        )
+        assert web_fetch_mod._redact_url_for_log("https://user:secret@example.com/page") == "https://example.com/page"
 
     def test_strips_query_and_fragment(self):
         assert (
-            web_fetch_mod._redact_url_for_log(
-                "https://example.com/doc?token=abc123&sig=xyz#section"
-            )
+            web_fetch_mod._redact_url_for_log("https://example.com/doc?token=abc123&sig=xyz#section")
             == "https://example.com/doc"
         )
 
     def test_keeps_port(self):
-        assert (
-            web_fetch_mod._redact_url_for_log("http://example.com:8080/a/b")
-            == "http://example.com:8080/a/b"
-        )
+        assert web_fetch_mod._redact_url_for_log("http://example.com:8080/a/b") == "http://example.com:8080/a/b"
 
     def test_ipv6_host_keeps_brackets(self):
         # urlparse strips the brackets from IPv6 literals; the helper must
         # re-add them so the reconstructed URL stays valid.
-        assert (
-            web_fetch_mod._redact_url_for_log("https://[2001:db8::1]/path?token=x")
-            == "https://[2001:db8::1]/path"
-        )
+        assert web_fetch_mod._redact_url_for_log("https://[2001:db8::1]/path?token=x") == "https://[2001:db8::1]/path"
 
     def test_ipv6_host_with_port_and_userinfo(self):
         assert (
-            web_fetch_mod._redact_url_for_log(
-                "https://user:pass@[2001:db8::1]:8443/a?k=v#f"
-            )
+            web_fetch_mod._redact_url_for_log("https://user:pass@[2001:db8::1]:8443/a?k=v#f")
             == "https://[2001:db8::1]:8443/a"
         )
 
@@ -422,9 +396,7 @@ def test_extract_stores_redacted_url_in_context():
         return "ok"
 
     with patch.dict("sys.modules", {"trafilatura": MagicMock(extract=fake_extract)}):
-        web_fetch_mod._extract_with_trafilatura(
-            "<html/>", url="https://user:pass@ex.com/page?api_key=sekret#frag"
-        )
+        web_fetch_mod._extract_with_trafilatura("<html/>", url="https://user:pass@ex.com/page?api_key=sekret#frag")
 
     assert seen == ["https://ex.com/page"]
 
@@ -439,9 +411,7 @@ def test_extract_exception_warning_is_redacted(caplog):
         caplog.at_level(logging.WARNING, logger="app.services.web_fetch"),
         patch.dict("sys.modules", {"trafilatura": MagicMock(extract=boom)}),
     ):
-        web_fetch_mod._extract_with_trafilatura(
-            "<html/>", url="https://user:pass@boom.example.com/x?token=sekret"
-        )
+        web_fetch_mod._extract_with_trafilatura("<html/>", url="https://user:pass@boom.example.com/x?token=sekret")
 
     messages = [r.getMessage() for r in caplog.records]
     assert any("[url=https://boom.example.com/x]" in m for m in messages), messages

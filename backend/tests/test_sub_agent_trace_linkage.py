@@ -86,9 +86,7 @@ def test_capture_trace_context_reads_contextvar_fallback():
 
 def test_capture_trace_context_passes_through_serialized_form():
     """An already-serialized remote context (no live span) round-trips."""
-    out = lft.capture_trace_context(
-        {"trace_id": "trace-remote", "parent_span_id": "span-remote"}
-    )
+    out = lft.capture_trace_context({"trace_id": "trace-remote", "parent_span_id": "span-remote"})
     assert out == {"trace_id": "trace-remote", "parent_span_id": "span-remote"}
 
 
@@ -123,9 +121,7 @@ def test_capture_trace_context_omits_missing_parent_span_id():
 
 
 @pytest.mark.asyncio
-async def test_trace_llm_call_links_serialized_parent_via_trace_context(
-    monkeypatch, stub_langfuse_module
-):
+async def test_trace_llm_call_links_serialized_parent_via_trace_context(monkeypatch, stub_langfuse_module):
     """A serialized parent (captured in another process) must be attached
     via ``client.start_observation(trace_context={...})`` — proving the
     delegation nests inside the orchestrator's trace across the worker
@@ -172,9 +168,7 @@ async def test_trace_llm_call_links_serialized_parent_via_trace_context(
 
 
 @pytest.mark.asyncio
-async def test_trace_llm_call_serialized_parent_without_span_id(
-    monkeypatch, stub_langfuse_module
-):
+async def test_trace_llm_call_serialized_parent_without_span_id(monkeypatch, stub_langfuse_module):
     """``parent_span_id`` is optional — linkage degrades to trace-level
     attachment rather than dropping the parent relationship."""
     root_span = MagicMock()
@@ -203,9 +197,7 @@ async def test_trace_llm_call_serialized_parent_without_span_id(
 
 
 @pytest.mark.asyncio
-async def test_trace_llm_call_live_parent_span_still_wins(
-    monkeypatch, stub_langfuse_module
-):
+async def test_trace_llm_call_live_parent_span_still_wins(monkeypatch, stub_langfuse_module):
     """A live parent span (same-process consult/transfer) keeps using the
     span-nesting path — the serialized branch only fires when no live span
     is available."""
@@ -237,9 +229,7 @@ async def test_trace_llm_call_live_parent_span_still_wins(
 
 
 @pytest.mark.asyncio
-async def test_trace_llm_call_explicit_empty_ctx_does_not_fall_back(
-    monkeypatch, stub_langfuse_module
-):
+async def test_trace_llm_call_explicit_empty_ctx_does_not_fall_back(monkeypatch, stub_langfuse_module):
     """An explicit (but empty/cleared) ``parent_trace_ctx`` means "no
     parent" — it must NOT fall back to the contextvar (which could link
     the wrong trace) and must start a plain top-level trace."""
@@ -414,16 +404,12 @@ async def test_adapter_forwards_parent_trace_context_from_payload():
     guard_result = MagicMock()
     guard_result.scalar_one_or_none = MagicMock(return_value=None)
     ctx = SimpleNamespace(
-        db=MagicMock(
-            execute=AsyncMock(return_value=guard_result), commit=AsyncMock()
-        ),
+        db=MagicMock(execute=AsyncMock(return_value=guard_result), commit=AsyncMock()),
         cancel_event=None,
     )
 
     execute_mock = AsyncMock(return_value=SubAgentTaskOutcome(status="completed"))
-    with patch(
-        "app.services.sub_agent._execute_sub_agent_task", new=execute_mock
-    ):
+    with patch("app.services.sub_agent._execute_sub_agent_task", new=execute_mock):
         result = await SubAgentAdapter().execute(ctx, execution)
 
     assert result.kind == "completed"
@@ -458,9 +444,7 @@ def _make_exec_db(task: MagicMock, agent: MagicMock) -> MagicMock:
         return res
 
     db = MagicMock()
-    db.execute = AsyncMock(
-        side_effect=[_result(task), _group_result(), _result(agent), _result(task)]
-    )
+    db.execute = AsyncMock(side_effect=[_result(task), _group_result(), _result(agent), _result(task)])
     db.commit = AsyncMock()
     return db
 
@@ -585,9 +569,7 @@ def local_only_tracing(monkeypatch):
     monkeypatch.setattr(lft, "get_langfuse_client", no_client)
     monkeypatch.setattr(lft, "_resolve_user_group_ids", AsyncMock(return_value=[]))
     flushed = MagicMock()
-    monkeypatch.setattr(
-        "app.services.tracing.dispatcher.submit_trace_for_flush", flushed
-    )
+    monkeypatch.setattr("app.services.tracing.dispatcher.submit_trace_for_flush", flushed)
     return flushed
 
 
@@ -605,11 +587,7 @@ async def _open_trace(name: str, parent_trace_ctx: dict | None = None) -> dict:
 
 def _flushed_parent(flushed: MagicMock, trace_ctx: dict) -> uuid.UUID | None:
     """The ``parent_trace_id`` of the durable trace flushed for *trace_ctx*."""
-    traces = [
-        call.args[0]
-        for call in flushed.call_args_list
-        if call.args[0].id == trace_ctx["local_trace_id"]
-    ]
+    traces = [call.args[0] for call in flushed.call_args_list if call.args[0].id == trace_ctx["local_trace_id"]]
     assert len(traces) == 1
     return traces[0].parent_trace_id
 

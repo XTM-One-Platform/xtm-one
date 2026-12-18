@@ -341,9 +341,7 @@ class Investigation(Base):
     # than concatenated into ``end_reason`` — which is where it started —
     # because a number the block wants to render should not have to be parsed
     # back out of a sentence.
-    leads_dropped: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=sa.text("0")
-    )
+    leads_dropped: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=sa.text("0"))
 
     # Iteration budget. ``max_iterations`` is resolved per run from the source
     # pack / run config (default: 10).

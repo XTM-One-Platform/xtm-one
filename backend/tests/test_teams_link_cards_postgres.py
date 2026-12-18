@@ -72,7 +72,9 @@ async def world(monkeypatch) -> AsyncIterator[World]:
             }
             s.add_all(users.values())
             await s.flush()
-            private_agent = Agent(name="Mail Triage", slug=f"mail-{uuid.uuid4().hex[:8]}", persona="p", user_id=users["owner"].id)
+            private_agent = Agent(
+                name="Mail Triage", slug=f"mail-{uuid.uuid4().hex[:8]}", persona="p", user_id=users["owner"].id
+            )
             company_agent = Agent(
                 name="Company agent",
                 slug=f"co-{uuid.uuid4().hex[:8]}",
@@ -239,7 +241,9 @@ async def test_the_owner_sees_the_paused_run_with_a_choice_per_tool(world):
 
     assert _choices(card) == ["d0", "d1"]
     assert _verbs(card) == [cards.VERB_DECIDE] * 3
-    texts = [inline["text"] for node in _walk(card) if node.get("type") == "RichTextBlock" for inline in node["inlines"]]
+    texts = [
+        inline["text"] for node in _walk(card) if node.get("type") == "RichTextBlock" for inline in node["inlines"]
+    ]
     assert "Phishing triage" in texts
     assert "target: soc@example.com" in texts
 

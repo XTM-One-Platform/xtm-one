@@ -68,7 +68,11 @@ def _not_found(detail: str = NOT_FOUND_DETAIL) -> HTTPException:
 async def get_public_dashboard(token: str, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     """The dashboard a published link opens, with its snapshot (read again first when it is stale)."""
     await enforce_rate_limit(
-        request, "dashboard_public", limit=PUBLIC_DASHBOARD_RATE_LIMIT, window_seconds=RATE_WINDOW_SECONDS, fail_closed=True
+        request,
+        "dashboard_public",
+        limit=PUBLIC_DASHBOARD_RATE_LIMIT,
+        window_seconds=RATE_WINDOW_SECONDS,
+        fail_closed=True,
     )
     resolved = await resolve_public_link(db, token)
     if resolved is None:
@@ -89,7 +93,11 @@ async def get_public_dashboard_asset(token: str, file_id: str, request: Request,
     from app.services.file_storage import FileNotFoundInStorageError, file_storage
 
     await enforce_rate_limit(
-        request, "dashboard_public_asset", limit=PUBLIC_ASSET_RATE_LIMIT, window_seconds=RATE_WINDOW_SECONDS, fail_closed=True
+        request,
+        "dashboard_public_asset",
+        limit=PUBLIC_ASSET_RATE_LIMIT,
+        window_seconds=RATE_WINDOW_SECONDS,
+        fail_closed=True,
     )
     resolved = await resolve_public_link(db, token)
     if resolved is None:

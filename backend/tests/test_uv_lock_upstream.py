@@ -55,11 +55,16 @@ def test_upstream_never_lowers_the_revision_and_is_a_no_op_without_a_mirror() ->
     assert up.upstream(lock, MIRROR, None) == lock
 
 
-def test_main_writes_the_file_and_fails_when_the_mirror_is_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_writes_the_file_and_fails_when_the_mirror_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     lock = tmp_path / "uv.lock"
     lock.write_text(f'version = 1\nrevision = 3\nsource = {{ registry = "{MIRROR}/pypi/simple/" }}\n', encoding="utf-8")
     monkeypatch.setenv("UV_DEFAULT_INDEX", f"{MIRROR}/pypi/simple/")
     assert up.main(["x", str(lock), "5"]) == 0
-    assert lock.read_text(encoding="utf-8") == 'version = 1\nrevision = 5\nsource = { registry = "https://pypi.org/simple" }\n'
+    assert (
+        lock.read_text(encoding="utf-8")
+        == 'version = 1\nrevision = 5\nsource = { registry = "https://pypi.org/simple" }\n'
+    )
     lock.write_text(f'note = "{MIRROR}/other"\n', encoding="utf-8")
     assert up.main(["x", str(lock)]) == 1

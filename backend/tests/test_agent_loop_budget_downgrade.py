@@ -121,9 +121,7 @@ def _price(model_id: str, per_1m: str) -> ModelPrice:
 def _executor() -> tuple[CompositeToolExecutor, list[str]]:
     executed: list[str] = []
     callable_exec = CallableToolExecutor()
-    definitions = [
-        ToolDefinition(name="lookup", description="lookup", source="custom:test")
-    ]
+    definitions = [ToolDefinition(name="lookup", description="lookup", source="custom:test")]
 
     async def _handler(**kwargs):
         executed.append("lookup")
@@ -242,25 +240,17 @@ async def test_cost_exhaustion_continues_on_the_fallback_model(_quiet_langfuse):
     assert downgraded[0]["provider"] == "cheap"
     assert downgraded[0]["reason"] == "cost"
     # The user sees it too, on the existing reasoning channel.
-    assert any(
-        e.get("status") == "thinking_text" and "cheap-model" in (e.get("content") or "")
-        for e in events
-    )
+    assert any(e.get("status") == "thinking_text" and "cheap-model" in (e.get("content") or "") for e in events)
     # And so does the model: an unexplained capability drop mid-task reads as
     # the model getting worse at its own job.
-    assert any(
-        m.role == "system" and "switched to a cheaper model" in (m.content or "")
-        for m in messages
-    )
+    assert any(m.role == "system" and "switched to a cheaper model" in (m.content or "") for m in messages)
 
 
 @pytest.mark.asyncio
 async def test_the_downgrade_is_recorded_on_the_trace(_quiet_langfuse, monkeypatch):
     """The trace names the model and config the run continued on."""
     recorded: list[tuple[BaseLLMProvider, dict]] = []
-    monkeypatch.setattr(
-        al, "record_model_downgrade", lambda provider, **kw: recorded.append((provider, kw))
-    )
+    monkeypatch.setattr(al, "record_model_downgrade", lambda provider, **kw: recorded.append((provider, kw)))
     composite, _executed = _executor()
     primary = _ScriptedLLM([_expensive_first_call()])
     fallback = _ScriptedLLM(
@@ -288,8 +278,13 @@ async def test_the_rest_of_the_run_is_priced_at_the_fallback_rates(_quiet_langfu
     composite, _ = _executor()
     primary = _ScriptedLLM([_expensive_first_call()])
     fallback = _ScriptedLLM(
-        [ChatResponse(content="Done on the cheap model." + _PADDING, model="cheap-model",
-                      usage={"input_tokens": 1_000_000, "output_tokens": 0})],
+        [
+            ChatResponse(
+                content="Done on the cheap model." + _PADDING,
+                model="cheap-model",
+                usage={"input_tokens": 1_000_000, "output_tokens": 0},
+            )
+        ],
         provider_name="cheap",
     )
     budget = _budget(fallback)
@@ -317,8 +312,7 @@ async def test_max_tokens_is_re_derived_for_the_fallback(_quiet_langfuse):
     composite, _ = _executor()
     primary = _ScriptedLLM([_expensive_first_call()], max_output_tokens=32_000)
     fallback = _ScriptedLLM(
-        [ChatResponse(content="Short answer from the cheap model." + _PADDING,
-                      model="cheap-model", usage={})],
+        [ChatResponse(content="Short answer from the cheap model." + _PADDING, model="cheap-model", usage={})],
         provider_name="cheap",
         max_output_tokens=4_096,
     )
@@ -344,8 +338,7 @@ async def test_reasoning_effort_is_dropped_on_the_fallback(_quiet_langfuse):
     composite, _ = _executor()
     primary = _ScriptedLLM([_expensive_first_call()])
     fallback = _ScriptedLLM(
-        [ChatResponse(content="Answer from the cheap model." + _PADDING,
-                      model="cheap-model", usage={})],
+        [ChatResponse(content="Answer from the cheap model." + _PADDING, model="cheap-model", usage={})],
         provider_name="cheap",
     )
 
@@ -384,8 +377,7 @@ async def test_the_closing_synthesis_degrades_instead_of_a_digest(_quiet_langfus
         ]
     )
     fallback = _ScriptedLLM(
-        [ChatResponse(content="Synthesised on the cheap model." + _PADDING,
-                      model="cheap-model", usage={})],
+        [ChatResponse(content="Synthesised on the cheap model." + _PADDING, model="cheap-model", usage={})],
         provider_name="cheap",
     )
 
@@ -429,8 +421,7 @@ async def test_the_degraded_synthesis_is_priced_with_the_downgrade_notice(_quiet
         ]
     )
     fallback = _ScriptedLLM(
-        [ChatResponse(content="Synthesised on the cheap model." + _PADDING,
-                      model="cheap-model", usage={})],
+        [ChatResponse(content="Synthesised on the cheap model." + _PADDING, model="cheap-model", usage={})],
         provider_name="cheap",
     )
 
@@ -464,8 +455,7 @@ async def test_no_fallback_still_hard_stops(_quiet_langfuse):
     primary = _ScriptedLLM(
         [
             exhausting_first_call,
-            ChatResponse(content="Synthesised on the primary." + _PADDING,
-                         model="expensive-model", usage={}),
+            ChatResponse(content="Synthesised on the primary." + _PADDING, model="expensive-model", usage={}),
         ]
     )
 
@@ -493,8 +483,7 @@ async def test_a_fallback_too_small_for_the_system_prompt_is_refused(_quiet_lang
     primary = _ScriptedLLM(
         [
             _expensive_first_call(),
-            ChatResponse(content="Synthesised on the primary." + _PADDING,
-                         model="expensive-model", usage={}),
+            ChatResponse(content="Synthesised on the primary." + _PADDING, model="expensive-model", usage={}),
         ]
     )
     tiny = _ScriptedLLM([], provider_name="cheap", context_window=8_000)
@@ -526,8 +515,7 @@ async def test_a_fallback_that_cannot_carry_the_tool_surface_is_refused(_quiet_l
     primary = _ScriptedLLM(
         [
             _expensive_first_call(),
-            ChatResponse(content="Synthesised on the primary." + _PADDING,
-                         model="expensive-model", usage={}),
+            ChatResponse(content="Synthesised on the primary." + _PADDING, model="expensive-model", usage={}),
         ]
     )
     no_tools = _ScriptedLLM([], provider_name="cheap", max_tools=0)
@@ -582,9 +570,7 @@ async def test_a_gated_run_moves_to_a_tighter_provider_by_re_capping_the_gate(
             content="",
             model="expensive-model",
             stop_reason="tool_calls",
-            tool_calls=[
-                ToolCall(id=call_id, name="load_tools", arguments={"groups": [group]})
-            ],
+            tool_calls=[ToolCall(id=call_id, name="load_tools", arguments={"groups": [group]})],
             usage={"input_tokens": 1_000, "output_tokens": 100},
         )
 
@@ -641,15 +627,12 @@ async def test_a_gated_run_moves_to_a_tighter_provider_by_re_capping_the_gate(
     assert not any(n.startswith("b_tool_") for n in offered)
     assert "load_tools" in offered
     assert any(
-        m.role == "system"
-        and "least recently used tool group(s) were unloaded: integration:b" in (m.content or "")
+        m.role == "system" and "least recently used tool group(s) were unloaded: integration:b" in (m.content or "")
         for m in messages
     )
     # The catalogue the model reads was rewritten IN PLACE for the new cap:
     # exactly one catalogue message, carrying the fallback's budget paragraph.
-    catalogues = [
-        m for m in messages if m.role == "system" and "Available tool groups" in (m.content or "")
-    ]
+    catalogues = [m for m in messages if m.role == "system" and "Available tool groups" in (m.content or "")]
     assert len(catalogues) == 1
     assert "Tool budget: this model accepts at most 24 tool schemas" in catalogues[0].content
 
@@ -666,10 +649,7 @@ async def test_a_gated_run_is_not_moved_onto_a_provider_that_cannot_hold_a_gate(
     the gate to it; the run hard-stops on the primary as for any surface the
     fallback cannot carry."""
     callable_exec = CallableToolExecutor()
-    definitions = [
-        ToolDefinition(name=f"a_tool_{i}", description="d", source="integration:a")
-        for i in range(20)
-    ]
+    definitions = [ToolDefinition(name=f"a_tool_{i}", description="d", source="integration:a") for i in range(20)]
     for definition in definitions:
         callable_exec.register(definition.name, lambda **kwargs: "ran")
     composite = CompositeToolExecutor()
@@ -681,11 +661,7 @@ async def test_a_gated_run_is_not_moved_onto_a_provider_that_cannot_hold_a_gate(
                 content="",
                 model="expensive-model",
                 stop_reason="tool_calls",
-                tool_calls=[
-                    ToolCall(
-                        id="c1", name="load_tools", arguments={"groups": ["integration:a"]}
-                    )
-                ],
+                tool_calls=[ToolCall(id="c1", name="load_tools", arguments={"groups": ["integration:a"]})],
                 usage={"input_tokens": 40_000, "output_tokens": 40_000},
             ),
             ChatResponse(
@@ -697,8 +673,7 @@ async def test_a_gated_run_is_not_moved_onto_a_provider_that_cannot_hold_a_gate(
         max_tools=1024,
     )
     one_tool = _ScriptedLLM(
-        [ChatResponse(content="Finished on the cheaper model." + _PADDING,
-                      model="cheap-model", usage={})],
+        [ChatResponse(content="Finished on the cheaper model." + _PADDING, model="cheap-model", usage={})],
         provider_name="cheap",
         max_tools=1,
     )
@@ -721,9 +696,7 @@ async def test_a_gated_run_is_not_moved_onto_a_provider_that_cannot_hold_a_gate(
 
 
 @pytest.mark.asyncio
-async def test_the_iteration_span_reports_the_re_capped_surface_not_the_snapshot(
-    _quiet_langfuse, monkeypatch
-):
+async def test_the_iteration_span_reports_the_re_capped_surface_not_the_snapshot(_quiet_langfuse, monkeypatch):
     """The iteration span is opened with the tool list the loop is ABOUT to
     offer; a budget downgrade inside the same iteration then re-caps the gate
     and unloads a group before the request is placed.  The span must report
@@ -760,9 +733,7 @@ async def test_the_iteration_span_reports_the_re_capped_surface_not_the_snapshot
             content="",
             model="expensive-model",
             stop_reason="tool_calls",
-            tool_calls=[
-                ToolCall(id=call_id, name="load_tools", arguments={"groups": [group]})
-            ],
+            tool_calls=[ToolCall(id=call_id, name="load_tools", arguments={"groups": [group]})],
             usage={"input_tokens": 1_000, "output_tokens": 100},
         )
 
@@ -871,14 +842,12 @@ async def test_re_capping_the_gate_rewrites_the_catalogue_even_when_nothing_is_e
     assert response.content == "Finished on the cheaper model." + _PADDING
     assert executed == ["lookup"]
     assert len(tight.calls) == 1
-    catalogues = [
-        m for m in messages if m.role == "system" and "Available tool groups" in (m.content or "")
-    ]
+    catalogues = [m for m in messages if m.role == "system" and "Available tool groups" in (m.content or "")]
     assert len(catalogues) == 1, "rewritten in place, never duplicated"
     assert "Tool budget: this model accepts at most 24 tool schemas" in catalogues[0].content
-    assert not any(
-        "tool group(s) were unloaded" in (m.content or "") for m in messages
-    ), "nothing was loaded, so nothing was evicted and no eviction notice is due"
+    assert not any("tool group(s) were unloaded" in (m.content or "") for m in messages), (
+        "nothing was loaded, so nothing was evicted and no eviction notice is due"
+    )
 
 
 @pytest.mark.asyncio
@@ -933,10 +902,7 @@ def _gated_core_plus_one_tool_group(
     callable_exec = CallableToolExecutor()
     definitions = [
         ToolDefinition(name="lookup", description="lookup", source="builtin:test"),
-        *(
-            ToolDefinition(name=f"a_tool_{i}", description="d", source="integration:a")
-            for i in range(group_size)
-        ),
+        *(ToolDefinition(name=f"a_tool_{i}", description="d", source="integration:a") for i in range(group_size)),
     ]
 
     def _make_handler(tool_name: str):
@@ -960,9 +926,7 @@ def _gated_primary_that_loads_a_then_trips_the_budget() -> _ScriptedLLM:
                 content="",
                 model="expensive-model",
                 stop_reason="tool_calls",
-                tool_calls=[
-                    ToolCall(id="c1", name="load_tools", arguments={"groups": ["integration:a"]})
-                ],
+                tool_calls=[ToolCall(id="c1", name="load_tools", arguments={"groups": ["integration:a"]})],
                 usage={"input_tokens": 1_000, "output_tokens": 100},
             ),
             ChatResponse(
@@ -1026,9 +990,7 @@ async def test_a_gated_exact_fit_fallback_is_accepted_and_the_timer_omitted(
     assert len(sent) == 22 and "wait" not in sent
     assert {"lookup", "load_tools", *(f"a_tool_{i}" for i in range(20))} == set(sent)
     assert not any(
-        "were unloaded" in (m.content or "") or "moved to" in (m.content or "")
-        for m in messages
-        if m.role == "system"
+        "were unloaded" in (m.content or "") or "moved to" in (m.content or "") for m in messages if m.role == "system"
     ), "an exact fit changes nothing the model was told"
 
 
@@ -1044,8 +1006,7 @@ async def test_a_fallback_one_slot_short_of_a_gated_tool_is_refused(_quiet_langf
     composite, executed = _gated_core_plus_one_tool_group(20)
     primary = _gated_primary_that_loads_a_then_trips_the_budget()
     short = _ScriptedLLM(
-        [ChatResponse(content="Finished on the cheaper model." + _PADDING,
-                      model="cheap-model", usage={})],
+        [ChatResponse(content="Finished on the cheaper model." + _PADDING, model="cheap-model", usage={})],
         provider_name="cheap",
         max_tools=2,
     )
@@ -1074,8 +1035,7 @@ async def test_cross_provider_structured_output_is_refused(_quiet_langfuse):
     primary = _ScriptedLLM(
         [
             _expensive_first_call(),
-            ChatResponse(content='{"ok": true}' + _PADDING, model="expensive-model",
-                         usage={}),
+            ChatResponse(content='{"ok": true}' + _PADDING, model="expensive-model", usage={}),
         ]
     )
     other_provider = _ScriptedLLM([], provider_name="cheap")
@@ -1103,8 +1063,7 @@ async def test_a_fallback_that_is_also_unaffordable_hard_stops(_quiet_langfuse):
     primary = _ScriptedLLM(
         [
             _expensive_first_call(),
-            ChatResponse(content="Synthesised on the primary." + _PADDING,
-                         model="expensive-model", usage={}),
+            ChatResponse(content="Synthesised on the primary." + _PADDING, model="expensive-model", usage={}),
         ]
     )
     barely_cheaper = _ScriptedLLM([], provider_name="cheap")
@@ -1139,8 +1098,7 @@ async def test_only_one_downgrade_then_the_run_stops(_quiet_langfuse):
                 tool_calls=[_tool_call("c2")],
                 usage={"input_tokens": 1_000_000, "output_tokens": 0},
             ),
-            ChatResponse(content="Wrapped up on the cheap model." + _PADDING,
-                         model="cheap-model", usage={}),
+            ChatResponse(content="Wrapped up on the cheap model." + _PADDING, model="cheap-model", usage={}),
         ],
         provider_name="cheap",
     )

@@ -58,9 +58,7 @@ def test_a_package_cve_still_reaches_the_repository() -> None:
 
 
 def test_an_os_named_reference_reaches_no_repository() -> None:
-    index = pa.PrimaryAssetIndex(
-        loaded=True, reachers=[_reacher("filigran/api", {"http": "http"}, repository=True)]
-    )
+    index = pa.PrimaryAssetIndex(loaded=True, reachers=[_reacher("filigran/api", {"http": "http"}, repository=True)])
     assert index.reach(["Windows HTTP Protocol Stack"]) == []
 
 

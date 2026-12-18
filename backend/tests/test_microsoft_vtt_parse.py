@@ -63,9 +63,5 @@ def test_skips_note_with_inline_comment_text():
 
 def test_keeps_plain_cue_text_without_voice_tag():
     """Cue payload lines without a ``<v>`` tag are kept as-is."""
-    vtt = (
-        "WEBVTT\n\n"
-        "00:00:01.000 --> 00:00:04.000\n"
-        "Plain spoken line\n"
-    )
+    vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nPlain spoken line\n"
     assert _parse_vtt(vtt) == "Plain spoken line"

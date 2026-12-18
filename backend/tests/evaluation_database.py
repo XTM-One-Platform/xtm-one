@@ -144,9 +144,7 @@ async def _linked_dataset(session, evaluation, *, family) -> Dataset:
 async def _active_runs_fixture(sm, specs):
     """Build one evaluation with a run per (status, owner, **kwargs) spec."""
     async with sm() as s:
-        admin = (
-            await s.execute(select(User).where(User.email == "a@x.io"))
-        ).scalar_one_or_none() or await _admin(s)
+        admin = (await s.execute(select(User).where(User.email == "a@x.io"))).scalar_one_or_none() or await _admin(s)
         evaluation = Evaluation(name="Eval", family="STIX_BUNDLE")
         s.add(evaluation)
         await s.flush()
@@ -195,9 +193,7 @@ async def _stranded_fixture(
     async with sm() as s:
         # Reused, not created: some tests need MORE THAN ONE stranded run, and
         # ``_admin`` inserts a fixed-email user (unique index).
-        admin = (
-            await s.execute(select(User).where(User.email == "a@x.io"))
-        ).scalar_one_or_none() or await _admin(s)
+        admin = (await s.execute(select(User).where(User.email == "a@x.io"))).scalar_one_or_none() or await _admin(s)
         evaluation = Evaluation(name=f"Eval-{execution_id.hex[:8]}", family="STIX_BUNDLE")
         s.add(evaluation)
         await s.flush()
@@ -205,10 +201,7 @@ async def _stranded_fixture(
         ds = Dataset(name=f"ds-{execution_id.hex[:8]}", family="STIX_BUNDLE")
         s.add_all([agent, ds])
         await s.flush()
-        entry_rows = [
-            DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a")
-            for i in range(entries)
-        ]
+        entry_rows = [DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a") for i in range(entries)]
         s.add_all(entry_rows)
         await s.flush()
 

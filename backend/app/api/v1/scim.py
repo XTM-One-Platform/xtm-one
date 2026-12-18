@@ -143,9 +143,7 @@ async def _authenticate(request: Request, db: AsyncSession, *, licence_required:
     from app.core.database import async_session
 
     async with async_session() as stamp:
-        await stamp.execute(
-            update(ScimToken).where(ScimToken.id == token.id).values(last_used_at=datetime.now(UTC))
-        )
+        await stamp.execute(update(ScimToken).where(ScimToken.id == token.id).values(last_used_at=datetime.now(UTC)))
         await stamp.commit()
     if licence_required and not await _scim_licensed(db):
         raise s.ScimError(403, licence_required_detail())

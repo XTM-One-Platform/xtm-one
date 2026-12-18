@@ -2493,8 +2493,14 @@ def pir_quality(pir: Any) -> dict[str, Any]:
     ``missing`` lists ``question``, ``owner`` and ``review_cadence`` when the organization left them
     empty: an input-quality flag the panel shows, never a change to the PIR. Pure.
     """
-    missing = [name for name in ("question", "owner", "review_cadence") if not str(getattr(pir, name, "") or "").strip()]
-    return {"id": str(getattr(pir, "pir_id", "") or ""), "name": str(getattr(pir, "name", "") or ""), "missing": missing}
+    missing = [
+        name for name in ("question", "owner", "review_cadence") if not str(getattr(pir, name, "") or "").strip()
+    ]
+    return {
+        "id": str(getattr(pir, "pir_id", "") or ""),
+        "name": str(getattr(pir, "name", "") or ""),
+        "missing": missing,
+    }
 
 
 async def with_scoping_pir(db: Any, body: dict[str, Any]) -> None:

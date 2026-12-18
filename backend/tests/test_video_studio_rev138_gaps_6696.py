@@ -63,7 +63,10 @@ def _frames(first: int, count: int, shift, **audit) -> dict[int, dict]:
 
 
 def _findings(frames: dict[int, dict]) -> list:
-    return [finding for finding, _proof in insert_checks.findings({KEY: {"frames": frames, "evidence": {}}}, _placed(), fps=FPS)]
+    return [
+        finding
+        for finding, _proof in insert_checks.findings({KEY: {"frames": frames, "evidence": {}}}, _placed(), fps=FPS)
+    ]
 
 
 def _report(frames: dict[int, dict]) -> dict:
@@ -76,7 +79,9 @@ def test_the_sweeps_jump_fails_between_its_two_frames_whatever_the_mean_alignmen
     frames = _frames(1500, 120, lambda n: 0.004 if n == 1561 else 0.0, alignment=0.0011)
     [finding] = _findings(frames)
     assert finding.kind == INSERT_JITTER and finding.severity == FAIL
-    assert finding.message.startswith("insert jitters: 0.4% between 26.000 s and 26.017 s: Scene wall: its screen insert 0's ")
+    assert finding.message.startswith(
+        "insert jitters: 0.4% between 26.000 s and 26.017 s: Scene wall: its screen insert 0's "
+    )
     assert finding.data["jumped"] == [1560, 1561] and finding.data["worst"] == pytest.approx(0.004)
     assert finding.data["gate"] == "jitter" and finding.data["threshold"] == insert_checks.JITTER_MAX_SHARE == 0.001
     # The quad kept its error to the bezel across the jump: the bezel jumped with it, the footage itself shook.
@@ -91,7 +96,11 @@ def test_the_sweeps_jump_fails_between_its_two_frames_whatever_the_mean_alignmen
     assert "between 26.000 s and 26.017 s" in said.text
     # The coverage line's worst frame fails the jitter gate: the jitter finding holds that line too, never a fact.
     [covered] = [m for m in held if m is not said]
-    assert covered.cls == insert_checks.FINDING and covered.text.startswith("its gates read ") and "over a gate" in covered.text
+    assert (
+        covered.cls == insert_checks.FINDING
+        and covered.text.startswith("its gates read ")
+        and "over a gate" in covered.text
+    )
 
 
 def test_a_quad_jittering_0_3_percent_every_other_frame_fails():
@@ -113,7 +122,11 @@ def test_a_quad_drifting_smoothly_passes_the_jitter_gate_and_still_fails_the_dri
     kinds = [f.kind for f in _findings(frames)]
     assert INSERT_JITTER not in kinds and INSERT_ALIGNMENT in kinds
     report = _report(frames)
-    assert report["jitter_max"] < 1e-6 and report["verdicts"]["jitter"] is True and report["verdicts"]["alignment"] is False
+    assert (
+        report["jitter_max"] < 1e-6
+        and report["verdicts"]["jitter"] is True
+        and report["verdicts"]["alignment"] is False
+    )
 
 
 def test_a_quad_stepping_with_a_footage_slower_than_the_render_never_jitters():
@@ -144,7 +157,9 @@ def test_its_evidence_is_both_frames_side_by_side(monkeypatch, tmp_path):
         return out
 
     monkeypatch.setattr(encoder, "extract_frames", extract_frames)
-    finding = insert_checks.Finding(INSERT_JITTER, 0.2, 0.2, "wall", "insert jitters", FAIL, {"insert": KEY, "jumped": [1010, 1011]})
+    finding = insert_checks.Finding(
+        INSERT_JITTER, 0.2, 0.2, "wall", "insert jitters", FAIL, {"insert": KEY, "jumped": [1010, 1011]}
+    )
     audits = {KEY: {"placed": {"1010": [0.3, 0.22, 0.7, 0.6, 1.0], "1011": [0.306, 0.22, 0.706, 0.6, 1.0]}}}
     [(kept, proof)] = asyncio.run(
         insert_checks.jitter_proofs("final.mp4", [(finding, None)], audits, fps=FPS, workdir=tmp_path, first_frame=1000)
@@ -161,7 +176,9 @@ def test_its_evidence_is_both_frames_side_by_side(monkeypatch, tmp_path):
     assert np.array_equal(np.asarray(sheet.crop((width + 4, 0, 2 * width + 4, height))), np.asarray(frame(2).crop(box)))
     # A finding that already shows a frame, or one of another kind, is left as it is.
     other = insert_checks.Finding(INSERT_ALIGNMENT, 0.2, 0.2, "wall", "off", FAIL, {"insert": KEY})
-    assert asyncio.run(insert_checks.jitter_proofs("final.mp4", [(other, None)], audits, fps=FPS, workdir=tmp_path)) == [(other, None)]
+    assert asyncio.run(
+        insert_checks.jitter_proofs("final.mp4", [(other, None)], audits, fps=FPS, workdir=tmp_path)
+    ) == [(other, None)]
 
 
 # ── 2. A lexicon term read letter by letter ───────────────────────────────
@@ -179,7 +196,10 @@ def _entry(text: str) -> lexicon.Entry:
 def _vowel(seconds: float, first_formant: float = 400.0) -> np.ndarray:
     """A voiced vowel at 140 Hz, its harmonics near *first_formant* the loudest, rising and falling at its ends."""
     t = np.arange(int(seconds * RATE)) / RATE
-    wave = sum(np.sin(2 * np.pi * 140.0 * k * t) / k * (1.6 if abs(140.0 * k - first_formant) < 250 else 0.5) for k in range(1, 22))
+    wave = sum(
+        np.sin(2 * np.pi * 140.0 * k * t) / k * (1.6 if abs(140.0 * k - first_formant) < 250 else 0.5)
+        for k in range(1, 22)
+    )
     return 0.25 * wave * np.minimum(1.0, np.minimum(t / 0.03, (seconds - t) / 0.04))
 
 
@@ -198,7 +218,9 @@ def _silence(seconds: float) -> np.ndarray:
 
 
 #: "see tem": two syllables, fluent.
-SEE_TEM = np.concatenate([_hiss(0.09), _vowel(0.17, 300), _silence(0.03), _hiss(0.015, 0.2), _vowel(0.15, 550), _nasal(0.08)])
+SEE_TEM = np.concatenate(
+    [_hiss(0.09), _vowel(0.17, 300), _silence(0.03), _hiss(0.015, 0.2), _vowel(0.15, 550), _nasal(0.08)]
+)
 #: "C-T-E-M": four letter names said together, a 50 ms closure between them - never a pause.
 LETTERS = np.concatenate(
     [
@@ -217,7 +239,7 @@ LETTERS = np.concatenate(
 
 
 def _narrated(term: np.ndarray) -> tuple[np.ndarray, list[tuple[str, float, float]]]:
-    """"We measure CTEM every day." voiced with *term* for CTEM, and the words a speech-to-text writes back for it."""
+    """ "We measure CTEM every day." voiced with *term* for CTEM, and the words a speech-to-text writes back for it."""
     head = np.concatenate([_vowel(0.18), _silence(0.05), _vowel(0.2), _silence(0.25)])
     tail = np.concatenate([_silence(0.25), _vowel(0.2), _silence(0.05), _vowel(0.22)])
     start = len(head) / RATE
@@ -244,12 +266,17 @@ def test_a_narration_voiced_letter_by_letter_fails_and_one_voiced_see_tem_passes
     # Whisper writes CTEM for both: the transcript alone accepts both, as it did.
     assert term.reading == "written" and pronunciation_check.hear(text, words, LEXICON, pauses=pauses).terms[0].passed
     assert term.pause is None and term.passed is passes
-    check = voice_check.compare(text, " ".join(w for w, _s, _e in words), lexicon=LEXICON, words=words, pauses=pauses, nuclei=nuclei)
+    check = voice_check.compare(
+        text, " ".join(w for w, _s, _e in words), lexicon=LEXICON, words=words, pauses=pauses, nuclei=nuclei
+    )
     assert check.passed is passes
     if passes:
         return
     assert term.syllables == 4 and term.reading_syllables == 2
-    assert term.message() == "brand term mispronounced: CTEM read letter by letter at 0:00.7 (4 syllables heard where its reading says 2)"
+    assert (
+        term.message()
+        == "brand term mispronounced: CTEM read letter by letter at 0:00.7 (4 syllables heard where its reading says 2)"
+    )
     assert term.message() in check.reason()
     assert term.as_dict()["syllables"] == {"heard": 4, "reading": 2}
 
@@ -258,7 +285,9 @@ def test_a_brand_term_with_no_entry_in_the_videos_lexicon_is_said_at_save():
     from app.services.video_studio.quality import ContentFacts, content_findings
     from app.services.video_studio.spec import authored_spec
 
-    (warning,) = lexicon.pronunciation_warnings("We measure CTEM every day.", lexicon.Lexicon(), lexicon.brand_lexicon())
+    (warning,) = lexicon.pronunciation_warnings(
+        "We measure CTEM every day.", lexicon.Lexicon(), lexicon.brand_lexicon()
+    )
     assert warning.startswith('CTEM has no pronunciation; the voice may spell it - the brand reads it "see-tem": add ')
     assert '"say": "see-tem"' in warning and '"ipa": "siːtɛm"' in warning
     # A brand term read as letters by the brand is no spelling risk: the voice guesses it, said apart from the others.
@@ -269,10 +298,18 @@ def test_a_brand_term_with_no_entry_in_the_videos_lexicon_is_said_at_save():
     own = lexicon.merge([], [{"text": "CTEM", "say": "see-tem"}])
     assert lexicon.pronunciation_warnings("We measure CTEM every day.", own, lexicon.brand_lexicon()) == []
     # At save: the lint of a video whose lexicon has no entry for it.
-    raw = {"title": "CTEM", "freestyle": True, "scenes": [{"id": "s1", "type": "title", "title": "One", "narration": "We measure CTEM every day."}]}
+    raw = {
+        "title": "CTEM",
+        "freestyle": True,
+        "scenes": [{"id": "s1", "type": "title", "title": "One", "narration": "We measure CTEM every day."}],
+    }
     spec = parse_video_spec(validate_video_spec(raw))
     document = timeline.estimate_plan(spec, {}, {}).document
-    found = [f for f in content_findings(spec, document, ContentFacts(lexicon=lexicon.Lexicon()), authored_spec(raw)) if f.kind == "pronunciation"]
+    found = [
+        f
+        for f in content_findings(spec, document, ContentFacts(lexicon=lexicon.Lexicon()), authored_spec(raw))
+        if f.kind == "pronunciation"
+    ]
     assert [(f.scene_id, f.severity) for f in found] == [("s1", "advisory")]
     assert "CTEM has no pronunciation; the voice may spell it" in found[0].message
 
@@ -302,7 +339,14 @@ def _wall() -> Image.Image:
 
 def _inserts() -> list[dict]:
     return [
-        {"type": "screen_insert", "source": {"file_id": SHOWN}, "quad": _near(quad), "key": {"color": "green"}, "start": 0.0, "duration": 4.0}
+        {
+            "type": "screen_insert",
+            "source": {"file_id": SHOWN},
+            "quad": _near(quad),
+            "key": {"color": "green"},
+            "start": 0.0,
+            "duration": 4.0,
+        }
         for quad in (LEFT, RIGHT)
     ]
 
@@ -312,7 +356,14 @@ def _spec(kind: str):
     scene = (
         {"id": "wall", "type": "image", "file_id": STILL, "fit": "cover", "motion": "zoom_in", "overlays": _inserts()}
         if kind == "image"
-        else {"id": "wall", "type": "statement", "lines": ["Live"], "backdrop": {"file_id": STILL}, "dim": 0, "overlays": _inserts()}
+        else {
+            "id": "wall",
+            "type": "statement",
+            "lines": ["Live"],
+            "backdrop": {"file_id": STILL},
+            "dim": 0,
+            "overlays": _inserts(),
+        }
     )
     return parse_video_spec(validate_video_spec({"title": "Wall", "freestyle": True, "scenes": [scene]}))
 
@@ -367,13 +418,24 @@ def test_an_image_scene_with_two_static_inserts_measures_green_as_the_equivalent
         assert mine.bezel.flatness.flat and mine.size == theirs.size == (1280, 720)
     # Each snapped to its own monitor's bezel, green: nothing refused, nothing found, every gate passed.
     for measured, quad in zip(image, (LEFT, RIGHT), strict=True):
-        assert all(abs(a - b) < 0.004 for p, q in zip(measured.bezel.quad, quad, strict=True) for a, b in zip(p, q, strict=True))
+        assert all(
+            abs(a - b) < 0.004
+            for p, q in zip(measured.bezel.quad, quad, strict=True)
+            for a, b in zip(p, q, strict=True)
+        )
     for measured in (image, statement):
         assert insert_bezels.findings(measured) == []
-        assert all(record["gates"] and all(record["gates"].values()) for records in insert_bezels.verdicts(measured, 1).values() for record in records)
+        assert all(
+            record["gates"] and all(record["gates"].values())
+            for records in insert_bezels.verdicts(measured, 1).values()
+            for record in records
+        )
     # What the save says of them, word for word the statement's: both quads snapped to their bezels, nothing refused.
     said = {
-        kind: insert_bezels.resolve({"title": "Wall", "freestyle": True, "scenes": [{"id": "wall", "type": kind, "overlays": _inserts()}]}, measured)
+        kind: insert_bezels.resolve(
+            {"title": "Wall", "freestyle": True, "scenes": [{"id": "wall", "type": kind, "overlays": _inserts()}]},
+            measured,
+        )
         for kind, measured in (("image", image), ("statement", statement))
     }
     assert not said["image"].problems and said["image"].notes == said["statement"].notes
@@ -396,18 +458,24 @@ def _planned(kind: str, size: tuple[int, int] = (1280, 720)) -> dict:
 def test_an_image_scene_plans_and_sizes_its_inserts_as_the_statement():
     image, statement = _planned("image"), _planned("statement")
     drawn = ("src", "quad", "fit", "glow", "light", "t0", "t1", "kind", "keyed", "src_w", "src_h")
-    assert [{k: p.get(k) for k in drawn} for p in image["inserts"]] == [{k: p.get(k) for k in drawn} for p in statement["inserts"]]
+    assert [{k: p.get(k) for k in drawn} for p in image["inserts"]] == [
+        {k: p.get(k) for k in drawn} for p in statement["inserts"]
+    ]
     assert len(image["inserts"]) == 2
     assert timeline.insert_footage(image) is image and timeline.insert_footage(statement) is statement["backdrop"]
     assert timeline.footage_still(image) and timeline.footage_still(statement["backdrop"])
     # The host their quads are shares of, as the page draws it: the same pixels, so the same density at every size.
     for size in ((1920, 1080), (3840, 2160)):
         assert render.host_size(image, size) == pytest.approx(render.host_size(statement, size))
-        assert render.host_size(image, size) == pytest.approx((size[0] * timeline.STILL_HOST_ZOOM, size[1] * timeline.STILL_HOST_ZOOM))
+        assert render.host_size(image, size) == pytest.approx(
+            (size[0] * timeline.STILL_HOST_ZOOM, size[1] * timeline.STILL_HOST_ZOOM)
+        )
     # A still of other proportions, contained: the box the page frames it in, 86% of the width or 82% of the height.
     contained = {**_planned("image", (1200, 900)), "fit": "contain"}
     width, height = render.host_size(contained, (1920, 1080))
-    assert (width, height) == pytest.approx((1080 * 0.82 * 4 / 3 * timeline.STILL_HOST_ZOOM, 1080 * 0.82 * timeline.STILL_HOST_ZOOM))
+    assert (width, height) == pytest.approx(
+        (1080 * 0.82 * 4 / 3 * timeline.STILL_HOST_ZOOM, 1080 * 0.82 * timeline.STILL_HOST_ZOOM)
+    )
 
 
 def test_a_preview_draws_no_build_over_a_still():
@@ -431,7 +499,10 @@ async def test_the_page_places_an_image_scenes_inserts_on_the_pixels_a_statement
 
     picture = tmp_path / "shown.png"
     Image.new("RGB", (400, 300), (200, 40, 40)).save(picture)
-    inserts = {f"insert/wall.{n}": screen_insert.InsertSource(str(picture), "image", tuple(q)) for n, q in enumerate((LEFT, RIGHT))}
+    inserts = {
+        f"insert/wall.{n}": screen_insert.InsertSource(str(picture), "image", tuple(q))
+        for n, q in enumerate((LEFT, RIGHT))
+    }
     server = compositor.FrameServer(compositor.CompositorAssets(inserts=inserts), page_html(""))
     buffer = io.BytesIO()
     _wall().resize((640, 360)).save(buffer, format="JPEG", quality=95)
@@ -444,12 +515,35 @@ async def test_the_page_places_an_image_scenes_inserts_on_the_pixels_a_statement
             await server.handle(route)
 
     payloads = [
-        {"src": f"insert/wall.{n}", "kind": "image", "quad": [list(p) for p in q], "fit": "cover", "glow": 0.0, "t0": 0.0, "t1": 2.0}
+        {
+            "src": f"insert/wall.{n}",
+            "kind": "image",
+            "quad": [list(p) for p in q],
+            "fit": "cover",
+            "glow": 0.0,
+            "t0": 0.0,
+            "t1": 2.0,
+        }
         for n, q in enumerate((LEFT, RIGHT))
     ]
-    common = {"id": "wall", "transition_in": {"type": "cut", "duration": 0}, "overlays": [], "inserts": payloads, "start": 0.0, "end": 2.0}
+    common = {
+        "id": "wall",
+        "transition_in": {"type": "cut", "duration": 0},
+        "overlays": [],
+        "inserts": payloads,
+        "start": 0.0,
+        "end": 2.0,
+    }
     scenes = {
-        "image": {**common, "type": "image", "src": "image/wall", "motion": "zoom_in", "fit": "cover", "image_w": 640, "image_h": 360},
+        "image": {
+            **common,
+            "type": "image",
+            "src": "image/wall",
+            "motion": "zoom_in",
+            "fit": "cover",
+            "image_w": 640,
+            "image_h": 360,
+        },
         "statement": {
             **common,
             "type": "statement",
@@ -459,7 +553,14 @@ async def test_the_page_places_an_image_scenes_inserts_on_the_pixels_a_statement
             "reveal": "together",
             "align": "center",
             "show_logo": False,
-            "backdrop": {"src": "backdrop/wall", "dim": 0.0, "kind": "image", "motion": "zoom_in", "image_w": 640, "image_h": 360},
+            "backdrop": {
+                "src": "backdrop/wall",
+                "dim": 0.0,
+                "kind": "image",
+                "motion": "zoom_in",
+                "image_w": 640,
+                "image_h": 360,
+            },
         },
     }
     placed: dict[str, list] = {}
@@ -505,6 +606,8 @@ async def test_the_page_places_an_image_scenes_inserts_on_the_pixels_a_statement
     # Both inserts drawn, each warped at the size the picture's motion shows it at closest, on the same pixels mid-push.
     assert [item[0] for item in placed["image"]] == ["insert/wall.0", "insert/wall.1"]
     assert [item[1] for item in placed["image"]] == [item[1] for item in placed["statement"]]
-    assert placed["image"][0][1].startswith(f"w={round(1280 * timeline.STILL_HOST_ZOOM)}&h={round(720 * timeline.STILL_HOST_ZOOM)}")
+    assert placed["image"][0][1].startswith(
+        f"w={round(1280 * timeline.STILL_HOST_ZOOM)}&h={round(720 * timeline.STILL_HOST_ZOOM)}"
+    )
     for mine, theirs in zip(placed["image"], placed["statement"], strict=True):
         assert mine[2:] == pytest.approx(theirs[2:], abs=0.01)

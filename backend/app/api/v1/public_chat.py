@@ -129,8 +129,7 @@ WIDGET_FILE_NOT_FOUND = "File not found"
 # Polite refusal returned when a public message is blocked as a
 # high-severity prompt injection attempt.
 PUBLIC_INJECTION_REFUSAL = (
-    "I'm sorry, but I can't help with that request. "
-    "Please rephrase your question and I'll do my best to assist."
+    "I'm sorry, but I can't help with that request. Please rephrase your question and I'll do my best to assist."
 )
 
 
@@ -237,12 +236,16 @@ async def _widget_turn_files(
     try:
         async with async_session() as db:
             rows = (
-                await db.execute(
-                    select(FileAttachment)
-                    .where(FileAttachment.id.in_(ids), _widget_file_filter(conversation_id))
-                    .order_by(FileAttachment.created_at)
+                (
+                    await db.execute(
+                        select(FileAttachment)
+                        .where(FileAttachment.id.in_(ids), _widget_file_filter(conversation_id))
+                        .order_by(FileAttachment.created_at)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
     except Exception:
         logger.warning("Could not load the files of a public chat answer", exc_info=True)
         return []
@@ -274,9 +277,7 @@ async def _bind_widget_answer_files(db, message, conversation_id: uuid.UUID, fil
         return files
     try:
         async with db.begin_nested():
-            bound = await bind_attachment_rows(
-                db, rows, conversation_id=conversation_id, message_id=message_id
-            )
+            bound = await bind_attachment_rows(db, rows, conversation_id=conversation_id, message_id=message_id)
     except Exception:
         logger.warning("Could not link the files of a public chat answer to it", exc_info=True)
         return files
@@ -304,18 +305,22 @@ async def _load_session_files(conversation_id: uuid.UUID, file_context) -> set[s
     try:
         async with async_session() as db:
             rows = (
-                await db.execute(
-                    select(FileAttachment)
-                    .where(
-                        _widget_file_filter(conversation_id),
-                        or_(
-                            FileAttachment.source.is_distinct_from(widget_uploads.WIDGET_UPLOAD_SOURCE),
-                            FileAttachment.message_id.is_not(None),
-                        ),
+                (
+                    await db.execute(
+                        select(FileAttachment)
+                        .where(
+                            _widget_file_filter(conversation_id),
+                            or_(
+                                FileAttachment.source.is_distinct_from(widget_uploads.WIDGET_UPLOAD_SOURCE),
+                                FileAttachment.message_id.is_not(None),
+                            ),
+                        )
+                        .order_by(FileAttachment.created_at)
                     )
-                    .order_by(FileAttachment.created_at)
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
     except Exception:
         logger.warning("Could not load the files of a public chat session", exc_info=True)
         return set()
@@ -455,9 +460,7 @@ async def _get_admin_user_id(db: AsyncSession) -> str | None:
 
     Web-embedded agent consumption is attributed to this user in Langfuse.
     """
-    result = await db.execute(
-        select(User).where(func.lower(User.email) == settings.admin_email)
-    )
+    result = await db.execute(select(User).where(func.lower(User.email) == settings.admin_email))
     admin = result.scalar_one_or_none()
     return str(admin.id) if admin else None
 
@@ -509,16 +512,14 @@ def _injection_refusal(content: str, context: dict | None = None) -> str | None:
             continue
         if result.severity == "high":
             logger.warning(
-                "Blocked public chat %s: prompt injection detected "
-                "(severity=%s, reasons=%s)",
+                "Blocked public chat %s: prompt injection detected (severity=%s, reasons=%s)",
                 label,
                 result.severity,
                 result.reasons,
             )
             return PUBLIC_INJECTION_REFUSAL
         logger.warning(
-            "Public chat %s flagged as possible prompt injection "
-            "(severity=%s, reasons=%s)",
+            "Public chat %s flagged as possible prompt injection (severity=%s, reasons=%s)",
             label,
             result.severity,
             result.reasons,
@@ -558,9 +559,7 @@ def _build_public_system_prompt(
         system_parts.append("\nPage context:\n" + json.dumps(context, default=str))
 
     if integration_lines:
-        system_parts.append(
-            "\nConnected integrations:\n" + "\n".join(integration_lines)
-        )
+        system_parts.append("\nConnected integrations:\n" + "\n".join(integration_lines))
 
     if kb_lines:
         system_parts.append("\nKnowledge bases:\n" + "\n".join(kb_lines))
@@ -779,8 +778,7 @@ async def get_session_messages(web_token: str, session_id: str):
         result = await db.execute(
             select(Conversation)
             .where(
-                Conversation.id
-                == parse_conversation_id(session_id, not_found_detail="Session not found"),
+                Conversation.id == parse_conversation_id(session_id, not_found_detail="Session not found"),
                 Conversation.agent_id == agent.id,
                 Conversation.channel == "web_embed",
             )
@@ -1075,8 +1073,7 @@ async def send_public_message(
         agent = await _resolve_agent(web_token, db)
         result = await db.execute(
             select(Conversation).where(
-                Conversation.id
-                == parse_conversation_id(session_id, not_found_detail="Session not found"),
+                Conversation.id == parse_conversation_id(session_id, not_found_detail="Session not found"),
                 Conversation.agent_id == agent.id,
                 Conversation.channel == "web_embed",
             )
@@ -1147,9 +1144,7 @@ async def send_public_message(
                 )
         except Exception as e:
             logger.error("Public chat error: %s", format_exception_message(e), exc_info=True)
-            assistant_text = (
-                "I'm sorry, I encountered an error processing your request."
-            )
+            assistant_text = "I'm sorry, I encountered an error processing your request."
 
         files = await _widget_turn_files(conv.id, file_context, session_files, assistant_text)
         answer = await store_message(
@@ -1274,13 +1269,9 @@ async def send_public_message_stream(
 
             from app.channels.router import store_message
 
-            user_message = await store_message(
-                db, conv.id, role="user", content=content, channel="web_embed"
-            )
+            user_message = await store_message(db, conv.id, role="user", content=content, channel="web_embed")
             try:
-                turn_files, turn_texts = await _attach_visitor_uploads(
-                    db, user_message, conv.id, uploads, upload_texts
-                )
+                turn_files, turn_texts = await _attach_visitor_uploads(db, user_message, conv.id, uploads, upload_texts)
             except widget_uploads.UploadRefusedError as refused:
                 await db.rollback()
                 yield f"data: {json.dumps({'type': 'error', 'content': refused.detail, 'status': refused.status_code})}\n\n"
@@ -1516,9 +1507,7 @@ async def _next_unanswered(conversation_id: uuid.UUID, after_sequence: int):
                 )
             ).scalar_one_or_none()
     except Exception:
-        logger.warning(
-            "Could not read the queued messages of public chat session %s", conversation_id, exc_info=True
-        )
+        logger.warning("Could not read the queued messages of public chat session %s", conversation_id, exc_info=True)
         return None
 
 
@@ -1528,9 +1517,7 @@ async def _message_images(db: AsyncSession, message_id) -> list:
     from app.models.file_attachment import FileAttachment
 
     try:
-        rows = (
-            await db.execute(select(FileAttachment).where(FileAttachment.message_id == message_id))
-        ).scalars().all()
+        rows = (await db.execute(select(FileAttachment).where(FileAttachment.message_id == message_id))).scalars().all()
     except Exception:
         logger.warning("Could not read the images of a queued public chat message", exc_info=True)
         return []
@@ -1769,9 +1756,7 @@ async def _claim_widget_resume(message_id: object) -> bool:
 
     try:
         r = await redis_client()
-        return bool(
-            await r.set(widget_resume_claim_key(message_id), "1", nx=True, ex=WIDGET_RESUME_CLAIM_TTL_SECONDS)
-        )
+        return bool(await r.set(widget_resume_claim_key(message_id), "1", nx=True, ex=WIDGET_RESUME_CLAIM_TTL_SECONDS))
     except Exception:
         logger.debug("Could not claim the resume of public chat message %s", message_id, exc_info=True)
         return False
@@ -1913,9 +1898,7 @@ async def _run_public_agent_chat(
     # A compaction cycle that got an answer reached a model for this turn.
     compactor_answered = False
     if compact_conversation_id is not None:
-        history, compactor_answered = await _compact_public_history(
-            db, agent, history, compact_conversation_id
-        )
+        history, compactor_answered = await _compact_public_history(db, agent, history, compact_conversation_id)
 
     async def _give_the_charge_back() -> None:
         if not metered or compactor_answered:
@@ -2181,22 +2164,10 @@ async def _run_public_agent_turn(
 
     integration_lines: list[str] = []
     if agent.integration_bindings and allow_tools:
-        integ_ids = [
-            uuid.UUID(iid)
-            for ids in agent.integration_bindings.values()
-            for iid in ids
-            if iid
-        ]
-        provider_by_id = {
-            uuid.UUID(iid): k
-            for k, ids in agent.integration_bindings.items()
-            for iid in ids
-            if iid
-        }
+        integ_ids = [uuid.UUID(iid) for ids in agent.integration_bindings.values() for iid in ids if iid]
+        provider_by_id = {uuid.UUID(iid): k for k, ids in agent.integration_bindings.items() for iid in ids if iid}
         if integ_ids:
-            r = await db.execute(
-                select(Integration).where(Integration.id.in_(integ_ids))
-            )
+            r = await db.execute(select(Integration).where(Integration.id.in_(integ_ids)))
             integration_lines = [
                 f"- {integ.name} ({provider_by_id.get(integ.id, '?')})"
                 for integ in r.scalars()
@@ -2208,13 +2179,8 @@ async def _run_public_agent_turn(
     kb_lines: list[str] = []
     if kb_ids:
         kb_uuids = [uuid.UUID(k) for k in kb_ids]
-        r = await db.execute(
-            select(KnowledgeBase).where(KnowledgeBase.id.in_(kb_uuids))
-        )
-        kb_lines = [
-            f"- {kb.name}" + (f": {kb.description}" if kb.description else "")
-            for kb in r.scalars()
-        ]
+        r = await db.execute(select(KnowledgeBase).where(KnowledgeBase.id.in_(kb_uuids)))
+        kb_lines = [f"- {kb.name}" + (f": {kb.description}" if kb.description else "") for kb in r.scalars()]
 
     # The session's files as the web chat lists them: which ride on a user
     # message (inlined) and the ids the tools take.
@@ -2263,15 +2229,10 @@ async def _run_public_agent_turn(
 
                 ep, em, _provider_id = await get_embedding_provider(db)
                 qe = await ep.embed(query, model=em)
-                results = await search_knowledge_bases(
-                    db, None, kb_ids, qe, top_k=limit
-                )
+                results = await search_knowledge_bases(db, None, kb_ids, qe, top_k=limit)
                 if not results:
                     return "No relevant results found."
-                return "\n\n".join(
-                    f"[{i + 1}] {r.content[:TRUNCATE_SNIPPET]}"
-                    for i, r in enumerate(results)
-                )
+                return "\n\n".join(f"[{i + 1}] {r.content[:TRUNCATE_SNIPPET]}" for i, r in enumerate(results))
             except Exception as e:
                 return f"Knowledge search failed: {e}"
 
@@ -2344,11 +2305,7 @@ async def _run_public_agent_turn(
     # opt-in (SEC-1); without it, only the servers the owner allowed on the
     # widget one by one that hold no credential (``widget_mcp_servers``).
     try:
-        mcp_ids = (
-            list(agent.mcp_server_ids or [])
-            if allow_tools
-            else await widget_server_ids_to_load(db, agent)
-        )
+        mcp_ids = list(agent.mcp_server_ids or []) if allow_tools else await widget_server_ids_to_load(db, agent)
     except Exception as e:
         mcp_ids = []
         logger.warning("Could not read the widget's MCP servers: %s", format_exception_message(e))
@@ -2356,9 +2313,7 @@ async def _run_public_agent_turn(
         try:
             # A binary result belongs to the widget conversation and to no
             # user: only its session downloads it (``download_session_file``).
-            mcp_manager = MCPManager(
-                artifact_scope=MCPArtifactScope(conversation_id=session_id)
-            )
+            mcp_manager = MCPManager(artifact_scope=MCPArtifactScope(conversation_id=session_id))
             mcp_uuids = [uuid.UUID(str(m)) for m in mcp_ids]
             r = await db.execute(select(MCPServer).where(MCPServer.id.in_(mcp_uuids)))
             await _add_widget_mcp_servers(
@@ -2451,13 +2406,8 @@ async def _run_public_agent_turn(
         # the rule the feature is built on.
         from app.services.hitl_whitelist import make_fail_closed_gate
 
-        logger.exception(
-            "Could not install the approval gate for public chat; "
-            "gating every tool call instead"
-        )
-        composite.set_approval_gate(
-            make_fail_closed_gate(_public_gate_outcomes)
-        )
+        logger.exception("Could not install the approval gate for public chat; gating every tool call instead")
+        composite.set_approval_gate(make_fail_closed_gate(_public_gate_outcomes))
 
     scoped_executor = ScopedToolExecutor(composite, effective_tools)
 
@@ -2561,11 +2511,7 @@ async def _run_public_agent_turn(
             ga_cfg = ga_result.scalar_one_or_none()
             if ga_cfg:
                 platform_max = ga_cfg.max_iterations
-        effective_max = (
-            agent.max_iterations
-            if agent.max_iterations is not None
-            else platform_max
-        )
+        effective_max = agent.max_iterations if agent.max_iterations is not None else platform_max
         # No-tools conversations go through the same agentic loop as
         # tool-enabled ones, mirroring agent_chat / general_chat (CORE-11):
         # the loop's no-tools branch streams tokens, continues
@@ -2617,9 +2563,7 @@ async def _run_public_agent_turn(
         if getattr(agent, "output_format", None) != "json":
             from app.services.assignment_helpers import select_best_chat_reply
 
-            result_text = select_best_chat_reply(
-                result_text, messages[_pre_loop_message_count:]
-            )
+            result_text = select_best_chat_reply(result_text, messages[_pre_loop_message_count:])
         # The widget shows an answer's files as chips of its own; a
         # ``[[FILE:id]]`` marker left in the prose would read as raw text.
         # Which fetched files the answer hands over is read off the markers
@@ -2651,9 +2595,7 @@ async def _run_public_agent_turn(
         if guarded_text == result_text:
             deliver_named_files(file_context, answer_as_written)
         result_text = guarded_text
-        end_trace(
-            trace_ctx, output=result_text, usage=response.usage, model=response.model
-        )
+        end_trace(trace_ctx, output=result_text, usage=response.usage, model=response.model)
 
         # ── Track tool usage on Integration / MCP / Custom entities ──
         try:
@@ -2672,7 +2614,9 @@ async def _run_public_agent_turn(
         # Only visitor memory is saved in public context — agent memory
         # is never written from public chat to prevent pollution of the
         # agent's autonomous or per-user memory with anonymous visitor data.
-        chat_summary = f"Visitor asked: {user_message[:TRUNCATE_LABEL]} → Agent replied: {result_text[:TRUNCATE_PREVIEW]}"
+        chat_summary = (
+            f"Visitor asked: {user_message[:TRUNCATE_LABEL]} → Agent replied: {result_text[:TRUNCATE_PREVIEW]}"
+        )
         # Visitor memory (personalization for returning visitors)
         if visitor_id:
             try:
@@ -2689,11 +2633,7 @@ async def _run_public_agent_turn(
                     agent_id=str(agent.id),
                 )
                 if v_counter >= 6:
-                    asyncio.create_task(
-                        consolidate_user_memory(
-                            visitor_id, llm, model=resolved_model
-                        )
-                    )
+                    asyncio.create_task(consolidate_user_memory(visitor_id, llm, model=resolved_model))
             except Exception as exc:
                 logger.warning("Failed to store visitor memory: %s", format_exception_message(exc))
 

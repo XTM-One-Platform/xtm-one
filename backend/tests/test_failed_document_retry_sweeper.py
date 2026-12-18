@@ -107,9 +107,7 @@ def test_default_backoff_cap_bounds_self_heal_latency():
     """
     from app.core.config import Settings
 
-    default_cap = Settings.model_fields[
-        "embedding_auto_retry_max_delay_seconds"
-    ].default
+    default_cap = Settings.model_fields["embedding_auto_retry_max_delay_seconds"].default
     assert default_cap <= 1_800, (
         f"embedding_auto_retry_max_delay_seconds default ({default_cap}s) must "
         "not exceed 30 min — failed docs must self-heal promptly after a "
@@ -130,9 +128,7 @@ def test_schedule_retry_sets_next_retry_for_retryable(fake_settings):
 
     assert doc.embedding_next_retry_at is not None
     # First retry is scheduled ~base seconds out (jitter disabled).
-    expected = before + timedelta(
-        seconds=fake_settings.embedding_auto_retry_base_delay_seconds
-    )
+    expected = before + timedelta(seconds=fake_settings.embedding_auto_retry_base_delay_seconds)
     delta = abs((doc.embedding_next_retry_at - expected).total_seconds())
     assert delta < 5, f"first retry should be ~base out; off by {delta}s"
 
@@ -142,9 +138,7 @@ def test_schedule_retry_clears_for_non_retryable(fake_settings):
 
     kb_helpers.schedule_embedding_retry(doc, retryable=False)
 
-    assert doc.embedding_next_retry_at is None, (
-        "structural/permanent failures must never be auto-retried"
-    )
+    assert doc.embedding_next_retry_at is None, "structural/permanent failures must never be auto-retried"
 
 
 def test_schedule_retry_clears_when_disabled(fake_settings):
@@ -162,9 +156,7 @@ def test_schedule_retry_clears_when_attempt_cap_reached(fake_settings):
 
     kb_helpers.schedule_embedding_retry(doc, retryable=True)
 
-    assert doc.embedding_next_retry_at is None, (
-        "a doc that exhausted its retry budget must stop being scheduled"
-    )
+    assert doc.embedding_next_retry_at is None, "a doc that exhausted its retry budget must stop being scheduled"
 
 
 def test_schedule_retry_allows_unlimited_when_cap_is_zero(fake_settings):
@@ -173,9 +165,7 @@ def test_schedule_retry_allows_unlimited_when_cap_is_zero(fake_settings):
 
     kb_helpers.schedule_embedding_retry(doc, retryable=True)
 
-    assert doc.embedding_next_retry_at is not None, (
-        "max_attempts=0 means keep retrying forever (capped backoff)"
-    )
+    assert doc.embedding_next_retry_at is not None, "max_attempts=0 means keep retrying forever (capped backoff)"
 
 
 # ---------------------------------------------------------------------------
@@ -223,9 +213,7 @@ async def test_recover_failed_documents_reenqueues_due_doc(fake_settings, monkey
 
 
 @pytest.mark.asyncio
-async def test_recover_failed_documents_disabled_short_circuits(
-    fake_settings, monkeypatch
-):
+async def test_recover_failed_documents_disabled_short_circuits(fake_settings, monkeypatch):
     fake_settings.embedding_auto_retry_enabled = False
     doc = _make_error_doc()
     session = _FakeSession([doc])
@@ -243,9 +231,7 @@ async def test_recover_failed_documents_disabled_short_circuits(
 
 
 @pytest.mark.asyncio
-async def test_recover_failed_documents_skips_when_embedding_unconfigured(
-    fake_settings, monkeypatch, caplog
-):
+async def test_recover_failed_documents_skips_when_embedding_unconfigured(fake_settings, monkeypatch, caplog):
     """While embedding is still broken, do NOT spend a retry — leave the docs
     due (so the next tick re-checks) and release the row locks via rollback.
     """
@@ -269,9 +255,7 @@ async def test_recover_failed_documents_skips_when_embedding_unconfigured(
     assert doc.embedding_retry_count == 0
     assert doc.embedding_next_retry_at is not None
     assert session.commits == 0
-    assert session.rollbacks == 1, (
-        "must release FOR UPDATE SKIP LOCKED row locks before returning"
-    )
+    assert session.rollbacks == 1, "must release FOR UPDATE SKIP LOCKED row locks before returning"
     assert "Failed-document retry sweep skipped" in caplog.text
 
 
@@ -293,9 +277,7 @@ async def test_recover_failed_documents_empty_returns_zero(fake_settings, monkey
 
 
 @pytest.mark.asyncio
-async def test_recover_failed_documents_counts_only_successful_enqueues(
-    fake_settings, monkeypatch
-):
+async def test_recover_failed_documents_counts_only_successful_enqueues(fake_settings, monkeypatch):
     docs = [
         _make_error_doc(retry_count=0),
         _make_error_doc(retry_count=0),
@@ -324,9 +306,7 @@ async def test_recover_failed_documents_counts_only_successful_enqueues(
     assert docs[0].status == "pending"
     assert docs[2].embedding_retry_count == 1
     assert docs[2].status == "pending"
-    assert docs[1].embedding_retry_count == 0, (
-        "a failed enqueue must not spend a retry"
-    )
+    assert docs[1].embedding_retry_count == 0, "a failed enqueue must not spend a retry"
     assert docs[1].status == "error"
     assert docs[1].embedding_next_retry_at is not None, (
         "a failed enqueue must leave the doc scheduled for the next tick"
@@ -334,17 +314,13 @@ async def test_recover_failed_documents_counts_only_successful_enqueues(
 
 
 @pytest.mark.asyncio
-async def test_recover_failed_documents_clamps_nonpositive_batch_size(
-    fake_settings, monkeypatch
-):
+async def test_recover_failed_documents_clamps_nonpositive_batch_size(fake_settings, monkeypatch):
     """A misconfigured ``batch_size`` of 0 / negative must not become a
     ``LIMIT 0`` (silently disables the sweep) or a negative ``LIMIT``
     (unbounded in Postgres) — it is clamped to a floor of 1."""
     doc = _make_error_doc()
     session = _FakeSession([doc])
-    monkeypatch.setattr(
-        kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True))
     monkeypatch.setattr(
         kb_helpers,
         "_resolve_embedding_enqueue_state",
@@ -397,14 +373,10 @@ async def test_recover_failed_documents_caps_at_sweep_time(fake_settings, monkey
 
 
 @pytest.mark.asyncio
-async def test_recover_failed_documents_uses_for_update_skip_locked(
-    fake_settings, monkeypatch
-):
+async def test_recover_failed_documents_uses_for_update_skip_locked(fake_settings, monkeypatch):
     doc = _make_error_doc()
     session = _FakeSession([doc])
-    monkeypatch.setattr(
-        kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True))
     monkeypatch.setattr(
         kb_helpers,
         "_resolve_embedding_enqueue_state",

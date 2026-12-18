@@ -77,9 +77,7 @@ async def _free_credits(redis, user_id, agent_id) -> int:
 
 async def _charge(user_id, agent_id, *, attempt: int | None) -> None:
     """What the task's agent turn charges, receipt included."""
-    await increment_agentic_usage(
-        user_id, agent_id=agent_id, receipt_token=task_receipt_token(TASK, attempt=attempt)
-    )
+    await increment_agentic_usage(user_id, agent_id=agent_id, receipt_token=task_receipt_token(TASK, attempt=attempt))
 
 
 # ---------------------------------------------------------------------------
@@ -555,9 +553,7 @@ def test_the_record_reads_back_whom_and_which_attempt():
     no_account = with_recorded_charge({}, charge_id="c1", user_id=None, attempt=1)
     assert recorded_charge(no_account) == RecordedCharge(user_id=None, charge_id="c1", attempt=1)
     # A new record replaces the attempt of the one before it.
-    assert QUOTA_METERED_ATTEMPT_KEY not in with_recorded_charge(
-        _recorded("c1", 2), charge_id="c2", user_id=USER
-    )
+    assert QUOTA_METERED_ATTEMPT_KEY not in with_recorded_charge(_recorded("c1", 2), charge_id="c2", user_id=USER)
     # Not a charge anyone may credit back.
     assert recorded_charge({QUOTA_METERED_KEY: True}) is None
     assert recorded_charge({QUOTA_METERED_KEY: True, QUOTA_METERED_USER_KEY: "nope"}) is None
@@ -768,9 +764,7 @@ async def test_h_bookkeeping_that_raises_after_the_script_is_not_replayed(monkey
     tally raised. The credit landed (one decrement, the receipt credited), and
     the dead letter credits nothing more."""
     redis, user_key = _charged(monkeypatch, count=2)
-    monkeypatch.setattr(
-        quota_module, "_tally_free_credit", AsyncMock(side_effect=RuntimeError("tally down"))
-    )
+    monkeypatch.setattr(quota_module, "_tally_free_credit", AsyncMock(side_effect=RuntimeError("tally down")))
     run = _run(context=_recorded("lost", 1))
     db = _RowSession(run, _recorded("lost", 1))
     charge = await take_lost_charge(db, run, attempt=2)
@@ -905,9 +899,7 @@ async def test_the_charge_is_recorded_when_nothing_changed_since_the_run_was_loa
     assert await claim_charge_record(db, run, charge_id="mine", attempt=1, user_id=USER, expected=None)
     await db.commit()
 
-    assert recorded_charge(db.row["trigger_context"]) == RecordedCharge(
-        user_id=USER, charge_id="mine", attempt=1
-    )
+    assert recorded_charge(db.row["trigger_context"]) == RecordedCharge(user_id=USER, charge_id="mine", attempt=1)
     assert db.row["trigger_context"]["type"] == "schedule"
 
 
@@ -1008,8 +1000,14 @@ def test_a_retry_run_never_inherits_the_failed_runs_charge():
 
 def test_the_fence_reads_back_and_tolerates_what_it_cannot_parse():
     assert attempt_fence({QUOTA_ATTEMPT_FENCE_KEY: [2, 3]}) == (2, 3)
-    for broken in (None, {}, {QUOTA_ATTEMPT_FENCE_KEY: "2:3"}, {QUOTA_ATTEMPT_FENCE_KEY: [1]},
-                   {QUOTA_ATTEMPT_FENCE_KEY: [True, 2]}, {QUOTA_ATTEMPT_FENCE_KEY: [-1, 2]}):
+    for broken in (
+        None,
+        {},
+        {QUOTA_ATTEMPT_FENCE_KEY: "2:3"},
+        {QUOTA_ATTEMPT_FENCE_KEY: [1]},
+        {QUOTA_ATTEMPT_FENCE_KEY: [True, 2]},
+        {QUOTA_ATTEMPT_FENCE_KEY: [-1, 2]},
+    ):
         assert attempt_fence(broken) == (0, 0)
     record = with_recorded_charge({}, charge_id="c1", user_id=USER, attempt=2, epoch=3)
     assert recorded_charge(record) == RecordedCharge(user_id=USER, charge_id="c1", attempt=2, epoch=3)
@@ -1064,8 +1062,13 @@ async def test_a_pause_opens_the_next_epoch_for_its_resume():
     place = await fence_attempt(db, resume, attempt=1)
     assert place == (1, 1)
     assert await claim_charge_record(
-        db, resume, charge_id="resume", attempt=1, user_id=USER,
-        expected=replaceable_charge_id(resume), epoch=place[0],
+        db,
+        resume,
+        charge_id="resume",
+        attempt=1,
+        user_id=USER,
+        expected=replaceable_charge_id(resume),
+        epoch=place[0],
     )
     await db.commit()
     assert recorded_charge(db.row["trigger_context"]) == RecordedCharge(
@@ -1221,9 +1224,7 @@ async def test_a_rerun_with_nothing_left_of_its_deadline_is_charged_nothing(monk
     from app.core.config import settings
 
     deadline = datetime.now(UTC) + timedelta(seconds=settings.orchestration_grace_seconds - 30)
-    run, db, mocks = await _drive(
-        monkeypatch, context=_recorded("lost", 1), attempt=2, deadline_at=deadline
-    )
+    run, db, mocks = await _drive(monkeypatch, context=_recorded("lost", 1), attempt=2, deadline_at=deadline)
 
     assert run.status == "failed"
     assert run.failure_cause == "engine_deadline_exceeded"
@@ -1376,9 +1377,7 @@ async def test_the_dead_letter_marks_the_record_before_it_credits_and_removes_it
         ("completed", _recorded("rerun", 2), False),
     ],
 )
-async def test_the_dead_letter_settles_a_charge_a_terminal_run_still_records(
-    monkeypatch, status, context, credited
-):
+async def test_the_dead_letter_settles_a_charge_a_terminal_run_still_records(monkeypatch, status, context, credited):
     from app.services.orchestration_adapters.assignment import AssignmentAdapter
 
     run = _run(status, dict(context))
@@ -1387,8 +1386,12 @@ async def test_the_dead_letter_settles_a_charge_a_terminal_run_still_records(
     credit = AsyncMock(return_value=quota_module.CHARGE_CREDIT_LANDED)
     monkeypatch.setattr("app.services.quota.credit_agentic_charge_once", credit)
     execution = SimpleNamespace(
-        payload={"run_id": str(run.id)}, last_error="worker lost", state="dead_letter",
-        attempt_count=2, max_attempts=3, deadline_at=None,
+        payload={"run_id": str(run.id)},
+        last_error="worker lost",
+        state="dead_letter",
+        attempt_count=2,
+        max_attempts=3,
+        deadline_at=None,
     )
 
     await AssignmentAdapter().on_dead_letter(SimpleNamespace(db=session), execution)

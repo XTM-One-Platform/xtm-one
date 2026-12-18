@@ -88,9 +88,7 @@ def validate(
         raise TaskWatchError("event must name a platform event, or a list of them (see list_platform_events).")
     unknown = [n for n in names if not isinstance(n, str) or n not in PLATFORM_EVENTS]
     if unknown:
-        raise TaskWatchError(
-            f"unknown platform event(s) {unknown!r}; known: {', '.join(sorted(PLATFORM_EVENTS))}."
-        )
+        raise TaskWatchError(f"unknown platform event(s) {unknown!r}; known: {', '.join(sorted(PLATFORM_EVENTS))}.")
     if filter is None:
         filter = {}
     if not isinstance(filter, dict):
@@ -225,9 +223,7 @@ async def cancel_watch(db: Any, *, user_id: uuid.UUID, watch_id: uuid.UUID) -> A
     from app.models.platform_event_task_watch import PlatformEventTaskWatch as Watch
 
     watch = (
-        await db.execute(
-            select(Watch).where(Watch.id == watch_id, Watch.user_id == user_id).with_for_update()
-        )
+        await db.execute(select(Watch).where(Watch.id == watch_id, Watch.user_id == user_id).with_for_update())
     ).scalar_one_or_none()
     if watch is None:
         await db.rollback()
@@ -282,9 +278,7 @@ async def _claim(watch_id: uuid.UUID, name: str, payload: Mapping[str, Any]) -> 
     from app.services.integration_event_filters import payload_filter_reason
 
     async with async_session() as db:
-        watch = (
-            await db.execute(select(Watch).where(Watch.id == watch_id).with_for_update())
-        ).scalar_one_or_none()
+        watch = (await db.execute(select(Watch).where(Watch.id == watch_id).with_for_update())).scalar_one_or_none()
         if (
             not armed(watch)
             or name not in (watch.events or [])

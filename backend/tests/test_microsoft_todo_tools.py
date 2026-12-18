@@ -52,9 +52,7 @@ class _MultiRouteRecorder:
         self.routes = dict(sorted(routes.items(), key=lambda kv: len(kv[0]), reverse=True))
         self.calls: list[dict[str, Any]] = []
 
-    async def __call__(
-        self, client, method, url, provider, op, **kwargs
-    ) -> tuple[_StubResponse | None, str | None]:
+    async def __call__(self, client, method, url, provider, op, **kwargs) -> tuple[_StubResponse | None, str | None]:
         self.calls.append({"method": method, "url": url, "op": op, **kwargs})
         for key, payload in self.routes.items():
             if key in url:
@@ -97,9 +95,7 @@ async def test_list_microsoft_tasks_filters_incomplete_by_default(monkeypatch):
         },
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_microsoft_tasks", arguments={"list_id": list_id})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_microsoft_tasks", arguments={"list_id": list_id}))
     assert not result.is_error
 
     task_calls = [c for c in recorder.calls if f"/me/todo/lists/{list_id}/tasks" in c["url"]]
@@ -168,9 +164,7 @@ async def test_list_all_microsoft_tasks_returns_consolidated_view(monkeypatch):
         },
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="c3", name="list_all_microsoft_tasks", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c3", name="list_all_microsoft_tasks", arguments={}))
     assert not result.is_error
     text = result.content
     assert "Write report" in text
@@ -200,17 +194,13 @@ async def test_list_all_microsoft_tasks_uses_incomplete_filter(monkeypatch):
         },
     )
 
-    await executor.execute_tool(
-        ToolCall(id="c4", name="list_all_microsoft_tasks", arguments={})
-    )
+    await executor.execute_tool(ToolCall(id="c4", name="list_all_microsoft_tasks", arguments={}))
 
     task_calls = [c for c in recorder.calls if "/tasks" in c["url"] and "todo/lists/" in c["url"]]
     assert task_calls, "Expected at least one tasks request"
     for call in task_calls:
         params = call.get("params", {})
-        assert params.get("$filter") == "status ne 'completed'", (
-            f"Expected status filter on {call['url']}"
-        )
+        assert params.get("$filter") == "status ne 'completed'", f"Expected status filter on {call['url']}"
 
 
 @pytest.mark.asyncio
@@ -221,9 +211,7 @@ async def test_list_all_microsoft_tasks_empty_lists(monkeypatch):
         {"/me/todo/lists": {"value": []}},
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="c5", name="list_all_microsoft_tasks", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c5", name="list_all_microsoft_tasks", arguments={}))
     assert not result.is_error
     assert "No task lists found" in result.content
 
@@ -243,9 +231,7 @@ async def test_list_all_microsoft_tasks_all_lists_empty_tasks(monkeypatch):
         },
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="c6", name="list_all_microsoft_tasks", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c6", name="list_all_microsoft_tasks", arguments={}))
     assert not result.is_error
     assert "No incomplete tasks found" in result.content
 
@@ -299,16 +285,12 @@ async def test_list_all_microsoft_tasks_makes_single_lists_request(monkeypatch):
                 ]
             },
             "/me/todo/lists/list-1/tasks": {"value": []},
-            "/me/todo/lists/list-2/tasks": {
-                "value": [{"id": "t1", "title": "Task B", "status": "notStarted"}]
-            },
+            "/me/todo/lists/list-2/tasks": {"value": [{"id": "t1", "title": "Task B", "status": "notStarted"}]},
             "/me/todo/lists/list-3/tasks": {"value": []},
         },
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="c8", name="list_all_microsoft_tasks", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c8", name="list_all_microsoft_tasks", arguments={}))
     assert not result.is_error
 
     lists_calls = [c for c in recorder.calls if c["url"].endswith("/me/todo/lists")]
@@ -330,16 +312,12 @@ async def test_list_all_microsoft_tasks_surfaces_partial_failures(monkeypatch):
                     {"id": "list-2", "displayName": "Broken", "isDefaultList": False},
                 ]
             },
-            "/me/todo/lists/list-1/tasks": {
-                "value": [{"id": "t1", "title": "Active task", "status": "notStarted"}]
-            },
+            "/me/todo/lists/list-1/tasks": {"value": [{"id": "t1", "title": "Active task", "status": "notStarted"}]},
             "/me/todo/lists/list-2/tasks": "Error listing all tasks: 503 Service Unavailable",
         },
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="c9", name="list_all_microsoft_tasks", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c9", name="list_all_microsoft_tasks", arguments={}))
     assert not result.is_error
     text = result.content
     assert "Active task" in text
@@ -362,9 +340,7 @@ async def test_list_all_microsoft_tasks_all_fetches_failed(monkeypatch):
         },
     )
 
-    result = await executor.execute_tool(
-        ToolCall(id="c10", name="list_all_microsoft_tasks", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c10", name="list_all_microsoft_tasks", arguments={}))
     assert not result.is_error
     text = result.content
     assert "No incomplete tasks found across all lists" not in text

@@ -118,9 +118,7 @@ def _fake_assignment(activation_prompt):
 
 
 async def _invoke_update_assignment(monkeypatch, assignment, body):
-    agent = SimpleNamespace(
-        id=assignment.agent_id, is_builtin=False, is_company_managed=False, name="Agent"
-    )
+    agent = SimpleNamespace(id=assignment.agent_id, is_builtin=False, is_company_managed=False, name="Agent")
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=True, role="admin")
 
     async def _groups(_db, _uid):
@@ -140,25 +138,19 @@ async def _invoke_update_assignment(monkeypatch, assignment, body):
 
     monkeypatch.setattr(assignments_api, "get_user_group_ids", _groups)
     monkeypatch.setattr(assignments_api, "get_user_assignment", _get_assignment)
-    monkeypatch.setattr(
-        assignments_api, "assert_writable_assignment", _assert_writable
-    )
+    monkeypatch.setattr(assignments_api, "assert_writable_assignment", _assert_writable)
     monkeypatch.setattr(assignments_api, "log_audit", _audit)
     monkeypatch.setattr(assignments_api, "_to_response", _to_response)
     monkeypatch.setattr(assignments_api, "_owner_paused", AsyncMock(return_value=False))
 
     request = Request({"type": "http", "method": "PUT", "path": "/x", "headers": []})
-    return await assignments_api.update_assignment(
-        str(assignment.id), body, request, user, _FakeDB(agent)
-    )
+    return await assignments_api.update_assignment(str(assignment.id), body, request, user, _FakeDB(agent))
 
 
 @pytest.mark.asyncio
 async def test_explicit_null_clears_the_gate(monkeypatch):
     assignment = _fake_assignment("Is this relevant? YES or NO.")
-    await _invoke_update_assignment(
-        monkeypatch, assignment, UpdateAssignmentRequest(activation_prompt=None)
-    )
+    await _invoke_update_assignment(monkeypatch, assignment, UpdateAssignmentRequest(activation_prompt=None))
     assert assignment.activation_prompt is None
 
 
@@ -166,9 +158,7 @@ async def test_explicit_null_clears_the_gate(monkeypatch):
 @pytest.mark.asyncio
 async def test_blank_gate_clears_the_column(monkeypatch, blank):
     assignment = _fake_assignment("Is this relevant? YES or NO.")
-    await _invoke_update_assignment(
-        monkeypatch, assignment, UpdateAssignmentRequest(activation_prompt=blank)
-    )
+    await _invoke_update_assignment(monkeypatch, assignment, UpdateAssignmentRequest(activation_prompt=blank))
     assert assignment.activation_prompt is None
 
 
@@ -176,9 +166,7 @@ async def test_blank_gate_clears_the_column(monkeypatch, blank):
 async def test_unrelated_update_keeps_the_existing_gate(monkeypatch):
     gate = "Is this relevant? YES or NO."
     assignment = _fake_assignment(gate)
-    await _invoke_update_assignment(
-        monkeypatch, assignment, UpdateAssignmentRequest(name="Renamed")
-    )
+    await _invoke_update_assignment(monkeypatch, assignment, UpdateAssignmentRequest(name="Renamed"))
     assert assignment.activation_prompt == gate
 
 

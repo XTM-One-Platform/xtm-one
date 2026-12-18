@@ -128,13 +128,20 @@ def custom_view_entity(dashboard: CustomDashboard) -> tuple[str, str] | None:
     for entry in (definition.get("inputs") or {}).values():
         options = entry.get("options") if isinstance(entry, dict) and isinstance(entry.get("options"), dict) else {}
         types = options.get("entityTypes") or []
-        if entry.get("type") == "input.entity" and options.get("source") == "opencti" and entry.get("token") in read and len(types) == 1:
+        if (
+            entry.get("type") == "input.entity"
+            and options.get("source") == "opencti"
+            and entry.get("token") in read
+            and len(types) == 1
+        ):
             candidates.append((str(entry["token"]), str(types[0])))
     candidates.sort(key=lambda pair: pair[0] != "entity")
     return candidates[0] if candidates else None
 
 
-async def inline_saved_filters(db: AsyncSession, user_id: uuid.UUID, widgets: list[dict]) -> tuple[list[dict], list[str]]:
+async def inline_saved_filters(
+    db: AsyncSession, user_id: uuid.UUID, widgets: list[dict]
+) -> tuple[list[dict], list[str]]:
     """*widgets* with the OpenCTI saved filters they name read and written in place, and the notes of those left.
 
     Each is read through the widget's integration with *user_id*'s own access
@@ -162,7 +169,9 @@ async def inline_saved_filters(db: AsyncSession, user_id: uuid.UUID, widgets: li
     if not any(names_saved(w) for w in widgets):
         return widgets, []
     if not await _saved_filter_budget(user_id):
-        return widgets, ["Saved filters were read too often in the last minute: they keep their ids; export again shortly."]
+        return widgets, [
+            "Saved filters were read too often in the last minute: they keep their ids; export again shortly."
+        ]
     out: list[dict] = []
     notes: list[str] = []
     caches: dict[str, dict[str, dict]] = {}
@@ -176,14 +185,20 @@ async def inline_saved_filters(db: AsyncSession, user_id: uuid.UUID, widgets: li
             client = await resolve_platform_client(db, user_id, integration_id, "opencti")
             with egress_route(client.route):
                 # Each filter on its own: one that cannot be read keeps its id, the others are written in place.
-                resolved = await resolve_saved_filters(client, native, caches.setdefault(integration_id, {}), keep_unreadable=True)
+                resolved = await resolve_saved_filters(
+                    client, native, caches.setdefault(integration_id, {}), keep_unreadable=True
+                )
         except (PlatformAccessError, LiveError) as exc:
-            logger.info("Saved filters of widget %r not inlined: %s", str(widget.get("id"))[:80], getattr(exc, "code", "access"))
+            logger.info(
+                "Saved filters of widget %r not inlined: %s", str(widget.get("id"))[:80], getattr(exc, "code", "access")
+            )
             resolved = native
         out.append({**widget, "native": resolved})
         if names_saved({**widget, "native": resolved}):
             label = widget.get("title") or widget.get("id")
-            notes.append(f"Widget '{label}' reads an OpenCTI saved filter you cannot read: it keeps its id, which only that OpenCTI knows.")
+            notes.append(
+                f"Widget '{label}' reads an OpenCTI saved filter you cannot read: it keeps its id, which only that OpenCTI knows."
+            )
     return out, notes
 
 
@@ -195,7 +210,11 @@ async def _saved_filter_budget(user_id: uuid.UUID) -> bool:
 
     try:
         await enforce_rate_limit(
-            None, "dashboard-saved-filter-reads", limit=SAVED_FILTER_READS_PER_MINUTE, window_seconds=60, bucket=str(user_id)
+            None,
+            "dashboard-saved-filter-reads",
+            limit=SAVED_FILTER_READS_PER_MINUTE,
+            window_seconds=60,
+            bucket=str(user_id),
         )
     except HTTPException as exc:
         if exc.status_code == 429:
@@ -216,7 +235,9 @@ async def export_dashboard_file(
     return export
 
 
-def build_export(dashboard: CustomDashboard, fmt: ExportFormat, *, name: str | None = None, widgets: list[dict] | None = None) -> ExportFile:
+def build_export(
+    dashboard: CustomDashboard, fmt: ExportFormat, *, name: str | None = None, widgets: list[dict] | None = None
+) -> ExportFile:
     """The file *fmt* imports, from the stored dashboard (or *widgets*, its widgets as they leave); :class:`PublishError` when nothing fits."""
     from app.services.dashboard_definition import upgrade
     from app.services.dashboard_interop import InteropError
@@ -234,7 +255,9 @@ def build_export(dashboard: CustomDashboard, fmt: ExportFormat, *, name: str | N
             export, report = cti.build_dashboard_export(
                 title, widgets, description=description, inputs=definition.get("inputs") or {}
             )
-            return ExportFile(json.dumps(export, ensure_ascii=False).encode("utf-8"), f"{stem}.json", "application/json", report.notes)
+            return ExportFile(
+                json.dumps(export, ensure_ascii=False).encode("utf-8"), f"{stem}.json", "application/json", report.notes
+            )
         if fmt == "opencti-custom-view":
             entity = custom_view_entity(dashboard)
             if entity is None:
@@ -243,15 +266,23 @@ def build_export(dashboard: CustomDashboard, fmt: ExportFormat, *, name: str | N
                     "one type that its OpenCTI widgets read."
                 )
             token, target_type = entity
-            export, report = cti.build_custom_view_export(title, widgets, target_type=target_type, token=token, description=description)
-            return ExportFile(json.dumps(export, ensure_ascii=False).encode("utf-8"), f"{stem}.json", "application/json", report.notes)
+            export, report = cti.build_custom_view_export(
+                title, widgets, target_type=target_type, token=token, description=description
+            )
+            return ExportFile(
+                json.dumps(export, ensure_ascii=False).encode("utf-8"), f"{stem}.json", "application/json", report.notes
+            )
         if fmt == "openaev":
-            content, report = aev.build_export_zip(title, widgets, description=description, inputs=_inputs_read(dashboard, widgets))
+            content, report = aev.build_export_zip(
+                title, widgets, description=description, inputs=_inputs_read(dashboard, widgets)
+            )
             return ExportFile(content, f"{stem}.zip", "application/zip", report.notes)
     except InteropError as exc:
         raise PublishError(str(exc)) from None
     document = build_pack(title, description, widgets, _inputs_read(dashboard, widgets))
-    return ExportFile(json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8"), f"{stem}.json", "application/json")
+    return ExportFile(
+        json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8"), f"{stem}.json", "application/json"
+    )
 
 
 async def _enforce_rate(user_id: uuid.UUID) -> None:
@@ -318,7 +349,10 @@ async def publish_dashboard(
                     files={"0": (export.filename, export.content, export.media_type)},
                     form={
                         "operations": json.dumps(
-                            {"query": _OPENCTI_CUSTOM_VIEW_IMPORT, "variables": {"targetEntityType": target_type, "file": None}}
+                            {
+                                "query": _OPENCTI_CUSTOM_VIEW_IMPORT,
+                                "variables": {"targetEntityType": target_type, "file": None},
+                            }
                         ),
                         "map": json.dumps({"0": ["variables.file"]}),
                     },
@@ -400,9 +434,9 @@ async def share_on_hub(
     from app.services.dashboard_definition import upgrade
 
     subtitle = upgrade(dashboard.spec).get("description")
-    short = " ".join(
-        (short_description or subtitle or f"{title}: an OpenCTI dashboard shared from XTM One").split()
-    )[:_HUB_SHORT_DESCRIPTION]
+    short = " ".join((short_description or subtitle or f"{title}: an OpenCTI dashboard shared from XTM One").split())[
+        :_HUB_SHORT_DESCRIPTION
+    ]
     try:
         client = await resolve_platform_client(db, user_id, integration_id, "xtm_hub")
     except PlatformAccessError:
@@ -448,6 +482,8 @@ async def share_on_hub(
     db.add(record)
     await db.flush()
     return record, export.notes
+
+
 _REMOTE_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
 
 

@@ -135,8 +135,8 @@ def _unprocessable(exc: CriterionError) -> HTTPException:
 
 
 async def _assert_name_free(db: AsyncSession, name: str, *, exclude_id: uuid.UUID | None = None) -> None:
-    query = select(func.count()).select_from(FeedbackCriterion).where(
-        func.lower(FeedbackCriterion.name) == name.lower()
+    query = (
+        select(func.count()).select_from(FeedbackCriterion).where(func.lower(FeedbackCriterion.name) == name.lower())
     )
     if exclude_id is not None:
         query = query.where(FeedbackCriterion.id != exclude_id)
@@ -181,9 +181,7 @@ async def create_feedback_criterion(
         )
         weight = validate_weight(body.weight)
         existing = await load_criteria(db, include_disabled=True)
-        assert_weights_usable(
-            [row.weight for row in existing if row.enabled] + ([weight] if body.enabled else [])
-        )
+        assert_weights_usable([row.weight for row in existing if row.enabled] + ([weight] if body.enabled else []))
     except CriterionError as exc:
         raise _unprocessable(exc) from exc
     await _assert_name_free(db, name)
@@ -247,12 +245,8 @@ async def update_feedback_criterion(
         )
         weight = validate_weight(body.weight) if "weight" in sent else row.weight
         enabled = body.enabled if "enabled" in sent else row.enabled
-        others = [
-            other for other in await load_criteria(db, include_disabled=True) if other.id != row.id
-        ]
-        assert_weights_usable(
-            [other.weight for other in others if other.enabled] + ([weight] if enabled else [])
-        )
+        others = [other for other in await load_criteria(db, include_disabled=True) if other.id != row.id]
+        assert_weights_usable([other.weight for other in others if other.enabled] + ([weight] if enabled else []))
     except CriterionError as exc:
         raise _unprocessable(exc) from exc
     if name.lower() != row.name.lower():

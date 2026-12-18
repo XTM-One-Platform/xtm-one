@@ -273,9 +273,7 @@ async def test_get_event_appends_deep_link(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c4", name="get_misp_event", arguments={"event_id": "7"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c4", name="get_misp_event", arguments={"event_id": "7"}))
     assert not result.is_error
     assert "evil.example.com" in result.content
     assert "https://misp.example.com/events/view/7" in result.content
@@ -394,9 +392,7 @@ async def test_delete_attribute_hard_appends_flag(monkeypatch):
 @pytest.mark.asyncio
 async def test_delete_event_uses_post(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"message": "deleted"})
-    result = await executor.execute_tool(
-        ToolCall(id="c21", name="delete_misp_event", arguments={"event_id": "99"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c21", name="delete_misp_event", arguments={"event_id": "99"}))
     assert not result.is_error
     call = recorder.calls[0]
     assert call["method"] == "post"
@@ -428,9 +424,7 @@ async def test_add_tag_attaches_by_uuid(monkeypatch):
 @pytest.mark.asyncio
 async def test_add_sighting_requires_target(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c11", name="add_misp_sighting", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c11", name="add_misp_sighting", arguments={}))
     assert "provide either value or attribute_id" in result.content
     assert recorder.calls == []
 
@@ -470,17 +464,13 @@ async def test_list_tags_quotes_search_path_segment(monkeypatch):
     assert not result.is_error
     # bare terms are wrapped in '%' (the endpoint is a raw SQL LIKE on the
     # tag name) and then percent-encoded so '/' and '%' cannot break the path
-    assert recorder.calls[0]["url"].endswith(
-        "/tags/search/%25misp-galaxy%3Athreat-actor%2FAPT29%25"
-    )
+    assert recorder.calls[0]["url"].endswith("/tags/search/%25misp-galaxy%3Athreat-actor%2FAPT29%25")
 
 
 @pytest.mark.asyncio
 async def test_list_tags_preserves_explicit_wildcards(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"Tag": []})
-    result = await executor.execute_tool(
-        ToolCall(id="c22", name="list_misp_tags", arguments={"search": "tlp:%"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c22", name="list_misp_tags", arguments={"search": "tlp:%"}))
     assert not result.is_error
     # a term that already contains '%' is used as-is (caller controls the LIKE)
     assert recorder.calls[0]["url"].endswith("/tags/search/tlp%3A%25")
@@ -550,9 +540,7 @@ async def test_check_warninglists_reports_hits_and_misses(monkeypatch):
 @pytest.mark.asyncio
 async def test_manage_feed_fetch_all(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"message": "queued"})
-    result = await executor.execute_tool(
-        ToolCall(id="c14", name="manage_misp_feed", arguments={"action": "fetch_all"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c14", name="manage_misp_feed", arguments={"action": "fetch_all"}))
     assert not result.is_error
     assert recorder.calls[0]["url"].endswith("/feeds/fetchFromAllFeeds")
 
@@ -562,9 +550,7 @@ async def test_manage_feed_tolerates_non_dict_response(monkeypatch):
     # MISP occasionally answers with a non-dict JSON payload - the tool must
     # not crash on .get() and should still report success.
     executor, _recorder = _build(monkeypatch, lambda m, u: ["queued"])
-    result = await executor.execute_tool(
-        ToolCall(id="c20", name="manage_misp_feed", arguments={"action": "fetch_all"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c20", name="manage_misp_feed", arguments={"action": "fetch_all"}))
     assert not result.is_error
     assert "OK" in result.content
 
@@ -572,9 +558,7 @@ async def test_manage_feed_tolerates_non_dict_response(monkeypatch):
 @pytest.mark.asyncio
 async def test_manage_feed_enable_requires_feed_id(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c15", name="manage_misp_feed", arguments={"action": "enable"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c15", name="manage_misp_feed", arguments={"action": "enable"}))
     assert "feed_id is required" in result.content
     assert recorder.calls == []
 
@@ -582,8 +566,6 @@ async def test_manage_feed_enable_requires_feed_id(monkeypatch):
 @pytest.mark.asyncio
 async def test_manage_feed_rejects_invalid_action(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c16", name="manage_misp_feed", arguments={"action": "nuke"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c16", name="manage_misp_feed", arguments={"action": "nuke"}))
     assert "action must be one of" in result.content
     assert recorder.calls == []

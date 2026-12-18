@@ -83,7 +83,9 @@ def test_the_same_prompt_is_generated_again_five_times_then_refused(restarting):
     for count in range(1, MAX_RETRIES + 1):
         _again(clip)
         assert clip.params[REGENERATIONS]["count"] == count
-    with pytest.raises(clips.ClipError, match="from the same prompt and start frame: change its prompt or its start frame"):
+    with pytest.raises(
+        clips.ClipError, match="from the same prompt and start frame: change its prompt or its start frame"
+    ):
         asyncio.run(clips.restart_clip(_Session(), _user(), clip))
     # Repeating the prompt word for word is the same try.
     with pytest.raises(clips.ClipError, match="from the same prompt"):
@@ -135,7 +137,9 @@ def test_a_new_start_frame_starts_the_count_again():
 def test_what_a_retry_names_of_its_context_counts_for_nothing():
     assert clips.counts_toward_cap({})
     assert clips.counts_toward_cap({"prompt": PROMPT})
-    assert not clips.counts_toward_cap({"model": "veo-3.1-fast", "discard": False, "video_id": None, "freestyle": False})
+    assert not clips.counts_toward_cap(
+        {"model": "veo-3.1-fast", "discard": False, "video_id": None, "freestyle": False}
+    )
     assert not clips.counts_toward_cap({"max_camera_motion": 0.3, "template_id": str(uuid.uuid4())})
     assert clips.counts_toward_cap({"model": "veo-3.1-fast", "sound": False})
     # A shot made before the count: its attempts never refuse it.

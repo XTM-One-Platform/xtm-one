@@ -175,7 +175,9 @@ async def test_a_chained_empty_timer_list_skips_the_run_at_zero_tokens(monkeypat
     published, reasons = _engine
     _with_tools(monkeypatch, [TIMER])
 
-    skipped, run, _assignment = await _skip(stored_activation_check({**OPEN_ITEMS, "also": [TIMERS]}), {"prefix": "nope:"})
+    skipped, run, _assignment = await _skip(
+        stored_activation_check({**OPEN_ITEMS, "also": [TIMERS]}), {"prefix": "nope:"}
+    )
 
     assert skipped is True
     assert run.result_summary == (

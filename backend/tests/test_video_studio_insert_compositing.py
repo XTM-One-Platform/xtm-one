@@ -106,7 +106,9 @@ def _insert(quad_px: np.ndarray, *, keyed: bool = True, track: InsertTrack | Non
     )
 
 
-def _composed(frames: list[np.ndarray], insert: screen_insert.InsertSource, *, state: bool = True) -> tuple[dict, list, dict]:
+def _composed(
+    frames: list[np.ndarray], insert: screen_insert.InsertSource, *, state: bool = True
+) -> tuple[dict, list, dict]:
     """Every frame composed as the frame server composes it; the audits, the findings and the insert's report."""
     picture = _ui()
     surface = None
@@ -121,7 +123,15 @@ def _composed(frames: list[np.ndarray], insert: screen_insert.InsertSource, *, s
     for n, frame in enumerate(frames):
         ahead = [(n + k, frames[n + k]) for k in (1, 2) if n + k < len(frames)]
         layer = screen_insert.compose(
-            insert, picture, (W, H), n, footage=frame, surface=surface, state=matting, footage_ahead=ahead, evidence=True
+            insert,
+            picture,
+            (W, H),
+            n,
+            footage=frame,
+            surface=surface,
+            state=matting,
+            footage_ahead=ahead,
+            evidence=True,
         )
         assert layer is not None
         layers.append(layer)
@@ -185,7 +195,16 @@ def test_a_static_bezel_is_drawn_aligned_sharp_clean_and_reported():
     assert np.linalg.norm(refined - TRUE, axis=1).max() < 1.5
     # Every frame says what it measured, as the segment keeps it.
     first = audits["frames"]["0"]
-    assert set(first) >= {"alignment", "refined", "coverage", "luma", "source_luma", "residual_key", "sharpness", "halo"}
+    assert set(first) >= {
+        "alignment",
+        "refined",
+        "coverage",
+        "luma",
+        "source_luma",
+        "residual_key",
+        "sharpness",
+        "halo",
+    }
     assert first["coverage"] > 0.98 and first["covered"] == 0.0
     # The layer covers the surface and its margin, the insert's pixels where the surface is.
     x0, y0, _x1, _y1 = layers[0].warped.box
@@ -199,7 +218,9 @@ def test_a_bezel_the_camera_pushes_in_on_keeps_the_insert_on_it_though_the_track
     frames = [_room(truth, seed=20 + n) for n, truth in enumerate(truths)]
     # The planar tracker's quads: the surface followed, a few pixels off it on every frame.
     slip = np.array([3.0, -2.0])
-    tracked = InsertTrack(0, tuple(tuple((float(x) / W, float(y) / H) for x, y in q + slip) for q in truths), (0.2, 0.1, 0.8, 0.9))
+    tracked = InsertTrack(
+        0, tuple(tuple((float(x) / W, float(y) / H) for x, y in q + slip) for q in truths), (0.2, 0.1, 0.8, 0.9)
+    )
     _audits, found, report, _layers = _composed(frames, _insert(truths[0] + slip, track=tracked))
     _clean(report, found)
     # The tracker's error is measured (about 3.6 px of 960) and the insert drawn on the bezel all the same.
@@ -267,11 +288,19 @@ def test_a_deliberately_wrong_quad_fails_the_render_with_the_frame_and_the_bezel
     # Named on its worst frame as the gate reads each one: the bezel read against the lock on every frame.
     worst_at = finding.data["worst_at"]
     assert 0.0 <= worst_at < FRAMES / FPS
-    assert finding.message.startswith(f"insert off its bezel at t={insert_checks.clock(worst_at)}: Scene demo: its screen insert 0's quad is 2.")
-    assert "the insert is drawn snapped to the bezel" in finding.message and "leave its quad out (quad auto) and save" in finding.message
+    assert finding.message.startswith(
+        f"insert off its bezel at t={insert_checks.clock(worst_at)}: Scene demo: its screen insert 0's quad is 2."
+    )
+    assert (
+        "the insert is drawn snapped to the bezel" in finding.message
+        and "leave its quad out (quad auto) and save" in finding.message
+    )
     # One action, its gate's value against its threshold.
     assert finding.data["action"]["kind"] == insert_checks.GIVE_QUAD and finding.fix == finding.data["action"]["text"]
-    assert finding.data["gate"] == "alignment" and finding.data["value"] > finding.data["threshold"] == surface_refine.ALIGNMENT_MAX_SHARE
+    assert (
+        finding.data["gate"] == "alignment"
+        and finding.data["value"] > finding.data["threshold"] == surface_refine.ALIGNMENT_MAX_SHARE
+    )
     assert finding.data["frames"] == FRAMES and finding.data["worst"] > surface_refine.ALIGNMENT_MAX_SHARE
     assert report["seed_error"] == pytest.approx(np.hypot(0.02 * W, 0.01 * H) / W, abs=1.5 / W)
     # The whole render fails on it, and the gate refuses the next one of the revision.
@@ -304,7 +333,9 @@ def test_a_hard_edged_matte_fails_the_render(monkeypatch):
     """
     frames = [_room(TRUE, seed=40 + n, person=_walking(n)) for n in range(12)]
     soft = screens.key_matte
-    monkeypatch.setattr(screens, "key_matte", lambda rgb, key, tolerance=None: (soft(rgb, key, tolerance) > 0.5).astype(np.float32))
+    monkeypatch.setattr(
+        screens, "key_matte", lambda rgb, key, tolerance=None: (soft(rgb, key, tolerance) > 0.5).astype(np.float32)
+    )
     monkeypatch.setattr(screens, "despill_clamp", lambda rgb, key, where=None: rgb)
     insert = screen_insert.keyed_on(_insert(TRUE), frames[0])
     insert = dataclasses.replace(
@@ -342,7 +373,12 @@ def test_flicker_is_an_alternation_within_a_few_frames_never_one_turn():
     gapped[9] = gapped.pop(4)
     assert insert_checks.flicker_frames(gapped) == [1, 2]
     [(finding, _proof)] = insert_checks.findings(
-        {KEY: {"frames": {str(n): a for n, a in series([1.0, 0.95, 1.0, 0.95, 1.0, 0.95, 1.0]).items()}, "evidence": {}}},
+        {
+            KEY: {
+                "frames": {str(n): a for n, a in series([1.0, 0.95, 1.0, 0.95, 1.0, 0.95, 1.0]).items()},
+                "evidence": {},
+            }
+        },
         {KEY: insert_checks.Placed(KEY, "demo", "Scene demo: its screen insert 0", 0.0, 1.0)},
         fps=30,
     )
@@ -374,12 +410,18 @@ def test_the_despill_clamps_the_key_channel_and_never_inverts():
     kept = screens.despill_clamp(fringe, key, np.array([[False, True, False]]))
     assert kept[0, 0].tolist() == [60.0, 140.0, 50.0] and kept[0, 1].tolist() == [200.0, 200.0, 190.0]
     # A magenta key lifts its weak channel to the lesser of the two it is made of.
-    magenta = screens.despill_clamp(np.array([[[200.0, 40.0, 180.0]]], dtype=np.float32), screens.Key("magenta", (230, 0, 210)))
+    magenta = screens.despill_clamp(
+        np.array([[[200.0, 40.0, 180.0]]], dtype=np.float32), screens.Key("magenta", (230, 0, 210))
+    )
     assert magenta[0, 0].tolist() == [200.0, 180.0, 180.0]
     # The share an unmix takes out is the linear colour difference: half for a half blend, none for another colour.
     blend = 0.5 * np.array(GREEN, dtype=np.float32) + 0.5 * np.array([70.0, 50.0, 40.0], dtype=np.float32)
     share = screens.key_share(np.array([[blend, [70.0, 50.0, 40.0], GREEN]], dtype=np.float32), key)
-    assert share[0, 0] == pytest.approx(0.5, abs=0.06) and share[0, 1] == pytest.approx(0.0, abs=0.06) and share[0, 2] == 1.0
+    assert (
+        share[0, 0] == pytest.approx(0.5, abs=0.06)
+        and share[0, 1] == pytest.approx(0.0, abs=0.06)
+        and share[0, 2] == 1.0
+    )
 
 
 def test_a_named_key_reads_its_surface_s_spread_and_a_hex_key_keeps_its_colour():
@@ -390,7 +432,9 @@ def test_a_named_key_reads_its_surface_s_spread_and_a_hex_key_keeps_its_colour()
     # Lit evenly, the same surface spreads less.
     even = screens.key_spread(_room(TRUE, seed=3), quad_px, screens.Key("green", GREEN))
     assert even is not None and even < spread
-    assert screens.spread_tolerance(0.3, spread) == pytest.approx(max(0.3, min(screens.MAX_SPREAD_TOLERANCE, screens.SPREAD_FACTOR * spread)))
+    assert screens.spread_tolerance(0.3, spread) == pytest.approx(
+        max(0.3, min(screens.MAX_SPREAD_TOLERANCE, screens.SPREAD_FACTOR * spread))
+    )
     assert screens.spread_tolerance(0.3, None) == 0.3
     hexed = screen_insert.keyed_on(dataclasses.replace(_insert(TRUE), key=screen_insert.KeySpec("#20ff1e")), frame)
     assert hexed.key.key().rgb == (0x20, 0xFF, 0x1E) and hexed.key.spread is not None
@@ -404,9 +448,13 @@ def test_the_warp_is_supersampled_and_the_sharpness_read_against_the_source_at_t
     monkeypatch.setattr(screen_insert, "SUPERSAMPLE_BUDGET", 0)
     _audits, _found, plain, _layers = _composed(frames, _insert(TRUE))
     assert sharp["sharpness"] >= screen_insert.MIN_SHARPNESS
-    assert sharp["sharpness"] > plain["sharpness"], "read at twice the size and brought down once, the strokes keep their edges"
+    assert sharp["sharpness"] > plain["sharpness"], (
+        "read at twice the size and brought down once, the strokes keep their edges"
+    )
     # The warp's edge is antialiased either way, and its interior exact.
-    warped = screen_insert.warp(Image.new("RGBA", (400, 300), (30, 120, 220, 255)), [(x / W, y / H) for x, y in TRUE], (W, H), "cover")
+    warped = screen_insert.warp(
+        Image.new("RGBA", (400, 300), (30, 120, 220, 255)), [(x / W, y / H) for x, y in TRUE], (W, H), "cover"
+    )
     pixels = np.asarray(warped.image)
     x0, y0, _x1, _y1 = warped.box
     centre = TRUE.mean(axis=0)
@@ -431,15 +479,23 @@ def test_a_matted_insert_covers_the_quad_grown_and_the_page_places_the_same_box(
 
     assert "insertBox(ins.box || ins.quad, W, H)" in PAGE_JS and "node.dataset.insert = ins.src;" in PAGE_JS
     assert "insertRects() {" in PAGE_JS
-    assert "rects[node.dataset.insert] = [r.left - stage.left, r.top - stage.top, r.width, r.height, Math.round(shown * 1000) / 1000," in PAGE_JS
+    assert (
+        "rects[node.dataset.insert] = [r.left - stage.left, r.top - stage.top, r.width, r.height, Math.round(shown * 1000) / 1000,"
+        in PAGE_JS
+    )
     # And what its own scene draws over it, as the page's own check reads what is on screen.
-    assert "ink = ink || onScreen(built.layer, S.scenes[i], S.T)" in PAGE_JS and "...(over.length ? [over] : [])];" in PAGE_JS
+    assert (
+        "ink = ink || onScreen(built.layer, S.scenes[i], S.T)" in PAGE_JS
+        and "...(over.length ? [over] : [])];" in PAGE_JS
+    )
 
 
 def test_the_render_tells_every_matted_insert_its_box_and_a_range_worker_reads_it_back():
     from app.services.video_studio import render_ranges
 
-    told = dataclasses.replace(_insert(TRUE), box=tuple(screen_insert.grown_box([(x / W, y / H) for x, y in TRUE], W / H)))
+    told = dataclasses.replace(
+        _insert(TRUE), box=tuple(screen_insert.grown_box([(x / W, y / H) for x, y in TRUE], W / H))
+    )
     assets = compositor.CompositorAssets(inserts={KEY: told})
     published = json.loads(json.dumps(render_ranges._manifest(assets, lambda path: path), default=str))
     assert published["inserts"][KEY]["box"] == [list(p) for p in told.box]
@@ -461,7 +517,9 @@ def test_the_crops_are_picked_at_the_insert_s_first_middle_and_last_frame_and_na
 
     buffer = io.BytesIO()
     shot.save(buffer, format="PNG")
-    server = compositor.FrameServer(compositor.CompositorAssets(), "<html></html>", evidence_dir=tmp_path / "evidence", crops={KEY: [67]})
+    server = compositor.FrameServer(
+        compositor.CompositorAssets(), "<html></html>", evidence_dir=tmp_path / "evidence", crops={KEY: [67]}
+    )
     import asyncio
 
     asyncio.run(server.crop(67, buffer.getvalue(), {KEY: [150.0, 60.0, 180.0, 145.0]}, (W / 2, H / 2)))
@@ -474,8 +532,23 @@ def test_the_crops_are_picked_at_the_insert_s_first_middle_and_last_frame_and_na
     (directory / compositor.EVIDENCE_DIR).mkdir(parents=True)
     for n in (67, 120, 173):
         (directory / compositor.EVIDENCE_DIR / f"c{n}.png").write_bytes(b"png")
-    part = {KEY: {"frames": {str(n): {"coverage": 1.0, "alignment": 0.001, "refined": [[0.3, 0.2], [0.7, 0.2], [0.7, 0.7], [0.3, 0.7]]} for n in (67, 120, 173)}, "evidence": {}, "crops": {str(n): f"c{n}.png" for n in (67, 120, 173)}}}
-    (directory / (Path(compositor.segment_name(60, 180)).stem + compositor.AUDIT_SUFFIX)).write_text(json.dumps(part), encoding="utf-8")
+    part = {
+        KEY: {
+            "frames": {
+                str(n): {
+                    "coverage": 1.0,
+                    "alignment": 0.001,
+                    "refined": [[0.3, 0.2], [0.7, 0.2], [0.7, 0.7], [0.3, 0.7]],
+                }
+                for n in (67, 120, 173)
+            },
+            "evidence": {},
+            "crops": {str(n): f"c{n}.png" for n in (67, 120, 173)},
+        }
+    }
+    (directory / (Path(compositor.segment_name(60, 180)).stem + compositor.AUDIT_SUFFIX)).write_text(
+        json.dumps(part), encoding="utf-8"
+    )
     merged = compositor.segment_audits(directory, [(60, 180)])
     assert merged[KEY]["crops"] == {n: str(directory / compositor.EVIDENCE_DIR / f"c{n}.png") for n in (67, 120, 173)}
     [report] = insert_checks.reports(merged, placed, fps=30)
@@ -486,10 +559,18 @@ def test_the_crops_are_picked_at_the_insert_s_first_middle_and_last_frame_and_na
         crop.pop("path")
         crop["file_id"] = file_id
     checks = render_checks.Checks(inserts=[report]).as_dict()
-    assert render_checks.insert_crop_ids(checks) == ["f1", "f2", "f3"] and render_checks.frame_file_ids(checks) == ["f1", "f2", "f3"]
+    assert render_checks.insert_crop_ids(checks) == ["f1", "f2", "f3"] and render_checks.frame_file_ids(checks) == [
+        "f1",
+        "f2",
+        "f3",
+    ]
     [line] = render_checks.insert_lines(checks)
     assert line.startswith("Insert Scene demo: its screen insert 0 (refined quad [[0.3, 0.2]")
-    assert "the quad 0.10% of the frame's width off it" in line and "first frame file `f1`" in line and "last frame file `f3`" in line
+    assert (
+        "the quad 0.10% of the frame's width off it" in line
+        and "first frame file `f1`" in line
+        and "last frame file `f3`" in line
+    )
     assert "Insert Scene demo" in render_checks.format_checks(checks)
     row = SimpleNamespace(file_id=None, poster_file_id=None, captions_file_id=None, frame_file_ids=None, checks=checks)
     from app.services.video_studio import render_retention

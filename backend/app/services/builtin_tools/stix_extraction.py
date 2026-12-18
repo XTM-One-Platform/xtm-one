@@ -137,8 +137,9 @@ def _unnamed_reports(file_context: FileContext) -> list | str:
         return attached
     if len(files) <= 1:
         return files
-    return ("No report is attached to this message: give the reports to extract as 'file_ids'. "
-            + list_available_files(file_context))
+    return "No report is attached to this message: give the reports to extract as 'file_ids'. " + list_available_files(
+        file_context
+    )
 
 
 def _incomplete(stats: dict) -> list[str]:
@@ -184,16 +185,24 @@ def _warnings(stats: dict) -> list[str]:
     for step in ("detection", "relation"):
         failed = stats.get(f"failed_{step}_chunks") or 0
         if failed and failed != stats.get(f"{step}_chunks"):
-            warnings.append(f"{failed} of {stats.get(f'{step}_chunks')} {step} calls failed: the bundle may be incomplete")
+            warnings.append(
+                f"{failed} of {stats.get(f'{step}_chunks')} {step} calls failed: the bundle may be incomplete"
+            )
     if stats.get("failed_resolution_batches"):
-        warnings.append(f"{stats['failed_resolution_batches']} resolution calls failed: those entities kept their detected kind")
+        warnings.append(
+            f"{stats['failed_resolution_batches']} resolution calls failed: those entities kept their detected kind"
+        )
     for key, label in _FAILED_STEPS.items():
         if stats.get(key):
             warnings.append(f"{stats[key]} {label} call(s) failed: the bundle may be incomplete")
     if stats.get("technique_catalogue_unavailable") or stats.get("knowledge_unavailable"):
-        warnings.append("ATT&CK could not be loaded: techniques are not linked to ATT&CK, and none were read from behaviour")
+        warnings.append(
+            "ATT&CK could not be loaded: techniques are not linked to ATT&CK, and none were read from behaviour"
+        )
     if stats.get("platform_names_not_asked"):
-        warnings.append(f"{stats['platform_names_not_asked']} names were past the platform lookup's bound and keep the text's spelling")
+        warnings.append(
+            f"{stats['platform_names_not_asked']} names were past the platform lookup's bound and keep the text's spelling"
+        )
     if stats.get("platform_names_unavailable"):
         warnings.append("the platform's names could not be read: the objects keep the text's names")
     if stats.get("truncated_at_chars"):
@@ -315,10 +324,16 @@ def build_stix_extraction_tool(
                 # Its publisher is read either way.
                 result = await asyncio.wait_for(
                     extract_stix(
-                        source, call, usage=usage, document_name=name, options=options,
-                        knowledge=attack_knowledge, techniques=attack_catalogue,
+                        source,
+                        call,
+                        usage=usage,
+                        document_name=name,
+                        options=options,
+                        knowledge=attack_knowledge,
+                        techniques=attack_catalogue,
                         read_title=not (isinstance(document_name, str) and document_name.strip()),
-                        read_publisher=True, platform_names=platform,
+                        read_publisher=True,
+                        platform_names=platform,
                     ),
                     remaining,
                 )
@@ -326,7 +341,8 @@ def build_stix_extraction_tool(
                 left = [n for n, _ in sources[index:]]
                 warnings.append(
                     "The call's time ran out before these reports were extracted: "
-                    + ", ".join(f"'{n}'" for n in left) + "; extract them in another call."
+                    + ", ".join(f"'{n}'" for n in left)
+                    + "; extract them in another call."
                 )
                 if not bundles:
                     errors.append("No report could be extracted within the call's time.")
@@ -345,13 +361,15 @@ def build_stix_extraction_tool(
             warnings.append(f"{spent['off_schema_calls']} model answers were off their format and kept nothing")
         if usage.calls == 0:
             errors.append("The language model answered none of the extraction calls.")
-        return _answer({
-            "valid": not errors,
-            "errors": errors,
-            "warnings": warnings,
-            "stats": {"documents": stats, "usage": usage.as_dict()},
-            "bundle": bundle,
-        })
+        return _answer(
+            {
+                "valid": not errors,
+                "errors": errors,
+                "warnings": warnings,
+                "stats": {"documents": stats, "usage": usage.as_dict()},
+                "bundle": bundle,
+            }
+        )
 
     executor = CallableToolExecutor()
     executor.register(TOOL_NAME, _extract)

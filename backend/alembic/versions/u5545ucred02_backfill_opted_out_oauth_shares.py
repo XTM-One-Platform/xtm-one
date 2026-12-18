@@ -57,9 +57,7 @@ _BATCH_SIZE = 500
 def backfill_in_batches(conn, batch_size: int = _BATCH_SIZE) -> int:
     """Move the matching rows *batch_size* at a time; returns how many."""
     previous = conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar()
-    conn.execute(
-        sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT}
-    )
+    conn.execute(sa.text("SELECT set_config('lock_timeout', :t, false)"), {"t": DEFAULT_LOCK_TIMEOUT})
     total = 0
     try:
         while True:

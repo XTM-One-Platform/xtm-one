@@ -446,7 +446,9 @@ def test_the_studio_tells_the_agent_which_video_and_which_scene():
     assert ctx.tool_ids == ("video_studio", "template_search")
     assert "READ-ONLY" in _video_context(can_edit=False).prompt()
     # The format is the spec's own, not a guess.
-    portrait = _project({"title": "Teaser", "format": {"aspect_ratio": "9:16"}, "scenes": [{"type": "title", "title": "x"}]})
+    portrait = _project(
+        {"title": "Teaser", "format": {"aspect_ratio": "9:16"}, "scenes": [{"type": "title", "title": "x"}]}
+    )
     assert "9:16" in format_video_studio_prompt(VideoStudioContext(project=portrait, can_edit=True))
 
 

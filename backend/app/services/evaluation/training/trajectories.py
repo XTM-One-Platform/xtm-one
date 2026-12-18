@@ -184,7 +184,9 @@ def _chat_messages(recorded: Any) -> list[ChatMessage]:
             arguments = call.get("arguments")
             calls.append(
                 ToolCall(
-                    id=str(call["id"]), name=str(call["name"]), arguments=arguments if isinstance(arguments, dict) else {}
+                    id=str(call["id"]),
+                    name=str(call["name"]),
+                    arguments=arguments if isinstance(arguments, dict) else {},
                 )
             )
         tool_call_id = item.get("tool_call_id")
@@ -485,13 +487,13 @@ async def _runs(db: AsyncSession, run_ids: list[uuid.UUID]) -> list[EvaluationRu
         raise TrajectoryBuildError("An evaluation run was not found.")
     for run in runs:
         if run.agent_id is None or run.arm != "real":
-            raise TrajectoryBuildError("Only the runs of an agent hold trajectories: a flow, a bare model, imported answers and placebo arms do not.")
+            raise TrajectoryBuildError(
+                "Only the runs of an agent hold trajectories: a flow, a bare model, imported answers and placebo arms do not."
+            )
     return runs
 
 
-async def excluded_entries(
-    db: AsyncSession, evaluation_ids: list[uuid.UUID]
-) -> tuple[set[uuid.UUID], set[str]]:
+async def excluded_entries(db: AsyncSession, evaluation_ids: list[uuid.UUID]) -> tuple[set[uuid.UUID], set[str]]:
     """The entries the evaluations score on: their live ids, and the prompts of every version."""
     if not evaluation_ids:
         return set(), set()
@@ -499,7 +501,9 @@ async def excluded_entries(
     ids: set[uuid.UUID] = set()
     prompts: set[str] = set()
     for entry_id, prompt in (
-        await db.execute(select(DatasetEntry.id, DatasetEntry.input_prompt).where(DatasetEntry.dataset_id.in_(datasets)))
+        await db.execute(
+            select(DatasetEntry.id, DatasetEntry.input_prompt).where(DatasetEntry.dataset_id.in_(datasets))
+        )
     ).all():
         ids.add(entry_id)
         prompts.add(prompt_key(prompt))
@@ -522,7 +526,9 @@ def _judge_ran(run: EvaluationRun) -> bool:
 
 
 async def _metric_keys(db: AsyncSession, run_ids: list[uuid.UUID]) -> list[str]:
-    keys = (await db.execute(select(EvaluationMetric.key).where(EvaluationMetric.run_id.in_(run_ids)).distinct())).scalars()
+    keys = (
+        await db.execute(select(EvaluationMetric.key).where(EvaluationMetric.run_id.in_(run_ids)).distinct())
+    ).scalars()
     return sorted(k for k in keys if is_quality_key(k) and metric_direction(k) == HIGHER_IS_BETTER)
 
 
@@ -551,7 +557,9 @@ async def collect(
     }
     families = {e.family for e in evaluations.values()}
     if len(families) > 1:
-        raise TrajectoryBuildError("The runs come from evaluations of different families: build one dataset per family.")
+        raise TrajectoryBuildError(
+            "The runs come from evaluations of different families: build one dataset per family."
+        )
     agents = {
         agent_id: name
         for agent_id, name in (
@@ -744,7 +752,9 @@ async def build_dataset(
     """
     kept = selection.kept
     if not kept:
-        raise TrajectoryBuildError("No trajectory to write: lower the minimum score, or see why each result is left out.")
+        raise TrajectoryBuildError(
+            "No trajectory to write: lower the minimum score, or see why each result is left out."
+        )
     dataset = Dataset(
         user_id=user_id,
         name=name.strip()[:200],
@@ -812,7 +822,9 @@ async def build_dataset(
 
 async def dataset_trajectory_summary(db: AsyncSession, dataset_id: uuid.UUID) -> dict[str, Any]:
     """How many of a dataset's live entries hold a trajectory, and what those hold."""
-    entries = await db.scalar(select(func.count()).select_from(DatasetEntry).where(DatasetEntry.dataset_id == dataset_id))
+    entries = await db.scalar(
+        select(func.count()).select_from(DatasetEntry).where(DatasetEntry.dataset_id == dataset_id)
+    )
     rows = (
         await db.execute(
             select(

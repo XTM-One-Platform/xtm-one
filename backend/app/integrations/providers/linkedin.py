@@ -107,9 +107,7 @@ _DOCUMENT = MediaRule(
 )
 # MultiImage API: "minimum of 2 images and maximum of 20 images"; one image is
 # a single-image post.
-_POST_MEDIA = MediaLimits(
-    platform="LinkedIn", image=_IMAGE, max_images=20, video=_VIDEO, document=_DOCUMENT
-)
+_POST_MEDIA = MediaLimits(platform="LinkedIn", image=_IMAGE, max_images=20, video=_VIDEO, document=_DOCUMENT)
 # Comments API: a comment carries one image entity.
 _COMMENT_MEDIA = MediaLimits(platform="LinkedIn", image=_IMAGE, max_images=1, unit="comment")
 
@@ -123,9 +121,7 @@ class LinkedInIntegration(BaseIntegration):
     provider_name = "linkedin"
     display_name = "LinkedIn"
     icon = "Linkedin"
-    description = (
-        "Connect LinkedIn for social media management — posts, pages, and analytics."
-    )
+    description = "Connect LinkedIn for social media management — posts, pages, and analytics."
     auth_types = ["oauth"]
 
     def get_oauth_defaults(self) -> OAuthDefaults:
@@ -171,9 +167,7 @@ class LinkedInIntegration(BaseIntegration):
             return resp.json()
 
 
-async def check_linkedin_connectivity(
-    token: str | None, extra: dict | None, name: str
-) -> dict[str, str]:
+async def check_linkedin_connectivity(token: str | None, extra: dict | None, name: str) -> dict[str, str]:
     """The "Test connection" verdict of a LinkedIn integration.
 
     A Page (organization) token carries the Community Management scopes and no
@@ -222,10 +216,7 @@ async def check_linkedin_connectivity(
     if not count:
         return {
             "status": "error",
-            "message": (
-                f"{name} is connected as an organization token but administers "
-                "no LinkedIn Page."
-            ),
+            "message": (f"{name} is connected as an organization token but administers no LinkedIn Page."),
         }
     return {
         "status": "ok",
@@ -276,8 +267,7 @@ PAGE_ACCOUNT_PROFILE_ERROR = (
 def _format_organization(data: dict, *, configured: bool = False) -> str:
     """A LinkedIn Page's details, as ``get_linkedin_organization`` lists them."""
     lines = [
-        f"**{data.get('localizedName', 'Unknown')}**"
-        + (" (the integration's configured Page)" if configured else ""),
+        f"**{data.get('localizedName', 'Unknown')}**" + (" (the integration's configured Page)" if configured else ""),
         f"  ID: {data.get('id', '?')}",
         f"  Vanity Name: {data.get('vanityName', 'N/A')}",
     ]
@@ -358,9 +348,7 @@ def _format_li_post(post: dict, resolved: dict[str, dict]) -> str:
     lines = [f"**{urn}** by {post.get('author', '?')}" + (f" ({when})" if when else "")]
     if post.get("commentary"):
         lines.append(f"  {str(post['commentary'])[:1000]}")
-    lines.append(
-        f"  Visibility: {post.get('visibility', '?')} · State: {post.get('lifecycleState', '?')}"
-    )
+    lines.append(f"  Visibility: {post.get('visibility', '?')} · State: {post.get('lifecycleState', '?')}")
     lines.append(f"  Web URL: {_post_web_url(urn)}")
     article = (post.get("content") or {}).get("article")
     if isinstance(article, dict) and article.get("source"):
@@ -375,9 +363,7 @@ def _format_li_post(post: dict, resolved: dict[str, dict]) -> str:
             parts.append(f"alt: {entry['altText']}")
         if info.get("status") and info["status"] != "AVAILABLE":
             parts.append(f"status: {info['status']}")
-        parts.append(
-            f"Download URL: {info['downloadUrl']}" if info.get("downloadUrl") else "no download link"
-        )
+        parts.append(f"Download URL: {info['downloadUrl']}" if info.get("downloadUrl") else "no download link")
         lines.append(" - ".join(parts))
     return "\n".join(lines)
 
@@ -387,16 +373,12 @@ def _format_li_post(post: dict, resolved: dict[str, dict]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build LinkedIn integration tools.
 
     ``token`` is ``access_token||account_type||organization_id``.
     """
-    access_token, account_type, organization_id = parse_compound_token(
-        token, 3, defaults=("", "personal", "")
-    )
+    access_token, account_type, organization_id = parse_compound_token(token, 3, defaults=("", "personal", ""))
     refresh_fn = _kwargs.get("refresh_fn")
     persist_file_fn = _kwargs.get("persist_file_fn")
     hdrs = _headers(access_token)
@@ -432,10 +414,14 @@ def build_tools(
             org_ids = sorted({_org_id(e) for e in acls if _org_id(e)})
             if len(org_ids) == 1:
                 return f"urn:li:organization:{org_ids[0]}", f"LinkedIn Page ({org_ids[0]})", None
-            return "", "", (
-                f"Error: this is an organization (Page) token - pass org_id for {purpose}"
-                + (f" (one of: {', '.join(org_ids)})" if org_ids else "")
-                + (f". {acl_err}" if acl_err else ".")
+            return (
+                "",
+                "",
+                (
+                    f"Error: this is an organization (Page) token - pass org_id for {purpose}"
+                    + (f" (one of: {', '.join(org_ids)})" if org_ids else "")
+                    + (f". {acl_err}" if acl_err else ".")
+                ),
             )
         async with _client() as client:
             me_resp, me_err = await safe_request(
@@ -554,10 +540,7 @@ def build_tools(
             status = info.get("status")
             if status == "PROCESSING_FAILED":
                 reason = info.get("processingFailureReason") or "no reason given"
-                return "", (
-                    f"Error: LinkedIn could not process {media.label} ({reason}). "
-                    "Nothing has been published."
-                )
+                return "", (f"Error: LinkedIn could not process {media.label} ({reason}). Nothing has been published.")
             if status not in ("PROCESSING", "WAITING_UPLOAD"):
                 break
             await social_media.pause(3)
@@ -583,14 +566,10 @@ def build_tools(
         urn = str(value.get("image") or value.get("document") or "")
         if not urn:
             return "", f"Error: LinkedIn returned no upload URL for {media.label}."
-        _, err = await _put_upload(
-            str(value.get("uploadUrl") or ""), media.data, f"upload {media.label}"
-        )
+        _, err = await _put_upload(str(value.get("uploadUrl") or ""), media.data, f"upload {media.label}")
         return (urn, None) if err is None else ("", err)
 
-    async def _resolve_media(
-        client: AutoRefreshClient, urns: list[str]
-    ) -> tuple[dict[str, dict], str | None]:
+    async def _resolve_media(client: AutoRefreshClient, urns: list[str]) -> tuple[dict[str, dict], str | None]:
         """The Images / Videos / Documents API entry (``downloadUrl``, ``status``) of every URN."""
         by_type: dict[str, list[str]] = {}
         for urn in dict.fromkeys(urns):
@@ -689,9 +668,7 @@ def build_tools(
         async with _client() as client:
             if requested:
                 data, err = await _organization_details(client, requested)
-                return err if err else _format_organization(
-                    data or {}, configured=requested == organization_id
-                )
+                return err if err else _format_organization(data or {}, configured=requested == organization_id)
             acls, acl_err = await _administered_orgs(client)
             org_ids = list(dict.fromkeys(oid for e in acls if (oid := _org_id(e))))
             if not org_ids and organization_id:
@@ -749,9 +726,7 @@ def build_tools(
                     ),
                     is_error=True,
                 )
-            checked = await read_post_media(
-                file_context, media_file_ids, _POST_MEDIA, alt_text=media_alt_texts
-            )
+            checked = await read_post_media(file_context, media_file_ids, _POST_MEDIA, alt_text=media_alt_texts)
             if isinstance(checked, str):
                 return ToolResult(tool_call_id="", content=checked, is_error=True)
             media = checked
@@ -910,9 +885,7 @@ def build_tools(
             data = resp.json()
             elements = data.get("elements", [])
             image_urns = [urn for c in elements for urn in _comment_image_urns(c)]
-            resolved, problem = (
-                await _resolve_media(client, image_urns) if image_urns else ({}, None)
-            )
+            resolved, problem = await _resolve_media(client, image_urns) if image_urns else ({}, None)
             listing = format_entity_list(
                 elements,
                 lambda c: _format_li_comment(c, resolved),
@@ -921,9 +894,7 @@ def build_tools(
             )
             extra = _links_note(problem)
             if image_urns:
-                extra.append(
-                    "Tip: download_linkedin_media(media_urn) brings an image into the conversation."
-                )
+                extra.append("Tip: download_linkedin_media(media_urn) brings an image into the conversation.")
             return "\n".join([listing, *extra])
 
     # ── React to post ─────────────────────────────────────────────────────
@@ -1109,10 +1080,7 @@ def build_tools(
         info = resp.json()
         url = str(info.get("downloadUrl") or "")
         if not url:
-            return (
-                f"LinkedIn gives no download link for {media_urn} "
-                f"(status {info.get('status') or 'unknown'})."
-            )
+            return f"LinkedIn gives no download link for {media_urn} (status {info.get('status') or 'unknown'})."
         fetched = await fetch_public_media(url, source="LinkedIn")
         if isinstance(fetched, FetchError):
             return fetched
@@ -1138,9 +1106,7 @@ def build_tools(
     executor.register("create_linkedin_comment", create_linkedin_comment)
     executor.register("get_linkedin_comments", get_linkedin_comments)
     executor.register("react_linkedin_post", react_linkedin_post)
-    executor.register(
-        "get_linkedin_organization_followers", get_linkedin_organization_followers
-    )
+    executor.register("get_linkedin_organization_followers", get_linkedin_organization_followers)
     executor.register("get_linkedin_post_statistics", get_linkedin_post_statistics)
     executor.register("get_linkedin_page_statistics", get_linkedin_page_statistics)
     executor.register("get_linkedin_post", get_linkedin_post)

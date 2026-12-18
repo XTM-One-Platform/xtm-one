@@ -422,8 +422,7 @@ _SYNC_MODULES = {
         "lists which knowledge bases bind an integration (ids and names), never a sync error"
     ),
     "services/trigger_integration_access.py": (
-        "lists which sync sources' users cannot see their bound integration (ids and names), "
-        "never a sync error"
+        "lists which sync sources' users cannot see their bound integration (ids and names), never a sync error"
     ),
 }
 _SERVED_FIELDS = {"SyncSourceResponse": "last_sync_error", "KBActivityLogResponse": "details"}

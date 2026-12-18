@@ -43,9 +43,7 @@ def _member() -> SimpleNamespace:
 
 
 def _request() -> Request:
-    return Request(
-        {"type": "http", "method": "PUT", "path": "/api/v1/agents/x", "headers": []}
-    )
+    return Request({"type": "http", "method": "PUT", "path": "/api/v1/agents/x", "headers": []})
 
 
 # ---------------------------------------------------------------------------
@@ -82,9 +80,7 @@ async def _invoke_agent_update(monkeypatch, body, agent, user):
 async def test_admin_can_set_the_gate_on_a_builtin_agent(monkeypatch, value):
     """The endpoint writes the field, null included (follow the install)."""
     agent = _builtin_agent()
-    await _invoke_agent_update(
-        monkeypatch, UpdateAgentRequest(approve_tool_calls=value), agent, _admin()
-    )
+    await _invoke_agent_update(monkeypatch, UpdateAgentRequest(approve_tool_calls=value), agent, _admin())
     assert agent.approve_tool_calls is value
 
 
@@ -92,9 +88,7 @@ async def test_admin_can_set_the_gate_on_a_builtin_agent(monkeypatch, value):
 async def test_setting_the_gate_on_a_builtin_agent_is_audited(monkeypatch):
     """The audit record carries the value, not just "agent updated"."""
     agent = _builtin_agent()
-    audits = await _invoke_agent_update(
-        monkeypatch, UpdateAgentRequest(approve_tool_calls=False), agent, _admin()
-    )
+    audits = await _invoke_agent_update(monkeypatch, UpdateAgentRequest(approve_tool_calls=False), agent, _admin())
     assert audits, "no audit record was written"
     assert (audits[-1].get("details") or {}).get("approve_tool_calls") is False
 
@@ -109,9 +103,7 @@ async def test_setting_the_gate_on_a_builtin_agent_is_audited(monkeypatch):
             id="prompt-alone",
         ),
         pytest.param(
-            UpdateAgentRequest(
-                approve_tool_calls=False, human_in_the_loop_prompt="Ask me first"
-            ),
+            UpdateAgentRequest(approve_tool_calls=False, human_in_the_loop_prompt="Ask me first"),
             id="prompt-smuggled-with-an-allowed-field",
         ),
         pytest.param(UpdateAgentRequest(persona="rewritten"), id="unrelated-field"),
@@ -132,9 +124,7 @@ async def test_a_non_admin_cannot_set_the_gate_on_a_builtin_agent(monkeypatch):
     """The carve-out clears the built-in gate, not the company-managed one."""
     agent = _builtin_agent()
     with pytest.raises(HTTPException) as exc:
-        await _invoke_agent_update(
-            monkeypatch, UpdateAgentRequest(approve_tool_calls=False), agent, _member()
-        )
+        await _invoke_agent_update(monkeypatch, UpdateAgentRequest(approve_tool_calls=False), agent, _member())
     assert exc.value.status_code == 403
     assert exc.value.detail == "Only admins can edit company-managed agents"
     assert agent.approve_tool_calls is True
@@ -239,13 +229,9 @@ async def _invoke_assignment_update(monkeypatch, body, agent, assignment, user):
     monkeypatch.setattr(assignments_api, "get_user_assignment", _get_user_assignment)
     monkeypatch.setattr(assignments_api, "assert_writable_assignment", _spy_guard)
     monkeypatch.setattr(assignments_api, "log_audit", _log_audit)
-    monkeypatch.setattr(
-        assignments_api, "_to_response", lambda a, **_kwargs: {"id": str(a.id)}
-    )
+    monkeypatch.setattr(assignments_api, "_to_response", lambda a, **_kwargs: {"id": str(a.id)})
 
-    await assignments_api.update_assignment(
-        str(assignment.id), body, _request(), user, _AssignmentDB(agent)
-    )
+    await assignments_api.update_assignment(str(assignment.id), body, _request(), user, _AssignmentDB(agent))
     return seen
 
 
@@ -281,9 +267,8 @@ def test_no_endpoint_passes_a_field_set_to_the_guard():
     """The narrow assignment exception is gone; nothing may re-open it."""
     import inspect
 
-    assert "fields=" not in inspect.getsource(assignments_api).split(
-        "assert_writable_assignment("
-    )[1][:200]
-    assert "fields" not in inspect.signature(
-        __import__("app.api.v1.helpers", fromlist=["x"]).writable_assignment_error
-    ).parameters
+    assert "fields=" not in inspect.getsource(assignments_api).split("assert_writable_assignment(")[1][:200]
+    assert (
+        "fields"
+        not in inspect.signature(__import__("app.api.v1.helpers", fromlist=["x"]).writable_assignment_error).parameters
+    )

@@ -137,19 +137,13 @@ class _Fleet:
 
 
 async def _call(executor, name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
 
 
 async def _item_created_by(sessions, agent_id: uuid.UUID, title: str) -> WorkItem:
     async with sessions() as db:
         return (
-            await db.execute(
-                select(WorkItem).where(
-                    WorkItem.created_by_agent_id == agent_id, WorkItem.title == title
-                )
-            )
+            await db.execute(select(WorkItem).where(WorkItem.created_by_agent_id == agent_id, WorkItem.title == title))
         ).scalar_one()
 
 
@@ -198,9 +192,7 @@ async def test_a_fleet_hands_work_over_and_reads_the_result(monkeypatch):
     async with _database() as sessions:
         fleet = await _Fleet(sessions).create()
         a_items, _ = fleet.tools("A")
-        created = await _call(
-            a_items, "create_work_item", title="Patch the gateway", owner_agent_id=str(fleet.id("B"))
-        )
+        created = await _call(a_items, "create_work_item", title="Patch the gateway", owner_agent_id=str(fleet.id("B")))
         assert not created.is_error, created.content
         item = await _item_created_by(sessions, fleet.id("A"), "Patch the gateway")
         assert item.is_company_managed and item.owner_agent_id == fleet.id("B")
@@ -369,7 +361,7 @@ async def test_a_narrowing_applies_live_and_falls_back_when_its_agent_is_gone():
         c = agent_writer(is_company_managed=True, agent_id=id_c)
 
         # The default: C may work A's item.
-        assert (await wi_service.update_work_item(str(item.id), user_id=None, priority="low", writer=c))
+        assert await wi_service.update_work_item(str(item.id), user_id=None, priority="low", writer=c)
         # Tightened: the existing row follows at once.
         await fleet.set_policy("A", _policy(read="all", write="self"))
         with pytest.raises(CompanyManagedWriteRefusedError):
@@ -457,10 +449,7 @@ async def test_the_listing_hides_exactly_what_the_rule_refuses_to_read():
             for name in "ABCDEP":
                 actor = agent_writer(is_company_managed=name != "P", agent_id=ids[name])
                 user = str(fleet.member.id) if name == "P" else None
-                listed = {
-                    i["title"]
-                    for i in await wi_service.list_work_items(user_id=user, reader=actor)
-                }
+                listed = {i["title"] for i in await wi_service.list_work_items(user_id=user, reader=actor)}
                 expected = {
                     row.title
                     for row in rows
@@ -506,9 +495,7 @@ async def test_the_api_keeps_only_company_managed_agents_in_a_list():
                 ),
                 agent_id=fleet.id("A"),
             )
-        assert stored == _policy(
-            read="agents", write="agents", read_ids=[fleet.id("B")], write_ids=[fleet.id("B")]
-        )
+        assert stored == _policy(read="agents", write="agents", read_ids=[fleet.id("B")], write_ids=[fleet.id("B")])
 
 
 @pytest.mark.asyncio
@@ -527,6 +514,4 @@ async def test_deleting_an_agent_takes_it_out_of_every_list():
             await db.commit()
         async with sessions() as db:
             agent = await db.get(Agent, fleet.id("A"))
-            assert agent.coordination_access == _policy(
-                read="agents", write="agents", read_ids=[fleet.id("C")]
-            )
+            assert agent.coordination_access == _policy(read="agents", write="agents", read_ids=[fleet.id("C")])

@@ -193,6 +193,7 @@ def executor_mode(executors: Any, *, limit: datetime) -> ExecutorMode:
         return ExecutorMode()
     return ExecutorMode(agent_in_use=False, executors=tuple(dict.fromkeys(others)))
 
+
 #: #4381: the verdicts a fact read from the subject's own source proves (inventory record, sensor or agent
 #: record, the profile's declared and excluded hosts, the latest committed pass). A case whose every member
 #: no longer holds on one of them resolves through a gate held by a person; any other verdict proposes.
@@ -1762,7 +1763,14 @@ async def daily_blind_spot_pass(
             pending = out.pop("pending", None)
             if pending is not None:
                 await loop.publish_pending(pending)
-            for name in ("cases_read", "closed", "kept_open", "close_proposed", "closed_through_held_gate", "gates_cancelled"):
+            for name in (
+                "cases_read",
+                "closed",
+                "kept_open",
+                "close_proposed",
+                "closed_through_held_gate",
+                "gates_cancelled",
+            ):
                 totals[name] += int(out.get(name) or 0)
             by_reason.update(out.get("by_reason") or {})
             kept_by_reason.update(out.get("kept_open_by_reason") or {})

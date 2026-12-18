@@ -190,8 +190,13 @@ async def test_the_profiles_action_lists_the_usable_bound_profiles(monkeypatch):
 
 @pytest.mark.parametrize(
     ("action", "extra"),
-    [("click", {"selector": "a"}), ("type", {"selector": "input", "text": "x"}), ("press", {"key": "Enter"}),
-     ("hover", {"selector": "a"}), ("evaluate", {"expression": "1"})],
+    [
+        ("click", {"selector": "a"}),
+        ("type", {"selector": "input", "text": "x"}),
+        ("press", {"key": "Enter"}),
+        ("hover", {"selector": "a"}),
+        ("evaluate", {"expression": "1"}),
+    ],
 )
 async def test_a_read_only_profile_session_refuses_what_acts_on_the_page(monkeypatch, action, extra):
     info = ProfileSessionInfo(profile_id=A, name="Demo", start_url="https://demo.example.com/", read_only=True)

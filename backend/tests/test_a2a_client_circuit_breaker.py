@@ -38,9 +38,7 @@ class TestOnlyTransientCounts:
         # a cooldown would delay the operator's only real signal — the
         # registration going unusable with a reason they can act on.
         row = _row()
-        opened = breaker.record_failure(
-            row, failures.durable(UNUSABLE_CREDENTIAL_REJECTED)
-        )
+        opened = breaker.record_failure(row, failures.durable(UNUSABLE_CREDENTIAL_REJECTED))
         assert opened is False
         assert row.consecutive_transient_failures == 0
         assert row.circuit_open_until is None
@@ -71,9 +69,7 @@ class TestBackoff:
             if row.circuit_open_until:
                 waits.append(row.circuit_open_until)
         # A partner down for an hour should not be probed every five minutes.
-        gaps = [
-            (w - datetime.now(UTC)).total_seconds() for w in waits
-        ]
+        gaps = [(w - datetime.now(UTC)).total_seconds() for w in waits]
         assert gaps == sorted(gaps)
         assert gaps[-1] > gaps[0]
 
@@ -141,6 +137,4 @@ class TestOneClassificationTwoConsumers:
         classification = failures.CREDENTIAL_CANNOT_MINT
         breaker.record_failure(row, classification)
         assert row.last_failure_kind == classification.kind
-        assert classification.reason in {
-            r for r in __import__("app.models.a2a", fromlist=["x"]).UNUSABLE_REASONS
-        }
+        assert classification.reason in {r for r in __import__("app.models.a2a", fromlist=["x"]).UNUSABLE_REASONS}

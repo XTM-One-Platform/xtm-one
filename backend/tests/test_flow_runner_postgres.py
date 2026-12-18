@@ -188,13 +188,7 @@ async def _run_to_outcome(session, user, flow, *, payload=None, context=None):
 
 async def _steps(session, run):
     rows = (
-        (
-            await session.execute(
-                select(FlowRunStep)
-                .where(FlowRunStep.flow_run_id == run.id)
-                .order_by(FlowRunStep.seq)
-            )
-        )
+        (await session.execute(select(FlowRunStep).where(FlowRunStep.flow_run_id == run.id).order_by(FlowRunStep.seq)))
         .scalars()
         .all()
     )
@@ -209,9 +203,7 @@ async def test_condition_routes_the_true_branch_and_merge_concats():
     graph = {
         "nodes": [
             _node("t1", "trigger.manual"),
-            _node(
-                "c1", "condition.if", left="{{t1.payload.severity}}", operator="gt", right="5"
-            ),
+            _node("c1", "condition.if", left="{{t1.payload.severity}}", operator="gt", right="5"),
             _node("hi", "condition.if", left="high", operator="is_not_empty"),
             _node("lo", "condition.if", left="low", operator="is_not_empty"),
             _node("m1", "util.merge", strategy="concat"),
@@ -227,17 +219,13 @@ async def test_condition_routes_the_true_branch_and_merge_concats():
     }
     async with _temp_database() as sessions, sessions() as session:
         user, flow = await _seed(session, graph=graph)
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload={"severity": "8"}
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload={"severity": "8"})
 
         assert outcome.kind == "completed"
         assert run.status == "completed"
         steps = await _steps(session, run)
         walked = [s.node_id for s in steps]
-        assert walked == ["t1", "c1", "hi", "m1"], (
-            "false branch must not execute; merge fires once drained"
-        )
+        assert walked == ["t1", "c1", "hi", "m1"], "false branch must not execute; merge fires once drained"
         c1 = next(s for s in steps if s.node_id == "c1")
         assert c1.output == {"result": True}
 
@@ -267,9 +255,7 @@ async def test_switch_follows_the_matching_case_edge_label():
     }
     async with _temp_database() as sessions, sessions() as session:
         user, flow = await _seed(session, graph=graph)
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload={"kind": "alert"}
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload={"kind": "alert"})
         assert outcome.kind == "completed"
         walked = [s.node_id for s in await _steps(session, run)]
         assert "al" in walked
@@ -297,11 +283,7 @@ async def test_merge_first_wins_fires_once():
         user, flow = await _seed(session, graph=graph)
         run, outcome = await _run_to_outcome(session, user, flow)
         assert outcome.kind == "completed"
-        merges = [
-            s
-            for s in await _steps(session, run)
-            if s.node_id == "m" and s.status == "completed"
-        ]
+        merges = [s for s in await _steps(session, run) if s.node_id == "m" and s.status == "completed"]
         assert len(merges) == 1, "first_wins fires exactly once"
 
 
@@ -364,9 +346,7 @@ async def test_loop_max_iterations_caps_the_items():
         user, flow = await _seed(session, graph=graph)
         run, outcome = await _run_to_outcome(session, user, flow)
         assert outcome.kind == "completed"
-        body_steps = [
-            s for s in await _steps(session, run) if s.node_id == "body"
-        ]
+        body_steps = [s for s in await _steps(session, run) if s.node_id == "body"]
         assert len(body_steps) == 2
 
 
@@ -391,8 +371,11 @@ async def test_nested_loop_runs_its_body_on_every_outer_pass(inner_done_back_edg
             _node("outer", "util.loop", items='["a", "b"]'),
             _node("inner", "util.loop", items='["1", "2"]'),
             _node(
-                "write", "util.set_variable",
-                name="log", mode="append", value="{{outer.item}}{{inner.item}};",
+                "write",
+                "util.set_variable",
+                name="log",
+                mode="append",
+                value="{{outer.item}}{{inner.item}};",
             ),
             _node("after", "util.cast", value="{{write.value}}", to="text"),
         ],
@@ -407,13 +390,29 @@ async def test_nested_loop_runs_its_body_on_every_outer_pass(inner_done_back_edg
         steps = await _steps(session, run)
         assert [s.node_id for s in steps] == [
             "t1",
-            "outer", "inner", "write", "inner", "write", "inner",
-            "outer", "inner", "write", "inner", "write", "inner",
-            "outer", "after",
+            "outer",
+            "inner",
+            "write",
+            "inner",
+            "write",
+            "inner",
+            "outer",
+            "inner",
+            "write",
+            "inner",
+            "write",
+            "inner",
+            "outer",
+            "after",
         ]
         # The inner loop's journal restarts at pass 0 on each outer pass.
         assert [s.iteration for s in steps if s.node_id == "inner"] == [
-            0, 1, 2, 0, 1, 2,
+            0,
+            1,
+            2,
+            0,
+            1,
+            2,
         ]
         assert [s.iteration for s in steps if s.node_id == "outer"] == [0, 1, 2]
         after = [s for s in steps if s.node_id == "after"]
@@ -431,8 +430,11 @@ async def test_a_finished_top_level_loop_reached_again_runs_once(shape):
         _node("t1", "trigger.manual"),
         _node("lp", "util.loop", items='["a", "b"]'),
         _node(
-            "write", "util.set_variable",
-            name="log", mode="append", value="{{lp.item}};",
+            "write",
+            "util.set_variable",
+            name="log",
+            mode="append",
+            value="{{lp.item}};",
         ),
         _node("after", "util.cast", value="fin", to="text"),
     ]
@@ -474,8 +476,11 @@ async def test_three_nested_loops_run_every_combination():
             _node("l2", "util.loop", items='["1", "2"]'),
             _node("l3", "util.loop", items='["x", "y"]'),
             _node(
-                "write", "util.set_variable",
-                name="log", mode="append", value="{{l1.item}}{{l2.item}}{{l3.item}};",
+                "write",
+                "util.set_variable",
+                name="log",
+                mode="append",
+                value="{{l1.item}}{{l2.item}}{{l3.item}};",
             ),
         ],
         "edges": [
@@ -490,9 +495,7 @@ async def test_three_nested_loops_run_every_combination():
         user, flow = await _seed(session, graph=graph)
         run, outcome = await _run_to_outcome(session, user, flow)
         assert outcome.kind == "completed"
-        assert run.state["vars"]["log"] == (
-            "a1x;a1y;a2x;a2y;b1x;b1y;b2x;b2y;"
-        )
+        assert run.state["vars"]["log"] == ("a1x;a1y;a2x;a2y;b1x;b1y;b2x;b2y;")
 
 
 @pytest.mark.asyncio
@@ -504,14 +507,20 @@ async def test_while_inside_a_loop_restarts_on_every_outer_pass():
             _node("init", "util.set_variable", name="n", mode="set", value="0"),
             _node("get", "util.get_variable", name="n", default="0"),
             _node(
-                "w1", "util.while",
-                left="{{get.value}}", operator="lt", right="2",
+                "w1",
+                "util.while",
+                left="{{get.value}}",
+                operator="lt",
+                right="2",
                 max_iterations=25,
             ),
             _node("inc", "util.set_variable", name="n", mode="increment", value="1"),
             _node(
-                "write", "util.set_variable",
-                name="log", mode="append", value="{{lp.item}}{{inc.value}};",
+                "write",
+                "util.set_variable",
+                name="log",
+                mode="append",
+                value="{{lp.item}}{{inc.value}};",
             ),
         ],
         "edges": [
@@ -533,7 +542,12 @@ async def test_while_inside_a_loop_restarts_on_every_outer_pass():
         assert run.state["vars"]["log"] == "a1;a2;b1;b2;"
         steps = await _steps(session, run)
         assert [s.iteration for s in steps if s.node_id == "w1"] == [
-            0, 1, 2, 0, 1, 2,
+            0,
+            1,
+            2,
+            0,
+            1,
+            2,
         ]
         assert [s.iteration for s in steps if s.node_id == "lp"] == [0, 1, 2]
 
@@ -618,8 +632,7 @@ async def test_a_node_awaiting_review_fails_the_run_past_its_error_edge():
             ("lookup", "failed"),
         ]
         assert steps[1].error == (
-            "This imported node has not been reviewed yet: Check the URL. "
-            "Clear its review notes once it is fixed."
+            "This imported node has not been reviewed yet: Check the URL. Clear its review notes once it is fixed."
         )
 
 
@@ -677,9 +690,7 @@ async def _integration_flow(session, monkeypatch, handler, **node_config):
             executor,
         )
 
-    monkeypatch.setattr(
-        "app.services.integration_tools.build_integration_tools", _fake_build
-    )
+    monkeypatch.setattr("app.services.integration_tools.build_integration_tools", _fake_build)
     graph = {
         "nodes": [
             _node("t1", "trigger.manual"),
@@ -733,9 +744,7 @@ async def test_integration_opt_in_fails_the_step_and_takes_the_error_edge(
     monkeypatch,
 ):
     async with _temp_database() as sessions, sessions() as session:
-        user, flow = await _integration_flow(
-            session, monkeypatch, _answers_not_found, fail_on_error_result=True
-        )
+        user, flow = await _integration_flow(session, monkeypatch, _answers_not_found, fail_on_error_result=True)
         run, outcome = await _run_to_outcome(session, user, flow)
         assert outcome.kind == "completed", "the error edge absorbs the failure"
         steps = await _steps(session, run)
@@ -800,11 +809,7 @@ async def test_agent_node_renders_prompt_and_respects_allow_handover(monkeypatch
         # The agents table is not in _TABLES; create it for this test only.
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph)
@@ -813,16 +818,12 @@ async def test_agent_node_renders_prompt_and_respects_allow_handover(monkeypatch
             await session.commit()
             flow.graph["nodes"][1]["config"]["agent_id"] = str(agent.id)
 
-            run, outcome = await _run_to_outcome(
-                session, user, flow, payload={"title": "CVE-2026-0001"}
-            )
+            run, outcome = await _run_to_outcome(session, user, flow, payload={"title": "CVE-2026-0001"})
             assert outcome.kind == "completed"
             assert calls["prompt"] == "Analyse CVE-2026-0001"
             assert calls["allow_handover"] is False, "per-node toggle honoured"
             assert calls["persona_override"] == "Tu es un analyste."
-            ag = next(
-                s for s in await _steps(session, run) if s.node_id == "ag"
-            )
+            ag = next(s for s in await _steps(session, run) if s.node_id == "ag")
             assert ag.output["output"] == "réponse de l'agent"
 
 
@@ -917,9 +918,7 @@ async def test_agent_node_execution_overrides_reach_run_agent_chat(monkeypatch):
     }
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-        )
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
         await session.commit()
         user, flow = await _seed(session, graph=graph)
         agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X")
@@ -965,9 +964,7 @@ async def test_agent_node_blank_overrides_pass_none(monkeypatch):
     }
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-        )
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
         await session.commit()
         user, flow = await _seed(session, graph=graph)
         agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X")
@@ -1020,9 +1017,7 @@ async def test_memory_and_guardrails_nodes_reach_run_agent_chat(monkeypatch):
     }
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-        )
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
         await session.commit()
         user, flow = await _seed(session, graph=graph)
         agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X")
@@ -1093,14 +1088,10 @@ async def test_agent_node_publishes_the_fields_of_a_json_answer(
     graph = {"nodes": nodes, "edges": edges, "viewport": {"x": 0, "y": 0, "zoom": 1}}
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-        )
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
         await session.commit()
         user, flow = await _seed(session, graph=graph)
-        agent = Agent(
-            id=uuid.uuid4(), user_id=user.id, name="X", output_format=output_format
-        )
+        agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X", output_format=output_format)
         session.add(agent)
         await session.commit()
         flow.graph["nodes"][1]["config"]["agent_id"] = str(agent.id)
@@ -1148,9 +1139,7 @@ async def test_an_unusable_structured_output_fails_the_agent_node(monkeypatch, s
     }
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-        )
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
         await session.commit()
         user, flow = await _seed(session, graph=graph)
         agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X", output_format="markdown")
@@ -1193,9 +1182,7 @@ async def test_no_memory_or_guardrails_nodes_pass_none(monkeypatch):
     }
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-        )
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
         await session.commit()
         user, flow = await _seed(session, graph=graph)
         agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X")
@@ -1245,9 +1232,7 @@ async def test_one_tool_node_declares_several_tools(monkeypatch):
     }
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-        )
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
         await session.commit()
         user, flow = await _seed(session, graph=graph)
         agent = Agent(id=uuid.uuid4(), user_id=user.id, name="X")
@@ -1345,9 +1330,7 @@ async def test_flow_call_runs_the_child_and_passes_the_result_back():
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }
     async with _temp_database() as sessions, sessions() as session:
-        user, child_flow = await _seed(
-            session, graph=child_graph, name="Child"
-        )
+        user, child_flow = await _seed(session, graph=child_graph, name="Child")
         parent_graph = {
             "nodes": [
                 _node("t1", "trigger.manual"),
@@ -1361,9 +1344,7 @@ async def test_flow_call_runs_the_child_and_passes_the_result_back():
             "edges": [_edge("t1", "call")],
             "viewport": {"x": 0, "y": 0, "zoom": 1},
         }
-        parent_flow = Flow(
-            id=uuid.uuid4(), user_id=user.id, name="Parent", graph=parent_graph
-        )
+        parent_flow = Flow(id=uuid.uuid4(), user_id=user.id, name="Parent", graph=parent_graph)
         session.add(parent_flow)
         await session.commit()
 
@@ -1371,11 +1352,7 @@ async def test_flow_call_runs_the_child_and_passes_the_result_back():
         assert outcome.kind == "park"
         assert run.state["waiting"]["kind"] == "flow_call"
 
-        child_run = (
-            await session.execute(
-                select(FlowRun).where(FlowRun.parent_run_id == run.id)
-            )
-        ).scalar_one()
+        child_run = (await session.execute(select(FlowRun).where(FlowRun.parent_run_id == run.id))).scalar_one()
         assert child_run.depth == 1
         assert child_run.trigger_type == "flow_call"
 
@@ -1387,11 +1364,7 @@ async def test_flow_call_runs_the_child_and_passes_the_result_back():
         outcome2 = await FlowWalker(session, run, user).run_burst()
         await session.commit()
         assert outcome2.kind == "completed"
-        call_step = next(
-            s
-            for s in await _steps(session, run)
-            if s.node_id == "call" and s.status == "completed"
-        )
+        call_step = next(s for s in await _steps(session, run) if s.node_id == "call" and s.status == "completed")
         assert "output" in (call_step.output or {})
 
 
@@ -1429,11 +1402,7 @@ async def test_handover_edge_labels_constrain_allowed_types(monkeypatch):
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph_with("transfer"))
@@ -1445,7 +1414,9 @@ async def test_handover_edge_labels_constrain_allowed_types(monkeypatch):
             assert seen["allowed"] == frozenset({"transfer"})
 
             flow2 = Flow(
-                id=uuid.uuid4(), user_id=user.id, name="F2",
+                id=uuid.uuid4(),
+                user_id=user.id,
+                name="F2",
                 graph=graph_with(None),
             )
             flow2.graph["nodes"][1]["config"]["agent_id"] = str(agent.id)
@@ -1465,23 +1436,13 @@ def test_filter_handover_agents_by_type():
     type_map = {"a": "transfer"}  # b defaults to delegate
 
     assert filter_handover_agents_by_type([a, b], type_map, None) == [a, b]
-    assert filter_handover_agents_by_type(
-        [a, b], type_map, frozenset({"transfer"})
-    ) == [a]
-    assert filter_handover_agents_by_type(
-        [a, b], type_map, frozenset({"delegate"})
-    ) == [b]
+    assert filter_handover_agents_by_type([a, b], type_map, frozenset({"transfer"})) == [a]
+    assert filter_handover_agents_by_type([a, b], type_map, frozenset({"delegate"})) == [b]
     # A type no tool implements runs as delegate.
-    assert filter_handover_agents_by_type(
-        [a, b], {"a": "custom", "b": "transfer"}, frozenset({"delegate"})
-    ) == [a]
+    assert filter_handover_agents_by_type([a, b], {"a": "custom", "b": "transfer"}, frozenset({"delegate"})) == [a]
     # A peer of a legacy map runs every type, a transfer included.
-    assert filter_handover_agents_by_type(
-        [a, b], {}, frozenset({"transfer"})
-    ) == [a, b]
-    assert filter_handover_agents_by_type(
-        [a, b], {}, frozenset({"mandatory_transfer"})
-    ) == []
+    assert filter_handover_agents_by_type([a, b], {}, frozenset({"transfer"})) == [a, b]
+    assert filter_handover_agents_by_type([a, b], {}, frozenset({"mandatory_transfer"})) == []
 
 
 @pytest.mark.asyncio
@@ -1521,11 +1482,7 @@ async def test_on_delegate_attachment_emits_one_event_per_delegation(monkeypatch
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(
@@ -1533,7 +1490,9 @@ async def test_on_delegate_attachment_emits_one_event_per_delegation(monkeypatch
                 graph={"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
             )
             et = await _declare_event_type(
-                session, user, name="TâcheDéléguée",
+                session,
+                user,
+                name="TâcheDéléguée",
                 fields=[
                     {"name": "task", "type": "string", "required": True},
                     {"name": "cible", "type": "string", "required": False},
@@ -1565,8 +1524,10 @@ async def test_on_delegate_attachment_emits_one_event_per_delegation(monkeypatch
                     _node("t1", "trigger.manual"),
                     _node("ag", "agent", agent_id=str(agent.id), prompt="fais le travail"),
                     _node(
-                        "cap", "capability.on_delegate",
-                        event_type_id=str(et.id), scope="global",
+                        "cap",
+                        "capability.on_delegate",
+                        event_type_id=str(et.id),
+                        scope="global",
                         mappings={
                             "task": "{{delegation.task}}",
                             "cible": "{{delegation.target_agent_name}}",
@@ -1590,26 +1551,15 @@ async def test_on_delegate_attachment_emits_one_event_per_delegation(monkeypatch
             ag = next(s_ for s_ in await _steps(session, run) if s_.node_id == "ag")
             assert ag.output["delegation_events"] == 2
             assert [d["task"] for d in ag.output["delegations"]] == [
-                "analyser les IOCs", "rédiger le résumé",
+                "analyser les IOCs",
+                "rédiger le résumé",
             ]
 
             # Two listener runs, typed payload rendered from {{delegation.*}}.
-            children = (
-                (
-                    await session.execute(
-                        select(FlowRun).where(FlowRun.flow_id == listener.id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            children = (await session.execute(select(FlowRun).where(FlowRun.flow_id == listener.id))).scalars().all()
             assert len(children) == 2
-            assert {
-                c.trigger_payload["fields"]["task"] for c in children
-            } == {"analyser les IOCs", "rédiger le résumé"}
-            assert all(
-                c.trigger_payload["fields"]["cible"] == "Analyste" for c in children
-            )
+            assert {c.trigger_payload["fields"]["task"] for c in children} == {"analyser les IOCs", "rédiger le résumé"}
+            assert all(c.trigger_payload["fields"]["cible"] == "Analyste" for c in children)
 
 
 @pytest.mark.asyncio
@@ -1619,12 +1569,12 @@ async def test_script_node_runs_a_custom_tool_through_its_own_runtime(monkeypatc
     arguments coerce against the tool's live schema, a JSON stdout publishes
     {{node.fields.*}}, and a disabled tool is a node error, not a crash."""
 
-    async def fake_execute_tool_auto(function_code, inputs, language="javascript",
-                                     timeout=300, **kw):
+    async def fake_execute_tool_auto(function_code, inputs, language="javascript", timeout=300, **kw):
         # The sandbox is faked; the assertion is on what REACHES it
         # ($files is the loader's own injection — not under test).
         assert {k: v for k, v in inputs.items() if k != "$files"} == {
-            "count": 3, "label": "IOC",
+            "count": 3,
+            "label": "IOC",
         }
         assert language == "python"
         return '{"total": 3, "echo": "IOC"}'
@@ -1678,12 +1628,14 @@ async def test_script_node_runs_a_custom_tool_through_its_own_runtime(monkeypatc
                 "nodes": [
                     _node("t1", "trigger.manual"),
                     _node(
-                        "sc", "action.script",
+                        "sc",
+                        "action.script",
                         custom_tool_id=str(tool.id),
                         arguments={"count": "3", "label": "IOC"},
                     ),
                     _node(
-                        "fin", "util.cast",
+                        "fin",
+                        "util.cast",
                         value="total={{sc.fields.total}} echo={{sc.fields.echo}}",
                         to="text",
                     ),
@@ -1697,9 +1649,7 @@ async def test_script_node_runs_a_custom_tool_through_its_own_runtime(monkeypatc
             sc = next(s_ for s_ in await _steps(session, run) if s_.node_id == "sc")
             assert outcome.kind == "completed", f"step sc: {sc.error}"
             assert sc.output["fields"] == {"total": 3, "echo": "IOC"}
-            fin = next(
-                s_ for s_ in await _steps(session, run) if s_.node_id == "fin"
-            )
+            fin = next(s_ for s_ in await _steps(session, run) if s_.node_id == "fin")
             assert fin.input["value"] == "total=3 echo=IOC"
 
             # A disabled tool routes the error pin instead of crashing.
@@ -1707,9 +1657,7 @@ async def test_script_node_runs_a_custom_tool_through_its_own_runtime(monkeypatc
             await session.commit()
             run2, outcome2 = await _run_to_outcome(session, user, flow)
             assert outcome2.kind == "failed"
-            sc2 = next(
-                s_ for s_ in await _steps(session, run2) if s_.node_id == "sc"
-            )
+            sc2 = next(s_ for s_ in await _steps(session, run2) if s_.node_id == "sc")
             assert "disabled" in (sc2.error or "")
 
 
@@ -1718,15 +1666,13 @@ async def test_call_tool_resolves_flow_builtins_and_coerces_arguments():
     """The Call-tool node reaches the flow-callable built-ins: the
     STIX validator runs offline, and the stored arguments_schema coerces the
     form's string values back to what the tool declares."""
-    bundle = (
-        '{"type": "bundle", "id": "bundle--11111111-1111-4111-8111-111111111111",'
-        ' "objects": []}'
-    )
+    bundle = '{"type": "bundle", "id": "bundle--11111111-1111-4111-8111-111111111111", "objects": []}'
     graph = {
         "nodes": [
             _node("t1", "trigger.manual"),
             _node(
-                "tool", "action.call_tool",
+                "tool",
+                "action.call_tool",
                 tool_name="stix_bundle_validator",
                 arguments={"bundle_json": bundle},
                 arguments_schema={
@@ -1797,7 +1743,8 @@ async def test_unified_handover_occurrences_route_by_edge_label(monkeypatch):
             _node("t1", "trigger.manual"),
             _node("ag", "agent", agent_id="PLACEHOLDER", prompt="go"),
             _node(
-                "on_consult", "util.cast",
+                "on_consult",
+                "util.cast",
                 value="consult de {{ag.handover.target_agent_name}}: {{ag.handover.answer}}",
                 to="text",
             ),
@@ -1819,11 +1766,7 @@ async def test_unified_handover_occurrences_route_by_edge_label(monkeypatch):
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph)
@@ -1845,10 +1788,7 @@ async def test_unified_handover_occurrences_route_by_edge_label(monkeypatch):
 
             ag = next(s_ for s_ in await _steps(session, run) if s_.node_id == "ag")
             assert len(ag.output["handovers"]) == 2
-            consult = next(
-                s_ for s_ in await _steps(session, run)
-                if s_.node_id == "on_consult"
-            )
+            consult = next(s_ for s_ in await _steps(session, run) if s_.node_id == "on_consult")
             # {{ag.handover}} is the LAST occurrence (the delegate) — the
             # consult branch reads the list; here we just prove sub-paths
             # resolve on the published occurrence.
@@ -1903,7 +1843,8 @@ async def test_handover_last_occurrence_is_chronological_and_mandatory_routes(mo
             _node("t1", "trigger.manual"),
             _node("ag", "agent", agent_id="PLACEHOLDER", prompt="go"),
             _node(
-                "last", "util.cast",
+                "last",
+                "util.cast",
                 value="last={{ag.handover.type}} vers {{ag.handover.target_agent_name}}",
                 to="text",
             ),
@@ -1921,11 +1862,7 @@ async def test_handover_last_occurrence_is_chronological_and_mandatory_routes(mo
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph)
@@ -1939,9 +1876,7 @@ async def test_handover_last_occurrence_is_chronological_and_mandatory_routes(mo
             ran = {s_.node_id for s_ in await _steps(session, run)}
             assert "on_mandatory" in ran, "mandatory label routes the flag"
             assert "on_transfer" in ran, "a mandatory transfer IS a transfer"
-            last = next(
-                s_ for s_ in await _steps(session, run) if s_.node_id == "last"
-            )
+            last = next(s_ for s_ in await _steps(session, run) if s_.node_id == "last")
             assert last.input["value"] == "last=transfer vers Chef"
 
 
@@ -1984,11 +1919,7 @@ async def test_mandatory_label_stays_dark_on_plain_transfer(monkeypatch):
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph)
@@ -2024,7 +1955,8 @@ async def test_synthesized_transfer_occurrence_routes_labelled_edges(monkeypatch
             _node("t1", "trigger.manual"),
             _node("ag", "agent", agent_id="PLACEHOLDER", prompt="go"),
             _node(
-                "on_transfer", "util.cast",
+                "on_transfer",
+                "util.cast",
                 value="{{ag.handover.type}}:{{ag.handover.target_agent_id}}",
                 to="text",
             ),
@@ -2035,11 +1967,7 @@ async def test_synthesized_transfer_occurrence_routes_labelled_edges(monkeypatch
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph)
@@ -2050,13 +1978,8 @@ async def test_synthesized_transfer_occurrence_routes_labelled_edges(monkeypatch
 
             run, outcome = await _run_to_outcome(session, user, flow)
             assert outcome.kind == "completed"
-            step = next(
-                s_ for s_ in await _steps(session, run)
-                if s_.node_id == "on_transfer"
-            )
-            assert step.input["value"] == (
-                "transfer:55555555-5555-5555-5555-555555555555"
-            )
+            step = next(s_ for s_ in await _steps(session, run) if s_.node_id == "on_transfer")
+            assert step.input["value"] == ("transfer:55555555-5555-5555-5555-555555555555")
 
 
 @pytest.mark.asyncio
@@ -2090,11 +2013,7 @@ async def test_agent_handover_to_flow_fires_out_only_after_the_return(monkeypatc
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, child_flow = await _seed(session, graph=child_graph, name="Child")
@@ -2104,7 +2023,10 @@ async def test_agent_handover_to_flow_fires_out_only_after_the_return(monkeypatc
                 "nodes": [
                     _node("t1", "trigger.manual"),
                     _node(
-                        "ag", "agent", agent_id=str(agent.id), prompt="prépare",
+                        "ag",
+                        "agent",
+                        agent_id=str(agent.id),
+                        prompt="prépare",
                         handover_mode="wait",
                     ),
                     _node("call", "flow.call", flow_id=str(child_flow.id), input="go"),
@@ -2117,9 +2039,7 @@ async def test_agent_handover_to_flow_fires_out_only_after_the_return(monkeypatc
                 ],
                 "viewport": {"x": 0, "y": 0, "zoom": 1},
             }
-            parent_flow = Flow(
-                id=uuid.uuid4(), user_id=user.id, name="Parent", graph=parent_graph
-            )
+            parent_flow = Flow(id=uuid.uuid4(), user_id=user.id, name="Parent", graph=parent_graph)
             session.add(parent_flow)
             await session.commit()
 
@@ -2131,11 +2051,7 @@ async def test_agent_handover_to_flow_fires_out_only_after_the_return(monkeypatc
             assert run.state["waiting"]["kind"] == "flow_call"
             assert "fin" not in {s_.node_id for s_ in await _steps(session, run)}
 
-            child_run = (
-                await session.execute(
-                    select(FlowRun).where(FlowRun.parent_run_id == run.id)
-                )
-            ).scalar_one()
+            child_run = (await session.execute(select(FlowRun).where(FlowRun.parent_run_id == run.id))).scalar_one()
             child_outcome = await FlowWalker(session, child_run, user).run_burst()
             await session.commit()
             assert child_outcome.kind == "completed"
@@ -2146,9 +2062,7 @@ async def test_agent_handover_to_flow_fires_out_only_after_the_return(monkeypatc
 
             steps = await _steps(session, run)
             fin = next(s_ for s_ in steps if s_.node_id == "fin")
-            call = next(
-                s_ for s_ in steps if s_.node_id == "call" and s_.status == "completed"
-            )
+            call = next(s_ for s_ in steps if s_.node_id == "call" and s_.status == "completed")
             # The continuation started only after the handover cycle returned.
             assert fin.started_at >= call.completed_at
 
@@ -2180,26 +2094,26 @@ async def test_handover_flow_call_is_detached_by_default(monkeypatch):
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, child_flow = await _seed(session, graph=child_graph, name="Relais")
             agent = Agent(id=uuid.uuid4(), user_id=user.id, name="Source")
             session.add(agent)
             parent_flow = Flow(
-                id=uuid.uuid4(), user_id=user.id, name="Parent",
+                id=uuid.uuid4(),
+                user_id=user.id,
+                name="Parent",
                 graph={
                     "nodes": [
                         _node("t1", "trigger.manual"),
                         # No handover_mode set: detached is the default.
                         _node("ag", "agent", agent_id=str(agent.id), prompt="go"),
                         _node(
-                            "call", "flow.call",
-                            flow_id=str(child_flow.id), input="relais",
+                            "call",
+                            "flow.call",
+                            flow_id=str(child_flow.id),
+                            input="relais",
                         ),
                         _node("fin", "util.cast", value="suite", to="text"),
                     ],
@@ -2222,11 +2136,7 @@ async def test_handover_flow_call_is_detached_by_default(monkeypatch):
             assert "output" not in steps["call"].output
             assert steps["fin"].status == "completed"
 
-            child_run = (
-                await session.execute(
-                    select(FlowRun).where(FlowRun.parent_run_id == run.id)
-                )
-            ).scalar_one()
+            child_run = (await session.execute(select(FlowRun).where(FlowRun.parent_run_id == run.id))).scalar_one()
             assert str(child_run.id) == steps["call"].output["child_run_id"]
             assert child_run.status == "pending"  # the reconciler's job now
 
@@ -2242,24 +2152,52 @@ def test_detached_flow_call_output_reference_warns():
     def graph_with(agent_config):
         return {
             "nodes": [
-                {"id": "t1", "kind": "trigger.manual",
-                 "position": {"x": 0, "y": 0}, "config": {}},
-                {"id": "ag", "kind": "agent", "position": {"x": 150, "y": 0},
-                 "config": {"agent_id": str(_uuid.uuid4()), "prompt": "go",
-                            **agent_config}},
-                {"id": "call", "kind": "flow.call", "position": {"x": 300, "y": 0},
-                 "config": {"flow_id": str(_uuid.uuid4())}},
-                {"id": "fin", "kind": "util.cast", "position": {"x": 450, "y": 0},
-                 "config": {"value": "{{call.output}}", "to": "text"}},
+                {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0}, "config": {}},
+                {
+                    "id": "ag",
+                    "kind": "agent",
+                    "position": {"x": 150, "y": 0},
+                    "config": {"agent_id": str(_uuid.uuid4()), "prompt": "go", **agent_config},
+                },
+                {
+                    "id": "call",
+                    "kind": "flow.call",
+                    "position": {"x": 300, "y": 0},
+                    "config": {"flow_id": str(_uuid.uuid4())},
+                },
+                {
+                    "id": "fin",
+                    "kind": "util.cast",
+                    "position": {"x": 450, "y": 0},
+                    "config": {"value": "{{call.output}}", "to": "text"},
+                },
             ],
             "edges": [
-                {"id": "e1", "source": "t1", "source_handle": "out",
-                 "target": "ag", "target_handle": "in", "kind": "data"},
-                {"id": "e2", "source": "ag", "source_handle": "handover",
-                 "target": "call", "target_handle": "in", "kind": "handover",
-                 "label": "transfer"},
-                {"id": "e3", "source": "call", "source_handle": "out",
-                 "target": "fin", "target_handle": "in", "kind": "data"},
+                {
+                    "id": "e1",
+                    "source": "t1",
+                    "source_handle": "out",
+                    "target": "ag",
+                    "target_handle": "in",
+                    "kind": "data",
+                },
+                {
+                    "id": "e2",
+                    "source": "ag",
+                    "source_handle": "handover",
+                    "target": "call",
+                    "target_handle": "in",
+                    "kind": "handover",
+                    "label": "transfer",
+                },
+                {
+                    "id": "e3",
+                    "source": "call",
+                    "source_handle": "out",
+                    "target": "fin",
+                    "target_handle": "in",
+                    "kind": "data",
+                },
             ],
         }
 
@@ -2269,10 +2207,7 @@ def test_detached_flow_call_output_reference_warns():
     assert warn.severity == "warning" and warn.node_id == "fin"
 
     # The agent opting into Wait restores the synchronous cycle: no warning.
-    assert not any(
-        i.code == "ref.detached_output"
-        for i in _vg(graph_with({"handover_mode": "wait"})).issues
-    )
+    assert not any(i.code == "ref.detached_output" for i in _vg(graph_with({"handover_mode": "wait"})).issues)
 
 
 @pytest.mark.asyncio
@@ -2355,9 +2290,7 @@ async def test_adapter_completes_a_trivial_run_and_guards_terminal_reclaims():
         await session.commit()
         execution = (
             await session.execute(
-                select(OrchestrationExecution).where(
-                    OrchestrationExecution.dedup_key == f"flow_run:{run.id}"
-                )
+                select(OrchestrationExecution).where(OrchestrationExecution.dedup_key == f"flow_run:{run.id}")
             )
         ).scalar_one()
 
@@ -2398,18 +2331,14 @@ async def test_adapter_park_emits_a_scheduled_self_resume():
         await session.commit()
         execution = (
             await session.execute(
-                select(OrchestrationExecution).where(
-                    OrchestrationExecution.dedup_key == f"flow_run:{run.id}"
-                )
+                select(OrchestrationExecution).where(OrchestrationExecution.dedup_key == f"flow_run:{run.id}")
             )
         ).scalar_one()
 
         adapter = FlowAdapter()
         with contextlib.suppress(Exception):
             # notify/wake may touch Redis; the DB effects are what we assert.
-            result = await adapter.execute(
-                AdapterContext(db=session, worker_id="test-worker"), execution
-            )
+            result = await adapter.execute(AdapterContext(db=session, worker_id="test-worker"), execution)
             await session.commit()
             assert result.kind == "await"
             assert result.deadline_at is not None
@@ -2417,9 +2346,7 @@ async def test_adapter_park_emits_a_scheduled_self_resume():
         events = (
             (
                 await session.execute(
-                    select(OrchestrationOutboxEvent).where(
-                        OrchestrationOutboxEvent.execution_id == execution.id
-                    )
+                    select(OrchestrationOutboxEvent).where(OrchestrationOutboxEvent.execution_id == execution.id)
                 )
             )
             .scalars()
@@ -2475,13 +2402,14 @@ async def test_capability_nodes_extend_the_agent_and_are_shareable(monkeypatch):
             _node("ag2", "agent", agent_id="A2", prompt="deux"),
             _node("cap_tool", "capability.tool", tool_ids=[tool_id]),
             _node("cap_bi", "capability.tool", tool_ids=["builtin:web_fetch"]),
-            _node("cap_out", "capability.structured_output",
-                  schema={"type": "object", "properties": {"verdict": {"type": "string"}}}),
+            _node(
+                "cap_out",
+                "capability.structured_output",
+                schema={"type": "object", "properties": {"verdict": {"type": "string"}}},
+            ),
             _node("cap_skill", "capability.skill", skill_ids=[skill_id]),
             _node("cap_kb", "capability.knowledge_base", knowledge_base_ids=[kb_id]),
-            _node(
-                "cap_int", "capability.integration", integration_ids=[integ_id]
-            ),
+            _node("cap_int", "capability.integration", integration_ids=[integ_id]),
         ],
         "edges": [
             _edge("t1", "ag1"),
@@ -2500,15 +2428,15 @@ async def test_capability_nodes_extend_the_agent_and_are_shareable(monkeypatch):
 
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-        )
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
         await session.commit()
 
         user, flow = await _seed(session, graph=graph)
         # ag1 already owns a tool: the wired one must be ADDED, not replace it.
         agent1 = Agent(
-            id=uuid.uuid4(), user_id=user.id, name="A1",
+            id=uuid.uuid4(),
+            user_id=user.id,
+            name="A1",
             custom_tool_ids=[own_tool_id],
             builtin_tool_ids=["work_items"],
         )
@@ -2697,9 +2625,7 @@ async def test_select_picks_by_key_and_falls_back_to_default():
         assert s1.output == {"value": "page the on-call"}
 
         user2, flow2 = await _seed(session, graph=graph)
-        run2, _ = await _run_to_outcome(
-            session, user2, flow2, payload={"level": "weird"}
-        )
+        run2, _ = await _run_to_outcome(session, user2, flow2, payload={"level": "weird"})
         s2 = next(s for s in await _steps(session, run2) if s.node_id == "s1")
         assert s2.output == {"value": "ignore it"}
 
@@ -2783,9 +2709,7 @@ async def test_switch_routes_the_per_case_handle():
     }
     async with _temp_database() as sessions, sessions() as session:
         user, flow = await _seed(session, graph=graph)
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload={"kind": "alert"}
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload={"kind": "alert"})
         assert outcome.kind == "completed"
         walked = [s.node_id for s in await _steps(session, run)]
         assert "al" in walked and "inc" not in walked
@@ -2836,9 +2760,7 @@ async def test_coordination_capabilities_wire_namespace_and_peers(monkeypatch):
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__])
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph)
@@ -2855,9 +2777,7 @@ async def test_coordination_capabilities_wire_namespace_and_peers(monkeypatch):
             for name in ("Alpha", "Beta"):
                 assert "shared_state" in calls[name]["builtins"]
                 assert "work_items" in calls[name]["builtins"]
-                assert calls[name]["ns"] == f"flow-run:{run.id}", (
-                    "both agents share ONE run-scoped namespace"
-                )
+                assert calls[name]["ns"] == f"flow-run:{run.id}", "both agents share ONE run-scoped namespace"
             assert calls["Alpha"]["peers"] == [str(agent_b.id)]
             assert calls["Beta"]["peers"] == [str(agent_a.id)]
 
@@ -2869,9 +2789,7 @@ async def test_create_work_item_dedups_on_correlation_key(monkeypatch):
 
     graph = {
         "nodes": [
-            _node(
-                "t1", "trigger.manual"
-            ),
+            _node("t1", "trigger.manual"),
             _node(
                 "cw",
                 "action.create_work_item",
@@ -2886,32 +2804,24 @@ async def test_create_work_item_dedups_on_correlation_key(monkeypatch):
         async with sessions() as session:
             conn = await session.connection()
             await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__, WorkItem.__table__]
-                )
+                lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__, WorkItem.__table__])
             )
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph)
             run1, outcome1 = await _run_to_outcome(session, user, flow)
             assert outcome1.kind == "completed"
-            first_id = next(
-                s for s in await _steps(session, run1) if s.node_id == "cw"
-            ).output["work_item_id"]
+            first_id = next(s for s in await _steps(session, run1) if s.node_id == "cw").output["work_item_id"]
 
             # Second run, same correlation key: the open item is REUSED.
             run2, outcome2 = await _run_to_outcome(session, user, flow)
             assert outcome2.kind == "completed"
-            second_id = next(
-                s for s in await _steps(session, run2) if s.node_id == "cw"
-            ).output["work_item_id"]
+            second_id = next(s for s in await _steps(session, run2) if s.node_id == "cw").output["work_item_id"]
             assert second_id == first_id, "open item reused, not duplicated"
 
             count = (
-                await session.execute(
-                    select(WorkItem).where(WorkItem.correlation_key == "ticket-42")
-                )
-            ).scalars().all()
+                (await session.execute(select(WorkItem).where(WorkItem.correlation_key == "ticket-42"))).scalars().all()
+            )
             assert len(count) == 1
 
 
@@ -2939,9 +2849,7 @@ async def test_create_work_item_wait_parks_until_completion(monkeypatch):
         async with sessions() as session:
             conn = await session.connection()
             await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__, WorkItem.__table__]
-                )
+                lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__, WorkItem.__table__])
             )
             await session.commit()
         async with sessions() as session:
@@ -3002,9 +2910,7 @@ async def test_work_item_trigger_claims_and_settles_the_item(monkeypatch):
         async with sessions() as session:
             conn = await session.connection()
             await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__, WorkItem.__table__]
-                )
+                lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__, WorkItem.__table__])
             )
             await session.commit()
         async with sessions() as session:
@@ -3030,9 +2936,7 @@ async def test_work_item_trigger_claims_and_settles_the_item(monkeypatch):
             after_claim = await get_work_item(item["id"], user_id=str(user.id))
             assert after_claim["status"] == "claimed", "claimed before the run"
 
-            run = (
-                await session.execute(select(FlowRun).order_by(FlowRun.created_at))
-            ).scalars().first()
+            run = (await session.execute(select(FlowRun).order_by(FlowRun.created_at))).scalars().first()
             assert run is not None and run.trigger_type == "work_item"
             outcome = await FlowWalker(session, run, user).run_burst()
             await session.commit()
@@ -3045,9 +2949,7 @@ async def test_work_item_trigger_claims_and_settles_the_item(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("company_managed_flow", [False, True], ids=["personal", "company"])
-async def test_only_a_company_managed_flow_takes_over_a_company_managed_item(
-    monkeypatch, company_managed_flow
-):
+async def test_only_a_company_managed_flow_takes_over_a_company_managed_item(monkeypatch, company_managed_flow):
     """A personal flow's ``trigger.work_item`` never lists a company-managed
     item, so nothing is claimed; a company-managed flow claims it and its run
     settles it with the run's snapshot of the flow's tier."""
@@ -3081,16 +2983,12 @@ async def test_only_a_company_managed_flow_takes_over_a_company_managed_item(
         async with sessions() as session:
             conn = await session.connection()
             await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__, WorkItem.__table__]
-                )
+                lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__, WorkItem.__table__])
             )
             await session.commit()
         async with sessions() as session:
             user, flow = await _seed(session, graph=graph)
-            owner = Agent(
-                id=uuid.uuid4(), user_id=user.id, name="Fleet owner", is_company_managed=True
-            )
+            owner = Agent(id=uuid.uuid4(), user_id=user.id, name="Fleet owner", is_company_managed=True)
             session.add(owner)
             flow.status = "active"
             flow.is_company_managed = company_managed_flow
@@ -3113,15 +3011,11 @@ async def test_only_a_company_managed_flow_takes_over_a_company_managed_item(
             if not company_managed_flow:
                 assert fired == 0
                 assert after["status"] == "open" and after["claimed_by_agent_id"] is None
-                assert (
-                    await session.execute(select(func.count()).select_from(FlowRun))
-                ).scalar_one() == 0
+                assert (await session.execute(select(func.count()).select_from(FlowRun))).scalar_one() == 0
                 return
 
             assert fired == 1 and after["status"] == "claimed"
-            run = (
-                await session.execute(select(FlowRun).order_by(FlowRun.created_at))
-            ).scalars().first()
+            run = (await session.execute(select(FlowRun).order_by(FlowRun.created_at))).scalars().first()
             assert run.is_company_managed is True, "the run keeps the flow's tier"
             outcome = await FlowWalker(session, run, user).run_burst()
             await session.commit()
@@ -3229,12 +3123,8 @@ async def test_flow_builder_tool_authors_and_runs_a_flow():
             async def call(op, **kwargs):
                 from app.tools.base import ToolCall
 
-                result = await executor.execute_tool(
-                    ToolCall(id="t", name=op, arguments=kwargs)
-                )
-                return result.content if isinstance(result.content, str) else str(
-                    result.content
-                )
+                result = await executor.execute_tool(ToolCall(id="t", name=op, arguments=kwargs))
+                return result.content if isinstance(result.content, str) else str(result.content)
 
             # Catalog is discoverable and carries the authoring primer.
             catalog = await call("get_node_catalog")
@@ -3242,53 +3132,57 @@ async def test_flow_builder_tool_authors_and_runs_a_flow():
             assert "auto-layout" in catalog
             # The agent learns which outputs are text, so it reads a JSON
             # answer through `fields` rather than `output.KEY`.
-            agent_kind = next(
-                nk for nk in json.loads(catalog)["node_kinds"] if nk["kind"] == "agent"
-            )
+            agent_kind = next(nk for nk in json.loads(catalog)["node_kinds"] if nk["kind"] == "agent")
             outputs = {v["name"]: v.get("type") for v in agent_kind["output_variables"]}
             assert (outputs["output"], outputs["fields"]) == ("text", "object")
 
             # A broken graph is refused with the validator's own issues.
             bad = await call(
                 "validate_flow_graph",
-                graph=json.dumps({
-                    "nodes": [{"id": "x", "kind": "no.such.kind", "config": {}}],
-                    "edges": [],
-                }),
+                graph=json.dumps(
+                    {
+                        "nodes": [{"id": "x", "kind": "no.such.kind", "config": {}}],
+                        "edges": [],
+                    }
+                ),
             )
             assert "INVALID" in bad and "node.unknown_kind" in bad
 
             # A good graph, NO positions anywhere: create auto-layouts and saves.
             graph = {
                 "nodes": [
-                    {"id": "t1", "kind": "trigger.manual", "config": {
-                        "parameters": [
-                            {"name": "who", "type": "string", "required": True}
-                        ]
-                    }},
-                    {"id": "greet", "kind": "util.cast", "config": {
-                        "value": "hello {{t1.payload.who}}", "to": "text"}},
+                    {
+                        "id": "t1",
+                        "kind": "trigger.manual",
+                        "config": {"parameters": [{"name": "who", "type": "string", "required": True}]},
+                    },
+                    {"id": "greet", "kind": "util.cast", "config": {"value": "hello {{t1.payload.who}}", "to": "text"}},
                 ],
                 "edges": [
-                    {"id": "e1", "source": "t1", "source_handle": "out",
-                     "target": "greet", "target_handle": "in", "kind": "data"},
+                    {
+                        "id": "e1",
+                        "source": "t1",
+                        "source_handle": "out",
+                        "target": "greet",
+                        "target_handle": "in",
+                        "kind": "data",
+                    },
                 ],
             }
-            created = await call(
-                "create_flow", name="Tool-built greeting", graph=json.dumps(graph)
-            )
+            created = await call("create_flow", name="Tool-built greeting", graph=json.dumps(graph))
             assert "created" in created
             flow_id = created.split("`")[1]
 
             stored = json.loads(await call("get_flow", flow_id=flow_id))
             positions = [n["position"] for n in stored["graph"]["nodes"]]
-            assert all(
-                isinstance(p, dict) and "x" in p and "y" in p for p in positions
-            ), "auto-layout must have placed every node"
+            assert all(isinstance(p, dict) and "x" in p and "y" in p for p in positions), (
+                "auto-layout must have placed every node"
+            )
 
             # Run with typed parameters and read the journal.
             started = await call(
-                "run_flow", flow_id=flow_id,
+                "run_flow",
+                flow_id=flow_id,
                 parameters=json.dumps({"who": "monde"}),
             )
             assert "started" in started
@@ -3296,11 +3190,7 @@ async def test_flow_builder_tool_authors_and_runs_a_flow():
 
             from app.models.flow_run import FlowRun
 
-            run = (
-                await session.execute(
-                    select(FlowRun).where(FlowRun.id == uuid.UUID(run_id))
-                )
-            ).scalar_one()
+            run = (await session.execute(select(FlowRun).where(FlowRun.id == uuid.UUID(run_id)))).scalar_one()
             outcome = await FlowWalker(session, run, user).run_burst()
             await session.commit()
             assert outcome.kind == "completed"
@@ -3333,8 +3223,14 @@ async def test_flow_builder_tool_authors_and_runs_a_flow():
                     },
                 ],
                 "edges": [
-                    {"id": "e1", "source": "go", "source_handle": "out",
-                     "target": "notify", "target_handle": "in", "kind": "data"},
+                    {
+                        "id": "e1",
+                        "source": "go",
+                        "source_handle": "out",
+                        "target": "notify",
+                        "target_handle": "in",
+                        "kind": "data",
+                    },
                 ],
             }
             created_hook = await call("create_flow", name="Notify GLaDOS", graph=json.dumps(hook))
@@ -3359,15 +3255,7 @@ async def test_flow_builder_tool_authors_and_runs_a_flow():
             # the tool as the way in and the caller as the actor.
             from app.models.audit_log import AuditLog
 
-            rows = (
-                (
-                    await session.execute(
-                        select(AuditLog).where(AuditLog.entity_type == "flow")
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            rows = (await session.execute(select(AuditLog).where(AuditLog.entity_type == "flow"))).scalars().all()
             by_action = {}
             for row in rows:
                 by_action.setdefault(row.action, []).append(row)
@@ -3383,13 +3271,7 @@ async def test_flow_builder_tool_authors_and_runs_a_flow():
             assert "draft" in await call("deactivate_flow", flow_id=hook_id)
             await session.commit()
             actions = (
-                (
-                    await session.execute(
-                        select(AuditLog.action).where(
-                            AuditLog.entity_id == uuid.UUID(hook_id)
-                        )
-                    )
-                )
+                (await session.execute(select(AuditLog.action).where(AuditLog.entity_id == uuid.UUID(hook_id))))
                 .scalars()
                 .all()
             )
@@ -3442,9 +3324,7 @@ async def test_flow_builder_tool_writes_follow_the_manage_rule_of_the_rest_route
             assert "updated" in await call(editor, "update_flow_graph", flow_id=fid, graph=payload)
             assert "now active" in await call(editor, "activate_flow", flow_id=fid)
             assert "config-tier collaborator" in await call(reader, "deactivate_flow", flow_id=fid)
-            assert "config-tier collaborator" in await call(
-                reader, "update_flow_graph", flow_id=fid, graph=payload
-            )
+            assert "config-tier collaborator" in await call(reader, "update_flow_graph", flow_id=fid, graph=payload)
             assert "not found" in await call(stranger, "deactivate_flow", flow_id=fid)
             assert "now draft" in await call(owner, "deactivate_flow", flow_id=fid)
 
@@ -3457,36 +3337,18 @@ async def test_example_flow_seeding_is_idempotent():
     async with _temp_database() as sessions:
         async with sessions() as session:
             conn = await session.connection()
-            await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[FlowVersion.__table__]
-                )
-            )
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[FlowVersion.__table__]))
             await session.commit()
         async with sessions() as session:
             # The full educational pack: 16 flows + 4 declared event types.
             assert await seed_example_flow(session) == 16
             assert await seed_example_flow(session) == 0, "second boot seeds nothing"
-            rows = (
-                (
-                    await session.execute(
-                        select(Flow).where(Flow.name == EXAMPLE_FLOW_NAME)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            rows = (await session.execute(select(Flow).where(Flow.name == EXAMPLE_FLOW_NAME))).scalars().all()
             assert len(rows) == 1
             assert rows[0].is_company_managed and rows[0].user_id is None
 
             all_examples = (
-                (
-                    await session.execute(
-                        select(Flow).where(Flow.is_company_managed.is_(True))
-                    )
-                )
-                .scalars()
-                .all()
+                (await session.execute(select(Flow).where(Flow.is_company_managed.is_(True)))).scalars().all()
             )
             assert len(all_examples) == 16
             assert all(f.tags == ["example"] for f in all_examples)
@@ -3499,9 +3361,7 @@ async def test_example_flow_seeding_is_idempotent():
 
             from app.models.flow_event import FlowEventType
 
-            types = (
-                (await session.execute(select(FlowEventType))).scalars().all()
-            )
+            types = (await session.execute(select(FlowEventType))).scalars().all()
             assert {t.name for t in types} == {
                 "Example: Ticket escalated",
                 "Example: Task delegated",
@@ -3656,8 +3516,10 @@ async def test_company_listener_hears_global_events():
             "nodes": [
                 _node("t1", "trigger.manual"),
                 _node(
-                    "e1", "action.emit_event",
-                    event_type_id=str(et.id), scope="global",
+                    "e1",
+                    "action.emit_event",
+                    event_type_id=str(et.id),
+                    scope="global",
                     mappings={"title": "Disque plein"},
                 ),
             ],
@@ -3671,11 +3533,7 @@ async def test_company_listener_hears_global_events():
         e1 = next(s_ for s_ in await _steps(session, run) if s_.node_id == "e1")
         assert e1.output["listeners_started"] == 1
 
-        child = (
-            await session.execute(
-                select(FlowRun).where(FlowRun.flow_id == listener.id)
-            )
-        ).scalar_one()
+        child = (await session.execute(select(FlowRun).where(FlowRun.flow_id == listener.id))).scalar_one()
         assert child.user_id == user.id, "attributed to the emitting user"
 
 
@@ -3690,7 +3548,9 @@ async def test_object_primitive_coerces_against_its_declared_type():
             graph={"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
         )
         et = await _declare_event_type(
-            session, user, name="Ticket",
+            session,
+            user,
+            name="Ticket",
             fields=[
                 {"name": "title", "type": "string", "required": True},
                 {"name": "severity", "type": "number", "required": False},
@@ -3700,18 +3560,21 @@ async def test_object_primitive_coerces_against_its_declared_type():
             "nodes": [
                 _node("t1", "trigger.manual"),
                 _node(
-                    "p1", "util.primitive",
+                    "p1",
+                    "util.primitive",
                     value_type="object",
                     object_type_id=str(et.id),
                     object_fields={"title": "Disque plein", "severity": "3"},
                 ),
                 _node(
-                    "p2", "util.primitive",
+                    "p2",
+                    "util.primitive",
                     value_type="object",
                     object_type_id=str(uuid.uuid4()),  # deleted/unknown type
                 ),
                 _node(
-                    "fin", "util.cast",
+                    "fin",
+                    "util.cast",
                     value="{{p1.value.title}} sev={{p1.value.severity}} vide={{p2.value}}",
                     to="text",
                 ),
@@ -3770,18 +3633,12 @@ async def test_emit_event_starts_bound_listener_run_with_typed_fields():
         }
         await session.commit()
 
-        run, outcome = await _run_to_outcome(
-            session, user, emitter, payload={"subject": "Disk full"}
-        )
+        run, outcome = await _run_to_outcome(session, user, emitter, payload={"subject": "Disk full"})
         assert outcome.kind == "completed"
         e1 = next(s for s in await _steps(session, run) if s.node_id == "e1")
         assert e1.output["listeners_started"] == 1
 
-        child = (
-            await session.execute(
-                select(FlowRun).where(FlowRun.flow_id == listener.id)
-            )
-        ).scalar_one()
+        child = (await session.execute(select(FlowRun).where(FlowRun.flow_id == listener.id))).scalar_one()
         assert child.trigger_type == "event"
         # Typed and coerced: the template rendered, the number became one.
         assert child.trigger_payload["fields"] == {
@@ -3844,11 +3701,7 @@ async def test_emit_scope_flow_stays_inside_the_emitting_flow():
         e1 = next(s for s in await _steps(session, run) if s.node_id == "e1")
         assert e1.output["listeners_started"] == 1
 
-        started = (
-            (await session.execute(select(FlowRun).where(FlowRun.id != run.id)))
-            .scalars()
-            .all()
-        )
+        started = (await session.execute(select(FlowRun).where(FlowRun.id != run.id))).scalars().all()
         assert [r.flow_id for r in started] == [emitter.id]
         assert started[0].trigger_context["trigger_node_id"] == "t2"
 
@@ -3935,7 +3788,9 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
                 graph={"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
             )
             et = await _declare_event_type(
-                session, user, name="AnalyseTerminée",
+                session,
+                user,
+                name="AnalyseTerminée",
                 fields=[
                     {"name": "task", "type": "string", "required": True},
                     {"name": "result", "type": "string", "required": False},
@@ -3962,8 +3817,10 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
                     _node("t1", "trigger.manual"),
                     _node("ag", "agent", agent_id=str(agent.id), prompt="délègue"),
                     _node(
-                        "cap", "capability.on_delegate",
-                        event_type_id=str(et.id), emit_on="completion",
+                        "cap",
+                        "capability.on_delegate",
+                        event_type_id=str(et.id),
+                        emit_on="completion",
                         scope="run",
                         mappings={
                             "task": "{{delegation.task}}",
@@ -3973,7 +3830,8 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
                     ),
                     _node("w1", "util.wait_event", event_type_id=str(et.id)),
                     _node(
-                        "fin", "util.cast",
+                        "fin",
+                        "util.cast",
                         value="{{w1.fields.status}}: {{w1.fields.result}}",
                         to="text",
                     ),
@@ -3997,11 +3855,7 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
             assert ag.output["delegation_events"] == 0
             from app.models.flow_event import FlowEvent
 
-            assert (
-                await session.scalar(
-                    select(func.count()).select_from(FlowEvent)
-                )
-            ) == 0
+            assert (await session.scalar(select(func.count()).select_from(FlowEvent))) == 0
             await session.refresh(task)
             specs = (task.metadata_json or {}).get("flow_completion_emissions")
             assert specs and specs[0]["scope"] == "run"
@@ -4015,11 +3869,7 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
 
             task.status = "completed"
             task.result = "RAPPORT: 3 IOCs actifs, campagne CMSTAR."
-            assert (
-                await emit_delegation_completion_events(
-                    session, task, "completed"
-                )
-            ) == 1
+            assert (await emit_delegation_completion_events(session, task, "completed")) == 1
             await session.commit()
 
             outcome2 = await FlowWalker(session, run, user).run_burst()
@@ -4027,16 +3877,10 @@ async def test_on_delegate_completion_join_carries_the_result(monkeypatch):
             assert outcome2.kind == "completed"
             w1 = next(s_ for s_ in await _steps(session, run) if s_.node_id == "w1")
             assert w1.output["fields"]["status"] == "completed"
-            assert w1.output["fields"]["result"] == (
-                "RAPPORT: 3 IOCs actifs, campagne CMSTAR."
-            )
+            assert w1.output["fields"]["result"] == ("RAPPORT: 3 IOCs actifs, campagne CMSTAR.")
             assert w1.output["fields"]["task"] == "analyser les IOCs"
-            fin = next(
-                s_ for s_ in await _steps(session, run) if s_.node_id == "fin"
-            )
-            assert fin.input["value"] == (
-                "completed: RAPPORT: 3 IOCs actifs, campagne CMSTAR."
-            )
+            fin = next(s_ for s_ in await _steps(session, run) if s_.node_id == "fin")
+            assert fin.input["value"] == ("completed: RAPPORT: 3 IOCs actifs, campagne CMSTAR.")
 
 
 @pytest.mark.asyncio
@@ -4046,9 +3890,7 @@ async def test_wait_event_parks_then_resumes_on_a_matching_emission():
             session,
             graph={"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
         )
-        et = await _declare_event_type(
-            session, user, fields=[{"name": "status", "type": "string"}]
-        )
+        et = await _declare_event_type(session, user, fields=[{"name": "status", "type": "string"}])
         flow.graph = {
             "nodes": [
                 _node("t1", "trigger.manual"),
@@ -4179,9 +4021,7 @@ def test_declared_parameters_normalises_both_formats():
             ]
         }
     )
-    assert [(p["name"], p["type"], p["required"]) for p in typed] == [
-        ("count", "number", True)
-    ]
+    assert [(p["name"], p["type"], p["required"]) for p in typed] == [("count", "number", True)]
     assert declared_parameters({}) == []
 
 
@@ -4198,9 +4038,7 @@ def test_coerce_parameters_defaults_types_and_errors():
     assert payload == {"count": 5, "extra": "kept"}
 
     # Caller values win over defaults and coerce.
-    payload, errors = coerce_parameters(
-        declared, {"count": "12", "dry_run": True}
-    )
+    payload, errors = coerce_parameters(declared, {"count": "12", "dry_run": True})
     assert errors == []
     assert payload == {"count": 12, "dry_run": True}
 
@@ -4252,16 +4090,10 @@ async def test_flow_call_passes_typed_arguments_to_the_child():
         }
         await session.commit()
 
-        _run, outcome = await _run_to_outcome(
-            session, user, parent, payload={"ref": "T-42"}
-        )
+        _run, outcome = await _run_to_outcome(session, user, parent, payload={"ref": "T-42"})
         # The parent parks on the sub-flow; the child got a TYPED payload.
         assert outcome.kind == "park"
-        child_run = (
-            await session.execute(
-                select(FlowRun).where(FlowRun.flow_id == child.id)
-            )
-        ).scalar_one()
+        child_run = (await session.execute(select(FlowRun).where(FlowRun.flow_id == child.id))).scalar_one()
         assert child_run.trigger_payload["payload"] == {
             "ticket": "T-42",
             "severity": 1,
@@ -4309,15 +4141,7 @@ async def test_flow_call_argument_mismatch_fails_the_node():
         assert outcome.kind == "failed"
         assert "ticket" in (run.error or "")
         # No child run started with a malformed payload.
-        started = (
-            (
-                await session.execute(
-                    select(FlowRun).where(FlowRun.flow_id == child.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        started = (await session.execute(select(FlowRun).where(FlowRun.flow_id == child.id))).scalars().all()
         assert started == []
 
 
@@ -4348,9 +4172,7 @@ async def test_step_journal_records_rendered_inputs_even_on_failure():
     }
     async with _temp_database() as sessions, sessions() as session:
         user, flow = await _seed(session, graph=graph)
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload={"ref": "GO"}
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload={"ref": "GO"})
         assert outcome.kind == "failed"
         steps = {s.node_id: s for s in await _steps(session, run)}
         # The condition computed with the RESOLVED value, and the journal
@@ -4429,10 +4251,7 @@ def test_primitive_value_coercion():
     assert primitive_value({"value_type": "boolean", "value": "true"}, {}) is True
     assert primitive_value({"value_type": "json", "value": '{"a": 1}'}, {}) == {"a": 1}
     assert primitive_value({"value_type": "number", "value": "pas un nombre"}, {}) == "pas un nombre"
-    assert (
-        primitive_value({"variable_id": "abc", "value": "ignoré"}, {"abc": "V"})
-        == "V"
-    )
+    assert primitive_value({"variable_id": "abc", "value": "ignoré"}, {"abc": "V"}) == "V"
 
 
 # ── Notify node: the platform bell ───────────────────────────────────────────
@@ -4460,21 +4279,15 @@ async def test_notify_node_persists_a_bell_activity():
         # Activity FKs agents; neither table is in _TABLES.
         async with session.bind.begin() as conn:  # type: ignore[union-attr]
             await conn.run_sync(
-                lambda sync: Base.metadata.create_all(
-                    sync, tables=[Agent.__table__, Activity.__table__]
-                )
+                lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__, Activity.__table__])
             )
         user, flow = await _seed(session, graph=graph)
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload={"sujet": "phishing"}
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload={"sujet": "phishing"})
         assert outcome.kind == "completed"
         steps = {s.node_id: s for s in await _steps(session, run)}
         assert steps["n1"].output["delivered"] is True
         # The rendered title landed in the durable activity row.
-        activity = (
-            await session.execute(select(Activity).order_by(Activity.created_at))
-        ).scalars().first()
+        activity = (await session.execute(select(Activity).order_by(Activity.created_at))).scalars().first()
         assert activity is not None
         assert activity.activity_type == "notification"
         assert activity.title == "Run fini : phishing"
@@ -4492,8 +4305,11 @@ async def test_while_converges_with_set_variable_counter():
             _node("t1", "trigger.manual"),
             _node("init", "util.set_variable", name="n", mode="set", value="0"),
             _node(
-                "w1", "util.while",
-                left="{{get.value}}", operator="lt", right="3",
+                "w1",
+                "util.while",
+                left="{{get.value}}",
+                operator="lt",
+                right="3",
                 max_iterations=25,
             ),
             # Body: increment then loop back visually (drain rule re-runs w1).
@@ -4578,16 +4394,16 @@ def test_expression_evaluator_helpers_and_sandbox():
     assert evaluate_expression('join(", ", sort(["b", "a"]))') == "a, b"
     assert evaluate_expression('get(json(\'{"a": {"b": 5}}\'), "a")["b"]') == 5
     assert evaluate_expression('upper("ok") if 3 > 2 else "no"') == "OK"
-    assert evaluate_expression('append([1, 2], 3)') == [1, 2, 3]
-    assert evaluate_expression("len(split(\'a b c\'))") == 3
+    assert evaluate_expression("append([1, 2], 3)") == [1, 2, 3]
+    assert evaluate_expression("len(split('a b c'))") == 3
     # The sandbox refuses everything outside the whitelist.
     for hostile in (
-        "__import__(\'os\')",
-        "open(\'/etc/passwd\')",
+        "__import__('os')",
+        "open('/etc/passwd')",
         "().__class__",
         "[x for x in [1]]",
         "2 ** 99999",
-        "\'a\' * 99999999",
+        "'a' * 99999999",
         "lambda: 1",
     ):
         with _pytest.raises(ExpressionError):
@@ -4613,11 +4429,11 @@ def test_expression_evaluator_refuses_composed_resource_bombs():
     from app.services.flow_expression import ExpressionError, evaluate_expression
 
     for bomb in (
-        "(9**512)**512**512",   # widths multiply: 9^(512^3)
-        "(9**512)**512",        # already 831k bits
-        "9999999999 ** 512",    # legal exponent, huge base
+        "(9**512)**512**512",  # widths multiply: 9^(512^3)
+        "(9**512)**512",  # already 831k bits
+        "9999999999 ** 512",  # legal exponent, huge base
         '("a"*10000)*10000*10000',  # legal multipliers, terabyte result
-        '("a"*10000)*10000',        # legal multipliers, 100 MB result
+        '("a"*10000)*10000',  # legal multipliers, 100 MB result
     ):
         # CPU time of this thread: a loaded runner stretches wall-clock time,
         # not the work the bound is about.
@@ -4713,9 +4529,7 @@ async def test_code_node_runs_through_the_platform_sandbox(monkeypatch):
     }
     async with _temp_database() as sessions, sessions() as session:
         user, flow = await _seed(session, graph=graph)
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload={"mot": "sandbox"}
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload={"mot": "sandbox"})
         assert outcome.kind == "completed", run.error
         steps = {s_.node_id: s_ for s_ in await _steps(session, run)}
         assert steps["c1"].output["fields"] == {"upper": "SANDBOX", "n": 7}
@@ -4749,7 +4563,9 @@ async def test_breakpoint_pauses_then_continue_and_step():
         assert outcome.kind == "park"
         assert run.status == "awaiting"
         assert run.state["waiting"] == {
-            "kind": "breakpoint", "node": "b2", "released": False,
+            "kind": "breakpoint",
+            "node": "b2",
+            "released": False,
         }
         assert {s_.node_id for s_ in await _steps(session, run)} == {"t1", "b1"}
 
@@ -4775,7 +4591,10 @@ async def test_breakpoint_pauses_then_continue_and_step():
         await session.commit()
         assert outcome3.kind == "completed"
         assert {s_.node_id for s_ in await _steps(session, run)} == {
-            "t1", "b1", "b2", "b3",
+            "t1",
+            "b1",
+            "b2",
+            "b3",
         }
 
 
@@ -4795,8 +4614,10 @@ async def test_ask_user_parks_and_resumes_with_the_answer(monkeypatch):
         "nodes": [
             _node("t1", "trigger.manual"),
             _node(
-                "ask", "action.ask_user",
-                title="Validation", question="On publie ?",
+                "ask",
+                "action.ask_user",
+                title="Validation",
+                question="On publie ?",
             ),
             _node("fin", "util.cast", value="reponse:{{ask.response}}", to="text"),
         ],
@@ -4966,15 +4787,9 @@ async def test_runner_command_node_dispatches_parks_and_joins(monkeypatch):
         # The runner tables are not in _TABLES (they drag the attachment FK
         # chain); a stub file_attachments satisfies RunnerCommand's FK.
         conn = await session.connection()
-        await conn.execute(
-            text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)")
-        )
-        await conn.run_sync(
-            lambda sync: Runner.__table__.create(sync, checkfirst=True)
-        )
-        await conn.run_sync(
-            lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True)
-        )
+        await conn.execute(text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)"))
+        await conn.run_sync(lambda sync: Runner.__table__.create(sync, checkfirst=True))
+        await conn.run_sync(lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True))
         await session.commit()
 
         user, flow = await _seed(
@@ -5044,9 +4859,7 @@ async def test_runner_command_node_dispatches_parks_and_joins(monkeypatch):
 
         monkeypatch.setattr(runner_transport, "dispatch_command", _fake_dispatch)
 
-        run, outcome = await _run_to_outcome(
-            session, user, flow, payload={"payload": {"what": "hello"}}
-        )
+        run, outcome = await _run_to_outcome(session, user, flow, payload={"payload": {"what": "hello"}})
         assert outcome.kind == "park"
         assert run.state["waiting"]["kind"] == "runner_command"
         # The payload template rendered before dispatch.
@@ -5080,9 +4893,7 @@ async def test_runner_command_node_dispatches_parks_and_joins(monkeypatch):
     [5 * 1024 * 1024, 900 * 1024],
     ids=["five-mib-result", "result-under-one-mib"],
 )
-async def test_a_flow_reads_at_most_the_mebibyte_of_result_it_always_did(
-    monkeypatch, stdout_bytes
-):
+async def test_a_flow_reads_at_most_the_mebibyte_of_result_it_always_did(monkeypatch, stdout_bytes):
     """The runner API takes a result of up to 16 MiB, and a flow reads at
     most 1 MiB of it, as it always has - in the step row and in
     ``{{rc.result.stdout}}`` - while the command row keeps it whole. A smaller result is read as it is."""
@@ -5091,9 +4902,7 @@ async def test_a_flow_reads_at_most_the_mebibyte_of_result_it_always_did(
 
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.execute(
-            text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)")
-        )
+        await conn.execute(text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)"))
         await conn.run_sync(lambda sync: Runner.__table__.create(sync, checkfirst=True))
         await conn.run_sync(lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True))
         await session.commit()
@@ -5167,15 +4976,9 @@ async def test_a_flow_reads_at_most_the_mebibyte_of_result_it_always_did(
         await session.commit()
         steps = {s_.node_id: s_ for s_ in await _steps(session, run)}
         # The step row as stored, not the session's copy of it.
-        read = (
-            await session.scalar(
-                select(FlowRunStep.output).where(FlowRunStep.id == steps["rc"].id)
-            )
-        )["result"]
+        read = (await session.scalar(select(FlowRunStep.output).where(FlowRunStep.id == steps["rc"].id)))["result"]
         # The command's own record keeps the result whole.
-        stored = await session.scalar(
-            select(RunnerCommand.result).where(RunnerCommand.id == dispatched["id"])
-        )
+        stored = await session.scalar(select(RunnerCommand.result).where(RunnerCommand.id == dispatched["id"]))
         assert stored == result
         if stdout_bytes < flow_runner.FLOW_RUNNER_RESULT_MAX_BYTES:
             assert json.dumps(read, sort_keys=True) == json.dumps(result, sort_keys=True)
@@ -5207,13 +5010,9 @@ async def test_runner_command_is_never_dispatched_for_a_run_cancelled_mid_node(m
 
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.execute(
-            text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)")
-        )
+        await conn.execute(text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)"))
         await conn.run_sync(lambda sync: Runner.__table__.create(sync, checkfirst=True))
-        await conn.run_sync(
-            lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True)
-        )
+        await conn.run_sync(lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True))
         await session.commit()
 
         user, flow = await _seed(
@@ -5261,9 +5060,7 @@ async def test_runner_command_is_never_dispatched_for_a_run_cancelled_mid_node(m
         async def _cancelled_meanwhile(db, user_id):
             # The operator's cancel lands here, from another connection.
             async with sessions() as other:
-                row = (
-                    await other.execute(select(FlowRun).where(FlowRun.flow_id == flow.id))
-                ).scalar_one()
+                row = (await other.execute(select(FlowRun).where(FlowRun.flow_id == flow.id))).scalar_one()
                 row.status = FLOW_RUN_STATUS_CANCELLED
                 await asyncio.wait_for(other.commit(), 10)
             return await real_group_ids(db, user_id)
@@ -5282,13 +5079,9 @@ async def test_runner_command_vanished_row_takes_the_fail_pin(monkeypatch):
 
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.execute(
-            text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)")
-        )
+        await conn.execute(text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)"))
         await conn.run_sync(lambda sync: Runner.__table__.create(sync, checkfirst=True))
-        await conn.run_sync(
-            lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True)
-        )
+        await conn.run_sync(lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True))
         await session.commit()
 
         user, flow = await _seed(
@@ -5372,9 +5165,7 @@ async def test_wait_event_hears_ownerless_platform_emissions():
             session,
             graph={"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
         )
-        et = await _declare_event_type(
-            session, user, fields=[{"name": "runner_id", "type": "string"}]
-        )
+        et = await _declare_event_type(session, user, fields=[{"name": "runner_id", "type": "string"}])
         flow.graph = {
             "nodes": [
                 _node("t1", "trigger.manual"),
@@ -5418,13 +5209,9 @@ async def test_get_variable_collection_feeds_a_foreach():
 
     async with _temp_database() as sessions, sessions() as session:
         conn = await session.connection()
-        await conn.execute(
-            text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)")
-        )
+        await conn.execute(text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)"))
         await conn.run_sync(lambda sync: Runner.__table__.create(sync, checkfirst=True))
-        await conn.run_sync(
-            lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True)
-        )
+        await conn.run_sync(lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True))
         await session.commit()
 
         user, flow = await _seed(
@@ -5486,8 +5273,7 @@ async def test_script_node_injects_platform_variables(monkeypatch):
     an API token that way, and the loader refuses to run unresolved code."""
     seen: dict = {}
 
-    async def fake_execute_tool_auto(function_code, inputs, language="javascript",
-                                     timeout=300, **kw):
+    async def fake_execute_tool_auto(function_code, inputs, language="javascript", timeout=300, **kw):
         seen["code"] = function_code
         return '{"ok": true}'
 
@@ -5531,8 +5317,7 @@ async def test_script_node_injects_platform_variables(monkeypatch):
                 name="fetcher",
                 language="javascript",
                 js_function=(
-                    'const auth = "Bearer {{var_id.' + str(var.id) + '}}";\n'
-                    'console.log(JSON.stringify({ok: true}));'
+                    'const auth = "Bearer {{var_id.' + str(var.id) + '}}";\nconsole.log(JSON.stringify({ok: true}));'
                 ),
                 input_schema={"type": "object", "properties": {}},
             )
@@ -5542,8 +5327,7 @@ async def test_script_node_injects_platform_variables(monkeypatch):
             flow.graph = {
                 "nodes": [
                     _node("t1", "trigger.manual"),
-                    _node("sc", "action.script",
-                          custom_tool_id=str(tool.id), arguments={}),
+                    _node("sc", "action.script", custom_tool_id=str(tool.id), arguments={}),
                 ],
                 "edges": [_edge("t1", "sc")],
                 "viewport": {"x": 0, "y": 0, "zoom": 1},
@@ -5635,9 +5419,7 @@ async def test_journal_is_visible_while_a_node_executes(monkeypatch):
                     rows = (
                         (
                             await other.execute(
-                                select(FlowRunStep)
-                                .where(FlowRunStep.flow_run_id == run.id)
-                                .order_by(FlowRunStep.seq)
+                                select(FlowRunStep).where(FlowRunStep.flow_run_id == run.id).order_by(FlowRunStep.seq)
                             )
                         )
                         .scalars()
@@ -5646,9 +5428,7 @@ async def test_journal_is_visible_while_a_node_executes(monkeypatch):
                     seen["steps"] = [(r.node_id, r.status) for r in rows]
                     seen["probe_input"] = rows[-1].input if rows else None
                     seen["run_status"] = (
-                        await other.execute(
-                            select(FlowRun.status).where(FlowRun.id == run.id)
-                        )
+                        await other.execute(select(FlowRun.status).where(FlowRun.id == run.id))
                     ).scalar_one()
             return await orig_dispatch(self, node, kind)
 
@@ -5869,9 +5649,7 @@ async def test_global_run_listing_filters_and_visibility():
             await _list(session, owner, vis="min")
         assert excinfo.value.status_code == 422
         # "all" and an omitted filter answer the same question.
-        assert (await _list(session, owner, vis="all")).total == (
-            await _list(session, owner)
-        ).total
+        assert (await _list(session, owner, vis="all")).total == (await _list(session, owner)).total
 
 
 @pytest.mark.asyncio
@@ -6012,9 +5790,7 @@ async def test_another_users_custom_tool_is_never_offered():
         await _seed_custom_tool(session, name="their_tool", user_id=theirs.id)
         await session.commit()
 
-        definitions, unresolved = await resolve_callable_definitions(
-            session, mine, ["my_tool", "their_tool"]
-        )
+        definitions, unresolved = await resolve_callable_definitions(session, mine, ["my_tool", "their_tool"])
 
         assert [d.name for d in definitions] == ["my_tool"]
         # Reported, not silently dropped: a node whose candidate vanished
@@ -6031,9 +5807,7 @@ async def test_an_admin_sees_every_custom_tool():
         await _seed_custom_tool(session, name="their_tool", user_id=other.id)
         await session.commit()
 
-        definitions, unresolved = await resolve_callable_definitions(
-            session, admin, ["their_tool"]
-        )
+        definitions, unresolved = await resolve_callable_definitions(session, admin, ["their_tool"])
 
         assert [d.name for d in definitions] == ["their_tool"]
         assert unresolved == []
@@ -6053,9 +5827,7 @@ async def test_a_company_managed_custom_tool_is_offered_to_everyone():
         )
         await session.commit()
 
-        definitions, _ = await resolve_callable_definitions(
-            session, reader, ["shared_tool"]
-        )
+        definitions, _ = await resolve_callable_definitions(session, reader, ["shared_tool"])
         assert [d.name for d in definitions] == ["shared_tool"]
 
 
@@ -6078,9 +5850,7 @@ async def test_a_builtin_wins_a_name_collision_with_a_custom_tool():
         await _seed_custom_tool(session, name=builtin_name, user_id=user.id)
         await session.commit()
 
-        definitions, _ = await resolve_callable_definitions(
-            session, user, [builtin_name]
-        )
+        definitions, _ = await resolve_callable_definitions(session, user, [builtin_name])
 
         assert len(definitions) == 1
         # Built-in sources are namespaced (`builtin:<family>`); what matters is
@@ -6102,9 +5872,7 @@ async def test_candidate_order_follows_the_authors_declaration():
         await _seed_custom_tool(session, name="zeta_tool", user_id=user.id)
         await session.commit()
 
-        definitions, _ = await resolve_callable_definitions(
-            session, user, ["zeta_tool", builtin_name]
-        )
+        definitions, _ = await resolve_callable_definitions(session, user, ["zeta_tool", builtin_name])
         assert [d.name for d in definitions] == ["zeta_tool", builtin_name]
 
 
@@ -6123,9 +5891,7 @@ def _record_sandbox(monkeypatch) -> list[str]:
 
     ran: list[str] = []
 
-    async def fake_execute_tool_auto(
-        function_code, inputs, language="javascript", timeout=300, **kw
-    ):
+    async def fake_execute_tool_auto(function_code, inputs, language="javascript", timeout=300, **kw):
         ran.append(function_code)
         return '{"ok": true}'
 
@@ -6147,9 +5913,7 @@ async def _seed_company_flow(session, graph):
 
 
 @pytest.mark.parametrize("kind", ["action.script", "action.call_tool"])
-async def test_a_company_managed_flow_runs_an_admin_private_tool_for_any_runner(
-    monkeypatch, kind
-):
+async def test_a_company_managed_flow_runs_an_admin_private_tool_for_any_runner(monkeypatch, kind):
     ran = _record_sandbox(monkeypatch)
     async with _temp_database() as sessions, sessions() as session:
         admin = await _seed_user(session, is_admin=True)
@@ -6280,9 +6044,7 @@ async def test_a_shared_flow_runs_its_owners_tool_whoever_runs_it(monkeypatch):
         runner = await _seed_user(session)
         await _tool(session, name="lookup", owner=runner, code="return 'runner';")
         await _tool(session, name="lookup", owner=owner, code="return 'owner';")
-        flow = await _seed_owned_flow(
-            session, owner, _call_tool_graph("lookup"), shared_user_ids=[str(runner.id)]
-        )
+        flow = await _seed_owned_flow(session, owner, _call_tool_graph("lookup"), shared_user_ids=[str(runner.id)])
 
         run, outcome = await _run_to_outcome(session, runner, flow)
 
@@ -6541,9 +6303,7 @@ async def test_llm_mode_runs_the_offered_tool_whatever_changes_during_the_call(m
         run, outcome = await _run_to_outcome(session, runner, flow)
         assert outcome.kind == "failed"
         assert ran == []
-        assert await _call_tool_error(session, run) == (
-            "`lookup` was chosen but is no longer callable."
-        )
+        assert await _call_tool_error(session, run) == ("`lookup` was chosen but is no longer callable.")
 
 
 async def test_a_designated_tool_that_does_not_load_fails_the_step(monkeypatch):
@@ -6599,9 +6359,7 @@ async def test_a_company_managed_flow_hands_its_agent_an_admin_private_tool(monk
         "app.core.redis.redis_client": AsyncMock(return_value=_FakeRedis()),
         "app.services.langfuse_tracing.trace_llm_call": AsyncMock(return_value=None),
         "app.services.variable_resolver.load_variables": AsyncMock(return_value={}),
-        "app.services.agent_chat.enforce_agentic_quota_ex": AsyncMock(
-            return_value=(None, False)
-        ),
+        "app.services.agent_chat.enforce_agentic_quota_ex": AsyncMock(return_value=(None, False)),
         "app.llm.router.get_llm_for_user": AsyncMock(return_value=llm),
         "app.services.builtin_tools.load_custom_and_mcp_tools": loader,
     }.items():
@@ -6611,9 +6369,7 @@ async def test_a_company_managed_flow_hands_its_agent_an_admin_private_tool(monk
         admin = await _seed_user(session, is_admin=True)
         runner = await _seed_user(session)
         wired = await _seed_custom_tool(session, name="admin_lookup", user_id=admin.id)
-        own = await _seed_custom_tool(
-            session, name="agent_tool", user_id=admin.id, is_company_managed=True
-        )
+        own = await _seed_custom_tool(session, name="agent_tool", user_id=admin.id, is_company_managed=True)
         agent = Agent(
             id=uuid.uuid4(),
             user_id=None,
@@ -6820,11 +6576,16 @@ async def test_a_graph_write_refuses_an_id_its_writer_cannot_see():
         # naming no row saves as before (an import from another install).
         assert await refused(owner) == [("s1", "custom_tool_id"), ("a1", "agent_id"), ("c1", "tool_ids")]
         assert await refused(owner, flow_owner_id=owner.id) == [
-            ("s1", "custom_tool_id"), ("a1", "agent_id"), ("c1", "tool_ids"),
+            ("s1", "custom_tool_id"),
+            ("a1", "agent_id"),
+            ("c1", "tool_ids"),
         ]
         # A co-editor: a missing id is refused like a hidden one.
         assert await refused(other, flow_owner_id=owner.id) == [
-            ("s2", "custom_tool_id"), ("s4", "custom_tool_id"), ("a2", "agent_id"), ("c1", "tool_ids"),
+            ("s2", "custom_tool_id"),
+            ("s4", "custom_tool_id"),
+            ("a2", "agent_id"),
+            ("c1", "tool_ids"),
         ]
         # What the flow already held is never re-litigated; admins are not checked.
         assert await refused(owner, previous=graph) == []
@@ -6860,9 +6621,7 @@ async def test_a_value_node_may_only_name_a_variable_its_writer_can_see():
             "edges": [],
         }
 
-        issues = await check_source_references(
-            session, owner, graph=graph, previous_graph=None, flow_owner_id=owner.id
-        )
+        issues = await check_source_references(session, owner, graph=graph, previous_graph=None, flow_owner_id=owner.id)
 
         assert [(i["node_id"], i["field"]) for i in issues] == [("v1", "variable_id")]
 
@@ -6963,7 +6722,10 @@ async def test_check_tool_references_reads_a_tool_name_like_a_run():
         for _ in range(2):
             colleague = await _seed_user(session)
             await _tool(
-                session, name="twice", owner=colleague, code="return 1;",
+                session,
+                name="twice",
+                owner=colleague,
+                code="return 1;",
                 shared_user_ids=[str(author.id)],
             )
         await _tool(session, name="off", owner=author, code="return 1;", enabled=False)
@@ -7024,7 +6786,9 @@ async def test_the_call_tool_picker_offers_every_tool_by_id_and_marks_what_a_nam
         assert items[str(own.id)].input_schema == own.input_schema
         assert items[str(shared.id)].owner_name == colleague.full_name
         assert items[str(company.id)].owner_name is None
-        assert all(i.origin is None for i in await list_callable_tools(user=author, db=session) if i.source == "builtin")
+        assert all(
+            i.origin is None for i in await list_callable_tools(user=author, db=session) if i.source == "builtin"
+        )
         # An admin reaches every tool; a colleague's private one is nobody's
         # share, and two of one name in that tier are both offered, neither
         # designated.
@@ -7059,7 +6823,10 @@ async def test_a_coeditor_may_only_add_a_tool_name_that_designates_a_tool_they_c
         await _tool(session, name="editor_own", owner=editor, code="return 1;")
         await _tool(session, name="company_lookup", owner=None, code="return 1;")
         await _tool(
-            session, name="shared_lookup", owner=owner, code="return 1;",
+            session,
+            name="shared_lookup",
+            owner=owner,
+            code="return 1;",
             shared_user_ids=[str(editor.id)],
         )
 
@@ -7081,7 +6848,9 @@ async def test_a_coeditor_may_only_add_a_tool_name_that_designates_a_tool_they_c
         # is refused like a hidden one, so a refusal says nothing about the
         # owner's tools.
         assert await errors(editor, added) == [
-            ("n0", "tool_name"), ("n1", "tool_name"), ("n4", "tool_name"),
+            ("n0", "tool_name"),
+            ("n1", "tool_name"),
+            ("n4", "tool_name"),
         ]
         assert await errors(editor, graph("owner_secret", llm=True)) == [("n0", "candidate_tools")]
         # A name the flow already held is never re-litigated; the owner writes
@@ -7106,9 +6875,7 @@ async def test_a_strict_mode_admin_agent_may_not_add_a_tool_name_past_its_three_
         new = {"nodes": [_node("n0", "action.call_tool", tool_name="member_private")], "edges": []}
 
         async def errors(bypass):
-            issues = await check_tool_references(
-                session, admin, graph=new, flow_owner_id=admin.id, admin_bypass=bypass
-            )
+            issues = await check_tool_references(session, admin, graph=new, flow_owner_id=admin.id, admin_bypass=bypass)
             return [i["code"] for i in issues if i["severity"] == "error"]
 
         assert await errors(False) == ["call_tool.not_usable"]
@@ -7229,9 +6996,9 @@ async def test_a_pin_from_another_install_saves_and_falls_back_to_the_name(monke
         await _tool(session, name="lookup", owner=author, code="return 'own';")
         graph = _pinned_call_tool_graph("lookup", uuid.uuid4())
 
-        assert await check_source_references(
-            session, author, graph=graph, previous_graph=None, flow_owner_id=None
-        ) == []
+        assert (
+            await check_source_references(session, author, graph=graph, previous_graph=None, flow_owner_id=None) == []
+        )
         assert [i["code"] for i in await check_tool_references(session, author, graph=graph)] == [
             "call_tool.pin_unavailable"
         ]
@@ -7281,8 +7048,10 @@ async def test_a_writer_may_only_pin_a_tool_they_can_see():
             "nodes": [
                 _node("n0", "action.call_tool", tool_name="lookup", tool_id=str(secret.id)),
                 _node(
-                    "n1", "action.call_tool",
-                    candidate_tools=["lookup"], candidate_tool_ids={"lookup": str(secret.id)},
+                    "n1",
+                    "action.call_tool",
+                    candidate_tools=["lookup"],
+                    candidate_tool_ids={"lookup": str(secret.id)},
                 ),
                 _node("n2", "action.call_tool", tool_name="lookup", tool_id=str(editors.id)),
             ],
@@ -7324,9 +7093,7 @@ async def test_a_strict_mode_admin_agent_may_not_pin_past_its_three_tiers(monkey
 
         issues = await check_three_tier_references(session, admin, graph=graph)
 
-        assert [(i["node_id"], i["field"], i["code"]) for i in issues] == [
-            ("n0", "tool_id", "reference.outside_tiers")
-        ]
+        assert [(i["node_id"], i["field"], i["code"]) for i in issues] == [("n0", "tool_id", "reference.outside_tiers")]
 
 
 async def test_check_tool_references_reads_a_pin_like_a_run():
@@ -7344,7 +7111,9 @@ async def test_check_tool_references_reads_a_pin_like_a_run():
                 _node("a", "action.call_tool", tool_name="twice", tool_id=str(twice[0].id)),
                 _node("b", "action.call_tool", tool_name="gone", tool_id=str(gone.id)),
                 _node("c", "action.call_tool", tool_name="twice", tool_id=str(uuid.uuid4())),
-                _node("d", "action.call_tool", candidate_tools=["twice"], candidate_tool_ids={"twice": str(twice[1].id)}),
+                _node(
+                    "d", "action.call_tool", candidate_tools=["twice"], candidate_tool_ids={"twice": str(twice[1].id)}
+                ),
                 _node("e", "action.call_tool", candidate_tools=["gone"], candidate_tool_ids={"gone": str(gone.id)}),
             ],
             "edges": [],
@@ -7405,9 +7174,7 @@ def _workset_node(node_id="ws", **config):
 
 
 def _cap_edge(source, target):
-    return _edge(
-        source, target, sh="provides", th="workset", kind="capability"
-    )
+    return _edge(source, target, sh="provides", th="workset", kind="capability")
 
 
 async def test_the_add_node_ingests_without_an_agent():
@@ -7445,9 +7212,7 @@ async def test_the_add_node_ingests_without_an_agent():
         )
         assert outcome.kind == "completed", outcome.error
 
-        item = (
-            await session.execute(select(WorksetItem))
-        ).scalar_one()
+        item = (await session.execute(select(WorksetItem))).scalar_one()
         assert item.title == "APT report"
         assert item.external_ref == "report-1"
         # The document's OWN date, taken from the payload rather than now.
@@ -7562,9 +7327,7 @@ async def test_a_re_run_that_completes_an_auto_item_promotes_it_after_its_commit
     }
     async with _temp_database() as session_factory, session_factory() as session:
         user, flow = await _seed(session, graph=graph)
-        _run, first = await _run_to_outcome(
-            session, user, flow, payload={"body": "A" * 400, "priority": ""}
-        )
+        _run, first = await _run_to_outcome(session, user, flow, payload={"body": "A" * 400, "priority": ""})
         assert first.kind == "completed", first.error
         item = (await session.execute(select(WorksetItem))).scalar_one()
         workset = (await session.execute(select(Workset))).scalar_one()
@@ -7573,9 +7336,7 @@ async def test_a_re_run_that_completes_an_auto_item_promotes_it_after_its_commit
         await set_summary(session, workset, item.id, "Read by an agent.")
         await session.commit()
 
-        second_run, second = await _run_to_outcome(
-            session, user, flow, payload={"body": "", "priority": "70"}
-        )
+        second_run, second = await _run_to_outcome(session, user, flow, payload={"body": "", "priority": "70"})
         assert second.kind == "completed", second.error
         steps = await _steps(session, second_run)
         assert next(s for s in steps if s.node_id == "add").output["result"] == "updated"
@@ -7638,9 +7399,7 @@ async def test_the_digest_node_can_refuse_a_half_processed_corpus():
                 content="A" * 400,
                 external_ref="r-1",
             ),
-            _node(
-                "digest", "action.workset_digest", require_ready=True
-            ),
+            _node("digest", "action.workset_digest", require_ready=True),
         ],
         "edges": [
             _edge("t1", "add"),
@@ -7711,9 +7470,7 @@ async def test_an_unparseable_date_is_undated_rather_than_today():
     }
     async with _temp_database() as session_factory, session_factory() as session:
         user, flow = await _seed(session, graph=graph)
-        _run, outcome = await _run_to_outcome(
-            session, user, flow, payload={"nope": "not a date"}
-        )
+        _run, outcome = await _run_to_outcome(session, user, flow, payload={"nope": "not a date"})
         assert outcome.kind == "completed", outcome.error
         item = (await session.execute(select(WorksetItem))).scalar_one()
         assert item.occurred_at is None

@@ -137,8 +137,8 @@ async def test_a_delegated_task_stopped_by_its_deadline_after_work_keeps_its_ans
 def test_the_chat_turn_hands_the_flag_to_its_caller() -> None:
     from app.services import agent_chat
 
-    source = inspect.getsource(agent_chat)
-    assert 'loop_outcome_out["deadline_stop_without_output"] = (' in source
+    source = " ".join(inspect.getsource(agent_chat).split())
+    assert 'loop_outcome_out["deadline_stop_without_output"] = deadline_stop_without_output(' in source
 
 
 # -- Quality signals ---------------------------------------------------------

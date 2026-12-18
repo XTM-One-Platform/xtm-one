@@ -314,9 +314,7 @@ class ScanContextWindowsRequest(BaseModel):
         for model in value:
             model = model.strip()
             if not model or len(model) > MAX_MODEL_ID_LENGTH:
-                raise ValueError(
-                    f"Each model id must be 1 to {MAX_MODEL_ID_LENGTH} characters."
-                )
+                raise ValueError(f"Each model id must be 1 to {MAX_MODEL_ID_LENGTH} characters.")
             if model not in cleaned:
                 cleaned.append(model)
         return cleaned
@@ -355,8 +353,7 @@ class ValidateProviderRequest(BaseModel):
         normalized = value.strip().lower()
         if normalized not in PROVIDER_VALIDATION_CAPABILITIES:
             raise ValueError(
-                f"Unsupported capability '{value}'. "
-                f"Use one of: {', '.join(PROVIDER_VALIDATION_CAPABILITIES)}."
+                f"Unsupported capability '{value}'. Use one of: {', '.join(PROVIDER_VALIDATION_CAPABILITIES)}."
             )
         return normalized
 
@@ -559,13 +556,9 @@ class UserPreferencesRequest(BaseModel):
     )
     # The fleets the command center shows (#11464), in order; null restores the
     # built-in CTEM fleets.
-    ctem_dashboard_fleet_ids: list[_DashboardFleetId] | None = Field(
-        default=None, max_length=MAX_DASHBOARD_FLEETS
-    )
+    ctem_dashboard_fleet_ids: list[_DashboardFleetId] | None = Field(default=None, max_length=MAX_DASHBOARD_FLEETS)
     # The fleets the Copilot home shows (#12063), in order; null restores every fleet.
-    copilot_dashboard_fleet_ids: list[_DashboardFleetId] | None = Field(
-        default=None, max_length=MAX_DASHBOARD_FLEETS
-    )
+    copilot_dashboard_fleet_ids: list[_DashboardFleetId] | None = Field(default=None, max_length=MAX_DASHBOARD_FLEETS)
     # The Copilot dashboard this person built (one layout: the Copilot mode has
     # no verticals); an explicit null resets the default layout.
     copilot_dashboard_layout: CopilotDashboardLayout | None = None

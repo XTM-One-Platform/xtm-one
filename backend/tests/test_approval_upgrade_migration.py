@@ -347,7 +347,9 @@ async def test_the_opt_in_migration_turns_the_column_default_off_and_keeps_every
         await session.commit()
     # The column as j1atc0173 left it on a fresh install.
     async with engine.begin() as conn:
-        await conn.execute(text("ALTER TABLE platform_settings ALTER COLUMN approve_tool_calls_default SET DEFAULT TRUE"))
+        await conn.execute(
+            text("ALTER TABLE platform_settings ALTER COLUMN approve_tool_calls_default SET DEFAULT TRUE")
+        )
 
     for _ in range(2):
         async with engine.begin() as conn:

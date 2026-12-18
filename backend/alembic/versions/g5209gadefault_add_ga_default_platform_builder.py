@@ -79,11 +79,7 @@ def _pending_updates(conn, *, lock: bool) -> list[tuple[object, str]]:
             + (" FOR UPDATE" if lock else "")
         )
     ).all()
-    return [
-        (row_id, value)
-        for row_id, stored in rows
-        if (value := with_added_tools(stored)) is not None
-    ]
+    return [(row_id, value) for row_id, stored in rows if (value := with_added_tools(stored)) is not None]
 
 
 def upgrade() -> None:

@@ -174,20 +174,14 @@ def test_without_a_message_a_cancelled_item_reads_one_plain_sentence():
     item = _item("cancelled", result="Auto-cancelled by the sweep.")
     assert notification_text(item, SPEC) == "Retest the release was cancelled."
     with_cause = {**SPEC, "include_result": True}
-    assert notification_text(item, with_cause) == (
-        "Retest the release was cancelled: Auto-cancelled by the sweep."
-    )
-    assert notification_text(_item("cancelled", result=None), with_cause) == (
-        "Retest the release was cancelled."
-    )
+    assert notification_text(item, with_cause) == ("Retest the release was cancelled: Auto-cancelled by the sweep.")
+    assert notification_text(_item("cancelled", result=None), with_cause) == ("Retest the release was cancelled.")
 
 
 def test_the_result_is_added_only_on_request():
     asked = {**SPEC, "include_result": True}
     assert notification_text(_item("done"), asked) == "Retest the release is done.\n\nMerged as abc123."
-    assert notification_text(_item("done"), {**asked, "message": "Shipped."}) == (
-        "Shipped.\n\nMerged as abc123."
-    )
+    assert notification_text(_item("done"), {**asked, "message": "Shipped."}) == ("Shipped.\n\nMerged as abc123.")
 
 
 @pytest.mark.parametrize("status", ["done", "cancelled"])
@@ -234,9 +228,7 @@ def test_a_test_item_naming_a_real_person_is_refused(test_inbox, key, title):
 
 
 def test_a_test_item_may_notify_a_listed_test_recipient(test_inbox):
-    out = normalize_notify_payload(
-        {"notify": {**SPEC, "user": TEST_INBOX}}, correlation_key="retest:x", title="t"
-    )
+    out = normalize_notify_payload({"notify": {**SPEC, "user": TEST_INBOX}}, correlation_key="retest:x", title="t")
     assert out["notify"]["user"] == TEST_INBOX
 
 
@@ -492,9 +484,7 @@ def agent_send(monkeypatch):
         return toolset, seen
 
     def _tool(name="create_microsoft_chat", entity=None, base=None):
-        return ToolDefinition(
-            name=name, description="", entity_id=entity or integration_id, base_name=base
-        )
+        return ToolDefinition(name=name, description="", entity_id=entity or integration_id, base_name=base)
 
     return SimpleNamespace(run=_run, tool=_tool, integration_id=integration_id)
 
@@ -644,9 +634,7 @@ def test_a_test_item_may_notify_a_listed_chat_or_channel(monkeypatch):
     for spec in (CHAT_SPEC, CHANNEL_SPEC):
         normalize_notify_payload({"notify": spec}, correlation_key="retest:x", title="t")
     with pytest.raises(NotifyError, match="WORK_ITEM_NOTIFY_TEST_RECIPIENTS"):
-        normalize_notify_payload(
-            {"notify": {**CHAT_SPEC, "chat_id": "19:other@thread.v2"}}, correlation_key="retest:x"
-        )
+        normalize_notify_payload({"notify": {**CHAT_SPEC, "chat_id": "19:other@thread.v2"}}, correlation_key="retest:x")
 
 
 def test_a_test_item_may_always_notify_the_accounts_own_chat(monkeypatch):
@@ -746,10 +734,6 @@ def test_an_item_without_an_agent_or_user_sends_nothing():
     import asyncio
 
     with pytest.raises(NotifyError, match="no agent"):
-        asyncio.run(
-            notify_mod._send_teams_dm(
-                _item("done", created_by_agent_id=None, owner_agent_id=None), SPEC, "x"
-            )
-        )
+        asyncio.run(notify_mod._send_teams_dm(_item("done", created_by_agent_id=None, owner_agent_id=None), SPEC, "x"))
     with pytest.raises(NotifyError, match="no user"):
         asyncio.run(notify_mod._resolve_integration(None, _item("done", user_id=None), "x"))

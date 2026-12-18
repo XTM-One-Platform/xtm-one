@@ -58,10 +58,7 @@ def upgrade() -> None:
     set_lock_timeout(conn)
     # 4. Guarded, constant-default (metadata-only) DDL.
     for column in missing:
-        op.execute(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} "
-            "BOOLEAN NOT NULL DEFAULT true"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT true")
 
 
 def downgrade() -> None:

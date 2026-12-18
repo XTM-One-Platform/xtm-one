@@ -453,10 +453,7 @@ class TestATakeBackOnItsWorkersWord:
         context = {"resumes": lost}
         attempt = assignment_run_resume.MAX_RESUMES + 1
         assert assignment_run_resume.resume_refused(context, attempt=attempt) is not None
-        assert (
-            assignment_run_resume.resume_refused(context, attempt=attempt, taken_back_on_its_word=True)
-            is None
-        )
+        assert assignment_run_resume.resume_refused(context, attempt=attempt, taken_back_on_its_word=True) is None
 
 
 def test_the_execution_has_room_for_every_wordless_resume():

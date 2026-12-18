@@ -130,7 +130,9 @@ async def test_the_tree_lists_files_following_links_inside_the_workspace_only(co
 async def test_a_prefix_naming_one_installed_file_is_its_own_tree(container, api):
     workspace = _workspace()
     await _hold(workspace)
-    tree, _sandbox = await installed.list_tree(workspace, "co/frontend/node_modules/lib/dist/index.d.ts", sandbox_api=api)
+    tree, _sandbox = await installed.list_tree(
+        workspace, "co/frontend/node_modules/lib/dist/index.d.ts", sandbox_api=api
+    )
     assert tree.exists
     assert [p for p, _s in tree.files] == ["co/frontend/node_modules/lib/dist/index.d.ts"]
     with pytest.raises(installed.InstalledUnavailableError, match="not in the workspace"):
@@ -140,11 +142,15 @@ async def test_a_prefix_naming_one_installed_file_is_its_own_tree(container, api
 async def test_a_file_is_read_alone_and_nothing_enters_the_manifest(container, api):
     workspace = _workspace()
     await _hold(workspace)
-    data = await installed.read_file(workspace, "co/frontend/node_modules/lib/dist/index.d.ts", max_bytes=MB, sandbox_api=api)
+    data = await installed.read_file(
+        workspace, "co/frontend/node_modules/lib/dist/index.d.ts", max_bytes=MB, sandbox_api=api
+    )
     assert data.startswith(b"export declare function needle")
     assert await workspace.entries(refresh=True) == {}
     with pytest.raises(FileNotFoundError):
-        await installed.read_file(workspace, "co/frontend/node_modules/escape/secret.txt", max_bytes=MB, sandbox_api=api)
+        await installed.read_file(
+            workspace, "co/frontend/node_modules/escape/secret.txt", max_bytes=MB, sandbox_api=api
+        )
 
 
 async def test_no_live_container_names_the_install_check(api):
@@ -206,7 +212,11 @@ async def _tools() -> tuple[CompositeToolExecutor, WorkspaceSession]:
 async def test_grep_on_node_modules_answers_lines_from_the_container(store, container):
     composite, session = await _tools()
     grep = await composite.execute_tool(
-        ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "co/frontend/node_modules/lib/dist"})
+        ToolCall(
+            id="g",
+            name="sandbox_grep",
+            arguments={"pattern": "needle", "path_prefix": "co/frontend/node_modules/lib/dist"},
+        )
     )
     assert not grep.is_error, grep.content
     assert "workspace/co/frontend/node_modules/lib/dist/index.d.ts:1: export declare function needle" in grep.content
@@ -260,7 +270,11 @@ async def test_grep_on_one_installed_file_answers_its_lines(store, container):
 async def test_read_file_on_node_modules_answers_a_window(store, container):
     composite, _session = await _tools()
     read = await composite.execute_tool(
-        ToolCall(id="r", name="sandbox_read_file", arguments={"path": "co/frontend/node_modules/lib/dist/index.d.ts", "offset_line": 2})
+        ToolCall(
+            id="r",
+            name="sandbox_read_file",
+            arguments={"path": "co/frontend/node_modules/lib/dist/index.d.ts", "offset_line": 2},
+        )
     )
     assert not read.is_error, read.content
     assert "export const other = 1;" in read.content
@@ -317,7 +331,9 @@ async def _tools_without_container() -> tuple[CompositeToolExecutor, WorkspaceSe
 async def test_grep_with_no_live_container_answers_the_install_call_not_an_error(store, container):
     composite, _session = await _tools_without_container()
     grep = await composite.execute_tool(
-        ToolCall(id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "co/frontend/node_modules/lib"})
+        ToolCall(
+            id="g", name="sandbox_grep", arguments={"pattern": "needle", "path_prefix": "co/frontend/node_modules/lib"}
+        )
     )
     assert not grep.is_error, grep.content
     assert 'Run first: sandbox_run_command(checkout="co", check="frontend-install")' in grep.content
@@ -334,7 +350,9 @@ async def test_read_file_with_no_live_container_answers_the_install_call_not_an_
 
 async def test_a_path_outside_installed_trees_keeps_the_workspace_answer(store, container):
     composite, _session = await _tools()
-    read = await composite.execute_tool(ToolCall(id="r", name="sandbox_read_file", arguments={"path": "co/frontend/src/a.ts"}))
+    read = await composite.execute_tool(
+        ToolCall(id="r", name="sandbox_read_file", arguments={"path": "co/frontend/src/a.ts"})
+    )
     assert read.is_error and "is not in the workspace" in read.content
     outline = await composite.execute_tool(
         ToolCall(id="o", name="sandbox_outline", arguments={"path": "co/frontend/src/a.ts"})

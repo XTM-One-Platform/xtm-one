@@ -84,7 +84,9 @@ async def _judge(llm: object, model: str, passage: str, items: list[str]) -> lis
     native = build_native_structured_output(llm, _SCHEMA)
     if native is not None:
         kwargs["structured_output"] = native
-    response = await llm.chat([ChatMessage(role="system", content=_SYSTEM), ChatMessage(role="user", content=user)], **kwargs)  # type: ignore[attr-defined]
+    response = await llm.chat(  # type: ignore[attr-defined]
+        [ChatMessage(role="system", content=_SYSTEM), ChatMessage(role="user", content=user)], **kwargs
+    )
     parsed, _ = validate_and_parse(response.content or "", _SCHEMA)
     verdicts = {v.get("id"): bool(v.get("supported")) for v in (parsed or {}).get("verdicts", [])}
     return [verdicts.get(f"I{i}", False) for i in range(len(items))]
@@ -93,10 +95,16 @@ async def _judge(llm: object, model: str, passage: str, items: list[str]) -> lis
 async def run(args: argparse.Namespace) -> None:
     folder = Path(args.run)
     rescored = json.loads((folder / args.rescored).read_text())
-    passages = {json.loads(line)["id"]: json.loads(line)["text"] for line in Path(args.passages).read_text().splitlines() if line.strip()}
+    passages = {
+        json.loads(line)["id"]: json.loads(line)["text"]
+        for line in Path(args.passages).read_text().splitlines()
+        if line.strip()
+    }
     llm = _provider(args.provider)
     gate = asyncio.Semaphore(args.parallel)
-    totals = {key: {"tp": 0, "fp": 0, "supported": 0} for key in ("stix.entity_prf.aligned", "stix.relationship_prf.aligned")}
+    totals = {
+        key: {"tp": 0, "fp": 0, "supported": 0} for key in ("stix.entity_prf.aligned", "stix.relationship_prf.aligned")
+    }
 
     async def one(document: dict) -> None:
         for key in totals:

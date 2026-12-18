@@ -98,9 +98,7 @@ def _same_instant(a: datetime | None, b: datetime | None) -> bool:
     return a.replace(tzinfo=a.tzinfo or UTC) == b.replace(tzinfo=b.tzinfo or UTC)
 
 
-async def store_refreshed_session(
-    profile_id: str, state: dict, probe: Any, *, saved_at: datetime | None
-) -> bool:
+async def store_refreshed_session(profile_id: str, state: dict, probe: Any, *, saved_at: datetime | None) -> bool:
     """Save *state* as the profile's session when it still holds the one saved at *saved_at*.
 
     ``False`` when the profile is gone or a newer session was saved since:
@@ -108,9 +106,7 @@ async def store_refreshed_session(
     """
     async with async_session() as db:
         profile = (
-            await db.execute(
-                select(BrowserProfile).where(BrowserProfile.id == uuid.UUID(profile_id)).with_for_update()
-            )
+            await db.execute(select(BrowserProfile).where(BrowserProfile.id == uuid.UUID(profile_id)).with_for_update())
         ).scalar_one_or_none()
         if profile is None or not _same_instant(profile.session_saved_at, saved_at):
             return False
@@ -148,7 +144,9 @@ def scoped_state(captured: Any, hosts: frozenset[str], start_url: str) -> dict:
     from app.services.browser_profiles.browser import SESSION_STORAGE_KEY, origin_of
 
     state = captured.state or {}
-    cookies = [c for c in state.get("cookies") or [] if isinstance(c, dict) and _host_in(str(c.get("domain") or ""), hosts)]
+    cookies = [
+        c for c in state.get("cookies") or [] if isinstance(c, dict) and _host_in(str(c.get("domain") or ""), hosts)
+    ]
     origins = [
         o
         for o in state.get("origins") or []
@@ -168,9 +166,7 @@ async def _store_saved_session(profile_id: str, state: dict, probe: Any, message
     """
     async with async_session() as db:
         profile = (
-            await db.execute(
-                select(BrowserProfile).where(BrowserProfile.id == uuid.UUID(profile_id)).with_for_update()
-            )
+            await db.execute(select(BrowserProfile).where(BrowserProfile.id == uuid.UUID(profile_id)).with_for_update())
         ).scalar_one_or_none()
         if profile is None:
             return None
@@ -285,7 +281,9 @@ async def save_browser_session(profile: BrowserProfile, captured: Any, *, access
             f"The session does not open the application: {profile.start_url} landed on {probe.url or 'nothing'} "
             f"({probe.reason}). Nothing was saved: finish the sign-in in the browser, then save again."
         )
-    who = "their General Assistant" if access.via == VIA_GENERAL_ASSISTANT else f"agent {access.agent_name or ''}".strip()
+    who = (
+        "their General Assistant" if access.via == VIA_GENERAL_ASSISTANT else f"agent {access.agent_name or ''}".strip()
+    )
     saved_at = await _store_saved_session(str(profile.id), state, probe, f"Session saved from the browser of {who}")
     if saved_at is None:
         raise ProfileSessionError(f"The browser profile '{profile.name}' no longer exists.")
@@ -398,7 +396,9 @@ async def open_profile_session(profile: BrowserProfile, *, access: ProfileAccess
                     )
                 state = "could not be checked" if down else "is not signed in"
                 hint = UNAVAILABLE_HINT if down else sign_in_hint
-                raise ProfileSessionError(f"The browser profile '{profile.name}' {state} ({exc}{problem}). {hint}") from None
+                raise ProfileSessionError(
+                    f"The browser profile '{profile.name}' {state} ({exc}{problem}). {hint}"
+                ) from None
     except BaseException:
         await stack.aclose()
         raise

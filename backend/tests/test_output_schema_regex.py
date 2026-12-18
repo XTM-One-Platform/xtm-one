@@ -249,7 +249,9 @@ def test_the_quick_searches_of_a_large_output_never_exhaust_the_budget(monkeypat
 
 def test_the_terminal_check_stops_at_the_first_error_as_validate_did():
     schema = _object({"a": {"type": "integer"}, "b": {"type": "integer"}})
-    errors = output_schema_errors(output_schema_validator(schema, jsonschema.Draft202012Validator), {"a": "x", "b": "y"}, limit=1)
+    errors = output_schema_errors(
+        output_schema_validator(schema, jsonschema.Draft202012Validator), {"a": "x", "b": "y"}, limit=1
+    )
     assert [e.message for e in errors] == ["'x' is not of type 'integer'"]
     assert _terminal({"a": "x", "b": "y"}, schema).detail.startswith("'x' is not of type 'integer'\n")
 
@@ -368,7 +370,10 @@ def test_a_catastrophic_owner_pattern_cannot_hold_the_worker():
             "output": {_LONG: 1},
         },
         # Each search runs to its own bound: together they stop at the budget.
-        {"schema": {"type": "array", "items": {"type": "string", "pattern": "^(a|aa)+$"}}, "output": ["a" * 60 + "!"] * 50},
+        {
+            "schema": {"type": "array", "items": {"type": "string", "pattern": "^(a|aa)+$"}},
+            "output": ["a" * 60 + "!"] * 50,
+        },
     ]
     done = subprocess.run(  # noqa: S603 - the interpreter running this test, with a fixed script
         [sys.executable, "-c", _CHILD],
@@ -420,8 +425,22 @@ def test_the_seeded_identifier_patterns_accept_exactly_what_they_accepted(old):
             text = "".join(chars)
             assert bool(re.search(new, text)) == bool(re.search(old, text)), text
     for text in (
-        "indicator", "x-mitre-tactic", "ipv4-addr", "x509-certificate", "a-", "a--b", "-a", "A", "a_b",
-        "x-acme-ext", "extension-definition--ext", "a-ext", "ext", "1a", "a-b-c-d-e-f-g-h-", "a\n",
+        "indicator",
+        "x-mitre-tactic",
+        "ipv4-addr",
+        "x509-certificate",
+        "a-",
+        "a--b",
+        "-a",
+        "A",
+        "a_b",
+        "x-acme-ext",
+        "extension-definition--ext",
+        "a-ext",
+        "ext",
+        "1a",
+        "a-b-c-d-e-f-g-h-",
+        "a\n",
     ):
         assert bool(re.search(new, text)) == bool(re.search(old, text)), text
 

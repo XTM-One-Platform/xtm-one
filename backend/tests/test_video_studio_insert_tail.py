@@ -168,7 +168,9 @@ class _Render:
                     kept[tone] = str(path)
                 audit.setdefault("blend", {})[n] = kept
 
-    def gate(self, frames: range, *, frame_range: tuple[int, int] | None = None, blends: bool = True) -> insert_checks.PresenceGate:
+    def gate(
+        self, frames: range, *, frame_range: tuple[int, int] | None = None, blends: bool = True
+    ) -> insert_checks.PresenceGate:
         """The presence gate over the encoded *frames*, as a render or a preview of *frame_range* reads its own MP4 - each
         frame blending an insert unblended with its scene painted black and white, unless *blends* is off (a segment
         drawn earlier)."""
@@ -177,7 +179,9 @@ class _Render:
         with tempfile.TemporaryDirectory() as folder:
             if blends:
                 self.keep_blends(frames, folder)
-            gate = insert_checks.PresenceGate(self.audits, placed, self.document, self.inserts, fps=FPS, frame_range=frame_range)
+            gate = insert_checks.PresenceGate(
+                self.audits, placed, self.document, self.inserts, fps=FPS, frame_range=frame_range
+            )
             for n, picture in encoded.items():
                 gate.read(n, picture, {need: self.sources[need[0]] for need in gate.needs(n)})
         return gate
@@ -214,7 +218,14 @@ def test_f31_an_insert_running_past_its_scene_is_on_the_scene_s_last_painted_fra
 def test_the_planner_shows_an_insert_running_past_its_scene_to_the_scene_s_end_after_the_beat_lengthened_it():
     """The 8.0 s scene of revision 125 played 8.2 s: its cut moved onto the music's beat after its inserts were planned."""
     clip = "00000000-0000-0000-0000-00000000c11b"
-    insert = {"type": "screen_insert", "source": {"clip_id": clip}, "quad": QUAD, "start": 0, "duration": 14, "key": {"color": "green"}}
+    insert = {
+        "type": "screen_insert",
+        "source": {"clip_id": clip},
+        "quad": QUAD,
+        "start": 0,
+        "duration": 14,
+        "key": {"color": "green"},
+    }
     spec = parse_video_spec(
         validate_video_spec(
             {
@@ -319,10 +330,19 @@ def test_f34_a_surface_in_the_bezel_s_colour_under_a_declared_insert_is_an_inser
     result = gate.result()
     (finding, _proof), *_rest = [hit for hit in result.findings if hit[0].data["insert"] == key_of("a")]
     assert finding.kind == INSERT_MISSING and finding.data["why"] == "flat" and finding.data["gate"] == "presence"
-    assert finding.data["frame"] in tail and finding.message.startswith(f"insert missing at t={insert_checks.clock(finding.data['frame'] / FPS)}: ")
-    assert finding.data["colour"].startswith("#") and f"on frame {finding.data['frame']} of the encoded video" in finding.message
+    assert finding.data["frame"] in tail and finding.message.startswith(
+        f"insert missing at t={insert_checks.clock(finding.data['frame'] / FPS)}: "
+    )
+    assert (
+        finding.data["colour"].startswith("#")
+        and f"on frame {finding.data['frame']} of the encoded video" in finding.message
+    )
     # Said as a finding of its report, never "drawn on every one".
-    report = next(r for r in insert_checks.reports(render_.audits, placed, fps=FPS, presence=result.by_key) if r["key"] == key_of("a"))
+    report = next(
+        r
+        for r in insert_checks.reports(render_.audits, placed, fps=FPS, presence=result.by_key)
+        if r["key"] == key_of("a")
+    )
     lines = [m.line() for m in insert_checks.classify(report, {INSERT_MISSING})]
     assert not any(line.endswith("drawn on every one") for line in lines)
     assert any(line.startswith("finding (insert_missing): its source missing from") for line in lines)
@@ -332,7 +352,9 @@ def test_the_joins_line_says_the_frames_measured_and_the_residual_key_alone():
     """The joins line says the frames its layer was measured on there and the residual key it left: what the
     encoded frames showed is the presence line's, never said twice."""
     report = {"joins": {"frames": 4, "residual_key": 0.0}}
-    joins_line = "on its scene's joins with the scenes beside it: 4 frame(s) measured, residual key 0.00% of the quad at most"
+    joins_line = (
+        "on its scene's joins with the scenes beside it: 4 frame(s) measured, residual key 0.00% of the quad at most"
+    )
 
     def said(r: dict) -> list[str]:
         return [m.text for m in insert_checks.classify(r) if "joins with the scenes beside it" in m.text]
@@ -340,7 +362,12 @@ def test_the_joins_line_says_the_frames_measured_and_the_residual_key_alone():
     present = {"frames": 20, "missing": 0, "unjudged": 0, "joins": 4, "joins_missing": 0}
     lost = {**present, "missing": 2, "joins_missing": 1, "first_missing": 1.9}
     read = {**report["joins"], "read": {"present": [[1.942, 2.025]], "missing": [[1.9, 1.9]]}}
-    for shown in (report, {"joins": read, "presence": present}, {"joins": read, "presence": lost}, {**report, "presence": lost}):
+    for shown in (
+        report,
+        {"joins": read, "presence": present},
+        {"joins": read, "presence": lost},
+        {**report, "presence": lost},
+    ):
         assert said(shown) == [joins_line]
     # Its source missing there is its presence line's.
     lines = [m.text for m in insert_checks.classify({"joins": read, "presence": lost})]
@@ -389,7 +416,14 @@ def test_an_insert_running_to_its_end_never_fades_out_and_one_ending_inside_its_
 
 
 def test_one_clock_t1_held_and_a_video_s_last_held_frame_move_to_the_painted_length():
-    video = {"t0": 0.0, "t1": 8.0, "to_end": True, "keyed": True, "quad": QUAD, "time_map": [[0.0, 0.0], [4.0, 4.0], [8.0, 4.0]]}
+    video = {
+        "t0": 0.0,
+        "t1": 8.0,
+        "to_end": True,
+        "keyed": True,
+        "quad": QUAD,
+        "time_map": [[0.0, 0.0], [4.0, 4.0], [8.0, 4.0]],
+    }
     inside = {"t0": 0.0, "t1": 3.0, "keyed": True, "quad": [[0.6, 0.1], [0.9, 0.1], [0.9, 0.4], [0.6, 0.4]]}
     timeline.hold_surfaces([video, inside], 8.2)
     assert video["t1"] == 8.2 and video["held"] == [0.0, 8.2] and video["time_map"][-1] == [8.2, 4.0]
@@ -424,8 +458,12 @@ async def test_the_frame_server_and_the_page_keep_every_frame_that_paints_past_t
     path, wall = tmp_path / "ui.png", tmp_path / "wall.png"
     text_ui((40, 46, 60)).save(path)
     Image.fromarray(booth(seed=7)).save(wall)
-    insert = InsertSource(str(path), "image", tuple(tuple(p) for p in QUAD), footage=Footage(str(wall), "image", key="backdrop/a"))
-    server = compositor.FrameServer(compositor.CompositorAssets(inserts={"insert/a.0": insert}), "<html></html>", whole={"insert/a.0": (0, 53)})
+    insert = InsertSource(
+        str(path), "image", tuple(tuple(p) for p in QUAD), footage=Footage(str(wall), "image", key="backdrop/a")
+    )
+    server = compositor.FrameServer(
+        compositor.CompositorAssets(inserts={"insert/a.0": insert}), "<html></html>", whole={"insert/a.0": (0, 53)}
+    )
     for url in (
         "insert/a.0/0.png?w=480&h=270&n=10&v=1000",  # whole, as it must be
         "insert/a.0/0.png?w=480&h=270&n=50&v=0",  # the bezel's colour inside the span it shows whole on
@@ -439,7 +477,9 @@ async def test_the_frame_server_and_the_page_keep_every_frame_that_paints_past_t
     assert taken["50"] == {"why": "partly_shown", "visibility": 0.0} and taken["53"] == {"why": "painted_past"}
     document = clip_document([("a", 0.0, 2.2, 2.0, "cut", 0.0), ("b", 2.2, 4.2, 2.0, "cut", 0.0)])
     placed = insert_checks.placed_inserts(document, {"insert/a.0": insert})
-    (finding,) = insert_checks.overruns({"insert/a.0": {"overrun": {int(n): v for n, v in taken.items()}}}, placed, document, fps=FPS)
+    (finding,) = insert_checks.overruns(
+        {"insert/a.0": {"overrun": {int(n): v for n, v in taken.items()}}}, placed, document, fps=FPS
+    )
     assert finding.kind == INSERT_MISSING and finding.data["frame"] == 50 and finding.data["frames"] == 3
     assert (finding.data["length"], finding.data["painted_end"]) == (2.2, 2.2)
     assert "scene a, length 2.200 s, painted end 2.200 s" in finding.message

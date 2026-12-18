@@ -77,9 +77,7 @@ async def _seed(
         db.add_all([kb, other])
         await db.flush()
         doomed = [_document(kb, source_type) for _ in range(deleted)]
-        survivors = [
-            _document(kb if kept_in_same_kb else other, kept_source_type or source_type) for _ in range(kept)
-        ]
+        survivors = [_document(kb if kept_in_same_kb else other, kept_source_type or source_type) for _ in range(kept)]
         db.add_all([*doomed, *survivors])
         await db.commit()
     world = World(user=user, kb=kb, deleted={str(d.id) for d in doomed}, kept={str(d.id) for d in survivors})
@@ -113,9 +111,7 @@ async def _seed_one_document(sessions):
 
 async def _rest_delete_document(scratch: ScratchDatabase, world: World) -> None:
     async with scratch.sessions() as db:
-        await kb_api.delete_document(
-            kb_id=str(world.kb.id), doc_id=world.target, user=world.user, db=db, _ai_gate=None
-        )
+        await kb_api.delete_document(kb_id=str(world.kb.id), doc_id=world.target, user=world.user, db=db, _ai_gate=None)
 
 
 async def _seed_force_resync(sessions):

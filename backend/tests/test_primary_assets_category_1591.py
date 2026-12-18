@@ -34,7 +34,11 @@ def test_the_old_name_answers_nothing() -> None:
 def test_the_1591_migration_renames_in_place_and_back() -> None:
     module = _load("p1591primcat01")
     old = "crown" + "_jewels"
-    assert module.rename_list(["software", old, "pirs"], old, "primary_assets") == ["software", "primary_assets", "pirs"]
+    assert module.rename_list(["software", old, "pirs"], old, "primary_assets") == [
+        "software",
+        "primary_assets",
+        "pirs",
+    ]
     assert module.rename_list([old, "primary_assets"], old, "primary_assets") == ["primary_assets"]
 
 

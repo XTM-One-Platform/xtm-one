@@ -154,13 +154,9 @@ def json_field_accuracy(
         return _empty_answer([], [])
 
     try:
-        fields, pairings = _score_node(
-            reference, prediction, schema, policy, "", 1.0, _Budget(root=schema)
-        )
+        fields, pairings = _score_node(reference, prediction, schema, policy, "", 1.0, _Budget(root=schema))
     except _TooDeepError as exc:
-        return _skipped(
-            "nesting_too_deep", {"depth": exc.depth, "max_depth": MAX_FIELD_DEPTH}
-        )
+        return _skipped("nesting_too_deep", {"depth": exc.depth, "max_depth": MAX_FIELD_DEPTH})
     except _PairingTooLargeError as exc:
         sizes: dict[str, JSONValue] = {
             "reference_entries": exc.reference_count,
@@ -175,9 +171,7 @@ def json_field_accuracy(
             expected = json_field_accuracy(reference, reference, policy, schema)
             if expected.detail.get("reason") != "pairing_input_too_large":
                 # It would have fit: the answer's fault.
-                return unreadable_answer(
-                    expected, {"reason": "prediction_too_many_entries", **sizes}
-                )
+                return unreadable_answer(expected, {"reason": "prediction_too_many_entries", **sizes})
         return _skipped("pairing_input_too_large", sizes)
 
     scorable = [field for field in fields if field.score is not None]
@@ -241,9 +235,7 @@ def _score_node(
 
     if mode is FieldMode.object_list and _is_list(reference):
         if _is_list(prediction):
-            return _score_object_list(
-                reference, prediction, schema, policy, pointer, weight, budget
-            )
+            return _score_object_list(reference, prediction, schema, policy, pointer, weight, budget)
         return _leaves(reference, schema, policy, pointer, factor, "missing", budget.root), []
 
     score = score_value(mode, reference, prediction, pointer, policy)
@@ -289,10 +281,7 @@ def _score_object_list(
     """Pair entries for the most credit, then count each entry as its leaves."""
     reference_count, prediction_count = len(reference), len(prediction)
     budget.pairs_scored += reference_count * prediction_count
-    if (
-        entry_product_exceeded(reference_count, prediction_count)
-        or budget.pairs_scored > MAX_PAIRS_SCORED
-    ):
+    if entry_product_exceeded(reference_count, prediction_count) or budget.pairs_scored > MAX_PAIRS_SCORED:
         raise _PairingTooLargeError(reference_count, prediction_count, budget.pairs_scored)
     if not reference_count and not prediction_count:
         return [FieldScore(pointer, FieldMode.object_list, 1.0, weight, "matched")], []
@@ -318,10 +307,7 @@ def _score_object_list(
 
     # Only each pair's credit and counted weight are kept; the chosen pairs are scored
     # again for their fields, so memory stays at one entry's fields.
-    stats = [
-        [_stats(score_pair(i, j, budget)[0]) for j in range(prediction_count)]
-        for i in range(reference_count)
-    ]
+    stats = [[_stats(score_pair(i, j, budget)[0]) for j in range(prediction_count)] for i in range(reference_count)]
     missed = [
         _leaves(
             entry,
@@ -399,10 +385,7 @@ def _pairing_objective(
     pairing decides the denominator too. Its saving breaks credit ties only: scaled below
     1e-9, it never outweighs a credit difference, so the score does not depend on order.
     """
-    savings = [
-        [missed[i] + extra[j] - counted for j, (_, counted) in enumerate(row)]
-        for i, row in enumerate(stats)
-    ]
+    savings = [[missed[i] + extra[j] - counted for j, (_, counted) in enumerate(row)] for i, row in enumerate(stats)]
     scale = 1e-9 / (1.0 + max((abs(saving) for row in savings for saving in row), default=0.0))
     return [
         [credit + scale * saving for (credit, _), saving in zip(row, saved, strict=True)]
@@ -476,19 +459,13 @@ def _stats(fields: Sequence[FieldScore]) -> tuple[float, float]:
 def _scored_whole(value: object, pointer: str, policy: ComparisonPolicy) -> bool:
     """An object the author gave a mode is scored whole, under it."""
     mode = policy.field_mode(pointer)
-    return (
-        isinstance(value, Mapping)
-        and mode is not None
-        and mode not in (FieldMode.excluded, FieldMode.object_list)
-    )
+    return isinstance(value, Mapping) and mode is not None and mode not in (FieldMode.excluded, FieldMode.object_list)
 
 
 # --- Reporting -------------------------------------------------------------------------
 
 
-def _breakdown(
-    fields: list[FieldScore], pairings: list[JSONValue]
-) -> dict[str, JSONValue]:
+def _breakdown(fields: list[FieldScore], pairings: list[JSONValue]) -> dict[str, JSONValue]:
     """Build the ``detail`` payload.
 
     The five status lists (``correct``, ``incorrect``, ``missing``, ``extra``,
@@ -507,11 +484,7 @@ def _breakdown(
 
     for field in sorted(fields, key=lambda f: f.pointer):
         pointer = _normalize_root(field.pointer)
-        bucket = (
-            ("correct" if field.score == 1.0 else "incorrect")
-            if field.status == "matched"
-            else field.status
-        )
+        bucket = ("correct" if field.score == 1.0 else "incorrect") if field.status == "matched" else field.status
         by_status[bucket].append(pointer)
         per_field.append(
             {
@@ -529,9 +502,7 @@ def _breakdown(
         "incorrect": by_status["incorrect"],
         "correct": by_status["correct"],
         "excluded": by_status["excluded"],
-        "exact_object_match": not (
-            by_status["missing"] or by_status["extra"] or by_status["incorrect"]
-        ),
+        "exact_object_match": not (by_status["missing"] or by_status["extra"] or by_status["incorrect"]),
         "per_field": per_field,
     }
     if pairings:
@@ -555,25 +526,19 @@ def _empty_answer(fields: list[FieldScore], pairings: list[JSONValue]) -> ScoreR
 
 
 def _author_excluded(field: FieldScore, policy: ComparisonPolicy) -> bool:
-    return (
-        field.mode is FieldMode.excluded or policy.is_ignored(field.pointer) or field.weight == 0
-    )
+    return field.mode is FieldMode.excluded or policy.is_ignored(field.pointer) or field.weight == 0
 
 
 def _skipped(reason: str, extra: Mapping[str, JSONValue]) -> ScoreResult:
     detail: dict[str, JSONValue] = {"reason": reason}
     detail.update(extra)
-    return ScoreResult(
-        status=MetricStatus.skipped, value=None, detail=detail, metadata=_META
-    )
+    return ScoreResult(status=MetricStatus.skipped, value=None, detail=detail, metadata=_META)
 
 
 # --- Helpers ---------------------------------------------------------------------------
 
 
-def _properties(
-    schema: Mapping[str, Any] | None, root: Mapping[str, Any] | None, value: object
-) -> Mapping[str, Any]:
+def _properties(schema: Mapping[str, Any] | None, root: Mapping[str, Any] | None, value: object) -> Mapping[str, Any]:
     """The properties ``value`` is scored under: of its shape, or of the branch it matches
     when the object is declared of several shapes."""
     schema = entry_schema(schema, value, root)
@@ -583,9 +548,7 @@ def _properties(
     return declared if isinstance(declared, Mapping) else {}
 
 
-def _item_schema(
-    schema: Mapping[str, Any] | None, root: Mapping[str, Any] | None
-) -> Mapping[str, Any] | None:
+def _item_schema(schema: Mapping[str, Any] | None, root: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     schema = resolve_schema(schema, root)
     declared = resolve_schema(schema.get("items"), root) if isinstance(schema, Mapping) else None
     return declared if isinstance(declared, Mapping) else None

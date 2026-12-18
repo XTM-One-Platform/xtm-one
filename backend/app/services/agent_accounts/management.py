@@ -150,9 +150,7 @@ async def owner_of(db: AsyncSession, account: AgentAccount, caller: User) -> Use
     return owner
 
 
-async def load_account(
-    db: AsyncSession, account_id: str | uuid.UUID, user: User, *, is_admin: bool
-) -> AgentAccount:
+async def load_account(db: AsyncSession, account_id: str | uuid.UUID, user: User, *, is_admin: bool) -> AgentAccount:
     """The account, for its owner or (*is_admin*) an administrator; anyone else gets the unknown id's 404."""
     query = select(AgentAccount).where(AgentAccount.id == _id(account_id, NOT_FOUND))
     if not is_admin:
@@ -169,7 +167,9 @@ async def _visible_integration(db: AsyncSession, owner: User, integration_id: uu
     groups = await get_user_group_ids(db, owner.id)
     return (
         await db.execute(
-            select(Integration).where(Integration.id == integration_id, user_visible_filter(Integration, owner.id, groups))
+            select(Integration).where(
+                Integration.id == integration_id, user_visible_filter(Integration, owner.id, groups)
+            )
         )
     ).scalar_one_or_none()
 
@@ -288,9 +288,7 @@ async def claim(
         if external_id is None and integration_id is not None:
             identity = await read_identity(db, provider, owner_id=owner_id, integration_id=integration_id)
             external_id = identity.external_id if identity else None
-        operator = await operator_of(
-            db, provider.key, external_id, excluding=excluding, integration_id=integration_id
-        )
+        operator = await operator_of(db, provider.key, external_id, excluding=excluding, integration_id=integration_id)
     if operator is not None:
         raise AccountRefusedError(409, operator.message(provider.label, caller.id))
     return identity
@@ -404,12 +402,18 @@ async def serialize(db: AsyncSession, accounts: list[AgentAccount], caller: User
     }
     agent_ids = {a.agent_id for a in accounts if a.agent_id}
     owner_ids = {a.user_id for a in accounts}
-    integrations = dict(
-        (await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(integration_ids)))).all()
-    ) if integration_ids else {}
-    agents = dict(
-        (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()
-    ) if agent_ids else {}
+    integrations = (
+        dict(
+            (
+                await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(integration_ids)))
+            ).all()
+        )
+        if integration_ids
+        else {}
+    )
+    agents = (
+        dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()) if agent_ids else {}
+    )
     owners = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_(owner_ids)))).all())
     out = []
     for a in accounts:

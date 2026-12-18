@@ -669,7 +669,9 @@ async def test_workset_follows_the_stored_representation_after_a_toggle(current,
 async def test_workset_is_inexact_when_neither_representation_matches():
     from app.services.workset_read import chunks_for_document
 
-    db = _WorksetDb((PAGE, "ready", 512, 128, "plan.html", "rendered", False, None), ["an unrelated chunk of stored text"])
+    db = _WorksetDb(
+        (PAGE, "ready", 512, 128, "plan.html", "rendered", False, None), ["an unrelated chunk of stored text"]
+    )
 
     resolved = await chunks_for_document(db, uuid.uuid4())
 

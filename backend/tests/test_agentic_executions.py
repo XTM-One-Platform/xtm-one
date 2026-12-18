@@ -70,14 +70,9 @@ def _row_counts(session: _SessionMock) -> dict[tuple[date, str], int]:
     counts.
     """
     params = session.statements[0].compile(dialect=postgresql.dialect()).params
-    indices = sorted(
-        int(key[len("day_m"):]) for key in params if key.startswith("day_m")
-    )
+    indices = sorted(int(key[len("day_m") :]) for key in params if key.startswith("day_m"))
     suffixes = [f"_m{i}" for i in indices] if indices else [""]
-    return {
-        (params[f"day{sfx}"], params[f"source{sfx}"]): params[f"count{sfx}"]
-        for sfx in suffixes
-    }
+    return {(params[f"day{sfx}"], params[f"source{sfx}"]): params[f"count{sfx}"] for sfx in suffixes}
 
 
 # ---------------------------------------------------------------------------
@@ -146,9 +141,7 @@ async def test_record_increments_and_sets_ttl():
 
 async def test_record_never_raises_on_redis_failure():
     """Accounting must never be able to fail the execution it measures."""
-    with patch.object(
-        agex, "redis_client", AsyncMock(side_effect=RuntimeError("redis down"))
-    ):
+    with patch.object(agex, "redis_client", AsyncMock(side_effect=RuntimeError("redis down"))):
         # Must return normally, not raise.
         assert await agex.record_agentic_execution(agex.SOURCE_AGENT_CHAT) is None
 
@@ -294,7 +287,5 @@ async def test_refund_decrements_the_same_day_key_floored_at_zero():
 
 async def test_refund_never_raises_on_redis_failure():
     """Like the recorder, the refund must never raise into the caller."""
-    with patch.object(
-        agex, "redis_client", AsyncMock(side_effect=RuntimeError("redis down"))
-    ):
+    with patch.object(agex, "redis_client", AsyncMock(side_effect=RuntimeError("redis down"))):
         assert await agex.refund_agentic_execution(agex.SOURCE_AGENT_CHAT) is None

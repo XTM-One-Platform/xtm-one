@@ -296,9 +296,7 @@ class MixReport:
         return out
 
 
-def _pace_problems(
-    pace: ScenePace, scene_id: str, span: tuple[float, float], offset: float
-) -> list[MixProblem]:
+def _pace_problems(pace: ScenePace, scene_id: str, span: tuple[float, float], offset: float) -> list[MixProblem]:
     """The pace findings of one narration, judged cue by cue (a scene said in cues) or whole: slow from
     :data:`PACE_MIN_WORDS` words on; fast over speed 1.0 on any cue, and at speed 1.0 or under only on a cue (or a
     narration said whole) of :data:`PACE_FAST_MIN_SECONDS` voiced seconds or more, the voice's own rate on a short cue
@@ -457,7 +455,9 @@ def analyse(
         seam, correlation = loop
         if offset - 0.05 <= seam <= shown_end + 0.05:
             shown_seam = seam - offset
-            heard = f"the music repeats itself from {clock(seam)} (its opening heard again, correlation {correlation:.2f})"
+            heard = (
+                f"the music repeats itself from {clock(seam)} (its opening heard again, correlation {correlation:.2f})"
+            )
             problems.append(
                 MixProblem(
                     "loop_seam",

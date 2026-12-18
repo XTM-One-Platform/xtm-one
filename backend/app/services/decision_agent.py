@@ -148,15 +148,11 @@ def parse_decision_config(config: Any) -> DecisionConfig:
         )
     items = raw.get("choices")
     if not isinstance(items, list):
-        raise DecisionConfigError(
-            'decision.choices must be a list of {"label": ..., "description": ...} objects.'
-        )
+        raise DecisionConfigError('decision.choices must be a list of {"label": ..., "description": ...} objects.')
     choices: dict[str, str] = {}
     for item in items:
         if not isinstance(item, dict):
-            raise DecisionConfigError(
-                'Each decision choice is a {"label": ..., "description": ...} object.'
-            )
+            raise DecisionConfigError('Each decision choice is a {"label": ..., "description": ...} object.')
         label = item.get("label")
         description = item.get("description") or ""
         if not isinstance(label, str) or not _LABEL_RE.match(label):
@@ -174,8 +170,7 @@ def parse_decision_config(config: Any) -> DecisionConfig:
             raise DecisionConfigError(f"The description of decision label '{label}' must be text.")
         if len(description) > MAX_LABEL_DESCRIPTION_CHARS:
             raise DecisionConfigError(
-                f"The description of decision label '{label}' is over "
-                f"{MAX_LABEL_DESCRIPTION_CHARS} characters."
+                f"The description of decision label '{label}' is over {MAX_LABEL_DESCRIPTION_CHARS} characters."
             )
         choices[label] = description.strip()
     if not MIN_DECISION_CHOICES <= len(choices) <= MAX_DECISION_CHOICES:
@@ -197,9 +192,7 @@ def parse_decision_config(config: Any) -> DecisionConfig:
             raise DecisionConfigError("decision.provider_id is not a provider config id.") from None
     output = raw.get("output") or OUTPUT_JSON
     if output not in _OUTPUTS:
-        raise DecisionConfigError(
-            f"decision.output must be one of {', '.join(_OUTPUTS)}; got {output!r}."
-        )
+        raise DecisionConfigError(f"decision.output must be one of {', '.join(_OUTPUTS)}; got {output!r}.")
     if output != OUTPUT_BUNDLE_LABEL:
         # The label settings only mean something on a bundle: kept as stored,
         # never read, so a value left behind by a mode switch blocks nothing.
@@ -211,9 +204,7 @@ def parse_decision_config(config: Any) -> DecisionConfig:
         )
     prefix = raw.get("label_prefix") or ""
     if not isinstance(prefix, str) or not _LABEL_PREFIX_RE.match(prefix):
-        raise DecisionConfigError(
-            "decision.label_prefix must be up to 32 letters, digits, '_', '-', '.' or ':'."
-        )
+        raise DecisionConfigError("decision.label_prefix must be up to 32 letters, digits, '_', '-', '.' or ':'.")
     types_raw = raw.get("label_types") or []
     if not isinstance(types_raw, list) or len(types_raw) > MAX_LABEL_TYPES:
         raise DecisionConfigError(
@@ -331,11 +322,7 @@ async def run_decision_turn(
         if not _label_targets(bundle, cfg.label_types):
             return _error(
                 "The STIX bundle holds no object to label: "
-                + (
-                    f"none of type {', '.join(cfg.label_types)}."
-                    if cfg.label_types
-                    else "it is empty."
-                ),
+                + (f"none of type {', '.join(cfg.label_types)}." if cfg.label_types else "it is empty."),
                 model_called=False,
             )
     truncated = len(text) > MAX_STATE_CHARS
@@ -393,9 +380,7 @@ def _input_bundle(text: str) -> tuple[dict[str, Any], str] | None:
         return None
     document, start, _end = found
     if not (
-        isinstance(document, dict)
-        and document.get("type") == "bundle"
-        and isinstance(document.get("objects"), list)
+        isinstance(document, dict) and document.get("type") == "bundle" and isinstance(document.get("objects"), list)
     ):
         return None
     head = text[:start].strip()

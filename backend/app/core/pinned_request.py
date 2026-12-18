@@ -132,9 +132,7 @@ async def _resolve(host: str, port: int | None, deadline: float | None) -> list[
     loop), bounded like a connect: a name whose resolver never answers
     costs the fetch its connect timeout, not the resolver's own."""
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(resolve_pinned_addresses, host, port), deadline
-        )
+        return await asyncio.wait_for(asyncio.to_thread(resolve_pinned_addresses, host, port), deadline)
     except TimeoutError as exc:
         raise _refusal(f"no DNS answer for {host!r} in {deadline}s", kind="unreachable") from exc
 
@@ -196,9 +194,7 @@ def fetch_ssl_context() -> ssl.SSLContext:
     )
 
 
-def pinned_client(
-    *, timeout: float | httpx.Timeout, headers: dict[str, str] | None = None
-) -> httpx.AsyncClient:
+def pinned_client(*, timeout: float | httpx.Timeout, headers: dict[str, str] | None = None) -> httpx.AsyncClient:
     """The only client :func:`send_pinned` sends with.
 
     Its pool keys connections by address, so none may outlive its request:
@@ -226,11 +222,7 @@ def pinned_client(
 
 def environment_proxy_variables() -> list[str]:
     """The proxy variables set in this process's environment, by name (either case)."""
-    return [
-        name
-        for name in PROXY_VARIABLES
-        if (os.environ.get(name) or os.environ.get(name.lower()) or "").strip()
-    ]
+    return [name for name in PROXY_VARIABLES if (os.environ.get(name) or os.environ.get(name.lower()) or "").strip()]
 
 
 def log_environment_proxy_bypass() -> None:
@@ -248,7 +240,7 @@ def log_environment_proxy_bypass() -> None:
         "Deep Investigation web pages and HTTP sources) do not go through a proxy: they "
         "connect directly to the address the destination policy checked. Give the platform and the "
         "worker direct outbound access to ports 80 and 443 for them; see the deployment "
-        "configuration documentation, section \"Outbound proxy and certificate authorities\".",
+        'configuration documentation, section "Outbound proxy and certificate authorities".',
         " / ".join(names),
     )
 

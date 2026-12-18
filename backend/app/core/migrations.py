@@ -61,9 +61,7 @@ def alembic_server_settings() -> dict[str, str]:
 _ADVISORY_LOCK_POLL_SECONDS = 0.25
 
 
-async def wait_for_advisory_lock(
-    conn, lock_id: int, name: str, *, timeout: float | None = None
-) -> None:
+async def wait_for_advisory_lock(conn, lock_id: int, name: str, *, timeout: float | None = None) -> None:
     """Take the session-level advisory lock *lock_id* by polling for it.
 
     A session blocked in ``SELECT pg_advisory_lock(...)`` runs a statement for
@@ -82,16 +80,12 @@ async def wait_for_advisory_lock(
     """
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
-        got = await conn.execute(
-            text("SELECT pg_try_advisory_lock(:lock_id)"), {"lock_id": lock_id}
-        )
+        got = await conn.execute(text("SELECT pg_try_advisory_lock(:lock_id)"), {"lock_id": lock_id})
         if got.scalar():
             return
         await conn.rollback()
         if deadline is not None and time.monotonic() >= deadline:
-            raise TimeoutError(
-                f"timed out waiting for the {name} lock after {timeout}s"
-            )
+            raise TimeoutError(f"timed out waiting for the {name} lock after {timeout}s")
         await asyncio.sleep(_ADVISORY_LOCK_POLL_SECONDS)
 
 
@@ -163,9 +157,7 @@ async def bootstrap_lock(wait_timeout: float | None = None):
                 # ``asyncio.wait_for``: cancelling mid-wait would leave the
                 # server-side lock wait in place on a connection that is
                 # about to go back to the pool.
-                await wait_for_advisory_lock(
-                    conn, BOOTSTRAP_LOCK_ID, "bootstrap", timeout=wait_timeout
-                )
+                await wait_for_advisory_lock(conn, BOOTSTRAP_LOCK_ID, "bootstrap", timeout=wait_timeout)
             # The lock is held the moment the SELECT returns — track it
             # BEFORE the commit so a failed commit still unlocks in the
             # finally (a pooled connection silently holding the advisory
@@ -247,9 +239,7 @@ async def run_migrations() -> None:
             # operator to fix.
             current_rev: str | None = None
             try:
-                row = await conn.execute(
-                    text("SELECT version_num FROM alembic_version LIMIT 1")
-                )
+                row = await conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
                 current_rev = row.scalar_one_or_none()
                 await conn.commit()
             except Exception as exc:
@@ -377,8 +367,7 @@ async def _create_missing_tables() -> None:
                 _MIGRATION_RETRY_MAX_DELAY,
             )
             logger.warning(
-                "create_all hit transient lock contention (attempt %d/%d): "
-                "%s — retrying in %.1fs",
+                "create_all hit transient lock contention (attempt %d/%d): %s — retrying in %.1fs",
                 attempt,
                 _MIGRATION_MAX_ATTEMPTS,
                 format_exception_message(exc),
@@ -390,8 +379,7 @@ async def _create_missing_tables() -> None:
             return
 
     logger.error(
-        "create_all still failing after %d attempts under sustained lock "
-        "contention: %s",
+        "create_all still failing after %d attempts under sustained lock contention: %s",
         _MIGRATION_MAX_ATTEMPTS,
         last_exc,
         exc_info=last_exc,
@@ -434,10 +422,7 @@ async def _ensure_model_columns() -> None:
                     )
                     continue
                 sync_conn.execute(
-                    sa.text(
-                        f'ALTER TABLE "{table.name}" '
-                        f'ADD COLUMN IF NOT EXISTS "{col.name}" {col_type}'
-                    )
+                    sa.text(f'ALTER TABLE "{table.name}" ADD COLUMN IF NOT EXISTS "{col.name}" {col_type}')
                 )
                 added.append(f"{table.name}.{col.name}")
         return added
@@ -629,9 +614,7 @@ async def _reconcile_pre_squash_revision(current_rev: str) -> None:
         current_rev,
         BASELINE_REVISION,
     )
-    await asyncio.to_thread(
-        command.stamp, _build_alembic_config(), BASELINE_REVISION, purge=True
-    )
+    await asyncio.to_thread(command.stamp, _build_alembic_config(), BASELINE_REVISION, purge=True)
     logger.info(
         "Auto-heal complete — alembic_version re-stamped to the baseline "
         "'%s'; pending migrations (if any) run next; continuing startup "
@@ -651,9 +634,7 @@ async def _apply_pending_migrations() -> None:
     statement_timeouts = 0
     for attempt in range(1, _MIGRATION_MAX_ATTEMPTS + 1):
         try:
-            await asyncio.to_thread(
-                command.upgrade, _build_alembic_config(), "head"
-            )
+            await asyncio.to_thread(command.upgrade, _build_alembic_config(), "head")
         except Exception as exc:
             if not _is_retryable_ddl_lock_error(exc):
                 logger.error("Database migration FAILED: %s", format_exception_message(exc), exc_info=True)
@@ -663,10 +644,7 @@ async def _apply_pending_migrations() -> None:
             last_exc = exc
             if _is_statement_timeout(exc):
                 statement_timeouts += 1
-            if (
-                attempt >= _MIGRATION_MAX_ATTEMPTS
-                or statement_timeouts > _MIGRATION_STATEMENT_TIMEOUT_RETRIES
-            ):
+            if attempt >= _MIGRATION_MAX_ATTEMPTS or statement_timeouts > _MIGRATION_STATEMENT_TIMEOUT_RETRIES:
                 break
             delay = min(
                 _MIGRATION_RETRY_BASE_DELAY * (2 ** (attempt - 1)),
@@ -688,8 +666,7 @@ async def _apply_pending_migrations() -> None:
 
     if statement_timeouts > _MIGRATION_STATEMENT_TIMEOUT_RETRIES:
         logger.error(
-            "Database migration cancelled by a statement timeout on %d "
-            "attempts: %s",
+            "Database migration cancelled by a statement timeout on %d attempts: %s",
             statement_timeouts,
             last_exc,
             exc_info=last_exc,
@@ -705,8 +682,7 @@ async def _apply_pending_migrations() -> None:
             "startup watchdog's report names what it waits on."
         ) from last_exc
     logger.error(
-        "Database migration still failing after %d attempts under "
-        "sustained lock contention: %s",
+        "Database migration still failing after %d attempts under sustained lock contention: %s",
         _MIGRATION_MAX_ATTEMPTS,
         last_exc,
         exc_info=last_exc,
@@ -726,9 +702,7 @@ async def _stamp_head() -> None:
         await asyncio.to_thread(command.stamp, _build_alembic_config(), "head")
     except Exception as exc:
         logger.error("Alembic stamp failed: %s", format_exception_message(exc), exc_info=True)
-        raise RuntimeError(
-            "Alembic stamp failed — refusing to start without a consistent schema state."
-        ) from exc
+        raise RuntimeError("Alembic stamp failed — refusing to start without a consistent schema state.") from exc
     logger.info("Fresh database — stamped Alembic migration head")
 
 
@@ -786,8 +760,7 @@ async def _stamp_head() -> None:
 # install where the migration already ran become metadata-only
 # no-ops at every step.
 _KB_DOCUMENT_SET_DEFAULT_UPDATED_AT_SQL = (
-    "ALTER TABLE knowledge_documents "
-    "ALTER COLUMN updated_at SET DEFAULT clock_timestamp()"
+    "ALTER TABLE knowledge_documents ALTER COLUMN updated_at SET DEFAULT clock_timestamp()"
 )
 
 # Idempotency probe for the ``SET DEFAULT`` above — the single most
@@ -817,9 +790,7 @@ _KB_DOCUMENT_UPDATED_AT_DEFAULT_CHECK_SQL = (
 )
 
 _KB_DOCUMENT_BACKFILL_UPDATED_AT_SQL = (
-    "UPDATE knowledge_documents "
-    "SET updated_at = COALESCE(created_at, clock_timestamp()) "
-    "WHERE updated_at IS NULL"
+    "UPDATE knowledge_documents SET updated_at = COALESCE(created_at, clock_timestamp()) WHERE updated_at IS NULL"
 )
 
 # Live-safe NOT NULL sequence (same constraint name as the matching
@@ -842,9 +813,7 @@ _KB_DOCUMENT_BACKFILL_UPDATED_AT_SQL = (
 #      fast metadata-only ``ACCESS EXCLUSIVE`` (milliseconds).
 #   4. ``DROP CONSTRAINT`` — the column's NOT NULL attribute now
 #      supersedes the CHECK.
-_KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME = (
-    "ck_knowledge_documents_updated_at_not_null"
-)
+_KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME = "ck_knowledge_documents_updated_at_not_null"
 
 _KB_DOCUMENT_ADD_CHECK_NOT_VALID_UPDATED_AT_SQL = (
     "ALTER TABLE knowledge_documents "
@@ -853,18 +822,13 @@ _KB_DOCUMENT_ADD_CHECK_NOT_VALID_UPDATED_AT_SQL = (
 )
 
 _KB_DOCUMENT_VALIDATE_CHECK_UPDATED_AT_SQL = (
-    "ALTER TABLE knowledge_documents "
-    f"VALIDATE CONSTRAINT {_KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME}"
+    f"ALTER TABLE knowledge_documents VALIDATE CONSTRAINT {_KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME}"
 )
 
-_KB_DOCUMENT_SET_NOT_NULL_UPDATED_AT_SQL = (
-    "ALTER TABLE knowledge_documents "
-    "ALTER COLUMN updated_at SET NOT NULL"
-)
+_KB_DOCUMENT_SET_NOT_NULL_UPDATED_AT_SQL = "ALTER TABLE knowledge_documents ALTER COLUMN updated_at SET NOT NULL"
 
 _KB_DOCUMENT_DROP_CHECK_UPDATED_AT_SQL = (
-    "ALTER TABLE knowledge_documents "
-    f"DROP CONSTRAINT IF EXISTS {_KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME}"
+    f"ALTER TABLE knowledge_documents DROP CONSTRAINT IF EXISTS {_KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME}"
 )
 
 # Idempotency guard: skip the entire NOT NULL flow when the column is
@@ -892,10 +856,7 @@ _KB_DOCUMENT_UPDATED_AT_NOT_NULL_CHECK_SQL = (
 # skip the ADD (re-run path) or skip the entire sequence if the column
 # became NOT NULL on the side.  Querying ``convalidated`` lets us tell
 # whether the CHECK still needs validating.
-_KB_DOCUMENT_UPDATED_AT_CHECK_LOOKUP_SQL = (
-    "SELECT convalidated FROM pg_constraint "
-    "WHERE conname = :constraint_name"
-)
+_KB_DOCUMENT_UPDATED_AT_CHECK_LOOKUP_SQL = "SELECT convalidated FROM pg_constraint WHERE conname = :constraint_name"
 
 
 # Bootstrap SQL for the ``knowledge_documents.updated_at`` trigger that
@@ -913,10 +874,7 @@ END;
 $$ LANGUAGE plpgsql;
 """
 
-_KB_DOCUMENT_TRIGGER_DROP_SQL = (
-    "DROP TRIGGER IF EXISTS trg_knowledge_documents_set_updated_at "
-    "ON knowledge_documents"
-)
+_KB_DOCUMENT_TRIGGER_DROP_SQL = "DROP TRIGGER IF EXISTS trg_knowledge_documents_set_updated_at ON knowledge_documents"
 
 _KB_DOCUMENT_TRIGGER_CREATE_SQL = """
 CREATE TRIGGER trg_knowledge_documents_set_updated_at
@@ -979,9 +937,7 @@ _KB_DOCUMENT_TRIGGER_FUNCTION_BODY_CHECK_SQL = (
     "AND n.nspname = ANY(current_schemas(false))"
 )
 
-_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_NAME = (
-    "ix_knowledge_documents_status_updated_at"
-)
+_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_NAME = "ix_knowledge_documents_status_updated_at"
 
 # Plain in-place build, deliberately NOT ``CREATE INDEX CONCURRENTLY``.
 # This bootstrap runs while holding the pg_advisory_lock that
@@ -1018,9 +974,7 @@ _DISABLE_STATEMENT_TIMEOUT_SQL = "SET statement_timeout = 0"
 # commit/rollback and never leaks to other pooled users of the
 # connection.
 _PHASE_A_LOCK_TIMEOUT_MS = 3000
-_PHASE_A_SET_LOCK_TIMEOUT_SQL = (
-    f"SET LOCAL lock_timeout = '{_PHASE_A_LOCK_TIMEOUT_MS}ms'"
-)
+_PHASE_A_SET_LOCK_TIMEOUT_SQL = f"SET LOCAL lock_timeout = '{_PHASE_A_LOCK_TIMEOUT_MS}ms'"
 
 # ``SET LOCAL statement_timeout = 0`` for the Phase A transaction: lock
 # contention is now bounded by ``lock_timeout`` (above), so we can lift
@@ -1086,10 +1040,7 @@ _INDEX_DDL_RESET_LOCK_TIMEOUT_SQL = "RESET lock_timeout"
 # advisory-lock deadlock reason as the create path above.
 # Dropping an INVALID index is catalog-only; the AccessExclusiveLock
 # is held for milliseconds.
-_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_DROP_SQL = (
-    "DROP INDEX IF EXISTS "
-    f"{_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_NAME}"
-)
+_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_DROP_SQL = f"DROP INDEX IF EXISTS {_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_NAME}"
 
 # Composite ``(knowledge_base_id, status)`` index for the per-KB document
 # status-breakdown count used by ``list_knowledge_bases``.
@@ -1105,15 +1056,10 @@ _KB_DOCUMENT_KB_STATUS_INDEX_NAME = "ix_knowledge_documents_kb_status"
 # Plain DDL (not CONCURRENTLY) — see the deadlock note on
 # ``_KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_SQL`` above.
 _KB_DOCUMENT_KB_STATUS_INDEX_SQL = (
-    "CREATE INDEX IF NOT EXISTS "
-    f"{_KB_DOCUMENT_KB_STATUS_INDEX_NAME} "
-    "ON knowledge_documents (knowledge_base_id, status)"
+    f"CREATE INDEX IF NOT EXISTS {_KB_DOCUMENT_KB_STATUS_INDEX_NAME} ON knowledge_documents (knowledge_base_id, status)"
 )
 
-_KB_DOCUMENT_KB_STATUS_INDEX_DROP_SQL = (
-    "DROP INDEX IF EXISTS "
-    f"{_KB_DOCUMENT_KB_STATUS_INDEX_NAME}"
-)
+_KB_DOCUMENT_KB_STATUS_INDEX_DROP_SQL = f"DROP INDEX IF EXISTS {_KB_DOCUMENT_KB_STATUS_INDEX_NAME}"
 
 # Every bootstrap-managed concurrent index on ``knowledge_documents``,
 # created/repaired in one AUTOCOMMIT pass: ``(name, create_sql, drop_sql)``.
@@ -1150,9 +1096,7 @@ async def _is_updated_at_already_not_null() -> bool:
     """
     try:
         async with engine.connect() as conn:
-            result = await conn.execute(
-                text(_KB_DOCUMENT_UPDATED_AT_NOT_NULL_CHECK_SQL)
-            )
+            result = await conn.execute(text(_KB_DOCUMENT_UPDATED_AT_NOT_NULL_CHECK_SQL))
             row = result.scalar_one_or_none()
             return bool(row)
     except Exception as exc:  # pragma: no cover - defensive
@@ -1188,9 +1132,7 @@ async def _get_updated_at_check_state(conn) -> bool | None:
     result = await conn.execute(
         text(_KB_DOCUMENT_UPDATED_AT_CHECK_LOOKUP_SQL),
         {
-            "constraint_name": (
-                _KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME
-            ),
+            "constraint_name": (_KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME),
         },
     )
     return result.scalar_one_or_none()
@@ -1211,14 +1153,11 @@ async def _is_updated_at_default_set() -> bool:
     """
     try:
         async with engine.connect() as conn:
-            result = await conn.execute(
-                text(_KB_DOCUMENT_UPDATED_AT_DEFAULT_CHECK_SQL)
-            )
+            result = await conn.execute(text(_KB_DOCUMENT_UPDATED_AT_DEFAULT_CHECK_SQL))
             expr = result.scalar_one_or_none()
     except Exception as exc:  # pragma: no cover - defensive
         logger.debug(
-            "Could not determine knowledge_documents.updated_at default "
-            "expression (%s); will attempt SET DEFAULT",
+            "Could not determine knowledge_documents.updated_at default expression (%s); will attempt SET DEFAULT",
             format_exception_message(exc),
         )
         return False
@@ -1240,19 +1179,14 @@ async def _is_updated_at_trigger_current() -> bool:
     """
     try:
         async with engine.connect() as conn:
-            present = await conn.execute(
-                text(_KB_DOCUMENT_TRIGGER_PRESENT_CHECK_SQL)
-            )
+            present = await conn.execute(text(_KB_DOCUMENT_TRIGGER_PRESENT_CHECK_SQL))
             if not bool(present.scalar_one_or_none()):
                 return False
-            body = await conn.execute(
-                text(_KB_DOCUMENT_TRIGGER_FUNCTION_BODY_CHECK_SQL)
-            )
+            body = await conn.execute(text(_KB_DOCUMENT_TRIGGER_FUNCTION_BODY_CHECK_SQL))
             src = body.scalar_one_or_none()
     except Exception as exc:  # pragma: no cover - defensive
         logger.debug(
-            "Could not determine knowledge_documents updated_at trigger "
-            "state (%s); will (re)create the trigger",
+            "Could not determine knowledge_documents updated_at trigger state (%s); will (re)create the trigger",
             format_exception_message(exc),
         )
         return False
@@ -1351,12 +1285,7 @@ async def _run_phase_a_ddl(
        exhausted (preserving the loud-crash invariant for a genuinely
        broken schema).
     """
-    if not (
-        set_default_needed
-        or backfill_needed
-        or trigger_setup_needed
-        or not_null_setup_needed
-    ):
+    if not (set_default_needed or backfill_needed or trigger_setup_needed or not_null_setup_needed):
         logger.info(
             "knowledge_documents updated_at DEFAULT + trigger already "
             "current (and column already NOT NULL) — Phase A is a no-op "
@@ -1372,26 +1301,16 @@ async def _run_phase_a_ddl(
                 # instead of hogging the lock queue for 30 s; lift the
                 # statement timeout so a genuine backfill can finish.
                 await ddl_conn.execute(text(_PHASE_A_SET_LOCK_TIMEOUT_SQL))
-                await ddl_conn.execute(
-                    text(_PHASE_A_DISABLE_STATEMENT_TIMEOUT_SQL)
-                )
+                await ddl_conn.execute(text(_PHASE_A_DISABLE_STATEMENT_TIMEOUT_SQL))
 
                 if set_default_needed:
-                    await ddl_conn.execute(
-                        text(_KB_DOCUMENT_SET_DEFAULT_UPDATED_AT_SQL)
-                    )
+                    await ddl_conn.execute(text(_KB_DOCUMENT_SET_DEFAULT_UPDATED_AT_SQL))
                 if backfill_needed:
-                    await ddl_conn.execute(
-                        text(_KB_DOCUMENT_BACKFILL_UPDATED_AT_SQL)
-                    )
+                    await ddl_conn.execute(text(_KB_DOCUMENT_BACKFILL_UPDATED_AT_SQL))
                 if trigger_setup_needed:
-                    await ddl_conn.execute(
-                        text(_KB_DOCUMENT_TRIGGER_FUNCTION_SQL)
-                    )
+                    await ddl_conn.execute(text(_KB_DOCUMENT_TRIGGER_FUNCTION_SQL))
                     await ddl_conn.execute(text(_KB_DOCUMENT_TRIGGER_DROP_SQL))
-                    await ddl_conn.execute(
-                        text(_KB_DOCUMENT_TRIGGER_CREATE_SQL)
-                    )
+                    await ddl_conn.execute(text(_KB_DOCUMENT_TRIGGER_CREATE_SQL))
                 if not_null_setup_needed:
                     # Live-safe NOT NULL prep — only add the CHECK if it
                     # isn't already present (a prior bootstrap may have
@@ -1400,18 +1319,13 @@ async def _run_phase_a_ddl(
                     # the transaction.
                     check_state = await _get_updated_at_check_state(ddl_conn)
                     if check_state is None:
-                        await ddl_conn.execute(
-                            text(
-                                _KB_DOCUMENT_ADD_CHECK_NOT_VALID_UPDATED_AT_SQL
-                            )
-                        )
+                        await ddl_conn.execute(text(_KB_DOCUMENT_ADD_CHECK_NOT_VALID_UPDATED_AT_SQL))
             return
         except Exception as exc:
             last_exc = exc
             if not _is_retryable_ddl_lock_error(exc):
                 logger.error(
-                    "Failed to ensure knowledge_documents trigger / column "
-                    "constraints: %s",
+                    "Failed to ensure knowledge_documents trigger / column constraints: %s",
                     format_exception_message(exc),
                     exc_info=True,
                 )
@@ -1441,8 +1355,7 @@ async def _run_phase_a_ddl(
     # the ``except`` block, so ``exc_info=True`` would find no active
     # exception and print "NoneType: None" instead of the real traceback.
     logger.error(
-        "knowledge_documents Phase A DDL still failing after %d attempts "
-        "under sustained lock contention: %s",
+        "knowledge_documents Phase A DDL still failing after %d attempts under sustained lock contention: %s",
         _PHASE_A_MAX_ATTEMPTS,
         last_exc,
         exc_info=last_exc,
@@ -1553,36 +1466,24 @@ async def _ensure_schema_extras() -> None:
         # full-table scan — and DROP the now-redundant CHECK.
         try:
             async with engine.connect() as validate_conn:
-                autocommit_validate = await validate_conn.execution_options(
-                    isolation_level="AUTOCOMMIT"
-                )
+                autocommit_validate = await validate_conn.execution_options(isolation_level="AUTOCOMMIT")
                 # Statement timeout reset for the same reason as the
                 # concurrent index build below — the VALIDATE scan
                 # legitimately exceeds the 30 s default on populated
                 # tables.
-                await autocommit_validate.execute(
-                    text(_DISABLE_STATEMENT_TIMEOUT_SQL)
-                )
+                await autocommit_validate.execute(text(_DISABLE_STATEMENT_TIMEOUT_SQL))
                 # Re-probe inside the new connection: if the CHECK
                 # already exists AND is validated we can skip straight
                 # to SET NOT NULL.  This covers the partial-failure
                 # recovery path (bootstrap crashed mid-validation on a
                 # prior boot).
-                check_state = await _get_updated_at_check_state(
-                    autocommit_validate
-                )
+                check_state = await _get_updated_at_check_state(autocommit_validate)
                 if check_state is False:
-                    await autocommit_validate.execute(
-                        text(_KB_DOCUMENT_VALIDATE_CHECK_UPDATED_AT_SQL)
-                    )
+                    await autocommit_validate.execute(text(_KB_DOCUMENT_VALIDATE_CHECK_UPDATED_AT_SQL))
 
             async with engine.begin() as finalize_conn:
-                await finalize_conn.execute(
-                    text(_KB_DOCUMENT_SET_NOT_NULL_UPDATED_AT_SQL)
-                )
-                await finalize_conn.execute(
-                    text(_KB_DOCUMENT_DROP_CHECK_UPDATED_AT_SQL)
-                )
+                await finalize_conn.execute(text(_KB_DOCUMENT_SET_NOT_NULL_UPDATED_AT_SQL))
+                await finalize_conn.execute(text(_KB_DOCUMENT_DROP_CHECK_UPDATED_AT_SQL))
         except Exception as exc:
             logger.error(
                 "Failed to apply live-safe NOT NULL on knowledge_documents.updated_at: %s",
@@ -1619,9 +1520,7 @@ async def _ensure_schema_extras() -> None:
     #    silently seq-scan.
     try:
         async with engine.connect() as idx_conn:
-            autocommit_conn = await idx_conn.execution_options(
-                isolation_level="AUTOCOMMIT"
-            )
+            autocommit_conn = await idx_conn.execution_options(isolation_level="AUTOCOMMIT")
             await autocommit_conn.execute(text(_DISABLE_STATEMENT_TIMEOUT_SQL))
 
             # One AUTOCOMMIT pass creates/repairs every bootstrap-managed
@@ -1677,8 +1576,7 @@ async def _ensure_schema_extras() -> None:
                     await autocommit_conn.execute(text(_INDEX_DDL_RESET_LOCK_TIMEOUT_SQL))
     except Exception as exc:
         logger.error(
-            "Failed to ensure knowledge_documents concurrent indexes "
-            "(status/updated_at, knowledge_base_id/status): %s",
+            "Failed to ensure knowledge_documents concurrent indexes (status/updated_at, knowledge_base_id/status): %s",
             format_exception_message(exc),
             exc_info=True,
         )
@@ -1726,13 +1624,9 @@ async def _ensure_model_indexes() -> None:
 
     try:
         async with engine.connect() as conn:
-            autocommit_conn = await conn.execution_options(
-                isolation_level="AUTOCOMMIT"
-            )
+            autocommit_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
             await autocommit_conn.execute(text(_DISABLE_STATEMENT_TIMEOUT_SQL))
-            created = await autocommit_conn.run_sync(
-                lambda sync_conn: reconcile_model_indexes(sync_conn)
-            )
+            created = await autocommit_conn.run_sync(lambda sync_conn: reconcile_model_indexes(sync_conn))
     except Exception as exc:
         logger.error("Model index reconciliation failed: %s", format_exception_message(exc), exc_info=True)
         raise RuntimeError(

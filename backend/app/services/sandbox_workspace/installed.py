@@ -98,7 +98,9 @@ def installed_path(path: str) -> bool:
 def _held_images(state: dict[str, Any] | None) -> list[str]:
     """The image keys whose command container ``kernel_state`` records, the most recently started first."""
     held = (state or {}).get("commands") or {}
-    rows = [(str(info.get("started_at") or ""), image) for image, info in held.items() if (info or {}).get("sandbox_id")]
+    rows = [
+        (str(info.get("started_at") or ""), image) for image, info in held.items() if (info or {}).get("sandbox_id")
+    ]
     return [image for _at, image in sorted(rows, reverse=True)]
 
 

@@ -135,7 +135,9 @@ def _probe(rounds: int = 7) -> float:
 
     def once() -> float:
         began = time.perf_counter()
-        drawn = np.asarray(picture.transform(SIZE, Image.Transform.PERSPECTIVE, warp, Image.Resampling.BICUBIC), dtype=np.float32)
+        drawn = np.asarray(
+            picture.transform(SIZE, Image.Transform.PERSPECTIVE, warp, Image.Resampling.BICUBIC), dtype=np.float32
+        )
         np.clip(drawn * 0.85 + 12.0, 0, 255).astype(np.uint8)
         return time.perf_counter() - began
 
@@ -145,14 +147,19 @@ def _probe(rounds: int = 7) -> float:
 
 def _lavfi(path: Path, source: str) -> None:
     args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", source, "-t", str(CLIP_SECONDS)]
-    subprocess.run([*args, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)], check=True, timeout=300)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        [*args, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)], check=True, timeout=300
+    )
 
 
 def _preview(directory: Path, keyed: bool) -> tuple[dict, object, tuple[int, int], object]:
     """The clip scene's preview as ``render.run_render`` makes it: the window's plan, its media, its frame range."""
     x, y, w, h = MONITOR
     footage, source = directory / "monitor.mp4", directory / "insert.mp4"
-    _lavfi(footage, f"testsrc2=size=1920x1080:rate=24,drawbox=x={x}:y={y}:w={w}:h={h}:color={'0x00b140' if keyed else '0x101418'}@1:t=fill")
+    _lavfi(
+        footage,
+        f"testsrc2=size=1920x1080:rate=24,drawbox=x={x}:y={y}:w={w}:h={h}:color={'0x00b140' if keyed else '0x101418'}@1:t=fill",
+    )
     _lavfi(source, "mandelbrot=size=1280x720:rate=24")
     overlay = {"type": "screen_insert", "source": {"file_id": SOURCE_ID}, "quad": QUAD, "duration": CLIP_SECONDS}
     if keyed:
@@ -178,7 +185,12 @@ def _preview(directory: Path, keyed: bool) -> tuple[dict, object, tuple[int, int
     key = timeline.insert_key("p02-screen", 0)
     media.plan.inserts[key] = timeline.ClipMedia(CLIP_SECONDS, 1280, 720, 24.0, frames)
     media.assets.inserts[key] = InsertSource(
-        str(source), "video", tuple((a, b) for a, b in QUAD), fps=24.0, key=KeySpec("green") if keyed else None, label="Scene p02-screen: its screen insert 0"
+        str(source),
+        "video",
+        tuple((a, b) for a, b in QUAD),
+        fps=24.0,
+        key=KeySpec("green") if keyed else None,
+        label="Scene p02-screen: its screen insert 0",
     )
     theme = themes.build_theme(mode=spec.theme.mode, background_style=spec.theme.background)
     plan = timeline.plan(spec, media.plan, fps=QUALITY_PRESETS["standard"].fps, theme=theme)
@@ -252,5 +264,7 @@ async def test_an_insert_scene_previews_under_2_s_a_frame_and_its_next_preview_r
     logging.getLogger(__name__).warning("%s", report)
     assert inserts is not None and inserts["share"] >= REUSED_SHARE, report
     if slower > PROBE_UNFIT:
-        pytest.skip(f"the runner ran the probe {slower:.2f}x slower than the reference, past {PROBE_UNFIT}x: the {FRAME_SECONDS} s bound is not read here. {report}")
+        pytest.skip(
+            f"the runner ran the probe {slower:.2f}x slower than the reference, past {PROBE_UNFIT}x: the {FRAME_SECONDS} s bound is not read here. {report}"
+        )
     assert per_frame / slower < FRAME_SECONDS, report

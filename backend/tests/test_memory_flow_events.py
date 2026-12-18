@@ -114,10 +114,7 @@ def test_status_token_handles_crlf_line_endings():
     trailing class this parses to no status and the listener silently never
     fires.
     """
-    assert (
-        extract_status_token("Task\r\nStatus: remediation_needed\r\nOwner: soc")
-        == "remediation_needed"
-    )
+    assert extract_status_token("Task\r\nStatus: remediation_needed\r\nOwner: soc") == "remediation_needed"
     assert extract_status_token("Status: planned\r\n") == "planned"
     # The anchoring must still reject prose and unknown tokens on CRLF input.
     assert extract_status_token("The Status: planned rows are stale.\r\n") == ""
@@ -154,12 +151,8 @@ def test_filter_list_means_any_of():
 
 def test_filter_combines_keys_conjunctively():
     payload = {"status": "planned", "source": "tool", "memory_type": "fact"}
-    assert matches_event_filter(
-        payload, {"status": ["planned"], "source": ["assignment", "tool"]}
-    )
-    assert not matches_event_filter(
-        payload, {"status": ["planned"], "source": ["consolidation"]}
-    )
+    assert matches_event_filter(payload, {"status": ["planned"], "source": ["assignment", "tool"]})
+    assert not matches_event_filter(payload, {"status": ["planned"], "source": ["consolidation"]})
 
 
 def test_filter_absent_key_never_matches():
@@ -215,16 +208,10 @@ async def test_debounce_blocks_the_second_call_inside_the_window():
     fake = _FakeRedis()
     flow_id = uuid.uuid4()
     with patch("app.core.redis.redis_client", new=AsyncMock(return_value=fake)):
-        first = await flow_events._debounce_allows(
-            flow_id, "n1", {"debounce_seconds": 60}
-        )
-        second = await flow_events._debounce_allows(
-            flow_id, "n1", {"debounce_seconds": 60}
-        )
+        first = await flow_events._debounce_allows(flow_id, "n1", {"debounce_seconds": 60})
+        second = await flow_events._debounce_allows(flow_id, "n1", {"debounce_seconds": 60})
         # A different node keeps its own window — the limit is per listener.
-        other = await flow_events._debounce_allows(
-            flow_id, "n2", {"debounce_seconds": 60}
-        )
+        other = await flow_events._debounce_allows(flow_id, "n2", {"debounce_seconds": 60})
     assert (first, second, other) == (True, False, True)
 
 
@@ -232,12 +219,8 @@ async def test_debounce_blocks_the_second_call_inside_the_window():
 async def test_debounce_fails_open_when_redis_is_unavailable():
     """Redis trouble must degrade to the pre-debounce behaviour, never to a
     silently deaf trigger."""
-    with patch(
-        "app.core.redis.redis_client", new=AsyncMock(side_effect=OSError("down"))
-    ):
-        assert await flow_events._debounce_allows(
-            uuid.uuid4(), "n1", {"debounce_seconds": 60}
-        )
+    with patch("app.core.redis.redis_client", new=AsyncMock(side_effect=OSError("down"))):
+        assert await flow_events._debounce_allows(uuid.uuid4(), "n1", {"debounce_seconds": 60})
 
 
 @pytest.mark.asyncio
@@ -340,15 +323,7 @@ async def _write_memory(session, agent, user, content, **kwargs):
 
 
 async def _runs_for(session, flow) -> list[FlowRun]:
-    return list(
-        (
-            await session.execute(
-                select(FlowRun).where(FlowRun.flow_id == flow.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    return list((await session.execute(select(FlowRun).where(FlowRun.flow_id == flow.id))).scalars().all())
 
 
 async def _events(session) -> list[FlowEvent]:
@@ -361,9 +336,7 @@ async def test_a_durable_memory_write_emits_and_starts_the_listener():
     and the payload shape the issue specifies."""
     async with _temp_database() as sessionmaker, sessionmaker() as session:
         type_id = None
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         # The graph is written before the seeded type exists, so bind it now.
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
@@ -405,9 +378,7 @@ async def test_a_durable_memory_write_emits_and_starts_the_listener():
 async def test_the_listener_filter_selects_only_actionable_statuses():
     """AC: filtering on status token, memory source and memory type."""
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(
             type_id,
@@ -440,9 +411,7 @@ async def test_the_listener_filter_selects_only_actionable_statuses():
         assert await _runs_for(session, listener) == []
 
         # All three match → exactly one run.
-        await _write_memory(
-            session, agent, user, "Fix me.\nStatus: remediation_needed\n"
-        )
+        await _write_memory(session, agent, user, "Fix me.\nStatus: remediation_needed\n")
         runs = await _runs_for(session, listener)
         assert len(runs) == 1
         assert runs[0].trigger_payload["fields"]["status"] == "remediation_needed"
@@ -453,15 +422,11 @@ async def test_the_listener_filter_selects_a_source_agent():
     """AC: filtering on source agent ID — one coordinator watching one worker,
     not every agent on the platform."""
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, watched, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, watched, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         other = Agent(id=uuid.uuid4(), user_id=user.id, name="Unrelated")
         session.add(other)
         type_id = await _event_type_id(session)
-        listener.graph = _listener_graph(
-            type_id, filter={"agent_id": str(watched.id)}
-        )
+        listener.graph = _listener_graph(type_id, filter={"agent_id": str(watched.id)})
         await session.commit()
 
         await _write_memory(session, other, user, "Theirs.\nStatus: planned\n")
@@ -481,17 +446,13 @@ async def test_debounce_bounds_a_write_storm_without_losing_the_events():
     not lose emissions because one listener is rate limited.
     """
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id, debounce_seconds=60)
         await session.commit()
 
         fake = _FakeRedis()
-        with patch(
-            "app.core.redis.redis_client", new=AsyncMock(return_value=fake)
-        ):
+        with patch("app.core.redis.redis_client", new=AsyncMock(return_value=fake)):
             for index in range(4):
                 await _write_memory(
                     session,
@@ -513,9 +474,7 @@ async def test_a_filtered_out_event_does_not_consume_the_debounce_window():
     — the failure mode is a trigger that looks configured and never fires.
     """
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(
             type_id,
@@ -527,14 +486,10 @@ async def test_a_filtered_out_event_does_not_consume_the_debounce_window():
         fake = _FakeRedis()
         with patch("app.core.redis.redis_client", new=AsyncMock(return_value=fake)):
             for index in range(3):
-                await _write_memory(
-                    session, agent, user, f"Noise {index}.\nStatus: planned\n"
-                )
+                await _write_memory(session, agent, user, f"Noise {index}.\nStatus: planned\n")
             assert await _runs_for(session, listener) == []
 
-            await _write_memory(
-                session, agent, user, "Act on me.\nStatus: remediation_needed\n"
-            )
+            await _write_memory(session, agent, user, "Act on me.\nStatus: remediation_needed\n")
 
         assert len(await _runs_for(session, listener)) == 1
 
@@ -563,9 +518,7 @@ async def test_a_flow_never_triggers_itself_from_its_own_memory_write():
         # What FlowWalker.run_burst binds around a burst.
         token = set_memory_chain_context(writer.id, 0)
         try:
-            await _write_memory(
-                session, agent, user, "Wrote this.\nStatus: planned\n"
-            )
+            await _write_memory(session, agent, user, "Wrote this.\nStatus: planned\n")
         finally:
             reset_memory_chain_context(token)
 
@@ -582,9 +535,7 @@ async def test_a_cross_flow_memory_cycle_dies_at_the_chain_depth_cap():
     the audit trail and for parked waiters) but starts no further runs.
     """
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (peer,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (peer,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         peer.graph = _listener_graph(type_id)
         await session.commit()
@@ -593,9 +544,7 @@ async def test_a_cross_flow_memory_cycle_dies_at_the_chain_depth_cap():
         # emits at depth + 1, one past the cap.
         token = set_memory_chain_context(uuid.uuid4(), EVENT_CHAIN_MAX_DEPTH)
         try:
-            await _write_memory(
-                session, agent, user, "Deep.\nStatus: planned\n"
-            )
+            await _write_memory(session, agent, user, "Deep.\nStatus: planned\n")
         finally:
             reset_memory_chain_context(token)
 
@@ -615,9 +564,7 @@ async def test_rewriting_a_consolidated_memory_emits_and_supersedes():
     that no longer exists, and it can no longer start anything.
     """
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
@@ -657,18 +604,14 @@ async def test_superseding_only_touches_the_same_memory():
     """Each memory entry keeps its own newest emission — a busy agent writing
     many facts must not erase the events of the others."""
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
 
         # Three distinct facts — distinct memory ids, nothing superseded.
         for index in range(3):
-            await _write_memory(
-                session, agent, user, f"Fact {index}.\nStatus: planned\n"
-            )
+            await _write_memory(session, agent, user, f"Fact {index}.\nStatus: planned\n")
         assert len(await _events(session)) == 3
 
         # Rewriting the consolidated memory twice collapses to one, and leaves
@@ -697,9 +640,7 @@ async def test_a_parked_waiter_still_hears_the_surviving_emission():
     from app.services.flow_events import find_matching_event
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
@@ -733,9 +674,7 @@ async def test_a_memory_write_survives_a_broken_event_declaration():
     flow bus. An edited declaration the payload no longer satisfies skips the
     emission, it does not lose the memory."""
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
 
@@ -746,9 +685,7 @@ async def test_a_memory_write_survives_a_broken_event_declaration():
         ]
         await session.commit()
 
-        entry = await _write_memory(
-            session, agent, user, "Still durable.\nStatus: planned\n"
-        )
+        entry = await _write_memory(session, agent, user, "Still durable.\nStatus: planned\n")
 
         assert entry is not None
         assert await session.get(type(entry), entry.id) is not None
@@ -792,9 +729,7 @@ async def test_the_worker_rebinds_the_chain_frozen_on_the_run():
     from app.services.orchestration_adapters.base import AdapterContext
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        owner, agent, (flow,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        owner, agent, (flow,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         run = AssignmentRun(
             id=uuid.uuid4(),
             agent_id=agent.id,
@@ -850,9 +785,7 @@ async def test_a_rebound_chain_keeps_the_worker_from_retriggering_its_flow():
         # What the adapter establishes before running the assignment.
         token = set_memory_chain_context(dispatcher.id, 4)
         try:
-            await _write_memory(
-                session, agent, owner, "Worker wrote this.\nStatus: planned\n"
-            )
+            await _write_memory(session, agent, owner, "Worker wrote this.\nStatus: planned\n")
         finally:
             reset_memory_chain_context(token)
 
@@ -889,9 +822,7 @@ async def test_one_users_memory_never_starts_another_users_flow():
     business seeing its content preview.
     """
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        owner, agent, (mine,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        owner, agent, (mine,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         stranger = await _add_user(session, "stranger")
         type_id = await _event_type_id(session)
         mine.graph = _listener_graph(type_id)
@@ -943,9 +874,7 @@ async def test_an_agent_level_memory_runs_as_the_agents_owner():
         session.add(company_flow)
         await session.commit()
 
-        with patch.object(
-            pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))
-        ):
+        with patch.object(pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))):
             await pm.persist_memory(
                 session,
                 agent_id=str(agent.id),
@@ -1000,17 +929,13 @@ async def test_the_hook_bus_hears_a_memory_only_once_it_is_committed():
     the announcement a rollback cannot take back. It must therefore fire on
     the commit, not on the write."""
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
 
         async with _capturing_hook_deliveries() as received:
-            with patch.object(
-                pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))
-            ):
+            with patch.object(pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))):
                 entry = await pm.persist_memory(
                     session,
                     agent_id=str(agent.id),
@@ -1037,17 +962,13 @@ async def test_a_rolled_back_memory_never_reaches_the_hook_bus():
     several memories in one transaction and then fails would otherwise have
     told an external system about writes that never landed."""
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
 
         async with _capturing_hook_deliveries() as received:
-            with patch.object(
-                pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))
-            ):
+            with patch.object(pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))):
                 for index in range(3):
                     await pm.persist_memory(
                         session,
@@ -1075,18 +996,14 @@ async def test_a_failed_flow_emission_does_not_lose_the_hook_delivery():
     ``in_nested_transaction`` rather than the event alone.
     """
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
 
         async with _capturing_hook_deliveries() as received:
             with (
-                patch.object(
-                    pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))
-                ),
+                patch.object(pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))),
                 patch(
                     "app.services.memory_flow_events.emit_memory_persisted",
                     new=AsyncMock(side_effect=RuntimeError("bus down")),
@@ -1116,17 +1033,13 @@ async def test_every_memory_of_one_transaction_is_delivered_once():
     """``once=True`` is per registration, not per session: N memories written
     before one commit deliver N events, exactly once each."""
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
 
         async with _capturing_hook_deliveries() as received:
-            with patch.object(
-                pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))
-            ):
+            with patch.object(pm, "embed_text_with_model", new=AsyncMock(return_value=(None, None))):
                 for index in range(3):
                     await pm.persist_memory(
                         session,
@@ -1159,9 +1072,7 @@ async def test_every_memory_of_one_transaction_is_delivered_once():
 async def _age_events(session, *, older_than_days: float) -> None:
     """Backdate every emission so the sweep sees it as aged."""
     await session.execute(
-        FlowEvent.__table__.update().values(
-            created_at=datetime.now(UTC) - timedelta(days=older_than_days)
-        )
+        FlowEvent.__table__.update().values(created_at=datetime.now(UTC) - timedelta(days=older_than_days))
     )
     await session.commit()
 
@@ -1180,17 +1091,13 @@ async def test_the_sweep_purges_aged_emissions_and_keeps_recent_ones():
     from app.services.flow_events import purge_old_flow_events
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
 
         for index in range(3):
-            await _write_memory(
-                session, agent, user, f"Old {index}.\nStatus: planned\n"
-            )
+            await _write_memory(session, agent, user, f"Old {index}.\nStatus: planned\n")
         await _age_events(session, older_than_days=60)
 
         await _write_memory(session, agent, user, "Fresh.\nStatus: planned\n")
@@ -1220,9 +1127,7 @@ async def test_the_sweep_never_uses_a_window_shorter_than_the_run_timeout():
     from app.services.flow_events import purge_old_flow_events
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
@@ -1247,9 +1152,7 @@ async def test_the_sweep_is_disabled_by_a_zero_retention():
     from app.services.flow_events import purge_old_flow_events
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
@@ -1270,17 +1173,13 @@ async def test_the_sweep_is_capped_per_pass():
     from app.services.flow_events import purge_old_flow_events
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
-        user, agent, (listener,) = await _seed(
-            session, graphs=[_listener_graph(uuid.uuid4())]
-        )
+        user, agent, (listener,) = await _seed(session, graphs=[_listener_graph(uuid.uuid4())])
         type_id = await _event_type_id(session)
         listener.graph = _listener_graph(type_id)
         await session.commit()
 
         for index in range(5):
-            await _write_memory(
-                session, agent, user, f"Old {index}.\nStatus: planned\n"
-            )
+            await _write_memory(session, agent, user, f"Old {index}.\nStatus: planned\n")
         await _age_events(session, older_than_days=60)
 
         with (

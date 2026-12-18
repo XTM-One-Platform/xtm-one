@@ -48,9 +48,7 @@ def _walker(monkeypatch, handler):
             executor,
         )
 
-    monkeypatch.setattr(
-        "app.services.integration_tools.build_integration_tools", _fake_build
-    )
+    monkeypatch.setattr("app.services.integration_tools.build_integration_tools", _fake_build)
     walker = object.__new__(FlowWalker)
     walker.db = _Db(integration)
     walker.user = SimpleNamespace(id=uuid.uuid4())
@@ -66,9 +64,7 @@ async def _answers_not_found(**_kwargs):
 @pytest.mark.asyncio
 async def test_an_answered_error_completes_and_passes_the_text_on(monkeypatch):
     walker, integration = _walker(monkeypatch, _answers_not_found)
-    result = await walker._exec_integration(
-        {"integration_id": str(integration.id), "operation": "lookup"}
-    )
+    result = await walker._exec_integration({"integration_id": str(integration.id), "operation": "lookup"})
     assert result.error is None
     assert result.outputs["result"] == _NOT_FOUND
     assert result.warning == _NOT_FOUND
@@ -95,9 +91,7 @@ async def test_a_raised_failure_still_fails_the_step(monkeypatch):
         raise RuntimeError("upstream exploded")
 
     walker, integration = _walker(monkeypatch, _raises)
-    result = await walker._exec_integration(
-        {"integration_id": str(integration.id), "operation": "lookup"}
-    )
+    result = await walker._exec_integration({"integration_id": str(integration.id), "operation": "lookup"})
     assert result.error is not None
     assert "upstream exploded" in result.error
 
@@ -108,9 +102,7 @@ async def test_a_plain_answer_carries_no_warning(monkeypatch):
         return "indicator: 1.2.3.4 (score 80)"
 
     walker, integration = _walker(monkeypatch, _ok)
-    result = await walker._exec_integration(
-        {"integration_id": str(integration.id), "operation": "lookup"}
-    )
+    result = await walker._exec_integration({"integration_id": str(integration.id), "operation": "lookup"})
     assert result.error is None and result.warning is None
     assert result.outputs["result"] == "indicator: 1.2.3.4 (score 80)"
 
@@ -120,9 +112,7 @@ async def test_the_agent_loop_still_reads_an_answered_error_as_a_failure():
     """Decision 15d: the stamp the loop's cooldown and brake count stays."""
     for executor in (_SafeIntegrationExecutor(), CallableToolExecutor()):
         executor.register("lookup", _answers_not_found)
-        result = await executor.execute_tool(
-            ToolCall(id="c1", name="lookup", arguments={})
-        )
+        result = await executor.execute_tool(ToolCall(id="c1", name="lookup", arguments={}))
         assert result.is_error is True
         assert result.error_returned is True
 

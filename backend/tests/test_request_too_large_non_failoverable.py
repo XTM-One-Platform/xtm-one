@@ -25,8 +25,7 @@ def test_anthropic_413_request_too_large_is_non_failoverable():
     from app.llm.router import FailoverLLMProvider
 
     exc = Exception(
-        "Error code: 413 - {'error': {'type': 'request_too_large', "
-        "'message': 'Request exceeds the maximum size'}}"
+        "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
     )
     assert FailoverLLMProvider._is_non_failoverable(exc) is True
 
@@ -142,10 +141,7 @@ def test_translating_proxy_gateway_remains_chat_capable():
     # Bare id excluded (completion-only in catalog).
     assert is_chat_capable_model("gpt-3.5-turbo-instruct") is False
     # Translating-proxy alias remains True — gateway makes it chat-capable.
-    assert (
-        is_chat_capable_model("vercel_ai_gateway/openai/gpt-3.5-turbo-instruct")
-        is True
-    )
+    assert is_chat_capable_model("vercel_ai_gateway/openai/gpt-3.5-turbo-instruct") is True
 
 
 @pytest.mark.parametrize(
@@ -214,8 +210,7 @@ def test_friendly_error_message_for_413_request_too_large():
     from app.api.v1.chat import _friendly_error_message
 
     exc = Exception(
-        "Error code: 413 - {'error': {'type': 'request_too_large', "
-        "'message': 'Request exceeds the maximum size'}}"
+        "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
     )
     msg = _friendly_error_message(exc)
     assert "too large" in msg.lower()
@@ -403,8 +398,7 @@ async def test_fallback_413_short_circuits_remaining_chain():
     fb_413 = _FailingProvider(
         "openai",
         RuntimeError(
-            "Error code: 413 - {'error': {'type': 'request_too_large', "
-            "'message': 'Request exceeds the maximum size'}}"
+            "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
         ),
     )
     fb_untouched = _RecordingProvider("gemini")
@@ -427,8 +421,7 @@ async def test_fallback_413_short_circuits_remaining_chain_streaming():
     fb_413 = _FailingProvider(
         "openai",
         RuntimeError(
-            "Error code: 413 - {'error': {'type': 'request_too_large', "
-            "'message': 'Request exceeds the maximum size'}}"
+            "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
         ),
     )
     fb_untouched = _RecordingProvider("gemini")
@@ -479,8 +472,7 @@ def test_streaming_message_and_error_frame_message_are_consistent():
     from app.llm.router import REQUEST_TOO_LARGE_STREAMING_MESSAGE
 
     exc = Exception(
-        "Error code: 413 - {'error': {'type': 'request_too_large', "
-        "'message': 'Request exceeds the maximum size'}}"
+        "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}"
     )
     error_frame_msg = _friendly_error_message(exc)
 

@@ -71,7 +71,5 @@ class TestACapabilityIsNotAMaterialChange:
         """The guard on the guard: if this passes while the two above pass,
         the fingerprint is still doing its job."""
         before = fingerprint_card(project_card(GOOD_CARD))
-        after = fingerprint_card(
-            project_card(dict(GOOD_CARD, url="https://elsewhere.example/rpc"))
-        )
+        after = fingerprint_card(project_card(dict(GOOD_CARD, url="https://elsewhere.example/rpc")))
         assert before != after

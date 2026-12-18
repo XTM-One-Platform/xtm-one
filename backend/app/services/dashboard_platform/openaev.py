@@ -123,7 +123,9 @@ def _series(value: object, where: str, max_series: int) -> list[dict]:
         out.append(
             {
                 "name": _text(item.get("name", ""), f"{at}.name"),
-                "filter": check_filter_group(item.get("filter"), style="openaev", operators=OPERATORS, where=f"{at}.filter"),
+                "filter": check_filter_group(
+                    item.get("filter"), style="openaev", operators=OPERATORS, where=f"{at}.filter"
+                ),
             }
         )
     return out
@@ -172,7 +174,10 @@ def check_native(native: object) -> NativeCheck:
         out["perspective"] = {
             "name": _text(perspective.get("name", ""), "widget_config.perspective.name"),
             "filter": check_filter_group(
-                perspective.get("filter"), style="openaev", operators=OPERATORS, where="widget_config.perspective.filter"
+                perspective.get("filter"),
+                style="openaev",
+                operators=OPERATORS,
+                where="widget_config.perspective.filter",
             ),
         }
         columns = config.get("columns", [])
@@ -190,7 +195,9 @@ def check_native(native: object) -> NativeCheck:
             direction = sort.get("direction", "DESC")
             if direction not in ("ASC", "DESC"):
                 raise NativeError(f"{at}.direction must be 'ASC' or 'DESC'.")
-            out["sorts"].append({"fieldName": check_key(sort.get("fieldName"), f"{at}.fieldName"), "direction": direction})
+            out["sorts"].append(
+                {"fieldName": check_key(sort.get("fieldName"), f"{at}.fieldName"), "direction": direction}
+            )
         out["limit"] = _limit(config.get("limit", 100), "widget_config.limit")
     else:
         out["series"] = _series(config.get("series"), "widget_config.series", max_series)
@@ -227,7 +234,12 @@ def _example(widget_type: str) -> dict:
     """A configuration of *widget_type* OpenAEV's editor could have written: valid, and a sensible start."""
     spec = EDITOR_TYPES[widget_type]
     config_type = spec["configs"][0]
-    config: dict = {"widget_configuration_type": config_type, "title": "", "date_attribute": "base_created_at", "time_range": "DEFAULT"}
+    config: dict = {
+        "widget_configuration_type": config_type,
+        "title": "",
+        "date_attribute": "base_created_at",
+        "time_range": "DEFAULT",
+    }
     if spec["kind"] == "perspective":
         config.update(perspective={"name": "Findings", "filter": {"mode": "and", "filters": [_entity("finding")]}},
                       columns=["finding_type", "base_created_at"], sorts=[{"fieldName": "base_created_at", "direction": "DESC"}], limit=20)  # fmt: skip
@@ -243,7 +255,11 @@ def _example(widget_type: str) -> dict:
     elif spec["kind"] == "domains":
         config["series"] = [{"name": "", "filter": {"mode": "and", "filters": [_entity("expectation-inject")]}}]
     else:
-        entity = "expectation-inject" if widget_type in ("command-center", "exposure-score", "resilience-gauge", "posture-radar") else "finding"
+        entity = (
+            "expectation-inject"
+            if widget_type in ("command-center", "exposure-score", "resilience-gauge", "posture-radar")
+            else "finding"
+        )
         config["series"] = [{"name": "", "filter": {"mode": "and", "filters": [_entity(entity)]}}]
     if config_type == "temporal-histogram":
         config.update(mode="temporal", interval="week")
@@ -264,7 +280,12 @@ def describe(widget_type: str | None = None) -> dict:
     if widget_type is None:
         return {
             "types": [
-                {"type": t, "label": _TYPE_LABELS.get(t), "configurations": spec["configs"], "series": f"1-{spec['maxSeries']}"}
+                {
+                    "type": t,
+                    "label": _TYPE_LABELS.get(t),
+                    "configurations": spec["configs"],
+                    "series": f"1-{spec['maxSeries']}",
+                }
                 for t, spec in EDITOR_TYPES.items()
             ]
         }
@@ -279,7 +300,9 @@ def describe(widget_type: str | None = None) -> dict:
         "simulationRequired": spec.get("simulationRequired", False),
         "example": _example(widget_type),
         "rules": [
-            "A series is {name, filter}; its filter's base_entity says what is counted: " + ", ".join(EDITOR_ENTITIES) + ".",
+            "A series is {name, filter}; its filter's base_entity says what is counted: "
+            + ", ".join(EDITOR_ENTITIES)
+            + ".",
             "A filter group is {mode: and|or, filters: [{key, operator, mode, values}]}, without nested groups; "
             f"operators: {', '.join(sorted(OPERATORS))}.",
             "Filter keys by entity: " + "; ".join(f"{e}: {', '.join(keys)}" for e, keys in _FILTER_KEYS.items()) + ".",
@@ -369,7 +392,12 @@ def _new_widget(widget_type: str) -> dict:
 
     spec = EDITOR_TYPES[widget_type]
     config_type = spec["configs"][0]
-    config: dict = {"widget_configuration_type": config_type, "title": "", "date_attribute": "base_created_at", "time_range": "DEFAULT"}
+    config: dict = {
+        "widget_configuration_type": config_type,
+        "title": "",
+        "date_attribute": "base_created_at",
+        "time_range": "DEFAULT",
+    }
     if spec["kind"] == "perspective":
         config["perspective"] = template("series", entity=param("entity"))
     elif spec["kind"] == "coverage":
@@ -447,7 +475,9 @@ def form() -> dict:
             field(
                 "row",
                 fields=[
-                    field("text", label="Label", path="name", max=MAX_TEXT, empty="keep", ariaLabel="Label of series {n}"),
+                    field(
+                        "text", label="Label", path="name", max=MAX_TEXT, empty="keep", ariaLabel="Label of series {n}"
+                    ),
                     field(
                         "select",
                         id="entity",
@@ -500,13 +530,29 @@ def form() -> dict:
                     "then": [
                         {
                             "rebuild": {
-                                "entity": either(entity_of(coalesce(old("widget_config.series.0.filter"), old("widget_config.perspective.filter"))), "finding")
+                                "entity": either(
+                                    entity_of(
+                                        coalesce(
+                                            old("widget_config.series.0.filter"),
+                                            old("widget_config.perspective.filter"),
+                                        )
+                                    ),
+                                    "finding",
+                                )
                             },
-                            "carry": [f"widget_config.{key}" for key in ("title", "time_range", "start", "end", "date_attribute")],
+                            "carry": [
+                                f"widget_config.{key}"
+                                for key in ("title", "time_range", "start", "end", "date_attribute")
+                            ],
                         }
                     ],
                     # Series past the new type's limit are dropped; a breakdown keeps its field.
-                    "else": [{"change": "mode", "value": cond(in_(config_type, attr("configs")), config_type, attr("configs.0"))}],
+                    "else": [
+                        {
+                            "change": "mode",
+                            "value": cond(in_(config_type, attr("configs")), config_type, attr("configs.0")),
+                        }
+                    ],
                 }
             ],
         ),
@@ -524,7 +570,13 @@ def form() -> dict:
             add=[{"label": "Add a series", "item": template("series", entity=either(var("entities.0"), "finding"))}],
             **series_scope,
         ),
-        field("section", path="widget_config.perspective", title="Rows listed", when=all_(eq(kind, "perspective"), truthy(ref("widget_config.perspective"))), **series_scope),
+        field(
+            "section",
+            path="widget_config.perspective",
+            title="Rows listed",
+            when=all_(eq(kind, "perspective"), truthy(ref("widget_config.perspective"))),
+            **series_scope,
+        ),
         # Security coverage and attack paths: detection or prevention, and the simulation; the series follow.
         field(
             "compose",
@@ -532,9 +584,16 @@ def form() -> dict:
             when=eq(kind, "coverage"),
             params={
                 "expectation": cond(
-                    eq(get(filter_values(ref("widget_config.series.0.filter"), "inject_expectation_type"), 0), "PREVENTION"), "PREVENTION", "DETECTION"
+                    eq(
+                        get(filter_values(ref("widget_config.series.0.filter"), "inject_expectation_type"), 0),
+                        "PREVENTION",
+                    ),
+                    "PREVENTION",
+                    "DETECTION",
                 ),
-                "simulation": coalesce(get(filter_values(ref("widget_config.series.0.filter"), "base_simulation_side"), 0), None),
+                "simulation": coalesce(
+                    get(filter_values(ref("widget_config.series.0.filter"), "base_simulation_side"), 0), None
+                ),
             },
             build=template("coverageSeries", expectation=param("expectation"), simulation=param("simulation")),
             fields=[
@@ -545,12 +604,17 @@ def form() -> dict:
                             "segmented",
                             label="Expectation",
                             bind={"param": "expectation"},
-                            options=options(["DETECTION", "PREVENTION"], {"DETECTION": "Detection", "PREVENTION": "Prevention"}),
+                            options=options(
+                                ["DETECTION", "PREVENTION"], {"DETECTION": "Detection", "PREVENTION": "Prevention"}
+                            ),
                         ),
                         field(
                             "values",
                             label=cond(truthy(attr("simulationRequired")), "Simulation", "Simulation (optional)"),
-                            hint={"text": "An attack path needs a simulation.", "when": all_(truthy(attr("simulationRequired")), not_(truthy(param("simulation"))))},
+                            hint={
+                                "text": "An attack path needs a simulation.",
+                                "when": all_(truthy(attr("simulationRequired")), not_(truthy(param("simulation")))),
+                            },
                             bind={"param": "simulation"},
                             filterKey="base_simulation_side",
                             single=True,
@@ -576,16 +640,30 @@ def form() -> dict:
                     path="widget_config.time_range",
                     default="DEFAULT",
                     options=options(list(TIME_RANGES), _TIME_RANGE_LABELS),
-                    onChange=[{"if": ne(value(), "CUSTOM"), "then": [{"remove": "widget_config.start"}, {"remove": "widget_config.end"}]}],
+                    onChange=[
+                        {
+                            "if": ne(value(), "CUSTOM"),
+                            "then": [{"remove": "widget_config.start"}, {"remove": "widget_config.end"}],
+                        }
+                    ],
                 ),
                 field(
                     "select",
                     label="Date",
                     path="widget_config.date_attribute",
                     default="base_created_at",
-                    options=named(unique(concat(["base_created_at"], map_(props, var("item.key"), where=eq(var("item.type"), "instant")))), props),
+                    options=named(
+                        unique(
+                            concat(
+                                ["base_created_at"], map_(props, var("item.key"), where=eq(var("item.type"), "instant"))
+                            )
+                        ),
+                        props,
+                    ),
                 ),
-                field("day", label="Start", path="widget_config.start", when=eq(ref("widget_config.time_range"), "CUSTOM")),
+                field(
+                    "day", label="Start", path="widget_config.start", when=eq(ref("widget_config.time_range"), "CUSTOM")
+                ),
                 field("day", label="End", path="widget_config.end", when=eq(ref("widget_config.time_range"), "CUSTOM")),
                 field(
                     "segmented",
@@ -593,7 +671,10 @@ def form() -> dict:
                     label="Mode",
                     path="widget_config.widget_configuration_type",
                     when=gt(length(attr("configs")), 1),
-                    options=options(["structural-histogram", "temporal-histogram"], {"structural-histogram": "Breakdown", "temporal-histogram": "Over time"}),
+                    options=options(
+                        ["structural-histogram", "temporal-histogram"],
+                        {"structural-histogram": "Breakdown", "temporal-histogram": "Over time"},
+                    ),
                     # Structural or temporal: the keys of the other mode go; a number has no mode, breakdown, interval or switches.
                     onChange=[
                         {"truncate": "widget_config.series", "max": coalesce(attr("maxSeries"), 5)},
@@ -601,7 +682,10 @@ def form() -> dict:
                             "if": eq(value(), "temporal-histogram"),
                             "then": [
                                 {"set": "widget_config.mode", "value": "temporal"},
-                                {"set": "widget_config.interval", "value": coalesce(ref("widget_config.interval"), "week")},
+                                {
+                                    "set": "widget_config.interval",
+                                    "value": coalesce(ref("widget_config.interval"), "week"),
+                                },
                                 {"remove": "widget_config.field"},
                                 {"remove": "widget_config.limit"},
                             ],
@@ -611,10 +695,23 @@ def form() -> dict:
                                     "then": [
                                         {"set": "widget_config.mode", "value": "structural"},
                                         {"remove": "widget_config.interval"},
-                                        {"set": "widget_config.field", "value": coalesce(ref("widget_config.field"), "")},
-                                        {"set": "widget_config.limit", "value": cond(truthy(attr("limit")), coalesce(ref("widget_config.limit"), 10), ref("widget_config.limit"))},
+                                        {
+                                            "set": "widget_config.field",
+                                            "value": coalesce(ref("widget_config.field"), ""),
+                                        },
+                                        {
+                                            "set": "widget_config.limit",
+                                            "value": cond(
+                                                truthy(attr("limit")),
+                                                coalesce(ref("widget_config.limit"), 10),
+                                                ref("widget_config.limit"),
+                                            ),
+                                        },
                                     ],
-                                    "else": [{"remove": f"widget_config.{key}"} for key in ("mode", "field", "limit", "interval", "stacked", "display_legend")],
+                                    "else": [
+                                        {"remove": f"widget_config.{key}"}
+                                        for key in ("mode", "field", "limit", "interval", "stacked", "display_legend")
+                                    ],
                                 }
                             ],
                         },
@@ -637,14 +734,33 @@ def form() -> dict:
                     path="widget_config.field",
                     default="",
                     when=all_(structural, ne(kind, "coverage")),
-                    options=named(cond(truthy(attr("fields")), attr("fields"), unique(map_(props, var("item.key"), where=ne(var("item.type"), "instant")))), props),
+                    options=named(
+                        cond(
+                            truthy(attr("fields")),
+                            attr("fields"),
+                            unique(map_(props, var("item.key"), where=ne(var("item.type"), "instant"))),
+                        ),
+                        props,
+                    ),
                 ),
                 field(
-                    "number", label="Number of results", path="widget_config.limit", default=10, min=1, max=100, empty="default",
+                    "number",
+                    label="Number of results",
+                    path="widget_config.limit",
+                    default=10,
+                    min=1,
+                    max=100,
+                    empty="default",
                     when=all_(structural, truthy(attr("limit"))),
                 ),
                 field(
-                    "number", label="Number of results", path="widget_config.limit", default=100, min=1, max=1000, empty="default",
+                    "number",
+                    label="Number of results",
+                    path="widget_config.limit",
+                    default=100,
+                    min=1,
+                    max=1000,
+                    empty="default",
                     when=eq(config_type, "list"),
                 ),
             ],
@@ -663,12 +779,23 @@ def form() -> dict:
             when=eq(config_type, "list"),
             items="strings",
             available=unique(
-                map_(props, var("item.key"), where=any_(not_(ends_with(var("item.key"), "_side")), in_(var("item.key"), ["base_tags_side", "base_attack_patterns_side"])))
+                map_(
+                    props,
+                    var("item.key"),
+                    where=any_(
+                        not_(ends_with(var("item.key"), "_side")),
+                        in_(var("item.key"), ["base_tags_side", "base_attack_patterns_side"]),
+                    ),
+                )
             ),
             names=map_(props, {"value": var("item.key"), "text": var("item.label")}),
             reset=[],
         ),
-        field("note", text="With no column chosen, OpenAEV shows them all.", when=all_(eq(config_type, "list"), eq(length(ref("widget_config.columns")), 0))),
+        field(
+            "note",
+            text="With no column chosen, OpenAEV shows them all.",
+            when=all_(eq(config_type, "list"), eq(length(ref("widget_config.columns")), 0)),
+        ),
         field(
             "sorts",
             label="Sort",
@@ -687,8 +814,20 @@ def form() -> dict:
         return {"id": uuid4(), "key": key, "mode": "and", "operator": "eq", "values": [filter_value]}
 
     templates = {
-        "entityFilter": {"id": uuid4(), "key": "base_entity", "mode": coalesce(param("mode"), "and"), "values": [param("entity")], "operator": "eq"},
-        "series": {"name": "", "filter": {"mode": "and", "filters": [template("entityFilter", entity=param("entity"), mode=param("mode"))]}},
+        "entityFilter": {
+            "id": uuid4(),
+            "key": "base_entity",
+            "mode": coalesce(param("mode"), "and"),
+            "values": [param("entity")],
+            "operator": "eq",
+        },
+        "series": {
+            "name": "",
+            "filter": {
+                "mode": "and",
+                "filters": [template("entityFilter", entity=param("entity"), mode=param("mode"))],
+            },
+        },
         # The fixed series of a security coverage or attack path widget (``getSeries``).
         "coverageSeries": [
             {
@@ -699,7 +838,9 @@ def form() -> dict:
                         status_filter("base_entity", "expectation-inject"),
                         status_filter("inject_expectation_status", status),
                         status_filter("inject_expectation_type", param("expectation")),
-                        include_if(truthy(param("simulation")), status_filter("base_simulation_side", param("simulation"))),
+                        include_if(
+                            truthy(param("simulation")), status_filter("base_simulation_side", param("simulation"))
+                        ),
                     ],
                 },
             }
@@ -743,9 +884,15 @@ def form() -> dict:
             "operators": [
                 {"when": gt(length(var("key.operators")), 0), "value": var("key.operators")},
                 {"when": eq(lowered, "instant"), "value": ["gt", "gte", "lt", "lte", "empty", "not_empty"]},
-                {"when": in_(lowered, _NUMERIC), "value": ["gte", "lte", "gt", "lt", "eq", "not_eq", "empty", "not_empty"]},
                 {
-                    "when": all_(not_(truthy(var("key.multiple"))), any_(gt(length(var("key.values")), 0), truthy(var("key.dynamic")))),
+                    "when": in_(lowered, _NUMERIC),
+                    "value": ["gte", "lte", "gt", "lt", "eq", "not_eq", "empty", "not_empty"],
+                },
+                {
+                    "when": all_(
+                        not_(truthy(var("key.multiple"))),
+                        any_(gt(length(var("key.values")), 0), truthy(var("key.dynamic"))),
+                    ),
                     "value": ["eq", "not_eq", "empty", "not_empty"],
                 },
                 {"when": truthy(var("key.multiple")), "value": ["contains", "not_contains", "empty", "not_empty"]},
@@ -757,7 +904,14 @@ def form() -> dict:
         },
         "vars": {
             "entities": unique(
-                map_(cond(eq(kind, "perspective"), [ref("widget_config.perspective")], coalesce(ref("widget_config.series"), [])), entity_of(var("item.filter")))
+                map_(
+                    cond(
+                        eq(kind, "perspective"),
+                        [ref("widget_config.perspective")],
+                        coalesce(ref("widget_config.series"), []),
+                    ),
+                    entity_of(var("item.filter")),
+                )
             ),
         },
         "sources": {"props": {"kind": "filter_keys", "types": var("entities"), "when": gt(length(var("entities")), 0)}},
@@ -765,4 +919,13 @@ def form() -> dict:
     }
 
 
-__all__ = ["CONFIG_TYPES", "EDITOR_TYPES", "INTERVALS", "OPERATORS", "TIME_RANGES", "WIDGET_TYPES", "check_native", "form"]
+__all__ = [
+    "CONFIG_TYPES",
+    "EDITOR_TYPES",
+    "INTERVALS",
+    "OPERATORS",
+    "TIME_RANGES",
+    "WIDGET_TYPES",
+    "check_native",
+    "form",
+]

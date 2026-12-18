@@ -319,7 +319,8 @@ async def _row_out(
         last_check_at=row.last_check_at,
         settings=_shown_settings(row),
         credentials_set={
-            setting.lower(): bool(credentials.get(setting)) for setting in sorted(DATABASE_CREDENTIALS.get(row.type, ()))
+            setting.lower(): bool(credentials.get(setting))
+            for setting in sorted(DATABASE_CREDENTIALS.get(row.type, ()))
         },
         grants=[
             VaultGrantModel(
@@ -437,10 +438,14 @@ def _validated_config(
 
     unknown = sorted(set(settings) - {s.lower() for s in DATABASE_SETTINGS[type]})
     if unknown:
-        raise HTTPException(status_code=422, detail=f"settings: {', '.join(unknown)} is not a setting of a {type} provider")
+        raise HTTPException(
+            status_code=422, detail=f"settings: {', '.join(unknown)} is not a setting of a {type} provider"
+        )
     unknown = sorted(set(credentials) - {s.lower() for s in DATABASE_CREDENTIALS[type]})
     if unknown:
-        raise HTTPException(status_code=422, detail=f"credentials: {', '.join(unknown)} is not a credential of a {type} provider")
+        raise HTTPException(
+            status_code=422, detail=f"credentials: {', '.join(unknown)} is not a credential of a {type} provider"
+        )
     try:
         config = database_config(
             name=name,
@@ -496,7 +501,9 @@ async def list_secret_vaults(db: AsyncSession = Depends(get_db)) -> SecretVaultL
     """Every provider: connected here first, then declared in the environment, with status and use count."""
     from app.core.config import settings as app_settings
 
-    rows = list((await db.execute(select(SecretVaultProvider).order_by(SecretVaultProvider.display_name))).scalars().all())
+    rows = list(
+        (await db.execute(select(SecretVaultProvider).order_by(SecretVaultProvider.display_name))).scalars().all()
+    )
     usage = (await recent_reference_uses(db)).by_provider()
     users = await _user_names(db, rows)
     # The grants of every provider named in one query each for groups and users, not one per provider.
@@ -598,7 +605,9 @@ async def update_secret_vault(
                 status_code=409,
                 detail={
                     "message": f"'{row.name}' is the name {len(uses)} stored reference(s) use: it cannot change",
-                    "uses": [ReferenceUseModel(kind=u.kind, id=u.id, name=u.name, field=u.field).model_dump() for u in uses],
+                    "uses": [
+                        ReferenceUseModel(kind=u.kind, id=u.id, name=u.name, field=u.field).model_dump() for u in uses
+                    ],
                 },
             )
     credentials = stored_credentials(row)
@@ -615,7 +624,11 @@ async def update_secret_vault(
     display_name = (body.display_name or row.display_name).strip() or name
     enabled = row.enabled if body.enabled is None else body.enabled
     browsable = row.browsable if body.browsable is None else body.browsable
-    cache_seconds = None if body.clear_cache_seconds else (body.cache_seconds if body.cache_seconds is not None else row.cache_seconds)
+    cache_seconds = (
+        None
+        if body.clear_cache_seconds
+        else (body.cache_seconds if body.cache_seconds is not None else row.cache_seconds)
+    )
     config = _validated_config(
         name=name,
         type=row.type,
@@ -697,7 +710,9 @@ async def delete_secret_vault(
             status_code=409,
             detail={
                 "message": f"{len(uses)} secret field(s) read from '{row.name}': replace them before deleting it",
-                "uses": [ReferenceUseModel(kind=u.kind, id=u.id, name=u.name, field=u.field).model_dump() for u in uses],
+                "uses": [
+                    ReferenceUseModel(kind=u.kind, id=u.id, name=u.name, field=u.field).model_dump() for u in uses
+                ],
             },
         )
     await log_audit(
@@ -718,7 +733,11 @@ async def delete_secret_vault(
 
 async def _limit_tests(request: Request | None, user: User) -> None:
     await enforce_rate_limit(
-        request, "secret_vault_test", limit=TEST_RATE_LIMIT, window_seconds=TEST_RATE_WINDOW_SECONDS, bucket=str(user.id)
+        request,
+        "secret_vault_test",
+        limit=TEST_RATE_LIMIT,
+        window_seconds=TEST_RATE_WINDOW_SECONDS,
+        bucket=str(user.id),
     )
 
 
@@ -733,7 +752,8 @@ async def _record_test(
         entity_type="secret_vault",
         entity_id=entity_id,
         entity_name=label,
-        summary=f"Tested the vault provider '{name}': " + ("passed" if report.ok else f"failed ({failure.reason if failure else 'not run'})"),
+        summary=f"Tested the vault provider '{name}': "
+        + ("passed" if report.ok else f"failed ({failure.reason if failure else 'not run'})"),
         details={"name": name, "ok": report.ok, "steps": {step.step: step.ok for step in report.steps}},
         request=request,
     )
@@ -944,10 +964,18 @@ async def list_picker_secrets(
     try:
         listing = await resolver.list_secrets(name, base, page_token=page_token, page_size=page_size)
     except VaultReadError as exc:
-        logger.warning("Vault picker: provider=%s could not list prefix=%s reason=%s detail=%s", name, base or "-", exc.reason, exc.detail or "-")
+        logger.warning(
+            "Vault picker: provider=%s could not list prefix=%s reason=%s detail=%s",
+            name,
+            base or "-",
+            exc.reason,
+            exc.detail or "-",
+        )
         return PickerListing(entries=[], unavailable=_unavailable(exc))
     except Exception as exc:
-        logger.warning("Vault picker: provider=%s could not list prefix=%s error=%s", name, base or "-", type(exc).__name__)
+        logger.warning(
+            "Vault picker: provider=%s could not list prefix=%s error=%s", name, base or "-", type(exc).__name__
+        )
         return PickerListing(entries=[], unavailable=_unavailable(VaultReadError("unreachable", type(exc).__name__)))
     return PickerListing(
         entries=[
@@ -1006,7 +1034,13 @@ async def check_reference(
         raise HTTPException(status_code=422, detail=f"reference: {problem}")
     if problem := reference_access_problem(reference, principal):
         raise HTTPException(status_code=403, detail=problem)
-    logger.info("Vault picker: user=%s checked provider=%s path=%s key=%s", user.id, reference.provider, reference.path, reference.key or "-")
+    logger.info(
+        "Vault picker: user=%s checked provider=%s path=%s key=%s",
+        user.id,
+        reference.provider,
+        reference.path,
+        reference.key or "-",
+    )
     try:
         payload = await get_resolver().payload(reference)
         select_value(payload, reference.key)

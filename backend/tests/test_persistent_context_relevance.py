@@ -152,9 +152,7 @@ async def test_query_top_up_fills_remainder_by_recency_dedup_by_id() -> None:
     )
 
     with patch(_EMBED_PATH, new=AsyncMock(return_value=_FAKE_VECTOR)):
-        text = await load_persistent_context(
-            db, agent_id=_AGENT_ID, user_id=_USER_ID, limit=3, query="anything"
-        )
+        text = await load_persistent_context(db, agent_id=_AGENT_ID, user_id=_USER_ID, limit=3, query="anything")
 
     assert db.kinds() == ["probe", "relevance", "recency"]
     assert text.count("Relevant and recent") == 1
@@ -183,9 +181,7 @@ async def test_top_up_reaches_limit_when_relevant_hits_fill_recency_window() -> 
     )
 
     with patch(_EMBED_PATH, new=AsyncMock(return_value=_FAKE_VECTOR)):
-        text = await load_persistent_context(
-            db, agent_id=_AGENT_ID, user_id=_USER_ID, limit=4, query="q"
-        )
+        text = await load_persistent_context(db, agent_id=_AGENT_ID, user_id=_USER_ID, limit=4, query="q")
 
     assert db.kinds() == ["probe", "relevance", "recency"]
     # All four unique entries are injected — the limit is fully reached.
@@ -224,9 +220,7 @@ async def test_embed_failure_falls_back_to_recency() -> None:
     db = _FakeDB(probe_id=uuid.uuid4(), recent=recent)
 
     with patch(_EMBED_PATH, new=AsyncMock(return_value=None)):
-        text = await load_persistent_context(
-            db, agent_id=_AGENT_ID, user_id=_USER_ID, query="some question"
-        )
+        text = await load_persistent_context(db, agent_id=_AGENT_ID, user_id=_USER_ID, query="some question")
 
     assert db.kinds() == ["probe", "recency"]
     assert "Fallback fact" in text
@@ -236,9 +230,7 @@ async def test_empty_query_is_treated_as_no_query() -> None:
     db = _FakeDB(recent=[_entry("A fact")])
 
     with patch(_EMBED_PATH, new=AsyncMock()) as embed_mock:
-        text = await load_persistent_context(
-            db, agent_id=_AGENT_ID, user_id=_USER_ID, query="   "
-        )
+        text = await load_persistent_context(db, agent_id=_AGENT_ID, user_id=_USER_ID, query="   ")
 
     embed_mock.assert_not_awaited()
     assert db.kinds() == ["recency"]
@@ -255,9 +247,7 @@ async def test_zero_entries_short_circuits_before_embedding() -> None:
     db = _FakeDB(probe_id=None)
 
     with patch(_EMBED_PATH, new=AsyncMock()) as embed_mock:
-        text = await load_persistent_context(
-            db, agent_id=_AGENT_ID, user_id=_USER_ID, query="hello"
-        )
+        text = await load_persistent_context(db, agent_id=_AGENT_ID, user_id=_USER_ID, query="hello")
 
     assert text == ""
     embed_mock.assert_not_awaited()
@@ -306,9 +296,7 @@ async def test_scoping_with_user_id_matches_search_agent_memories() -> None:
     db = _FakeDB(probe_id=uuid.uuid4(), relevant=[_entry("scoped fact")])
 
     with patch(_EMBED_PATH, new=AsyncMock(return_value=_FAKE_VECTOR)):
-        await load_persistent_context(
-            db, agent_id=_AGENT_ID, user_id=_USER_ID, limit=1, query="q"
-        )
+        await load_persistent_context(db, agent_id=_AGENT_ID, user_id=_USER_ID, limit=1, query="q")
 
     for stmt in db.statements:
         where = _where_sql(stmt)

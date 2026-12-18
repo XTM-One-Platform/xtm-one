@@ -185,8 +185,7 @@ async def _fingerprint(database: str) -> dict:
         cols: dict[str, list[str]] = {}
         for r in await conn.fetch(Q_COLUMNS):
             cols.setdefault(r["table_name"], []).append(
-                f"{r['column_name']} :: {r['data_type']} | "
-                f"null={r['is_nullable']} | default={r['column_default']}"
+                f"{r['column_name']} :: {r['data_type']} | null={r['is_nullable']} | default={r['column_default']}"
             )
 
         cons: dict[str, list[str]] = {}
@@ -212,9 +211,7 @@ async def _fingerprint(database: str) -> dict:
         for r in await conn.fetch(Q_TRIGGERS):
             # Strip the concrete trigger name so name churn is not a false diff;
             # timing/event/table/function in the def are still fully compared.
-            normalized = r["def"].replace(
-                f"TRIGGER {r['trigger_name']} ", "TRIGGER <name> "
-            )
+            normalized = r["def"].replace(f"TRIGGER {r['trigger_name']} ", "TRIGGER <name> ")
             trigs.setdefault(r["table_name"], []).append(normalized)
         for t in trigs:
             trigs[t] = sorted(trigs[t])
@@ -280,8 +277,7 @@ async def _count_tables(name: str) -> int:
     conn = await asyncpg.connect(**_conn_kwargs(name))
     try:
         return await conn.fetchval(
-            "select count(*) from pg_tables "
-            "where schemaname='public' and tablename<>'alembic_version'"
+            "select count(*) from pg_tables where schemaname='public' and tablename<>'alembic_version'"
         )
     finally:
         await conn.close()

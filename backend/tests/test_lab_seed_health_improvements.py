@@ -34,8 +34,13 @@ def _rows():
     module = _load(SCRIPT, "lab_seed_concierge_improvements")
     keys = ("agent", "skill1", "skill2", "assignment", "assignment2", "flow", "flow2")
     targets = {key: str(uuid.uuid4()) for key in keys}
-    texts = {"agent": "Persona.\n", "skill1": "Skill.\n", "skill2": "Other.\n", "assignment": "Prompt.\n",
-             "assignment2": "Sweep.\n"}
+    texts = {
+        "agent": "Persona.\n",
+        "skill1": "Skill.\n",
+        "skill2": "Other.\n",
+        "assignment": "Prompt.\n",
+        "assignment2": "Sweep.\n",
+    }
     admin, agent = str(uuid.uuid4()), targets["agent"]
     return module, targets, texts, admin, module.plan_proposals(targets, texts, admin, agent, datetime.now(UTC))
 

@@ -63,12 +63,7 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
-    conn.execute(
-        sa.text(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} "
-            "BOOLEAN NOT NULL DEFAULT false"
-        )
-    )
+    conn.execute(sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} BOOLEAN NOT NULL DEFAULT false"))
     conn.execute(
         sa.text(
             "UPDATE general_assistant_config SET linked_agent_configured = true "

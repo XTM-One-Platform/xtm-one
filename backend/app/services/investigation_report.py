@@ -144,11 +144,34 @@ _TRAILING_MARKERS = re.compile(r"\s*(?:\[\d{1,3}\])+")
 #: Words that end in a period without ending a sentence. Without them "the
 #: U.S. District Court" becomes two sentences, the second of which has no
 #: marker — inflating the very count this is here to report honestly.
-_ABBREVIATIONS = frozenset({
-    "u.s", "u.k", "e.g", "i.e", "etc", "vs", "inc", "ltd", "co", "corp",
-    "dept", "fig", "al", "st", "mr", "mrs", "ms", "dr", "prof", "jr", "sr",
-    "approx", "cf", "ibid",
-})
+_ABBREVIATIONS = frozenset(
+    {
+        "u.s",
+        "u.k",
+        "e.g",
+        "i.e",
+        "etc",
+        "vs",
+        "inc",
+        "ltd",
+        "co",
+        "corp",
+        "dept",
+        "fig",
+        "al",
+        "st",
+        "mr",
+        "mrs",
+        "ms",
+        "dr",
+        "prof",
+        "jr",
+        "sr",
+        "approx",
+        "cf",
+        "ibid",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -488,10 +511,7 @@ def validate(text: str, sources: Sequence[ReportSource]) -> ReportDraft:
 
     problems: list[str] = []
     if unresolved:
-        problems.append(
-            "cites excerpt(s) that do not exist: "
-            + ", ".join(f"[{n}]" for n in unresolved)
-        )
+        problems.append("cites excerpt(s) that do not exist: " + ", ".join(f"[{n}]" for n in unresolved))
     if not text.strip():
         problems.append("wrote nothing")
 
@@ -631,20 +651,13 @@ def render_markdown(
         for s in cited:
             href = _safe_href(s.href)
             label = _safe_label(s.label)
-            lines.append(
-                f"[{s.n}] [{label}]({href})"
-                if href
-                else f"[{s.n}] {label} — {_safe_label(s.source_name)}"
-            )
+            lines.append(f"[{s.n}] [{label}]({href})" if href else f"[{s.n}] {label} — {_safe_label(s.source_name)}")
         parts.append("\n".join(lines))
 
     if draft.uncited_sentences:
         # Disclosed in the message rather than left in a log. A reader deciding
         # how far to trust this is exactly who the number is for.
-        parts.append(
-            f"*{draft.uncited_sentences} of {draft.claim_sentences} statements "
-            "above carry no source.*"
-        )
+        parts.append(f"*{draft.uncited_sentences} of {draft.claim_sentences} statements above carry no source.*")
 
     if not stored:
         # Said in the message, for the same reason the uncited count is: this
@@ -652,10 +665,7 @@ def render_markdown(
         # record, so on reload there is nothing there — and a report that
         # vanishes on refresh with no explanation is the worst way to learn it
         # was never saved.
-        parts.append(
-            "*This report could not be saved, so it will not appear if you "
-            "reload the conversation.*"
-        )
+        parts.append("*This report could not be saved, so it will not appear if you reload the conversation.*")
 
     return "\n\n".join(p for p in parts if p)
 
@@ -785,9 +795,7 @@ async def generate_report(
             # off, so it costs nothing where it is not used.
             from app.services.langfuse_tracing import traced_generation
 
-            async with traced_generation(
-                name="investigation_report", model=model, messages=messages
-            ) as _gen:
+            async with traced_generation(name="investigation_report", model=model, messages=messages) as _gen:
                 _gen.response = await provider.chat(
                     messages,
                     model=model,
@@ -822,7 +830,9 @@ async def generate_report(
                 # report so a reader is told rather than left to notice.
                 logger.info(
                     "investigation report for %r: %d of %d claims uncited",
-                    subject, draft.uncited_sentences, draft.claim_sentences,
+                    subject,
+                    draft.uncited_sentences,
+                    draft.claim_sentences,
                 )
             return draft
 
@@ -837,13 +847,13 @@ async def generate_report(
                 # assistant turn outright, which would spend the retry on a
                 # request error instead of on the retry.
                 messages.append(ChatMessage(role="assistant", content=draft.text))
-            messages.append(
-                ChatMessage(role="user", content=retry_instruction(draft))
-            )
+            messages.append(ChatMessage(role="user", content=retry_instruction(draft)))
 
     logger.warning(
         "investigation report for %r refused after %d attempts: %s",
-        subject, MAX_ATTEMPTS, "; ".join(draft.problems) if draft else "no draft",
+        subject,
+        MAX_ATTEMPTS,
+        "; ".join(draft.problems) if draft else "no draft",
     )
     return None
 
@@ -914,8 +924,7 @@ def render_leads_not_followed(steps: Sequence, leads_dropped: int = 0) -> str:
     unreached = [
         step
         for step in steps
-        if getattr(step, "lead_from_step_id", None)
-        and str(getattr(step, "status", "")) in ("pending", "skipped")
+        if getattr(step, "lead_from_step_id", None) and str(getattr(step, "status", "")) in ("pending", "skipped")
     ]
     if not unreached and not leads_dropped:
         return ""
@@ -926,9 +935,7 @@ def render_leads_not_followed(steps: Sequence, leads_dropped: int = 0) -> str:
         for step in unreached
     ]
     if leads_dropped:
-        lines.append(
-            f"- {leads_dropped} further lead(s) discarded once the plan cap was reached"
-        )
+        lines.append(f"- {leads_dropped} further lead(s) discarded once the plan cap was reached")
     return "## Leads not followed\n\n" + "\n".join(lines)
 
 
@@ -1040,10 +1047,7 @@ def render_source_key(sources: Collection[dict], intro: str | None = None) -> st
     # there the default sentence would be a lie twice over: it says "this
     # investigation" while two are on screen, and it gives the reader no way
     # to tell which list is which.
-    lead = intro or (
-        "*The numbering above is not this investigation's. These are the "
-        "sources it actually queried:*"
-    )
+    lead = intro or ("*The numbering above is not this investigation's. These are the sources it actually queried:*")
     return lead + "\n\n" + "\n".join(lines)
 
 
@@ -1079,8 +1083,6 @@ def artifact_value(investigation, draft: ReportDraft) -> dict:
         "claims": draft.claim_sentences,
         "uncited_claims": draft.uncited_sentences,
         "completed_at": (
-            investigation.completed_at.isoformat()
-            if getattr(investigation, "completed_at", None)
-            else None
+            investigation.completed_at.isoformat() if getattr(investigation, "completed_at", None) else None
         ),
     }

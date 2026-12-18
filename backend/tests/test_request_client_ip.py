@@ -40,9 +40,7 @@ def _request(forwarded_for: str | None = None, peer: str | None = "10.0.0.5") ->
     headers = []
     if forwarded_for is not None:
         headers.append((b"x-forwarded-for", forwarded_for.encode("latin-1")))
-    return Request(
-        {"type": "http", "headers": headers, "client": (peer, 1234) if peer else None}
-    )
+    return Request({"type": "http", "headers": headers, "client": (peer, 1234) if peer else None})
 
 
 def _through_uvicorn(forwarded_for: bytes, trusted_hosts: str) -> Request:

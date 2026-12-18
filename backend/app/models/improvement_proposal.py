@@ -132,7 +132,6 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-
 class ImprovementProposal(Base):
     __tablename__ = "improvement_proposals"
     __table_args__ = (

@@ -332,9 +332,7 @@ async def register(
     """
     bound_url = registration_hub_url(hub_url)
     if not bound_url:
-        raise RegistrationRefusedError(
-            "The XTM Hub URL must be an https URL (http only for a Hub on this machine)."
-        )
+        raise RegistrationRefusedError("The XTM Hub URL must be an https URL (http only for a Hub on this machine).")
     platform_id = await current_platform_id(db)
     answer = await check_registration(bound_url, platform_id, token, await registration_contract(db))
     if answer.result == "unreachable":
@@ -703,9 +701,7 @@ async def heartbeat() -> str | None:
         return new_status
 
 
-async def _audit_transition(
-    db: AsyncSession, snapshot: _Snapshot, new_status: str | None, outcome: str
-) -> None:
+async def _audit_transition(db: AsyncSession, snapshot: _Snapshot, new_status: str | None, outcome: str) -> None:
     from app.services.audit import log_system_audit
 
     anchor = (

@@ -195,9 +195,7 @@ def token_client_options(integration: Integration) -> dict[str, object]:
     return guarded_client_options(allow_private=True, verify=context or True)
 
 
-async def load_openapi_runtime(
-    db: AsyncSession, integration: Integration
-) -> OpenAPIRuntime | None:
+async def load_openapi_runtime(db: AsyncSession, integration: Integration) -> OpenAPIRuntime | None:
     """Load an integration's runtime view; ``None`` when no spec is attached."""
     spec = await get_spec(db, integration.id, runtime_only=True)
     if spec is None:
@@ -217,9 +215,7 @@ async def load_openapi_runtime(
     credentials_error: str | None = None
     if integration.auth_type in TOKEN_GRANT_AUTH_TYPES:
         try:
-            token_grant = await token_grant_for(
-                integration, ssl_context=ssl_context, certificate=certificate_id(extra)
-            )
+            token_grant = await token_grant_for(integration, ssl_context=ssl_context, certificate=certificate_id(extra))
         except (TokenGrantError, SecretUnavailableError) as exc:
             credentials_error = str(exc)
     # Deep copies of every selected tool (thousands for a large API) on each
@@ -306,9 +302,7 @@ def build_tools(
         if runtime.certificate_error:
             executor.register(name, _refusing_handler(runtime.api_title, runtime.certificate_error))
         elif errors:
-            logger.warning(
-                "OpenAPI tool '%s' has an invalid execution spec: %s", name, "; ".join(errors)
-            )
+            logger.warning("OpenAPI tool '%s' has an invalid execution spec: %s", name, "; ".join(errors))
             executor.register(
                 name,
                 make_invalid_spec_handler(
@@ -422,14 +416,11 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
             },
         )
     except Exception:
-        logger.warning(
-            "Building tools for the connectivity test of %s failed", integration.id, exc_info=True
-        )
+        logger.warning("Building tools for the connectivity test of %s failed", integration.id, exc_info=True)
         return ProbeResult.failed("The integration's tools could not be built. Check its configuration.")
     if probe["name"] not in executor.tool_names:
         return ProbeResult.failed(
-            f"The credentials are missing or unusable, so {label} was not sent. "
-            "Check the integration's configuration."
+            f"The credentials are missing or unusable, so {label} was not sent. Check the integration's configuration."
         )
     try:
         result = await asyncio.wait_for(

@@ -75,32 +75,32 @@ async def test_the_routing_call_is_in_the_source_turns_stored_trace(turn):
         scratch_database("mtroute", tables=ALL_TABLES, extensions=("vector",)) as db,
         db.sessions() as session,
     ):
-            user = _user()
-            session.add(user)
-            await session.flush()
-            billing, refunds = _agent(user), _agent(user)
-            session.add_all([billing, refunds])
-            await session.flush()
-            source = _agent(user)
-            source.handover_agent_ids = [str(billing.id), str(refunds.id)]
-            source.handover_types = {str(billing.id): "mandatory_transfer", str(refunds.id): "mandatory_transfer"}
-            source.handover_conditions = {
-                str(billing.id): "the answer is about an invoice",
-                str(refunds.id): "the answer is about a refund",
-            }
-            session.add(source)
-            await session.commit()
-            source_id, refunds_id = source.id, refunds.id
+        user = _user()
+        session.add(user)
+        await session.flush()
+        billing, refunds = _agent(user), _agent(user)
+        session.add_all([billing, refunds])
+        await session.flush()
+        source = _agent(user)
+        source.handover_agent_ids = [str(billing.id), str(refunds.id)]
+        source.handover_types = {str(billing.id): "mandatory_transfer", str(refunds.id): "mandatory_transfer"}
+        source.handover_conditions = {
+            str(billing.id): "the answer is about an invoice",
+            str(refunds.id): "the answer is about a refund",
+        }
+        session.add(source)
+        await session.commit()
+        source_id, refunds_id = source.id, refunds.id
 
-            _reply, final_agent_id = await run_agent_chat(
-                session,
-                str(user.id),
-                source,
-                [],
-                "Where is my refund?",
-                prebuilt_llm=(SimpleNamespace(provider_name="fake"), "agent-model"),
-            )
-            await session.commit()
+        _reply, final_agent_id = await run_agent_chat(
+            session,
+            str(user.id),
+            source,
+            [],
+            "Where is my refund?",
+            prebuilt_llm=(SimpleNamespace(provider_name="fake"), "agent-model"),
+        )
+        await session.commit()
 
     assert turn.routing.calls == 1
     assert final_agent_id == str(refunds_id)

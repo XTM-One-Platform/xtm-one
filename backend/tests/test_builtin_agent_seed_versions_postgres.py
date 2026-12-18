@@ -62,9 +62,7 @@ async def _seed(monkeypatch, sessions, **changes) -> None:
 async def _history(sessions) -> tuple[list[tuple], dict[str, list[tuple]]]:
     """The built-in's persona versions and config versions, oldest first."""
     async with sessions() as session:
-        agent_id = (
-            await session.execute(select(Agent.id).where(Agent.slug == _SLUG))
-        ).scalar_one()
+        agent_id = (await session.execute(select(Agent.id).where(Agent.slug == _SLUG))).scalar_one()
         personas = (
             await session.execute(
                 select(

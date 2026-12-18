@@ -121,9 +121,7 @@ def check_expected_answers(
         try:
             parsed = json.loads(expected_answer or "")
         except (TypeError, ValueError) as exc:
-            failures.append(
-                ConformanceFailure(entry_id, "", f"expected answer is not valid JSON ({exc})")
-            )
+            failures.append(ConformanceFailure(entry_id, "", f"expected answer is not valid JSON ({exc})"))
             continue
 
         error = next(iter(validator.iter_errors(parsed)), None)

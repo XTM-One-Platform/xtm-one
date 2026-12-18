@@ -320,10 +320,7 @@ async def test_failover_chat_stream_propagates_last_usage():
     failover = FailoverLLMProvider(primary=primary, fallbacks=[])
 
     collected = [
-        chunk
-        async for chunk in failover.chat_stream(
-            [ChatMessage(role="user", content="hi")], model="fake-model"
-        )
+        chunk async for chunk in failover.chat_stream([ChatMessage(role="user", content="hi")], model="fake-model")
     ]
 
     assert "".join(collected) == "Hello world"
@@ -466,9 +463,7 @@ async def test_bedrock_streaming_and_converse_report_and_price_the_same_usage():
     for total in (1_500, 31_500):
         reported = {**_BEDROCK_USAGE, "totalTokens": total}
         converse = await _bedrock(converse_usage=reported).chat(_HI, model=_BEDROCK_MODEL)
-        with_tools = await _bedrock(_converse_stream_events(reported)).chat_stream_with_tools(
-            _HI, model=_BEDROCK_MODEL
-        )
+        with_tools = await _bedrock(_converse_stream_events(reported)).chat_stream_with_tools(_HI, model=_BEDROCK_MODEL)
         streamed = await _streaming_chat(
             _bedrock(_converse_stream_events(reported)), _HI, on_token=None, model=_BEDROCK_MODEL, max_tokens=1024
         )

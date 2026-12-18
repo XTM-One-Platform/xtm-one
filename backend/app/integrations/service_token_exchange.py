@@ -88,8 +88,10 @@ def validate_oauth_exchange(raw: Any) -> list[str]:
     for field in _PATH_FIELDS:
         value = raw.get(field)
         # Decoded first: "%2e%2e" is a ".." segment to the service.
-        if isinstance(value, str) and value.strip() and (
-            not _PATH_RE.fullmatch(value) or ".." in unquote(value).split("/")
+        if (
+            isinstance(value, str)
+            and value.strip()
+            and (not _PATH_RE.fullmatch(value) or ".." in unquote(value).split("/"))
         ):
             errors.append(
                 f"{prefix}.{field} must be an absolute path ('/...') without a "
@@ -116,9 +118,7 @@ async def oauth_exchange_spec(db: Any, provider: str) -> dict[str, Any] | None:
     from app.models.custom_integration_definition import CustomIntegrationDefinition
 
     result = await db.execute(
-        select(CustomIntegrationDefinition).where(
-            CustomIntegrationDefinition.provider_key == provider
-        )
+        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == provider)
     )
     definition = result.scalar_one_or_none()
     metadata = definition.metadata_json if definition is not None else None
@@ -197,9 +197,7 @@ def read_service_token_answer(spec: dict[str, Any], resp: httpx.Response) -> dic
     return tokens
 
 
-def refresh_request(
-    spec: dict[str, Any], base_url: str, refresh_token: str
-) -> tuple[str, dict[str, Any]]:
+def refresh_request(spec: dict[str, Any], base_url: str, refresh_token: str) -> tuple[str, dict[str, Any]]:
     """The URL and ``httpx`` ``post`` keyword arguments of a service refresh."""
     return (
         base_url + spec["refresh_path"],
@@ -210,9 +208,7 @@ def refresh_request(
     )
 
 
-async def redeem_code(
-    spec: dict[str, Any], integration: Any, code: str, *, redirect_uri: str
-) -> dict[str, Any]:
+async def redeem_code(spec: dict[str, Any], integration: Any, code: str, *, redirect_uri: str) -> dict[str, Any]:
     """Hand the authorization code to the service; its tokens in the RFC 6749 shape.
 
     Raises on a refused URL, a non-2xx answer or an answer without a token:

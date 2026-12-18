@@ -107,9 +107,7 @@ def _mode_columns():
     return source, mode, source_mode, unreadable
 
 
-async def load_run_modes(
-    db: AsyncSession, runs: Iterable[EvaluationRun]
-) -> dict[uuid.UUID, RunMode]:
+async def load_run_modes(db: AsyncSession, runs: Iterable[EvaluationRun]) -> dict[uuid.UUID, RunMode]:
     """``RunMode`` for each of *runs*: its column, else its results, read in one grouped query plus the rare unreadable rows."""
     runs = list(runs)
     modes: dict[uuid.UUID, set[str]] = defaultdict(set)
@@ -151,18 +149,14 @@ async def _read_results(
         if FALLBACK_MODE in (row.mode, row.source_mode):
             fallbacks[row.run_id] += row.n
 
-    for run_id, _result_id, recorded, source_recorded in await _unreadable_rows(
-        db, run_ids
-    ):
+    for run_id, _result_id, recorded, source_recorded in await _unreadable_rows(db, run_ids):
         if recorded:
             modes[run_id].add(recorded)
         if FALLBACK_MODE in (recorded, source_recorded):
             fallbacks[run_id] += 1
 
 
-async def load_run_detail_mode(
-    db: AsyncSession, run: EvaluationRun
-) -> tuple[RunMode, set[uuid.UUID]]:
+async def load_run_detail_mode(db: AsyncSession, run: EvaluationRun) -> tuple[RunMode, set[uuid.UUID]]:
     """*run*'s ``RunMode`` and the ids of its results that fell back, from one read of its results.
 
     The same rule as ``load_run_modes``, per result: the run page marks each
@@ -212,7 +206,4 @@ async def _unreadable_rows(
         .outerjoin(source, source.id == EvaluationResult.reused_from_result_id)
         .where(EvaluationResult.run_id.in_(run_ids), func.coalesce(unreadable, False))
     )
-    return [
-        (row.run_id, row.id, _recorded_mode(row.details), _recorded_mode(row.source_details))
-        for row in rows
-    ]
+    return [(row.run_id, row.id, _recorded_mode(row.details), _recorded_mode(row.source_details)) for row in rows]

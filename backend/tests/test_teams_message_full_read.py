@@ -55,8 +55,7 @@ OTHER_CHANNEL_LINK = (
     f"&parentMessageId={ROOT_ID}"
 )
 CHAT_LINK = (
-    f"https://teams.microsoft.com/l/message/{CHAT}/{CHAT_MESSAGE_ID}"
-    "?context=%7B%22contextType%22%3A%22chat%22%7D"
+    f"https://teams.microsoft.com/l/message/{CHAT}/{CHAT_MESSAGE_ID}?context=%7B%22contextType%22%3A%22chat%22%7D"
 )
 
 #: The read call a truncation marker names, as ``(tool, "k=v, k=v")``.
@@ -496,7 +495,9 @@ async def test_a_read_that_names_no_single_message_sends_nothing(graph, tool, ar
 @pytest.mark.asyncio
 async def test_under_a_channel_scope_a_link_is_checked_like_the_ids(graph):
     routes, sent = graph
-    routes[f"{CHANNEL_MESSAGES}/{ROOT_ID}/replies/{REPLY_ID}"] = _message(REPLY_ID, "Bob", "In scope", replyToId=ROOT_ID)
+    routes[f"{CHANNEL_MESSAGES}/{ROOT_ID}/replies/{REPLY_ID}"] = _message(
+        REPLY_ID, "Bob", "In scope", replyToId=ROOT_ID
+    )
     scope = teams_channel_scope_from_bindings(
         {TEAMS_CHANNEL_SCOPE_KEY: [{"id": f"{TEAM}:{CHANNEL}", "name": "General", "group": "Security"}]}
     )

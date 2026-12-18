@@ -252,9 +252,7 @@ async def _load_row(db: AsyncSession, model: type[PlatformSettings] | type[SSOCo
         async with db.begin_nested():
             return (await db.execute(select(model).limit(1))).scalar_one_or_none()
     except Exception as exc:
-        logger.warning(
-            "Security audit: cannot read %s: %s", model.__tablename__, format_exception_message(exc)
-        )
+        logger.warning("Security audit: cannot read %s: %s", model.__tablename__, format_exception_message(exc))
         return UNREADABLE_ROW
 
 
@@ -423,9 +421,7 @@ def _refused_webhook_configs(configs: list[_StoredWebhookConfig]) -> tuple[list[
     return unreadable, unusable, referenced
 
 
-async def _unreadable_vault_client_secrets(
-    configs: list[_StoredWebhookConfig], referenced: list[str]
-) -> list[str]:
+async def _unreadable_vault_client_secrets(configs: list[_StoredWebhookConfig], referenced: list[str]) -> list[str]:
     """The labels of *referenced* configurations whose client secret its vault does not give.
 
     The gate's own read (``reveal_webhook_client_secret``): what the audit names
@@ -912,8 +908,7 @@ async def _check_sso(findings: list[AuditFinding], sso: object | None) -> None:
                     else f"Everyone who signs in through {_joined(promotes)} becomes an administrator"
                 ),
                 description=(
-                    who_signs_in
-                    + "The promotion happens at every sign-in, existing accounts included, whatever their "
+                    who_signs_in + "The promotion happens at every sign-in, existing accounts included, whatever their "
                     "email domain."
                 ),
                 recommendation=(
@@ -1040,8 +1035,7 @@ async def _check_self_registration(findings: list[AuditFinding], sso: object | N
                 severity="info",
                 title=f"Self-registration is open to {len(domains)} email domain(s)",
                 description=(
-                    f"Anyone with an email address at {_listed(domains)} can create an account from the "
-                    "sign-in page."
+                    f"Anyone with an email address at {_listed(domains)} can create an account from the sign-in page."
                 ),
                 recommendation=(
                     f"Turn off Allow local registration in {_SSO_SETTINGS_PAGE} if accounts should come from "
@@ -1101,8 +1095,7 @@ async def _check_mfa(db: AsyncSession, findings: list[AuditFinding], sso: object
                     "passwords administers the platform. Two-factor authentication is set per account."
                 ),
                 recommendation=(
-                    "Ask each of them to turn on two-factor authentication in their profile, or to sign "
-                    "in through SSO."
+                    "Ask each of them to turn on two-factor authentication in their profile, or to sign in through SSO."
                 ),
             )
         )
@@ -1180,8 +1173,7 @@ async def _check_sessions(findings: list[AuditFinding]) -> None:
 
     idle = int(security_option("session_idle_timeout_minutes"))
     unenforced_while_redis_down = (
-        "While Redis cannot be reached, sessions are not ended for inactivity; their absolute lifetime "
-        "still ends them."
+        "While Redis cannot be reached, sessions are not ended for inactivity; their absolute lifetime still ends them."
     )
     if idle <= 0:
         findings.append(
@@ -1196,7 +1188,9 @@ async def _check_sessions(findings: list[AuditFinding]) -> None:
                     "used by whoever sits at it."
                 ),
                 recommendation=(
-                    where_to_set("session_idle_timeout_minutes", str(_IDLE_TIMEOUT_MINUTES_HARDENED), sentence_start=True)
+                    where_to_set(
+                        "session_idle_timeout_minutes", str(_IDLE_TIMEOUT_MINUTES_HARDENED), sentence_start=True
+                    )
                     + ", or less: the web app then signs out a session nobody used for that long, and "
                     "warns a minute before."
                 ),
@@ -1215,7 +1209,9 @@ async def _check_sessions(findings: list[AuditFinding]) -> None:
                     f"uses ends that long after its last activity. {unenforced_while_redis_down}"
                 ),
                 recommendation=(
-                    where_to_set("session_idle_timeout_minutes", str(_IDLE_TIMEOUT_MINUTES_HARDENED), sentence_start=True)
+                    where_to_set(
+                        "session_idle_timeout_minutes", str(_IDLE_TIMEOUT_MINUTES_HARDENED), sentence_start=True
+                    )
                     + ", or less, as NIST SP 800-63B asks at AAL2."
                 ),
                 control="authentication.session_idle_timeout",
@@ -1743,8 +1739,7 @@ async def _check_registered_platforms(db: AsyncSession, findings: list[AuditFind
         )
     ).all()
     named = "; ".join(
-        f"'{row.platform_identifier}' at {_clip(row.platform_url, _LISTED_URL_CHARS)} (id {row.id})"
-        for row in rows
+        f"'{row.platform_identifier}' at {_clip(row.platform_url, _LISTED_URL_CHARS)} (id {row.id})" for row in rows
     )
     if count > len(rows):
         named += f"; and {count - len(rows)} more"
@@ -1820,22 +1815,12 @@ async def _check_platform_token_audiences(findings: list[AuditFinding]) -> None:
 async def _check_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """Check integration credential health."""
     total = (await db.execute(select(func.count(Integration.id)))).scalar() or 0
-    errored = (
-        await db.execute(
-            select(func.count(Integration.id)).where(Integration.status == "error")
-        )
-    ).scalar() or 0
+    errored = (await db.execute(select(func.count(Integration.id)).where(Integration.status == "error"))).scalar() or 0
     expired = (
-        await db.execute(
-            select(func.count(Integration.id)).where(Integration.status == "expired")
-        )
+        await db.execute(select(func.count(Integration.id)).where(Integration.status == "expired"))
     ).scalar() or 0
     reauthorize = (
-        await db.execute(
-            select(func.count(Integration.id)).where(
-                Integration.status == "reauthorize"
-            )
-        )
+        await db.execute(select(func.count(Integration.id)).where(Integration.status == "reauthorize"))
     ).scalar() or 0
 
     if errored > 0:
@@ -1868,12 +1853,10 @@ async def _check_integrations(db: AsyncSession, findings: list[AuditFinding]) ->
                 severity="warning",
                 title=f"{reauthorize} integration(s) requiring re-authorization",
                 description=(
-                    "These integrations' OAuth grants were revoked or expired "
-                    "and cannot be refreshed automatically."
+                    "These integrations' OAuth grants were revoked or expired and cannot be refreshed automatically."
                 ),
                 recommendation=(
-                    "Ask the owning users to re-authorize these integrations "
-                    "from the integration detail page."
+                    "Ask the owning users to re-authorize these integrations from the integration detail page."
                 ),
             )
         )
@@ -2296,7 +2279,9 @@ async def _check_agent_output_schemas(db: AsyncSession, findings: list[AuditFind
         )
     ).all()
     # Each read is bounded, but a large schema still costs tens of milliseconds.
-    names = sorted(await asyncio.to_thread(lambda: [name for name, schema in rows if references_another_document(schema)]))
+    names = sorted(
+        await asyncio.to_thread(lambda: [name for name, schema in rows if references_another_document(schema)])
+    )
     if not names:
         findings.append(
             AuditFinding(
@@ -2462,10 +2447,14 @@ async def _check_tool_approvals(db: AsyncSession, findings: list[AuditFinding], 
         return
 
     trusted_bots = (
-        await db.execute(
-            select(ChannelBot.name).where(ChannelBot.requires_approval.is_(False)).order_by(ChannelBot.name)
+        (
+            await db.execute(
+                select(ChannelBot.name).where(ChannelBot.requires_approval.is_(False)).order_by(ChannelBot.name)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if trusted_bots:
         findings.append(
             AuditFinding(
@@ -2525,9 +2514,7 @@ async def _check_tool_approvals(db: AsyncSession, findings: list[AuditFinding], 
         )
 
     allow_all = (
-        await db.execute(
-            select(func.count(User.id)).where(User.is_active.is_(True), User.approve_all_tools.is_(True))
-        )
+        await db.execute(select(func.count(User.id)).where(User.is_active.is_(True), User.approve_all_tools.is_(True)))
     ).scalar() or 0
     if allow_all:
         findings.append(
@@ -2546,12 +2533,16 @@ async def _check_tool_approvals(db: AsyncSession, findings: list[AuditFinding], 
         )
 
     additions = (
-        await db.execute(
-            select(HitlWhitelistOverride.tool_key)
-            .where(HitlWhitelistOverride.action == ACTION_ADD)
-            .order_by(HitlWhitelistOverride.tool_key)
+        (
+            await db.execute(
+                select(HitlWhitelistOverride.tool_key)
+                .where(HitlWhitelistOverride.action == ACTION_ADD)
+                .order_by(HitlWhitelistOverride.tool_key)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     writes = [tool for tool in additions if infer_tool_type(tool) == "write"]
     if writes:
         findings.append(
@@ -2573,11 +2564,7 @@ async def _check_tool_approvals(db: AsyncSession, findings: list[AuditFinding], 
 async def _check_public_widget(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """Whether the public chat widget renders answers in strict mode."""
     widgets = (
-        await db.execute(
-            select(func.count(Agent.id)).where(
-                Agent.enabled.is_(True), Agent.web_enabled.is_(True)
-            )
-        )
+        await db.execute(select(func.count(Agent.id)).where(Agent.enabled.is_(True), Agent.web_enabled.is_(True)))
     ).scalar() or 0
     if widgets == 0:
         return
@@ -2628,9 +2615,7 @@ async def _check_public_widget_uploads(db: AsyncSession, findings: list[AuditFin
     widgets = (await db.execute(select(func.count(Agent.id)).where(*live))).scalar() or 0
     names = list(
         (
-            await db.execute(
-                select(Agent.name).where(*live, Agent.web_uploads_enabled.is_(True)).order_by(Agent.name)
-            )
+            await db.execute(select(Agent.name).where(*live, Agent.web_uploads_enabled.is_(True)).order_by(Agent.name))
         ).scalars()
     )
     if names:
@@ -2946,9 +2931,7 @@ async def _check_prompt_guards(db: AsyncSession, findings: list[AuditFinding]) -
             )
         )
     widgets = (
-        await db.execute(
-            select(func.count(Agent.id)).where(Agent.enabled.is_(True), Agent.web_enabled.is_(True))
-        )
+        await db.execute(select(func.count(Agent.id)).where(Agent.enabled.is_(True), Agent.web_enabled.is_(True)))
     ).scalar() or 0
     if widgets == 0:
         return
@@ -3055,10 +3038,7 @@ async def _check_integration_scopes(db: AsyncSession, findings: list[AuditFindin
             id="integrations.integration_scopes_guidance_only",
             category="integrations",
             severity="info",
-            title=(
-                f"Scope(s) selections kept as guidance ({agents} agent(s), "
-                f"{assignments} assignment(s))"
-            ),
+            title=(f"Scope(s) selections kept as guidance ({agents} agent(s), {assignments} assignment(s))"),
             description=(
                 "These GitHub repository, Slack channel, Microsoft Teams channel or "
                 "HubSpot CRM object type selections are given to the agent as "
@@ -3077,9 +3057,7 @@ async def _check_integration_scopes(db: AsyncSession, findings: list[AuditFindin
 
 async def _check_runners(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """Runner file confinement and read bounds, whose safe settings are opt-in."""
-    active = (
-        await db.execute(select(func.count(Runner.id)).where(Runner.is_active.is_(True)))
-    ).scalar() or 0
+    active = (await db.execute(select(func.count(Runner.id)).where(Runner.is_active.is_(True)))).scalar() or 0
     bound = settings.runner_max_result_bytes
     if bound <= 0:
         findings.append(
@@ -3092,8 +3070,7 @@ async def _check_runners(db: AsyncSession, findings: list[AuditFinding]) -> None
                     f"RUNNER_MAX_RESULT_BYTES is {bound}: every "
                     "non-empty runner file result is refused at upload, and a file read is "
                     "delivered with the size the agent asks for, so an agent can "
-                    "make a runner read a large file into memory."
-                    + ("" if active else " No runner is active today.")
+                    "make a runner read a large file into memory." + ("" if active else " No runner is active today.")
                 ),
                 recommendation="Set RUNNER_MAX_RESULT_BYTES to a positive size (default 25000000).",
                 control="tools.runner_result_bound",
@@ -3115,10 +3092,7 @@ async def _check_runners(db: AsyncSession, findings: list[AuditFinding]) -> None
                 category="tools",
                 severity="pass",
                 title=f"Runner file reads are bounded ({active} active runner(s))",
-                description=(
-                    f"RUNNER_MAX_RESULT_BYTES is {bound:,}: {read} and a larger file result "
-                    "is refused."
-                ),
+                description=(f"RUNNER_MAX_RESULT_BYTES is {bound:,}: {read} and a larger file result is refused."),
                 control="tools.runner_result_bound",
             )
         )
@@ -3137,8 +3111,7 @@ async def _check_runners(db: AsyncSession, findings: list[AuditFinding]) -> None
     confined = sum(
         1
         for paths, capabilities in runners
-        if "file_ops" in (capabilities or [])
-        and any(isinstance(path, str) and path.strip() for path in paths or [])
+        if "file_ops" in (capabilities or []) and any(isinstance(path, str) and path.strip() for path in paths or [])
     )
     if confined == 0:
         return
@@ -3368,10 +3341,7 @@ async def _check_channel_bots(db: AsyncSession, findings: list[AuditFinding]) ->
         )
 
     no_receive_restriction = [
-        b
-        for b in bots
-        if not b.allowed_receive_channels
-        and b.provider in ("slack_bot", "teams_bot", "discord_bot")
+        b for b in bots if not b.allowed_receive_channels and b.provider in ("slack_bot", "teams_bot", "discord_bot")
     ]
     if no_receive_restriction:
         findings.append(
@@ -3429,9 +3399,7 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
 
         health = await asyncio.wait_for(graph_notification_health(), timeout=_REDIS_PING_TIMEOUT_SECONDS)
     except Exception as exc:
-        logger.warning(
-            "Security audit: cannot read the Teams Graph subscriptions: %s", format_exception_message(exc)
-        )
+        logger.warning("Security audit: cannot read the Teams Graph subscriptions: %s", format_exception_message(exc))
     if strict:
         findings.append(
             AuditFinding(
@@ -3486,9 +3454,7 @@ def _listed_triggers(rows: list[tuple]) -> str:
     return "; ".join(listed)
 
 
-async def _check_trigger_integration_delivery(
-    db: AsyncSession, findings: list[AuditFinding]
-) -> None:
+async def _check_trigger_integration_delivery(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The integration-event triggers whose acting user cannot see the
     trigger's integration. Their events are delivered all the same -
     nothing is withheld at run time - so each kind found is a warning, and a
@@ -3511,14 +3477,13 @@ async def _check_trigger_integration_delivery(
                     "events from an integration their acting user cannot see"
                 ),
                 description=(
-                    "The user their runs act as (the \"run as\" user, else the "
+                    'The user their runs act as (the "run as" user, else the '
                     "owner) cannot see the integration their trigger reads, and its "
                     "events still reach those runs."
                     f" Assignments: {_listed_triggers(assignments.unseen)}."
                 ),
                 recommendation=(
-                    "Share the integration with that user, or edit the trigger to "
-                    "name an integration they can see."
+                    "Share the integration with that user, or edit the trigger to name an integration they can see."
                 ),
             )
         )
@@ -3528,10 +3493,7 @@ async def _check_trigger_integration_delivery(
                 id="access.flow_trigger_integration_not_visible",
                 category="access",
                 severity="warning",
-                title=(
-                    f"{len(flows.unseen)} active flow(s) receive events from an "
-                    "integration their owner cannot see"
-                ),
+                title=(f"{len(flows.unseen)} active flow(s) receive events from an integration their owner cannot see"),
                 description=(
                     "The flow's owner cannot see the integration its trigger node "
                     "reads, and its events still reach the flow's runs."
@@ -3559,9 +3521,7 @@ async def _check_trigger_integration_delivery(
         )
 
 
-async def _check_kb_sync_source_integrations(
-    db: AsyncSession, findings: list[AuditFinding]
-) -> None:
+async def _check_kb_sync_source_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The knowledge base sync sources whose user cannot see the integration
     they are bound to. They sync with it all the same - nothing is
     withheld at run time - so a warning, and a pass when every bound source
@@ -3586,8 +3546,7 @@ async def _check_kb_sync_source_integrations(
                     f" Sources: {_listed_triggers(sources.unseen)}."
                 ),
                 recommendation=(
-                    "Share the integration with that user, or bind the source to an "
-                    "integration they can see."
+                    "Share the integration with that user, or bind the source to an integration they can see."
                 ),
             )
         )
@@ -3775,9 +3734,7 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
                 recommendation=(
                     "Configure a webhook_secret in each assignment's trigger settings (new "
                     "webhook assignments generate one automatically). To reject secretless "
-                    "webhook deliveries, "
-                    + where_to_set("webhook_require_secret", "true")
-                    + "."
+                    "webhook deliveries, " + where_to_set("webhook_require_secret", "true") + "."
                 ),
                 control="assignments.webhook_require_secret",
             )
@@ -3907,9 +3864,7 @@ async def _unparsed_trigger_configs(db: AsyncSession, trigger_type: str) -> list
     return configs
 
 
-async def _check_integration_notifications(
-    db: AsyncSession, findings: list[AuditFinding]
-) -> None:
+async def _check_integration_notifications(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """Check that the shared Slack events endpoint authenticates its sender."""
     slack_assignments = (
         await db.execute(
@@ -4022,9 +3977,7 @@ async def _check_integration_notifications(
                 control="integrations.notifications_require_verification",
             )
         )
-    await _check_unscoped_admin_app_deliveries(
-        db, findings, slack_assignments, state, strict=strict, unparsed=unparsed
-    )
+    await _check_unscoped_admin_app_deliveries(db, findings, slack_assignments, state, strict=strict, unparsed=unparsed)
     await _check_provider_webhook_verification(db, findings, strict=strict)
 
 
@@ -4069,9 +4022,7 @@ async def _check_unscoped_admin_app_deliveries(
     ).scalar() or 0
     linkedin_assignments += sum(1 for config in unparsed if config.get("provider") == "linkedin")
     linkedin_secret = (
-        await db.execute(
-            select(OAuthDefault.client_secret_enc).where(OAuthDefault.provider == "linkedin")
-        )
+        await db.execute(select(OAuthDefault.client_secret_enc).where(OAuthDefault.provider == "linkedin"))
     ).scalar_one_or_none()
     if linkedin_assignments > 0 and not linkedin_secret and strict:
         findings.append(
@@ -4105,9 +4056,7 @@ async def _check_unscoped_admin_app_deliveries(
                 ),
                 recommendation=(
                     "Configure the LinkedIn app in Settings > Integrations > OAuth Defaults. To drop unverified "
-                    "notifications, "
-                    + where_to_set("integration_notifications_require_verification", "true")
-                    + "."
+                    "notifications, " + where_to_set("integration_notifications_require_verification", "true") + "."
                 ),
                 control="integrations.notifications_require_verification",
             )
@@ -4127,9 +4076,7 @@ async def _check_unscoped_admin_app_deliveries(
                 control="integrations.notifications_require_verification",
             )
         )
-    has_oauth_default = (
-        await db.execute(select(func.count(OAuthDefault.id)))
-    ).scalar() or 0
+    has_oauth_default = (await db.execute(select(func.count(OAuthDefault.id)))).scalar() or 0
     if has_oauth_default and not strict:
         findings.append(
             AuditFinding(
@@ -4179,9 +4126,7 @@ def _decoded_json(text: str | None) -> object:
         return None
 
 
-async def _check_provider_webhook_verification(
-    db: AsyncSession, findings: list[AuditFinding], *, strict: bool
-) -> None:
+async def _check_provider_webhook_verification(db: AsyncSession, findings: list[AuditFinding], *, strict: bool) -> None:
     """Which providers' ``/api/hooks/providers/<provider>`` deliveries reach assignments unverified.
 
     The route hands a delivery to what ``_load_provider_routing`` selects - the enabled
@@ -4200,9 +4145,7 @@ async def _check_provider_webhook_verification(
         (Assignment.trigger_type == "webhook", Assignment.trigger_config["path"].as_string()),
         else_=Assignment.trigger_config["provider"].as_string(),
     )
-    bound = when_json_parseable(
-        Agent.integration_bindings, cast(Agent.integration_bindings, JSONB).has_key(route)
-    )
+    bound = when_json_parseable(Agent.integration_bindings, cast(Agent.integration_bindings, JSONB).has_key(route))
     counted = (
         await db.execute(
             select(route.label("route_provider"), func.count(Assignment.id))
@@ -4397,9 +4340,7 @@ def _reachable(restricted: dict[str, int]) -> str:
     return ", ".join(f"{count} {table}" for table, count in sorted(restricted.items()))
 
 
-async def _check_restricted_reach_without_account(
-    db: AsyncSession, findings: list[AuditFinding]
-) -> None:
+async def _check_restricted_reach_without_account(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The work that reads with no account yet keeps main's company-managed
     tier: ownerless company-managed assignments, the global MCP platform key,
     ownerless evaluations. Reported only while a restricted row exists."""
@@ -4449,10 +4390,7 @@ async def _check_ownerless_company_managed_assignments(
             id="access.ownerless_assignments_restricted_reach",
             category="access",
             severity="info",
-            title=(
-                f"{len(rows)} company-managed assignment(s) run with no user "
-                "and can reach restricted resources"
-            ),
+            title=(f"{len(rows)} company-managed assignment(s) run with no user and can reach restricted resources"),
             description=(
                 "Their scheduled, webhook and integration-event runs have no "
                 '"run as" user, so they read every company-managed resource, '
@@ -4551,10 +4489,7 @@ async def _check_ownerless_evaluations(
             id="access.ownerless_evaluations_restricted_reach",
             category="access",
             severity="info",
-            title=(
-                f"{len(rows)} evaluation(s) with no owning user can reach "
-                "restricted resources"
-            ),
+            title=(f"{len(rows)} evaluation(s) with no owning user can reach restricted resources"),
             description=(
                 "Their full-loop agent runs have no account, so they read every "
                 "company-managed resource, including the ones restricted to an "
@@ -4659,9 +4594,7 @@ async def _check_custom_tool_sandbox(findings: list[AuditFinding]) -> None:
             node_hardened = False
         js_clause = describe_js_subprocess_privileges(node_hardened)
         if not node_hardened:
-            js_clause += (
-                " and could read host files or access the internal network"
-            )
+            js_clause += " and could read host files or access the internal network"
         findings.append(
             AuditFinding(
                 id="tools.custom_tool_sandbox_none",
@@ -4733,8 +4666,7 @@ async def _node_permission_finding(sandbox_mode: str) -> AuditFinding:
             f"{option_reference('custom_tool_node_permission')} is on, but the local node binary did not start "
             "under the permission model when the platform probed it (Node.js 24 or later is needed; node missing "
             "or the probe timing out reads the same): a JavaScript custom tool run in the plain subprocess keeps "
-            "file system, child process, worker thread and native addon access."
-            + _subprocess_sentence(sandbox_mode)
+            "file system, child process, worker thread and native addon access." + _subprocess_sentence(sandbox_mode)
         ),
         recommendation=(
             "Install Node.js 24 or later on the platform host and restart (the probe runs once per process), or "
@@ -4765,8 +4697,7 @@ async def _check_sandbox_features(findings: list[AuditFinding]) -> None:
                     "and it shares the host's network."
                 ),
                 recommendation=(
-                    where_to_set("disable_code_interpreter", "true", sentence_start=True)
-                    + " if no agent needs it."
+                    where_to_set("disable_code_interpreter", "true", sentence_start=True) + " if no agent needs it."
                 ),
                 control="tools.code_interpreter_disabled",
             )
@@ -4907,7 +4838,7 @@ async def _check_tool_call_budget(findings: list[AuditFinding]) -> None:
                 title="Tool-call budget cut strictly",
                 description=(
                     f"AGENT_LOOP_MAX_TOOL_CALLS is {limit:,} with AGENT_LOOP_MAX_TOOL_CALLS_STRICT: a "
-                    'parallel batch that crosses it runs only the calls that still fit, the others are '
+                    "parallel batch that crosses it runs only the calls that still fit, the others are "
                     'answered "Not executed".'
                 ),
                 control="tools.tool_call_budget_strict",
@@ -5132,11 +5063,7 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
     """The MCP authorization server, the XTM One MCP server, and the A2A development exceptions."""
     if security_option("mcp_dcr_enabled"):
         registered = (
-            await db.execute(
-                select(func.count(OAuthClient.id)).where(
-                    OAuthClient.a2a_integration_id.is_(None)
-                )
-            )
+            await db.execute(select(func.count(OAuthClient.id)).where(OAuthClient.a2a_integration_id.is_(None)))
         ).scalar() or 0
         findings.append(
             AuditFinding(
@@ -5376,7 +5303,8 @@ async def _check_trace_payloads(findings: list[AuditFinding], platform: object |
                 category="llm",
                 severity="pass",
                 title="No LLM trace is stored",
-                description="Trace storage is off in Settings > Usage and quotas > Observability: no new trace is written." + earlier,
+                description="Trace storage is off in Settings > Usage and quotas > Observability: no new trace is written."
+                + earlier,
                 control="llm.trace_payloads",
             )
         )
@@ -5573,9 +5501,7 @@ async def _check_infrastructure(findings: list[AuditFinding]) -> None:
         )
     except Exception as exc:
         redis_reachable = False
-        logger.warning(
-            "Security audit: Redis check failed: %s", format_exception_message(exc)
-        )
+        logger.warning("Security audit: Redis check failed: %s", format_exception_message(exc))
         findings.append(
             AuditFinding(
                 id="infrastructure.redis_unreachable",
@@ -5716,9 +5642,7 @@ def _unread_client_address_description(sighting: Sighting, trusted: str, declare
     )
 
 
-def _unread_client_address_recommendation(
-    sighting: Sighting, trusted: str, declared: bool, trust_option: str
-) -> str:
+def _unread_client_address_recommendation(sighting: Sighting, trusted: str, declared: bool, trust_option: str) -> str:
     """What ``network.client_addresses_undeclared_proxy`` recommends for *sighting*."""
     peer = sighting.peer
     where = (
@@ -6083,15 +6007,9 @@ async def _check_insecure_transport(db: AsyncSession, findings: list[AuditFindin
         return
     in_use: list[str] = []
     if not settings.debug and not _base_url_is_https():
-        runners = (
-            await db.execute(select(func.count(Runner.id)).where(Runner.is_active.is_(True)))
-        ).scalar() or 0
+        runners = (await db.execute(select(func.count(Runner.id)).where(Runner.is_active.is_(True)))).scalar() or 0
         clients = (
-            await db.execute(
-                select(func.count(OAuthClient.id)).where(
-                    OAuthClient.a2a_integration_id.is_(None)
-                )
-            )
+            await db.execute(select(func.count(OAuthClient.id)).where(OAuthClient.a2a_integration_id.is_(None)))
         ).scalar() or 0
         in_use = [
             text
@@ -6133,9 +6051,7 @@ async def _check_insecure_transport(db: AsyncSession, findings: list[AuditFindin
                 if in_use
                 else "Once every request reaches the platform over HTTPS - behind a TLS-terminating "
                 "proxy, with FORWARDED_ALLOW_IPS naming it and no unconfirmed-transport warning "
-                "left in the log - "
-                + where_to_set("credential_transport_strict", "true")
-                + "."
+                "left in the log - " + where_to_set("credential_transport_strict", "true") + "."
             ),
             control="network.credential_transport_strict",
         )
@@ -6158,9 +6074,7 @@ async def run_security_audit(
     return await build_security_audit_report(db)
 
 
-_FindingId = Annotated[
-    str, Path(pattern=finding_states.FINDING_ID_PATTERN, max_length=FINDING_ID_MAX_CHARS)
-]
+_FindingId = Annotated[str, Path(pattern=finding_states.FINDING_ID_PATTERN, max_length=FINDING_ID_MAX_CHARS)]
 
 
 @router.put("/findings/{finding_id}/dismissal", response_model=SecurityAuditReport)

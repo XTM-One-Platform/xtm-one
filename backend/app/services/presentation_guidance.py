@@ -614,7 +614,13 @@ LAYOUT_EXAMPLES: dict[str, dict[str, Any]] = {
         "layout": "dashboard",
         "title": "OpenCTI adoption keeps compounding",
         "tiles": [
-            {"value": "6,250", "label": "Active instances", "delta": "+9%", "trend": "up", "sparkline": [4100, 4800, 5300, 5700, 6250]},
+            {
+                "value": "6,250",
+                "label": "Active instances",
+                "delta": "+9%",
+                "trend": "up",
+                "sparkline": [4100, 4800, 5300, 5700, 6250],
+            },
             {"value": "38%", "label": "On 6.x", "trend": "up"},
             {"value": "112", "label": "EE trials", "delta": "+21", "trend": "up", "tone": "success"},
         ],
@@ -727,7 +733,14 @@ ORG_CHART_HEADCOUNT_EXAMPLE: dict[str, Any] = {
         {"id": "plat", "kind": "person", "name": "Bob Stone", "role": "Platform lead", "manager": "vp"},
         {"id": "apps", "kind": "person", "name": "Carol Diaz", "role": "Apps lead", "manager": "vp"},
         {"id": "plat-team", "kind": "bubble", "role": "Platform", "count": 9, "manager": "plat"},
-        {"id": "plat-hires", "kind": "planned", "role": "Platform engineers", "count": 4, "period": "H2 FY28", "manager": "plat"},
+        {
+            "id": "plat-hires",
+            "kind": "planned",
+            "role": "Platform engineers",
+            "count": 4,
+            "period": "H2 FY28",
+            "manager": "plat",
+        },
         {"id": "apps-team", "kind": "bubble", "role": "Apps", "count": 14, "manager": "apps"},
         {"id": "apps-open", "kind": "vacant", "role": "Mobile engineer", "manager": "apps"},
     ],
@@ -844,11 +857,7 @@ def build_presentation_reference(reference: str) -> str:
             "BLOCK EXAMPLES (minimal; every field not shown is optional):\n"
             f"{format_block_examples()}"
         )
-    lines = {
-        line[2:].split(":", 1)[0]: line
-        for line in reference_text.splitlines()
-        if line.startswith("- ")
-    }
+    lines = {line[2:].split(":", 1)[0]: line for line in reference_text.splitlines() if line.startswith("- ")}
     found: list[str] = []
     unknown: list[str] = []
     for name in (part.strip() for part in wanted.split(",")):
@@ -908,7 +917,7 @@ def build_generate_presentation_description() -> str:
         "predefined assets) and decides which themes it allows; the theme is only the "
         "colour scheme, dark or light. The template is the user's choice, settled "
         "BEFORE the slides are written: a template they name is found with "
-        "search_templates(kind=\"presentation\", name=...) and passed as template_id; "
+        'search_templates(kind="presentation", name=...) and passed as template_id; '
         "when they name none and can pick from several, the tool creates nothing and "
         "returns the list - ask them which one (or none) in one short question, then "
         "generate. Say which template and theme the deck got; both can be changed "
@@ -919,8 +928,8 @@ def build_generate_presentation_description() -> str:
         "template_id; no id = the platform default) lists them by role with what "
         "each depicts and its file_id; place one with an `image` block rather than "
         "drawing an approximation. The partner, integration and customer logos are "
-        "assets of the same template (get_template role=\"partner_logo\" / "
-        "\"integration_logo\" / \"customer_logo\", or query set to the vendor name) - place "
+        'assets of the same template (get_template role="partner_logo" / '
+        '"integration_logo" / "customer_logo", or query set to the vendor name) - place '
         "several at once with a `logo_grid` block, or a `logo_wall` when they are grouped "
         "by sector or category. A file_id is checked on save: an invented one is refused.\n\n"
         "SHOWCASE: a product screenshot that carries the slide is an `image` with frame "

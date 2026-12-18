@@ -105,6 +105,8 @@ Selector format (one per line, `#` comments allowed):
 
 ```python
 import re, json
+
+
 def compile_selectors(lines):
     out = []
     for raw in lines:
@@ -114,7 +116,7 @@ def compile_selectors(lines):
         kind, value = "literal", line
         for p in ("literal:", "regex:", "domain:", "email:"):
             if line.startswith(p):
-                kind, value = p[:-1], line[len(p):]
+                kind, value = p[:-1], line[len(p) :]
                 break
         if kind == "literal":
             pat = re.escape(value)
@@ -127,18 +129,25 @@ def compile_selectors(lines):
         out.append((line, kind, re.compile(pat, re.IGNORECASE)))
     return out
 
+
 def flatten(line):  # match JSON values, not braces
     try:
         obj = json.loads(line)
     except Exception:
         return line
     parts = []
+
     def walk(v):
-        if isinstance(v, str): parts.append(v)
-        elif isinstance(v, dict): [walk(x) for x in v.values()]
-        elif isinstance(v, list): [walk(x) for x in v]
+        if isinstance(v, str):
+            parts.append(v)
+        elif isinstance(v, dict):
+            [walk(x) for x in v.values()]
+        elif isinstance(v, list):
+            [walk(x) for x in v]
+
     walk(obj)
     return "\n".join(parts)
+
 
 def scan(records, selectors, radius=120):
     seen, hits = set(), []
@@ -150,10 +159,16 @@ def scan(records, selectors, radius=120):
                 if key in seen:
                     continue
                 seen.add(key)
-                hits.append({"source": src, "selector": raw, "selector_kind": kind,
-                             "match": m.group(0),
-                             "context_before": text[max(0, m.start()-radius):m.start()],
-                             "context_after": text[m.end():m.end()+radius]})
+                hits.append(
+                    {
+                        "source": src,
+                        "selector": raw,
+                        "selector_kind": kind,
+                        "match": m.group(0),
+                        "context_before": text[max(0, m.start() - radius) : m.start()],
+                        "context_after": text[m.end() : m.end() + radius],
+                    }
+                )
     return hits
 ```
 

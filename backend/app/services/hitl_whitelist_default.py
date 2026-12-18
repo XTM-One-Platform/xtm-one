@@ -326,13 +326,9 @@ SHIPPED_DEFAULT_WHITELIST: frozenset[str] = (
 # this constant; a tool gates simply by being absent from the set above.
 # --------------------------------------------------------------------------
 DELIBERATELY_EXCLUDED: dict[str, str] = {
-    "browser": (
-        "Drives a real browser session: reaches outside the platform and can "
-        "act on whatever it reaches."
-    ),
+    "browser": ("Drives a real browser session: reaches outside the platform and can act on whatever it reaches."),
     "web_fetch": (
-        "Fetches arbitrary URLs. Egress is a side effect on someone else's "
-        "system, and the destination is model-chosen."
+        "Fetches arbitrary URLs. Egress is a side effect on someone else's system, and the destination is model-chosen."
     ),
     "materialize_repository": (
         "Downloads a repository's tree through a connected integration, like "
@@ -357,7 +353,7 @@ DELIBERATELY_EXCLUDED: dict[str, str] = {
         "``transfer_to_agent`` exempt. The reason is that a pause cannot cross "
         "the consult boundary: the gated call raises inside the nested chat, "
         "behind the consult's own error handling, and reaches the user as "
-        "\"Consultation failed\" rather than as a question they could answer. "
+        '"Consultation failed" rather than as a question they could answer. '
         "Exempting the consult would not fix that, and would hide it."
     ),
 }

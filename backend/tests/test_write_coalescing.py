@@ -227,9 +227,7 @@ async def test_two_updates_in_one_round_send_exactly_one_patch(_quiet_langfuse, 
     assert "call c1" in absorbed.content
     (carrier,) = _tool_messages(messages, "c1")
     assert "Event E1 updated" in carrier.content
-    assert [e["coalesced_into"] for e in events if e.get("status") == "tool_done" and e.get("coalesced_into")] == [
-        "c1"
-    ]
+    assert [e["coalesced_into"] for e in events if e.get("status") == "tool_done" and e.get("coalesced_into")] == ["c1"]
 
 
 @pytest.mark.asyncio

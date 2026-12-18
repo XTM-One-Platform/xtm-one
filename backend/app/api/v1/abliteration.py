@@ -219,7 +219,9 @@ async def get_overview(
             return_exceptions=True,
         )
     parts: dict[str, Any] = {}
-    for result, field in zip(results, ("organization", "balance", "spend_limit", "month_to_date_usd", "credits"), strict=True):
+    for result, field in zip(
+        results, ("organization", "balance", "spend_limit", "month_to_date_usd", "credits"), strict=True
+    ):
         error_field = f"{field.removesuffix('_usd')}_error"
         if isinstance(result, client.AbliterationError):
             parts[error_field] = _console_error(result)
@@ -424,7 +426,9 @@ async def set_project_spend_limit(
     return await _set_limit(integration_id, _project_id(project_id), body, request, user, db)
 
 
-@router.delete("/{integration_id}/abliteration/projects/{project_id}/spend-limit", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{integration_id}/abliteration/projects/{project_id}/spend-limit", status_code=status.HTTP_204_NO_CONTENT
+)
 async def delete_project_spend_limit(
     integration_id: str,
     project_id: str,

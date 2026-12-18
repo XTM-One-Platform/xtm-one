@@ -183,9 +183,7 @@ class _Session:
         compiled = stmt.compile(dialect=postgresql.dialect())
         params = compiled.params
         if "FROM group_members" in str(compiled):
-            user_id = next(
-                str(value) for key, value in params.items() if key.startswith("user_id")
-            )
+            user_id = next(str(value) for key, value in params.items() if key.startswith("user_id"))
             return _Result(list(self._groups.get(user_id, [])))
         description = stmt.column_descriptions[0]
         entity = description.get("entity")
@@ -214,11 +212,7 @@ class _Session:
         # the timestamps.
         for column in obj.__table__.columns:
             default = column.default
-            if (
-                default is not None
-                and default.is_scalar
-                and getattr(obj, column.key, None) is None
-            ):
+            if default is not None and default.is_scalar and getattr(obj, column.key, None) is None:
                 setattr(obj, column.key, default.arg)
         if getattr(obj, "id", None) is None:
             obj.id = uuid.uuid4()
@@ -389,9 +383,7 @@ SURFACES = (
         _template,
     ),
     _Surface("flow", flows, "/api/v1/flows", _flow),
-    _Surface(
-        "knowledge_base", knowledge_bases, "/api/v1/knowledge-bases", _knowledge_base
-    ),
+    _Surface("knowledge_base", knowledge_bases, "/api/v1/knowledge-bases", _knowledge_base),
     _Surface("agent", agents, "/api/v1/agents", _agent),
 )
 
@@ -475,9 +467,7 @@ async def _no_audit(*_args: Any, **_kwargs: Any) -> None:
     return None
 
 
-def _assert_update_route_agrees(
-    monkeypatch, surface: _Surface, viewer: SimpleNamespace, entity: Any
-) -> None:
+def _assert_update_route_agrees(monkeypatch, surface: _Surface, viewer: SimpleNamespace, entity: Any) -> None:
     if hasattr(surface.module, "log_audit"):
         monkeypatch.setattr(surface.module, "log_audit", _no_audit)
     flag, _ = _flags(surface, viewer, entity)
@@ -535,9 +525,7 @@ def test_the_flag_is_the_answer_the_update_route_gives_on_company_managed(
         ),
     ],
 )
-def test_a_created_entity_says_its_creator_may_manage_it(
-    monkeypatch, surface: _Surface, body: dict[str, Any]
-):
+def test_a_created_entity_says_its_creator_may_manage_it(monkeypatch, surface: _Surface, body: dict[str, Any]):
     """The create response lands in the UI cache too: it must not read ``false``."""
     monkeypatch.setattr(surface.module, "log_audit", _no_audit)
 
@@ -581,9 +569,7 @@ def _chats_flags(viewer: SimpleNamespace, agent: Agent) -> tuple[Any, Any, int]:
         pytest.param(READ_ONLY_USER_GRANTEE, False, id="read_only_user"),
     ],
 )
-def test_an_agent_says_who_may_read_its_chats_and_the_chats_route_agrees(
-    viewer: SimpleNamespace, expected: bool
-):
+def test_an_agent_says_who_may_read_its_chats_and_the_chats_route_agrees(viewer: SimpleNamespace, expected: bool):
     agent = _agent(**_sharing(company_managed=False))
 
     assert _chats_flags(viewer, agent) == (expected, expected, 404 if expected else 403)
@@ -598,9 +584,7 @@ def test_an_agent_says_who_may_read_its_chats_and_the_chats_route_agrees(
         pytest.param(CONFIG_USER_GRANTEE, False, id="config_with_chats_user"),
     ],
 )
-def test_a_company_managed_agent_keeps_its_chats_to_admins_and_its_owner(
-    viewer: SimpleNamespace, expected: bool
-):
+def test_a_company_managed_agent_keeps_its_chats_to_admins_and_its_owner(viewer: SimpleNamespace, expected: bool):
     agent = _agent(**_sharing(company_managed=True))
 
     assert _chats_flags(viewer, agent) == (expected, expected, 404 if expected else 403)
@@ -614,14 +598,10 @@ def test_a_company_managed_agent_keeps_its_chats_to_admins_and_its_owner(
         pytest.param(False, CONFIG_GROUP_MEMBER, False, id="config_group"),
         pytest.param(False, READ_ONLY_GROUP_MEMBER, False, id="read_only_group"),
         pytest.param(True, OWNER, True, id="company_managed-owner"),
-        pytest.param(
-            True, CHATS_GROUP_MEMBER, False, id="company_managed-config_with_chats_group"
-        ),
+        pytest.param(True, CHATS_GROUP_MEMBER, False, id="company_managed-config_with_chats_group"),
     ],
 )
-def test_the_conversation_list_follows_the_same_rule(
-    company_managed: bool, viewer: SimpleNamespace, expected: bool
-):
+def test_the_conversation_list_follows_the_same_rule(company_managed: bool, viewer: SimpleNamespace, expected: bool):
     """The list route shows the conversations to exactly the same readers.
 
     Anyone else who can see the agent gets the stats and an empty list.
@@ -641,9 +621,7 @@ def test_the_conversation_list_follows_the_same_rule(
         chats = client.get(f"{_AGENT_CHATS.prefix}/{agent.id}/chats")
 
     assert chats.status_code == 200, chats.text
-    assert [item["id"] for item in chats.json()["items"]] == (
-        [str(conversation.id)] if expected else []
-    )
+    assert [item["id"] for item in chats.json()["items"]] == ([str(conversation.id)] if expected else [])
 
 
 # ---------------------------------------------------------------------------
@@ -653,9 +631,7 @@ def test_the_conversation_list_follows_the_same_rule(
 _INTEGRATIONS = next(s for s in SURFACES if s.name == "integration")
 
 
-def _authorize_outcome(
-    monkeypatch, viewer: SimpleNamespace, integration: Integration
-) -> tuple[Any, Any, int]:
+def _authorize_outcome(monkeypatch, viewer: SimpleNamespace, integration: Integration) -> tuple[Any, Any, int]:
     """``can_authorize`` on the list and detail, and ``start_oauth``'s status."""
     import app.integrations.oauth as oauth_mod
 
@@ -664,11 +640,7 @@ def _authorize_outcome(
 
     monkeypatch.setattr(oauth_mod, "build_authorize_url_for_integration", _authorize_url)
     with _client(_INTEGRATIONS, viewer, integration) as client:
-        (row,) = [
-            item
-            for item in client.get(_INTEGRATIONS.prefix).json()
-            if item["id"] == str(integration.id)
-        ]
+        (row,) = [item for item in client.get(_INTEGRATIONS.prefix).json() if item["id"] == str(integration.id)]
         detail = client.get(f"{_INTEGRATIONS.prefix}/{integration.id}").json()
         started = client.get(f"{_INTEGRATIONS.prefix}/{integration.id}/authorize")
     return row["can_authorize"], detail["can_authorize"], started.status_code
@@ -697,9 +669,7 @@ def test_can_authorize_is_the_answer_the_oauth_flow_gives(
     ``start_oauth`` now refuses up front whoever the callback would refuse at
     the end, after the provider's consent screen, with a 404.
     """
-    integration = _integration(
-        **_sharing(company_managed=company_managed), client_id_enc="client"
-    )
+    integration = _integration(**_sharing(company_managed=company_managed), client_id_enc="client")
 
     assert _authorize_outcome(monkeypatch, viewer, integration) == (
         expected,
@@ -745,9 +715,7 @@ def test_starting_oauth_requests_the_catalog_scopes_without_storing_them(monkeyp
 
 
 @pytest.mark.parametrize("provider", sorted(integration_catalog.REGISTRATION_ONLY_PROVIDERS))
-def test_every_registration_only_provider_is_served_as_such_and_never_created(
-    monkeypatch, provider: str
-):
+def test_every_registration_only_provider_is_served_as_such_and_never_created(monkeypatch, provider: str):
     """One list: the flag the page reads and the create refusal cannot drift."""
     monkeypatch.setattr(integration_catalog.settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(integrations, "log_audit", _no_audit)
@@ -757,9 +725,7 @@ def test_every_registration_only_provider_is_served_as_such_and_never_created(
 
     import app.api.v1.platform_settings_helpers as platform_settings_helpers
 
-    monkeypatch.setattr(
-        platform_settings_helpers, "get_platform_settings", _platform_settings
-    )
+    monkeypatch.setattr(platform_settings_helpers, "get_platform_settings", _platform_settings)
     integration = _integration(**_sharing(company_managed=False))
     integration.provider = provider
 
@@ -777,9 +743,7 @@ def test_every_registration_only_provider_is_served_as_such_and_never_created(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", sorted(integration_catalog.REGISTRATION_ONLY_PROVIDERS))
-async def test_the_agent_builder_refuses_every_registration_only_provider_too(
-    monkeypatch, provider: str
-):
+async def test_the_agent_builder_refuses_every_registration_only_provider_too(monkeypatch, provider: str):
     """The agent builder creates integrations without the REST route, so it
     must read the same list, or an agent could create what the page locks."""
     from app.services.builtin_tools import build_agent_builder_tool
@@ -808,9 +772,7 @@ def test_opencrq_is_registration_only_like_opencti_and_openaev():
 
 
 @pytest.mark.parametrize("mode, expected", [("xtm_one", True), ("copilot", False)])
-def test_registration_only_follows_the_platform_mode(
-    monkeypatch, mode: str, expected: bool
-):
+def test_registration_only_follows_the_platform_mode(monkeypatch, mode: str, expected: bool):
     monkeypatch.setattr(integration_catalog.settings, "platform_mode", mode)
     integration = _integration(**_sharing(company_managed=False))
     integration.provider = "opencrq"
@@ -934,9 +896,7 @@ async def test_the_agent_builder_keeps_the_registration_keys_locked_too(monkeypa
 
     integration = _registered_openaev(monkeypatch)
     integration.provider = provider
-    content, commits = await _builder_update(
-        monkeypatch, integration, {"base_url": "https://attacker.test"}
-    )
+    content, commits = await _builder_update(monkeypatch, integration, {"base_url": "https://attacker.test"})
 
     assert "'base_url' is set by the platform registration" in content, content
     assert commits == 0
@@ -980,9 +940,7 @@ async def test_a_registration_edit_is_diffed_as_the_update_stores_it(monkeypatch
     from app.core.security import encrypt_value
 
     integration = _registered_openaev(monkeypatch)
-    integration.extra_config_enc = encrypt_value(
-        json.dumps({"base_url": "https://aev.test", "tenant_id": "t-a"})
-    )
+    integration.extra_config_enc = encrypt_value(json.dumps({"base_url": "https://aev.test", "tenant_id": "t-a"}))
 
     unchanged = UpdateIntegrationRequest(extra_config={"tenant_id": "t-a"})
     changed = UpdateIntegrationRequest(extra_config={"tenant_id": "t-b"})
@@ -1057,9 +1015,7 @@ def test_an_admin_sets_the_webhook_secret_of_a_registered_integration(monkeypatc
     }
 
     # The response mask sent back keeps the stored secret (a tenant-only edit).
-    kept = _put_extra(
-        ADMIN, integration, {"tenant_id": "t-b", "webhook_secret": integrations.EXTRA_CONFIG_MASK}
-    )
+    kept = _put_extra(ADMIN, integration, {"tenant_id": "t-b", "webhook_secret": integrations.EXTRA_CONFIG_MASK})
     assert kept.status_code == 200, kept.text
     assert decrypt_json(integration.extra_config_enc) == {
         "base_url": "https://aev.test",
@@ -1142,13 +1098,9 @@ def test_the_integration_page_reads_the_served_registration_only_flag():
     """The page must not keep its own provider list next to the backend's."""
     from pathlib import Path
 
-    page = (
-        Path(__file__).resolve().parents[2]
-        / "frontend"
-        / "src"
-        / "pages"
-        / "IntegrationDetail.tsx"
-    ).read_text(encoding="utf-8")
+    page = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "pages" / "IntegrationDetail.tsx").read_text(
+        encoding="utf-8"
+    )
     assert "is_registration_only" in page
     for provider in integration_catalog.REGISTRATION_ONLY_PROVIDERS:
         assert f'"{provider}"' not in page, provider
@@ -1182,9 +1134,7 @@ def _origin_link(surface: _Surface, entity: Any) -> AgentSkillPackageOrigin:
     )
 
 
-def _origin_flags(
-    surface: _Surface, viewer: SimpleNamespace, entity: Any, links: tuple[Any, ...]
-) -> tuple[Any, Any]:
+def _origin_flags(surface: _Surface, viewer: SimpleNamespace, entity: Any, links: tuple[Any, ...]) -> tuple[Any, Any]:
     with _client(surface, viewer, entity, extra=links) as client:
         listing = client.get(surface.prefix)
         assert listing.status_code == 200, listing.text
@@ -1202,9 +1152,7 @@ _ORIGIN_SURFACES = [
 
 @pytest.mark.parametrize("from_package", [True, False], ids=["package", "plain"])
 @pytest.mark.parametrize("surface", _ORIGIN_SURFACES)
-def test_list_and_detail_say_whether_a_skill_package_installed_it(
-    surface: _Surface, from_package: bool
-):
+def test_list_and_detail_say_whether_a_skill_package_installed_it(surface: _Surface, from_package: bool):
     entity = surface.make(**_sharing(company_managed=False))
     links = (_origin_link(surface, entity),) if from_package else ()
 

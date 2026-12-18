@@ -190,9 +190,8 @@ async def finished_work_item_answer(
     if not item:
         return None
     if item.get("status") in WORK_ITEM_TERMINAL_STATUSES:
-        return (
-            "Ended before its first model call: the work item this task names is finished.\n\n"
-            + finished_item_text(item)
+        return "Ended before its first model call: the work item this task names is finished.\n\n" + finished_item_text(
+            item
         )
     if held_by_another_run(item, own_run_ids):
         return (

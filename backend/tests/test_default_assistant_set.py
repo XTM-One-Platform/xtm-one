@@ -37,7 +37,9 @@ def _ctem():
 
 
 def _migration():
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "q8317gadflt_add_sandbox_and_cti_to_ga_tools.py"
+    path = (
+        Path(__file__).resolve().parents[1] / "alembic" / "versions" / "q8317gadflt_add_sandbox_and_cti_to_ga_tools.py"
+    )
     spec = importlib.util.spec_from_file_location("q8317gadflt", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -107,7 +109,12 @@ def test_the_migration_revises_the_previous_head():
 
 
 def _dashboards_migration():
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "s1925gadash01_add_custom_dashboards_to_ga_tools.py"
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "s1925gadash01_add_custom_dashboards_to_ga_tools.py"
+    )
     spec = importlib.util.spec_from_file_location("s1925gadash01", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

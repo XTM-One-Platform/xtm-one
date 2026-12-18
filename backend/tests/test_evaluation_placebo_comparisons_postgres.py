@@ -101,7 +101,9 @@ async def test_a_finished_comparison_settles_on_read_with_its_statistics(stubbed
     assert row["target_key"] == "persona"
     assert row["entries"] == 4
     assert (row["arms"]["real"]["trials"], row["arms"]["placebo"]["trials"], row["arms"]["no_target"]["trials"]) == (
-        8, 8, 8,
+        8,
+        8,
+        8,
     )
     assert row["vs_placebo"]["quality"]["estimate"] == 100.0
     assert row["vs_no_target"]["quality"]["estimate"] == 100.0
@@ -217,8 +219,9 @@ async def test_the_agent_tools_start_a_comparison_and_read_its_statistics(stubbe
         seeded = await _seeded(scratch)
         async with scratch.sessions() as db:
             admin = await db.get(User, seeded.admin.id)
-        started = json.loads(await _tool(admin, "trigger_evaluation", evaluation_id=str(seeded.evaluation_id),
-                                         placebo=True))
+        started = json.loads(
+            await _tool(admin, "trigger_evaluation", evaluation_id=str(seeded.evaluation_id), placebo=True)
+        )
         evaluation = json.loads(await _tool(admin, "get_evaluation", evaluation_id=str(seeded.evaluation_id)))
         await _execute(scratch, await _runs(scratch.sessions, seeded.evaluation_id))
         read = json.loads(await _tool(admin, "get_placebo_comparison", evaluation_id=str(seeded.evaluation_id)))
@@ -272,8 +275,15 @@ async def _share_world(scratch, seeded, share: str) -> User:
         ("company", True),
         ("evaluation_only", False),
     ],
-    ids=["private", "read-only-share", "config-share", "group-grant", "revoked-share", "company-managed",
-         "agent-not-shared"],
+    ids=[
+        "private",
+        "read-only-share",
+        "config-share",
+        "group-grant",
+        "revoked-share",
+        "company-managed",
+        "agent-not-shared",
+    ],
 )
 async def test_in_strict_mode_the_comparison_tool_keeps_to_the_caller_s_tiers(monkeypatch, stubbed, share, sees_rows):
     async with _scratch("placebo_l3_tiers") as scratch:
@@ -371,8 +381,11 @@ async def test_the_runs_list_leaves_a_comparison_out_on_request_and_its_runs_are
         seeded = await _seeded(scratch)
         async with scratch.sessions() as db:
             plain = EvaluationRun(
-                evaluation_id=seeded.evaluation_id, agent_id=seeded.agent_id, model_id="gpt-4o",
-                trigger_reason="manual", status="completed",
+                evaluation_id=seeded.evaluation_id,
+                agent_id=seeded.agent_id,
+                model_id="gpt-4o",
+                trigger_reason="manual",
+                status="completed",
             )
             db.add(plain)
             await db.commit()

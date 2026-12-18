@@ -193,10 +193,7 @@ def build_tools(
     ) -> tuple[dict | None, str | None]:
         """Authenticated Kibana request returning ``(json, error)``."""
         if not kibana_url or not api_key:
-            return None, (
-                "Error: the Elastic Security integration is missing the Kibana "
-                "URL or API key."
-            )
+            return None, ("Error: the Elastic Security integration is missing the Kibana URL or API key.")
         async with egress_client(timeout=timeout) as client:
             resp, err = await safe_request(
                 client,
@@ -259,10 +256,7 @@ def build_tools(
         user = _field(s, "user.name")
         alert_id = _field(s, "kibana.alert.uuid") or hit.get("_id", "?")
         ts = _field(s, "@timestamp")
-        line = (
-            f"  {_sev(sev)} [{sev}] {status} — {rule}\n"
-            f"    id: {alert_id} | Host: {host}"
-        )
+        line = f"  {_sev(sev)} [{sev}] {status} — {rule}\n    id: {alert_id} | Host: {host}"
         if user:
             line += f" | User: {user}"
         line += f" | Risk: {risk if risk is not None else 'N/A'} | {_dt(ts)}"
@@ -292,10 +286,7 @@ def build_tools(
             )
         severity = (severity or "").strip().lower()
         if severity and severity not in _ALERT_SEVERITIES:
-            return (
-                f"Error: invalid severity '{severity}'. Use one of: "
-                f"{', '.join(sorted(_ALERT_SEVERITIES))}."
-            )
+            return f"Error: invalid severity '{severity}'. Use one of: {', '.join(sorted(_ALERT_SEVERITIES))}."
         must: list[dict[str, Any]] = []
         if status:
             must.append({"term": {"kibana.alert.workflow_status": status}})
@@ -310,15 +301,11 @@ def build_tools(
             "size": min(count, 100),
             "sort": [{"@timestamp": {"order": "desc"}}],
         }
-        resp, err = await _kbn(
-            "post", "/api/detection_engine/signals/search", "search alerts", json=body
-        )
+        resp, err = await _kbn("post", "/api/detection_engine/signals/search", "search alerts", json=body)
         if err:
             return err
         hits = _hits(resp)
-        return format_entity_list(
-            hits, _fmt_alert, noun="alert", total=_total_hits(resp)
-        )
+        return format_entity_list(hits, _fmt_alert, noun="alert", total=_total_hits(resp))
 
     async def get_elastic_alert(alert_id: str) -> str:
         """Get full details of a detection alert by its alert UUID (or _id)."""
@@ -354,8 +341,7 @@ def build_tools(
             f"{_field(s, 'kibana.alert.severity') or 'N/A'} | "
             f"Risk score: {_field(s, 'kibana.alert.risk_score') or 'N/A'}",
             f"Status: {_field(s, 'kibana.alert.workflow_status') or 'open'}",
-            f"Host: {_field(s, 'host.name') or 'N/A'} "
-            f"({_field(s, 'host.os.name') or 'N/A'})",
+            f"Host: {_field(s, 'host.name') or 'N/A'} ({_field(s, 'host.os.name') or 'N/A'})",
             f"User: {_field(s, 'user.name') or 'N/A'}",
             f"Tactic: {_field(s, 'kibana.alert.rule.threat') or 'N/A'}",
             f"Tags: {', '.join(_field(s, 'kibana.alert.workflow_tags') or []) or 'None'}",
@@ -369,9 +355,7 @@ def build_tools(
             lines.append(f"\nProcess: {_trunc(proc, 400)}")
         return "\n".join(lines)
 
-    async def set_elastic_alert_status(
-        alert_id: str, status: str, reason: str = ""
-    ) -> str:
+    async def set_elastic_alert_status(alert_id: str, status: str, reason: str = "") -> str:
         """Set the workflow status of a detection alert.
 
         ``status``: open, acknowledged, closed. ``reason`` (optional, for
@@ -380,10 +364,7 @@ def build_tools(
         """
         status = (status or "").strip().lower()
         if status not in _ALERT_STATUSES:
-            return (
-                f"Error: invalid status '{status}'. Use one of: "
-                f"{', '.join(sorted(_ALERT_STATUSES))}."
-            )
+            return f"Error: invalid status '{status}'. Use one of: {', '.join(sorted(_ALERT_STATUSES))}."
         body: dict[str, Any] = {"status": status, "signal_ids": [alert_id]}
         if reason:
             body["reason"] = reason
@@ -397,9 +378,7 @@ def build_tools(
             return err
         return f"Alert {alert_id} status set to '{status}'."
 
-    async def tag_elastic_alert(
-        alert_id: str, add_tags: str = "", remove_tags: str = ""
-    ) -> str:
+    async def tag_elastic_alert(alert_id: str, add_tags: str = "", remove_tags: str = "") -> str:
         """Add and/or remove workflow tags on a detection alert (comma-separated)."""
         to_add = [t.strip() for t in add_tags.split(",") if t.strip()]
         to_remove = [t.strip() for t in remove_tags.split(",") if t.strip()]
@@ -419,9 +398,7 @@ def build_tools(
             return err
         return f"Alert {alert_id} tags updated (added: {to_add}, removed: {to_remove})."
 
-    async def assign_elastic_alert(
-        alert_id: str, add_assignees: str = "", remove_assignees: str = ""
-    ) -> str:
+    async def assign_elastic_alert(alert_id: str, add_assignees: str = "", remove_assignees: str = "") -> str:
         """Assign/unassign users on a detection alert by user profile UID.
 
         ``add_assignees`` / ``remove_assignees`` are comma-separated user
@@ -473,9 +450,7 @@ def build_tools(
         if filters:
             params["filter"] = " and ".join(filters)
 
-        resp, err = await _kbn(
-            "get", "/api/detection_engine/rules/_find", "list rules", params=params
-        )
+        resp, err = await _kbn("get", "/api/detection_engine/rules/_find", "list rules", params=params)
         if err:
             return err
         rules = (resp or {}).get("data", []) if isinstance(resp, dict) else []
@@ -509,10 +484,8 @@ def build_tools(
             f"Rule: {resp.get('name', 'Unnamed')}",
             f"ID: {resp.get('id', '?')} | rule_id: {resp.get('rule_id', 'N/A')}",
             f"Enabled: {resp.get('enabled', '?')} | Type: {resp.get('type', '?')}",
-            f"Severity: {resp.get('severity', 'N/A')} | "
-            f"Risk score: {resp.get('risk_score', 'N/A')}",
-            f"Interval: {resp.get('interval', 'N/A')} | "
-            f"From: {resp.get('from', 'N/A')}",
+            f"Severity: {resp.get('severity', 'N/A')} | Risk score: {resp.get('risk_score', 'N/A')}",
+            f"Interval: {resp.get('interval', 'N/A')} | From: {resp.get('from', 'N/A')}",
             f"Tags: {', '.join(resp.get('tags', []) or []) or 'none'}",
         ]
         if resp.get("query"):
@@ -599,9 +572,7 @@ def build_tools(
 
     async def get_elastic_case(case_id: str) -> str:
         """Get full details of a case by ID."""
-        resp, err = await _kbn(
-            "get", f"/api/cases/{case_id}", f"get case {case_id}"
-        )
+        resp, err = await _kbn("get", f"/api/cases/{case_id}", f"get case {case_id}")
         if err:
             return err
         if not isinstance(resp, dict) or not resp.get("id"):
@@ -609,13 +580,10 @@ def build_tools(
         lines = [
             f"Case: {resp.get('title', 'Untitled')}",
             f"ID: {resp.get('id', '?')}",
-            f"Status: {resp.get('status', '?')} | "
-            f"Severity: {resp.get('severity', 'N/A')}",
+            f"Status: {resp.get('status', '?')} | Severity: {resp.get('severity', 'N/A')}",
             f"Tags: {', '.join(resp.get('tags', []) or []) or 'none'}",
-            f"Total comments: {resp.get('totalComment', 0)} | "
-            f"Total alerts: {resp.get('totalAlerts', 0)}",
-            f"Created: {_dt(resp.get('created_at'))} by "
-            f"{(resp.get('created_by') or {}).get('username', 'N/A')}",
+            f"Total comments: {resp.get('totalComment', 0)} | Total alerts: {resp.get('totalAlerts', 0)}",
+            f"Created: {_dt(resp.get('created_at'))} by {(resp.get('created_by') or {}).get('username', 'N/A')}",
         ]
         if resp.get("description"):
             lines.append(f"\nDescription:\n{_trunc(resp.get('description'), 800)}")
@@ -637,10 +605,7 @@ def build_tools(
         if not severity:
             severity = "low"
         elif severity not in _CASE_SEVERITIES:
-            return (
-                f"Error: invalid severity '{severity}'. Use one of: "
-                f"{', '.join(sorted(_CASE_SEVERITIES))}."
-            )
+            return f"Error: invalid severity '{severity}'. Use one of: {', '.join(sorted(_CASE_SEVERITIES))}."
         body = {
             "title": title,
             "description": description,
@@ -679,14 +644,9 @@ def build_tools(
         """Update a case status: open, in-progress, or closed."""
         status = (status or "").strip().lower()
         if status not in _CASE_STATUSES:
-            return (
-                f"Error: invalid case status '{status}'. Use one of: "
-                f"{', '.join(sorted(_CASE_STATUSES))}."
-            )
+            return f"Error: invalid case status '{status}'. Use one of: {', '.join(sorted(_CASE_STATUSES))}."
         # The bulk case update requires the current document version.
-        current, gerr = await _kbn(
-            "get", f"/api/cases/{case_id}", f"load case {case_id} for update"
-        )
+        current, gerr = await _kbn("get", f"/api/cases/{case_id}", f"load case {case_id} for update")
         if gerr:
             return gerr
         version = current.get("version") if isinstance(current, dict) else None
@@ -754,14 +714,9 @@ def build_tools(
         def _fmt(i: dict) -> str:
             entries = i.get("entries", []) or []
             entry_str = "; ".join(
-                f"{e.get('field', '?')} {e.get('operator', '')} "
-                f"{e.get('value', e.get('list', ''))}"
-                for e in entries
+                f"{e.get('field', '?')} {e.get('operator', '')} {e.get('value', e.get('list', ''))}" for e in entries
             )
-            return (
-                f"  {i.get('name', 'Unnamed')} (item_id: {i.get('item_id', '?')})\n"
-                f"    {_trunc(entry_str, 220)}"
-            )
+            return f"  {i.get('name', 'Unnamed')} (item_id: {i.get('item_id', '?')})\n    {_trunc(entry_str, 220)}"
 
         total = (resp or {}).get("total") if isinstance(resp, dict) else None
         return format_entity_list(data, _fmt, noun="exception item", total=total)
@@ -811,16 +766,12 @@ def build_tools(
     # 4. ENDPOINT RESPONSE ACTIONS (Elastic Defend)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_elastic_endpoints(
-        kuery: str = "", count: int = 25
-    ) -> str:
+    async def list_elastic_endpoints(kuery: str = "", count: int = 25) -> str:
         """List Elastic Defend endpoints (hosts) with status and metadata."""
         params: dict[str, Any] = {"page": 0, "pageSize": min(count, 100)}
         if kuery:
             params["kuery"] = kuery
-        resp, err = await _kbn(
-            "get", "/api/endpoint/metadata", "list endpoints", params=params
-        )
+        resp, err = await _kbn("get", "/api/endpoint/metadata", "list endpoints", params=params)
         if err:
             return err
         data = (resp or {}).get("data", []) if isinstance(resp, dict) else []
@@ -858,55 +809,32 @@ def build_tools(
 
     async def isolate_elastic_endpoint(endpoint_id: str, comment: str = "") -> str:
         """Network-isolate an Elastic Defend endpoint (by agent.id)."""
-        resp, err = await _endpoint_action(
-            "isolate", endpoint_id, "isolate", comment
-        )
+        resp, err = await _endpoint_action("isolate", endpoint_id, "isolate", comment)
         if err:
             return err
-        action_id = ((resp or {}).get("data") or {}).get("id") if isinstance(
-            resp, dict
-        ) else None
-        return (
-            f"Isolation requested for endpoint {endpoint_id} "
-            f"(action id: {action_id or 'N/A'})."
-        )
+        action_id = ((resp or {}).get("data") or {}).get("id") if isinstance(resp, dict) else None
+        return f"Isolation requested for endpoint {endpoint_id} (action id: {action_id or 'N/A'})."
 
     async def release_elastic_endpoint(endpoint_id: str, comment: str = "") -> str:
         """Release (un-isolate) an Elastic Defend endpoint (by agent.id)."""
-        resp, err = await _endpoint_action(
-            "unisolate", endpoint_id, "release", comment
-        )
+        resp, err = await _endpoint_action("unisolate", endpoint_id, "release", comment)
         if err:
             return err
-        action_id = ((resp or {}).get("data") or {}).get("id") if isinstance(
-            resp, dict
-        ) else None
-        return (
-            f"Release requested for endpoint {endpoint_id} "
-            f"(action id: {action_id or 'N/A'})."
-        )
+        action_id = ((resp or {}).get("data") or {}).get("id") if isinstance(resp, dict) else None
+        return f"Release requested for endpoint {endpoint_id} (action id: {action_id or 'N/A'})."
 
-    async def run_elastic_endpoint_processes(
-        endpoint_id: str, comment: str = ""
-    ) -> str:
+    async def run_elastic_endpoint_processes(endpoint_id: str, comment: str = "") -> str:
         """Request the running-processes list from an endpoint (async action).
 
         Returns an action ID — poll it with ``get_elastic_endpoint_action`` to
         retrieve the process list once the agent reports back.
         """
-        resp, err = await _endpoint_action(
-            "running_procs", endpoint_id, "list running processes on", comment
-        )
+        resp, err = await _endpoint_action("running_procs", endpoint_id, "list running processes on", comment)
         if err:
             return err
-        action_id = ((resp or {}).get("data") or {}).get("id") if isinstance(
-            resp, dict
-        ) else None
+        action_id = ((resp or {}).get("data") or {}).get("id") if isinstance(resp, dict) else None
         if not action_id:
-            return (
-                "Running-processes action did not return an action ID "
-                f"({_err_detail(resp) or 'unknown error'})."
-            )
+            return f"Running-processes action did not return an action ID ({_err_detail(resp) or 'unknown error'})."
         return (
             f"Running-processes action started for endpoint {endpoint_id} "
             f"(action id: {action_id}). Use get_elastic_endpoint_action with this "
@@ -953,8 +881,7 @@ def build_tools(
             return f"Action {action_id} not found."
         lines = [
             f"Endpoint action: {data.get('command', '?')} (id: {action_id})",
-            f"Completed: {data.get('isCompleted', '?')} | "
-            f"Successful: {data.get('wasSuccessful', '?')}",
+            f"Completed: {data.get('isCompleted', '?')} | Successful: {data.get('wasSuccessful', '?')}",
             f"Agents: {len(data.get('agents', []) or [])} | "
             f"Started: {_dt(data.get('startedAt'))} | "
             f"Completed at: {_dt(data.get('completedAt'))}",
@@ -964,9 +891,7 @@ def build_tools(
             lines.append("\nOutputs:")
             for agent_id, out in list(outputs.items())[:5]:
                 content = out.get("content") if isinstance(out, dict) else out
-                lines.append(
-                    f"  [{agent_id}] {_trunc(_json.dumps(content, default=str), 1200)}"
-                )
+                lines.append(f"  [{agent_id}] {_trunc(_json.dumps(content, default=str), 1200)}")
         return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -992,18 +917,12 @@ def build_tools(
         lines = [f"ES|QL results ({len(values)} rows):", " | ".join(col_names)]
         lines.append("-" * min(len(" | ".join(col_names)), 120))
         for row in values[:50]:
-            lines.append(
-                " | ".join(
-                    _trunc(v, 80) if v is not None else "null" for v in row
-                )
-            )
+            lines.append(" | ".join(_trunc(v, 80) if v is not None else "null" for v in row))
         if len(values) > 50:
             lines.append(f"\n... [{len(values) - 50} more rows not shown]")
         return "\n".join(lines)
 
-    async def run_elastic_eql_query(
-        index: str, query: str, size: int = 25
-    ) -> str:
+    async def run_elastic_eql_query(index: str, query: str, size: int = 25) -> str:
         """Run an EQL query against an index/data stream for event hunting.
 
         Example query: ``process where process.name == "regsvr32.exe"``.
@@ -1039,9 +958,7 @@ def build_tools(
             lines.append(f"\nEQL sequences: {len(sequences)} matched.")
         return "\n".join(lines)
 
-    async def search_elastic(
-        index: str, query: str = "", size: int = 25
-    ) -> str:
+    async def search_elastic(index: str, query: str = "", size: int = 25) -> str:
         """Run a raw Elasticsearch _search over an index/data stream.
 
         ``query`` is a Query DSL JSON object (string). When empty, matches all.
@@ -1053,16 +970,13 @@ def build_tools(
                 parsed = _json.loads(query)
             except (ValueError, TypeError):
                 return (
-                    "Error: 'query' must be a valid Query DSL JSON object, e.g. "
-                    '{"match": {"host.name": "web-01"}}.'
+                    'Error: \'query\' must be a valid Query DSL JSON object, e.g. {"match": {"host.name": "web-01"}}.'
                 )
             body["query"] = parsed
         else:
             body["query"] = {"match_all": {}}
 
-        resp, err = await _es(
-            "post", f"/{index}/_search", "run _search query", json=body
-        )
+        resp, err = await _es("post", f"/{index}/_search", "run _search query", json=body)
         if err:
             return err
         hits = _hits(resp)
@@ -1101,12 +1015,8 @@ def build_tools(
     executor.register("list_elastic_endpoints", list_elastic_endpoints)
     executor.register("isolate_elastic_endpoint", isolate_elastic_endpoint)
     executor.register("release_elastic_endpoint", release_elastic_endpoint)
-    executor.register(
-        "run_elastic_endpoint_processes", run_elastic_endpoint_processes
-    )
-    executor.register(
-        "list_elastic_endpoint_actions", list_elastic_endpoint_actions
-    )
+    executor.register("run_elastic_endpoint_processes", run_elastic_endpoint_processes)
+    executor.register("list_elastic_endpoint_actions", list_elastic_endpoint_actions)
     executor.register("get_elastic_endpoint_action", get_elastic_endpoint_action)
     executor.register("run_elastic_esql_query", run_elastic_esql_query)
     executor.register("run_elastic_eql_query", run_elastic_eql_query)
@@ -1171,10 +1081,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="tag_elastic_alert",
-            description=(
-                "Add and/or remove workflow tags on a detection alert "
-                "(comma-separated tag lists)."
-            ),
+            description=("Add and/or remove workflow tags on a detection alert (comma-separated tag lists)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1254,8 +1161,7 @@ def build_tools(
         ToolDefinition(
             name="list_elastic_cases",
             description=(
-                "List Elastic Security cases. Filter by search text, status "
-                "(open, in-progress, closed), and severity."
+                "List Elastic Security cases. Filter by search text, status (open, in-progress, closed), and severity."
             ),
             input_schema={
                 "type": "object",
@@ -1365,8 +1271,7 @@ def build_tools(
         ToolDefinition(
             name="list_elastic_value_lists",
             description=(
-                "List value lists (collections of IPs / hashes / domains used by "
-                "detection rules for IOC matching)."
+                "List value lists (collections of IPs / hashes / domains used by detection rules for IOC matching)."
             ),
             input_schema={
                 "type": "object",
@@ -1492,7 +1397,7 @@ def build_tools(
             name="run_elastic_esql_query",
             description=(
                 "Run an ES|QL query against Elasticsearch for threat hunting "
-                "(e.g. 'FROM logs-* | WHERE event.category == \"process\" | "
+                '(e.g. \'FROM logs-* | WHERE event.category == "process" | '
                 "LIMIT 20'). Requires the Elasticsearch URL to be configured."
             ),
             input_schema={

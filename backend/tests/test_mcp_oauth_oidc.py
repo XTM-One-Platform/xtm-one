@@ -148,7 +148,13 @@ class _UserDB:
 
 
 async def _exchange(
-    monkeypatch, user, *, scope: str | None, nonce: str | None = "n-123", client_id: str = CLIENT_ID, resource: str | None = None
+    monkeypatch,
+    user,
+    *,
+    scope: str | None,
+    nonce: str | None = "n-123",
+    client_id: str = CLIENT_ID,
+    resource: str | None = None,
 ):
     stored_refresh: list[dict] = []
 
@@ -286,7 +292,9 @@ async def test_an_mcp_client_token_still_opens_its_resource(monkeypatch):
     """The counter-case: the same exchange for an MCP client keeps its audience."""
     user = _user()
     resource = f"{settings.base_url.rstrip('/')}/mcp/user"
-    response, _ = await _exchange(monkeypatch, user, scope=None, nonce=None, client_id="mcp-client-1", resource=resource)
+    response, _ = await _exchange(
+        monkeypatch, user, scope=None, nonce=None, client_id="mcp-client-1", resource=resource
+    )
 
     token = json.loads(response.body)["access_token"]
     assert await mcp_auth.try_oauth_token(token, _OneUserSession(user), "mcp/user") is user
@@ -369,7 +377,9 @@ async def test_an_mcp_client_asking_openid_is_not_audited_as_a_sign_in_without_c
     assert "consent" not in audited[0]
 
 
-async def _grant_audited(monkeypatch, *, granted: str, scope: str = "openid email", client_id: str = CLIENT_ID) -> list[dict]:
+async def _grant_audited(
+    monkeypatch, *, granted: str, scope: str = "openid email", client_id: str = CLIENT_ID
+) -> list[dict]:
     audited: list[dict] = []
 
     async def _granted(_db, _requested, _client):
@@ -521,7 +531,9 @@ async def test_the_code_carries_the_granted_scope_and_the_nonce(monkeypatch):
 
 async def test_no_nonce_is_kept_for_a_client_not_registered_for_openid(monkeypatch):
     stored = _capture_codes(monkeypatch)
-    await _grant(client_row=_client(None, client_id="mcp-client-1"), client_id="mcp-client-1", scope="openid", nonce="n")
+    await _grant(
+        client_row=_client(None, client_id="mcp-client-1"), client_id="mcp-client-1", scope="openid", nonce="n"
+    )
 
     assert stored[0]["scope"] is None
     assert stored[0]["nonce"] is None
@@ -672,7 +684,9 @@ def test_a_product_sign_in_without_session_goes_through_the_platform_login():
     ],
 )
 def test_only_a_product_sign_in_hides_the_consent_card(product_sign_in, error, mfa_token, hidden):
-    page = mcp_oauth._consent_html(client_name="OpenCRQ", product_sign_in=product_sign_in, error=error, mfa_token=mfa_token)
+    page = mcp_oauth._consent_html(
+        client_name="OpenCRQ", product_sign_in=product_sign_in, error=error, mfa_token=mfa_token
+    )
 
     assert ('<div class="card" id="consent-card" style="display:none">' in page) is hidden
     assert ('<div class="card" id="consent-card">' in page) is not hidden

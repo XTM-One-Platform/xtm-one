@@ -394,9 +394,17 @@ _ASSET_PROPERTY_FIELDS: dict[str, dict[str, dict]] = {
         "provider": {
             "type": "string",
             "enum": [
-                "openai_compatible", "anthropic", "azure_openai", "aws_bedrock",
-                "google_vertex", "huggingface", "ollama", "custom_http",
-                "mcp_server", "agent_http", "xtm_one",
+                "openai_compatible",
+                "anthropic",
+                "azure_openai",
+                "aws_bedrock",
+                "google_vertex",
+                "huggingface",
+                "ollama",
+                "custom_http",
+                "mcp_server",
+                "agent_http",
+                "xtm_one",
             ],
         },
         "endpoint_url": _STRING,
@@ -410,8 +418,12 @@ _ASSET_PROPERTY_FIELDS: dict[str, dict[str, dict]] = {
 _ASSET_PROPERTY_FAMILY_OF = {
     **dict.fromkeys(
         (
-            "host", "container_workload", "cloud_resource", "mobile_device",
-            "network_device", "iot_ot_device",
+            "host",
+            "container_workload",
+            "cloud_resource",
+            "mobile_device",
+            "network_device",
+            "iot_ot_device",
         ),
         "machine",
     ),
@@ -436,11 +448,7 @@ _ASSET_PROPERTIES_SCHEMA = {
             "enum": list(_ASSET_PROPERTY_FIELDS),
             "description": "Optional; must be the family of the category.",
         },
-        **{
-            key: schema
-            for fields in _ASSET_PROPERTY_FIELDS.values()
-            for key, schema in fields.items()
-        },
+        **{key: schema for fields in _ASSET_PROPERTY_FIELDS.values() for key, schema in fields.items()},
     },
     "additionalProperties": False,
 }
@@ -470,8 +478,7 @@ _TAG_NAMES_DESCRIPTION = (
 )
 
 _CONNECTOR_NOTE = (
-    "Done with a service account, the values are not pinned and the next "
-    "connector pass may overwrite them."
+    "Done with a service account, the values are not pinned and the next connector pass may overwrite them."
 )
 
 _MANUAL_VALUE_LABELS = {"linkedPerson": "linked person"}
@@ -546,24 +553,18 @@ def _camel(key: str) -> str:
     return head + "".join(part.capitalize() for part in rest)
 
 
-def _asset_properties_block(
-    category: str, properties: object
-) -> tuple[dict | None, str | None]:
+def _asset_properties_block(category: str, properties: object) -> tuple[dict | None, str | None]:
     """The wire block of *properties* for *category*'s family, or the refusal."""
     family = _ASSET_PROPERTY_FAMILY_OF.get(category)
     if family is None:
         return None, (
-            f"category '{category}' has no properties block (only machine, "
-            "identity and ai_target categories take one)."
+            f"category '{category}' has no properties block (only machine, identity and ai_target categories take one)."
         )
     if not isinstance(properties, dict):
         return None, "properties must be an object."
     declared = properties.get("family")
     if declared is not None and declared != family:
-        return None, (
-            f"properties.family is '{declared}' but category '{category}' takes "
-            f"a '{family}' block."
-        )
+        return None, (f"properties.family is '{declared}' but category '{category}' takes a '{family}' block.")
     if not set(properties) - {"family"}:
         return None, "properties needs at least one field."
     allowed = _ASSET_PROPERTY_FIELDS[family]
@@ -581,24 +582,18 @@ def _asset_properties_block(
                     f"properties.{key} belongs to the '{owner}' block, but "
                     f"category '{category}' takes a '{family}' block."
                 )
-            return None, (
-                f"properties.{key} is not a field of the '{family}' block "
-                f"({', '.join(allowed)})."
-            )
+            return None, (f"properties.{key} is not a field of the '{family}' block ({', '.join(allowed)}).")
         block[_camel(key)] = value
     return block, None
 
 
-def _asset_classification(
-    category: str, subcategory: str, properties: object
-) -> tuple[dict | None, str | None]:
+def _asset_classification(category: str, subcategory: str, properties: object) -> tuple[dict | None, str | None]:
     """Check the subcategory and build the properties block against *category*."""
     if subcategory and subcategory not in ASSET_SUBCATEGORIES.get(category, ()):
         held = ASSET_SUBCATEGORIES.get(category, ())
         return None, (
             f"subcategory '{subcategory}' does not belong to category "
-            f"'{category}'"
-            + (f" (allowed: {', '.join(held)})." if held else ": it has none.")
+            f"'{category}'" + (f" (allowed: {', '.join(held)})." if held else ": it has none.")
         )
     if properties is None:
         return None, None
@@ -693,30 +688,25 @@ def _evidence_reset_refusal(evidence_id: str, detail: dict) -> str | None:
     if origin != "user":
         return (
             f"The latest state of evidence {evidence_id} was not set by a person "
-            f"(origin: {origin or 'unknown'}), so there is nothing to hand back."
-            + nothing_changed
+            f"(origin: {origin or 'unknown'}), so there is nothing to hand back." + nothing_changed
         )
     return None
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
-    async def list_opencrq_primary_assets(
-        organization_id: str = "", tenant_id: str = ""
-    ) -> str:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
+    async def list_opencrq_primary_assets(organization_id: str = "", tenant_id: str = "") -> str:
         if not organization_id:
-            return (
-                "organization_id is required "
-                "(use list_opencrq_organizations to discover)."
-            )
+            return "organization_id is required (use list_opencrq_organizations to discover)."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         assets, err = await _trpc(
-            base_url, headers, "primaryAssets.getPrimaryAssets",
+            base_url,
+            headers,
+            "primaryAssets.getPrimaryAssets",
             "list primary assets",
-            input={"organizationId": organization_id}, tenant_id=tenant,
+            input={"organizationId": organization_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -752,8 +742,11 @@ def register(
         if err:
             return err
         categories, err = await _trpc(
-            base_url, headers, "businessValueCategories.getBusinessValueCategories",
-            "list business value categories", tenant_id=tenant,
+            base_url,
+            headers,
+            "businessValueCategories.getBusinessValueCategories",
+            "list business value categories",
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -784,8 +777,12 @@ def register(
         if (search or "").strip():
             payload["search"] = search.strip()
         result, err = await _trpc(
-            base_url, headers, "supportingAssets.listSupportingAssets",
-            "list supporting assets", input=payload, tenant_id=tenant,
+            base_url,
+            headers,
+            "supportingAssets.listSupportingAssets",
+            "list supporting assets",
+            input=payload,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -799,18 +796,19 @@ def register(
             "supporting assets (connector inventories and user edits)",
         )
 
-    async def get_opencrq_supporting_asset(
-        supporting_asset_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_supporting_asset(supporting_asset_id: str = "", tenant_id: str = "") -> str:
         if not supporting_asset_id:
             return "supporting_asset_id is required."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         asset, err = await _trpc(
-            base_url, headers, "supportingAssets.getSupportingAsset",
+            base_url,
+            headers,
+            "supportingAssets.getSupportingAsset",
             "get supporting asset",
-            input={"id": supporting_asset_id}, tenant_id=tenant,
+            input={"id": supporting_asset_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -849,8 +847,12 @@ def register(
         if err:
             return err
         results, err = await _trpc(
-            base_url, headers, "cve.search", "search CVEs",
-            input={"query": query[:100]}, tenant_id=tenant,
+            base_url,
+            headers,
+            "cve.search",
+            "search CVEs",
+            input={"query": query[:100]},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -918,10 +920,13 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "primaryAssets.createPrimaryAsset",
+            base_url,
+            headers,
+            "primaryAssets.createPrimaryAsset",
             "create primary asset",
             input=payload,
-            mutation=True, tenant_id=tenant,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -984,17 +989,19 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "primaryAssets.updatePrimaryAsset",
-            "update primary asset", input=payload, mutation=True,
+            base_url,
+            headers,
+            "primaryAssets.updatePrimaryAsset",
+            "update primary asset",
+            input=payload,
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
             return err
         return f"Updated primary asset {primary_asset_id}."
 
-    async def delete_opencrq_primary_assets(
-        primary_asset_ids: list[str] | None = None, tenant_id: str = ""
-    ) -> str:
+    async def delete_opencrq_primary_assets(primary_asset_ids: list[str] | None = None, tenant_id: str = "") -> str:
         ids = _clean_ids(primary_asset_ids)
         if not ids:
             return "primary_asset_ids is required (one or more asset UUIDs)."
@@ -1002,8 +1009,13 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "primaryAssets.deletePrimaryAssets",
-            "delete primary assets", input=ids, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            "primaryAssets.deletePrimaryAssets",
+            "delete primary assets",
+            input=ids,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -1075,8 +1087,12 @@ def register(
         if wire_groups:
             payload["groups"] = wire_groups
         result, err = await _trpc(
-            base_url, headers, "supportingAssets.createSupportingAsset",
-            "create supporting asset", input=payload, mutation=True,
+            base_url,
+            headers,
+            "supportingAssets.createSupportingAsset",
+            "create supporting asset",
+            input=payload,
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
@@ -1108,16 +1124,12 @@ def register(
         category = (category or "").strip().lower()
         if category:
             if category not in ASSET_CATEGORIES:
-                return (
-                    "category must be one of: " + ", ".join(ASSET_CATEGORIES) + "."
-                )
+                return "category must be one of: " + ", ".join(ASSET_CATEGORIES) + "."
             payload["categoryId"] = category
         exposure = (exposure or "").strip().lower()
         if exposure:
             if exposure not in ASSET_EXPOSURES:
-                return (
-                    "exposure must be one of: " + ", ".join(ASSET_EXPOSURES) + "."
-                )
+                return "exposure must be one of: " + ", ".join(ASSET_EXPOSURES) + "."
             payload["exposure"] = exposure
         if description is not None:
             payload["description"] = description or None
@@ -1126,9 +1138,7 @@ def register(
         criticality = (criticality or "").strip().lower()
         if criticality:
             if criticality not in ASSET_CRITICALITIES:
-                return (
-                    "criticality must be one of: " + ", ".join(ASSET_CRITICALITIES) + "."
-                )
+                return "criticality must be one of: " + ", ".join(ASSET_CRITICALITIES) + "."
             payload["criticality"] = criticality
         if subcategory is not None:
             subcategory = subcategory.strip().lower()
@@ -1157,63 +1167,66 @@ def register(
         if len(payload) == 1 and not needs_asset:
             return "Provide at least one field to update."
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             if needs_asset:
                 asset, err = await _trpc(
-                    base_url, headers, "supportingAssets.getSupportingAsset",
-                    "get supporting asset", input={"id": supporting_asset_id},
-                    tenant_id=tenant, client=client,
+                    base_url,
+                    headers,
+                    "supportingAssets.getSupportingAsset",
+                    "get supporting asset",
+                    input={"id": supporting_asset_id},
+                    tenant_id=tenant,
+                    client=client,
                 )
                 if err:
                     return err
                 if not asset:
                     return f"Supporting asset {supporting_asset_id} not found."
-                block, err = _asset_classification(
-                    asset.get("categoryId") or "", subcategory or "", properties
-                )
+                block, err = _asset_classification(asset.get("categoryId") or "", subcategory or "", properties)
                 if err:
                     return err
                 if block:
                     payload["properties"] = block
             result, err = await _trpc(
-                base_url, headers, "supportingAssets.updateSupportingAsset",
-                "update supporting asset", input=payload, mutation=True,
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "supportingAssets.updateSupportingAsset",
+                "update supporting asset",
+                input=payload,
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
         return f"Updated supporting asset {supporting_asset_id}." + _owner_outcome(result)
 
-    async def reset_opencrq_supporting_asset_to_connectors(
-        supporting_asset_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def reset_opencrq_supporting_asset_to_connectors(supporting_asset_id: str = "", tenant_id: str = "") -> str:
         if not supporting_asset_id:
             return "supporting_asset_id is required."
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             asset, err = await _trpc(
-                base_url, headers, "supportingAssets.getSupportingAsset",
-                "get supporting asset", input={"id": supporting_asset_id},
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "supportingAssets.getSupportingAsset",
+                "get supporting asset",
+                input={"id": supporting_asset_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
             if not asset:
                 return f"Supporting asset {supporting_asset_id} not found."
             # A source whose connector was deleted keeps its row with no connector id.
-            connectors = sorted({
-                s.get("source") or "unknown source"
-                for s in asset.get("sources") or []
-                if s.get("connectorId")
-            })
+            connectors = sorted(
+                {s.get("source") or "unknown source" for s in asset.get("sources") or [] if s.get("connectorId")}
+            )
             if not connectors:
                 return (
                     f"Nothing to resync: no live connector observes supporting "
@@ -1221,11 +1234,14 @@ def register(
                     "connector was deleted), so it was left untouched."
                 )
             _, err = await _trpc(
-                base_url, headers,
+                base_url,
+                headers,
                 "supportingAssets.resyncSupportingAssetWithConnectors",
                 "resync supporting asset with connectors",
-                input={"id": supporting_asset_id}, mutation=True,
-                tenant_id=tenant, client=client,
+                input={"id": supporting_asset_id},
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
@@ -1269,8 +1285,12 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "supportingAssets.deleteSupportingAssets",
-            "delete supporting assets", input=ids, mutation=True,
+            base_url,
+            headers,
+            "supportingAssets.deleteSupportingAssets",
+            "delete supporting assets",
+            input=ids,
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
@@ -1316,27 +1336,29 @@ def register(
         # One client for the whole multi-call handler (tenant resolution +
         # up to 3 link queries) so the calls share a connection pool.
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             lines: list[str] = []
             notes: list[str] = []
             if supporting_asset_id:
                 s2p, s2p_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "assetDependencies.getSupportToPrimaryLinksBySupportingAssetId",
                     "list support-to-primary links",
                     input={"supportingAssetId": supporting_asset_id},
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 s2s, s2s_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "assetDependencies.getSupportToSupportLinks",
                     "list support-to-support links",
                     input={"assetId": supporting_asset_id},
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 if s2p_err:
                     notes.append(f"Support->primary: lookup failed - {s2p_err}")
@@ -1348,11 +1370,7 @@ def register(
                         lines.append(
                             f"    - link {x.get('id')}: primary asset "
                             f"{_one_line(x.get('primaryAssetName'), 200) or x.get('primaryAssetId')}"
-                            + (
-                                f" ({_one_line(x['organizationName'], 200)})"
-                                if x.get("organizationName")
-                                else ""
-                            )
+                            + (f" ({_one_line(x['organizationName'], 200)})" if x.get("organizationName") else "")
                             + f", {_fmt_roles(x)}{_fmt_link_source(x)} "
                             f"(primary asset id: {x.get('primaryAssetId')})"
                         )
@@ -1370,24 +1388,21 @@ def register(
                             or _one_line(x.get("relatedAssetDerivedName"), 200)
                             or x.get("relatedAssetId")
                         )
-                        verb = (
-                            "provides to"
-                            if x.get("direction") == "provides"
-                            else "depends on"
-                        )
+                        verb = "provides to" if x.get("direction") == "provides" else "depends on"
                         lines.append(
-                            f"    - link {x.get('id')}: {verb} {related} "
-                            f"(asset id: {x.get('relatedAssetId')})"
+                            f"    - link {x.get('id')}: {verb} {related} (asset id: {x.get('relatedAssetId')})"
                         )
                     if more := _more_note(len(s2s), offset, len(page)):
                         lines.append(more)
             if primary_asset_id:
                 p_links, p_err = await _trpc(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     "assetDependencies.getSupportToPrimaryLinksByPrimaryAssetId",
                     "list primary asset links",
                     input={"primaryAssetId": primary_asset_id},
-                    tenant_id=tenant, client=client,
+                    tenant_id=tenant,
+                    client=client,
                 )
                 if p_err:
                     notes.append(f"Primary asset links: lookup failed - {p_err}")
@@ -1413,9 +1428,7 @@ def register(
                         )
                     if more := _more_note(len(p_links), offset, len(page)):
                         lines.append(more)
-        return _quarantined(
-            "Asset dependency links:", "\n".join(lines), "asset dependency links (asset names)", *notes
-        )
+        return _quarantined("Asset dependency links:", "\n".join(lines), "asset dependency links (asset names)", *notes)
 
     async def list_opencrq_dependency_rules(tenant_id: str = "") -> str:
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
@@ -1671,10 +1684,7 @@ def register(
         link_id = str(uuid.uuid4())
         if link_type == "support_to_primary":
             if not supporting_asset_id or not primary_asset_id:
-                return (
-                    "supporting_asset_id and primary_asset_id are required "
-                    "for support_to_primary links."
-                )
+                return "supporting_asset_id and primary_asset_id are required for support_to_primary links."
             procedure = "assetDependencies.createSupportToPrimaryLinks"
             link: dict = {
                 "id": link_id,
@@ -1685,10 +1695,7 @@ def register(
                 link["roles"] = link_roles
         else:
             if not provider_asset_id or not dependent_asset_id:
-                return (
-                    "provider_asset_id and dependent_asset_id are required "
-                    "for support_to_support links."
-                )
+                return "provider_asset_id and dependent_asset_id are required for support_to_support links."
             if provider_asset_id == dependent_asset_id:
                 return "an asset cannot depend on itself."
             procedure = "assetDependencies.createSupportToSupportLinks"
@@ -1701,21 +1708,20 @@ def register(
         if err:
             return err
         outcome, err = await _trpc(
-            base_url, headers, procedure, "create asset dependency",
-            input=[link], mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            procedure,
+            "create asset dependency",
+            input=[link],
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
         if link_id in ((outcome or {}).get("goneIds") or []):
-            return (
-                "Error: OpenCRQ could not reach one of the assets (deleted or "
-                "not visible); no link was created."
-            )
+            return "Error: OpenCRQ could not reach one of the assets (deleted or not visible); no link was created."
         if link_id in ((outcome or {}).get("skippedIds") or []):
-            return (
-                "No link created: these assets are already linked and the "
-                "existing link keeps its roles."
-            )
+            return "No link created: these assets are already linked and the existing link keeps its roles."
         return f"Created {link_type} dependency link (id: {link_id})."
 
     async def update_opencrq_asset_dependency_roles(
@@ -1737,23 +1743,22 @@ def register(
         if err:
             return err
         outcome, err = await _trpc(
-            base_url, headers, "assetDependencies.updateSupportToPrimaryLinks",
+            base_url,
+            headers,
+            "assetDependencies.updateSupportToPrimaryLinks",
             "update asset dependency roles",
             input=[{"id": link_id, "roles": link_roles} for link_id in ids],
-            mutation=True, tenant_id=tenant,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
         skipped = [i for i in ((outcome or {}).get("skippedIds") or []) if i in ids]
         out = (
-            f"Updated {len(ids) - len(skipped)} support_to_primary dependency "
-            f"link(s) to roles {', '.join(link_roles)}."
+            f"Updated {len(ids) - len(skipped)} support_to_primary dependency link(s) to roles {', '.join(link_roles)}."
         )
         if skipped:
-            out += (
-                f" Skipped {len(skipped)} gone link(s) (deleted or not "
-                f"visible): {', '.join(skipped)}."
-            )
+            out += f" Skipped {len(skipped)} gone link(s) (deleted or not visible): {', '.join(skipped)}."
         return out
 
     async def delete_opencrq_asset_dependencies(
@@ -1776,8 +1781,13 @@ def register(
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, procedure, "delete asset dependencies",
-            input=ids, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            procedure,
+            "delete asset dependencies",
+            input=ids,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -1792,18 +1802,19 @@ def register(
         if err:
             return err
         created, err = await _trpc(
-            base_url, headers, "supportingAssets.createAssetEvidence",
+            base_url,
+            headers,
+            "supportingAssets.createAssetEvidence",
             "create asset evidence",
             input={"supportingAssetId": supporting_asset_id, "cveId": cve_record_id},
-            mutation=True, tenant_id=tenant,
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
         evidence_id = (created or {}).get("id")
-        return (
-            f"Attached CVE evidence {cve_record_id} to supporting asset "
-            f"{supporting_asset_id}"
-            + (f" (evidence id: {evidence_id})." if evidence_id else ".")
+        return f"Attached CVE evidence {cve_record_id} to supporting asset {supporting_asset_id}" + (
+            f" (evidence id: {evidence_id})." if evidence_id else "."
         )
 
     async def update_opencrq_evidence_state(
@@ -1826,13 +1837,13 @@ def register(
         if state == "dismissed":
             if dismissal_type not in _DISMISSAL_REASON_CODES:
                 return (
-                    "dismissal_type is required when dismissing evidence: "
-                    + ", ".join(_DISMISSAL_REASON_CODES) + "."
+                    "dismissal_type is required when dismissing evidence: " + ", ".join(_DISMISSAL_REASON_CODES) + "."
                 )
             if reason_code not in _DISMISSAL_REASON_CODES[dismissal_type]:
                 return (
                     f"reason_code for {dismissal_type} must be one of: "
-                    + ", ".join(_DISMISSAL_REASON_CODES[dismissal_type]) + "."
+                    + ", ".join(_DISMISSAL_REASON_CODES[dismissal_type])
+                    + "."
                 )
             if not reason:
                 return "reason is required when dismissing evidence."
@@ -1846,54 +1857,57 @@ def register(
                 }
             )
         elif dismissal_type or reason_code or reason:
-            return (
-                "dismissal_type, reason_code and reason apply only to "
-                "state=dismissed."
-            )
+            return "dismissal_type, reason_code and reason apply only to state=dismissed."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "supportingAssets.updateEvidenceState",
-            "update evidence state", input=payload, mutation=True,
+            base_url,
+            headers,
+            "supportingAssets.updateEvidenceState",
+            "update evidence state",
+            input=payload,
+            mutation=True,
             tenant_id=tenant,
         )
         if err:
             return err
         return f"Marked evidence {evidence_id} as {state}."
 
-    async def delete_opencrq_asset_evidence(
-        evidence_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def delete_opencrq_asset_evidence(evidence_id: str = "", tenant_id: str = "") -> str:
         if not evidence_id:
             return "evidence_id is required."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         _, err = await _trpc(
-            base_url, headers, "supportingAssets.deleteAssetEvidence",
-            "delete asset evidence", input={"evidenceId": evidence_id},
-            mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            "supportingAssets.deleteAssetEvidence",
+            "delete asset evidence",
+            input={"evidenceId": evidence_id},
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err
         return f"Deleted evidence {evidence_id}."
 
-    async def reset_opencrq_evidence_state(
-        evidence_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def reset_opencrq_evidence_state(evidence_id: str = "", tenant_id: str = "") -> str:
         if not evidence_id:
             return "evidence_id is required."
         async with _client(headers, timeout=30) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, tenant_id, client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, tenant_id, client=client)
             if err:
                 return err
             detail, err = await _trpc(
-                base_url, headers, "supportingAssets.getEvidenceDetail",
-                "get evidence detail", input={"evidenceId": evidence_id},
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "supportingAssets.getEvidenceDetail",
+                "get evidence detail",
+                input={"evidenceId": evidence_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return err
@@ -1903,9 +1917,14 @@ def register(
             if refusal:
                 return refusal
             _, err = await _trpc(
-                base_url, headers, "supportingAssets.resetEvidenceState",
-                "reset evidence state", input={"evidenceId": evidence_id},
-                mutation=True, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "supportingAssets.resetEvidenceState",
+                "reset evidence state",
+                input={"evidenceId": evidence_id},
+                mutation=True,
+                tenant_id=tenant,
+                client=client,
             )
         if err:
             return err
@@ -1914,18 +1933,19 @@ def register(
             "set by a person stays until the connector's next pass."
         )
 
-    async def get_opencrq_evidence(
-        evidence_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_evidence(evidence_id: str = "", tenant_id: str = "") -> str:
         if not evidence_id:
             return "evidence_id is required."
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
         detail, err = await _trpc(
-            base_url, headers, "supportingAssets.getEvidenceDetail",
+            base_url,
+            headers,
+            "supportingAssets.getEvidenceDetail",
             "get evidence detail",
-            input={"evidenceId": evidence_id}, tenant_id=tenant,
+            input={"evidenceId": evidence_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -1938,18 +1958,11 @@ def register(
             lines.append(
                 f"  Technique: {_one_line(detail['mitreTechniqueExternalId'], 20)} "
                 f"{_one_line(detail.get('mitreTechniqueName'), 120)}".rstrip()
-                + (
-                    f" ({_one_line(detail['expectationType'], 40)} test)"
-                    if detail.get("expectationType")
-                    else ""
-                )
+                + (f" ({_one_line(detail['expectationType'], 40)} test)" if detail.get("expectationType") else "")
             )
         asset = _one_line(detail.get("assetName"), 200) or _one_line(detail.get("assetDerivedName"), 200)
         if asset or detail.get("supportingAssetId"):
-            lines.append(
-                f"  Asset: {asset or 'unnamed'} "
-                f"(id: {detail.get('supportingAssetId')})"
-            )
+            lines.append(f"  Asset: {asset or 'unnamed'} (id: {detail.get('supportingAssetId')})")
         if detail.get("cveDescription"):
             lines.append(f"  CVE description: {_one_line(detail['cveDescription'], 300)}")
         if detail.get("currentState"):
@@ -1958,9 +1971,7 @@ def register(
         if history:
             lines.append(f"  History ({len(history)}):")
             for h in history[:15]:
-                why = "/".join(
-                    _one_line(x, 40) for x in (h.get("dismissalType"), h.get("dismissalReasonCode")) if x
-                )
+                why = "/".join(_one_line(x, 40) for x in (h.get("dismissalType"), h.get("dismissalReasonCode")) if x)
                 lines.append(
                     f"    - {_one_line(h.get('stateChangedAt'), 40, 'undated')}: {_one_line(h.get('state'), 40, 'unknown')}"
                     + (f" [{why}]" if why else "")
@@ -1974,20 +1985,14 @@ def register(
             for s in sources:
                 lines.append(
                     f"    - {_one_line(s.get('source'), 60, 'unknown source')}, "
-                    + (
-                        f"connector {s['connectorId']}"
-                        if s.get("connectorId")
-                        else "connector deleted"
-                    )
+                    + (f"connector {s['connectorId']}" if s.get("connectorId") else "connector deleted")
                     + f", last seen {s.get('lastSeenAt') or 'never'}"
                 )
         else:
             lines.append("  Sources: none (attached by hand)")
         return _quarantined("", "\n".join(lines), "evidence (connector findings and user notes)")
 
-    async def list_opencrq_cve_evidences(
-        cve_id: str = "", page: int = 1, limit: int = 25, tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_cve_evidences(cve_id: str = "", page: int = 1, limit: int = 25, tenant_id: str = "") -> str:
         cve_id = (cve_id or "").strip()
         if not cve_id:
             return "cve_id is required (e.g. 'CVE-2024-3400')."
@@ -1999,7 +2004,9 @@ def register(
         if err:
             return err
         result, err = await _trpc(
-            base_url, headers, "supportingAssets.getEvidencesForCve",
+            base_url,
+            headers,
+            "supportingAssets.getEvidencesForCve",
             "list CVE evidences",
             input={"cveId": cve_id, "page": page, "limit": limit, "sortDesc": False},
             tenant_id=tenant,
@@ -2017,11 +2024,7 @@ def register(
                 f"({_one_line(e.get('assetCategoryId'), 60)}, criticality "
                 f"{_one_line(e.get('assetCriticality'), 20)}): "
                 f"{_one_line(e.get('currentState'), 40, 'no state')}"
-                + (
-                    f" - {_one_line(e['stateReason'], 100)}"
-                    if e.get("stateReason")
-                    else ""
-                )
+                + (f" - {_one_line(e['stateReason'], 100)}" if e.get("stateReason") else "")
                 + f" (evidence id: {e.get('evidenceId')})"
             )
         return _quarantined(
@@ -2051,13 +2054,20 @@ def register(
         if err:
             return err
         payload: dict = {
-            "page": page, "limit": limit, "sortBy": sort_by, "sortDesc": bool(sort_desc),
+            "page": page,
+            "limit": limit,
+            "sortBy": sort_by,
+            "sortDesc": bool(sort_desc),
         }
         if source:
             payload["source"] = source
         result, err = await _trpc(
-            base_url, headers, "findingScore.listUniqueFindings",
-            "list unique findings", input=payload, tenant_id=tenant,
+            base_url,
+            headers,
+            "findingScore.listUniqueFindings",
+            "list unique findings",
+            input=payload,
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -2094,9 +2104,7 @@ def register(
             "findings (CVE feeds and connector results)",
         )
 
-    async def list_opencrq_cves(
-        page: int = 1, limit: int = 20, tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_cves(page: int = 1, limit: int = 20, tenant_id: str = "") -> str:
         if page < 1:
             return "page must be >= 1."
         if not 1 <= limit <= 500:
@@ -2105,8 +2113,12 @@ def register(
         if err:
             return err
         result, err = await _trpc(
-            base_url, headers, "cve.list", "list CVEs",
-            input={"page": page, "limit": limit}, tenant_id=tenant,
+            base_url,
+            headers,
+            "cve.list",
+            "list CVEs",
+            input={"page": page, "limit": limit},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -2128,8 +2140,12 @@ def register(
         if err:
             return err
         cve, err = await _trpc(
-            base_url, headers, "cve.getInfo", "get CVE",
-            input={"cveId": cve_id}, tenant_id=tenant,
+            base_url,
+            headers,
+            "cve.getInfo",
+            "get CVE",
+            input={"cveId": cve_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -2138,52 +2154,30 @@ def register(
         return _untrusted(_fmt_cve(cve, base_url, tenant), "CVE knowledge base (NIST, CISA KEV and EPSS feeds)")
 
     executor.register("list_opencrq_primary_assets", list_opencrq_primary_assets)
-    executor.register(
-        "list_opencrq_business_value_categories", list_opencrq_business_value_categories
-    )
+    executor.register("list_opencrq_business_value_categories", list_opencrq_business_value_categories)
     executor.register("create_opencrq_primary_asset", create_opencrq_primary_asset)
     executor.register("update_opencrq_primary_asset", update_opencrq_primary_asset)
     executor.register("delete_opencrq_primary_assets", delete_opencrq_primary_assets)
-    executor.register(
-        "list_opencrq_supporting_assets", list_opencrq_supporting_assets
-    )
+    executor.register("list_opencrq_supporting_assets", list_opencrq_supporting_assets)
     executor.register("get_opencrq_supporting_asset", get_opencrq_supporting_asset)
     executor.register("get_opencrq_primary_asset", get_opencrq_primary_asset)
-    executor.register(
-        "create_opencrq_supporting_asset", create_opencrq_supporting_asset
-    )
-    executor.register(
-        "update_opencrq_supporting_asset", update_opencrq_supporting_asset
-    )
+    executor.register("create_opencrq_supporting_asset", create_opencrq_supporting_asset)
+    executor.register("update_opencrq_supporting_asset", update_opencrq_supporting_asset)
     executor.register(
         "reset_opencrq_supporting_asset_to_connectors",
         reset_opencrq_supporting_asset_to_connectors,
     )
-    executor.register(
-        "delete_opencrq_supporting_assets", delete_opencrq_supporting_assets
-    )
-    executor.register(
-        "dedupe_opencrq_supporting_assets", dedupe_opencrq_supporting_assets
-    )
-    executor.register(
-        "list_opencrq_asset_dependencies", list_opencrq_asset_dependencies
-    )
-    executor.register(
-        "list_opencrq_dependency_rules", list_opencrq_dependency_rules
-    )
+    executor.register("delete_opencrq_supporting_assets", delete_opencrq_supporting_assets)
+    executor.register("dedupe_opencrq_supporting_assets", dedupe_opencrq_supporting_assets)
+    executor.register("list_opencrq_asset_dependencies", list_opencrq_asset_dependencies)
+    executor.register("list_opencrq_dependency_rules", list_opencrq_dependency_rules)
     executor.register("preview_opencrq_dependency_rule", preview_opencrq_dependency_rule)
     executor.register("create_opencrq_dependency_rule", create_opencrq_dependency_rule)
     executor.register("update_opencrq_dependency_rule", update_opencrq_dependency_rule)
     executor.register("delete_opencrq_dependency_rules", delete_opencrq_dependency_rules)
-    executor.register(
-        "create_opencrq_asset_dependency", create_opencrq_asset_dependency
-    )
-    executor.register(
-        "update_opencrq_asset_dependency_roles", update_opencrq_asset_dependency_roles
-    )
-    executor.register(
-        "delete_opencrq_asset_dependencies", delete_opencrq_asset_dependencies
-    )
+    executor.register("create_opencrq_asset_dependency", create_opencrq_asset_dependency)
+    executor.register("update_opencrq_asset_dependency_roles", update_opencrq_asset_dependency_roles)
+    executor.register("delete_opencrq_asset_dependencies", delete_opencrq_asset_dependencies)
     executor.register("create_opencrq_asset_evidence", create_opencrq_asset_evidence)
     executor.register("update_opencrq_evidence_state", update_opencrq_evidence_state)
     executor.register("delete_opencrq_asset_evidence", delete_opencrq_asset_evidence)
@@ -2332,10 +2326,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_supporting_asset",
-            description=(
-                "Get an OpenCRQ supporting asset's detail including its "
-                "number of vulnerability findings."
-            ),
+            description=("Get an OpenCRQ supporting asset's detail including its number of vulnerability findings."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -2507,8 +2498,7 @@ def register(
                         "type": "string",
                         "enum": _ASSET_SUBCATEGORY_VALUES,
                         "description": (
-                            "Must belong to the category (host: server, "
-                            "workstation, ...; generic_asset has none)."
+                            "Must belong to the category (host: server, workstation, ...; generic_asset has none)."
                         ),
                     },
                     "url": {"type": "string"},
@@ -2523,10 +2513,7 @@ def register(
                     "properties": _ASSET_PROPERTIES_SCHEMA,
                     "organization_id": {
                         "type": "string",
-                        "description": (
-                            "Risk scope (organization) UUID to map the asset "
-                            "into."
-                        ),
+                        "description": ("Risk scope (organization) UUID to map the asset into."),
                     },
                     **_tenant_prop,
                 },
@@ -2545,8 +2532,7 @@ def register(
                 "Changing the category drops a subcategory that no longer fits, "
                 "unless the same call sets one; a property block typed by hand "
                 "for another family stops applying until the asset is moved "
-                "back to it, unless the same call sends a new block. "
-                + _CONNECTOR_NOTE + " Confirm with the user "
+                "back to it, unless the same call sends a new block. " + _CONNECTOR_NOTE + " Confirm with the user "
                 "before updating."
             ),
             input_schema={
@@ -2583,10 +2569,7 @@ def register(
                     "subcategory": {
                         "type": "string",
                         "enum": [*_ASSET_SUBCATEGORY_VALUES, ""],
-                        "description": (
-                            "Must belong to the category, given or current. "
-                            "An empty string removes it."
-                        ),
+                        "description": ("Must belong to the category, given or current. An empty string removes it."),
                     },
                     "url": {
                         "type": "string",
@@ -3050,9 +3033,7 @@ def register(
                     },
                     "reason_code": {
                         "type": "string",
-                        "enum": sorted(
-                            {c for cs in _DISMISSAL_REASON_CODES.values() for c in cs}
-                        ),
+                        "enum": sorted({c for cs in _DISMISSAL_REASON_CODES.values() for c in cs}),
                         "description": (
                             "Required when state=dismissed. risk_accepted: "
                             + ", ".join(_DISMISSAL_REASON_CODES["risk_accepted"])
@@ -3215,10 +3196,7 @@ def register(
                     "source": {
                         "type": "string",
                         "enum": _FINDING_SOURCES,
-                        "description": (
-                            "Only the findings this source reports (user: "
-                            "no reporting connector)."
-                        ),
+                        "description": ("Only the findings this source reports (user: no reporting connector)."),
                     },
                     "sort_by": {
                         "type": "string",
@@ -3234,8 +3212,7 @@ def register(
         ToolDefinition(
             name="list_opencrq_cves",
             description=(
-                "Page through the OpenCRQ CVE knowledge base (synced from "
-                "NIST NVD, FIRST EPSS, and CISA KEV)."
+                "Page through the OpenCRQ CVE knowledge base (synced from NIST NVD, FIRST EPSS, and CISA KEV)."
             ),
             input_schema={
                 "type": "object",

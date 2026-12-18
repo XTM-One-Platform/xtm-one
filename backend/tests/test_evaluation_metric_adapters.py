@@ -133,7 +133,12 @@ def test_cost_from_price_table():
         ({}, "performance.reliability.completion_rate", "outcome_not_captured"),
         ({}, "performance.reliability.tool_error_rate", "outcome_not_captured"),
     ],
-    ids=["missing_price", "missing_token_usage", "completion_rate_without_outcomes", "tool_error_rate_without_outcomes"],
+    ids=[
+        "missing_price",
+        "missing_token_usage",
+        "completion_rate_without_outcomes",
+        "tool_error_rate_without_outcomes",
+    ],
 )
 def test_uncaptured_telemetry_is_unavailable_never_zero(overrides, key, reason):
     outcome = _run(**overrides)[key]
@@ -237,10 +242,7 @@ def test_a_one_model_chain_with_the_same_calls_scores_what_the_steps_did():
     """
     recorded_steps = {
         **_DETAILS,
-        "traces": [
-            {**step, "outcome": "success"} if step["type"] != "judge" else step
-            for step in _DETAILS["traces"]
-        ],
+        "traces": [{**step, "outcome": "success"} if step["type"] != "judge" else step for step in _DETAILS["traces"]],
     }
     legacy = _run(execution_details=recorded_steps)
     chained = _run(execution_details=recorded_steps, chain=_chain())
@@ -261,7 +263,9 @@ def test_every_call_of_the_chain_is_counted():
 
 
 def test_each_model_of_the_chain_is_priced_at_its_own_table():
-    cheap = [dict(_PRICES[0], input_price_per_1m=Decimal("0.5"), output_price_per_1m=Decimal("1"), resolved_model="gpt-mini")]
+    cheap = [
+        dict(_PRICES[0], input_price_per_1m=Decimal("0.5"), output_price_per_1m=Decimal("1"), resolved_model="gpt-mini")
+    ]
     helper_usage = {"input_tokens": 1000, "output_tokens": 100}
 
     outcomes = _run(
@@ -281,11 +285,17 @@ def test_a_chain_with_no_call_skips_the_rates_instead_of_reporting_missing_telem
     outcomes = _run(chain=_chain(calls=[], usage_by_model=()))
 
     assert outcomes["performance.counts.model_calls"].value == 0
-    assert (outcomes["performance.reliability.completion_rate"].status, outcomes["performance.reliability.completion_rate"].detail) == (
+    assert (
+        outcomes["performance.reliability.completion_rate"].status,
+        outcomes["performance.reliability.completion_rate"].detail,
+    ) == (
         MetricStatus.SKIPPED,
         "no_calls",
     )
-    assert (outcomes["performance.reliability.tool_error_rate"].status, outcomes["performance.reliability.tool_error_rate"].detail) == (
+    assert (
+        outcomes["performance.reliability.tool_error_rate"].status,
+        outcomes["performance.reliability.tool_error_rate"].detail,
+    ) == (
         MetricStatus.SKIPPED,
         "no_tool_calls",
     )
@@ -306,11 +316,22 @@ def test_an_incomplete_chain_reports_its_totals_unavailable_but_keeps_latency():
 
 
 def test_an_incomplete_chain_says_why_its_totals_are_unavailable():
-    chain = ChainInputs(calls=[], token_usage_by_model=[], price_rows_by_model={}, complete=False, incomplete_reason="wait_bound_reached")
+    chain = ChainInputs(
+        calls=[],
+        token_usage_by_model=[],
+        price_rows_by_model={},
+        complete=False,
+        incomplete_reason="wait_bound_reached",
+    )
 
     outcomes = _run(chain=chain)
 
-    for key in ("performance.tokens.total", "performance.cost.llm", "performance.counts.model_calls", "performance.reliability.completion_rate"):
+    for key in (
+        "performance.tokens.total",
+        "performance.cost.llm",
+        "performance.counts.model_calls",
+        "performance.reliability.completion_rate",
+    ):
         assert outcomes[key].detail == "chain_incomplete: wait_bound_reached", key
         assert outcomes[key].serialized["detail"]["reason"] == "chain_incomplete: wait_bound_reached", key
     assert outcomes["performance.latency.wall_clock"].status is MetricStatus.SCORED
@@ -391,9 +412,7 @@ def _object(**properties: object) -> dict:
 _FINDINGS = _object(
     f={"type": "array", "items": _object(host=_enum("A", "B"), sev=_enum("low", "high"), tlp=_enum("red", "green"))}
 )
-_FINDINGS_REFERENCE = {
-    "f": [{"host": "A", "sev": "low", "tlp": "green"}, {"host": "B", "sev": "high", "tlp": "green"}]
-}
+_FINDINGS_REFERENCE = {"f": [{"host": "A", "sev": "low", "tlp": "green"}, {"host": "B", "sev": "high", "tlp": "green"}]}
 _INTEGER = {"type": "integer"}
 _TIE = _object(l={"type": "array", "items": _object(a=_INTEGER, b=_INTEGER)})
 _FINDING = _object(title={"type": "string"}, seen_at={"type": "string"})
@@ -413,8 +432,10 @@ _ACTOR_REFERENCE = {"tlp": "red", "actor": {"name": "APT28", "country": "RU", "m
     ("schema", "reference", "prediction", "expected", "overrides"),
     [
         pytest.param(
-            {**_object(severity=_enum("high", "low"), actor=_enum("APT28", "APT29"), tlp=_enum("red", "green")),
-             "required": ["severity"]},
+            {
+                **_object(severity=_enum("high", "low"), actor=_enum("APT28", "APT29"), tlp=_enum("red", "green")),
+                "required": ["severity"],
+            },
             {"severity": "high", "actor": "APT28", "tlp": "red"},
             {"severity": "high"},
             33.3,
@@ -490,7 +511,12 @@ _ACTOR_REFERENCE = {"tlp": "red", "actor": {"name": "APT28", "country": "RU", "m
         ),
         pytest.param(_TIE, {"l": [{"a": 1, "b": 2}]}, {"l": [{"a": 1}, {"a": 1, "b": 3}]}, 33.3, None, id="credit-tie"),
         pytest.param(
-            _TIE, {"l": [{"a": 1, "b": 2}]}, {"l": [{"a": 1, "b": 3}, {"a": 1}]}, 33.3, None, id="credit-tie-other-order"
+            _TIE,
+            {"l": [{"a": 1, "b": 2}]},
+            {"l": [{"a": 1, "b": 3}, {"a": 1}]},
+            33.3,
+            None,
+            id="credit-tie-other-order",
         ),
         pytest.param(
             _NOISY,
@@ -573,7 +599,12 @@ _ACTOR_REFERENCE = {"tlp": "red", "actor": {"name": "APT28", "country": "RU", "m
             id="a-mode-on-an-object-scores-it-whole",
         ),
         pytest.param(
-            _ACTOR, {"tlp": "red", "actor": None}, {"tlp": "red"}, 100.0, None, id="a-reference-null-omitted-is-left-out"
+            _ACTOR,
+            {"tlp": "red", "actor": None},
+            {"tlp": "red"},
+            100.0,
+            None,
+            id="a-reference-null-omitted-is-left-out",
         ),
         pytest.param(
             _ACTOR, {"tlp": "red"}, {"tlp": "red", "actor": None}, 100.0, None, id="an-answer-null-unasked-is-left-out"
@@ -690,9 +721,7 @@ def test_an_evaluation_level_schema_is_no_longer_a_fallback() -> None:
     The expected answer's shape belongs to the dataset: two evaluations sharing one would
     otherwise score the same prediction against two different contracts.
     """
-    config = build_quality_config(
-        "STRUCTURED_JSON", _evaluation(default_output_schema=_SCHEMA), []
-    )
+    config = build_quality_config("STRUCTURED_JSON", _evaluation(default_output_schema=_SCHEMA), [])
     assert not hasattr(config, "default_output_schema")
     outcomes = run_quality(
         family="STRUCTURED_JSON",
@@ -813,9 +842,7 @@ def test_classification_declared_vocabulary_used_verbatim() -> None:
     reference answers."""
     refs = ['["malware"]']
     declared = frozenset({"malware", "phishing", "benign"})
-    config = build_quality_config(
-        "CLASSIFICATION", _evaluation(), refs, declared_vocabulary=declared
-    )
+    config = build_quality_config("CLASSIFICATION", _evaluation(), refs, declared_vocabulary=declared)
     assert config.vocabulary == declared
 
 
@@ -824,9 +851,7 @@ def test_classification_declared_vocabulary_lets_a_broader_label_through() -> No
     declared vocabulary scores as a classification false positive (degraded, non-zero
     metrics) rather than invalidating the run outright."""
     declared = frozenset({"malware", "phishing"})
-    config = build_quality_config(
-        "CLASSIFICATION", _evaluation(), ['["malware"]'], declared_vocabulary=declared
-    )
+    config = build_quality_config("CLASSIFICATION", _evaluation(), ['["malware"]'], declared_vocabulary=declared)
     outcomes = run_quality(
         family="CLASSIFICATION",
         reference='["malware"]',
@@ -848,9 +873,7 @@ def test_classification_declared_vocabulary_lets_a_broader_label_through() -> No
         output_schema=None,
         config=config,
     )
-    gate = next(
-        o for o in offending_outcomes if o.key == "classification.vocabulary_validity"
-    )
+    gate = next(o for o in offending_outcomes if o.key == "classification.vocabulary_validity")
     assert gate.status is MetricStatus.SCORED
     assert gate.value == 0.0
 
@@ -860,9 +883,7 @@ def test_classification_no_declared_vocabulary_falls_back_to_derived() -> None:
     reference answers."""
     refs = ['["malware", "phishing"]', '["phishing"]', "benign"]
     for declared in (None, frozenset()):
-        config = build_quality_config(
-            "CLASSIFICATION", _evaluation(), refs, declared_vocabulary=declared
-        )
+        config = build_quality_config("CLASSIFICATION", _evaluation(), refs, declared_vocabulary=declared)
         assert config.vocabulary == frozenset({"malware", "phishing", "benign"})
 
 
@@ -1356,9 +1377,7 @@ def test_an_object_of_an_unknown_stix_type_is_a_false_positive() -> None:
 def test_an_empty_prose_expected_answer_is_left_out() -> None:
     """An empty expected answer is a draft, never a score for the agent."""
     config = build_quality_config("PROSE", _evaluation(), [])
-    outcomes = run_quality(
-        family="PROSE", reference="", prediction="the cat sat", output_schema=None, config=config
-    )
+    outcomes = run_quality(family="PROSE", reference="", prediction="the cat sat", output_schema=None, config=config)
     assert {o.key: (o.status, o.serialized["detail"]["reason"]) for o in outcomes} == {
         key: (MetricStatus.SKIPPED, "reference_empty")
         for key in ("prose.exact_match", "prose.token_prf", "prose.rouge_l")
@@ -1419,7 +1438,10 @@ def test_an_empty_free_text_field_on_both_sides_is_correct() -> None:
             family="STRUCTURED_JSON",
             reference=json.dumps({"note": "", "tlp": "red"}),
             prediction=json.dumps({"note": "", "tlp": "red"}),
-            output_schema={"type": "object", "properties": {"note": {"type": "string"}, "tlp": {"type": "string", "enum": ["red"]}}},
+            output_schema={
+                "type": "object",
+                "properties": {"note": {"type": "string"}, "tlp": {"type": "string", "enum": ["red"]}},
+            },
             config=config,
         )
     )
@@ -1524,9 +1546,7 @@ def test_a_family_blob_is_byte_stable(
     """
 
     def blob() -> bytes:
-        config = build_quality_config(
-            family, _evaluation(output_schema), dataset_refs or [reference]
-        )
+        config = build_quality_config(family, _evaluation(output_schema), dataset_refs or [reference])
         assert getattr(config, "stix_unavailable_reason", None) is None
         outcomes = run_quality(
             family=family,
@@ -1619,9 +1639,7 @@ def _score(
     prediction: str,
     overrides: dict | None = None,
 ) -> float | None:
-    evaluation = SimpleNamespace(
-        default_output_schema=None, field_scoring_overrides=overrides
-    )
+    evaluation = SimpleNamespace(default_output_schema=None, field_scoring_overrides=overrides)
     config = build_quality_config("STRUCTURED_JSON", evaluation, [])
     outcomes = run_quality(
         family="STRUCTURED_JSON",
@@ -1676,9 +1694,7 @@ def test_a_weight_changes_a_field_s_share_of_the_total() -> None:
     """A weight is the "this matters more" control, and it has to actually bite."""
     wrong_verdict = '{"verdict": "clean", "summary": "beaconing to a C2 host", "score": 8}'
     unweighted = _score(_REFERENCE, wrong_verdict)
-    weighted = _score(
-        _REFERENCE, wrong_verdict, {"field_weights": {"/verdict": 4.0}}
-    )
+    weighted = _score(_REFERENCE, wrong_verdict, {"field_weights": {"/verdict": 4.0}})
     assert unweighted is not None and weighted is not None
     assert weighted < unweighted
 
@@ -1727,13 +1743,10 @@ def test_an_unknown_mode_or_negative_weight_is_refused() -> None:
 
 
 def test_an_absent_or_empty_configuration_is_accepted() -> None:
-    """"No overrides" is the overwhelmingly common case and must never be an error."""
+    """ "No overrides" is the overwhelmingly common case and must never be an error."""
     assert validate_field_scoring_overrides(None) is None
     assert validate_field_scoring_overrides({}) is None
-    assert (
-        validate_field_scoring_overrides({"field_modes": {}, "field_weights": {}})
-        is None
-    )
+    assert validate_field_scoring_overrides({"field_modes": {}, "field_weights": {}}) is None
 
 
 def test_a_free_text_override_is_accepted_at_write_time() -> None:
@@ -1741,10 +1754,7 @@ def test_a_free_text_override_is_accepted_at_write_time() -> None:
 
     The write-time check asks the same question the run asks.
     """
-    assert (
-        validate_field_scoring_overrides({"field_modes": {"/verdict": "free_text"}})
-        is None
-    )
+    assert validate_field_scoring_overrides({"field_modes": {"/verdict": "free_text"}}) is None
 
 
 def test_a_malformed_stored_configuration_degrades_to_derived_treatment() -> None:
@@ -1780,9 +1790,7 @@ def test_a_malformed_stored_configuration_degrades_to_derived_treatment() -> Non
         pytest.param("not-an-object", None, id="not-an-object"),
     ],
 )
-def test_an_override_object_that_declares_nothing_is_stored_as_null(
-    stored: object, expected: dict | None
-) -> None:
+def test_an_override_object_that_declares_nothing_is_stored_as_null(stored: object, expected: dict | None) -> None:
     """An override object that declares nothing is stored as `NULL`.
 
     `NULL` is the one canonical "no overrides" state, whichever endpoint wrote it.
@@ -1819,7 +1827,11 @@ def _stix(reference: list[dict], prediction: list[dict]) -> dict[str, MetricOutc
     assert config.stix_unavailable_reason is None
     return _by_key(
         run_quality(
-            family="STIX_BUNDLE", reference=bundle(reference), prediction=bundle(prediction), output_schema=None, config=config
+            family="STIX_BUNDLE",
+            reference=bundle(reference),
+            prediction=bundle(prediction),
+            output_schema=None,
+            config=config,
         )
     )
 
@@ -1866,13 +1878,19 @@ _PROCESS_V5_ID = "process--5f3b2a1e-0c4d-5e6f-8a9b-0c1d2e3f4a5b"
 
 def _observed(n: int, ref: str) -> dict[str, object]:
     return _sdo(
-        "observed-data", n, first_observed="2024-01-01T00:00:00Z", last_observed="2024-01-01T00:00:00Z",
-        number_observed=1, object_refs=[ref],
+        "observed-data",
+        n,
+        first_observed="2024-01-01T00:00:00Z",
+        last_observed="2024-01-01T00:00:00Z",
+        number_observed=1,
+        object_refs=[ref],
     )
 
 
 def _uses(relationship_type: str) -> dict[str, object]:
-    return _sdo("relationship", 30, relationship_type=relationship_type, source_ref=_MALWARE["id"], target_ref=_TOOL["id"])
+    return _sdo(
+        "relationship", 30, relationship_type=relationship_type, source_ref=_MALWARE["id"], target_ref=_TOOL["id"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -1882,15 +1900,30 @@ def _uses(relationship_type: str) -> dict[str, object]:
         ([_observed(40, _IPV4["id"]), _IPV4], [_observed(41, _IPV4_OTHER_ID["id"]), _IPV4_OTHER_ID]),
         (
             [_IPV4, _DST, _sco("network-traffic", 42, src_ref=_IPV4["id"], dst_ref=_DST["id"], protocols=["tcp"])],
-            [_IPV4_OTHER_ID, _DST_OTHER_ID, _sco("network-traffic", 43, src_ref=_IPV4_OTHER_ID["id"], dst_ref=_DST_OTHER_ID["id"], protocols=["tcp"])],
+            [
+                _IPV4_OTHER_ID,
+                _DST_OTHER_ID,
+                _sco(
+                    "network-traffic", 43, src_ref=_IPV4_OTHER_ID["id"], dst_ref=_DST_OTHER_ID["id"], protocols=["tcp"]
+                ),
+            ],
         ),
         (
             [_MALWARE, _sdo("report", 44, name="Q1", published="2024-01-01T00:00:00Z", object_refs=[_MALWARE["id"]])],
-            [_MALWARE, _sdo("report", 44, name="Q1", published="2024-01-01T00:00:00.000Z", object_refs=[_MALWARE["id"]])],
+            [
+                _MALWARE,
+                _sdo("report", 44, name="Q1", published="2024-01-01T00:00:00.000Z", object_refs=[_MALWARE["id"]]),
+            ],
         ),
         (
             [_MALWARE, _sdo("note", 45, content="Seen on the VPN", object_refs=[_MALWARE["id"]])],
-            [_MALWARE, {**_sdo("note", 45, content="Seen on the VPN", object_refs=[_MALWARE["id"]]), "created": "2024-02-02T00:00:00.000Z"}],
+            [
+                _MALWARE,
+                {
+                    **_sdo("note", 45, content="Seen on the VPN", object_refs=[_MALWARE["id"]]),
+                    "created": "2024-02-02T00:00:00.000Z",
+                },
+            ],
         ),
         ([_sco("domain-name", 46, value="evil.com")], [_sco("domain-name", 46, value="Evil.com")]),
         ([_sco("file", 47, hashes={"SHA-256": _SHA256})], [_sco("file", 47, hashes={"SHA-256": _SHA256.upper()})]),
@@ -1913,9 +1946,21 @@ def _uses(relationship_type: str) -> dict[str, object]:
         ([{k: v for k, v in _TOOL.items() if k != "id"}], [_TOOL]),
     ],
     ids=[
-        "observed-data-raw-ids", "observed-data-listed-first", "network-traffic-raw-ids", "report-timestamp-form", "note-created",
-        "domain-case", "hash-case", "pattern-spacing", "name-spacing", "relationship-type-case",
-        "process-random-official-id", "ipv6-form", "malware-analysis-timestamp", "hash-name-spelling", "expected-object-without-id",
+        "observed-data-raw-ids",
+        "observed-data-listed-first",
+        "network-traffic-raw-ids",
+        "report-timestamp-form",
+        "note-created",
+        "domain-case",
+        "hash-case",
+        "pattern-spacing",
+        "name-spacing",
+        "relationship-type-case",
+        "process-random-official-id",
+        "ipv6-form",
+        "malware-analysis-timestamp",
+        "hash-name-spelling",
+        "expected-object-without-id",
     ],
 )
 def test_the_same_content_written_another_way_matches(reference: list[dict], prediction: list[dict]) -> None:
@@ -1938,7 +1983,10 @@ def test_the_same_content_written_another_way_matches(reference: list[dict], pre
             [_sco("file", 47, name="a.zip", extensions={"archive-ext": {"contains_refs": [], "comment": "x"}})],
             [_sco("file", 47, name="a.zip")],
         ),
-        ([_sco("file", 47, hashes={"SSDEEP": "3:AXGBicFlgVNhBGcL6wCrFQEv:AXGHsNhxLsr2C"})], [_sco("file", 47, hashes={"SSDEEP": "3:axgbicflgvnhbgcl6wcrfqev:axghsnhxlsr2c"})]),
+        (
+            [_sco("file", 47, hashes={"SSDEEP": "3:AXGBicFlgVNhBGcL6wCrFQEv:AXGHsNhxLsr2C"})],
+            [_sco("file", 47, hashes={"SSDEEP": "3:axgbicflgvnhbgcl6wcrfqev:axghsnhxlsr2c"})],
+        ),
         ([_sco("file", 47, hashes={"TLSH": "T1" + "AB" * 35})], [_sco("file", 47, hashes={"TLSH": "T1" + "ab" * 35})]),
         ([_sco("file", 47, hashes={"TLSH": "AB" * 35})], [_sco("file", 47, hashes={"TLSH": "ab" * 35})]),
         # Only a STIX pattern is re-serialized: a YARA rule's layout is part of it.
@@ -1949,16 +1997,32 @@ def test_the_same_content_written_another_way_matches(reference: list[dict], pre
         ([_sco("domain-name", 46, value="straße.de")], [_sco("domain-name", 46, value="strasse.de")]),
         # A file's name is compared as written; only a timestamp property is a timestamp.
         ([_sco("file", 47, name="a  b.txt")], [_sco("file", 47, name="a b.txt")]),
-        ([_sdo("malware", 1, name="2024-01-01T00:00:00Z", is_family=True)], [_sdo("malware", 1, name="2024-01-01T00:00:00.000Z", is_family=True)]),
+        (
+            [_sdo("malware", 1, name="2024-01-01T00:00:00Z", is_family=True)],
+            [_sdo("malware", 1, name="2024-01-01T00:00:00.000Z", is_family=True)],
+        ),
         # A network written with its host bits is another value.
         ([_sco("ipv4-addr", 57, value="10.0.0.1/24")], [_sco("ipv4-addr", 57, value="10.0.0.0/24")]),
         # The author's id is never the identifier, even a deterministic-looking one.
-        ([{**_sco("process", 49, pid=1), "id": _PROCESS_V5_ID}], [{**_sco("process", 49, pid=2), "id": _PROCESS_V5_ID}]),
+        (
+            [{**_sco("process", 49, pid=1), "id": _PROCESS_V5_ID}],
+            [{**_sco("process", 49, pid=2), "id": _PROCESS_V5_ID}],
+        ),
     ],
     ids=[
-        "another-domain", "another-publication-date", "another-relationship-type", "another-file-extension",
-        "another-fuzzy-hash", "tlsh-case", "tlsh-without-prefix-case", "yara-layout", "idn-domain",
-        "file-name-spacing", "timestamp-shaped-name", "network-host-bits", "author-uuid5-id",
+        "another-domain",
+        "another-publication-date",
+        "another-relationship-type",
+        "another-file-extension",
+        "another-fuzzy-hash",
+        "tlsh-case",
+        "tlsh-without-prefix-case",
+        "yara-layout",
+        "idn-domain",
+        "file-name-spacing",
+        "timestamp-shaped-name",
+        "network-host-bits",
+        "author-uuid5-id",
     ],
 )
 def test_other_content_still_does_not_match(reference: list[dict], prediction: list[dict]) -> None:
@@ -1970,7 +2034,9 @@ def test_the_manual_test_s_stix_matching_case_scores_full_marks() -> None:
     """Manual test case 12 scores full marks."""
     domain = _sco("domain-name", 50, value="evil.com")
     file = _sco("file", 51, hashes={"SHA-256": _SHA256})
-    talks = _sdo("relationship", 52, relationship_type="communicates-with", source_ref=_MALWARE["id"], target_ref=domain["id"])
+    talks = _sdo(
+        "relationship", 52, relationship_type="communicates-with", source_ref=_MALWARE["id"], target_ref=domain["id"]
+    )
     report = _sdo("report", 53, name="Emotet wave", published="2024-01-01T00:00:00Z", object_refs=[_MALWARE["id"]])
     outcomes = _stix(
         [_MALWARE, domain, talks, file, report],
@@ -1998,7 +2064,11 @@ def test_a_sighting_is_scored_as_a_relationship() -> None:
 
 @pytest.mark.parametrize(
     ("first_modified", "second_modified", "kept"),
-    [("2024-01-01T00:00:00.000Z", "2024-02-01T00:00:00.000Z", "second"), ("2024-02-01T00:00:00.000Z", "2024-01-01T00:00:00.000Z", "first"), (_T, _T, "second")],
+    [
+        ("2024-01-01T00:00:00.000Z", "2024-02-01T00:00:00.000Z", "second"),
+        ("2024-02-01T00:00:00.000Z", "2024-01-01T00:00:00.000Z", "first"),
+        (_T, _T, "second"),
+    ],
     ids=["later-second", "later-first", "tie"],
 )
 def test_objects_sharing_an_id_are_versions_and_the_latest_counts(first_modified, second_modified, kept) -> None:
@@ -2052,7 +2122,12 @@ def test_a_sighting_whose_places_are_not_a_list_is_not_well_formed() -> None:
 
 
 def _thing(n: int, name: str, *refs: str) -> dict[str, object]:
-    return {"type": "x-acme-thing", "id": f"x-acme-thing--00000000-0000-4000-8000-{n:012d}", "name": name, "peer_refs": list(refs)}
+    return {
+        "type": "x-acme-thing",
+        "id": f"x-acme-thing--00000000-0000-4000-8000-{n:012d}",
+        "name": name,
+        "peer_refs": list(refs),
+    }
 
 
 @pytest.mark.parametrize(
@@ -2069,8 +2144,11 @@ def test_references_never_leak_raw_ids_whatever_the_graph(shape: str) -> None:
         if shape == "cycles-around-an-object":
             # A1 <-> A2 -> X -> C1 <-> C2
             built = [
-                _thing(base + 1, "a1", tid(2)), _thing(base + 2, "a2", tid(1), tid(3)),
-                _thing(base + 3, "x", tid(4)), _thing(base + 4, "c1", tid(5)), _thing(base + 5, "c2", tid(4)),
+                _thing(base + 1, "a1", tid(2)),
+                _thing(base + 2, "a2", tid(1), tid(3)),
+                _thing(base + 3, "x", tid(4)),
+                _thing(base + 4, "c1", tid(5)),
+                _thing(base + 5, "c2", tid(4)),
             ]
         elif shape == "three-member-cycle":
             built = [_thing(base + 1, "a", tid(2)), _thing(base + 2, "b", tid(3)), _thing(base + 3, "c", tid(1))]
@@ -2078,7 +2156,10 @@ def test_references_never_leak_raw_ids_whatever_the_graph(shape: str) -> None:
             built = [_thing(base + 1, "self", tid(1))]
         else:
             inner = _sco("file", base + 1, name="inner.txt")
-            built = [inner, _sco("file", base + 2, name="a.zip", extensions={"archive-ext": {"contains_refs": [inner["id"]]}})]
+            built = [
+                inner,
+                _sco("file", base + 2, name="a.zip", extensions={"archive-ext": {"contains_refs": [inner["id"]]}}),
+            ]
         return built[::-1] if reverse else built
 
     outcomes = _stix(objects(100, False), objects(200, True))
@@ -2087,7 +2168,9 @@ def test_references_never_leak_raw_ids_whatever_the_graph(shape: str) -> None:
 
 
 def test_a_long_chain_of_references_is_identified() -> None:
-    chain = [_thing(1000 + k, f"link {k}", f"x-acme-thing--00000000-0000-4000-8000-{1001 + k:012d}") for k in range(3000)]
+    chain = [
+        _thing(1000 + k, f"link {k}", f"x-acme-thing--00000000-0000-4000-8000-{1001 + k:012d}") for k in range(3000)
+    ]
     outcomes = _stix(chain, chain[::-1])
     assert outcomes["stix.entity_prf"].value == 100.0
 
@@ -2096,16 +2179,34 @@ def test_the_stix_dataset_types_come_from_every_reference_of_the_run() -> None:
     """The closed-world reading takes its types from the dataset's references (their union,
     ``relationship`` included when one reference holds one), never from the answer; without a
     readable reference it is not scored."""
-    other = {"type": "bundle", "id": "bundle--2", "objects": [
-        {"type": "malware", "id": "malware--1", "name": "Emotet", "spec_version": "2.1"},
-        {"type": "relationship", "id": "relationship--1", "relationship_type": "uses",
-         "source_ref": "malware--1", "target_ref": "malware--1"},
-    ]}
-    config = build_quality_config("STIX_BUNDLE", _evaluation(), [json.dumps(_STIX_BUNDLE), json.dumps(other), "not json"])
+    other = {
+        "type": "bundle",
+        "id": "bundle--2",
+        "objects": [
+            {"type": "malware", "id": "malware--1", "name": "Emotet", "spec_version": "2.1"},
+            {
+                "type": "relationship",
+                "id": "relationship--1",
+                "relationship_type": "uses",
+                "source_ref": "malware--1",
+                "target_ref": "malware--1",
+            },
+        ],
+    }
+    config = build_quality_config(
+        "STIX_BUNDLE", _evaluation(), [json.dumps(_STIX_BUNDLE), json.dumps(other), "not json"]
+    )
     assert config.stix_reference_types == frozenset(
         {o["type"] for o in _STIX_BUNDLE["objects"]} | {"malware", "relationship"}
     ) - {"report"}
-    outcomes = _by_key(run_quality(family="STIX_BUNDLE", reference=json.dumps(_STIX_BUNDLE),
-                                   prediction=json.dumps(_STIX_BUNDLE), output_schema=None, config=config))
+    outcomes = _by_key(
+        run_quality(
+            family="STIX_BUNDLE",
+            reference=json.dumps(_STIX_BUNDLE),
+            prediction=json.dumps(_STIX_BUNDLE),
+            output_schema=None,
+            config=config,
+        )
+    )
     assert outcomes["stix.entity_prf.aligned.closed"].value == 100.0
     assert "stix.entity_prf.aligned.closed" not in _stix_outcomes(json.dumps(_STIX_BUNDLE))

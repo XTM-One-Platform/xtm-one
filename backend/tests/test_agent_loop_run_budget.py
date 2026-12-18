@@ -69,9 +69,7 @@ class _ScriptedLLM(BaseLLMProvider):
         return self._idx
 
     async def chat(self, messages, model=None, tools=None, **kwargs):
-        self.offered_tools.append(
-            [t.name for t in tools] if tools is not None else None
-        )
+        self.offered_tools.append([t.name for t in tools] if tools is not None else None)
         response = self._script[self._idx]
         self._idx += 1
         return response
@@ -115,9 +113,7 @@ def _price(per_1m: str = "1") -> ModelPrice:
 def _executor() -> tuple[CompositeToolExecutor, list[str]]:
     executed: list[str] = []
     callable_exec = CallableToolExecutor()
-    definitions = [
-        ToolDefinition(name="lookup", description="lookup", source="custom:test")
-    ]
+    definitions = [ToolDefinition(name="lookup", description="lookup", source="custom:test")]
 
     async def _handler(**kwargs):
         executed.append("lookup")
@@ -417,11 +413,7 @@ async def test_tool_call_budget_truncates_an_oversized_batch(_quiet_langfuse):
 
     # Every tool_use of the batch is answered in the next request, so the
     # transcript stays well-formed for every provider.
-    answered = {
-        m.tool_call_id: m.content
-        for m in llm.requests[-1]
-        if getattr(m, "role", None) == "tool"
-    }
+    answered = {m.tool_call_id: m.content for m in llm.requests[-1] if getattr(m, "role", None) == "tool"}
     assert set(answered) == {"c1", "c2", "c3", "c4", "c5"}
     for dropped in ("c3", "c4", "c5"):
         assert answered[dropped].startswith("Not executed: this run reached its tool-call budget (2 calls)")
@@ -780,9 +772,7 @@ async def test_a_tool_of_the_run_named_wait_is_charged(_quiet_langfuse):
     composite, executed = _executor_with("wait")
     budget = RunBudget(max_tool_calls=1, strict_tool_calls=True)
 
-    _llm, events = await _run_batch(
-        composite, [_tool_call("c1"), ToolCall(id="w1", name="wait", arguments={})], budget
-    )
+    _llm, events = await _run_batch(composite, [_tool_call("c1"), ToolCall(id="w1", name="wait", arguments={})], budget)
 
     assert executed == ["lookup"]
     assert [e["tool"] for e in events if e.get("budget_exhausted")] == ["wait"]
@@ -941,10 +931,7 @@ async def test_budget_warning_nudges_before_it_blocks(_quiet_langfuse):
     )
 
     assert response.content == "Landed after the nudge." + _PADDING
-    assert any(
-        getattr(m, "role", None) == "system" and m.content == _BUDGET_NUDGE
-        for m in messages
-    )
+    assert any(getattr(m, "role", None) == "system" and m.content == _BUDGET_NUDGE for m in messages)
     assert llm.offered_tools == [_OFFERED, _OFFERED], "a nudge must not strip tools"
 
 

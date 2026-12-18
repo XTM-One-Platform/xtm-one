@@ -107,9 +107,7 @@ def test_run_migrations_creates_the_tables_through_the_bounded_helper():
 
 
 @pytest.mark.asyncio
-async def test_create_all_runs_after_the_belt_in_the_same_transaction(
-    monkeypatch, fake_create_all, sleeps
-):
+async def test_create_all_runs_after_the_belt_in_the_same_transaction(monkeypatch, fake_create_all, sleeps):
     engine = _Engine([None])
     monkeypatch.setattr(migrations, "engine", engine)
 
@@ -153,13 +151,9 @@ async def test_lock_contention_is_retried_with_the_runners_backoff(
 
 
 @pytest.mark.asyncio
-async def test_sustained_contention_refuses_to_start_after_the_attempts(
-    monkeypatch, fake_create_all, sleeps
-):
+async def test_sustained_contention_refuses_to_start_after_the_attempts(monkeypatch, fake_create_all, sleeps):
     attempts = migrations._MIGRATION_MAX_ATTEMPTS
-    engine = _Engine(
-        [_driver_error("55P03", "canceling statement due to lock timeout") for _ in range(attempts)]
-    )
+    engine = _Engine([_driver_error("55P03", "canceling statement due to lock timeout") for _ in range(attempts)])
     monkeypatch.setattr(migrations, "engine", engine)
 
     with pytest.raises(RuntimeError, match="sustained lock contention") as raised:
@@ -172,9 +166,7 @@ async def test_sustained_contention_refuses_to_start_after_the_attempts(
 
 
 @pytest.mark.asyncio
-async def test_the_benign_multi_worker_race_is_still_only_logged(
-    monkeypatch, fake_create_all, sleeps, caplog
-):
+async def test_the_benign_multi_worker_race_is_still_only_logged(monkeypatch, fake_create_all, sleeps, caplog):
     race = IntegrityError("CREATE TABLE annotations (...)", None, Exception("duplicate key"))
     engine = _Engine([race])
     monkeypatch.setattr(migrations, "engine", engine)

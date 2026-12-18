@@ -1843,8 +1843,7 @@ def _patch_options(
     given = [
         o
         for o in (ask.get("options") or [])
-        if isinstance(o, Mapping)
-        and (o.get("label"), o.get("effect")) not in standard
+        if isinstance(o, Mapping) and (o.get("label"), o.get("effect")) not in standard
     ]
     # #4817, #5322: every agent option stays, its launches included, partial or not playable alike.
     given = _agent_given(given)[:MAX_OPTIONS]
@@ -2486,9 +2485,7 @@ def _scoped_card(
     from app.services.decision_ask import full_context, lead_full_context
 
     if found is not None and isinstance(out.get("options"), list):
-        out["options"] = [
-            _guard_unsafe(dict(o), o, found) if isinstance(o, Mapping) else o for o in out["options"]
-        ]
+        out["options"] = [_guard_unsafe(dict(o), o, found) if isinstance(o, Mapping) else o for o in out["options"]]
     if found is not None and is_partial(found):
         head = scoped_partial_line(found, approved) if approved else partial_line(found)
         lead = PARTIAL_LEAD

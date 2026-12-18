@@ -114,7 +114,9 @@ def _variables(raw: Any, *, allow_empty: bool) -> tuple[dict[str, Any] | None, s
     unknown = []
     for key, value in raw.items():
         if key == "custom":
-            if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+            if not isinstance(value, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+            ):
                 return None, "Error: 'custom' must be an object of custom variable name -> text."
             out["custom"] = {k: v[:_MAX_VALUE_CHARS] for k, v in value.items()}
         elif key in USER_VARIABLES:
@@ -356,7 +358,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if problem:
             return problem
         resp, err = await _call(
-            "post", "/users", "create the user", json={"email": str(email).strip(), "variables": payload or {"custom": {}}}
+            "post",
+            "/users",
+            "create the user",
+            json={"email": str(email).strip(), "variables": payload or {"custom": {}}},
         )
         if resp is not None and resp.status_code == 409:
             return f"A Letsignit user with the email {email} already exists: update its variables instead."

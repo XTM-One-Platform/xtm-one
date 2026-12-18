@@ -100,8 +100,6 @@ class BaseIntegration(ABC):
         """Retrieve basic user/account info for display."""
         raise NotImplementedError
 
-    def build_tools(
-        self, token: str, executor: CallableToolExecutor
-    ) -> list[ToolDefinition]:
+    def build_tools(self, token: str, executor: CallableToolExecutor) -> list[ToolDefinition]:
         """Build provider-specific tools. Override in subclasses."""
         return []

@@ -99,9 +99,7 @@ class ScoreResult(BaseModel):
                 raise ValueError("skipped result must not carry an error")
         elif status is MetricStatus.unavailable and value is not None:
             raise ValueError("unavailable result requires value is None")
-        check_rollup_counts(
-            self.metadata.rollup, status is MetricStatus.scored, value, self.detail, scale=100.0
-        )
+        check_rollup_counts(self.metadata.rollup, status is MetricStatus.scored, value, self.detail, scale=100.0)
         return self
 
     def to_dict(self) -> dict[str, JSONValue]:

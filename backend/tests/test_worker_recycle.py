@@ -102,9 +102,7 @@ def test_each_worker_draws_its_own_jitter_once():
 # ---------------------------------------------------------------------------
 
 
-def test_the_quota_is_logged_once_with_what_the_recycle_waits_for(
-    busy, caplog: pytest.LogCaptureFixture
-):
+def test_the_quota_is_logged_once_with_what_the_recycle_waits_for(busy, caplog: pytest.LogCaptureFixture):
     recycler = _recycler(10)
     busy[0] = 2
 

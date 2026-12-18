@@ -260,8 +260,12 @@ async def _list_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[d
     page = 1
     while True:
         result, err = await _trpc(
-            base_url, headers, "supportingAssets.listSupportingAssets", "list supporting assets",
-            input={"page": page, "limit": ASSET_PAGE, "sortDesc": False}, tenant_id=tenant,
+            base_url,
+            headers,
+            "supportingAssets.listSupportingAssets",
+            "list supporting assets",
+            input={"page": page, "limit": ASSET_PAGE, "sortDesc": False},
+            tenant_id=tenant,
         )
         if err:
             return assets, str(err)

@@ -121,16 +121,12 @@ async def test_assignment_iteration_cap_reads_the_fleet_only_when_nothing_pins_o
     agent = SimpleNamespace(id=AGENT, max_iterations=None)
 
     # The platform row read answers 50.
-    got = await assignment_engine.resolve_run_max_iterations(
-        _FakeDB([50]), SimpleNamespace(max_iterations=None), agent
-    )
+    got = await assignment_engine.resolve_run_max_iterations(_FakeDB([50]), SimpleNamespace(max_iterations=None), agent)
     assert got == 33
     assert reads == [AGENT]
 
     reads.clear()
-    pinned = await assignment_engine.resolve_run_max_iterations(
-        _FakeDB([50]), SimpleNamespace(max_iterations=7), agent
-    )
+    pinned = await assignment_engine.resolve_run_max_iterations(_FakeDB([50]), SimpleNamespace(max_iterations=7), agent)
     assert pinned == 7
     assert reads == []
 

@@ -401,9 +401,7 @@ def test_an_explicit_runner_id_still_wins_over_the_pin():
     owner = uuid.uuid4()
     server = _runner(owner, name="server")
     laptop = _runner(owner, name="laptop")
-    chosen = select_target_runner(
-        [server, laptop], str(server.id), local_runner_id=str(laptop.id)
-    )
+    chosen = select_target_runner([server, laptop], str(server.id), local_runner_id=str(laptop.id))
     assert chosen is server
 
 
@@ -452,17 +450,11 @@ def test_tool_descriptions_name_the_local_machine_and_list_marks_it():
 
 
 def test_approval_summary_names_what_the_command_would_do():
-    assert approval_summary("run_shell", {"command": "git status", "cwd": "C:/repo"}) == (
-        "git status  (in C:/repo)"
-    )
+    assert approval_summary("run_shell", {"command": "git status", "cwd": "C:/repo"}) == ("git status  (in C:/repo)")
     assert approval_summary("run_shell", {"command": "ls"}) == "ls"
     assert approval_summary("write_file", {"path": "/home/sam/notes.md"}) == "/home/sam/notes.md"
-    assert approval_summary("browser_control", {"action": "navigate", "url": "https://a"}) == (
-        "navigate https://a"
-    )
-    assert approval_summary("browser_control", {"action": "select_tab", "tab_id": "T1"}) == (
-        "select_tab T1"
-    )
+    assert approval_summary("browser_control", {"action": "navigate", "url": "https://a"}) == ("navigate https://a")
+    assert approval_summary("browser_control", {"action": "select_tab", "tab_id": "T1"}) == ("select_tab T1")
     assert approval_summary("browser_control", {"action": "list_tabs"}) == "list_tabs"
     assert approval_summary("screenshot", None) == "screenshot"
 
@@ -505,9 +497,7 @@ def test_approval_wait_fits_inside_the_loop_tool_timeout():
     from app.tools.agent_loop import TOOL_EXECUTION_TIMEOUT_SECONDS
 
     assert (
-        DESKTOP_APPROVAL_WAIT_SECONDS
-        + runner_report_window_seconds()
-        + TOOL_ANSWER_RESERVE_SECONDS
+        DESKTOP_APPROVAL_WAIT_SECONDS + runner_report_window_seconds() + TOOL_ANSWER_RESERVE_SECONDS
         < TOOL_EXECUTION_TIMEOUT_SECONDS
     )
 
@@ -797,9 +787,7 @@ def test_list_runners_marks_the_local_machine(monkeypatch):
     _, executor = _build(owner, laptop, interactive=True)
     from app.tools.base import ToolCall
 
-    result = asyncio.run(
-        executor.execute_tool(ToolCall(id="tc", name="list_runners", arguments={}))
-    )
+    result = asyncio.run(executor.execute_tool(ToolCall(id="tc", name="list_runners", arguments={})))
     listed = {r["name"]: r for r in json.loads(result.content)}
     assert listed["laptop"]["local"] is True
     assert listed["server"]["local"] is False
@@ -824,9 +812,7 @@ def test_list_runners_reports_the_effective_capabilities(monkeypatch):
     _, executor = _build(owner, laptop, interactive=True)
     from app.tools.base import ToolCall
 
-    result = asyncio.run(
-        executor.execute_tool(ToolCall(id="tc", name="list_runners", arguments={}))
-    )
+    result = asyncio.run(executor.execute_tool(ToolCall(id="tc", name="list_runners", arguments={})))
     listed = {r["name"]: r for r in json.loads(result.content)}
     assert listed["laptop"]["capabilities"] == list(RUNNER_CAPABILITIES)
     assert listed["server"]["capabilities"] == ["run_shell", "file_ops"]
@@ -908,12 +894,7 @@ def test_enrollment_key_seeds_require_approval_end_to_end():
 
 
 def test_migration_is_lock_safe_and_chained_to_the_previous_head():
-    path = (
-        BACKEND_ROOT
-        / "alembic"
-        / "versions"
-        / "a7f3run0004_add_enrollment_key_default_require_approval.py"
-    )
+    path = BACKEND_ROOT / "alembic" / "versions" / "a7f3run0004_add_enrollment_key_default_require_approval.py"
     source = path.read_text(encoding="utf-8")
     assert 'down_revision: str | None = "f1sha2dedup01"' in source
     assert "terminate_lock_holders(conn, _TABLE)" in source

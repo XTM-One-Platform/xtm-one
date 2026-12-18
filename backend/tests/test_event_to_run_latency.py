@@ -109,7 +109,9 @@ def test_a_run_without_an_event_origin_or_with_bad_timestamps():
 
 def test_a_naive_timestamp_is_read_as_utc():
     figures = event_latency(
-        {"type": "platform_event", "occurred_at": "2026-11-02T01:00:00"}, created_at=None, started_at=T0 + timedelta(seconds=1)
+        {"type": "platform_event", "occurred_at": "2026-11-02T01:00:00"},
+        created_at=None,
+        started_at=T0 + timedelta(seconds=1),
     )
     assert figures["event_to_run_ms"] == 1000.0
 

@@ -175,18 +175,54 @@ SAMPLES: dict[str, dict[str, Any]] = {
 # ── list tools ────────────────────────────────────────────────────────────
 # (tool, route, extra arguments, expected query parameters, text of the list)
 LIST_CASES = [
-    ("list_planhat_deals", "deals", {"company_id": COMPANY}, {"companyId": COMPANY}, "Acme Renewal 2026 | Stage: Negotiation"),
-    ("list_planhat_line_items", "lineitems", {"company_id": COMPANY, "deal_id": "d1"}, {"companyId": COMPANY, "dealId": "d1"}, "Product: Platform | Type: subscription"),
+    (
+        "list_planhat_deals",
+        "deals",
+        {"company_id": COMPANY},
+        {"companyId": COMPANY},
+        "Acme Renewal 2026 | Stage: Negotiation",
+    ),
+    (
+        "list_planhat_line_items",
+        "lineitems",
+        {"company_id": COMPANY, "deal_id": "d1"},
+        {"companyId": COMPANY, "dealId": "d1"},
+        "Product: Platform | Type: subscription",
+    ),
     ("list_planhat_products", "products", {}, {}, "Platform | Type: subscription | MRR: $500"),
-    ("list_planhat_invoices", "invoices", {"company_id": COMPANY}, {"companyId": COMPANY}, "Invoice: 12 | Status: pending | Total: 10,000.00"),
+    (
+        "list_planhat_invoices",
+        "invoices",
+        {"company_id": COMPANY},
+        {"companyId": COMPANY},
+        "Invoice: 12 | Status: pending | Total: 10,000.00",
+    ),
     ("list_planhat_sales", "sales", {}, {}, "Onboarding | Value: 2,500.00"),
-    ("list_planhat_churn", "churn", {"company_id": COMPANY}, {"companyId": COMPANY}, "Reasons: Change in leadership, Budget cuts"),
+    (
+        "list_planhat_churn",
+        "churn",
+        {"company_id": COMPANY},
+        {"companyId": COMPANY},
+        "Reasons: Change in leadership, Budget cuts",
+    ),
     ("list_planhat_nps", "nps", {"expiry_days": 90}, {"npsExpiryDay": "90"}, "Score: 9 | Type: promoter"),
-    ("list_planhat_issues", "issues", {"company_id": COMPANY}, {"companyId": COMPANY}, "Problem with integration | Status: Open | Priority: High | Companies: Tenet"),
+    (
+        "list_planhat_issues",
+        "issues",
+        {"company_id": COMPANY},
+        {"companyId": COMPANY},
+        "Problem with integration | Status: Open | Priority: High | Companies: Tenet",
+    ),
     ("list_planhat_projects", "projects", {}, {}, "Onboarding | Company: Acme | Start: 2026-02-01"),
     ("list_planhat_objectives", "objectives", {}, {}, "Adopt the API | Health: 3"),
     ("list_planhat_campaigns", "campaigns", {}, {}, "Q4 renewal push | Purpose: Renewals"),
-    ("list_planhat_time_entries", "timeentries", {"company_id": COMPANY}, {"companyId": COMPANY}, "Date: 2025-01-30 | Hours: 5"),
+    (
+        "list_planhat_time_entries",
+        "timeentries",
+        {"company_id": COMPANY},
+        {"companyId": COMPANY},
+        "Date: 2025-01-30 | Hours: 5",
+    ),
     ("list_planhat_timesheets", "timesheets", {}, {}, "Status: submitted | From: 2025-"),
     ("list_planhat_users", "users", {}, {}, "Ada Lovelace | Email: ada@example.com"),
     ("list_planhat_custom_fields", "customfields", {}, {}, "PO Number | Object: invoice | Type: text"),
@@ -325,14 +361,42 @@ CREATE_CASES = [
     (
         "create_planhat_deal",
         "deals",
-        {"company_id": COMPANY, "name": "Acme Renewal", "stage": "Negotiation", "mrr": 5000, "close_date": "2026-09-30", "external_id": "ext-1"},
-        {"companyId": COMPANY, "name": "Acme Renewal", "stage": "Negotiation", "mrr": 5000, "closeDate": "2026-09-30", "externalId": "ext-1"},
+        {
+            "company_id": COMPANY,
+            "name": "Acme Renewal",
+            "stage": "Negotiation",
+            "mrr": 5000,
+            "close_date": "2026-09-30",
+            "external_id": "ext-1",
+        },
+        {
+            "companyId": COMPANY,
+            "name": "Acme Renewal",
+            "stage": "Negotiation",
+            "mrr": 5000,
+            "closeDate": "2026-09-30",
+            "externalId": "ext-1",
+        },
     ),
     (
         "create_planhat_line_item",
         "lineitems",
-        {"deal_id": "d1", "from_date": "2026-01-01", "to_date": "2026-12-31", "mrr": 900.5, "product_type": "subscription", "fixed_period": True},
-        {"dealId": "d1", "fromDate": "2026-01-01", "toDate": "2026-12-31", "mrr": 900.5, "productType": "subscription", "fixedPeriod": True},
+        {
+            "deal_id": "d1",
+            "from_date": "2026-01-01",
+            "to_date": "2026-12-31",
+            "mrr": 900.5,
+            "product_type": "subscription",
+            "fixed_period": True,
+        },
+        {
+            "dealId": "d1",
+            "fromDate": "2026-01-01",
+            "toDate": "2026-12-31",
+            "mrr": 900.5,
+            "productType": "subscription",
+            "fixedPeriod": True,
+        },
     ),
     (
         "create_planhat_product",
@@ -343,8 +407,22 @@ CREATE_CASES = [
     (
         "create_planhat_invoice",
         "invoices",
-        {"company_id": COMPANY, "currency": "USD", "invoice_date": "2021-07-28", "due_date": "2022-07-28", "amount_total": 10000, "line_items_json": '[{"product": "Advanced Onboarding", "amount": 10000}]'},
-        {"cId": COMPANY, "currency": "USD", "invoiceDate": 18836, "dueDate": 19201, "amountTotal": 10000, "lineItems": [{"product": "Advanced Onboarding", "amount": 10000}]},
+        {
+            "company_id": COMPANY,
+            "currency": "USD",
+            "invoice_date": "2021-07-28",
+            "due_date": "2022-07-28",
+            "amount_total": 10000,
+            "line_items_json": '[{"product": "Advanced Onboarding", "amount": 10000}]',
+        },
+        {
+            "cId": COMPANY,
+            "currency": "USD",
+            "invoiceDate": 18836,
+            "dueDate": 19201,
+            "amountTotal": 10000,
+            "lineItems": [{"product": "Advanced Onboarding", "amount": 10000}],
+        },
     ),
     (
         "create_planhat_sale",
@@ -355,8 +433,22 @@ CREATE_CASES = [
     (
         "create_planhat_churn",
         "churn",
-        {"company_id": COMPANY, "churn_date": "2021-07-28", "reasons": ["Budget cuts"], "value": 2000, "currency": "USD", "comment": "Could return"},
-        {"companyId": COMPANY, "churnDate": "2021-07-28", "reasons": ["Budget cuts"], "value": 2000, "currency": "USD", "comment": "Could return"},
+        {
+            "company_id": COMPANY,
+            "churn_date": "2021-07-28",
+            "reasons": ["Budget cuts"],
+            "value": 2000,
+            "currency": "USD",
+            "comment": "Could return",
+        },
+        {
+            "companyId": COMPANY,
+            "churnDate": "2021-07-28",
+            "reasons": ["Budget cuts"],
+            "value": 2000,
+            "currency": "USD",
+            "comment": "Could return",
+        },
     ),
     (
         "create_planhat_nps",
@@ -403,8 +495,20 @@ CREATE_CASES = [
     (
         "create_planhat_timesheet",
         "timesheets",
-        {"assigned_id": "u1", "assigned_model": "User", "date_from": "2025-03-09", "date_to": "2025-03-16", "time_entry_ids": ["te1", "te2"]},
-        {"assignedId": "u1", "assignedModel": "User", "dateFrom": 20156, "dateTo": 20163, "timeEntries": [{"_id": "te1"}, {"_id": "te2"}]},
+        {
+            "assigned_id": "u1",
+            "assigned_model": "User",
+            "date_from": "2025-03-09",
+            "date_to": "2025-03-16",
+            "time_entry_ids": ["te1", "te2"],
+        },
+        {
+            "assignedId": "u1",
+            "assignedModel": "User",
+            "dateFrom": 20156,
+            "dateTo": 20163,
+            "timeEntries": [{"_id": "te1"}, {"_id": "te2"}],
+        },
     ),
     (
         "create_planhat_user",
@@ -421,8 +525,26 @@ CREATE_CASES = [
     (
         "create_planhat_license",
         "licenses",
-        {"company_id": COMPANY, "from_date": "2021-07-27", "to_date": "2022-07-27", "product": "Large License", "mrr": 83.5, "currency": "USD", "fixed_period": True, "renewal_period": 12},
-        {"companyId": COMPANY, "fromDate": "2021-07-27", "toDate": "2022-07-27", "product": "Large License", "mrr": 83.5, "_currency": "USD", "fixedPeriod": True, "renewalPeriod": 12},
+        {
+            "company_id": COMPANY,
+            "from_date": "2021-07-27",
+            "to_date": "2022-07-27",
+            "product": "Large License",
+            "mrr": 83.5,
+            "currency": "USD",
+            "fixed_period": True,
+            "renewal_period": 12,
+        },
+        {
+            "companyId": COMPANY,
+            "fromDate": "2021-07-27",
+            "toDate": "2022-07-27",
+            "product": "Large License",
+            "mrr": 83.5,
+            "_currency": "USD",
+            "fixedPeriod": True,
+            "renewalPeriod": 12,
+        },
     ),
 ]
 
@@ -470,13 +592,41 @@ async def test_create_tool_sends_custom_fields_and_ignores_invented_arguments():
 @pytest.mark.parametrize(
     ("tool", "args", "message"),
     [
-        ("create_planhat_sale", {"company_id": COMPANY, "sales_date": "2026-03-02", "value": "lots", "currency": "USD"}, "value must be a number"),
-        ("create_planhat_invoice", {"company_id": COMPANY, "invoice_date": "last friday"}, "invoice_date must be an ISO date"),
-        ("create_planhat_invoice", {"company_id": COMPANY, "line_items_json": "{}"}, "line_items_json must be a JSON array"),
-        ("create_planhat_invoice", {"company_id": COMPANY, "line_items_json": "[oops"}, "line_items_json must be valid JSON"),
-        ("create_planhat_sale", {"company_id": COMPANY, "sales_date": "2026-03-02", "value": 1, "currency": "USD", "custom_json": "[1]"}, "custom_json must be a JSON object"),
-        ("create_planhat_line_item", {"deal_id": "d1", "from_date": "2026-01-01", "product_type": "gift"}, "product_type must be one of subscription, fee"),
-        ("create_planhat_time_entry", {"date": "2025-01-30", "hours": 2, "is_billable": "maybe"}, "is_billable must be true or false"),
+        (
+            "create_planhat_sale",
+            {"company_id": COMPANY, "sales_date": "2026-03-02", "value": "lots", "currency": "USD"},
+            "value must be a number",
+        ),
+        (
+            "create_planhat_invoice",
+            {"company_id": COMPANY, "invoice_date": "last friday"},
+            "invoice_date must be an ISO date",
+        ),
+        (
+            "create_planhat_invoice",
+            {"company_id": COMPANY, "line_items_json": "{}"},
+            "line_items_json must be a JSON array",
+        ),
+        (
+            "create_planhat_invoice",
+            {"company_id": COMPANY, "line_items_json": "[oops"},
+            "line_items_json must be valid JSON",
+        ),
+        (
+            "create_planhat_sale",
+            {"company_id": COMPANY, "sales_date": "2026-03-02", "value": 1, "currency": "USD", "custom_json": "[1]"},
+            "custom_json must be a JSON object",
+        ),
+        (
+            "create_planhat_line_item",
+            {"deal_id": "d1", "from_date": "2026-01-01", "product_type": "gift"},
+            "product_type must be one of subscription, fee",
+        ),
+        (
+            "create_planhat_time_entry",
+            {"date": "2025-01-30", "hours": 2, "is_billable": "maybe"},
+            "is_billable must be true or false",
+        ),
         ("create_planhat_asset", {"company_id": "N/A", "name": "x"}, "company ID is missing or invalid"),
     ],
 )
@@ -533,7 +683,9 @@ UPDATE_CASES = [
 @pytest.mark.parametrize(("tool", "id_arg", "route"), UPDATE_CASES)
 @pytest.mark.asyncio
 async def test_update_tool_puts_the_json_object(tool, id_arg, route):
-    text, mock_req = await _call(tool, {"_id": "r1"}, **{id_arg: " r1 ", "data_json": '{"status": "x", "custom": {"A": 1}}'})
+    text, mock_req = await _call(
+        tool, {"_id": "r1"}, **{id_arg: " r1 ", "data_json": '{"status": "x", "custom": {"A": 1}}'}
+    )
 
     method, url, kwargs = _sent(mock_req)
     assert (method, url) == ("put", f"{BASE}/{route}/r1")
@@ -573,7 +725,13 @@ async def test_get_metrics_converts_dates_to_epoch_days():
         {"_id": "m1", "dimensionId": "logins", "time": "2021-08-20T00:00:00.000Z", "value": 5, "companyName": "Tenet"}
     ]
     text, mock_req = await _call(
-        "get_planhat_metrics", rows, company_id=COMPANY, metric_id="logins", from_date="2021-08-01", to_date="2021-08-31", count=3
+        "get_planhat_metrics",
+        rows,
+        company_id=COMPANY,
+        metric_id="logins",
+        from_date="2021-08-01",
+        to_date="2021-08-31",
+        count=3,
     )
 
     method, url, kwargs = _sent(mock_req)
@@ -633,9 +791,7 @@ async def test_create_ticket_generates_a_distinct_source_id_each_time():
     result = {"created": 1, "upsertedIds": ["t1"]}
     ids = set()
     for _ in range(2):
-        _, mock_req = await _call(
-            "create_planhat_ticket", result, company_id=COMPANY, email="a@b.co", title="T"
-        )
+        _, mock_req = await _call("create_planhat_ticket", result, company_id=COMPANY, email="a@b.co", title="T")
         ids.add(_sent(mock_req)[2]["json"][0]["sourceId"])
     assert len(ids) == 2 and all(i.startswith("xtm-one-") for i in ids)
 
@@ -686,9 +842,7 @@ async def test_update_ticket_says_when_nothing_matched():
 async def test_bulk_upsert_puts_the_array_on_the_collection():
     records = '[{"externalId": "ext-1", "stage": "Negotiation"}, {"sourceId": "hs-2", "stage": "Closed Won"}]'
     result = {"created": 1, "updated": 1, "nonupdates": 0, "upsertedIds": ["d9"]}
-    text, mock_req = await _call(
-        "bulk_upsert_planhat_records", result, model="line_item", records_json=records
-    )
+    text, mock_req = await _call("bulk_upsert_planhat_records", result, model="line_item", records_json=records)
 
     method, url, kwargs = _sent(mock_req)
     assert (method, url) == ("put", f"{BASE}/lineitems")

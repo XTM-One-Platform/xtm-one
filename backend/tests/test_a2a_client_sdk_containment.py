@@ -60,9 +60,7 @@ def test_both_permitted_modules_actually_import_it():
     for rel in PERMITTED:
         path = APP.parent / rel
         assert path.exists(), f"{rel} is listed as permitted but does not exist"
-        assert _imports_a2a_sdk(path), (
-            f"{rel} no longer imports a2a_sdk — remove it from PERMITTED"
-        )
+        assert _imports_a2a_sdk(path), f"{rel} no longer imports a2a_sdk — remove it from PERMITTED"
 
 
 def test_the_protocol_docstring_names_the_other_importer():

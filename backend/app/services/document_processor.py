@@ -206,11 +206,7 @@ async def _recount_kb_stats(
             update_values: dict[str, object] = {"chunk_count": total_chunks}
             if embedding_model:
                 update_values["embedding_model"] = embedding_model
-            await db.execute(
-                update(KnowledgeBase)
-                .where(KnowledgeBase.id == kb_id)
-                .values(**update_values)
-            )
+            await db.execute(update(KnowledgeBase).where(KnowledgeBase.id == kb_id).values(**update_values))
             await db.commit()
     except Exception as e:
         logger.warning("Failed to recount KB stats for %s: %s", kb_id, format_exception_message(e))
@@ -259,8 +255,7 @@ async def _reenqueue_document_after_lock(document_id: str, *, on_behalf_of: str 
         )
     except Exception as exc:
         logger.warning(
-            "Failed to re-enqueue locked document %s — stuck-document sweeper "
-            "will pick it up on the next tick: %s",
+            "Failed to re-enqueue locked document %s — stuck-document sweeper will pick it up on the next tick: %s",
             document_id,
             format_exception_message(exc),
         )
@@ -279,11 +274,7 @@ async def _mark_document_error(document_id: str, exc: BaseException) -> None:
     _code, sentence = classify_document_exception(exc)
     try:
         async with async_session() as db:
-            result = await db.execute(
-                select(KnowledgeDocument).where(
-                    KnowledgeDocument.id == uuid.UUID(document_id)
-                )
-            )
+            result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == uuid.UUID(document_id)))
             doc = result.scalar_one_or_none()
             if doc:
                 doc.status = "error"
@@ -353,9 +344,7 @@ async def _process_document_retrying(document_id: str, *, on_behalf_of: str | No
                 continue
             # Not retryable or exhausted retries
             await _mark_document_error(document_id, exc)
-            logger.error(
-                "Failed to embed document %s: %s", document_id, format_exception_message(exc), exc_info=True
-            )
+            logger.error("Failed to embed document %s: %s", document_id, format_exception_message(exc), exc_info=True)
             return 0
 
     # Safety net (should be unreachable)
@@ -375,9 +364,7 @@ async def _process_document_retrying(document_id: str, *, on_behalf_of: str | No
 # ---------------------------------------------------------------------------
 
 
-def _embedding_people(
-    on_behalf_of: str | None, added_by: object, kb_owner: object
-) -> list[object]:
+def _embedding_people(on_behalf_of: str | None, added_by: object, kb_owner: object) -> list[object]:
     """Everyone whose LLM provider exclusions a document job honours.
 
     The person the job names, when it names one: the document was just added
@@ -401,9 +388,7 @@ def _embedding_people(
     return people or [None]
 
 
-async def _process_document_impl(
-    document_id: str, *, attempt: int = 1, on_behalf_of: str | None = None
-) -> int:
+async def _process_document_impl(document_id: str, *, attempt: int = 1, on_behalf_of: str | None = None) -> int:
     """Inner implementation — called by :func:`process_document` with retry.
 
     *attempt* is the 1-based retry attempt index from the outer wrapper.
@@ -433,17 +418,11 @@ async def _process_document_impl(
     async with async_session() as db:
         # Load document
         result = await db.execute(
-            select(KnowledgeDocument)
-            .where(KnowledgeDocument.id == doc_uuid)
-            .with_for_update(skip_locked=True)
+            select(KnowledgeDocument).where(KnowledgeDocument.id == doc_uuid).with_for_update(skip_locked=True)
         )
         doc = result.scalar_one_or_none()
         if not doc:
-            exists_result = await db.execute(
-                select(KnowledgeDocument.id).where(
-                    KnowledgeDocument.id == doc_uuid
-                )
-            )
+            exists_result = await db.execute(select(KnowledgeDocument.id).where(KnowledgeDocument.id == doc_uuid))
             if exists_result.scalar_one_or_none():
                 # SKIP LOCKED hit: another transaction holds a row lock on
                 # this document right now (typically a KB sync upsert mid-
@@ -455,8 +434,7 @@ async def _process_document_impl(
                 # a short delay so it gets processed once the conflicting
                 # transaction commits and the row lock is released.
                 logger.info(
-                    "Document %s is currently locked by another transaction; "
-                    "scheduling retry in %ds",
+                    "Document %s is currently locked by another transaction; scheduling retry in %ds",
                     document_id,
                     _LOCKED_DOC_REENQUEUE_DELAY_SECONDS,
                 )
@@ -534,9 +512,7 @@ async def _process_document_impl(
             return 0
 
         # Load the knowledge base for config
-        kb_result = await db.execute(
-            select(KnowledgeBase).where(KnowledgeBase.id == doc.knowledge_base_id)
-        )
+        kb_result = await db.execute(select(KnowledgeBase).where(KnowledgeBase.id == doc.knowledge_base_id))
         kb = kb_result.scalar_one_or_none()
         if not kb:
             doc.status = "error"
@@ -621,9 +597,7 @@ async def _process_document_impl(
             # The config the embedding calls ran on, once resolved.
             provider_config_id = None
 
-            async def _mark_document_unprocessable(
-                reason: str, *, retryable: bool = False
-            ) -> int:
+            async def _mark_document_unprocessable(reason: str, *, retryable: bool = False) -> int:
                 logger.warning(
                     "Skipping embedding for document %s (%s): %s",
                     doc_id_str,
@@ -697,9 +671,7 @@ async def _process_document_impl(
 
             async def _embed_one(chunk: str) -> Embedding | None:
                 try:
-                    vec = await embedding_provider.embed(
-                        chunk, model=platform_embed_model
-                    )
+                    vec = await embedding_provider.embed(chunk, model=platform_embed_model)
                     if not vec:
                         # Provider returned an empty list/None — semantically
                         # different from a zero-norm vector below (which is a
@@ -715,8 +687,7 @@ async def _process_document_impl(
                     vec_values = [float(v) for v in vec]
                     if is_zero_norm_vector(vec_values):
                         logger.warning(
-                            "Embedding provider returned zero-norm vector "
-                            "(all components ≈ 0, %d dims) for %s",
+                            "Embedding provider returned zero-norm vector (all components ≈ 0, %d dims) for %s",
                             len(vec_values),
                             doc_filename,
                         )
@@ -765,15 +736,11 @@ async def _process_document_impl(
                 # configured size costs one batch, not the whole document. The
                 # mismatched records are discarded: they are added only at the swap.
                 if expected_dims is not None:
-                    produced_dims = sorted(
-                        {r.embedding_dimensions for r in records if r.embedding_dimensions}
-                    )
+                    produced_dims = sorted({r.embedding_dimensions for r in records if r.embedding_dimensions})
                     if produced_dims and produced_dims != [expected_dims]:
                         produced_desc = ", ".join(str(d) for d in produced_dims)
                         return await _mark_document_unprocessable(
-                            dimension_mismatch_message(
-                                platform_embed_model, produced_desc, expected_dims
-                            ),
+                            dimension_mismatch_message(platform_embed_model, produced_desc, expected_dims),
                             retryable=False,
                         )
 
@@ -813,9 +780,7 @@ async def _process_document_impl(
             # the lock (the embeddings are added only once we hold it, below).
             with db.no_autoflush:
                 relock_result = await db.execute(
-                    select(KnowledgeDocument.id)
-                    .where(KnowledgeDocument.id == doc.id)
-                    .with_for_update(skip_locked=True)
+                    select(KnowledgeDocument.id).where(KnowledgeDocument.id == doc.id).with_for_update(skip_locked=True)
                 )
             if not relock_result.scalar_one_or_none():
                 # The re-lock SELECT returned no row, which happens in two
@@ -880,9 +845,7 @@ async def _process_document_impl(
             # holding locks on the KB row during the embedding commit.
             await _recount_kb_stats(kb_id, embedding_model=platform_embed_model)
 
-            logger.info(
-                "Processed document '%s': %d chunks embedded", doc_filename, chunk_count
-            )
+            logger.info("Processed document '%s': %d chunks embedded", doc_filename, chunk_count)
             return chunk_count
 
         except Exception as e:

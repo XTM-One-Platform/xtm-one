@@ -105,9 +105,7 @@ def test_rasterize_garbage_svg_never_raises():
 
 def test_prepare_base64_svg_is_converted_to_raster(monkeypatch):
     png = _make_png()
-    monkeypatch.setattr(
-        "app.llm.base._rasterize_svg_to_png", lambda raw, source="unknown": png
-    )
+    monkeypatch.setattr("app.llm.base._rasterize_svg_to_png", lambda raw, source="unknown": png)
 
     b64 = base64.b64encode(SVG_BYTES).decode("ascii")
     result = prepare_base64_image_for_llm(b64, source="test-b64")
@@ -122,9 +120,7 @@ def test_prepare_base64_svg_is_converted_to_raster(monkeypatch):
 
 def test_prepare_bytes_svg_is_converted_to_raster(monkeypatch):
     png = _make_png()
-    monkeypatch.setattr(
-        "app.llm.base._rasterize_svg_to_png", lambda raw, source="unknown": png
-    )
+    monkeypatch.setattr("app.llm.base._rasterize_svg_to_png", lambda raw, source="unknown": png)
 
     result = prepare_image_bytes_for_llm(SVG_BYTES, "image/svg+xml", source="test-bytes")
 
@@ -160,21 +156,14 @@ def test_prepare_bytes_svg_detected_even_when_declared_png(monkeypatch):
 
 
 def test_prepare_base64_svg_returns_none_when_conversion_fails(monkeypatch):
-    monkeypatch.setattr(
-        "app.llm.base._rasterize_svg_to_png", lambda raw, source="unknown": None
-    )
+    monkeypatch.setattr("app.llm.base._rasterize_svg_to_png", lambda raw, source="unknown": None)
     b64 = base64.b64encode(SVG_BYTES).decode("ascii")
     assert prepare_base64_image_for_llm(b64, source="test-fallback") is None
 
 
 def test_prepare_bytes_svg_returns_none_when_conversion_fails(monkeypatch):
-    monkeypatch.setattr(
-        "app.llm.base._rasterize_svg_to_png", lambda raw, source="unknown": None
-    )
-    assert (
-        prepare_image_bytes_for_llm(SVG_BYTES, "image/svg+xml", source="test-fallback")
-        is None
-    )
+    monkeypatch.setattr("app.llm.base._rasterize_svg_to_png", lambda raw, source="unknown": None)
+    assert prepare_image_bytes_for_llm(SVG_BYTES, "image/svg+xml", source="test-fallback") is None
 
 
 def test_non_svg_raster_path_unaffected():
@@ -235,9 +224,7 @@ def test_rasterize_broken_install_modulenotfound_logs_traceback(monkeypatch, cap
 
     _patch_resvg_import(
         monkeypatch,
-        ModuleNotFoundError(
-            "No module named 'resvg_py._resvg_py'", name="resvg_py._resvg_py"
-        ),
+        ModuleNotFoundError("No module named 'resvg_py._resvg_py'", name="resvg_py._resvg_py"),
     )
 
     with caplog.at_level(logging.WARNING, logger="app.llm.base"):

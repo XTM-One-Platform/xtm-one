@@ -44,7 +44,13 @@ PDF = b"%PDF-1.7 quarterly figures"
 
 def _request(payload: object) -> Request:
     body = json.dumps(payload).encode()
-    scope = {"type": "http", "method": "POST", "path": "/api/channels/telegram/webhook", "query_string": b"", "headers": []}
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/channels/telegram/webhook",
+        "query_string": b"",
+        "headers": [],
+    }
 
     async def receive():
         return {"type": "http.request", "body": body, "more_body": False}
@@ -110,7 +116,9 @@ class _BotApi:
             file_id = (params or {})["file_id"]
             self.get_file_ids.append(file_id)
             if file_id not in self.files:
-                return httpx.Response(400, json={"ok": False, "description": "Bad Request: file is too big"}, request=request)
+                return httpx.Response(
+                    400, json={"ok": False, "description": "Bad Request: file is too big"}, request=request
+                )
             path, content = self.files[file_id]
             result = {"file_id": file_id, "file_unique_id": "u" + file_id, "file_size": len(content), "file_path": path}
             return httpx.Response(200, json={"ok": True, "result": result}, request=request)
@@ -119,7 +127,9 @@ class _BotApi:
         for file_path, content in self.files.values():
             if url.startswith(prefix) and path == file_path:
                 self.downloads.append(path)
-                return httpx.Response(200, content=content, headers={"content-type": "application/pdf"}, request=request)
+                return httpx.Response(
+                    200, content=content, headers={"content-type": "application/pdf"}, request=request
+                )
         return httpx.Response(404, request=request)
 
 
@@ -157,7 +167,13 @@ _PHOTO = [
     {"file_id": "AgACAgQ-small", "file_unique_id": "s", "width": 90, "height": 60, "file_size": 1200},
     {"file_id": "AgACAgQ-large", "file_unique_id": "l", "width": 1280, "height": 853, "file_size": 98000},
 ]
-_DOCUMENT = {"file_id": "BQACAgQ-pdf", "file_unique_id": "d", "file_name": FILE_NAME, "mime_type": "application/pdf", "file_size": len(PDF)}
+_DOCUMENT = {
+    "file_id": "BQACAgQ-pdf",
+    "file_unique_id": "d",
+    "file_name": FILE_NAME,
+    "mime_type": "application/pdf",
+    "file_size": len(PDF),
+}
 
 
 async def _deliver(api: _BotApi, payload: dict):
@@ -240,7 +256,9 @@ async def test_the_router_downloads_and_stores_the_file_the_adapter_hands_it(bot
 
     caplog.set_level(logging.DEBUG, logger="app")
     stored: list = []
-    monkeypatch.setattr(file_storage.file_storage, "_client", SimpleNamespace(put_object=lambda *args: stored.append(args)))
+    monkeypatch.setattr(
+        file_storage.file_storage, "_client", SimpleNamespace(put_object=lambda *args: stored.append(args))
+    )
     inbound = await _deliver(bot_api, _update(document=_DOCUMENT, caption=CAPTION))
     rows: list = []
     db = SimpleNamespace(add=rows.append, flush=AsyncMock())
@@ -250,7 +268,12 @@ async def test_the_router_downloads_and_stores_the_file_the_adapter_hands_it(bot
     assert bot_api.downloads == ["documents/file_7.pdf"]
     assert len(stored) == 1
     [row] = rows
-    assert (row.filename, row.content_type, row.size, row.source) == (FILE_NAME, "application/pdf", len(PDF), "channel:telegram")
+    assert (row.filename, row.content_type, row.size, row.source) == (
+        FILE_NAME,
+        "application/pdf",
+        len(PDF),
+        "channel:telegram",
+    )
     assert ref.file_id == str(row.id)
     logged = _logged(caplog)
     assert TOKEN not in logged and FILE_NAME not in logged
@@ -282,7 +305,9 @@ async def test_a_bot_mention_in_a_caption_is_detected_and_stripped(bot_api, capt
 async def test_a_caption_that_is_only_the_mention_gets_the_file_only_placeholder(bot_api):
     entities = [{"type": "mention", "offset": 0, "length": len(BOT) + 1}]
 
-    inbound = await _deliver(bot_api, _update(chat_type="group", document=_DOCUMENT, caption=f"@{BOT}", caption_entities=entities))
+    inbound = await _deliver(
+        bot_api, _update(chat_type="group", document=_DOCUMENT, caption=f"@{BOT}", caption_entities=entities)
+    )
 
     assert inbound.metadata["bot_was_mentioned"] is True
     assert inbound.text == FILE_ONLY_PLACEHOLDER
@@ -311,7 +336,8 @@ async def test_a_mention_after_an_emoji_in_a_text_message_is_detected(bot_api):
     text = f"\U0001f44b @{BOT} status?"
 
     inbound = await _deliver(
-        bot_api, _update(chat_type="group", text=text, entities=[{"type": "mention", "offset": 3, "length": len(BOT) + 1}])
+        bot_api,
+        _update(chat_type="group", text=text, entities=[{"type": "mention", "offset": 3, "length": len(BOT) + 1}]),
     )
 
     assert inbound.metadata["bot_was_mentioned"] is True
@@ -324,7 +350,9 @@ async def test_a_bot_command_in_a_caption_keeps_the_command(bot_api):
     caption = f"/summary@{BOT} please"
     entities = [{"type": "bot_command", "offset": 0, "length": len(f"/summary@{BOT}")}]
 
-    inbound = await _deliver(bot_api, _update(chat_type="group", document=_DOCUMENT, caption=caption, caption_entities=entities))
+    inbound = await _deliver(
+        bot_api, _update(chat_type="group", document=_DOCUMENT, caption=caption, caption_entities=entities)
+    )
 
     assert inbound.metadata["bot_was_mentioned"] is True
     assert inbound.text == "/summary please"
@@ -336,7 +364,9 @@ async def test_a_bot_whose_name_starts_with_this_ones_is_another_bot(bot_api):
     caption = f"/help@{BOT}_backup for this"
     entities = [{"type": "bot_command", "offset": 0, "length": len(f"/help@{BOT}_backup")}]
 
-    inbound = await _deliver(bot_api, _update(chat_type="group", document=_DOCUMENT, caption=caption, caption_entities=entities))
+    inbound = await _deliver(
+        bot_api, _update(chat_type="group", document=_DOCUMENT, caption=caption, caption_entities=entities)
+    )
 
     assert inbound.metadata["bot_was_mentioned"] is False
     assert inbound.text == caption
@@ -351,7 +381,9 @@ async def test_only_the_bots_own_mention_is_stripped_next_to_a_longer_name(bot_a
         {"type": "mention", "offset": len(f"@{BOT} compare with "), "length": len(BOT) + 8},
     ]
 
-    inbound = await _deliver(bot_api, _update(chat_type="group", document=_DOCUMENT, caption=caption, caption_entities=entities))
+    inbound = await _deliver(
+        bot_api, _update(chat_type="group", document=_DOCUMENT, caption=caption, caption_entities=entities)
+    )
 
     assert inbound.metadata["bot_was_mentioned"] is True
     assert inbound.text == f"compare with @{BOT}_backup"
@@ -408,7 +440,14 @@ async def test_a_file_getfile_refuses_leaves_the_message_to_the_router_without_i
         _update(photo=[{"file_unique_id": "no-id", "width": 90, "height": 60}], caption=CAPTION),
         [{"message": {"text": CAPTION}}],
     ],
-    ids=["sticker", "service_message", "caption_on_paid_media", "edited_caption", "photo_without_file_id", "not_an_object"],
+    ids=[
+        "sticker",
+        "service_message",
+        "caption_on_paid_media",
+        "edited_caption",
+        "photo_without_file_id",
+        "not_an_object",
+    ],
 )
 async def test_an_update_with_neither_text_nor_a_supported_file_is_ignored(bot_api, payload):
     assert await _deliver(bot_api, payload) is None
@@ -418,7 +457,9 @@ async def test_an_update_with_neither_text_nor_a_supported_file_is_ignored(bot_a
 
 @pytest.mark.asyncio
 async def test_an_edited_text_message_is_still_processed(bot_api):
-    inbound = await _deliver(bot_api, _update(key="edited_message", text="Correction: the VPN alert", edit_date=1759140100))
+    inbound = await _deliver(
+        bot_api, _update(key="edited_message", text="Correction: the VPN alert", edit_date=1759140100)
+    )
 
     assert inbound.text == "Correction: the VPN alert"
     assert inbound.file_attachments == []

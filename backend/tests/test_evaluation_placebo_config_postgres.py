@@ -147,7 +147,9 @@ async def test_update_sets_keeps_and_clears_the_configuration():
         async with scratch.sessions() as db:
             admin = await _user(db, admin=True)
         async with _client(scratch.sessions, admin) as client:
-            created = (await client.post("/api/v1/evaluations", json={"name": "E", "execution_mode": "full_loop"})).json()
+            created = (
+                await client.post("/api/v1/evaluations", json={"name": "E", "execution_mode": "full_loop"})
+            ).json()
             url = f"/api/v1/evaluations/{created['id']}"
 
             set_response = await client.put(url, json={"placebo_config": CONFIG})
@@ -203,7 +205,9 @@ async def test_a_stored_configuration_that_no_longer_validates_only_blocks_the_u
         async with scratch.sessions() as db:
             admin = await _user(db, admin=True)
         async with _client(scratch.sessions, admin) as client:
-            created = (await client.post("/api/v1/evaluations", json={"name": "E", "execution_mode": "full_loop"})).json()
+            created = (
+                await client.post("/api/v1/evaluations", json={"name": "E", "execution_mode": "full_loop"})
+            ).json()
             async with scratch.sessions() as db:
                 row = await db.get(Evaluation, uuid.UUID(created["id"]))
                 # Written by no API path: a target kind this version does not know.
@@ -232,7 +236,9 @@ async def test_a_non_admin_cannot_set_a_configuration():
             admin = await _user(db, admin=True)
             member = await _user(db, admin=False)
         async with _client(scratch.sessions, admin) as client:
-            created = (await client.post("/api/v1/evaluations", json={"name": "E", "execution_mode": "full_loop"})).json()
+            created = (
+                await client.post("/api/v1/evaluations", json={"name": "E", "execution_mode": "full_loop"})
+            ).json()
         async with _client(scratch.sessions, member) as client:
             create = await client.post(
                 "/api/v1/evaluations",
@@ -296,7 +302,10 @@ def _package(evaluation: dict) -> bytes:
 @pytest.mark.parametrize(
     ("evaluation", "detail"),
     [
-        ({"placebo_config": {"targets": [{"kind": "tools"}]}}, "placebo_config.targets.0.kind: Input should be 'persona', 'prompts', 'skills' or 'skill'"),
+        (
+            {"placebo_config": {"targets": [{"kind": "tools"}]}},
+            "placebo_config.targets.0.kind: Input should be 'persona', 'prompts', 'skills' or 'skill'",
+        ),
         (
             {"execution_mode": "llm_only", "placebo_config": {"targets": [{"kind": "skills"}]}},
             "evaluation: Value error, Placebo targets skills need the 'full_loop' execution mode: "
@@ -338,7 +347,11 @@ async def test_a_run_is_the_real_arm_and_the_first_trial_until_told_otherwise():
             stored = await db.get(EvaluationRun, run_id)
 
         assert (
-            stored.arm, stored.trial_index, stored.placebo_target, stored.placebo_snapshot, stored.placebo_comparison_id
+            stored.arm,
+            stored.trial_index,
+            stored.placebo_target,
+            stored.placebo_snapshot,
+            stored.placebo_comparison_id,
         ) == ("real", 0, None, None, None)
 
 
@@ -358,8 +371,13 @@ async def test_removing_the_evaluation_removes_its_comparisons_and_their_runs():
             await db.flush()
             db.add_all(
                 EvaluationRun(
-                    evaluation_id=comparison.evaluation_id, agent_id=agent.id, model_id="m", trigger_reason="manual",
-                    arm="placebo", trial_index=2, placebo_target={"kind": "persona", "skill_id": None},
+                    evaluation_id=comparison.evaluation_id,
+                    agent_id=agent.id,
+                    model_id="m",
+                    trigger_reason="manual",
+                    arm="placebo",
+                    trial_index=2,
+                    placebo_target={"kind": "persona", "skill_id": None},
                     placebo_comparison_id=comparison.id,
                 )
                 for comparison in comparisons
@@ -373,7 +391,9 @@ async def test_removing_the_evaluation_removes_its_comparisons_and_their_runs():
 
         async with scratch.sessions() as db:
             left = (await db.execute(select(EvaluationPlaceboComparison.evaluation_id))).scalars().all()
-            runs = (await db.execute(select(EvaluationRun.evaluation_id, EvaluationRun.arm, EvaluationRun.trial_index))).all()
+            runs = (
+                await db.execute(select(EvaluationRun.evaluation_id, EvaluationRun.arm, EvaluationRun.trial_index))
+            ).all()
 
         assert left == [kept_id]
         assert [tuple(run) for run in runs] == [(kept_id, "placebo", 2)]
@@ -385,7 +405,9 @@ async def test_an_evaluation_with_an_agent_exports_and_imports_back():
     async with _scratch("placebo_cfg_export_agent") as scratch:
         async with scratch.sessions() as db:
             admin = await _user(db, admin=True)
-            agent = Agent(name="Analyst", slug=f"analyst-{uuid.uuid4().hex[:8]}", user_id=admin.id, persona="You are an analyst.")
+            agent = Agent(
+                name="Analyst", slug=f"analyst-{uuid.uuid4().hex[:8]}", user_id=admin.id, persona="You are an analyst."
+            )
             db.add(agent)
             await db.commit()
             agent_id = str(agent.id)
@@ -434,7 +456,9 @@ async def test_an_import_drops_the_skill_target_before_checking_the_mode():
                         "evaluation": {
                             "name": "Imported",
                             "execution_mode": "llm_only",
-                            "placebo_config": {"targets": [{"kind": "persona"}, {"kind": "skill", "skill_id": SKILL_ID}]},
+                            "placebo_config": {
+                                "targets": [{"kind": "persona"}, {"kind": "skill", "skill_id": SKILL_ID}]
+                            },
                         },
                     }
                 ),

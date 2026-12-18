@@ -458,10 +458,18 @@ async def test_a_copilot_boot_links_the_benchmark_to_its_agent_and_an_xtm_one_bo
         async with sessions() as session:
             assert await seed_builtin_evaluations(session, platform_mode="copilot") == 1
         async with sessions() as session:
-            evaluation = (await session.execute(select(Evaluation).where(Evaluation.slug == "ocr-benchmark"))).scalar_one()
+            evaluation = (
+                await session.execute(select(Evaluation).where(Evaluation.slug == "ocr-benchmark"))
+            ).scalar_one()
             linked = (
-                await session.execute(select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == evaluation.id))
-            ).scalars().all()
+                (
+                    await session.execute(
+                        select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == evaluation.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
         assert linked == [transcriber_id]
 
         # An xtm_one boot runs the agent seed whatever the evaluation flag: the
@@ -474,8 +482,14 @@ async def test_a_copilot_boot_links_the_benchmark_to_its_agent_and_an_xtm_one_bo
                 await session.execute(select(Agent.id).where(Agent.slug == "ocr-benchmark-transcriber"))
             ).scalar_one()
             still_linked = (
-                await session.execute(select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == evaluation.id))
-            ).scalars().all()
+                (
+                    await session.execute(
+                        select(EvaluationAgent.agent_id).where(EvaluationAgent.evaluation_id == evaluation.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
         assert kept == transcriber_id
         assert still_linked == [transcriber_id]
 
@@ -709,4 +723,3 @@ async def test_two_writers_cutting_at_once_cut_one_version(storage):
         await asyncio.gather(_cut(), _cut())
         async with sessions() as session:
             assert (await _dataset(session)).current_version == 2
-

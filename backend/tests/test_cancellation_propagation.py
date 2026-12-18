@@ -265,9 +265,7 @@ async def test_race_cancellation_cancels_pending_call_promptly():
     _set_event_soon(event, 0.02)
 
     with pytest.raises(_CancelledMidCallError):
-        await asyncio.wait_for(
-            _race_cancellation(_slow(), event, timeout=30), timeout=5
-        )
+        await asyncio.wait_for(_race_cancellation(_slow(), event, timeout=30), timeout=5)
 
     assert cancelled == [True], "the losing task must be cancelled and awaited"
 
@@ -508,9 +506,7 @@ async def test_continuation_streaming_aborts_on_cancel():
     llm = _TruncatingThenCancelLLM()
     llm.cancel_event = asyncio.Event()
 
-    initial = ChatResponse(
-        content="partial ", model="stub", stop_reason="max_tokens"
-    )
+    initial = ChatResponse(content="partial ", model="stub", stop_reason="max_tokens")
 
     async def _on_token(chunk: str) -> None:
         pass
@@ -540,9 +536,7 @@ async def test_continuation_non_streaming_races_cancel():
     event = asyncio.Event()
     _set_event_soon(event, 0.05)
 
-    initial = ChatResponse(
-        content="partial ", model="stub", stop_reason="max_tokens"
-    )
+    initial = ChatResponse(content="partial ", model="stub", stop_reason="max_tokens")
 
     with pytest.raises(_CancelledMidCallError):
         await asyncio.wait_for(
@@ -573,9 +567,7 @@ async def test_continuation_without_cancel_event_unchanged():
     llm = _TruncatingThenCancelLLM()
     llm.cancel_event = asyncio.Event()
 
-    initial = ChatResponse(
-        content="partial ", model="stub", stop_reason="max_tokens"
-    )
+    initial = ChatResponse(content="partial ", model="stub", stop_reason="max_tokens")
 
     async def _on_token(chunk: str) -> None:
         pass
@@ -611,9 +603,7 @@ async def test_summarize_messages_returns_empty_on_cancel():
         ChatMessage(role="assistant", content="long answer " * 50),
     ]
     summary = await asyncio.wait_for(
-        _summarize_messages_for_context(
-            llm, middle, model="stub", cancel_event=event
-        ),
+        _summarize_messages_for_context(llm, middle, model="stub", cancel_event=event),
         timeout=5,
     )
 
@@ -729,9 +719,7 @@ async def test_cancel_cascade_marks_pending_cancelled_and_suppresses_running(
             new=publish_mock,
         ),
     ):
-        count = await cancel_tasks_for_conversation(
-            None, str(pending_task.conversation_id)
-        )
+        count = await cancel_tasks_for_conversation(None, str(pending_task.conversation_id))
 
     assert count == 1
     assert session.committed
@@ -751,9 +739,7 @@ async def test_cancel_cascade_marks_pending_cancelled_and_suppresses_running(
     assert pending_task.status == "cancelled"
     assert pending_task.completed_at is not None
     assert pending_task.metadata_json["delivery_suppressed"] is True
-    cancel_exec_mock.assert_awaited_once_with(
-        session, execution_id=pending_execution.id
-    )
+    cancel_exec_mock.assert_awaited_once_with(session, execution_id=pending_execution.id)
     # The engine lookup only happens for pending tasks.
     get_exec_mock.assert_awaited_once()
 
@@ -793,9 +779,7 @@ async def test_cancel_cascade_running_execution_race_leaves_task_running(
             new=publish_mock,
         ),
     ):
-        count = await cancel_tasks_for_conversation(
-            None, str(task.conversation_id)
-        )
+        count = await cancel_tasks_for_conversation(None, str(task.conversation_id))
 
     assert count == 0
     assert task.status == "pending"
@@ -807,15 +791,11 @@ async def test_cancel_cascade_running_execution_race_leaves_task_running(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bad_conversation_id", ["not-a-uuid", "", None, 12345])
-async def test_cancel_cascade_invalid_conversation_id_is_noop(
-    monkeypatch, bad_conversation_id
-):
+async def test_cancel_cascade_invalid_conversation_id_is_noop(monkeypatch, bad_conversation_id):
     from app.services.sub_agent import cancel_tasks_for_conversation
 
     def _unexpected_session():
-        raise AssertionError(
-            "async_session should not be created for an invalid conversation id"
-        )
+        raise AssertionError("async_session should not be created for an invalid conversation id")
 
     monkeypatch.setattr("app.core.database.async_session", _unexpected_session)
 
@@ -827,10 +807,7 @@ def test_delivery_suppressed_helper():
 
     assert _delivery_suppressed(None) is True
     assert _delivery_suppressed(_make_task("cancelled")) is True
-    assert (
-        _delivery_suppressed(_make_task("completed", {"delivery_suppressed": True}))
-        is True
-    )
+    assert _delivery_suppressed(_make_task("completed", {"delivery_suppressed": True})) is True
     assert _delivery_suppressed(_make_task("completed")) is False
     assert _delivery_suppressed(_make_task("completed", {"other": 1})) is False
 
@@ -876,9 +853,7 @@ async def test_spawn_cancel_cascade_runs_off_the_ack_path(monkeypatch):
         called.set()
         raise RuntimeError("cascade exploded — must be swallowed")
 
-    monkeypatch.setattr(
-        "app.services.sub_agent.cancel_tasks_for_conversation", _fake_cascade
-    )
+    monkeypatch.setattr("app.services.sub_agent.cancel_tasks_for_conversation", _fake_cascade)
 
     from datetime import UTC, datetime
 
@@ -985,12 +960,8 @@ async def test_deliver_task_result_delivers_when_not_suppressed(monkeypatch):
     from app.services.sub_agent import _deliver_task_result
 
     task = _make_task("completed")
-    conv = SimpleNamespace(
-        id=uuid.uuid4(), channel="web", channel_thread_id=None
-    )
-    session = _FakeSession(
-        [_FakeResult(one_row=task), _FakeResult(one_row=conv)]
-    )
+    conv = SimpleNamespace(id=uuid.uuid4(), channel="web", channel_thread_id=None)
+    session = _FakeSession([_FakeResult(one_row=task), _FakeResult(one_row=conv)])
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
     store_mock = AsyncMock()

@@ -116,9 +116,7 @@ async def is_skill_version_pinned_by_evaluation_runs(
     version_number: int,
 ) -> bool:
     """Return whether a skill version is pinned by pending/running evaluations."""
-    return version_number in await skill_versions_pinned_by_evaluation_runs(
-        db, skill_id=skill_id
-    )
+    return version_number in await skill_versions_pinned_by_evaluation_runs(db, skill_id=skill_id)
 
 
 async def _enforce_retention(db: AsyncSession, *, skill_id: uuid.UUID) -> None:
@@ -153,9 +151,7 @@ async def _enforce_retention(db: AsyncSession, *, skill_id: uuid.UUID) -> None:
     if cap <= 0:
         return
 
-    pinned_versions = await skill_versions_pinned_by_evaluation_runs(
-        db, skill_id=skill_id
-    )
+    pinned_versions = await skill_versions_pinned_by_evaluation_runs(db, skill_id=skill_id)
 
     candidate_result = await db.execute(
         select(SkillVersion.id, SkillVersion.version_number)
@@ -167,14 +163,10 @@ async def _enforce_retention(db: AsyncSession, *, skill_id: uuid.UUID) -> None:
         .offset(cap)
     )
     to_prune_ids = [
-        version_id
-        for version_id, version_number in candidate_result.all()
-        if version_number not in pinned_versions
+        version_id for version_id, version_number in candidate_result.all() if version_number not in pinned_versions
     ]
     if to_prune_ids:
-        await db.execute(
-            delete(SkillVersion).where(SkillVersion.id.in_(to_prune_ids))
-        )
+        await db.execute(delete(SkillVersion).where(SkillVersion.id.in_(to_prune_ids)))
 
 
 def _normalize_commit_message(message: str | None) -> str | None:
@@ -197,9 +189,7 @@ async def _next_version_number(db: AsyncSession, skill_id: uuid.UUID) -> int:
     ``uq_skill_versions_skill_ver`` unique constraint.
     """
     result = await db.execute(
-        select(func.coalesce(func.max(SkillVersion.version_number), 0)).where(
-            SkillVersion.skill_id == skill_id
-        )
+        select(func.coalesce(func.max(SkillVersion.version_number), 0)).where(SkillVersion.skill_id == skill_id)
     )
     current_max = int(result.scalar() or 0)
     return current_max + 1
@@ -245,9 +235,7 @@ async def create_skill_version(
 
 async def _lock_skill(db: AsyncSession, skill_id: uuid.UUID) -> None:
     """Hold the parent skill's row until the transaction ends, so versions are written one writer at a time."""
-    await db.execute(
-        select(AgentSkill.id).where(AgentSkill.id == skill_id).with_for_update()
-    )
+    await db.execute(select(AgentSkill.id).where(AgentSkill.id == skill_id).with_for_update())
 
 
 async def _insert_version(
@@ -320,9 +308,7 @@ async def version_skill_if_changed(
     head = await _head_version(db, skill.id)
     if head is not None and _versioned_fields(head) == _versioned_fields(skill):
         return None
-    return await create_skill_version(
-        db, skill, author_id=author_id, commit_message=commit_message
-    )
+    return await create_skill_version(db, skill, author_id=author_id, commit_message=commit_message)
 
 
 async def list_skill_versions(
@@ -340,17 +326,11 @@ async def list_skill_versions(
     millisecond).
     """
     total_result = await db.execute(
-        select(func.count())
-        .select_from(SkillVersion)
-        .where(SkillVersion.skill_id == skill_id)
+        select(func.count()).select_from(SkillVersion).where(SkillVersion.skill_id == skill_id)
     )
     total = int(total_result.scalar() or 0)
 
-    stmt = (
-        select(SkillVersion)
-        .where(SkillVersion.skill_id == skill_id)
-        .order_by(SkillVersion.version_number.desc())
-    )
+    stmt = select(SkillVersion).where(SkillVersion.skill_id == skill_id).order_by(SkillVersion.version_number.desc())
     if offset > 0:
         stmt = stmt.offset(offset)
     if limit is not None and limit > 0:
@@ -374,16 +354,10 @@ async def get_skill_version(
     return result.scalar_one_or_none()
 
 
-async def get_active_skill_version_number(
-    db: AsyncSession, skill_id: uuid.UUID
-) -> int | None:
+async def get_active_skill_version_number(db: AsyncSession, skill_id: uuid.UUID) -> int | None:
     """Return the highest version number for *skill_id*, or None when
     no version has been snapshotted yet."""
-    result = await db.execute(
-        select(func.max(SkillVersion.version_number)).where(
-            SkillVersion.skill_id == skill_id
-        )
-    )
+    result = await db.execute(select(func.max(SkillVersion.version_number)).where(SkillVersion.skill_id == skill_id))
     current_max = result.scalar()
     return int(current_max) if current_max is not None else None
 
@@ -439,9 +413,7 @@ async def rollback_skill_to_version(
     """
     target = await get_skill_version(db, skill.id, target_version_number)
     if target is None:
-        raise ValueError(
-            f"Skill {skill.id} has no version {target_version_number}"
-        )
+        raise ValueError(f"Skill {skill.id} has no version {target_version_number}")
 
     # Restore the live skill content from the target snapshot.
     skill.content = target.content
@@ -452,9 +424,7 @@ async def rollback_skill_to_version(
     # trail is append-only and tools that "show me the live history"
     # see the rollback as a discrete event (not as a silent reset of
     # the row).
-    rollback_msg = _normalize_commit_message(commit_message) or (
-        f"Rollback to version {target_version_number}"
-    )
+    rollback_msg = _normalize_commit_message(commit_message) or (f"Rollback to version {target_version_number}")
 
     restoration = await _insert_version(
         db,
@@ -481,9 +451,7 @@ async def resolve_author_names(
     author_ids = list({v.author_id for v in versions if v.author_id is not None})
     if not author_ids:
         return {}
-    rows = await db.execute(
-        select(User.id, User.full_name).where(User.id.in_(author_ids))
-    )
+    rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(author_ids)))
     return {str(user_id): full_name for user_id, full_name in rows.all()}
 
 

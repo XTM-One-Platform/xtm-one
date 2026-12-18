@@ -144,7 +144,13 @@ async def test_tied_positions_are_renumbered_in_the_order_they_were_appended():
     from tests.scratch_database import scratch_database
 
     migration = _migration()
-    tables = [User.__table__, Evaluation.__table__, Dataset.__table__, DatasetEntry.__table__, EvaluationDataset.__table__]
+    tables = [
+        User.__table__,
+        Evaluation.__table__,
+        Dataset.__table__,
+        DatasetEntry.__table__,
+        EvaluationDataset.__table__,
+    ]
     start = datetime(2026, 1, 1, tzinfo=UTC)
     async with scratch_database("positions", tables=tables) as db:
         await _without_position_indexes(db)
@@ -154,7 +160,9 @@ async def test_tied_positions_are_renumbered_in_the_order_they_were_appended():
             await s.flush()
             # Added one at a time: the first at 0, every later one at 0 too.
             s.add_all(
-                DatasetEntry(dataset_id=tied.id, position=0, expected_answer=f"t{i}", created_at=start + timedelta(minutes=i))
+                DatasetEntry(
+                    dataset_id=tied.id, position=0, expected_answer=f"t{i}", created_at=start + timedelta(minutes=i)
+                )
                 for i in range(3)
             )
             # A gap left by a deletion is not a tie.
@@ -163,7 +171,12 @@ async def test_tied_positions_are_renumbered_in_the_order_they_were_appended():
                 for position in (0, 5)
             )
             s.add_all(
-                EvaluationDataset(evaluation_id=evaluation.id, dataset_id=dataset.id, position=0, created_at=start + timedelta(minutes=i))
+                EvaluationDataset(
+                    evaluation_id=evaluation.id,
+                    dataset_id=dataset.id,
+                    position=0,
+                    created_at=start + timedelta(minutes=i),
+                )
                 for i, dataset in enumerate((tied, untied))
             )
             await s.commit()
@@ -194,7 +207,11 @@ async def test_tied_positions_are_renumbered_in_the_order_they_were_appended():
 
         async with db.sessions() as s:
             entries = (
-                await s.execute(sa.select(DatasetEntry.expected_answer, DatasetEntry.position).order_by(DatasetEntry.expected_answer))
+                await s.execute(
+                    sa.select(DatasetEntry.expected_answer, DatasetEntry.position).order_by(
+                        DatasetEntry.expected_answer
+                    )
+                )
             ).all()
             links = (
                 await s.execute(
@@ -238,7 +255,13 @@ async def test_a_tie_appended_during_the_build_is_renumbered_and_the_build_retri
     from tests.scratch_database import scratch_database
 
     migration = _migration()
-    tables = [User.__table__, Evaluation.__table__, Dataset.__table__, DatasetEntry.__table__, EvaluationDataset.__table__]
+    tables = [
+        User.__table__,
+        Evaluation.__table__,
+        Dataset.__table__,
+        DatasetEntry.__table__,
+        EvaluationDataset.__table__,
+    ]
     async with scratch_database("positionsrace", tables=tables) as db:
         await _without_position_indexes(db)
         async with db.sessions() as s:
@@ -357,7 +380,9 @@ async def test_an_install_on_mains_schema_upgrades_keeping_its_data():
 
     from tests.scratch_database import ALL_TABLES, scratch_database
 
-    async with scratch_database("mainupgrade", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False) as db:
+    async with scratch_database(
+        "mainupgrade", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False
+    ) as db:
         _alembic(db.url, "stamp", "head")
         _alembic(db.url, "downgrade", _MAIN_REVISION)
         async with db.engine.begin() as conn:
@@ -373,9 +398,16 @@ async def test_an_install_on_mains_schema_upgrades_keeping_its_data():
             dataset = await _insert(conn, "datasets", name="Dataset")
             entry = await _insert(conn, "dataset_entries", dataset_id=dataset, position=0, expected_answer="a")
             run = await _insert(
-                conn, "evaluation_runs", evaluation_id=evaluation, agent_id=agent, status="completed", trigger_reason="manual"
+                conn,
+                "evaluation_runs",
+                evaluation_id=evaluation,
+                agent_id=agent,
+                status="completed",
+                trigger_reason="manual",
             )
-            result = await _insert(conn, "evaluation_results", run_id=run, entry_id=entry, agent_output="ok", score=80.0)
+            result = await _insert(
+                conn, "evaluation_results", run_id=run, entry_id=entry, agent_output="ok", score=80.0
+            )
 
         _alembic(db.url, "upgrade", "head")
         async with db.engine.begin() as conn:
@@ -392,13 +424,17 @@ async def test_an_install_on_mains_schema_upgrades_keeping_its_data():
                 ).scalar_one()
             )
             unvalidated = (
-                await conn.execute(
-                    sa.text(
-                        "SELECT conname FROM pg_constraint "
-                        "WHERE connamespace = current_schema()::regnamespace AND NOT convalidated"
+                (
+                    await conn.execute(
+                        sa.text(
+                            "SELECT conname FROM pg_constraint "
+                            "WHERE connamespace = current_schema()::regnamespace AND NOT convalidated"
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             await conn.execute(sa.text("DELETE FROM dataset_entries WHERE id = :id"), {"id": entry})
             kept = (
                 await conn.execute(sa.text("SELECT entry_id FROM evaluation_results WHERE id = :id"), {"id": result})
@@ -424,7 +460,9 @@ _BEFORE_DROP = "e684cbkeys01"
 async def test_speed_tolerance_is_dropped_and_its_downgrade_restores_the_current_tolerances():
     from tests.scratch_database import ALL_TABLES, scratch_database
 
-    async with scratch_database("speedtolerance", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False) as db:
+    async with scratch_database(
+        "speedtolerance", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False
+    ) as db:
         _alembic(db.url, "stamp", _BEFORE_DROP)
         _alembic(db.url, "upgrade", _DROP_REVISION)
         async with db.engine.begin() as conn:

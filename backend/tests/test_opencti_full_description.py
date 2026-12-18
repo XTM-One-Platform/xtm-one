@@ -57,9 +57,19 @@ def _expected_cut(text: str, limit: int, read_call: str) -> str:
         ("fits", 4, "c()", "fits"),
         ("", 4, "c()", ""),
         ("whatever length", None, "c()", "whatever length"),
-        ("alpha beta gamma delta", 13, "c()", "alpha beta ... [truncated, 12 more characters: read it in full with c()]"),
+        (
+            "alpha beta gamma delta",
+            13,
+            "c()",
+            "alpha beta ... [truncated, 12 more characters: read it in full with c()]",
+        ),
         ("alpha beta gamma", 10, "c()", "alpha beta ... [truncated, 6 more characters: read it in full with c()]"),
-        ("a " + "x" * 30, 20, "c()", "a " + "x" * 18 + " ... [truncated, 12 more characters: read it in full with c()]"),
+        (
+            "a " + "x" * 30,
+            20,
+            "c()",
+            "a " + "x" * 18 + " ... [truncated, 12 more characters: read it in full with c()]",
+        ),
         ("alpha beta gamma", 10, "", "alpha beta ... [truncated, 6 more characters]"),
     ],
 )
@@ -176,9 +186,7 @@ async def test_get_opencti_entity_returns_the_whole_description():
 @pytest.mark.asyncio
 async def test_get_opencti_relationship_returns_the_whole_description():
     rel = {"id": REL_ID, "relationship_type": "uses", "description": LONG}
-    out = await _run(
-        "get_opencti_relationship", {"relationship_id": REL_ID}, {"data": {"stixCoreRelationship": rel}}
-    )
+    out = await _run("get_opencti_relationship", {"relationship_id": REL_ID}, {"data": {"stixCoreRelationship": rel}})
     assert _description_line(out) == LONG
 
 

@@ -253,8 +253,7 @@ async def _load_channel_backfill(inbound: InboundMessage) -> str | None:
 
             if inbound.channel_thread_id:
                 logger.info(
-                    "No cached backfill — fetching Teams chat context "
-                    "on-the-fly for groupChat %s",
+                    "No cached backfill — fetching Teams chat context on-the-fly for groupChat %s",
                     _log_thread_id(inbound)[:60],
                 )
                 backfill = await fetch_teams_chat_context(inbound.channel_thread_id)
@@ -286,8 +285,7 @@ async def _load_channel_backfill(inbound: InboundMessage) -> str | None:
 
             if team_id and channel_id:
                 logger.info(
-                    "Fetching Teams channel thread context — "
-                    "team=%s, channel=%s, reply_to=%s",
+                    "Fetching Teams channel thread context — team=%s, channel=%s, reply_to=%s",
                     team_id[:20],
                     channel_id[:20],
                     (reply_to_id or "(root)")[:20],
@@ -439,9 +437,8 @@ def _is_no_response(text: str) -> bool:
 # Prompt injection scanning (external channels)
 # ---------------------------------------------------------------------------
 
-def _scan_inbound_message(
-    inbound: InboundMessage, *, is_anonymous: bool
-) -> ScanResult:
+
+def _scan_inbound_message(inbound: InboundMessage, *, is_anonymous: bool) -> ScanResult:
     """Scan an inbound external-channel message for prompt injection.
 
     Mirrors the authenticated-chat behaviour (``agent_chat`` /
@@ -451,8 +448,7 @@ def _scan_inbound_message(
     result = scan_user_input(inbound.text or "")
     if result.flagged:
         logger.warning(
-            "Prompt injection detected on %s channel message "
-            "(severity=%s, anonymous=%s, channel_thread_id=%s): %s",
+            "Prompt injection detected on %s channel message (severity=%s, anonymous=%s, channel_thread_id=%s): %s",
             inbound.channel.value,
             result.severity,
             is_anonymous,
@@ -499,11 +495,7 @@ async def _log_channel_injection_event(
     from app.services.audit import log_security_event
 
     text = inbound.text or ""
-    preview = (
-        (text[:_INJECTION_PREVIEW_LENGTH] + "...")
-        if len(text) > _INJECTION_PREVIEW_LENGTH
-        else text
-    )
+    preview = (text[:_INJECTION_PREVIEW_LENGTH] + "...") if len(text) > _INJECTION_PREVIEW_LENGTH else text
     try:
         await log_security_event(
             db,
@@ -583,9 +575,7 @@ def _is_private_conversation(inbound: InboundMessage) -> bool:
     if inbound.channel == ChannelType.TEAMS:
         conv_type = meta.get("conversation_type", "")
         thread_id = inbound.channel_thread_id or ""
-        return conv_type == "personal" or (
-            not conv_type and thread_id and not thread_id.startswith("19:")
-        )
+        return conv_type == "personal" or (not conv_type and thread_id and not thread_id.startswith("19:"))
 
     if inbound.channel == ChannelType.WHATSAPP:
         return meta.get("chat_type") == "private"
@@ -930,9 +920,7 @@ def _bot_allows_receive(
     if not incoming_id:
         return True  # Cannot determine channel ID → allow (safe fallback)
 
-    allowed_ids = {
-        ch.get("id") for ch in channel_bot.allowed_receive_channels if ch.get("id")
-    }
+    allowed_ids = {ch.get("id") for ch in channel_bot.allowed_receive_channels if ch.get("id")}
     return _channel_id_matches(inbound.channel, incoming_id, allowed_ids)
 
 
@@ -962,9 +950,7 @@ async def _any_agent_bypasses_whitelist(
     return False
 
 
-async def _bot_receives(
-    db: AsyncSession, channel_bot: ChannelBot | None, inbound: InboundMessage
-) -> bool | None:
+async def _bot_receives(db: AsyncSession, channel_bot: ChannelBot | None, inbound: InboundMessage) -> bool | None:
     """Step 0 of :func:`handle_message`, the bot's receive whitelist.
 
     ``True``: the message passes. ``False``: it is off the whitelist, let
@@ -1060,9 +1046,7 @@ async def _resolve_channel_agent_anonymous(
         if not _resolve_allow_anonymous(channel_bot, agent, channel):
             declined.append(f"'{agent.name}' ({agent.id}): allow_anonymous=false")
             continue
-        allowed, reason = _agent_allows_channel_reason(
-            agent, channel, inbound, channel_bot
-        )
+        allowed, reason = _agent_allows_channel_reason(agent, channel, inbound, channel_bot)
         if allowed:
             if not agent.is_company_managed:
                 logger.info(
@@ -1119,8 +1103,7 @@ async def _conversation_create_lock(
             await asyncio.sleep(0.1)
         if not acquired:
             logger.warning(
-                "Conversation-create lock not acquired after 5s for %s — "
-                "proceeding without serialization",
+                "Conversation-create lock not acquired after 5s for %s — proceeding without serialization",
                 f"conv_create_lock:{channel.value}:{log_id(channel, channel_thread_id)}:{user_id or 'anon'}",
             )
     except Exception:
@@ -1356,8 +1339,7 @@ async def get_conversation_history(
         compaction_state = parse_compaction_state(_state_raw)
     except Exception:
         logger.warning(
-            "Failed to load compaction state for conversation %s — "
-            "falling back to full history load",
+            "Failed to load compaction state for conversation %s — falling back to full history load",
             conversation_id,
             exc_info=True,
         )
@@ -1371,14 +1353,11 @@ async def get_conversation_history(
     if compaction_state is not None:
         try:
             _max_seq = await db.scalar(
-                select(func.max(Message.sequence)).where(
-                    Message.conversation_id == conversation_id
-                )
+                select(func.max(Message.sequence)).where(Message.conversation_id == conversation_id)
             )
         except Exception:
             logger.warning(
-                "Failed to validate compaction watermark for conversation "
-                "%s — keeping the stored state",
+                "Failed to validate compaction watermark for conversation %s — keeping the stored state",
                 conversation_id,
                 exc_info=True,
             )
@@ -1401,9 +1380,7 @@ async def get_conversation_history(
 
     message_filters = [Message.conversation_id == conversation_id]
     if compaction_state is not None:
-        message_filters.append(
-            Message.sequence > compaction_state["through_sequence"]
-        )
+        message_filters.append(Message.sequence > compaction_state["through_sequence"])
     if before_sequence is not None:
         message_filters.append(Message.sequence < before_sequence)
 
@@ -1419,12 +1396,7 @@ async def get_conversation_history(
     # which a process without the web routes (the worker) has no other way to get.
     await ensure_hot_path_imports("app.api.v1.chat")
 
-    result = await db.execute(
-        select(Message)
-        .where(*message_filters)
-        .order_by(*message_order_desc())
-        .limit(limit + 1)
-    )
+    result = await db.execute(select(Message).where(*message_filters).order_by(*message_order_desc()).limit(limit + 1))
     messages, has_more = slice_message_page(list(result.scalars().all()), limit)
 
     # Stale-watermark guard: if compaction persistence failed for
@@ -1524,9 +1496,7 @@ async def get_conversation_history(
         except Exception:
             uuid_set = []
         if uuid_set:
-            fa_result = await db.execute(
-                select(FileAttachment).where(FileAttachment.id.in_(uuid_set))
-            )
+            fa_result = await db.execute(select(FileAttachment).where(FileAttachment.id.in_(uuid_set)))
             for fa in fa_result.scalars().all():
                 file_refs_by_id[str(fa.id)] = FileRef.from_attachment(fa)
 
@@ -1642,9 +1612,7 @@ async def store_message(
         metadata_json = stamp_author(metadata_json, touched.scalar_one_or_none())
     # Get next sequence number (serialized behind the row lock above)
     seq_result = await db.scalar(
-        select(func.coalesce(func.max(Message.sequence), 0)).where(
-            Message.conversation_id == conversation_id
-        )
+        select(func.coalesce(func.max(Message.sequence), 0)).where(Message.conversation_id == conversation_id)
     )
     next_seq = (seq_result or 0) + 1
 
@@ -1691,9 +1659,7 @@ async def move_messages_to_end(
     if not wanted:
         return 0
     await db.execute(
-        update(Conversation)
-        .where(Conversation.id == conversation_id)
-        .values(updated_at=datetime.now(UTC))
+        update(Conversation).where(Conversation.id == conversation_id).values(updated_at=datetime.now(UTC))
     )
     rows = {
         m.id: m
@@ -1709,9 +1675,7 @@ async def move_messages_to_end(
     if not rows:
         return 0
     top = await db.scalar(
-        select(func.coalesce(func.max(Message.sequence), 0)).where(
-            Message.conversation_id == conversation_id
-        )
+        select(func.coalesce(func.max(Message.sequence), 0)).where(Message.conversation_id == conversation_id)
     )
     moved = 0
     for message_uuid in wanted:
@@ -1948,8 +1912,7 @@ async def _handle_reset(
             # released, never archived: the conversation stays the user's.
             archived = True
             logger.info(
-                "Reset command: released the %s thread a conversation was "
-                "continued in for %s (channel_thread_id=%s)",
+                "Reset command: released the %s thread a conversation was continued in for %s (channel_thread_id=%s)",
                 inbound.channel.value,
                 user.id,
                 _log_thread_id(inbound),
@@ -2022,9 +1985,7 @@ async def _compact_history(
         memory_persistent_enabled = True
         if agent_id:
             res = await db.execute(
-                select(Agent.is_company_managed, Agent.memory_persistent_enabled).where(
-                    Agent.id == agent_id
-                )
+                select(Agent.is_company_managed, Agent.memory_persistent_enabled).where(Agent.id == agent_id)
             )
             row = res.one_or_none()
             if row is not None:
@@ -2072,9 +2033,7 @@ async def _log_channel_activity(
     try:
         agent_name: str | None = None
         if target_agent_id:
-            result = await db.execute(
-                select(Agent.name).where(Agent.id == target_agent_id)
-            )
+            result = await db.execute(select(Agent.name).where(Agent.id == target_agent_id))
             agent_name = result.scalar_one_or_none()
 
         channel_label = inbound.channel.value.title()
@@ -2134,12 +2093,7 @@ async def _shared_thread_fallback(
     ]
     if agent_id is not None:
         filters.append(Conversation.agent_id == agent_id)
-    result = await db.execute(
-        select(Conversation)
-        .where(*filters)
-        .order_by(Conversation.created_at.asc())
-        .limit(1)
-    )
+    result = await db.execute(select(Conversation).where(*filters).order_by(Conversation.created_at.asc()).limit(1))
     return result.scalar_one_or_none()
 
 
@@ -2157,9 +2111,7 @@ def _should_allow_shared_thread(inbound: InboundMessage) -> bool:
     return not _is_private_conversation(inbound)
 
 
-async def _find_bound_conversation(
-    db: AsyncSession, inbound: InboundMessage, user: User
-) -> Conversation | None:
+async def _find_bound_conversation(db: AsyncSession, inbound: InboundMessage, user: User) -> Conversation | None:
     """The conversation *user* continues in this direct-message thread.
 
     Only for the sender the binding was made by, who still owns the
@@ -2168,20 +2120,14 @@ async def _find_bound_conversation(
     """
     from app.services.channel_continuation import find_bound_conversation
 
-    return await find_bound_conversation(
-        db, inbound.channel.value, inbound.channel_thread_id, user_id=user.id
-    )
+    return await find_bound_conversation(db, inbound.channel.value, inbound.channel_thread_id, user_id=user.id)
 
 
-async def _release_bound_thread(
-    db: AsyncSession, inbound: InboundMessage, user: User
-) -> int:
+async def _release_bound_thread(db: AsyncSession, inbound: InboundMessage, user: User) -> int:
     """Release the direct-message thread *user* reset (``/new``), audited."""
     from app.services.channel_continuation import audit_released_threads, unbind_thread
 
-    released = await unbind_thread(
-        db, inbound.channel.value, inbound.channel_thread_id, user_id=user.id
-    )
+    released = await unbind_thread(db, inbound.channel.value, inbound.channel_thread_id, user_id=user.id)
     await audit_released_threads(
         db,
         user=user,
@@ -2444,9 +2390,7 @@ async def _finalize_message(
                 if target_agent_id:
                     conv.agent_id = target_agent_id
             else:
-                logger.error(
-                    "Cannot create conversation — user is None and not anonymous"
-                )
+                logger.error("Cannot create conversation — user is None and not anonymous")
         if conv:
             # Created only now for a new thread: what this turn stores holds this
             # conversation's markers, which its next turn restores.
@@ -2499,9 +2443,7 @@ async def _finalize_message(
 
             _user_id_for_title = str(user.id) if user else None
             _llm_ch, _ch_title_model = await _get_llm_ch_title(db, _user_id_for_title)
-            _ch_title = await _gen_title_ch(
-                _llm_ch, inbound.text, assistant_text, model=_ch_title_model
-            )
+            _ch_title = await _gen_title_ch(_llm_ch, inbound.text, assistant_text, model=_ch_title_model)
             if _ch_title:
                 conv.title = _ch_title
         except Exception as _ch_title_exc:
@@ -2585,12 +2527,7 @@ async def _read_channel_mentions(
     """
     from app.core.config import settings
 
-    if not (
-        settings.channel_agent_mentions_enabled
-        and is_external_channel
-        and user is not None
-        and not is_anonymous
-    ):
+    if not (settings.channel_agent_mentions_enabled and is_external_channel and user is not None and not is_anonymous):
         return []
     try:
         from app.services.mention_dispatch import mentioned_agent_ids_from_text
@@ -2642,8 +2579,7 @@ async def _channel_mention_targets(
         )
     except Exception:
         logger.warning(
-            "Could not resolve the agents a channel message mentions; the routed agent "
-            "answers without their line-up",
+            "Could not resolve the agents a channel message mentions; the routed agent answers without their line-up",
             exc_info=True,
         )
         return []
@@ -2720,17 +2656,13 @@ async def _answer_channel_mentions(
         if t.over_limit
         or (
             t.agent is not None
-            and _answers_channel_mention(
-                t.agent, inbound, channel_bot, bot_whitelist_passed=bot_whitelist_passed
-            )
+            and _answers_channel_mention(t.agent, inbound, channel_bot, bot_whitelist_passed=bot_whitelist_passed)
         )
     ]
     if not targets:
         return [], None, None
     channel_name = inbound.channel.value
-    first = MentionReply(
-        await conversation_agent_target(db, answering_agent_id), first_reply, failed=first_failed
-    )
+    first = MentionReply(await conversation_agent_target(db, answering_agent_id), first_reply, failed=first_failed)
     # The user addressed each mentioned agent by name: read as a mention, so a
     # group-channel agent does not default to staying silent.
     mention_context = {**(message_context or {}), "bot_was_mentioned": True}
@@ -2740,9 +2672,7 @@ async def _answer_channel_mentions(
     def _file_ids() -> list[str]:
         return [ref.file_id for ref in file_context.list_files()] if file_context is not None else []
 
-    async def _run(
-        agent, mention_history: list[ChatMessage], cancel: asyncio.Event, agents_after: list
-    ) -> str:
+    async def _run(agent, mention_history: list[ChatMessage], cancel: asyncio.Event, agents_after: list) -> str:
         async def _run_on(own_db, own_agent) -> str:
             # Its own agentic action, charged before it runs.
             quota: dict = {}
@@ -2787,9 +2717,7 @@ async def _answer_channel_mentions(
     reply_format = override_content_format(mention_context.get("platform"))
     for reply in replies:
         reply.trace = traces.get(reply.target.agent_id, {})
-        reply.file_ids = files_for_reply(
-            file_context, files_by_agent.get(reply.target.agent_id, []), reply.text
-        )
+        reply.file_ids = files_for_reply(file_context, files_by_agent.get(reply.target.agent_id, []), reply.text)
         if not reply.failed:
             reply.content_format = reply_format
     # An agent that chose silence adds nothing to the thread.
@@ -2822,9 +2750,7 @@ async def _store_queued_files(db: AsyncSession, inbound: InboundMessage, user: U
     from app.services.channel_continuation import queued_file_source
     from app.services.file_cleanup import purge_storage_objects
 
-    refs = await _resolve_channel_files(
-        db, inbound, str(user.id), source=queued_file_source(inbound.channel.value)
-    )
+    refs = await _resolve_channel_files(db, inbound, str(user.id), source=queued_file_source(inbound.channel.value))
     try:
         await db.commit()
     except Exception:
@@ -2836,9 +2762,7 @@ async def _store_queued_files(db: AsyncSession, inbound: InboundMessage, user: U
     return [str(ref.file_id) for ref in refs]
 
 
-async def _stored_channel_files(
-    db: AsyncSession, file_ids: list[str], user_id: uuid.UUID, channel: str
-) -> list:
+async def _stored_channel_files(db: AsyncSession, file_ids: list[str], user_id: uuid.UUID, channel: str) -> list:
     """The ``FileRef`` of each of *user_id*'s queued files this turn claimed, in *file_ids* order."""
     from app.llm.base import FileRef
     from app.services.channel_continuation import claim_queued_files
@@ -2910,6 +2834,7 @@ async def _resolve_channel_files(
             user_id_uuid = None
             if user_id and user_id != "anonymous":
                 import contextlib
+
                 with contextlib.suppress(ValueError, AttributeError):
                     user_id_uuid = uuid.UUID(user_id)
 
@@ -3005,9 +2930,7 @@ async def _hear_voice_notes(
     inbound.text = voice_notes.with_voice_notes(text, lines)
 
 
-async def _bot_governing_turn(
-    db, agent, channel, fallback: ChannelBot | None
-) -> ChannelBot | None:
+async def _bot_governing_turn(db, agent, channel, fallback: ChannelBot | None) -> ChannelBot | None:
     """The bot whose approval switch governs this turn.
 
     ``_get_channel_bot`` picks *a* connected bot of the provider, ordered by
@@ -3066,9 +2989,7 @@ class ChannelFileEncodingError(Exception):
     """A channel file arrived in a content coding the bounded read does not inflate."""
 
 
-async def _download_channel_file(
-    att: InboundFileAttachment, max_bytes: int
-) -> tuple[bytes, str] | None:
+async def _download_channel_file(att: InboundFileAttachment, max_bytes: int) -> tuple[bytes, str] | None:
     """The bytes of *att* and its response's ``Content-Type``; ``None`` when it is over *max_bytes*.
 
     The read never holds more than *max_bytes* + 1 bytes of the file: a size
@@ -3250,14 +3171,10 @@ async def _route_turn(
     A *probe* decides the same way and logs at DEBUG: no message was sent.
     """
     log: logging.Logger | logging.LoggerAdapter = _PROBE_LOG if probe else logger
-    in_group = inbound.channel != ChannelType.WEB and not _is_private_conversation(
-        inbound
-    )
+    in_group = inbound.channel != ChannelType.WEB and not _is_private_conversation(inbound)
     not_for_the_bot = logging.DEBUG if in_group else logging.INFO
     if target_agent_id:
-        agent = (
-            await db.execute(select(Agent).where(Agent.id == target_agent_id))
-        ).scalar_one_or_none()
+        agent = (await db.execute(select(Agent).where(Agent.id == target_agent_id))).scalar_one_or_none()
         if not agent:
             log.warning(
                 "Bound agent %s no longer exists for %s conversation (channel_thread_id=%s)",
@@ -3315,11 +3232,7 @@ async def _route_turn(
                 )
             if in_group:
                 return _TurnRoute(suppress=True)
-            return _TurnRoute(
-                text=notice(
-                    "agent_not_on_channel", notice_language(user), channel=inbound.channel.value
-                )
-            )
+            return _TurnRoute(text=notice("agent_not_on_channel", notice_language(user), channel=inbound.channel.value))
         if not is_profile_override and not _agent_can_publish(agent, inbound.channel):
             # Same bypass for profile-override: publish check is
             # irrelevant for personal DM routing.
@@ -3374,11 +3287,7 @@ async def _route_turn(
         # the bot should not send error messages into group channels.
         if in_group:
             return _TurnRoute(suppress=True)
-        return _TurnRoute(
-            text=notice(
-                "assistant_not_on_channel", notice_language(user), channel=inbound.channel.value
-            )
-        )
+        return _TurnRoute(text=notice("assistant_not_on_channel", notice_language(user), channel=inbound.channel.value))
     if user is None:
         log.error("Non-anonymous GA fallback but user is None")
         return _TurnRoute(text=notice("account_unidentified", notice_language()))
@@ -3463,9 +3372,7 @@ async def direct_message_refusal(
     return "agent"
 
 
-def _licence_refusal_outbound(
-    inbound: InboundMessage, language: str | None = None
-) -> OutboundMessage:
+def _licence_refusal_outbound(inbound: InboundMessage, language: str | None = None) -> OutboundMessage:
     """The reply to a message a model would have answered while agentic AI is
     not licensed: the chat gate's own sentence, in *language* (the
     platform default when the sender is not known yet)."""
@@ -3586,9 +3493,7 @@ def _holds_channel_turn(
     """
 
     @functools.wraps(handler)
-    async def _with_turn(
-        inbound: InboundMessage, conversation_id: uuid.UUID | None = None
-    ) -> OutboundMessage:
+    async def _with_turn(inbound: InboundMessage, conversation_id: uuid.UUID | None = None) -> OutboundMessage:
         from app.services.channel_continuation import ChannelTurn
 
         turn = ChannelTurn(inbound.channel.value)
@@ -3788,9 +3693,7 @@ async def handle_message(
         #     explicitly @mentioned, which lifts the mute.
         if inbound.channel != ChannelType.WEB:
             _mute_thread_key = _get_thread_key(inbound)
-            if _mute_thread_key and await _is_thread_muted(
-                inbound.channel, _mute_thread_key
-            ):
+            if _mute_thread_key and await _is_thread_muted(inbound.channel, _mute_thread_key):
                 if _is_bot_mentioned(inbound):
                     await _unmute_thread(inbound.channel, _mute_thread_key)
                     logger.info(
@@ -3800,7 +3703,7 @@ async def handle_message(
                     )
                 else:
                     logger.info(
-                        "Dropping %s message — thread is muted " "(thread_key=%s)",
+                        "Dropping %s message — thread is muted (thread_key=%s)",
                         inbound.channel.value,
                         log_id(inbound.channel, _mute_thread_key),
                     )
@@ -3848,9 +3751,7 @@ async def handle_message(
         # here. Known senders are logged only (matching chat behaviour);
         # anonymous senders with high-severity detections are blocked.
         if _is_ext:
-            _injection_scan = _scan_inbound_message(
-                inbound, is_anonymous=is_anonymous
-            )
+            _injection_scan = _scan_inbound_message(inbound, is_anonymous=is_anonymous)
             _injection_blocked = is_anonymous and _injection_scan.severity == "high"
             if _injection_scan.flagged:
                 # Record the detection in the audit trail, not just the log.
@@ -3870,8 +3771,7 @@ async def handle_message(
                 )
             if _injection_blocked:
                 logger.warning(
-                    "Blocked anonymous %s message — high-severity prompt "
-                    "injection (channel_thread_id=%s)",
+                    "Blocked anonymous %s message — high-severity prompt injection (channel_thread_id=%s)",
                     inbound.channel.value,
                     _log_thread_id(inbound),
                 )
@@ -3933,8 +3833,7 @@ async def handle_message(
             if candidate_agent is None:
                 logger.log(
                     logging.INFO if _is_private_conversation(inbound) else logging.DEBUG,
-                    "Anonymous %s message not processed: no agent takes it "
-                    "(channel_thread_id=%s)",
+                    "Anonymous %s message not processed: no agent takes it (channel_thread_id=%s)",
                     inbound.channel.value,
                     _log_thread_id(inbound),
                 )
@@ -4055,9 +3954,7 @@ async def handle_message(
         _needs_ai_title = False
         if not is_external_channel:
             if conv is None:
-                logger.error(
-                    "Web conversation is None after creation — this should not happen"
-                )
+                logger.error("Web conversation is None after creation — this should not happen")
                 return OutboundMessage(
                     text=notice("conversation_failed", notice_language(user)),
                     channel_thread_id=inbound.channel_thread_id,
@@ -4089,8 +3986,7 @@ async def handle_message(
             # any, gets the turn.
             await turn.release()
             logger.info(
-                "Queued %s message not answered: its thread no longer continues "
-                "conversation %s",
+                "Queued %s message not answered: its thread no longer continues conversation %s",
                 inbound.channel.value,
                 turn.conversation_id,
             )
@@ -4125,9 +4021,7 @@ async def handle_message(
                     inbound,
                     # Not licensed: refused when it runs, so no file
                     # of it is stored.
-                    store_files=None
-                    if licence_refused
-                    else functools.partial(_store_queued_files, db, inbound, user),
+                    store_files=None if licence_refused else functools.partial(_store_queued_files, db, inbound, user),
                 )
                 if _queue_notice is not None:
                     return OutboundMessage(
@@ -4218,8 +4112,7 @@ async def handle_message(
                     and _is_dm
                     and user.channel_agent_config
                     and user.channel_agent_config.get(inbound.channel.value)
-                    and str(routed_agent.id)
-                    == user.channel_agent_config.get(inbound.channel.value)
+                    and str(routed_agent.id) == user.channel_agent_config.get(inbound.channel.value)
                 ):
                     _is_profile_override = True
             else:
@@ -4330,16 +4223,12 @@ async def handle_message(
         # 4b. Resolve channel file attachments → FileRef list.
         #     Downloads from platform, uploads to S3, creates FileAttachment.
         _missed_files: list[InboundFileAttachment] = []
-        channel_files = await _resolve_channel_files(
-            db, inbound, effective_user_id, missed_out=_missed_files
-        )
+        channel_files = await _resolve_channel_files(db, inbound, effective_user_id, missed_out=_missed_files)
         if turn.stored_file_ids and user is not None:
             # A queued message: its files were stored when it was queued.
             channel_files = [
                 *channel_files,
-                *await _stored_channel_files(
-                    db, turn.stored_file_ids, user.id, inbound.channel.value
-                ),
+                *await _stored_channel_files(db, turn.stored_file_ids, user.id, inbound.channel.value),
             ]
         # 4c. Voice notes: the audio the message carries, heard as text in
         #     the turn (and in the stored user message), never dropped.
@@ -4356,9 +4245,7 @@ async def handle_message(
         # files the turn produced can be shown on the reply.
         from app.services.agent_chat import load_conversation_files
 
-        turn_file_context = await load_conversation_files(
-            db, str(conv.id) if conv else None, channel_files or None
-        )
+        turn_file_context = await load_conversation_files(db, str(conv.id) if conv else None, channel_files or None)
         _initial_file_ids = {ref.file_id for ref in turn_file_context.list_files()}
 
         # 5a. Channel backfill: load prior messages from the platform API
@@ -4385,8 +4272,7 @@ async def handle_message(
                     # don't drown out the thread context.
                     if _is_channel_thread and history:
                         logger.info(
-                            "Discarding %d DB history messages for channel "
-                            "thread — backfill is authoritative",
+                            "Discarding %d DB history messages for channel thread — backfill is authoritative",
                             len(history),
                         )
                         history = []
@@ -4431,9 +4317,7 @@ async def handle_message(
         # Who answers after the routed agent, read on the message it
         # answers, as on the web chat; 6c resolves them again once it has run.
         _channel_agents_after = (
-            await _channel_mention_targets(
-                db, user, _channel_mentioned, answering_agent_id, notice_language(user)
-            )
+            await _channel_mention_targets(db, user, _channel_mentioned, answering_agent_id, notice_language(user))
             if _channel_meters_mentions
             else []
         )
@@ -4468,9 +4352,7 @@ async def handle_message(
                 )
                 from app.tools.approval import OUTCOME_BOT_UNINTERRUPTED
 
-                turn_bot = await _bot_governing_turn(
-                    db, route.agent, inbound.channel, channel_bot
-                )
+                turn_bot = await _bot_governing_turn(db, route.agent, inbound.channel, channel_bot)
                 # A bot an administrator switched to uninterrupted runs the
                 # whole turn without pausing, not merely its own tools:
                 # this surface cannot collect a decision, so a gated tool
@@ -4494,8 +4376,7 @@ async def handle_message(
                     # this bot rather than reading as an ungated agent.
                     hitl_off_outcome=(
                         OUTCOME_BOT_UNINTERRUPTED
-                        if turn_bot is not None
-                        and not getattr(turn_bot, "requires_approval", True)
+                        if turn_bot is not None and not getattr(turn_bot, "requires_approval", True)
                         else None
                     ),
                     **_turn_kwargs,
@@ -4503,10 +4384,7 @@ async def handle_message(
                 # A turn with no account the quota gate refused reached
                 # no model: it is answered where a model would have answered,
                 # like the licence refusal, and gets no generated title either.
-                refused_without_account = (
-                    is_anonymous
-                    and turn_errors.get("error_code") in QUOTA_REFUSAL_ERROR_CODES
-                )
+                refused_without_account = is_anonymous and turn_errors.get("error_code") in QUOTA_REFUSAL_ERROR_CODES
                 # If the agent transferred, re-bind conversation
                 if transfer_agent_id:
                     target_agent_id = answering_agent_id = uuid.UUID(transfer_agent_id)
@@ -4581,17 +4459,11 @@ async def handle_message(
         _delivered_ids = set(
             files_for_reply(
                 turn_file_context,
-                [
-                    ref.file_id
-                    for ref in turn_file_context.list_files()
-                    if ref.file_id not in _initial_file_ids
-                ],
+                [ref.file_id for ref in turn_file_context.list_files() if ref.file_id not in _initial_file_ids],
                 assistant_text,
             )
         )
-        _turn_files = [
-            ref for ref in turn_file_context.list_files() if ref.file_id in _delivered_ids
-        ]
+        _turn_files = [ref for ref in turn_file_context.list_files() if ref.file_id in _delivered_ids]
         # The routed agent's trace, read before any mentioned agent runs; none
         # of its own when it never reached the quota gate (it did not run).
         _ext_trace_id = await _load_llm_trace_id(str(conv.id)) if conv else None
@@ -4640,8 +4512,7 @@ async def handle_message(
                     _outbound_source = _composed
             except Exception:
                 logger.warning(
-                    "Mentioned agents could not answer a %s message; only the "
-                    "conversation's agent answered",
+                    "Mentioned agents could not answer a %s message; only the conversation's agent answered",
                     inbound.channel.value,
                     exc_info=True,
                 )
@@ -4841,8 +4712,7 @@ async def handle_message(
 
         return OutboundMessage(
             text=outbound_text,
-            channel_thread_id=inbound.channel_thread_id
-            or (str(conv.id) if conv else ""),
+            channel_thread_id=inbound.channel_thread_id or (str(conv.id) if conv else ""),
             channel_user_id=inbound.channel_user_id,
             metadata=outbound_meta,
             suppress=suppress,
@@ -4882,9 +4752,7 @@ def _extract_channel_id(inbound: InboundMessage) -> str | None:
         # never start with "19:" (they start with "a:" or similar).
         conv_type = meta.get("conversation_type", "")
         thread_id = inbound.channel_thread_id or ""
-        is_personal = conv_type == "personal" or (
-            not conv_type and thread_id and not thread_id.startswith("19:")
-        )
+        is_personal = conv_type == "personal" or (not conv_type and thread_id and not thread_id.startswith("19:"))
         if is_personal:
             return None
         # Group chats (multi-party private chats) have per-chat conversation
@@ -4927,11 +4795,7 @@ def _channel_id_matches(
         return True
     if channel == ChannelType.TEAMS:
         incoming_component = teams_channel_component(incoming_id)
-        return any(
-            teams_channel_component(allowed) == incoming_component
-            for allowed in allowed_ids
-            if allowed
-        )
+        return any(teams_channel_component(allowed) == incoming_component for allowed in allowed_ids if allowed)
     return False
 
 
@@ -4964,9 +4828,7 @@ def _agent_allows_channel_reason(
 
         receive_channels = ch_cfg.get("receive_channels", [])
         if receive_channels and inbound:
-            if _is_private_conversation(inbound) and _resolve_allow_private(
-                channel_bot, agent, channel
-            ):
+            if _is_private_conversation(inbound) and _resolve_allow_private(channel_bot, agent, channel):
                 return True, "private conversation bypasses receive_channels"
 
             incoming_channel_id = _extract_channel_id(inbound)
@@ -4995,11 +4857,7 @@ def _agent_allows_channel_reason(
     if agent.available_channel_types is None:
         return False, "no channel_config and available_channel_types is null (web only)"
     ok = ch_value in agent.available_channel_types
-    return ok, (
-        "legacy available_channel_types"
-        if ok
-        else f"{ch_value} not in available_channel_types"
-    )
+    return ok, ("legacy available_channel_types" if ok else f"{ch_value} not in available_channel_types")
 
 
 def _agent_allows_channel(

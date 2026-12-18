@@ -312,9 +312,7 @@ def _meter_stream(model: str, user_id: str) -> asyncio.Task | None:
     meters every request before it forwards it).
     """
     try:
-        task = asyncio.get_running_loop().create_task(
-            _track_model_usage(model, user_id=user_id)
-        )
+        task = asyncio.get_running_loop().create_task(_track_model_usage(model, user_id=user_id))
     except RuntimeError:
         return None
     _STREAM_METERING.add(task)
@@ -399,12 +397,7 @@ class _AnthropicSseTally:
         return "".join(self.text_parts) or None
 
     def usage(self) -> dict | None:
-        if not (
-            self.input_tokens
-            or self.output_tokens
-            or self.cache_creation_tokens
-            or self.cache_read_tokens
-        ):
+        if not (self.input_tokens or self.output_tokens or self.cache_creation_tokens or self.cache_read_tokens):
             return None
         return {
             "input_tokens": self.input_tokens,
@@ -425,10 +418,7 @@ async def get_and_reset_model_usage() -> dict[str, int]:
         raw = await redis.hgetall(MODEL_USAGE_KEY)
         if raw:
             await redis.delete(MODEL_USAGE_KEY)
-            return {
-                (k if isinstance(k, str) else k.decode()): int(v)
-                for k, v in raw.items()
-            }
+            return {(k if isinstance(k, str) else k.decode()): int(v) for k, v in raw.items()}
     except Exception:
         message = "Failed to read/reset model usage counters from Redis"
         logger.debug(message, exc_info=True)
@@ -497,9 +487,7 @@ async def flush_api_key_stats() -> int:
             if last_used:
                 with contextlib.suppress(ValueError):
                     values["last_used_at"] = datetime.fromisoformat(last_used)
-            await db.execute(
-                update(UserApiKey).where(UserApiKey.id == key_uuid).values(**values)
-            )
+            await db.execute(update(UserApiKey).where(UserApiKey.id == key_uuid).values(**values))
             flushed += 1
         await db.commit()
 
@@ -597,9 +585,7 @@ def _build_raw_openai_messages(proxy_msgs: list[ProxyMessage]) -> list[dict]:
 
 def _has_openai_sdk(provider: BaseLLMProvider) -> bool:
     """Return True if the provider exposes an OpenAI-SDK-compatible client."""
-    return hasattr(provider, "client") and hasattr(
-        getattr(provider.client, "chat", None), "completions"
-    )
+    return hasattr(provider, "client") and hasattr(getattr(provider.client, "chat", None), "completions")
 
 
 def _supports_chat_completions(model: str | None) -> bool:
@@ -779,9 +765,7 @@ def _openai_msgs_to_anthropic(raw_messages: list[dict]) -> tuple[str, list[dict]
         if role == "system":
             system_parts.append(content if isinstance(content, str) else str(content))
         elif role == "assistant" and m.get("tool_calls"):
-            anthropic_msgs.append(
-                _assistant_msg_to_anthropic(content, m["tool_calls"])
-            )
+            anthropic_msgs.append(_assistant_msg_to_anthropic(content, m["tool_calls"]))
         elif role == "assistant":
             anthropic_msgs.append({"role": "assistant", "content": content or ""})
         elif role == "tool":
@@ -831,9 +815,7 @@ def _proxy_tools_to_anthropic(
     return _wire_tools([d for d in definitions if d.name], model)
 
 
-def _anthropic_tool_choice(
-    tool_choice: str | dict | None, parallel_tool_calls: Any = None
-) -> dict | None:
+def _anthropic_tool_choice(tool_choice: str | dict | None, parallel_tool_calls: Any = None) -> dict | None:
     """An OpenAI ``tool_choice`` as Anthropic's: ``auto``, ``none``,
     ``required`` (``any``) or a named function (``tool``); an Anthropic-shaped
     choice is kept. ``parallel_tool_calls: false`` sets
@@ -932,19 +914,13 @@ def _anthropic_response_to_openai(result: Any, model: str) -> dict:
             {
                 "index": 0,
                 "message": message,
-                "finish_reason": _map_anthropic_stop(
-                    getattr(result, "stop_reason", None)
-                ),
+                "finish_reason": _map_anthropic_stop(getattr(result, "stop_reason", None)),
             }
         ],
         "usage": {
             "prompt_tokens": getattr(usage, "input_tokens", 0) if usage else 0,
             "completion_tokens": getattr(usage, "output_tokens", 0) if usage else 0,
-            "total_tokens": (
-                (getattr(usage, "input_tokens", 0) + getattr(usage, "output_tokens", 0))
-                if usage
-                else 0
-            ),
+            "total_tokens": ((getattr(usage, "input_tokens", 0) + getattr(usage, "output_tokens", 0)) if usage else 0),
         },
     }
 
@@ -1026,9 +1002,7 @@ def _proxy_tool_choice(model: str, tool_choice: str | dict) -> str | dict:
         ):
             return tool_choice
         relaxed = {**tool_choice, "allowed_tools": {**allowed, "mode": "auto"}}
-    logger.info(
-        "LLM proxy: model %s refuses a forced tool_choice; sending it as 'auto'", model
-    )
+    logger.info("LLM proxy: model %s refuses a forced tool_choice; sending it as 'auto'", model)
     return relaxed
 
 
@@ -1066,9 +1040,7 @@ async def _proxy_via_anthropic(
     if body.top_p is not None:
         params["top_p"] = body.top_p
     if body.stop is not None:
-        params["stop_sequences"] = (
-            body.stop if isinstance(body.stop, list) else [body.stop]
-        )
+        params["stop_sequences"] = body.stop if isinstance(body.stop, list) else [body.stop]
     # The level the model takes, as the provider sends it: one it refuses is
     # an HTTP 400 (model_capabilities.supported_effort).
     if effort := supported_effort(effective_model_name, body.reasoning_effort):
@@ -1077,9 +1049,7 @@ async def _proxy_via_anthropic(
     if anthropic_tools := _proxy_tools_to_anthropic(body.tools, effective_model_name):
         params["tools"] = anthropic_tools
         choice = _anthropic_tool_choice(
-            _proxy_tool_choice(effective_model_name, body.tool_choice)
-            if body.tool_choice is not None
-            else None,
+            _proxy_tool_choice(effective_model_name, body.tool_choice) if body.tool_choice is not None else None,
             (body.model_extra or {}).get("parallel_tool_calls"),
         )
         if choice is not None:
@@ -1091,9 +1061,7 @@ async def _proxy_via_anthropic(
         _StreamUsageAccumulator,
     )
 
-    text_chars, image_count, native_bytes = AnthropicProvider._measure_anthropic_payload(
-        system_prompt, anthropic_msgs
-    )
+    text_chars, image_count, native_bytes = AnthropicProvider._measure_anthropic_payload(system_prompt, anthropic_msgs)
     try:
         provider._check_resolved_overflow(
             text_chars=text_chars,
@@ -1153,9 +1121,7 @@ async def _proxy_via_anthropic(
                             dtype = getattr(delta, "type", "")
                             if dtype == "input_json_delta":
                                 partial = getattr(delta, "partial_json", "")
-                                position = tool_call_index.get(
-                                    getattr(event, "index", -1)
-                                )
+                                position = tool_call_index.get(getattr(event, "index", -1))
                                 if partial and position is not None:
                                     yield _tool_call_chunk(
                                         effective_model_name,
@@ -1203,23 +1169,15 @@ async def _proxy_via_anthropic(
                                     yield f"data: {json.dumps(chunk)}\n\n"
                     final_msg = await s.get_final_message()
                     stream_cut = answer_was_cut(final_msg)
-                    stream_declined = (
-                        getattr(final_msg, "stop_reason", None) == "refusal"
-                    )
-                    stream_tool_calls = bool(tool_call_index) or (
-                        getattr(final_msg, "stop_reason", None) == "tool_use"
-                    )
+                    stream_declined = getattr(final_msg, "stop_reason", None) == "refusal"
+                    stream_tool_calls = bool(tool_call_index) or (getattr(final_msg, "stop_reason", None) == "tool_use")
                     if final_msg and getattr(final_msg, "usage", None):
                         u = final_msg.usage
                         usage_dict = {
                             "input_tokens": getattr(u, "input_tokens", 0),
                             "output_tokens": getattr(u, "output_tokens", 0),
-                            "cache_creation_input_tokens": getattr(
-                                u, "cache_creation_input_tokens", 0
-                            ),
-                            "cache_read_input_tokens": getattr(
-                                u, "cache_read_input_tokens", 0
-                            ),
+                            "cache_creation_input_tokens": getattr(u, "cache_creation_input_tokens", 0),
+                            "cache_read_input_tokens": getattr(u, "cache_read_input_tokens", 0),
                         }
                 # Final chunk with finish_reason
                 final_chunk = {
@@ -1270,14 +1228,10 @@ async def _proxy_via_anthropic(
                 yield f"data: {_overflow_sse_event(exc)}\n\n"
                 yield "data: [DONE]\n\n"
             except Exception as exc:
-                _end_langfuse_trace(
-                    trace_ctx, error=str(exc), usage=usage_so_far.to_dict() or None
-                )
+                _end_langfuse_trace(trace_ctx, error=str(exc), usage=usage_so_far.to_dict() or None)
                 logger.error("LLM proxy streaming error: %s", format_exception_message(exc), exc_info=True)
                 if _is_non_chat_model_error(exc):
-                    error_data = _chat_model_mismatch_error_detail(
-                        effective_model_name
-                    )
+                    error_data = _chat_model_mismatch_error_detail(effective_model_name)
                 else:
                     error_data = {
                         "error": {
@@ -1318,16 +1272,10 @@ async def _proxy_via_anthropic(
     except Exception as exc:
         _end_langfuse_trace(trace_ctx, error=str(exc))
         logger.error("LLM provider error: %s", format_exception_message(exc), exc_info=True)
-        raise HTTPException(
-            status_code=502, detail="LLM provider error. Please try again."
-        ) from exc
+        raise HTTPException(status_code=502, detail="LLM provider error. Please try again.") from exc
 
     response_dict = _anthropic_response_to_openai(result, effective_model_name)
-    content = (
-        response_dict["choices"][0]["message"]["content"]
-        if response_dict["choices"]
-        else ""
-    )
+    content = response_dict["choices"][0]["message"]["content"] if response_dict["choices"] else ""
     usage_dict = None
     if getattr(result, "usage", None):
         u = result.usage
@@ -1348,9 +1296,7 @@ async def _proxy_via_anthropic(
             usage_dict,
         )
     else:
-        _end_langfuse_trace(
-            trace_ctx, output=content, model=effective_model_name, usage=usage_dict
-        )
+        _end_langfuse_trace(trace_ctx, output=content, model=effective_model_name, usage=usage_dict)
     await _track_model_usage(effective_model_name, user_id=user_id)
     return response_dict
 
@@ -1463,7 +1409,9 @@ async def _proxy_via_provider_chat(
                             "finish_reason": (
                                 "content_filter"
                                 if decline is not None
-                                else "length" if stream_stop.was_cut() else "stop"
+                                else "length"
+                                if stream_stop.was_cut()
+                                else "stop"
                             ),
                         }
                     ],
@@ -1487,9 +1435,7 @@ async def _proxy_via_provider_chat(
                 yield f"data: {_overflow_sse_event(exc)}\n\n"
                 yield "data: [DONE]\n\n"
             except Exception as exc:
-                _end_langfuse_trace(
-                    trace_ctx, error=str(exc), usage=usage_sink.take() or None
-                )
+                _end_langfuse_trace(trace_ctx, error=str(exc), usage=usage_sink.take() or None)
                 logger.error("LLM proxy streaming error: %s", format_exception_message(exc), exc_info=True)
                 error_data = {
                     "error": {
@@ -1550,16 +1496,16 @@ async def _proxy_via_provider_chat(
         if not _model_declined(exc):
             _end_langfuse_trace(trace_ctx, error=str(exc))
             logger.error("LLM provider error: %s", format_exception_message(exc), exc_info=True)
-            raise HTTPException(
-                status_code=502, detail="LLM provider error. Please try again."
-            ) from exc
+            raise HTTPException(status_code=502, detail="LLM provider error. Please try again.") from exc
         decline = exc
         result = ChatResponse(
             content="",
             model=effective_model_name,
             usage=(
-                exc.usage if isinstance(exc, ModelDeclinedError)
-                else exc.declined_usage if isinstance(exc, AllProvidersFailedError)
+                exc.usage
+                if isinstance(exc, ModelDeclinedError)
+                else exc.declined_usage
+                if isinstance(exc, AllProvidersFailedError)
                 else {}
             ),
         )
@@ -1580,9 +1526,7 @@ async def _proxy_via_provider_chat(
                 "index": 0,
                 "message": message,
                 "finish_reason": (
-                    "content_filter"
-                    if decline is not None
-                    else "length" if answer_was_cut(result) else "stop"
+                    "content_filter" if decline is not None else "length" if answer_was_cut(result) else "stop"
                 ),
             }
         ],
@@ -1596,9 +1540,7 @@ async def _proxy_via_provider_chat(
     if decline is not None:
         _end_declined_trace(trace_ctx, decline, usage_dict)
     else:
-        _end_langfuse_trace(
-            trace_ctx, output=content, model=effective_model_name, usage=usage_dict
-        )
+        _end_langfuse_trace(trace_ctx, output=content, model=effective_model_name, usage=usage_dict)
     await _track_model_usage(effective_model_name, user_id=user_id)
     return response_dict
 
@@ -1668,9 +1610,7 @@ async def proxy_chat_completions(
         if explicit_model:
             from app.llm.router import resolve_provider_for_model
 
-            provider, effective_model = await resolve_provider_for_model(
-                db, requested_model, user_id=str(user.id)
-            )
+            provider, effective_model = await resolve_provider_for_model(db, requested_model, user_id=str(user.id))
         else:
             provider, effective_model = await get_llm_for_user(db, user_id=str(user.id))
     except ProviderNotUsableError as exc:
@@ -1702,9 +1642,7 @@ async def proxy_chat_completions(
 
     from app.llm.model_capabilities import build_openai_generation_params
 
-    effective_model_name = (
-        effective_model or getattr(provider, "default_model", None) or "gpt-4o"
-    )
+    effective_model_name = effective_model or getattr(provider, "default_model", None) or "gpt-4o"
     provider_name = getattr(provider, "provider_name", None)
     if not _supports_chat_completions(effective_model_name):
         raise HTTPException(
@@ -1741,11 +1679,7 @@ async def proxy_chat_completions(
     )
 
     # ── Anthropic provider: convert OpenAI → Anthropic → OpenAI ────────
-    if (
-        not _has_openai_sdk(provider)
-        and hasattr(provider, "client")
-        and hasattr(provider.client, "messages")
-    ):
+    if not _has_openai_sdk(provider) and hasattr(provider, "client") and hasattr(provider.client, "messages"):
         # Release the pooled DB connection (checked out at _authenticate_api_key)
         # BEFORE the bridge streams the completion. _proxy_via_anthropic streams
         # token-by-token from provider.client and only uses its own short-lived
@@ -1816,9 +1750,7 @@ async def proxy_chat_completions(
         params["n"] = body.n
 
     # ── Pre-flight context overflow check ────────────────────────────────
-    text_chars, image_count, native_bytes = BaseLLMProvider._measure_oai_payload(
-        raw_messages
-    )
+    text_chars, image_count, native_bytes = BaseLLMProvider._measure_oai_payload(raw_messages)
     try:
         provider._check_resolved_overflow(
             text_chars=text_chars,
@@ -1855,9 +1787,7 @@ async def proxy_chat_completions(
                 )
                 raise http_exc from exc
             logger.error("LLM proxy streaming setup error: %s", format_exception_message(exc), exc_info=True)
-            raise HTTPException(
-                status_code=502, detail="LLM provider error. Please try again."
-            ) from exc
+            raise HTTPException(status_code=502, detail="LLM provider error. Please try again.") from exc
 
         async def _stream() -> AsyncIterator[str]:
             full_content = ""
@@ -1997,9 +1927,7 @@ async def proxy_chat_completions(
             )
             raise http_exc from exc
         logger.error("LLM provider error: %s", format_exception_message(exc), exc_info=True)
-        raise HTTPException(
-            status_code=502, detail="LLM provider error. Please try again."
-        ) from exc
+        raise HTTPException(status_code=502, detail="LLM provider error. Please try again.") from exc
 
     # Return the SDK response directly — fully transparent
     response_dict = result.model_dump(warnings=False)
@@ -2014,14 +1942,10 @@ async def proxy_chat_completions(
             "completion_tokens": getattr(u, "completion_tokens", 0),
             "total_tokens": getattr(u, "total_tokens", 0),
         }
-    if result.choices and (
-        decline := declined_by_filter(result.choices[0], effective_model_name, usage_dict or {})
-    ):
+    if result.choices and (decline := declined_by_filter(result.choices[0], effective_model_name, usage_dict or {})):
         _end_declined_trace(trace_ctx, decline, usage_dict)
     else:
-        _end_langfuse_trace(
-            trace_ctx, output=content, model=effective_model_name, usage=usage_dict
-        )
+        _end_langfuse_trace(trace_ctx, output=content, model=effective_model_name, usage=usage_dict)
     await _track_model_usage(effective_model_name, user_id=str(user.id))
 
     return response_dict
@@ -2081,9 +2005,7 @@ async def proxy_list_models(
         )
 
     if not all_models:
-        raise HTTPException(
-            status_code=503, detail="No LLM providers or agents configured"
-        )
+        raise HTTPException(status_code=503, detail="No LLM providers or agents configured")
 
     return {"object": "list", "data": all_models}
 
@@ -2148,13 +2070,8 @@ async def _handle_agent_request(
     # from headers listed in each integration's scope_config.
     _scope_headers: dict[str, str] = dict(request.headers)
 
-    history = [
-        ChatMessage(role=m.role, content=_extract_text_content(m.content))
-        for m in body.messages[:-1]
-    ]
-    user_message = (
-        _extract_text_content(body.messages[-1].content) if body.messages else ""
-    )
+    history = [ChatMessage(role=m.role, content=_extract_text_content(m.content)) for m in body.messages[:-1]]
+    user_message = _extract_text_content(body.messages[-1].content) if body.messages else ""
 
     # Trace metadata must carry the effective provider so pricing can resolve
     # costs for proxy-agent traces even when the agent inherits defaults.
@@ -2184,11 +2101,7 @@ async def _handle_agent_request(
         source=agent.slug or agent.name,
         model=_agent_model.model,
         input_data=build_trace_input(
-            messages=[
-                {"role": m.role, "content": m.content} for m in body.messages
-            ]
-            if body.messages
-            else None,
+            messages=[{"role": m.role, "content": m.content} for m in body.messages] if body.messages else None,
             tools=getattr(body, "tools", None),
         ),
         agent_id=str(agent.id),
@@ -2230,9 +2143,7 @@ async def _handle_agent_request(
         logger.error(
             "Agent proxy error for user %s, agent %s: %s", user.email, agent_slug, format_exception_message(exc)
         )
-        raise HTTPException(
-            status_code=502, detail="Agent error. Please try again."
-        ) from exc
+        raise HTTPException(status_code=502, detail="Agent error. Please try again.") from exc
 
     _end_langfuse_trace(trace_ctx, output=response_text, model=_agent_model.model)
     # The caller reads the answer: a secret variable value it echoed
@@ -2306,9 +2217,7 @@ async def _get_anthropic_config(
     caller none of them serves is told it is a matter of access (403), which
     an administrator can grant, not of a missing provider.
     """
-    result = await db.execute(
-        select_provider_configs().where(LLMProviderConfig.provider == "anthropic")
-    )
+    result = await db.execute(select_provider_configs().where(LLMProviderConfig.provider == "anthropic"))
     configs = list(result.scalars().all())
     routing = await provider_routing(db, user_id, configs)
     if routing.is_reserved(model_id):
@@ -2424,9 +2333,7 @@ async def proxy_anthropic_messages(
             sys_prompt = body_json.get("system")
             if isinstance(sys_prompt, list):
                 # Anthropic supports system as list of content blocks; join text parts.
-                sys_prompt = "\n".join(
-                    p.get("text", "") for p in sys_prompt if isinstance(p, dict)
-                )
+                sys_prompt = "\n".join(p.get("text", "") for p in sys_prompt if isinstance(p, dict))
             trace_input = build_trace_input(
                 messages=msgs,
                 system_prompt=sys_prompt if isinstance(sys_prompt, str) else None,
@@ -2451,9 +2358,7 @@ async def proxy_anthropic_messages(
         },
     )
 
-    await _track_model_usage(
-        requested_model or "anthropic-unknown", user_id=str(user.id)
-    )
+    await _track_model_usage(requested_model or "anthropic-unknown", user_id=str(user.id))
 
     url = f"{ANTHROPIC_API_BASE}/v1/messages"
 
@@ -2467,16 +2372,12 @@ async def proxy_anthropic_messages(
         except httpx.TimeoutException as exc:
             await client.aclose()
             _end_langfuse_trace(trace_ctx, error="Anthropic API timeout")
-            raise HTTPException(
-                status_code=504, detail="Anthropic API timeout"
-            ) from exc
+            raise HTTPException(status_code=504, detail="Anthropic API timeout") from exc
         except Exception as exc:
             await client.aclose()
             _end_langfuse_trace(trace_ctx, error=str(exc))
             logger.error("Anthropic API error: %s", format_exception_message(exc), exc_info=True)
-            raise HTTPException(
-                status_code=502, detail="Anthropic API error. Please try again."
-            ) from exc
+            raise HTTPException(status_code=502, detail="Anthropic API error. Please try again.") from exc
 
         if upstream.status_code != 200:
             error_body = await upstream.aread()
@@ -2559,9 +2460,7 @@ async def proxy_anthropic_messages(
     except Exception as exc:
         _end_langfuse_trace(trace_ctx, error=str(exc))
         logger.error("Anthropic API error: %s", format_exception_message(exc), exc_info=True)
-        raise HTTPException(
-            status_code=502, detail="Anthropic API error. Please try again."
-        ) from exc
+        raise HTTPException(status_code=502, detail="Anthropic API error. Please try again.") from exc
 
     if resp.status_code == 200:
         output_text = None
@@ -2570,9 +2469,7 @@ async def proxy_anthropic_messages(
         try:
             resp_json = resp.json()
             content_blocks = resp_json.get("content", [])
-            text_parts = [
-                b.get("text", "") for b in content_blocks if b.get("type") == "text"
-            ]
+            text_parts = [b.get("text", "") for b in content_blocks if b.get("type") == "text"]
             if text_parts:
                 output_text = "".join(text_parts)
             u = resp_json.get("usage", {})
@@ -2580,9 +2477,7 @@ async def proxy_anthropic_messages(
                 usage_dict = {
                     "input_tokens": u.get("input_tokens", 0),
                     "output_tokens": u.get("output_tokens", 0),
-                    "cache_creation_input_tokens": u.get(
-                        "cache_creation_input_tokens", 0
-                    ),
+                    "cache_creation_input_tokens": u.get("cache_creation_input_tokens", 0),
                     "cache_read_input_tokens": u.get("cache_read_input_tokens", 0),
                 }
             resp_model = resp_json.get("model", requested_model)
@@ -2635,8 +2530,6 @@ async def proxy_anthropic_count_tokens(
         raise HTTPException(status_code=504, detail="Anthropic API timeout") from exc
     except Exception as exc:
         logger.error("Anthropic API count_tokens error: %s", format_exception_message(exc), exc_info=True)
-        raise HTTPException(
-            status_code=502, detail="Anthropic API error. Please try again."
-        ) from exc
+        raise HTTPException(status_code=502, detail="Anthropic API error. Please try again.") from exc
 
     return _anthropic_response(resp)

@@ -65,9 +65,7 @@ from app.api.v1.settings import (
         ("api.openai.com", True, True),  # needs DNS
     ],
 )
-def test_classify_target_host_decisions(
-    hostname: str, allowed: bool, needs_dns: bool
-) -> None:
+def test_classify_target_host_decisions(hostname: str, allowed: bool, needs_dns: bool) -> None:
     result_allowed, _reason, result_needs_dns = _classify_target_host(hostname)
     assert result_allowed is allowed
     assert result_needs_dns is needs_dns
@@ -80,9 +78,7 @@ def test_classify_target_host_decisions(
 
 def _addr_info(ips: list[str]) -> list[tuple]:
     """Build a fake ``getaddrinfo`` return value for the given IPs."""
-    return [
-        (socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 0)) for ip in ips
-    ]
+    return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 0)) for ip in ips]
 
 
 def test_is_public_target_host_resolves_public_ip() -> None:
@@ -158,9 +154,7 @@ async def test_is_public_target_host_async_uses_loop_resolver() -> None:
 
     loop = asyncio.get_running_loop()
     with patch.object(loop, "getaddrinfo", side_effect=fake_getaddrinfo):
-        allowed, reason = await _is_public_target_host_async(
-            "api.example.com"
-        )
+        allowed, reason = await _is_public_target_host_async("api.example.com")
     assert allowed is True
     assert reason is None
 
@@ -172,9 +166,7 @@ async def test_is_public_target_host_async_blocks_private() -> None:
 
     loop = asyncio.get_running_loop()
     with patch.object(loop, "getaddrinfo", side_effect=fake_getaddrinfo):
-        allowed, reason = await _is_public_target_host_async(
-            "intranet.example.com"
-        )
+        allowed, reason = await _is_public_target_host_async("intranet.example.com")
     assert allowed is False
     assert reason is not None
 
@@ -215,9 +207,7 @@ async def test_normalize_probe_base_url_missing_base_url() -> None:
 
 @pytest.mark.asyncio
 async def test_normalize_probe_base_url_rejects_bad_scheme() -> None:
-    base_url, reason = await _normalize_probe_base_url(
-        "key||ftp://evil.example.com"
-    )
+    base_url, reason = await _normalize_probe_base_url("key||ftp://evil.example.com")
     assert base_url is None
     assert reason is not None
     assert "scheme" in reason.lower()
@@ -225,9 +215,7 @@ async def test_normalize_probe_base_url_rejects_bad_scheme() -> None:
 
 @pytest.mark.asyncio
 async def test_normalize_probe_base_url_rejects_userinfo() -> None:
-    base_url, reason = await _normalize_probe_base_url(
-        "key||https://user:pass@example.com"
-    )
+    base_url, reason = await _normalize_probe_base_url("key||https://user:pass@example.com")
     assert base_url is None
     assert reason is not None
     assert "userinfo" in reason.lower()
@@ -239,9 +227,7 @@ async def test_normalize_probe_base_url_strips_fragment_and_query() -> None:
         "app.api.v1.settings._is_public_target_host_async",
         new=AsyncMock(return_value=(True, None)),
     ):
-        base_url, reason = await _normalize_probe_base_url(
-            "key||https://api.example.com/v1?token=x#frag/"
-        )
+        base_url, reason = await _normalize_probe_base_url("key||https://api.example.com/v1?token=x#frag/")
     assert reason is None
     assert base_url == "https://api.example.com/v1"
 
@@ -252,9 +238,7 @@ async def test_normalize_probe_base_url_propagates_ssrf_reason() -> None:
         "app.api.v1.settings._is_public_target_host_async",
         new=AsyncMock(return_value=(False, "Local/private hostnames blocked.")),
     ):
-        base_url, reason = await _normalize_probe_base_url(
-            "key||https://localhost:11434/v1"
-        )
+        base_url, reason = await _normalize_probe_base_url("key||https://localhost:11434/v1")
     assert base_url is None
     assert reason == "Local/private hostnames blocked."
 
@@ -275,9 +259,7 @@ def test_build_probe_candidates_descends_by_halving() -> None:
 
 
 def test_build_probe_candidates_respects_floor() -> None:
-    candidates = _build_probe_candidates(
-        max_probe=200, min_probe=64, floor_probe=64
-    )
+    candidates = _build_probe_candidates(max_probe=200, min_probe=64, floor_probe=64)
     assert candidates[0] >= 64
     assert candidates[-1] >= 64
 
@@ -302,9 +284,7 @@ def test_build_probe_candidates_includes_lower_bound() -> None:
         (3072, [3072, 2048, 1024, 512, 256]),
     ],
 )
-def test_suggest_smaller_dimensions_matches_expected(
-    detected: int, expected: list[int]
-) -> None:
+def test_suggest_smaller_dimensions_matches_expected(detected: int, expected: list[int]) -> None:
     assert _suggest_smaller_dimensions(detected) == expected
 
 
@@ -347,16 +327,17 @@ async def test_probe_connection_accepts_embed_route() -> None:
                 return _Resp(422)
             return _Resp(404)
 
-    with patch(
-        "app.api.v1.settings._normalize_probe_base_url",
-        new=AsyncMock(return_value=("https://embedder.example.com", None)),
-    ), patch(
-        "app.api.v1.settings.httpx.AsyncClient",
-        return_value=_Client(),
+    with (
+        patch(
+            "app.api.v1.settings._normalize_probe_base_url",
+            new=AsyncMock(return_value=("https://embedder.example.com", None)),
+        ),
+        patch(
+            "app.api.v1.settings.httpx.AsyncClient",
+            return_value=_Client(),
+        ),
     ):
-        ok, message = await _probe_openai_compatible_connection(
-            "none||https://embedder.example.com"
-        )
+        ok, message = await _probe_openai_compatible_connection("none||https://embedder.example.com")
 
     assert ok is True
     assert "/embed" in message
@@ -417,9 +398,7 @@ def _single_capability_providers() -> list[tuple[str, str]]:
     from app.llm.router import PROVIDER_MAP
 
     return sorted(
-        (name, cls.only_capability)
-        for name, cls in PROVIDER_MAP.items()
-        if getattr(cls, "only_capability", None)
+        (name, cls.only_capability) for name, cls in PROVIDER_MAP.items() if getattr(cls, "only_capability", None)
     )
 
 
@@ -428,9 +407,7 @@ def _single_capability_providers() -> list[tuple[str, str]]:
     _single_capability_providers(),
     ids=[name for name, _capability in _single_capability_providers()],
 )
-def test_a_single_capability_provider_can_be_validated_for_its_capability(
-    provider: str, capability: str
-) -> None:
+def test_a_single_capability_provider_can_be_validated_for_its_capability(provider: str, capability: str) -> None:
     """The Add Provider dialog validates such a provider for its own capability
     (``SINGLE_CAPABILITY_PROVIDERS``): a capability the request schema refuses
     makes the provider impossible to add."""
@@ -440,9 +417,7 @@ def test_a_single_capability_provider_can_be_validated_for_its_capability(
     assert body.capability == capability
 
 
-def _validate_route(
-    monkeypatch: pytest.MonkeyPatch, provider_cls: type, name: str = "elevenlabs"
-) -> TestClient:
+def _validate_route(monkeypatch: pytest.MonkeyPatch, provider_cls: type, name: str = "elevenlabs") -> TestClient:
     from types import SimpleNamespace
 
     from app.api.deps import require_admin, require_ai_enabled
@@ -592,7 +567,11 @@ def test_a_gateway_with_a_token_has_it_redacted_and_no_jwks_hint(monkeypatch: py
     token = "secret-gateway-token-123"
     response = _validate_route(monkeypatch, _fails_discovery(f"401 bad token {token}"), "filigran_gateway").post(
         "/api/v1/settings/llm-providers/validate",
-        json={"provider": "filigran_gateway", "api_key": f"https://gw.example.com||||{token}", "capability": "reasoning"},
+        json={
+            "provider": "filigran_gateway",
+            "api_key": f"https://gw.example.com||||{token}",
+            "capability": "reasoning",
+        },
     )
 
     message = response.json()["message"]

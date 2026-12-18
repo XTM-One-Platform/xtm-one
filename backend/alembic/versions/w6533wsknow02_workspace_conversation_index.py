@@ -43,8 +43,7 @@ def _has_table(conn) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": _TABLE},
         ).scalar()
@@ -83,17 +82,11 @@ def upgrade() -> None:
             )
             """
         )
-        op.execute(
-            f"CREATE INDEX IF NOT EXISTS ix_workspace_conversation_indexes_workspace "
-            f"ON {_TABLE} (workspace_id)"
-        )
+        op.execute(f"CREATE INDEX IF NOT EXISTS ix_workspace_conversation_indexes_workspace ON {_TABLE} (workspace_id)")
     if not _has_column(conn):
         terminate_lock_holders(conn, "platform_settings")
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS {_COLUMN} "
-            "INTEGER NOT NULL DEFAULT 30"
-        )
+        op.execute(f"ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS {_COLUMN} INTEGER NOT NULL DEFAULT 30")
 
 
 def downgrade() -> None:

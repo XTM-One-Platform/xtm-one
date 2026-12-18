@@ -193,28 +193,20 @@ def _declare_schemes(
     if requested is not None:
         result[SUPPORTED_SCHEMES_KEY] = requested
     elif SUPPORTED_SCHEMES_KEY not in result:
-        result[SUPPORTED_SCHEMES_KEY] = derived_supported_schemes(theme_config or {}, result) or list(
-            THEME_SCHEMES
-        )
+        result[SUPPORTED_SCHEMES_KEY] = derived_supported_schemes(theme_config or {}, result) or list(THEME_SCHEMES)
     return result
 
 
 def _describe(container: TemplateContainer, *, asset_count: int | None = None) -> str:
     """Compact read-back so the agent can quote the result to the user."""
-    bits = [
-        f"**{container.name}** (template_id: `{container.id}`, "
-        f"kind: {container.kind})"
-    ]
+    bits = [f"**{container.name}** (template_id: `{container.id}`, kind: {container.kind})"]
     if container.aspect_ratio:
         bits.append(f"  - aspect ratio: {container.aspect_ratio}")
     if container.tags:
         bits.append(f"  - tags: {', '.join(container.tags)}")
     theme_config = container.theme_config or {}
     if theme_config:
-        bits.append(
-            "  - theme config: "
-            + ", ".join(f"{k}={v}" for k, v in sorted(theme_config.items()))
-        )
+        bits.append("  - theme config: " + ", ".join(f"{k}={v}" for k, v in sorted(theme_config.items())))
     # The deck themes this design can dress a deck in: the template's
     # own declaration, the same list the deck editor restricts its
     # theme picker to.
@@ -233,11 +225,7 @@ def _describe(container: TemplateContainer, *, asset_count: int | None = None) -
         bits.append(f"  - assets: {asset_count}")
     bits.append(
         "  - visibility: "
-        + (
-            "company-managed (visible org-wide)"
-            if container.is_company_managed
-            else "private to its owner"
-        )
+        + ("company-managed (visible org-wide)" if container.is_company_managed else "private to its owner")
     )
     return "\n".join(bits)
 
@@ -266,9 +254,7 @@ def build_template_authoring_tools(
         user_uuid = safe_uuid(acting_user_id) if acting_user_id else None
         if user_uuid is None:
             return None
-        result = await db_session.execute(
-            select(UserModel).where(UserModel.id == user_uuid)
-        )
+        result = await db_session.execute(select(UserModel).where(UserModel.id == user_uuid))
         return result.scalar_one_or_none()
 
     async def _writable(
@@ -288,8 +274,7 @@ def build_template_authoring_tools(
         target = (template_id or "").strip()
         if safe_uuid(target) is None:
             return None, (
-                "Error: template_id must be the UUID of a template container "
-                "(use search_templates to find one)."
+                "Error: template_id must be the UUID of a template container (use search_templates to find one)."
             )
         try:
             container = await get_manageable_entity(
@@ -366,17 +351,11 @@ def build_template_authoring_tools(
         if schemes_err:
             return f"Error: {schemes_err}."
 
-        accepted_config, config_problems = validate_theme_config(
-            config_raw, kind=clean_kind
-        )
-        clean_layouts, layout_problems = validate_layouts(
-            layouts_raw, kind=clean_kind
-        )
+        accepted_config, config_problems = validate_theme_config(config_raw, kind=clean_kind)
+        clean_layouts, layout_problems = validate_layouts(layouts_raw, kind=clean_kind)
         # A palette for the other colour scheme rides in extra_metadata and is
         # held to the same contract as theme_config.
-        metadata_raw, variant_problems = validate_theme_variants(
-            metadata_raw, kind=clean_kind
-        )
+        metadata_raw, variant_problems = validate_theme_variants(metadata_raw, kind=clean_kind)
         # The schemes the template supports are DECLARED: the tool's
         # parameter, else what the metadata already says, else pinned from the
         # palettes so no new template relies on the legacy luminance fallback.
@@ -406,10 +385,7 @@ def build_template_authoring_tools(
         if problems:
             return _problem_block(
                 problems,
-                headline=(
-                    "The template was NOT created. Fix these and call the tool "
-                    "again:"
-                ),
+                headline=("The template was NOT created. Fix these and call the tool again:"),
             )
 
         try:
@@ -422,9 +398,7 @@ def build_template_authoring_tools(
                     name=clean_name[:200],
                     description=(description or "").strip() or None,
                     kind=clean_kind,
-                    tags=normalize_tags(
-                        [t.strip() for t in (tags or "").split(",") if t.strip()]
-                    ),
+                    tags=normalize_tags([t.strip() for t in (tags or "").split(",") if t.strip()]),
                     theme_config=accepted_config,
                     aspect_ratio=(aspect_ratio or "").strip() or None,
                     layouts=clean_layouts,
@@ -443,9 +417,7 @@ def build_template_authoring_tools(
                     entity_type="template_container",
                     entity_id=container.id,
                     entity_name=container.name,
-                    summary=(
-                        f"Agent created template container '{container.name}'"
-                    ),
+                    summary=(f"Agent created template container '{container.name}'"),
                     details={
                         "kind": container.kind,
                         "theme": container.theme,
@@ -523,12 +495,8 @@ def build_template_authoring_tools(
             async with async_session() as db_session:
                 actor = await _load_actor(db_session)
                 if actor is None:
-                    return (
-                        "Error: templates can only be edited by a signed-in user."
-                    )
-                container, refusal = await _writable(
-                    db_session, actor, template_id, action="edit"
-                )
+                    return "Error: templates can only be edited by a signed-in user."
+                container, refusal = await _writable(db_session, actor, template_id, action="edit")
                 if container is None:
                     return refusal or "Error: template not found."
 
@@ -549,15 +517,11 @@ def build_template_authoring_tools(
                 problems: list[str] = []
                 accepted_config = None
                 if config_raw is not None:
-                    accepted_config, config_problems = validate_theme_config(
-                        config_raw, kind=target_kind
-                    )
+                    accepted_config, config_problems = validate_theme_config(config_raw, kind=target_kind)
                     problems += config_problems
                 clean_layouts = None
                 if layouts_raw is not None:
-                    clean_layouts, layout_problems = validate_layouts(
-                        layouts_raw, kind=target_kind
-                    )
+                    clean_layouts, layout_problems = validate_layouts(layouts_raw, kind=target_kind)
                     problems += layout_problems
                 if requested_schemes is not None and not has_color_schemes(target_kind):
                     problems.append(
@@ -587,15 +551,11 @@ def build_template_authoring_tools(
                         # this call wrote metadata or a scheme; a kind change
                         # alone keeps them as the REST update does - the two
                         # kind-dependent keys below drop, they never refuse.
-                        metadata_raw, variant_problems = validate_theme_variants(
-                            metadata_raw, kind=target_kind
-                        )
+                        metadata_raw, variant_problems = validate_theme_variants(metadata_raw, kind=target_kind)
                         problems += variant_problems
                     if requested_schemes is not None:
                         metadata_raw = {**metadata_raw, SUPPORTED_SCHEMES_KEY: requested_schemes}
-                    metadata_raw, scheme_problems = validate_supported_schemes(
-                        metadata_raw, kind=target_kind
-                    )
+                    metadata_raw, scheme_problems = validate_supported_schemes(metadata_raw, kind=target_kind)
                     problems += scheme_problems
                     metadata_raw, chrome_problems = validate_chrome(metadata_raw, kind=target_kind)
                     problems += chrome_problems
@@ -617,10 +577,7 @@ def build_template_authoring_tools(
                 if problems:
                     return _problem_block(
                         problems,
-                        headline=(
-                            f"`{container.name}` was NOT modified. Fix these and "
-                            "call the tool again:"
-                        ),
+                        headline=(f"`{container.name}` was NOT modified. Fix these and call the tool again:"),
                     )
 
                 changed: list[str] = []
@@ -634,9 +591,7 @@ def build_template_authoring_tools(
                     container.kind = target_kind
                     changed.append("kind")
                 if (tags or "").strip():
-                    container.tags = normalize_tags(
-                        [t.strip() for t in tags.split(",") if t.strip()]
-                    )
+                    container.tags = normalize_tags([t.strip() for t in tags.split(",") if t.strip()])
                     changed.append("tags")
                 if accepted_config is not None:
                     container.theme_config = accepted_config
@@ -688,9 +643,7 @@ def build_template_authoring_tools(
                     entity_type="template_container",
                     entity_id=container.id,
                     entity_name=container.name,
-                    summary=(
-                        f"Agent updated template container '{container.name}'"
-                    ),
+                    summary=(f"Agent updated template container '{container.name}'"),
                     details={
                         "fields": changed,
                         "kind": container.kind,
@@ -705,9 +658,7 @@ def build_template_authoring_tools(
                 await db_session.commit()
                 await db_session.refresh(container)
                 counts = await count_assets_by_container(db_session, [container.id])
-                readback = _describe(
-                    container, asset_count=counts.get(str(container.id), 0)
-                )
+                readback = _describe(container, asset_count=counts.get(str(container.id), 0))
                 shared = container.is_company_managed
         except Exception as exc:
             logger.error(
@@ -746,19 +697,13 @@ def build_template_authoring_tools(
             async with async_session() as db_session:
                 actor = await _load_actor(db_session)
                 if actor is None:
-                    return (
-                        "Error: templates can only be deleted by a signed-in user."
-                    )
-                container, refusal = await _writable(
-                    db_session, actor, template_id, action="delete"
-                )
+                    return "Error: templates can only be deleted by a signed-in user."
+                container, refusal = await _writable(db_session, actor, template_id, action="delete")
                 if container is None:
                     return refusal or "Error: template not found."
 
                 name = container.name
-                removed = await delete_file_attachments(
-                    db_session, template_container_id=container.id
-                )
+                removed = await delete_file_attachments(db_session, template_container_id=container.id)
                 await log_audit(
                     db_session,
                     user=actor,
@@ -829,19 +774,12 @@ def build_template_authoring_tools(
             async with async_session() as db_session:
                 actor = await _load_actor(db_session)
                 if actor is None:
-                    return (
-                        "Error: template assets can only be bound by a "
-                        "signed-in user."
-                    )
-                container, refusal = await _writable(
-                    db_session, actor, template_id, action="edit"
-                )
+                    return "Error: template assets can only be bound by a signed-in user."
+                container, refusal = await _writable(db_session, actor, template_id, action="edit")
                 if container is None:
                     return refusal or "Error: template not found."
 
-                result = await db_session.execute(
-                    select(FileAttachment).where(FileAttachment.id == source_id)
-                )
+                result = await db_session.execute(select(FileAttachment).where(FileAttachment.id == source_id))
                 source = result.scalar_one_or_none()
 
                 # The download-authorization contract, enforced verbatim: a file
@@ -864,10 +802,7 @@ def build_template_authoring_tools(
 
                 existing = await load_assets(db_session, container.id)
                 if any(a.id == source.id for a in existing):
-                    return (
-                        f"File `{file_id}` is already an asset of "
-                        f"**{container.name}**."
-                    )
+                    return f"File `{file_id}` is already an asset of **{container.name}**."
                 if len(existing) >= MAX_ASSETS_PER_CONTAINER:
                     return (
                         f"Error: **{container.name}** already holds the maximum "
@@ -921,10 +856,7 @@ def build_template_authoring_tools(
                     entity_type="template_container",
                     entity_id=container.id,
                     entity_name=container.name,
-                    summary=(
-                        f"Agent attached asset '{source.filename}' to template "
-                        f"container '{container.name}'"
-                    ),
+                    summary=(f"Agent attached asset '{source.filename}' to template container '{container.name}'"),
                     details={
                         "asset_id": str(asset.id),
                         "asset_role": role,
@@ -972,13 +904,8 @@ def build_template_authoring_tools(
             async with async_session() as db_session:
                 actor = await _load_actor(db_session)
                 if actor is None:
-                    return (
-                        "Error: template assets can only be removed by a "
-                        "signed-in user."
-                    )
-                container, refusal = await _writable(
-                    db_session, actor, template_id, action="edit"
-                )
+                    return "Error: template assets can only be removed by a signed-in user."
+                container, refusal = await _writable(db_session, actor, template_id, action="edit")
                 if container is None:
                     return refusal or "Error: template not found."
 
@@ -989,8 +916,7 @@ def build_template_authoring_tools(
                 asset = next((a for a in assets if a.id == target), None)
                 if asset is None:
                     return (
-                        f"Error: **{container.name}** has no asset "
-                        f"`{asset_id}`. Call get_template to list its assets."
+                        f"Error: **{container.name}** has no asset `{asset_id}`. Call get_template to list its assets."
                     )
 
                 filename = asset.filename
@@ -1002,10 +928,7 @@ def build_template_authoring_tools(
                     entity_type="template_container",
                     entity_id=container.id,
                     entity_name=container.name,
-                    summary=(
-                        f"Agent detached asset '{filename}' from template "
-                        f"container '{container.name}'"
-                    ),
+                    summary=(f"Agent detached asset '{filename}' from template container '{container.name}'"),
                     details={
                         "asset_id": str(target),
                         "filename": filename,
@@ -1055,10 +978,7 @@ def build_template_authoring_tools(
 
         container_id = safe_uuid((template_id or "").strip())
         if container_id is None:
-            return (
-                "Error: template_id must be the UUID of a template container "
-                "(use search_templates to find one)."
-            )
+            return "Error: template_id must be the UUID of a template container (use search_templates to find one)."
         deck_id = None
         if (presentation_id or "").strip():
             deck_id = safe_uuid(presentation_id.strip())
@@ -1079,17 +999,9 @@ def build_template_authoring_tools(
         try:
             async with async_session() as db_session:
                 user_uuid = safe_uuid(acting_user_id) if acting_user_id else None
-                group_ids = (
-                    await get_user_group_ids(db_session, user_uuid)
-                    if user_uuid is not None
-                    else []
-                )
-                query = select(Container).where(
-                    caller_visible_filter(Container, user_uuid, group_ids)
-                )
-                result = await db_session.execute(
-                    query.where(Container.id == container_id)
-                )
+                group_ids = await get_user_group_ids(db_session, user_uuid) if user_uuid is not None else []
+                query = select(Container).where(caller_visible_filter(Container, user_uuid, group_ids))
+                result = await db_session.execute(query.where(Container.id == container_id))
                 container = result.scalar_one_or_none()
                 if container is None:
                     return (
@@ -1102,27 +1014,16 @@ def build_template_authoring_tools(
                 deck_template_id = None
                 if deck_id is not None:
                     if user_uuid is None:
-                        return (
-                            "Error: decks are only readable by a signed-in user."
-                        )
+                        return "Error: decks are only readable by a signed-in user."
                     # Checking a deck against a template is a READ: a deck
                     # shared with the user (even read-only) qualifies.
-                    loaded_deck = await load_visible_presentation(
-                        db_session, deck_id, user_id=user_uuid
-                    )
+                    loaded_deck = await load_visible_presentation(db_session, deck_id, user_id=user_uuid)
                     if loaded_deck is None:
-                        return (
-                            f"No presentation `{presentation_id}` you can access "
-                            "was found."
-                        )
+                        return f"No presentation `{presentation_id}` you can access was found."
                     deck, _deck_group_ids = loaded_deck
                     deck_spec = deck.spec or {}
                     deck_label = f"deck **{deck.title}**"
-                    deck_template_id = (
-                        str(deck.template_container_id)
-                        if deck.template_container_id
-                        else None
-                    )
+                    deck_template_id = str(deck.template_container_id) if deck.template_container_id else None
 
                 container_name = container.name
                 container_kind = container.kind
@@ -1140,13 +1041,9 @@ def build_template_authoring_tools(
 
         # ── the template's own definition ────────────────────────────────────
         problems: list[str] = []
-        _, config_problems = validate_theme_config(
-            container_config, kind=container_kind
-        )
+        _, config_problems = validate_theme_config(container_config, kind=container_kind)
         problems += config_problems
-        _, layout_problems = validate_layouts(
-            container_layouts, kind=container_kind
-        )
+        _, layout_problems = validate_layouts(container_layouts, kind=container_kind)
         problems += layout_problems
         # The second palette and the scheme declaration are held to the
         # same contract the write paths enforce, so a row that predates them
@@ -1192,15 +1089,10 @@ def build_template_authoring_tools(
                     if template_ok
                     else _problem_block(problems, headline="Template problems:")
                 )
-                return (
-                    f"{preamble}\n\n"
-                    f"{deck_label} is not a valid presentation spec:\n{exc}"
-                )
+                return f"{preamble}\n\n{deck_label} is not a valid presentation spec:\n{exc}"
 
             advertised = {
-                str(item.get("id"))
-                for item in container_layouts
-                if isinstance(item, dict) and item.get("id")
+                str(item.get("id")) for item in container_layouts if isinstance(item, dict) and item.get("id")
             }
             # validate_spec refused every layout outside SLIDE_LAYOUTS and
             # upgraded the retired v1 ones, so each slide below wears
@@ -1236,10 +1128,7 @@ def build_template_authoring_tools(
                 if deck_spec is not None
                 else f"Template **{container_name}** is valid"
             )
-            return (
-                f"{scope}: every theme_config key is honoured by the renderer "
-                "and every layout id exists."
-            )
+            return f"{scope}: every theme_config key is honoured by the renderer and every layout id exists."
         return _problem_block(
             problems,
             headline=(
@@ -1261,9 +1150,7 @@ def build_template_authoring_tools(
     # description is the only place the model learns what a valid theme key or
     # layout id is, so it has to come from the code that enforces them.
     theme_keys = ", ".join(THEME_CONFIG_KEYS)
-    report_only_keys = ", ".join(
-        k for k in REPORT_THEME_CONFIG_KEYS if k not in THEME_CONFIG_KEYS
-    )
+    report_only_keys = ", ".join(k for k in REPORT_THEME_CONFIG_KEYS if k not in THEME_CONFIG_KEYS)
     layout_ids = ", ".join(SLIDE_LAYOUTS)
     block_ids = ", ".join(REPORT_BLOCKS)
     roles_hint = ", ".join(ASSET_ROLES)
@@ -1331,8 +1218,7 @@ def build_template_authoring_tools(
         "aspect_ratio": {
             "type": "string",
             "description": (
-                "Slide aspect ratio. A presentation template must use one of: "
-                f"{', '.join(PRESENTATION_ASPECT_RATIOS)}."
+                f"Slide aspect ratio. A presentation template must use one of: {', '.join(PRESENTATION_ASPECT_RATIOS)}."
             ),
         },
         "layouts": {
@@ -1485,8 +1371,7 @@ def build_template_authoring_tools(
                     "file_id": {
                         "type": "string",
                         "description": (
-                            "UUID of an existing platform file. You must have "
-                            "seen this id — never guess one."
+                            "UUID of an existing platform file. You must have seen this id — never guess one."
                         ),
                     },
                     "asset_role": {
@@ -1556,16 +1441,12 @@ def build_template_authoring_tools(
                     },
                     "presentation_id": {
                         "type": "string",
-                        "description": (
-                            "Optional UUID of a saved deck to check against the "
-                            "template."
-                        ),
+                        "description": ("Optional UUID of a saved deck to check against the template."),
                     },
                     "spec": {
                         "type": "object",
                         "description": (
-                            "Optional unsaved deck spec ({title, slides, …}) to "
-                            "check instead of a saved deck."
+                            "Optional unsaved deck spec ({title, slides, …}) to check instead of a saved deck."
                         ),
                     },
                 },

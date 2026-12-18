@@ -100,7 +100,9 @@ class BlobCache:
     def path_for(self, workspace_id: uuid.UUID, sha256: str) -> str:
         return os.path.join(self.root, str(workspace_id), sha256)
 
-    async def ensure(self, session: WorkspaceSession, workspace_id: uuid.UUID, entry: ManifestEntry) -> tuple[str, bool]:
+    async def ensure(
+        self, session: WorkspaceSession, workspace_id: uuid.UUID, entry: ManifestEntry
+    ) -> tuple[str, bool]:
         """The cached file of *entry*'s content, downloaded when missing; ``(path, downloaded)``."""
         path = self.path_for(workspace_id, entry.sha256)
         lock = self._locks.setdefault(path, asyncio.Lock())
@@ -246,9 +248,7 @@ async def materialize(
 
         await asyncio.gather(*(_one(entry) for entry in todo))
         if cache.enabled:
-            await asyncio.to_thread(
-                cache.evict, {cache.path_for(record.id, e.sha256) for e in entries.values()}
-            )
+            await asyncio.to_thread(cache.evict, {cache.path_for(record.id, e.sha256) for e in entries.values()})
     metrics.observe_sync("materialize", time.monotonic() - started)
     return snapshot
 

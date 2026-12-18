@@ -38,9 +38,7 @@ async def test_get_planhat_company_rejects_missing_or_placeholder_id(company_id)
     build_tools("fake-token", executor)
     get_company_fn = _get_registered_fn(executor, "get_planhat_company")
 
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         result = await get_company_fn(company_id=company_id)
 
     mock_req.assert_not_called()
@@ -57,9 +55,7 @@ async def test_get_planhat_company_strips_id_before_request():
     get_company_fn = _get_registered_fn(executor, "get_planhat_company")
 
     payload = {"_id": "56e911619f2ff04215515515", "name": "Acme", "status": "customer"}
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json=payload), None)
         result = await get_company_fn(company_id="  56e911619f2ff04215515515  ")
 
@@ -76,13 +72,8 @@ async def test_get_planhat_company_propagates_provider_not_found():
     build_tools("fake-token", executor)
     get_company_fn = _get_registered_fn(executor, "get_planhat_company")
 
-    err = (
-        "Error: Planhat resource not found while trying to get company. "
-        "Detail: No such company profile"
-    )
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    err = "Error: Planhat resource not found while trying to get company. Detail: No such company profile"
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (None, err)
         result = await get_company_fn(company_id="missing-company")
 
@@ -107,9 +98,7 @@ async def test_planhat_sibling_lookups_reject_invalid_id(
     build_tools("fake-token", executor)
     lookup_fn = _get_registered_fn(executor, tool_name)
 
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         result = await lookup_fn(**{kwarg: bad_id})
 
     mock_req.assert_not_called()
@@ -125,9 +114,7 @@ async def test_planhat_sibling_lookups_reject_invalid_id(
     ],
 )
 @pytest.mark.asyncio
-async def test_planhat_sibling_lookups_strip_id_before_request(
-    tool_name: str, kwarg: str, path_prefix: str
-):
+async def test_planhat_sibling_lookups_strip_id_before_request(tool_name: str, kwarg: str, path_prefix: str):
     """The enduser/ticket lookups also trim whitespace before building the URL."""
     executor = MagicMock()
     executor.register = MagicMock()
@@ -135,9 +122,7 @@ async def test_planhat_sibling_lookups_strip_id_before_request(
     lookup_fn = _get_registered_fn(executor, tool_name)
 
     entity_id = "58e57392c9437d10624593fd"
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json={"_id": entity_id}), None)
         result = await lookup_fn(**{kwarg: f"  {entity_id}  "})
 

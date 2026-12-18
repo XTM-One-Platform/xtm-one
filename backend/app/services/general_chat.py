@@ -179,9 +179,7 @@ async def run_general_chat(
         try:
             await on_event({"status": "preparing", "phase": phase})
         except Exception:
-            logger.debug(
-                "preparing event emit failed (phase=%s)", phase, exc_info=True
-            )
+            logger.debug("preparing event emit failed (phase=%s)", phase, exc_info=True)
 
     # ── Agentic metering (execution telemetry + quota) ───────────────────
     # Shared helper (see agent_chat.py): counts the execution and checks +
@@ -193,9 +191,7 @@ async def run_general_chat(
     # ``_quota_out`` captures the outcome (actions charged + reason) so the
     # trace root can carry the platform-action consumption for observability.
     _quota_out: dict = quota_out if quota_out is not None else {}
-    _quota_refusal = await enforce_agentic_quota(
-        db, user_id, source=SOURCE_GENERAL_CHAT, quota_out=_quota_out
-    )
+    _quota_refusal = await enforce_agentic_quota(db, user_id, source=SOURCE_GENERAL_CHAT, quota_out=_quota_out)
     if _quota_refusal:
         return (_quota_refusal, None)
     await announce_agentic_action(on_event, _quota_out)
@@ -223,9 +219,7 @@ async def run_general_chat(
     # under load. The per-turn cost of the two serial SELECTs is
     # 10–30 ms on slow links; not worth the correctness risk.
     ga_result = await db.execute(select(GeneralAssistantConfig).limit(1))
-    user_result = await db.execute(
-        select(User).where(User.id == uuid.UUID(user_id))
-    )
+    user_result = await db.execute(select(User).where(User.id == uuid.UUID(user_id)))
     ga_config = ga_result.scalar_one_or_none()
     user_record = user_result.scalar_one_or_none()
 
@@ -238,22 +232,16 @@ async def run_general_chat(
     ga_kb_ids = (ga_config.knowledge_base_ids or []) if ga_config else []
     ga_mcp_ids = (ga_config.mcp_server_ids or []) if ga_config else []
     ga_custom_tool_ids = (ga_config.custom_tool_ids or []) if ga_config else []
-    ga_integration_bindings: dict[str, list[str]] = (
-        (ga_config.integration_bindings or {}) if ga_config else {}
-    )
+    ga_integration_bindings: dict[str, list[str]] = (ga_config.integration_bindings or {}) if ga_config else {}
     ga_handover_ids = (ga_config.handover_agent_ids or []) if ga_config else []
     ga_handover_type_map: dict[str, str] = {
         str(agent_id): general_assistant_handover_type(handover_type)
-        for agent_id, handover_type in (
-            (ga_config.handover_types or {}) if ga_config else {}
-        ).items()
+        for agent_id, handover_type in ((ga_config.handover_types or {}) if ga_config else {}).items()
     }
     ga_builtin_tool_ids = general_assistant_builtin_tool_ids(
         ga_config.builtin_tool_ids if ga_config else None, user_record
     )
-    ga_max_iterations: int = (
-        ga_config.max_iterations if ga_config else DEFAULT_MAX_ITERATIONS
-    )
+    ga_max_iterations: int = ga_config.max_iterations if ga_config else DEFAULT_MAX_ITERATIONS
     # Platform wait bounds for the ``wait`` primitive, read from the
     # platform AI settings, not from the General Assistant row — the
     # loop offers the tool itself; this only tells it how long a pause may
@@ -359,9 +347,7 @@ async def run_general_chat(
         if withheld_integration_bindings and unavailable_integrations_out is not None:
             from app.services.integration_credentials import unavailable_integrations_notice
 
-            unavailable_integrations_out.extend(
-                unavailable_integrations_notice(withheld_integration_bindings)
-            )
+            unavailable_integrations_out.extend(unavailable_integrations_notice(withheld_integration_bindings))
 
     if session_mcp_server_ids is not None:
         ga_mcp_ids = session_mcp_server_ids
@@ -369,12 +355,7 @@ async def run_general_chat(
         ga_kb_ids = session_knowledge_base_ids
 
     # ── Resolve LLM: GA model is enforced by admin settings ─────────
-    if (
-        prebuilt_llm is not None
-        and ga_provider is None
-        and ga_provider_id is None
-        and ga_model is None
-    ):
+    if prebuilt_llm is not None and ga_provider is None and ga_provider_id is None and ga_model is None:
         # LLM-resolution reuse (P3.3): the chat layer
         # already resolved the plain user LLM for conversation compaction
         # this turn; without GA provider/model overrides the resolution is
@@ -403,9 +384,7 @@ async def run_general_chat(
         turn_workspace_knowledge,
     )
 
-    ws_knowledge = await turn_workspace_knowledge(
-        db, user_id=user_id, conversation_id=conversation_id
-    )
+    ws_knowledge = await turn_workspace_knowledge(db, user_id=user_id, conversation_id=conversation_id)
     ws_sources = None
     if ws_knowledge is not None:
         ws_sources = await turn_sources(db, ws_knowledge, llm=llm, model=resolved_model)
@@ -585,9 +564,7 @@ async def run_general_chat(
     if "web_fetch" in ga_builtin_tool_ids:
         from app.services.builtin_tools import build_web_fetch_tool
 
-        wf_defs, wf_exec = build_web_fetch_tool(
-            db=db, user_id=user_id, conversation_id=conversation_id
-        )
+        wf_defs, wf_exec = build_web_fetch_tool(db=db, user_id=user_id, conversation_id=conversation_id)
         composite.add_tools(wf_defs, wf_exec)
 
     # --- Browser automation tool (built-in, opt-in) ---
@@ -661,9 +638,7 @@ async def run_general_chat(
         from app.services.builtin_tool_wiring import caller_may_run
         from app.services.builtin_tools import build_agent_builder_tool
 
-        ab_defs, ab_exec = build_agent_builder_tool(
-            db, user_id, conversation_id=conversation_id
-        )
+        ab_defs, ab_exec = build_agent_builder_tool(db, user_id, conversation_id=conversation_id)
         # An admin-only function of the platform group is offered to an
         # administrator alone (Sam's decision 2).
         ab_defs = [d for d in ab_defs if caller_may_run(d.name, is_admin=is_admin)]
@@ -767,14 +742,8 @@ async def run_general_chat(
             # (network round-trips) — surface the phase (P2.1).
             await _emit_preparing("integrations")
 
-            binding_origin = (
-                "session_override"
-                if session_integration_ids is not None
-                else "ga_binding"
-            )
-            binding_origin_map = {
-                provider: binding_origin for provider in ga_integration_bindings
-            }
+            binding_origin = "session_override" if session_integration_ids is not None else "ga_binding"
+            binding_origin_map = {provider: binding_origin for provider in ga_integration_bindings}
             _ga_build_context: dict = {
                 "source": "general_assistant",
                 "user_id": user_id,
@@ -795,9 +764,7 @@ async def run_general_chat(
                 context=_ga_build_context,
             )
             # Told to the model below, never a silent absence (#9898).
-            invalid_integration_bindings = list(
-                _ga_build_context.get("missing_integration_bindings") or []
-            )
+            invalid_integration_bindings = list(_ga_build_context.get("missing_integration_bindings") or [])
             if integ_defs:
                 composite.add_tools(integ_defs, integ_exec)
         except Exception as e:
@@ -827,9 +794,7 @@ async def run_general_chat(
     )
 
     _ga_load_custom_ids = (
-        ga_custom_tool_ids
-        if not security_option("disable_custom_tools") and ga_custom_tool_ids
-        else []
+        ga_custom_tool_ids if not security_option("disable_custom_tools") and ga_custom_tool_ids else []
     )
     if ga_mcp_ids or _ga_load_custom_ids:
         # MCP connects + custom-tool loading can take seconds — surface
@@ -849,11 +814,7 @@ async def run_general_chat(
         _ga_variables = await load_variables(db, user_id, _ga_user_group_ids)
     # Stored text handed back to this turn holds secret markers; what
     # a person sent is never restored.
-    user_message = (
-        restore_known_secrets(user_message)
-        if restore_user_message
-        else defuse_secret_markers(user_message)
-    )
+    user_message = restore_known_secrets(user_message) if restore_user_message else defuse_secret_markers(user_message)
     resume_proposals = restore_known_secrets(resume_proposals)
 
     mcp_manager = await load_custom_and_mcp_tools(
@@ -898,9 +859,7 @@ async def run_general_chat(
         )
 
         # Compute per-agent handover types
-        _h_types: set[str] = {
-            ga_handover_type_map.get(str(a.id), "delegate") for a in available_agents
-        }
+        _h_types: set[str] = {ga_handover_type_map.get(str(a.id), "delegate") for a in available_agents}
         _every_type = is_legacy_handover_map(ga_handover_type_map)
         # The agents each handover tool below accepts: its own type's only.
         _peers_by_type = handover_peers_by_type(available_agents, ga_handover_type_map)
@@ -920,12 +879,8 @@ async def run_general_chat(
             if len(desc) > TRUNCATE_LABEL:
                 desc = desc[:TRUNCATE_LABEL] + "..."
             slug_part = f", slug: {ag.slug}" if ag.slug else ""
-            type_label, instr = handover_peer_tag(
-                ga_handover_type_map, str(ag.id), type_instructions
-            )
-            system_parts.append(
-                f'- "{ag.name}" (id: {ag.id}{slug_part}){tag} [{type_label}]: {desc} — {instr}'
-            )
+            type_label, instr = handover_peer_tag(ga_handover_type_map, str(ag.id), type_instructions)
+            system_parts.append(f'- "{ag.name}" (id: {ag.id}{slug_part}){tag} [{type_label}]: {desc} — {instr}')
 
         if "consult" in _h_types or _every_type:
             system_parts.append(
@@ -993,9 +948,7 @@ async def run_general_chat(
                             },
                             # The consulted agent works in this turn's
                             # workspace, for the same person.
-                            session_workspace_id=(
-                                ws_knowledge.workspace_id if ws_knowledge is not None else None
-                            ),
+                            session_workspace_id=(ws_knowledge.workspace_id if ws_knowledge is not None else None),
                             # The general chat turn was already metered —
                             # do not double-count the nested consult (OBS-3).
                             meter_quota=False,
@@ -1130,13 +1083,9 @@ async def run_general_chat(
     # lock-step.
     current_files = list(files or [])
     if file_context is None:
-        file_context = await load_conversation_files(
-            db, conversation_id, current_files
-        )
+        file_context = await load_conversation_files(db, conversation_id, current_files)
 
-    _current_turn_file_ids: set[str] = {
-        ref.file_id for ref in current_files if hasattr(ref, "file_id")
-    }
+    _current_turn_file_ids: set[str] = {ref.file_id for ref in current_files if hasattr(ref, "file_id")}
     _files_quarantined = False
     if not file_context.is_empty:
         # Same split as agent_chat: only the current message's
@@ -1145,8 +1094,7 @@ async def run_general_chat(
         # Filenames and saved notes are quarantined.
         _files_section = file_context.to_prompt_section(
             current_turn_file_ids=_current_turn_file_ids or None,
-            inlined_file_ids=_current_turn_file_ids
-            | inlined_user_message_file_ids(history),
+            inlined_file_ids=_current_turn_file_ids | inlined_user_message_file_ids(history),
             quarantine=True,
         )
         system_parts.append(_files_section)
@@ -1174,9 +1122,7 @@ async def run_general_chat(
 
         if ws_instructions := render_instructions_block(ws_knowledge):
             system_parts.append(ws_instructions)
-        if ws_sources is not None and (
-            ws_sources_block := render_full_sources_block(ws_knowledge, ws_sources)
-        ):
+        if ws_sources is not None and (ws_sources_block := render_full_sources_block(ws_knowledge, ws_sources)):
             system_parts.append(ws_sources_block)
             _sources_quarantined = True
 
@@ -1203,9 +1149,7 @@ async def run_general_chat(
     # <<UNTRUSTED-...>> blocks (see content_safety.py).  The marker policy is
     # only injected when one of them can reach this turn.
     _untrusted_policy_needed = untrusted_policy_needed(
-        quarantined=bool(
-            _files_quarantined or _sources_quarantined or reference_brief or _referenced_conversations
-        ),
+        quarantined=bool(_files_quarantined or _sources_quarantined or reference_brief or _referenced_conversations),
         builtin_tool_ids=ga_builtin_tool_ids,
         integration_tools=bool(ga_integration_bindings),
     )
@@ -1286,18 +1230,14 @@ async def run_general_chat(
 
     _system_prompt_chars = len(system_prompt)
     _system_prompt_est_tokens = estimate_tokens(system_prompt)
-    if _system_prompt_est_tokens > LARGE_PROMPT_TOKEN_THRESHOLD and (
-        should_log_large_prompt("general_chat")
-    ):
+    if _system_prompt_est_tokens > LARGE_PROMPT_TOKEN_THRESHOLD and (should_log_large_prompt("general_chat")):
         logger.warning(
             "Large General Assistant system prompt: ~%d tokens (%d chars). "
             "Breakdown: %s. Trim the admin-configured system prompt or "
             "move reference material into a knowledge base.",
             _system_prompt_est_tokens,
             _system_prompt_chars,
-            format_section_breakdown(
-                [("ga_system_prompt", ga_system_prompt)], _system_prompt_chars
-            ),
+            format_section_breakdown([("ga_system_prompt", ga_system_prompt)], _system_prompt_chars),
         )
 
     # ── Prompt injection scan (logging, not blocking) ────────────────
@@ -1312,9 +1252,7 @@ async def run_general_chat(
         )
         from app.services.audit import log_security_event
 
-        msg_preview = (
-            (user_message[:500] + "...") if len(user_message) > 500 else user_message
-        )
+        msg_preview = (user_message[:500] + "...") if len(user_message) > 500 else user_message
         await log_security_event(
             db,
             user_id=user_id,
@@ -1395,11 +1333,7 @@ async def run_general_chat(
     # When the user is authenticated AND the scanner detects an
     # identity claim in the message, inject a one-shot system
     # reminder right before the LLM processes the message.
-    if (
-        user_record
-        and injection_scan.flagged
-        and "identity_override" in injection_scan.reasons
-    ):
+    if user_record and injection_scan.flagged and "identity_override" in injection_scan.reasons:
         logger.warning(
             "Identity override attempt detected (general_assistant, authenticated_user=%s)",
             user_record.id,
@@ -1655,6 +1589,7 @@ async def run_general_chat(
                     conversation_id=conversation_id,
                     exclude_call_ids=_ga_preexisting_calls,
                 )
+
             try:
                 from app.services.chat_approval_resume import approved_ids, approved_shapes
                 from app.services.hitl_whitelist import build_approval_gate
@@ -1693,12 +1628,9 @@ async def run_general_chat(
                 from app.services.hitl_whitelist import make_fail_closed_gate
 
                 logger.exception(
-                    "Could not install the approval gate for the general "
-                    "assistant; gating every tool call instead"
+                    "Could not install the approval gate for the general assistant; gating every tool call instead"
                 )
-                composite.set_approval_gate(
-                    make_fail_closed_gate(_ga_gate_outcomes)
-                )
+                composite.set_approval_gate(make_fail_closed_gate(_ga_gate_outcomes))
             # Filing into a workspace other people see asks the person, whatever
             # the gate above decided (spec 032 FR-022).
             from app.services.builtin_tools.workspace_filing import install_filing_consent
@@ -1718,9 +1650,7 @@ async def run_general_chat(
                 ),
             )
 
-            async def _grant_ga_standing_approval(
-                proposal: dict, decision: dict | None
-            ) -> None:
+            async def _grant_ga_standing_approval(proposal: dict, decision: dict | None) -> None:
                 """Persist the preference behind a "Yes, always" here.
 
                 The reviewer is told, before they confirm, that this also covers
@@ -1855,9 +1785,7 @@ async def run_general_chat(
 
                 await track_tool_usage(db, messages, composite)
             except Exception as _track_err:
-                logger.warning(
-                    "Tool usage tracking failed: %s", format_exception_message(_track_err), exc_info=True
-                )
+                logger.warning("Tool usage tracking failed: %s", format_exception_message(_track_err), exc_info=True)
 
             # ── Gate outcomes and stale standing approvals ────────
             await _drain_ga_bookkeeping()
@@ -1925,8 +1853,7 @@ async def run_general_chat(
             # ContextOverflowError path so the chat stream receives a clean
             # response instead of a propagated exception.
             logger.warning(
-                "General chat: request-too-large error (HTTP 413), "
-                "conversation context may be oversized: %s",
+                "General chat: request-too-large error (HTTP 413), conversation context may be oversized: %s",
                 format_exception_message(exc),
             )
             if on_token:
@@ -2058,9 +1985,7 @@ async def run_general_chat(
 
             # Re-fetch the target agent from DB to guarantee all
             # attributes (persona, guardrails, etc.) are fresh.
-            _ta_result = await db.execute(
-                select(Agent).where(Agent.id == uuid.UUID(agent_id))
-            )
+            _ta_result = await db.execute(select(Agent).where(Agent.id == uuid.UUID(agent_id)))
             agent = _ta_result.scalar_one_or_none()
             if not agent:
                 agent = handover_result["agent"]
@@ -2104,9 +2029,7 @@ async def run_general_chat(
                 # delegation record (parent_agent_id FK requires a UUID).
                 # The transfer is already visible in the conversation
                 # thread as a tool call + "Connecting you to …" notice.
-                transfer_elapsed = int(
-                    (datetime.now(UTC) - transfer_start).total_seconds() * 1000
-                )
+                transfer_elapsed = int((datetime.now(UTC) - transfer_start).total_seconds() * 1000)
                 logger.info(
                     "General Assistant transferred to %s (%s) in %dms, reason: %s",
                     agent.name,

@@ -213,12 +213,7 @@ def insert_before_safety_anchor(system_message: str, block: str) -> str:
         if system_message.endswith("\n") or block.startswith("\n"):
             return system_message + block
         return system_message + "\n" + block
-    return (
-        system_message[:anchor_idx]
-        + block
-        + "\n"
-        + system_message[anchor_idx:]
-    )
+    return system_message[:anchor_idx] + block + "\n" + system_message[anchor_idx:]
 
 
 # ---------------------------------------------------------------------------

@@ -67,9 +67,7 @@ def _b64url(raw: bytes) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--key", required=True, help="PEM private key of the product signing keypair"
-    )
+    parser.add_argument("--key", required=True, help="PEM private key of the product signing keypair")
     parser.add_argument(
         "--key-password",
         default=None,
@@ -80,28 +78,22 @@ def main() -> int:
         default="global",
         help="Customer PLATFORM_ID this code is valid for ('global' for any)",
     )
-    parser.add_argument(
-        "--days", type=int, default=30, help="Validity of the code itself, in days"
-    )
+    parser.add_argument("--days", type=int, default=30, help="Validity of the code itself, in days")
     parser.add_argument("--note", default=None, help="Support reference, shown to the admin")
-    parser.add_argument(
-        "--kind", choices=KINDS, default=KIND, help="What the code grants"
-    )
+    parser.add_argument("--kind", choices=KINDS, default=KIND, help="What the code grants")
     parser.add_argument(
         "--quota-types",
         nargs="+",
         choices=QUOTA_TYPES,
         default=None,
-        help=f"{PLATFORM_QUOTA_RESET_KIND} only: the counters to reset "
-        "(default: agentic sandbox)",
+        help=f"{PLATFORM_QUOTA_RESET_KIND} only: the counters to reset (default: agentic sandbox)",
     )
     parser.add_argument(
         "--periods",
         nargs="+",
         choices=PERIODS,
         default=None,
-        help=f"{PLATFORM_QUOTA_RESET_KIND} only: the current windows to reset "
-        "(default: all three)",
+        help=f"{PLATFORM_QUOTA_RESET_KIND} only: the current windows to reset (default: all three)",
     )
     parser.add_argument(
         "--id",
@@ -129,10 +121,7 @@ def main() -> int:
         "id": (args.id or str(uuid.uuid4()))[:64],
         "platform": args.platform or "global",
         "iat": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-        "exp": (now + timedelta(days=args.days))
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z"),
+        "exp": (now + timedelta(days=args.days)).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     }
     if args.note:
         payload["note"] = args.note[:500]

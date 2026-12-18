@@ -113,15 +113,11 @@ def quality_with_extraction(
 
     # Re-checked here, not only at save time: the evaluation's family can change
     # after the extractor was authored, so a pair valid when written can break.
-    incompatible = validate_output_kind_for_family(
-        str(extractor.get("output_kind", "")), family
-    )
+    incompatible = validate_output_kind_for_family(str(extractor.get("output_kind", "")), family)
     if incompatible:
         return failed(ExtractionFailure(reason=FAMILY_INCOMPATIBLE, message=incompatible))
 
-    source_text, failure = resolve_source(
-        dict(extractor.get("source") or {}), agent_output, execution_details
-    )
+    source_text, failure = resolve_source(dict(extractor.get("source") or {}), agent_output, execution_details)
     if failure is not None:
         return failed(failure)
 
@@ -219,9 +215,7 @@ def failed_answer_quality(
     return to_persistable(failed_answer_outcomes(scorable, reason, message))
 
 
-def tally_extraction_failure(
-    metric_results: Mapping[str, Any], reason_counts: dict[str, int]
-) -> None:
+def tally_extraction_failure(metric_results: Mapping[str, Any], reason_counts: dict[str, int]) -> None:
     """Count one entry's extraction failure, if it had one. Mutates in place."""
     blob = metric_results.get(EXTRACTION_FAILED_KEY)
     if not isinstance(blob, dict):
@@ -247,9 +241,7 @@ def log_extraction_failures(
         evaluation_id,
         run_id,
         agent_id,
-        ", ".join(
-            f"{reason}={count}" for reason, count in sorted(reason_counts.items())
-        ),
+        ", ".join(f"{reason}={count}" for reason, count in sorted(reason_counts.items())),
     )
 
 

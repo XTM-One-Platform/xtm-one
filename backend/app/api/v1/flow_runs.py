@@ -131,9 +131,7 @@ async def _get_visible_flow(db: AsyncSession, user: User, flow_id: str) -> Flow:
     return flow
 
 
-async def _get_controllable_run(
-    db: AsyncSession, user: User, run_id: str, *, action: str
-) -> FlowRun:
+async def _get_controllable_run(db: AsyncSession, user: User, run_id: str, *, action: str) -> FlowRun:
     """Load a run the caller may *control*, not merely read.
 
     Visibility is not control. ``get_visible_run`` deliberately admits every
@@ -157,9 +155,7 @@ async def _get_controllable_run(
     run = await get_visible_run(db, user, run_id)
     if run.user_id is not None and run.user_id == user.id:
         return run
-    flow = (
-        await db.execute(select(Flow).where(Flow.id == run.flow_id))
-    ).scalar_one_or_none()
+    flow = (await db.execute(select(Flow).where(Flow.id == run.flow_id))).scalar_one_or_none()
     group_ids = await get_user_group_ids(db, user.id)
     if flow is None or not can_manage(user, flow, group_ids):
         raise HTTPException(
@@ -179,9 +175,7 @@ async def _refuse_if_run_flow_paused(db: AsyncSession, run: FlowRun) -> None:
     Releasing it is what would make it go on, so an answer or a breakpoint
     release waits for the account to be back; cancelling still works.
     """
-    flow = (
-        await db.execute(select(Flow).where(Flow.id == run.flow_id))
-    ).scalar_one_or_none()
+    flow = (await db.execute(select(Flow).where(Flow.id == run.flow_id))).scalar_one_or_none()
     if flow is not None:
         await refuse_flow_if_owner_deactivated(db, flow)
 
@@ -217,9 +211,7 @@ async def debug_flow_run(
     state = dict(run.state or {})
     waiting = dict(state.get("waiting") or {})
     if waiting.get("kind") != "breakpoint":
-        raise HTTPException(
-            status_code=409, detail="The run is not paused on a breakpoint."
-        )
+        raise HTTPException(status_code=409, detail="The run is not paused on a breakpoint.")
     await _refuse_if_run_flow_paused(db, run)
     waiting["released"] = True
     state["waiting"] = waiting
@@ -278,9 +270,7 @@ async def answer_flow_park(
     state = dict(run.state or {})
     waiting = dict(state.get("waiting") or {})
     if waiting.get("kind") != "human":
-        raise HTTPException(
-            status_code=409, detail="The run is not waiting for a human answer."
-        )
+        raise HTTPException(status_code=409, detail="The run is not waiting for a human answer.")
     await _refuse_if_run_flow_paused(db, run)
     from app.services.decision_ask import flow_option
 
@@ -329,9 +319,7 @@ async def activate_flow(
     activation; the secret (and the delivery URL) is returned **here only**.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    flow = await get_manageable_entity(
-        db, Flow, user, flow_id, entity_label="Flow", user_group_ids=user_group_ids
-    )
+    flow = await get_manageable_entity(db, Flow, user, flow_id, entity_label="Flow", user_group_ids=user_group_ids)
 
     errors = _blocking_issues(flow.graph or {})
     if errors:
@@ -346,9 +334,7 @@ async def activate_flow(
     # start runs that fail on it (or, for the trigger itself, fire as it was
     # converted). A manual run stays possible — it is the test button.
     awaiting_review = [
-        issue.to_dict()
-        for issue in validate_graph(flow.graph or {}).issues
-        if issue.code == "node.import_review"
+        issue.to_dict() for issue in validate_graph(flow.graph or {}).issues if issue.code == "node.import_review"
     ]
     if awaiting_review:
         raise HTTPException(
@@ -369,11 +355,7 @@ async def activate_flow(
     if flow.user_id is None:
         # Manual and chat are user-initiated; only the truly automatic triggers
         # (schedule / webhook / integration event) need an owner to fire.
-        automatic = [
-            n
-            for n in triggers
-            if (n.get("kind") or "") not in ("trigger.manual", "trigger.chat")
-        ]
+        automatic = [n for n in triggers if (n.get("kind") or "") not in ("trigger.manual", "trigger.chat")]
         if automatic:
             warnings.append(
                 {
@@ -397,9 +379,7 @@ async def activate_flow(
         if not flow.webhook_secret:
             flow.webhook_secret = secrets.token_urlsafe(32)
         webhook_secret = flow.webhook_secret
-        path = str(
-            (webhook_nodes[0].get("config") or {}).get("path") or ""
-        ).strip().strip("/")
+        path = str((webhook_nodes[0].get("config") or {}).get("path") or "").strip().strip("/")
         base = (settings.base_url or "").rstrip("/")
         webhook_url = f"{base}/api/hooks/flows/{flow.id}/{path}"
 
@@ -442,9 +422,7 @@ async def deactivate_flow(
 ) -> FlowActivateResponse:
     """Back to draft.  Parked runs finish on their own; triggers stop firing."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    flow = await get_manageable_entity(
-        db, Flow, user, flow_id, entity_label="Flow", user_group_ids=user_group_ids
-    )
+    flow = await get_manageable_entity(db, Flow, user, flow_id, entity_label="Flow", user_group_ids=user_group_ids)
     flow.status = FLOW_STATUS_DRAFT
     await log_audit(
         db,
@@ -504,16 +482,11 @@ async def upload_flow_run_file(
     if len(raw) > MAX_UPLOAD_SIZE_BYTES:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=(
-                f"File exceeds the "
-                f"{MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB upload limit."
-            ),
+            detail=(f"File exceeds the {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB upload limit."),
         )
     filename = file.filename or "file"
     content_type = file.content_type or "application/octet-stream"
-    s3_object_name = await file_storage.upload(
-        raw, filename, content_type, prefix=f"flows/{flow_id}"
-    )
+    s3_object_name = await file_storage.upload(raw, filename, content_type, prefix=f"flows/{flow_id}")
     attachment = FileAttachment(
         user_id=user.id,
         filename=filename,
@@ -585,11 +558,7 @@ async def run_flow(
         )
     entry = triggers[0]
     entry_kind = entry.get("kind") or "trigger.manual"
-    trigger_type = (
-        entry_kind.removeprefix("trigger.")
-        if entry_kind.startswith("trigger.")
-        else "manual"
-    )
+    trigger_type = entry_kind.removeprefix("trigger.") if entry_kind.startswith("trigger.") else "manual"
 
     from app.services import orchestration_engine as engine
 
@@ -600,9 +569,7 @@ async def run_flow(
     text = (body.prompt or "").strip()
     if entry_kind == "trigger.chat":
         # Builder test runs fall back to the message typed on the node itself.
-        default_message = str(
-            (entry.get("config") or {}).get("default_message") or ""
-        ).strip()
+        default_message = str((entry.get("config") or {}).get("default_message") or "").strip()
         trigger_payload: dict[str, Any] = {"message": text or default_message}
     else:
         # A manual trigger with declared parameters is a typed signature: fill
@@ -610,11 +577,7 @@ async def run_flow(
         # with the wrong pins" red compile error, server-side.
         from app.services.flow_runner import coerce_parameters, declared_parameters
 
-        declared = (
-            declared_parameters(entry.get("config") or {})
-            if entry_kind == "trigger.manual"
-            else []
-        )
+        declared = declared_parameters(entry.get("config") or {}) if entry_kind == "trigger.manual" else []
         provided = dict(body.parameters or {})
         if declared:
             payload, param_errors = coerce_parameters(declared, provided)
@@ -725,9 +688,7 @@ async def list_flow_runs(
     flow = await _get_visible_flow(db, user, flow_id)
     limit = max(1, min(limit, 100))
     total = (
-        await db.execute(
-            select(func.count(FlowRun.id)).where(FlowRun.flow_id == flow.id, production_runs_only())
-        )
+        await db.execute(select(func.count(FlowRun.id)).where(FlowRun.flow_id == flow.id, production_runs_only()))
     ).scalar_one()
     rows = (
         (
@@ -797,14 +758,8 @@ async def list_all_flow_runs(
     ownership = resolve_list_ownership(vis)
     group_ids = await get_user_group_ids(db, user.id)
     query = _global_runs_query(user, group_ids, status_filter=status_filter, search=search, ownership=ownership)
-    total = (
-        await db.execute(select(func.count()).select_from(query.subquery()))
-    ).scalar_one()
-    rows = (
-        await db.execute(
-            query.order_by(*flow_run_order(sort)).limit(limit).offset(offset)
-        )
-    ).all()
+    total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+    rows = (await db.execute(query.order_by(*flow_run_order(sort)).limit(limit).offset(offset))).all()
     runs = []
     for run, flow_name in rows:
         summary = _run_summary(run)
@@ -974,13 +929,7 @@ async def get_flow_run(
 ) -> FlowRunDetailResponse:
     run = await get_visible_run(db, user, run_id)
     steps = (
-        (
-            await db.execute(
-                select(FlowRunStep)
-                .where(FlowRunStep.flow_run_id == run.id)
-                .order_by(FlowRunStep.seq)
-            )
-        )
+        (await db.execute(select(FlowRunStep).where(FlowRunStep.flow_run_id == run.id).order_by(FlowRunStep.seq)))
         .scalars()
         .all()
     )

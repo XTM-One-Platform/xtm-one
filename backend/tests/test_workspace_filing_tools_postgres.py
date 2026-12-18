@@ -234,7 +234,9 @@ async def test_a_screened_turn_does_not_vouch_for_a_nested_executor():
     nothing of its own: its move into a shared workspace is refused."""
     async with scratch_database("wsfile", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         world = await _seed(session)
-        inner_defs, inner_exec = build_workspace_filing_tools(world.owner_id, conversation_id=str(world.conversation_id))
+        inner_defs, inner_exec = build_workspace_filing_tools(
+            world.owner_id, conversation_id=str(world.conversation_id)
+        )
         nested = CompositeToolExecutor()
         nested.add_tools(inner_defs, inner_exec)
 

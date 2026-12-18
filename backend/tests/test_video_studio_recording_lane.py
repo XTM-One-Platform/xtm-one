@@ -32,7 +32,13 @@ OWN_PIXELS = 3200 * 1800
 def _sixty(**fields) -> spec.TakeScript:
     return spec.parse_take_script(
         spec.validate_take_script(
-            {"steps": [{"action": "wait", "seconds": 1}], "viewport": {"width": 1600, "height": 900}, "pixel_ratio": 2, "fps": 60, **fields}
+            {
+                "steps": [{"action": "wait", "seconds": 1}],
+                "viewport": {"width": 1600, "height": 900},
+                "pixel_ratio": 2,
+                "fps": 60,
+                **fields,
+            }
         )
     )
 
@@ -83,10 +89,14 @@ async def test_a_take_short_of_its_fps_beside_previews_and_a_render_waits_and_no
     assert planned.waits and planned.refused is None and planned.window is None and planned.fps is None
     assert planned.pixel_ratio == 2.0, "no lower pixel ratio is taken for a load that is not the worker's"
     assert calls == [((1600, 900), 2.0)], "the take's own size alone: no lowered ratio, no search of smaller sizes"
-    assert planned.beside == BUSY and planned.beside.busy_words() == "busy: 2 scene previews and 1 render on this worker"
+    assert (
+        planned.beside == BUSY and planned.beside.busy_words() == "busy: 2 scene previews and 1 render on this worker"
+    )
     assert planned.measured["fps"] == 21.0 and planned.measured["size"] == [3200, 1800]
     assert planned.measured["beside"]["said"] == "2 scene previews and 1 render"
-    assert capture_rate.measured_table((8, 0)) == {}, "a rate measured beside other jobs never stands for the worker shape"
+    assert capture_rate.measured_table((8, 0)) == {}, (
+        "a rate measured beside other jobs never stands for the worker shape"
+    )
 
 
 async def test_a_job_that_starts_during_the_warm_up_counts_as_beside_it():
@@ -117,7 +127,9 @@ async def test_an_idle_worker_measuring_20_fps_still_refuses_naming_the_window_s
         "under the take's 60 fps, so its animations would step; the largest size measured sustaining 60 fps on this "
         "worker (8 CPUs) is a "
     )
-    named = re.search(r"is a (\d+)x(\d+) window at pixel ratio 1\.5 \((\d+)x(\d+) painted, (\d+) fps measured\)", planned.refused)
+    named = re.search(
+        r"is a (\d+)x(\d+) window at pixel ratio 1\.5 \((\d+)x(\d+) painted, (\d+) fps measured\)", planned.refused
+    )
     assert named, planned.refused
     assert int(named[5]) >= 60 and int(named[3]) * int(named[4]) <= OWN_PIXELS * 20 / 60
     assert "fps 30 at the requested size would not hold either (20 fps measured there)" in planned.refused
@@ -210,10 +222,15 @@ def test_a_waiting_takes_queue_line_says_its_place_the_recordings_ahead_and_the_
     # Its worker's load changed since it measured: the line says both.
     lighter = recording_lane.again(waited, _load(cpu_share.RENDER))
     moved = jobs.QueuePlace(running=0, ahead=0, per_worker=2, lane="recording", recordings=(), wait=lighter)
-    assert "nothing queued ahead of it): busy: 1 render on its worker; it measured 21 fps at 3200x1800 beside 2 scene previews and 1 render" in recording_lane.line(moved, now)
+    assert (
+        "nothing queued ahead of it): busy: 1 render on its worker; it measured 21 fps at 3200x1800 beside 2 scene previews and 1 render"
+        in recording_lane.line(moved, now)
+    )
     # A take waiting for a slot of the lane only.
     queued = jobs.QueuePlace(running=2, ahead=0, per_worker=2, lane="recording", recordings=())
-    state = jobs.JobState(kind="take", id="t", status=jobs.STATE_QUEUED, percent=0, stage="Queued", last_progress_at=None, queue=queued)
+    state = jobs.JobState(
+        kind="take", id="t", status=jobs.STATE_QUEUED, percent=0, stage="Queued", last_progress_at=None, queue=queued
+    )
     assert jobs.describe(state) == (
         "waiting for a worker in the recording lane, place 1: 2 recordings being made now, nothing queued ahead of it "
         "(a worker makes 2 at a time)"

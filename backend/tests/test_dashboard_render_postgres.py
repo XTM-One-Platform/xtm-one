@@ -45,7 +45,9 @@ def _definition(title: str) -> dict:
         "visualizations": {"kpi": {"type": "xtm.singlevalue", "title": "Open", "dataSources": {"primary": "open"}}},
         "layout": {
             "tabs": {"items": [{"layoutId": "main", "label": "Main"}]},
-            "layoutDefinitions": {"main": {"structure": [{"item": "kpi", "position": {"x": 0, "y": 0, "w": 6, "h": 6}}]}},
+            "layoutDefinitions": {
+                "main": {"structure": [{"item": "kpi", "position": {"x": 0, "y": 0, "w": 6, "h": 6}}]}
+            },
         },
     }
 
@@ -91,7 +93,9 @@ async def _world():
             other = CustomDashboard(user_id=owner.id, title="Other", widget_count=1, revision=1, spec=validate_definition(_definition("Other")), **share)  # fmt: skip
             db.add_all([shared, other])
             await db.commit()
-            ids = SimpleNamespace(owner=owner.id, viewer=viewer.id, stranger=stranger.id, dashboard=shared.id, other=other.id)
+            ids = SimpleNamespace(
+                owner=owner.id, viewer=viewer.id, stranger=stranger.id, dashboard=shared.id, other=other.id
+            )
         yield scratch, ids
 
 
@@ -105,7 +109,9 @@ async def test_the_render_routes_read_as_the_tokens_user_and_only_for_its_dashbo
         token = mint_dashboard_render_token(ids.dashboard, ids.viewer)
         page = await client.get(_render(ids, token=token))
         widget = await client.post(_render(ids, "/widgets/kpi/data", token), json={})
-        source = await client.post(_render(ids, "/data-sources/open/data"), json={}, headers={"Authorization": f"Bearer {token}"})
+        source = await client.post(
+            _render(ids, "/data-sources/open/data"), json={}, headers={"Authorization": f"Bearer {token}"}
+        )
         unknown_widget = await client.post(_render(ids, "/widgets/nope/data", token), json={})
         # Bound to another dashboard, absent, forged.
         elsewhere = await client.get(_render(ids, token=mint_dashboard_render_token(ids.other, ids.viewer)))
@@ -119,14 +125,21 @@ async def test_the_render_routes_read_as_the_tokens_user_and_only_for_its_dashbo
     assert (widget.json()["status"], widget.json()["data"]) == ("ok", {"value": 37.0, "change": None})
     assert source.json()["data"] == {"value": 37.0, "change": None}
     assert unknown_widget.status_code == 404
-    assert (elsewhere.status_code, missing.status_code, forged.status_code, stranger.status_code) == (403, 401, 401, 404)
+    assert (elsewhere.status_code, missing.status_code, forged.status_code, stranger.status_code) == (
+        403,
+        401,
+        401,
+        404,
+    )
 
 
 async def test_a_share_revoked_after_the_token_was_minted_stops_the_render() -> None:
     async with _world() as (scratch, ids):
         token = mint_dashboard_render_token(ids.dashboard, ids.viewer)
         async with _client(scratch.sessions, ids.owner) as owner:
-            revoked = await owner.put(f"/api/v1/custom-dashboards/{ids.dashboard}/sharing", json={"shared_user_ids": []})
+            revoked = await owner.put(
+                f"/api/v1/custom-dashboards/{ids.dashboard}/sharing", json={"shared_user_ids": []}
+            )
         async with _client(scratch.sessions, None) as client:
             page = await client.get(_render(ids, token=token))
     assert revoked.status_code == 200, revoked.text

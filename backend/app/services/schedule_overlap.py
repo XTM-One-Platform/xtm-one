@@ -126,9 +126,7 @@ def starving_note(bound: int) -> str:
     )
 
 
-def wall_time_refusal(
-    run: Any, *, effective_timeout: float | None, now: datetime | None = None
-) -> str | None:
+def wall_time_refusal(run: Any, *, effective_timeout: float | None, now: datetime | None = None) -> str | None:
     """Why a resumed *run* is not resumed again: its wall time is past its timeout, else ``None``.
 
     *effective_timeout* is the run's floored timeout in seconds (``None`` when

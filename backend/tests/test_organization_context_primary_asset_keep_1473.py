@@ -76,7 +76,9 @@ def test_three_typed_primary_assets_survive_the_reconcile_then_the_sync() -> Non
 
 def test_a_row_already_converted_by_an_older_build_is_kept_by_the_sync() -> None:
     """Rows stored as opencrq with no sync stamp (written by a link before #1473) are reported, never removed."""
-    stored = oc.PrimaryAsset(name="Billing", criticality="medium", source="opencrq", external_id="a-Billing", owner="CFO")
+    stored = oc.PrimaryAsset(
+        name="Billing", criticality="medium", source="opencrq", external_id="a-Billing", owner="CFO"
+    )
     profile = oc.OrganizationProfile(primary_assets=[stored])
     plan = imp.plan_import(profile, "primary_assets", "opencrq", _sync_read([]), remove_gone=True, sync_id=_SYNC)
     assert plan.gone == ["Billing"] and plan.gone_kept == ["Billing"]

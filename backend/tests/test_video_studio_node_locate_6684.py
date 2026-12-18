@@ -60,7 +60,11 @@ def test_a_label_in_another_case_matches_and_keeps_the_case_the_canvas_paints():
 def test_a_label_beginning_one_entry_only_matches_it_as_a_prefix():
     identity = node_locate.match_label("Aki", LIST).identity
     assert identity is not None and (identity.how, identity.titles) == ("prefix", ("Akira",))
-    assert identity.logged() == {"entry": "Malware Akira, 4 relationships", "match": "prefix", "list": "Elements of the graph"}
+    assert identity.logged() == {
+        "entry": "Malware Akira, 4 relationships",
+        "match": "prefix",
+        "list": "Elements of the graph",
+    }
 
 
 def test_a_label_beginning_several_entries_is_ambiguous_and_names_them():
@@ -125,7 +129,9 @@ _TSV_HEADER = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\tto
 
 def _tsv(*words: tuple[str, int, int, int, int, float]) -> str:
     rows = [_TSV_HEADER, "1\t1\t0\t0\t0\t0\t0\t0\t2400\t1400\t-1\t"]
-    rows += [f"5\t1\t{i}\t1\t1\t1\t{x}\t{y}\t{w}\t{h}\t{conf}\t{text}" for i, (text, x, y, w, h, conf) in enumerate(words)]
+    rows += [
+        f"5\t1\t{i}\t1\t1\t1\t{x}\t{y}\t{w}\t{h}\t{conf}\t{text}" for i, (text, x, y, w, h, conf) in enumerate(words)
+    ]
     return "\n".join(rows)
 
 
@@ -263,7 +269,11 @@ def test_the_failed_takes_contact_sheet_ends_on_the_canvas_the_node_was_looked_f
     failed.attached = [("step-003-canvas.png", "step 3: the canvas read for Paris")]
     picks = capture.failure_sheet_frames(failed)
     assert len(picks) <= capture.SHEET_MOST
-    assert picks[-2][2] == "step 3 failed: Paris" and picks[-1] == (5.0, "step-003-canvas.png", "step 3: the canvas read for Paris")
+    assert picks[-2][2] == "step 3 failed: Paris" and picks[-1] == (
+        5.0,
+        "step-003-canvas.png",
+        "step 3: the canvas read for Paris",
+    )
     capture.contact_sheet(str(tmp_path), picks, out_path=str(tmp_path / "sheet.png"))
     assert (tmp_path / "sheet.png").stat().st_size > 0
 

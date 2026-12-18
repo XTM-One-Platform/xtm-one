@@ -86,7 +86,9 @@ def test_the_narrations_voice_digests_are_the_voice_caches():
 
     spec = parse_video_spec(_effective())
     assert reuse_index.voice_digests(None, spec, None) == {}
-    target = SimpleNamespace(model="gpt-4o-mini-tts", config=SimpleNamespace(id=uuid.uuid4(), provider="openai"), voice="marin")
+    target = SimpleNamespace(
+        model="gpt-4o-mini-tts", config=SimpleNamespace(id=uuid.uuid4(), provider="openai"), voice="marin"
+    )
     lexicon = voice.lexicon_of(spec.voiceover)
     digests = reuse_index.voice_digests(target, spec, lexicon)
     assert set(digests) == {"open", "arch"}
@@ -137,7 +139,9 @@ class _Store:
         return [name for name in self.names if name.startswith(prefix)]
 
     def keep(self, *variants: tuple[int, int]) -> None:
-        self.names = {figure_cache.object_name(VIDEO_ID, figures.variant_key(CONTENT, *variant)) for variant in variants}
+        self.names = {
+            figure_cache.object_name(VIDEO_ID, figures.variant_key(CONTENT, *variant)) for variant in variants
+        }
 
 
 @pytest.fixture
@@ -210,5 +214,7 @@ def test_nothing_indexed_reads_nothing_more(world):
     assert world.digested == 0 and world.store.listed == 0
     # No figure to draw: the index is never read.
     none = _Db([_recorded()])
-    asyncio.run(reuse_index.served(none, _effective(), video_id=VIDEO_ID, user=None, size=(3840, 2160), fps=60, lengths={}))
+    asyncio.run(
+        reuse_index.served(none, _effective(), video_id=VIDEO_ID, user=None, size=(3840, 2160), fps=60, lengths={})
+    )
     assert none.reads == 0

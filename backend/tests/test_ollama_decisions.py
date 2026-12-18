@@ -38,7 +38,9 @@ def _provider(handler) -> tuple[OllamaProvider, list[httpx.Request]]:
 async def test_a_choice_goes_to_the_system_one_endpoint():
     answer = {
         "model": "clef-flash",
-        "answers": {"label": {"type": "choice", "choice": "b", "probabilities": {"a": 0.1, "b": 0.9}, "confidence": 0.8}},
+        "answers": {
+            "label": {"type": "choice", "choice": "b", "probabilities": {"a": 0.1, "b": 0.9}, "confidence": 0.8}
+        },
         "usage": {"input_tokens": 12, "output_tokens": 0},
     }
     provider, seen = _provider(lambda _r: httpx.Response(200, json=answer))
@@ -99,7 +101,10 @@ async def test_a_provider_lists_no_decision_models_by_default():
 
 @pytest.mark.asyncio
 async def test_decision_context_window_is_the_num_ctx_ollama_runs_the_model_with():
-    show = {"parameters": "num_ctx                        2048\ntemperature                    0", "capabilities": ["decision"]}
+    show = {
+        "parameters": "num_ctx                        2048\ntemperature                    0",
+        "capabilities": ["decision"],
+    }
     provider, seen = _provider(lambda _r: httpx.Response(200, json=show))
 
     assert await provider.decision_context_window("tev1:4b") == 2048
@@ -118,7 +123,11 @@ async def test_decision_context_window_prefers_the_administrators_window():
 
 @pytest.mark.parametrize(
     "response",
-    [httpx.Response(200, json={"parameters": "temperature 0"}), httpx.Response(200, json={}), httpx.Response(404, json={})],
+    [
+        httpx.Response(200, json={"parameters": "temperature 0"}),
+        httpx.Response(200, json={}),
+        httpx.Response(404, json={}),
+    ],
 )
 @pytest.mark.asyncio
 async def test_decision_context_window_is_unknown_without_num_ctx(response):

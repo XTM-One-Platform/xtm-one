@@ -123,7 +123,9 @@ async def store_asset(
         except SvgSanitizeError:
             raise DashboardAssetError("The SVG could not be read as an SVG document.") from None
         stored_type = SVG_TYPE
-    key = await file_storage.upload(data=data, filename=name, content_type=stored_type, prefix=asset_prefix(dashboard_id))
+    key = await file_storage.upload(
+        data=data, filename=name, content_type=stored_type, prefix=asset_prefix(dashboard_id)
+    )
     row = FileAttachment(
         user_id=user_id,
         filename=name,
@@ -138,7 +140,9 @@ async def store_asset(
     return row
 
 
-async def load_drawn_asset(db: AsyncSession, dashboard_id: uuid.UUID, definition: dict, file_id: str) -> FileAttachment | None:
+async def load_drawn_asset(
+    db: AsyncSession, dashboard_id: uuid.UUID, definition: dict, file_id: str
+) -> FileAttachment | None:
     """The asset *file_id* names iff it is this dashboard's and *definition* draws it; ``None`` otherwise."""
     from app.core.utils import safe_uuid
     from app.services.dashboard_canvas import file_ids
@@ -169,7 +173,9 @@ async def copy_drawn_assets(
         if row is None or not row.s3_object_name:
             continue
         data = await file_storage.download(row.s3_object_name)
-        key = await file_storage.upload(data=data, filename=row.filename, content_type=row.content_type, prefix=asset_prefix(target_id))
+        key = await file_storage.upload(
+            data=data, filename=row.filename, content_type=row.content_type, prefix=asset_prefix(target_id)
+        )
         twin = FileAttachment(
             user_id=user_id,
             filename=row.filename,

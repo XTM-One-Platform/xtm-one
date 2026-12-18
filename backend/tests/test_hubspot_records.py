@@ -83,8 +83,13 @@ def test_times_are_shown_in_utc_to_the_second():
 
 def test_html_bodies_are_rendered_and_plain_text_is_kept():
     assert html_to_text("<p>Signed <b>deck</b></p>") == "Signed deck"
-    assert html_to_text("<div>Hi,<br>Thanks</div><ul><li>one</li></ul><p>A &amp; B</p>") == "Hi,\nThanks\n- one\n\nA & B"
-    assert html_to_text("<html><head><style>p{}</style></head><body><p>Body</p><script>x()</script></body></html>") == "Body"
+    assert (
+        html_to_text("<div>Hi,<br>Thanks</div><ul><li>one</li></ul><p>A &amp; B</p>") == "Hi,\nThanks\n- one\n\nA & B"
+    )
+    assert (
+        html_to_text("<html><head><style>p{}</style></head><body><p>Body</p><script>x()</script></body></html>")
+        == "Body"
+    )
     assert html_to_text("a < b and c > d, R&amp;D") == "a < b and c > d, R&amp;D"
     assert html_to_text(None) == ""
 
@@ -101,7 +106,17 @@ def test_a_cut_body_says_how_much_was_left_out():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("raw", "expected"), [("email", "emails"), ("EMAILS", "emails"), ("0-48", "calls"), ("meeting", "meetings"), ("contacts", ""), (None, "")])
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("email", "emails"),
+        ("EMAILS", "emails"),
+        ("0-48", "calls"),
+        ("meeting", "meetings"),
+        ("contacts", ""),
+        (None, ""),
+    ],
+)
 def test_engagement_type_spellings(raw, expected):
     assert engagement_type(raw) == expected
 
@@ -144,7 +159,9 @@ def test_an_email_falls_back_to_its_html_and_a_sequence_email_says_so():
 
 
 def test_a_long_body_is_cut_with_a_pointer_to_the_full_read():
-    e = normalize_engagement("notes", {"id": "5", "properties": {"hs_timestamp": "2026-10-28", "hs_note_body": "x " * 400}})
+    e = normalize_engagement(
+        "notes", {"id": "5", "properties": {"hs_timestamp": "2026-10-28", "hs_note_body": "x " * 400}}
+    )
     text = format_engagement(e, owner=str, body_chars=100)
     assert "[body cut:" in text and "get_hubspot_engagement(engagement_type='notes', engagement_id='5')" in text
 
@@ -152,7 +169,15 @@ def test_a_long_body_is_cut_with_a_pointer_to_the_full_read():
 def test_status_and_outcome_go_through_the_labels():
     call = normalize_engagement(
         "calls",
-        {"id": "3", "properties": {"hs_timestamp": "2026-10-28T10:00:00Z", "hs_call_direction": "OUTBOUND", "hs_call_disposition": "f240bbac-87c9-4f6e-bf70-924b57d47db7", "hs_call_duration": "125000"}},
+        {
+            "id": "3",
+            "properties": {
+                "hs_timestamp": "2026-10-28T10:00:00Z",
+                "hs_call_direction": "OUTBOUND",
+                "hs_call_disposition": "f240bbac-87c9-4f6e-bf70-924b57d47db7",
+                "hs_call_duration": "125000",
+            },
+        },
         label=lambda _t, name, raw: "Connected" if name == "hs_call_disposition" else raw,
     )
     assert ("outcome", "Connected") in call.status
@@ -165,7 +190,15 @@ def test_a_meeting_reaches_the_contact_when_it_is_booked():
     booked, held = T0 + timedelta(hours=1), T0 + timedelta(days=5)
     meeting = normalize_engagement(
         "meetings",
-        {"id": "8", "properties": {"hs_timestamp": iso_utc(held), "hs_createdate": iso_utc(booked), "hs_meeting_outcome": "COMPLETED", "hs_meeting_source": "MEETINGS_PUBLIC"}},
+        {
+            "id": "8",
+            "properties": {
+                "hs_timestamp": iso_utc(held),
+                "hs_createdate": iso_utc(booked),
+                "hs_meeting_outcome": "COMPLETED",
+                "hs_meeting_source": "MEETINGS_PUBLIC",
+            },
+        },
     )
     assert meeting.timestamp == held and meeting.touch_time == booked
     assert touch_channel(meeting) == "meeting (booked by the contact)"
@@ -173,7 +206,13 @@ def test_a_meeting_reaches_the_contact_when_it_is_booked():
 
 @pytest.mark.parametrize(
     ("direction", "status", "channel"),
-    [("EMAIL", "SENT", "manual email"), ("INCOMING_EMAIL", "", None), ("FORWARDED_EMAIL", "", None), ("EMAIL", "FAILED", None), ("EMAIL", "SCHEDULED", None)],
+    [
+        ("EMAIL", "SENT", "manual email"),
+        ("INCOMING_EMAIL", "", None),
+        ("FORWARDED_EMAIL", "", None),
+        ("EMAIL", "FAILED", None),
+        ("EMAIL", "SCHEDULED", None),
+    ],
 )
 def test_only_an_email_the_contact_got_is_a_touch(direction, status, channel):
     e = normalize_engagement("emails", _email("1", T0, direction=direction, hs_email_status=status))
@@ -199,7 +238,14 @@ def test_the_timeline_is_chronological_with_causes_first_at_the_same_second():
         TimelineEvent(T0, "form submission", "c-1", "submission"),
         TimelineEvent(T0 + timedelta(hours=1), "property change", "owner", "owner"),
     ]
-    assert [e.text for e in merge_timeline(events)] == ["submission", "lifecycle", "owner", "email", "note", "undated task"]
+    assert [e.text for e in merge_timeline(events)] == [
+        "submission",
+        "lifecycle",
+        "owner",
+        "email",
+        "note",
+        "undated task",
+    ]
     assert [e.text for e in merge_timeline(iter(events), newest_first=True)] == [
         "note",
         "email",
@@ -213,12 +259,20 @@ def test_the_timeline_is_chronological_with_causes_first_at_the_same_second():
 def test_property_history_is_read_oldest_first():
     history = {
         "lifecyclestage": [
-            {"value": "salesqualifiedlead", "timestamp": "2026-10-29T10:00:00Z", "sourceType": "CRM_UI", "updatedByUserId": 1077},
+            {
+                "value": "salesqualifiedlead",
+                "timestamp": "2026-10-29T10:00:00Z",
+                "sourceType": "CRM_UI",
+                "updatedByUserId": 1077,
+            },
             {"value": "lead", "timestamp": "2026-10-28T13:44:10Z", "sourceType": "FORM"},
         ]
     }
     changes = property_changes(history, ["lifecyclestage", "absent"])
-    assert [(c.value, c.source, c.user_id) for c in changes] == [("lead", "FORM", ""), ("salesqualifiedlead", "CRM_UI", "1077")]
+    assert [(c.value, c.source, c.user_id) for c in changes] == [
+        ("lead", "FORM", ""),
+        ("salesqualifiedlead", "CRM_UI", "1077"),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -230,12 +284,26 @@ def test_the_legacy_profile_lists_every_submission_of_a_contact():
     profile = {
         "properties": {"email": {"value": "F5@Example.com"}},
         "form-submissions": [
-            {"form-id": "b", "title": "Book a demo", "timestamp": epoch_ms(T0 + timedelta(days=1)), "page-url": "https://x/demo"},
-            {"form-id": "a", "title": "Website - Contact", "timestamp": epoch_ms(T0), "page-url": "https://x/contact", "conversion-id": "c-1"},
+            {
+                "form-id": "b",
+                "title": "Book a demo",
+                "timestamp": epoch_ms(T0 + timedelta(days=1)),
+                "page-url": "https://x/demo",
+            },
+            {
+                "form-id": "a",
+                "title": "Website - Contact",
+                "timestamp": epoch_ms(T0),
+                "page-url": "https://x/contact",
+                "conversion-id": "c-1",
+            },
         ],
     }
     subs = submissions_from_profile(profile, "501")
-    assert [(s.form_name, s.timestamp) for s in subs] == [("Website - Contact", T0), ("Book a demo", T0 + timedelta(days=1))]
+    assert [(s.form_name, s.timestamp) for s in subs] == [
+        ("Website - Contact", T0),
+        ("Book a demo", T0 + timedelta(days=1)),
+    ]
     assert subs[0].email == "f5@example.com" and subs[0].conversion_id == "c-1"
 
 
@@ -250,7 +318,9 @@ def test_the_conversion_history_stands_in_for_the_profile():
 # ---------------------------------------------------------------------------
 
 
-def _contact(cid: str, *, owner: str = "", region: str = "", engagements=(), deals=(), replied_at=None) -> InboundContact:
+def _contact(
+    cid: str, *, owner: str = "", region: str = "", engagements=(), deals=(), replied_at=None
+) -> InboundContact:
     return InboundContact(
         contact_id=cid,
         name=f"Contact {cid}",
@@ -273,7 +343,9 @@ def test_a_contact_is_touched_by_its_first_channel_after_the_submission():
     sequence = normalize_engagement("emails", _email("2", T0 + timedelta(hours=5), hs_sequence_id="9"))
     call = normalize_engagement("calls", {"id": "3", "properties": {"hs_timestamp": iso_utc(T0 + timedelta(hours=30))}})
     reply = normalize_engagement("emails", _email("4", T0 + timedelta(hours=6), direction="INCOMING_EMAIL"))
-    outcome = assess_inbound(_contact("1", owner="77", engagements=[before, call, sequence, reply], deals=[T0 + timedelta(days=2)]))
+    outcome = assess_inbound(
+        _contact("1", owner="77", engagements=[before, call, sequence, reply], deals=[T0 + timedelta(days=2)])
+    )
     assert outcome.first_touch[1] == "sequence email"
     assert outcome.first_touch_hours == pytest.approx(5.0)
     assert len(outcome.touches) == 2
@@ -281,15 +353,23 @@ def test_a_contact_is_touched_by_its_first_channel_after_the_submission():
 
 
 def test_activity_before_the_submission_does_not_count():
-    old_meeting = normalize_engagement("meetings", {"id": "1", "properties": {"hs_timestamp": iso_utc(T0 - timedelta(days=9)), "hs_meeting_outcome": "COMPLETED"}})
-    outcome = assess_inbound(_contact("1", engagements=[old_meeting], deals=[T0 - timedelta(days=1)], replied_at=T0 - timedelta(days=2)))
+    old_meeting = normalize_engagement(
+        "meetings",
+        {"id": "1", "properties": {"hs_timestamp": iso_utc(T0 - timedelta(days=9)), "hs_meeting_outcome": "COMPLETED"}},
+    )
+    outcome = assess_inbound(
+        _contact("1", engagements=[old_meeting], deals=[T0 - timedelta(days=1)], replied_at=T0 - timedelta(days=2))
+    )
     assert outcome.first_touch is None
     assert not (outcome.meeting_booked or outcome.meeting_held or outcome.deal_created or outcome.replied)
 
 
 def test_the_report_aggregates_per_group():
     touched = normalize_engagement("emails", _email("1", T0 + timedelta(hours=3)))
-    held = normalize_engagement("meetings", {"id": "2", "properties": {"hs_timestamp": iso_utc(T0 + timedelta(days=1)), "hs_meeting_outcome": "COMPLETED"}})
+    held = normalize_engagement(
+        "meetings",
+        {"id": "2", "properties": {"hs_timestamp": iso_utc(T0 + timedelta(days=1)), "hs_meeting_outcome": "COMPLETED"}},
+    )
     outcomes = [
         assess_inbound(_contact("1", owner="77", region="EMEA", engagements=[touched, held])),
         assess_inbound(_contact("2", region="EMEA")),

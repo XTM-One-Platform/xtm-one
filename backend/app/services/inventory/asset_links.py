@@ -145,13 +145,7 @@ async def opencrq_tenant(db: AsyncSession, user_id: str) -> str:
     from app.models.organization_profile import OrganizationContextSync
 
     filters = (
-        (
-            await db.execute(
-                select(OrganizationContextSync.filters).where(
-                    OrganizationContextSync.source == "opencrq"
-                )
-            )
-        )
+        (await db.execute(select(OrganizationContextSync.filters).where(OrganizationContextSync.source == "opencrq")))
         .scalars()
         .all()
     )

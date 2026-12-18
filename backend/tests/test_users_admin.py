@@ -143,8 +143,7 @@ async def test_create_user_assigns_ctem_assistant_in_xtm_one_mode(monkeypatch, a
     # Anything else means the slug-resolution block was bypassed or
     # ran additional unintended queries.
     assert captured["execute_count"] == 2, (
-        f"XTM One mode must run exactly 2 SELECTs (duplicate-email + "
-        f"CTEM slug lookup); got {captured['execute_count']}"
+        f"XTM One mode must run exactly 2 SELECTs (duplicate-email + CTEM slug lookup); got {captured['execute_count']}"
     )
     assert resp.email == "alice@example.com"
     # The new account is offered to each seeded group joined at creation ("All users"
@@ -203,9 +202,7 @@ async def test_create_user_skips_ctem_assignment_in_copilot_mode(monkeypatch, ad
     )
 
 
-async def test_create_user_handles_missing_ctem_agent_in_xtm_one_mode(
-    monkeypatch, admin
-):
+async def test_create_user_handles_missing_ctem_agent_in_xtm_one_mode(monkeypatch, admin):
     """In XTM One mode, if the CTEM Assistant agent has not yet been
     seeded (e.g. a fresh boot before ``seed_builtin_agents`` ran), the
     admin-create path must still succeed and leave ``default_agent_id``

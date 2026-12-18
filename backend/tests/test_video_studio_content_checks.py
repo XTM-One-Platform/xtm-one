@@ -53,7 +53,13 @@ def _raw(**top) -> dict:
                     {"type": "screen_insert", "source": {"file_id": PICTURE}, "quad": QUAD_PAST},
                 ],
             },
-            {"id": "said", "type": "statement", "lines": ["Close the loop"], "narration": "Close the loop.", "duration": 4},
+            {
+                "id": "said",
+                "type": "statement",
+                "lines": ["Close the loop"],
+                "narration": "Close the loop.",
+                "duration": 4,
+            },
         ],
         "music": {"music_id": TRACK, "loop": False},
         **top,
@@ -66,7 +72,9 @@ def _facts(**changes) -> ContentFacts:
             FAILED: ShotFacts("Opening drone shot", "failed", "the provider refused the prompt", 1920, 1080),
             MAKING: ShotFacts("Booth wide", "running", width=None, height=None),
             LOCKED: ShotFacts("Locked booth", "ready", width=1920, height=1080, camera="locked", motion_ssim=0.31),
-            MOVING: ShotFacts("Pan across the hall", "ready", width=1920, height=1080, camera="moving", motion_ssim=0.2),
+            MOVING: ShotFacts(
+                "Pan across the hall", "ready", width=1920, height=1080, camera="moving", motion_ssim=0.2
+            ),
             WIDE: ShotFacts("Cinema wide", "ready", width=2520, height=1080, camera="unspecified", motion_ssim=0.9),
         },
         images={PICTURE: (1280, 720)},
@@ -137,7 +145,9 @@ def test_a_locked_off_shot_whose_camera_moved_is_named_and_a_moving_one_is_not()
 def test_an_image_drawn_larger_than_its_picture_is_named_with_the_size_it_needs():
     (soft,) = _by_scene(_findings())["photo"]
     assert (soft.kind, soft.severity) == ("image_resolution", "dense")
-    assert soft.message.startswith("its picture is 1280x720, drawn 1.5x its size on the 1920x1080 frame of a high render")
+    assert soft.message.startswith(
+        "its picture is 1280x720, drawn 1.5x its size on the 1920x1080 frame of a high render"
+    )
     assert "at least 1920x1080" in soft.message
     # Large enough, or an SVG (never measured): nothing to say.
     assert "photo" not in _by_scene(_findings(facts=_facts(images={PICTURE: (2560, 1440)})))
@@ -155,7 +165,9 @@ def test_a_screen_insert_corner_outside_the_footage_the_frame_shows_is_named():
     # A quad mostly outside the footage the frame shows is on a surface the frame does not show: a failure.
     from app.services.video_studio.quality import quad_visible_share
 
-    assert quad_visible_share([[-0.5, 0.2], [0.2, 0.2], [0.2, 0.6], [-0.5, 0.6]], (0.12, 0.0, 0.88, 1.0)) == pytest.approx(0.114, abs=1e-3)
+    assert quad_visible_share(
+        [[-0.5, 0.2], [0.2, 0.2], [0.2, 0.6], [-0.5, 0.6]], (0.12, 0.0, 0.88, 1.0)
+    ) == pytest.approx(0.114, abs=1e-3)
     assert quad_visible_share(QUAD_IN, (0.12, 0.0, 0.88, 1.0)) == 1.0
 
 
@@ -190,7 +202,11 @@ def test_a_track_that_covers_the_plan_but_not_the_current_render_is_short_at_the
     covering = _facts(music_seconds=planned + 3.0)
     assert not [f for f in _findings(facts=covering) if f.kind == "music_short"]
     # The current render of this revision came out 8 s longer: the track no longer covers it.
-    (short,) = [f for f in _findings(facts=_facts(music_seconds=planned + 3.0, rendered_seconds=planned + 8.0)) if f.kind == "music_short"]
+    (short,) = [
+        f
+        for f in _findings(facts=_facts(music_seconds=planned + 3.0, rendered_seconds=planned + 8.0))
+        if f.kind == "music_short"
+    ]
     assert f"at {planned + 3.0:.0f} s of the {planned + 8.0:.0f} s video" in short.message
 
 
@@ -211,7 +227,9 @@ def test_a_narration_with_no_voice_is_named_with_the_fix():
 def test_the_findings_go_worst_first_and_read_as_the_agent_reads_them():
     findings = _findings()
     assert findings[0].kind == "shot_state" and findings[0].severity == "overloaded"
-    report = quality.QualityReport(scene_count=7, findings=tuple(findings), skipped="the headless browser is not available")
+    report = quality.QualityReport(
+        scene_count=7, findings=tuple(findings), skipped="the headless browser is not available"
+    )
     text = quality.format_quality_report(report)
     assert text.startswith("Quality check: the layout was not measured (the headless browser is not available);")
     assert '- scene 0 [broken] clip (overloaded): its AI shot "Opening drone shot" failed' in text
@@ -219,7 +237,9 @@ def test_the_findings_go_worst_first_and_read_as_the_agent_reads_them():
 
 def test_the_content_findings_stand_when_the_layout_is_skipped_and_are_read_fresh(monkeypatch):
     reads: list[int] = []
-    finding = quality.QualityFinding(2, "steady", "clip", "", "camera_moved", "dense", "camera moved on a locked-off shot")
+    finding = quality.QualityFinding(
+        2, "steady", "clip", "", "camera_moved", "dense", "camera moved on a locked-off shot"
+    )
 
     async def content(_project_id, _user_id, *, expected_revision=None, music=True, read_frames=True):
         reads.append(expected_revision)

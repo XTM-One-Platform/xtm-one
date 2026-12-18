@@ -308,8 +308,7 @@ _INTEGRATION_TYPE_META: dict[str, dict[str, str]] = {
     "a2a": {
         "label": "Agent to Agent (A2A)",
         "description": (
-            "Agent-to-agent interoperability — let agents on other "
-            "platforms discover and task agents here"
+            "Agent-to-agent interoperability — let agents on other platforms discover and task agents here"
         ),
     },
 }
@@ -323,9 +322,7 @@ def _build_integration_types() -> dict[str, dict]:
             continue
         for itype in provider.get("integration_types", []):
             if itype not in types:
-                meta = _INTEGRATION_TYPE_META.get(
-                    itype, {"label": itype.replace("_", " ").title(), "description": ""}
-                )
+                meta = _INTEGRATION_TYPE_META.get(itype, {"label": itype.replace("_", " ").title(), "description": ""})
                 types[itype] = {
                     "label": meta["label"],
                     "description": meta["description"],
@@ -355,10 +352,7 @@ def _prerelease_key(suffix: str) -> _PrereleaseKey:
     """
     if not suffix:
         return ()
-    return tuple(
-        (0, int(ident), "") if ident.isdigit() else (1, 0, ident)
-        for ident in suffix.lstrip("-").split(".")
-    )
+    return tuple((0, int(ident), "") if ident.isdigit() else (1, 0, ident) for ident in suffix.lstrip("-").split("."))
 
 
 def _semver_key(version: str) -> tuple[int, int, int, int, _PrereleaseKey]:
@@ -425,9 +419,7 @@ def _secret_keys_from_schema(settings_schema: list | None) -> frozenset[str]:
     return frozenset(
         str(row.get("key"))
         for row in settings_schema or []
-        if isinstance(row, dict)
-        and str(row.get("type") or "").strip().lower() == "secret"
-        and row.get("key")
+        if isinstance(row, dict) and str(row.get("type") or "").strip().lower() == "secret" and row.get("key")
     )
 
 
@@ -441,17 +433,12 @@ async def _read_bundle_upload(bundle: UploadFile) -> bytes:
     if len(raw) > INTEGRATION_BUNDLE_MAX_BYTES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Bundle exceeds maximum size of "
-                f"{INTEGRATION_BUNDLE_MAX_BYTES // (1024 * 1024)} MB."
-            ),
+            detail=(f"Bundle exceeds maximum size of {INTEGRATION_BUNDLE_MAX_BYTES // (1024 * 1024)} MB."),
         )
     return raw
 
 
-async def _custom_secret_config_keys(
-    db: AsyncSession, provider: str
-) -> frozenset[str]:
+async def _custom_secret_config_keys(db: AsyncSession, provider: str) -> frozenset[str]:
     """Schema-declared secret setting keys for a custom provider.
 
     Custom bundle schemas can declare secrets under non-obvious keys (e.g.
@@ -461,9 +448,7 @@ async def _custom_secret_config_keys(
     if not provider.startswith("custom:"):
         return frozenset()
     result = await db.execute(
-        select(CustomIntegrationDefinition).where(
-            CustomIntegrationDefinition.provider_key == provider
-        )
+        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == provider)
     )
     row = result.scalar_one_or_none()
     return _secret_keys_from_schema(row.settings_schema) if row else frozenset()
@@ -472,30 +457,21 @@ async def _custom_secret_config_keys(
 async def _custom_base_url_keys(db: AsyncSession, provider: str) -> list[str]:
     """The ``extra_config`` keys a custom provider reads a base URL from."""
     result = await db.execute(
-        select(CustomIntegrationDefinition).where(
-            CustomIntegrationDefinition.provider_key == provider
-        )
+        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == provider)
     )
     row = result.scalar_one_or_none()
     return base_url_keys(row.metadata_json if row is not None else None)
 
 
-async def _custom_secret_config_keys_bulk(
-    db: AsyncSession, providers: set[str]
-) -> dict[str, frozenset[str]]:
+async def _custom_secret_config_keys_bulk(db: AsyncSession, providers: set[str]) -> dict[str, frozenset[str]]:
     """Bulk variant of :func:`_custom_secret_config_keys` (one query total)."""
     custom = {p for p in providers if p.startswith("custom:")}
     if not custom:
         return {}
     result = await db.execute(
-        select(CustomIntegrationDefinition).where(
-            CustomIntegrationDefinition.provider_key.in_(custom)
-        )
+        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key.in_(custom))
     )
-    return {
-        row.provider_key: _secret_keys_from_schema(row.settings_schema)
-        for row in result.scalars().all()
-    }
+    return {row.provider_key: _secret_keys_from_schema(row.settings_schema) for row in result.scalars().all()}
 
 
 def _guess_mime_from_logo_path(path: str | None) -> str:
@@ -639,11 +615,7 @@ def _custom_setup_guide_from_metadata(
     # Rendered as the guide's console link: a bundle's javascript: or
     # userinfo-disguised URL is dropped, not linked.
     url_raw = raw.get("url")
-    url = (
-        safe_link_url(url_raw.strip(), schemes=("http", "https"))
-        if isinstance(url_raw, str)
-        else None
-    )
+    url = safe_link_url(url_raw.strip(), schemes=("http", "https")) if isinstance(url_raw, str) else None
 
     steps_raw = raw.get("steps")
     steps: list[str] = []
@@ -766,8 +738,7 @@ async def _load_custom_catalog_rows(db: AsyncSession) -> list[CustomIntegrationD
 
 
 RELAY_REQUIRED_DETAIL = (
-    "This integration is reached only through a relay group: choose the group whose relay "
-    "can reach the service."
+    "This integration is reached only through a relay group: choose the group whose relay can reach the service."
 )
 
 
@@ -777,9 +748,7 @@ def _require_relay_when_needed(catalog: dict, relay_group_id) -> None:
         raise HTTPException(status_code=422, detail=RELAY_REQUIRED_DETAIL)
 
 
-async def _get_provider_catalog_entry(
-    db: AsyncSession, provider: str
-) -> dict | None:
+async def _get_provider_catalog_entry(db: AsyncSession, provider: str) -> dict | None:
     if provider in PROVIDER_CATALOG:
         return PROVIDER_CATALOG[provider]
 
@@ -858,11 +827,7 @@ def _custom_oauth_endpoints(row: CustomIntegrationDefinition) -> dict:
     oauth = bundle_oauth_endpoints(row.metadata_json)
     if oauth is None:
         return {}
-    return {
-        key: oauth[key]
-        for key in ("authorize_url", "token_url", "scopes")
-        if oauth.get(key)
-    }
+    return {key: oauth[key] for key in ("authorize_url", "token_url", "scopes") if oauth.get(key)}
 
 
 # ---------------------------------------------------------------------------
@@ -886,9 +851,7 @@ async def list_provider_catalog(
     stays a 403 either way.
     """
     # Fetch which providers have admin OAuth defaults (and whether extra config is set)
-    defaults_result = await db.execute(
-        select(OAuthDefault.provider, OAuthDefault.extra_config_enc)
-    )
+    defaults_result = await db.execute(select(OAuthDefault.provider, OAuthDefault.extra_config_enc))
     providers_with_defaults: dict[str, bool] = {}
     for row in defaults_result.all():
         providers_with_defaults[row[0]] = bool(row[1])
@@ -917,36 +880,29 @@ async def list_provider_catalog(
     from app.services.dashboard_integration_packs import shipped_summary
 
     custom_rows = await _load_custom_catalog_rows(db)
-    custom_disabled: set[str] = {
-        row.provider_key for row in custom_rows if not bool(row.enabled)
-    }
+    custom_disabled: set[str] = {row.provider_key for row in custom_rows if not bool(row.enabled)}
     merged_catalog: dict[str, dict] = dict(PROVIDER_CATALOG)
     for row in custom_rows:
         merged_catalog[row.provider_key] = _custom_row_to_catalog_entry(row)
 
     items = []
+
     def _resolve_guide(guide_data) -> SetupGuide | None:
         """Project a catalog guide, with ``{base_url}`` / ``{APP_NAME}`` filled in."""
         if not guide_data:
             return None
         resolved_steps = [
-            step.replace("{base_url}", actual_base_url).replace(
-                "{APP_NAME}", app_name
-            )
+            step.replace("{base_url}", actual_base_url).replace("{APP_NAME}", app_name)
             for step in guide_data.get("steps", [])
         ]
         resolved_notes = guide_data.get("notes")
         if resolved_notes:
-            resolved_notes = resolved_notes.replace(
-                "{base_url}", actual_base_url
-            ).replace("{APP_NAME}", app_name)
+            resolved_notes = resolved_notes.replace("{base_url}", actual_base_url).replace("{APP_NAME}", app_name)
         return SetupGuide(
             title=guide_data["title"],
             url=guide_data.get("url"),
             steps=resolved_steps,
-            permissions=[
-                SetupGuidePermission(**p) for p in guide_data.get("permissions", [])
-            ],
+            permissions=[SetupGuidePermission(**p) for p in guide_data.get("permissions", [])],
             apis_to_enable=guide_data.get("apis_to_enable"),
             notes=resolved_notes,
             open_source=guide_data.get("open_source"),
@@ -988,15 +944,12 @@ async def list_provider_catalog(
         extra_field_options = None
         if extra_field_options_raw:
             extra_field_options = {
-                k: [ExtraFieldOption(**opt) for opt in opts]
-                for k, opts in extra_field_options_raw.items()
+                k: [ExtraFieldOption(**opt) for opt in opts] for k, opts in extra_field_options_raw.items()
             }
 
         available_tools = provider_tools.get(key)
         if available_tools is None:
-            available_tools = [
-                ProviderTool(**tool) for tool in val.get("available_tools", [])
-            ]
+            available_tools = [ProviderTool(**tool) for tool in val.get("available_tools", [])]
 
         items.append(
             ProviderCatalogItem(
@@ -1025,32 +978,18 @@ async def list_provider_catalog(
                 logo=val.get("logo"),
                 shipped_dashboard=shipped_summary(key),
                 integration_types=val.get("integration_types", []),
-                available_events=[
-                    ProviderEvent(**e) for e in val.get("available_events", [])
-                ],
+                available_events=[ProviderEvent(**e) for e in val.get("available_events", [])],
                 available_tools=available_tools,
                 # A2A only, and dropped the same way ``a2a_directions`` was
                 # if omitted: the two direction panels render empty and the
                 # tool an inbound binding confers is invisible.
-                a2a_inbound_agent_tools=[
-                    ProviderTool(**t) for t in val.get("a2a_inbound_agent_tools", [])
-                ]
-                or None,
-                a2a_outbound_exposed=[
-                    ProviderTool(**t) for t in val.get("a2a_outbound_exposed", [])
-                ]
-                or None,
-                element_types=[
-                    ProviderElementType(**et) for et in val.get("element_types", [])
-                ],
+                a2a_inbound_agent_tools=[ProviderTool(**t) for t in val.get("a2a_inbound_agent_tools", [])] or None,
+                a2a_outbound_exposed=[ProviderTool(**t) for t in val.get("a2a_outbound_exposed", [])] or None,
+                element_types=[ProviderElementType(**et) for et in val.get("element_types", [])],
                 webhook_path=val.get("webhook_path"),
                 needs_shared_webhook=val.get("needs_shared_webhook", False),
-                supports_assignment_webhooks=val.get(
-                    "supports_assignment_webhooks", False
-                ),
-                supports_webhook_management=val.get(
-                    "supports_webhook_management", False
-                ),
+                supports_assignment_webhooks=val.get("supports_assignment_webhooks", False),
+                supports_webhook_management=val.get("supports_webhook_management", False),
                 setup_guide=guide,
                 auth_setup_guides=auth_guides,
                 has_oauth_defaults=key in providers_with_defaults,
@@ -1063,10 +1002,7 @@ async def list_provider_catalog(
                 device_sign_in=isinstance(val.get("device_sign_in"), dict),
                 is_disabled=provider_disabled,
                 is_registration_only=is_registration_only_provider(key),
-                registration_editable_extra_fields=sorted(
-                    registration_editable_extra_fields(key)
-                )
-                or None,
+                registration_editable_extra_fields=sorted(registration_editable_extra_fields(key)) or None,
             )
         )
     return items
@@ -1075,9 +1011,7 @@ async def list_provider_catalog(
 @router.get("/types", response_model=list[IntegrationTypeItem])
 async def list_integration_types():
     """List integration categories (email, calendar, messaging, etc.)."""
-    return [
-        IntegrationTypeItem(key=key, **val) for key, val in INTEGRATION_TYPES.items()
-    ]
+    return [IntegrationTypeItem(key=key, **val) for key, val in INTEGRATION_TYPES.items()]
 
 
 @router.get("/events")
@@ -1124,11 +1058,7 @@ async def get_per_user_readiness(
     result = await db.execute(user_visible_query(Integration, user.id, user_group_ids))
     # A provider whose every integration is a different API (OpenAPI) is never
     # resolved per user, so it has no readiness to report.
-    visible = [
-        r
-        for r in result.scalars().all()
-        if r.status == "connected" and provider_resolves_per_user(r.provider)
-    ]
+    visible = [r for r in result.scalars().all() if r.status == "connected" and provider_resolves_per_user(r.provider)]
     owner_names = await resolve_owner_names(db, visible)
 
     providers: dict[str, PerUserProviderReadiness] = {}
@@ -1153,22 +1083,16 @@ async def get_per_user_readiness(
         elif integ.user_id == user.id:
             entry.user_has_own_instance = True
         elif integ.shared_group_ids:
-            de_facto.setdefault(integ.provider, []).append(
-                owner_names.get(str(integ.user_id)) or "another user"
-            )
+            de_facto.setdefault(integ.provider, []).append(owner_names.get(str(integ.user_id)) or "another user")
 
     for provider, entry in providers.items():
-        entry.resolvable_for_user = (
-            entry.user_has_own_instance or entry.has_company_wide_fallback
-        )
+        entry.resolvable_for_user = entry.user_has_own_instance or entry.has_company_wide_fallback
         # Only a real risk while the connector has no company-wide instance —
         # otherwise the shared personal row is just an extra personal instance.
         if not entry.has_company_wide_fallback:
             entry.de_facto_shared_owners = sorted(set(de_facto.get(provider, [])))
 
-    return PerUserReadinessResponse(
-        providers=sorted(providers.values(), key=lambda p: p.provider)
-    )
+    return PerUserReadinessResponse(providers=sorted(providers.values(), key=lambda p: p.provider))
 
 
 # ---------------------------------------------------------------------------
@@ -1195,9 +1119,7 @@ async def list_integrations(
     )
     integrations = result.scalars().all()
     names = await resolve_owner_names(db, integrations)
-    secret_keys_by_provider = await _custom_secret_config_keys_bulk(
-        db, {r.provider for r in integrations}
-    )
+    secret_keys_by_provider = await _custom_secret_config_keys_bulk(db, {r.provider for r in integrations})
     platform_approval = await platform_approval_by_provider(db)
     admin_client_ids = await _admin_oauth_client_ids(db, integrations)
     own_credentials = await _own_credential_fields(db, user, integrations, user_group_ids)
@@ -1320,9 +1242,7 @@ async def validate_integration_bundle(
             else None
         ),
         has_integration_instance=parsed.integration_instance is not None,
-        integration_instance_name=(
-            parsed.integration_instance.name if parsed.integration_instance else None
-        ),
+        integration_instance_name=(parsed.integration_instance.name if parsed.integration_instance else None),
         checksum_sha256=parsed.checksum_sha256,
     )
 
@@ -1359,16 +1279,11 @@ async def import_integration_bundle(
     if parsed.metadata.provider in PROVIDER_CATALOG or normalized_provider in PROVIDER_CATALOG:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "Bundle provider conflicts with a native integration provider. "
-                "Use a unique custom slug."
-            ),
+            detail=("Bundle provider conflicts with a native integration provider. Use a unique custom slug."),
         )
 
     existing_result = await db.execute(
-        select(CustomIntegrationDefinition).where(
-            CustomIntegrationDefinition.provider_key == normalized_provider
-        )
+        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == normalized_provider)
     )
     existing = existing_result.scalar_one_or_none()
     upgraded = False
@@ -1403,9 +1318,7 @@ async def import_integration_bundle(
     # unencrypted AND silently re-embed them in every later export of the
     # custom provider (which does not require ?integration_id= nor show the
     # credential warning).
-    stored_metadata = {
-        k: v for k, v in parsed.metadata_raw.items() if k != "integration_instance"
-    }
+    stored_metadata = {k: v for k, v in parsed.metadata_raw.items() if k != "integration_instance"}
     settings_schema = [
         {
             "key": s.key,
@@ -1461,10 +1374,7 @@ async def import_integration_bundle(
         if instance.auth_type != parsed.metadata.auth_type:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "integration_instance.auth_type must match the provider auth_type "
-                    "defined in metadata.json."
-                ),
+                detail=("integration_instance.auth_type must match the provider auth_type defined in metadata.json."),
             )
         if problem := secret_fields_problem(
             {"api_key": instance.api_key, "client_secret": instance.client_secret},
@@ -1503,9 +1413,7 @@ async def import_integration_bundle(
         if instance.api_key:
             created_integration.api_key_enc = encrypt_value(instance.api_key)
         if instance.extra_config:
-            created_integration.extra_config_enc = encrypt_value(
-                json.dumps(instance.extra_config)
-            )
+            created_integration.extra_config_enc = encrypt_value(json.dumps(instance.extra_config))
 
         if created_integration.auth_type in {"api_key", "bot_token"} and instance.api_key:
             created_integration.status = "connected"
@@ -1522,9 +1430,7 @@ async def import_integration_bundle(
         # connected with, as the UI's default choice for a manual creation
         # does: the importer is an admin, whose consent it is to give.
         # An instance holds no token here; an admin authorizes it later.
-        apply_oauth_share_consent(
-            created_integration, share_credentials=None, sharing_changed=True
-        )
+        apply_oauth_share_consent(created_integration, share_credentials=None, sharing_changed=True)
 
         db.add(created_integration)
 
@@ -1551,9 +1457,7 @@ async def import_integration_bundle(
             "supports_webhook": parsed.metadata.supports_webhook,
             "supports_polling": parsed.metadata.supports_polling,
             "integration_created": created_integration is not None,
-            "integration_id": (
-                str(created_integration.id) if created_integration is not None else None
-            ),
+            "integration_id": (str(created_integration.id) if created_integration is not None else None),
         },
     )
     # Commit before answering: the get_db teardown only commits after the response is sent.
@@ -1565,12 +1469,8 @@ async def import_integration_bundle(
         upgraded=upgraded,
         name=parsed.metadata.name,
         integration_created=created_integration is not None,
-        integration_id=(
-            str(created_integration.id) if created_integration is not None else None
-        ),
-        integration_name=(
-            created_integration.name if created_integration is not None else None
-        ),
+        integration_id=(str(created_integration.id) if created_integration is not None else None),
+        integration_name=(created_integration.name if created_integration is not None else None),
     )
 
 
@@ -1618,10 +1518,7 @@ async def export_integration_bundle(
             options = spec.get("extra_field_options", {}).get(key)
             if options:
                 row["type"] = "select"
-                row["options"] = [
-                    {"value": o.get("value", ""), "label": o.get("label", "")}
-                    for o in options
-                ]
+                row["options"] = [{"value": o.get("value", ""), "label": o.get("label", "")} for o in options]
             settings_schema.append(row)
 
         supports_polling = any(
@@ -1642,16 +1539,13 @@ async def export_integration_bundle(
         # instance's export can be imported as an upgrade over an older one
         # (a hardcoded "1.0.0" would always 409 as a non-upgrade). Guard
         # against a non-semver APP_VERSION and fall back to "1.0.0".
-        bundle_version = (
-            settings.app_version if is_valid_semver(settings.app_version) else "1.0.0"
-        )
+        bundle_version = settings.app_version if is_valid_semver(settings.app_version) else "1.0.0"
         metadata = {
             "format": "filigran-integration-v1",
             "version": bundle_version,
             "name": spec.get("name") or provider_key,
             "slug": bundle_slug,
-            "description": spec.get("description")
-            or f"Exported integration provider '{provider_key}'.",
+            "description": spec.get("description") or f"Exported integration provider '{provider_key}'.",
             "author": "Filigran",
             "provider": bundle_slug,
             "auth_type": spec.get("auth_type", "api_key"),
@@ -1664,9 +1558,7 @@ async def export_integration_bundle(
         }
     else:
         row_result = await db.execute(
-            select(CustomIntegrationDefinition).where(
-                CustomIntegrationDefinition.provider_key == provider_key
-            )
+            select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == provider_key)
         )
         row = row_result.scalar_one_or_none()
         if row is None:
@@ -1711,13 +1603,9 @@ async def export_integration_bundle(
         if integration.provider != provider_key:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Selected integration does not match the provider requested for export."
-                ),
+                detail=("Selected integration does not match the provider requested for export."),
             )
-        metadata["integration_instance"] = _build_bundle_integration_instance_payload(
-            integration
-        )
+        metadata["integration_instance"] = _build_bundle_integration_instance_payload(integration)
 
     try:
         zip_bytes = build_integration_bundle_zip(metadata=metadata, assets=assets)
@@ -1773,9 +1661,7 @@ async def uninstall_custom_integration_provider(
 
     normalized = normalize_custom_provider_slug(provider_key)
     row_result = await db.execute(
-        select(CustomIntegrationDefinition).where(
-            CustomIntegrationDefinition.provider_key == normalized
-        )
+        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == normalized)
     )
     row = row_result.scalar_one_or_none()
     if row is None:
@@ -1784,9 +1670,7 @@ async def uninstall_custom_integration_provider(
             detail=f"Custom integration provider not found: {normalized}",
         )
 
-    integrations_result = await db.execute(
-        select(Integration).where(Integration.provider == normalized)
-    )
+    integrations_result = await db.execute(select(Integration).where(Integration.provider == normalized))
     integrations_to_delete = integrations_result.scalars().all()
     deleted_ids = {str(integration.id) for integration in integrations_to_delete}
     if integrations_to_delete:
@@ -1799,22 +1683,14 @@ async def uninstall_custom_integration_provider(
             select(Agent).where(
                 or_(
                     cast(Agent.integration_bindings, Text).contains(normalized),
-                    *[
-                        cast(Agent.integration_bindings, Text).contains(iid)
-                        for iid in deleted_ids
-                    ],
+                    *[cast(Agent.integration_bindings, Text).contains(iid) for iid in deleted_ids],
                 )
             )
         )
         for agent in agents_result.scalars().all():
             bindings = agent.integration_bindings or {}
-            if any(
-                any(v in deleted_ids for v in ids) for ids in bindings.values()
-            ):
-                cleaned = {
-                    k: [v for v in ids if v not in deleted_ids]
-                    for k, ids in bindings.items()
-                }
+            if any(any(v in deleted_ids for v in ids) for ids in bindings.values()):
+                cleaned = {k: [v for v in ids if v not in deleted_ids] for k, ids in bindings.items()}
                 agent.integration_bindings = {k: v for k, v in cleaned.items() if v}
         for integration in integrations_to_delete:
             await db.delete(integration)
@@ -1860,9 +1736,7 @@ async def set_custom_integration_provider_enabled(
 
     normalized = normalize_custom_provider_slug(provider_key)
     row_result = await db.execute(
-        select(CustomIntegrationDefinition).where(
-            CustomIntegrationDefinition.provider_key == normalized
-        )
+        select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == normalized)
     )
     row = row_result.scalar_one_or_none()
     if row is None:
@@ -1926,14 +1800,10 @@ def _requested_credential_share(
     """
     from app.services.integration_credentials import requested_share_choice
 
-    return requested_share_choice(
-        body.keep_oauth_credentials_on_share, integration, sharing_changed=sharing_changed
-    )
+    return requested_share_choice(body.keep_oauth_credentials_on_share, integration, sharing_changed=sharing_changed)
 
 
-async def _forget_oauth_share_dismissal(
-    db: AsyncSession, integration: Integration, *, actor: User
-) -> None:
+async def _forget_oauth_share_dismissal(db: AsyncSession, integration: Integration, *, actor: User) -> None:
     """Drop ``integration`` from its owner's closed OAuth-share reminders.
 
     Called when ``oauth_share_acknowledged`` flips back to False — sharing was
@@ -1956,9 +1826,7 @@ async def _forget_oauth_share_dismissal(
     integration_id = str(integration.id)
     if not any(str(x) == integration_id for x in closed):
         return
-    owner.oauth_share_dismissed_integration_ids = [
-        x for x in closed if str(x) != integration_id
-    ]
+    owner.oauth_share_dismissed_integration_ids = [x for x in closed if str(x) != integration_id]
 
 
 # ---------------------------------------------------------------------------
@@ -1987,9 +1855,7 @@ def _require_catalog_creation_rules(
         )
 
 
-def _validate_a2a_federation_config(
-    provider: str, direction: str | None, extra_config: dict
-) -> None:
+def _validate_a2a_federation_config(provider: str, direction: str | None, extra_config: dict) -> None:
     """422 when an INBOUND federation config does not validate.
 
     Runs the SAME parser the A2A auth path applies per request — Entra's
@@ -2031,9 +1897,7 @@ async def create_integration(
     )
     catalog = await _get_provider_catalog_entry(db, body.provider)
     if not catalog:
-        raise HTTPException(
-            status_code=400, detail=f"Unknown integration provider: {body.provider}"
-        )
+        raise HTTPException(status_code=400, detail=f"Unknown integration provider: {body.provider}")
 
     # An A2A integration is offered exactly while agentic chat is, both
     # directions alike, and must declare its direction.
@@ -2060,9 +1924,7 @@ async def create_integration(
     # not as unexplained partner 401s later. Absent config is allowed (the
     # integration just stays disconnected until filled in).
     if body.extra_config:
-        _validate_a2a_federation_config(
-            body.provider, a2a_direction, body.extra_config
-        )
+        _validate_a2a_federation_config(body.provider, a2a_direction, body.extra_config)
 
     from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
 
@@ -2077,9 +1939,7 @@ async def create_integration(
 
     if body.provider.startswith("custom:"):
         custom_row_result = await db.execute(
-            select(CustomIntegrationDefinition).where(
-                CustomIntegrationDefinition.provider_key == body.provider
-            )
+            select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == body.provider)
         )
         custom_row = custom_row_result.scalar_one_or_none()
         if custom_row is not None and not custom_row.enabled:
@@ -2120,9 +1980,7 @@ async def create_integration(
         raise HTTPException(status_code=400, detail=PLATFORM_MANAGED_NEEDS_BASE_URL)
     # A config given must be complete for its provider (#9898); a create with
     # none at all is filled in later and stays without a credential until then.
-    if body.extra_config and (
-        missing := missing_required_extra_fields(body.provider, body.extra_config)
-    ):
+    if body.extra_config and (missing := missing_required_extra_fields(body.provider, body.extra_config)):
         raise HTTPException(
             status_code=400,
             detail=missing_required_extra_fields_message(body.provider, missing),
@@ -2132,9 +1990,7 @@ async def create_integration(
         raise HTTPException(status_code=422, detail=" ".join(invalid))
 
     # Only admins can create company-managed integrations
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed integrations"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed integrations")
 
     # ── Auto-fill from admin OAuth defaults when user doesn't supply creds ──
     effective_client_id = body.client_id
@@ -2252,11 +2108,7 @@ async def create_integration(
     # they are connected even when every field was left blank.
     if auth_type == "none":
         has_extra_fields = bool(catalog.get("extra_fields"))
-        if (
-            effective_extra
-            or not has_extra_fields
-            or catalog.get("extra_fields_optional")
-        ):
+        if effective_extra or not has_extra_fields or catalog.get("extra_fields_optional"):
             integration.status = "connected"
 
     # Platform-managed integrations are credential-less — always connected
@@ -2286,9 +2138,7 @@ async def create_integration(
     # with use; nobody connected their own yet.
     apply_oauth_share_consent(
         integration,
-        share_credentials=_requested_credential_share(
-            body, integration, sharing_changed=True
-        ),
+        share_credentials=_requested_credential_share(body, integration, sharing_changed=True),
         sharing_changed=True,
         implicit_consent=False,
     )
@@ -2333,11 +2183,7 @@ async def create_integration(
             # consequential thing about it, so it belongs in the audit record
             # rather than only in the row (FR-039).
             **({"a2a_direction": a2a_direction} if a2a_direction else {}),
-            **(
-                {"openapi": _openapi_audit_details(openapi_plan)}
-                if openapi_plan is not None
-                else {}
-            ),
+            **({"openapi": _openapi_audit_details(openapi_plan)} if openapi_plan is not None else {}),
             **({"relay_group_id": str(gid)} if (gid := getattr(integration, "relay_group_id", None)) else {}),
         },
     )
@@ -2377,9 +2223,7 @@ async def get_integration(
 
     user_group_ids = await get_user_group_ids(db, user.id)
     try:
-        integration = await get_user_integration(
-            db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-        )
+        integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
     except HTTPException as exc:
         handoff = await signer_handoff(db, user.id, integration_id) if exc.status_code == 404 else None
         if handoff is None:
@@ -2390,9 +2234,7 @@ async def get_integration(
         return _sign_in_only_response(row, await describe_handoff(db, row.id, user.id))
     owner_name = None
     if integration.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == integration.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == integration.user_id))
         owner_name = owner_row.scalar_one_or_none()
     own_credentials = await _own_credential_fields(db, user, [integration], user_group_ids)
     response = _to_response(
@@ -2598,9 +2440,7 @@ async def _merge_masked_extra_config(
     secret_keys = await _custom_secret_config_keys(db, integration.provider)
 
     def _is_masked_secret(key: str, value: object) -> bool:
-        return value == EXTRA_CONFIG_MASK and (
-            key in secret_keys or _is_sensitive_setting_name(key)
-        )
+        return value == EXTRA_CONFIG_MASK and (key in secret_keys or _is_sensitive_setting_name(key))
 
     try:
         stored = decrypt_json(integration.extra_config_enc) or {}
@@ -2613,9 +2453,7 @@ async def _merge_masked_extra_config(
 _REGISTRATION_FIELD_MAX_LENGTH = 200
 
 
-def _merge_registration_extra_config(
-    integration: Integration, submitted: dict[str, Any]
-) -> dict[str, Any]:
+def _merge_registration_extra_config(integration: Integration, submitted: dict[str, Any]) -> dict[str, Any]:
     """The extra config an edit of a registration-only integration stores.
 
     Only the catalog's ``registration_editable_extra_fields`` change (text; empty removes
@@ -2672,10 +2510,7 @@ def _merge_registration_extra_config(
         elif value != stored.get(key) and value != EXTRA_CONFIG_MASK:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"'{key}' is set by the platform registration and cannot be "
-                    "edited here."
-                ),
+                detail=(f"'{key}' is set by the platform registration and cannot be edited here."),
             )
     return merged
 
@@ -2696,16 +2531,12 @@ def required_extra_refusal(integration: Integration, new_extra: dict[str, Any]) 
     return missing_required_extra_fields_message(integration.provider, missing) if missing else None
 
 
-def _refuse_newly_missing_required_extra(
-    integration: Integration, new_extra: dict[str, Any]
-) -> None:
+def _refuse_newly_missing_required_extra(integration: Integration, new_extra: dict[str, Any]) -> None:
     if problem := required_extra_refusal(integration, new_extra):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
 
 
-async def merged_extra_config(
-    db: AsyncSession, integration: Integration, submitted: dict[str, Any]
-) -> dict[str, Any]:
+async def merged_extra_config(db: AsyncSession, integration: Integration, submitted: dict[str, Any]) -> dict[str, Any]:
     """The extra config an edit of *integration* stores, the one rule for every write path.
 
     A registration-only integration changes only its catalog-listed keys
@@ -2846,9 +2677,7 @@ async def update_integration(
     )
 
     # Only admins can edit company-managed integrations
-    require_admin_for_company_managed(
-        integration, user, "Only admins can edit company-managed integrations"
-    )
+    require_admin_for_company_managed(integration, user, "Only admins can edit company-managed integrations")
 
     # Group-shared integrations require config-tier permission: `get_user_integration`
     # only enforces visibility, so without this a group `read_only` member could
@@ -2907,9 +2736,7 @@ async def update_integration(
         and not integration.oauth_share_acknowledged
         and (body.auth_type or integration.auth_type) == "oauth"
     ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=SHARE_CONSENT_REFUSED_DETAIL
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SHARE_CONSENT_REFUSED_DETAIL)
 
     # Before anything is written, for the same reason as the direction below.
     # A2A token endpoints are held to the A2A destination guard instead.
@@ -2992,17 +2819,11 @@ async def update_integration(
         integration.requires_approval = body.requires_approval
     if {"signature_enabled", "signature_integration_id"} & body.model_fields_set:
         await _apply_signature_setting(db, integration, body, user)
-    if (
-        body.client_id is not None
-        and replace_oauth_client_id(integration, body.client_id)
-        and is_per_user(integration)
-    ):
+    if body.client_id is not None and replace_oauth_client_id(integration, body.client_id) and is_per_user(integration):
         # A new OAuth app: the people's own grants were given to the old one.
         await delete_user_credentials(db, integration.id)
     if body.client_secret is not None:
-        integration.client_secret_enc = (
-            encrypt_value(body.client_secret) if body.client_secret else None
-        )
+        integration.client_secret_enc = encrypt_value(body.client_secret) if body.client_secret else None
     if (body.client_id is not None or body.client_secret) and integration.provider == "oauth_a2a":
         # A new outbound A2A partner credential: its rejection no longer holds,
         # the next mint is the test (#12346). An inbound row is left alone.
@@ -3049,15 +2870,11 @@ async def update_integration(
         _previous_card_urls: list[str] = []
         if integration.provider in ALL_A2A_PROVIDERS:
             _settings_row = await get_settings(db, integration.id)
-            _a2a_direction = (
-                _settings_row.direction if _settings_row is not None else None
-            )
+            _a2a_direction = _settings_row.direction if _settings_row is not None else None
             # A federation config is trust configuration the A2A auth path
             # consumes unattended; an edit that would break it (or blank it)
             # must fail in front of the operator, not as partner 401s later.
-            _validate_a2a_federation_config(
-                integration.provider, _a2a_direction, new_extra
-            )
+            _validate_a2a_federation_config(integration.provider, _a2a_direction, new_extra)
             # Read before the write below replaces the config it lives in.
             if _a2a_direction == DIRECTION_OUTBOUND:
                 _previous_card_urls = configured_card_urls(integration)
@@ -3167,9 +2984,7 @@ async def update_integration(
         elif old_auth_type == "platform_managed":
             integration.status = "not_connected"
 
-    api_key_forgotten = forget_key_bound_elsewhere(
-        integration, key_binding_before, new_key_given=bool(body.api_key)
-    )
+    api_key_forgotten = forget_key_bound_elsewhere(integration, key_binding_before, new_key_given=bool(body.api_key))
 
     # An OAuth integration left without an app (created before the admin
     # fallback reached its path, or switched back to OAuth) gets its provider's
@@ -3181,14 +2996,9 @@ async def update_integration(
     await apply_group_share_fields(db, integration, body, partial=True)
 
     # Toggle company-managed status (admin only)
-    if (
-        body.is_company_managed is not None
-        and body.is_company_managed != integration.is_company_managed
-    ):
+    if body.is_company_managed is not None and body.is_company_managed != integration.is_company_managed:
         if not user.is_admin:
-            raise HTTPException(
-                status_code=403, detail="Only admins can change company-managed status"
-            )
+            raise HTTPException(status_code=403, detail="Only admins can change company-managed status")
         await apply_integration_company_managed(
             db,
             integration,
@@ -3213,9 +3023,7 @@ async def update_integration(
         await apply_share_choice(
             db,
             integration,
-            share_credentials=_requested_credential_share(
-                body, integration, sharing_changed=_sharing_changed
-            ),
+            share_credentials=_requested_credential_share(body, integration, sharing_changed=_sharing_changed),
             sharing_changed=_sharing_changed,
             may_consent=may_consent,
             implicit_consent=False,
@@ -3257,9 +3065,7 @@ async def update_integration(
     await db.flush()
     # Who can see it changed: the own accounts of the people who no longer can
     # go with it. The resolver checks visibility at use as well.
-    if is_per_user(integration) and (
-        _sharing_changed or "is_company_managed" in body.model_fields_set
-    ):
+    if is_per_user(integration) and (_sharing_changed or "is_company_managed" in body.model_fields_set):
         await prune_unreachable_user_credentials(db, integration)
     # Provider lifecycle seam: carry the edit over to what the provider set up
     # (OpenRouter: a replaced API key into the LLM provider it feeds).
@@ -3294,9 +3100,7 @@ async def update_integration(
     )
     owner_name = None
     if integration.user_id:
-        owner_row = await db.execute(
-            select(User.full_name).where(User.id == integration.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name).where(User.id == integration.user_id))
         owner_name = owner_row.scalar_one_or_none()
     token_owner_name = await _token_owner_name(db, integration)
     own_credentials = await _own_credential_fields(db, user, [integration], user_group_ids)
@@ -3356,9 +3160,7 @@ async def start_oauth(
 
     user_group_ids = await get_user_group_ids(db, user.id)
     try:
-        integration = await get_user_integration(
-            db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-        )
+        integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
     except HTTPException as exc:
         if exc.status_code == 404 and (handed := await _handoff_authorize_url()) is not None:
             return handed
@@ -3426,9 +3228,7 @@ async def start_oauth(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await db.commit()
     if not integration.client_id_enc:
-        raise HTTPException(
-            status_code=400, detail="Integration has no OAuth client ID configured"
-        )
+        raise HTTPException(status_code=400, detail="Integration has no OAuth client ID configured")
 
     # Request the catalog definition's scopes. For GitHub Apps they are
     # intentionally empty (permissions are configured on the App itself), so
@@ -3554,9 +3354,7 @@ async def delete_my_credential(
 async def _managed_per_user_integration(db: AsyncSession, user: User, integration_id: str) -> Integration:
     """A ``per_user`` integration *user* manages (``can_manage``)."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
     if not can_manage(user, integration, user_group_ids):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -3603,9 +3401,7 @@ async def list_user_credentials(
     ]
 
 
-@router.delete(
-    "/{integration_id}/credentials/{user_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{integration_id}/credentials/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user_credential(
     integration_id: str,
     user_id: str,
@@ -3646,14 +3442,10 @@ async def delete_integration(
     db: AsyncSession = Depends(get_db),
 ):
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
 
     # Only admins can delete company-managed integrations
-    require_admin_for_company_managed(
-        integration, user, "Only admins can delete company-managed integrations"
-    )
+    require_admin_for_company_managed(integration, user, "Only admins can delete company-managed integrations")
 
     # Group-shared integrations require config-tier permission (read_only members
     # can view but not delete). Mirrors the update route and can_manage().
@@ -3700,9 +3492,7 @@ async def delete_integration(
     from app.models.platform_registration import PlatformRegistration
 
     reg_result = await db.execute(
-        select(PlatformRegistration).where(
-            PlatformRegistration.integration_id == integration.id
-        )
+        select(PlatformRegistration).where(PlatformRegistration.integration_id == integration.id)
     )
     linked_reg = reg_result.scalar_one_or_none()
     if linked_reg:
@@ -3716,9 +3506,7 @@ async def delete_integration(
     # Purge stale references from all agents' integration_bindings (pre-filtered
     # by a text ``contains`` so only rows mentioning the id are loaded).
     iid = str(integration.id)
-    agents_result = await db.execute(
-        select(Agent).where(cast(Agent.integration_bindings, Text).contains(iid))
-    )
+    agents_result = await db.execute(select(Agent).where(cast(Agent.integration_bindings, Text).contains(iid)))
     for agent in agents_result.scalars().all():
         bindings = agent.integration_bindings or {}
         if any(iid in ids for ids in bindings.values()):
@@ -3777,12 +3565,8 @@ async def regenerate_a2a_credential(
     await require_chat_enabled(db)
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
-    require_admin_for_company_managed(
-        integration, user, "Only admins can edit company-managed integrations"
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
+    require_admin_for_company_managed(integration, user, "Only admins can edit company-managed integrations")
     if not can_manage(user, integration, user_group_ids):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -3872,9 +3656,7 @@ async def get_a2a_federation_activity(
     await require_chat_enabled(db)
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
     if integration.provider not in A2A_PROVIDERS:
         raise HTTPException(
             status_code=422,
@@ -3886,11 +3668,7 @@ async def get_a2a_federation_activity(
     client_ids = await partner_client_ids(db, integration)
 
     last = (
-        await db.execute(
-            select(func.max(A2ATask.created_at)).where(
-                A2ATask.client_id.in_(client_ids)
-            )
-        )
+        await db.execute(select(func.max(A2ATask.created_at)).where(A2ATask.client_id.in_(client_ids)))
     ).scalar_one_or_none()
     return {"last_activity_at": last.isoformat() if last else None}
 
@@ -3916,9 +3694,7 @@ async def test_integration(
     from app.services.relays import integration_egress_route
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
     # The live call runs as the credential's owner; a personal OAuth token is
     # theirs to exercise unless they shared it. On an integration whose
     # people each connect their own account, the caller tests theirs.
@@ -3970,11 +3746,7 @@ async def _test_integration(
     # "not_connected" status (e.g. an integration created before the
     # extra_fields_optional catalog flag existed) must not block the probe —
     # a successful test self-heals the status below.
-    if (
-        integration.status not in ("connected", "configured")
-        and integration.auth_type != "none"
-        and not probe_backed
-    ):
+    if integration.status not in ("connected", "configured") and integration.auth_type != "none" and not probe_backed:
         return {"status": "error", "message": "Integration is not connected"}
 
     # CrowdStrike (Falcon and Next-Gen SIEM) uses an OAuth2 client-credentials
@@ -3996,18 +3768,10 @@ async def _test_integration(
         if integration.extra_config_enc:
             with suppress(Exception):
                 cs_extra = decrypt_json(integration.extra_config_enc) or {}
-        cs_client_id = (
-            decrypt_value(integration.client_id_enc)
-            if integration.client_id_enc
-            else ""
-        )
+        cs_client_id = decrypt_value(integration.client_id_enc) if integration.client_id_enc else ""
         cs_client_secret = await reveal_field(integration, "client_secret_enc") or ""
-        cs_base_url = resolve_base_url(
-            (cs_extra.get("cloud") or cs_extra.get("base_url") or "").strip()
-        )
-        ok, message = await validate_connection(
-            cs_base_url, cs_client_id, cs_client_secret
-        )
+        cs_base_url = resolve_base_url((cs_extra.get("cloud") or cs_extra.get("base_url") or "").strip())
+        ok, message = await validate_connection(cs_base_url, cs_client_id, cs_client_secret)
         return {"status": "ok" if ok else "error", "message": message}
 
     # ThreatConnect signs every request with HMAC-SHA256 (Access ID + Secret
@@ -4063,9 +3827,7 @@ async def _test_integration(
         if integration.extra_config_enc:
             with suppress(Exception):
                 tq_extra = decrypt_json(integration.extra_config_enc) or {}
-        tq_password = (
-            (await reveal_field(integration, "api_key_enc")) or ""
-        )
+        tq_password = (await reveal_field(integration, "api_key_enc")) or ""
         ok, message = await threatq_validate(
             (tq_extra.get("base_url") or "").strip().rstrip("/"),
             (tq_extra.get("client_id") or "").strip(),
@@ -4088,9 +3850,7 @@ async def _test_integration(
             with suppress(Exception):
                 picus_extra = decrypt_json(integration.extra_config_enc) or {}
         picus_refresh = await reveal_field(integration, "api_key_enc") or ""
-        ok, message = await picus_validate(
-            (picus_extra.get("base_url") or "").strip(), picus_refresh
-        )
+        ok, message = await picus_validate((picus_extra.get("base_url") or "").strip(), picus_refresh)
         return {"status": "ok" if ok else "error", "message": message}
 
     # Cybersixgill authenticates with an OAuth2 client-credentials grant
@@ -4171,9 +3931,7 @@ async def _test_integration(
         if integration.extra_config_enc:
             with suppress(Exception):
                 ses_extra = decrypt_json(integration.extra_config_enc) or {}
-        ses_secret = (
-            (await reveal_field(integration, "api_key_enc")) or ""
-        )
+        ses_secret = (await reveal_field(integration, "api_key_enc")) or ""
         ok, message = await ses_validate(
             (ses_extra.get("region") or "").strip(),
             (ses_extra.get("access_key_id") or "").strip(),
@@ -4195,9 +3953,7 @@ async def _test_integration(
             with suppress(Exception):
                 aws_extra = decrypt_json(integration.extra_config_enc) or {}
         # Strip the secret - a pasted trailing newline/space would break SigV4.
-        aws_secret = (
-            (await reveal_field(integration, "api_key_enc")) or ""
-        ).strip()
+        aws_secret = ((await reveal_field(integration, "api_key_enc")) or "").strip()
         ok, message = await aws_security_validate(
             (aws_extra.get("region") or "").strip(),
             (aws_extra.get("access_key_id") or "").strip(),
@@ -4467,9 +4223,7 @@ async def _test_integration(
     # in extra_config) — there is no single bearer token to resolve below, so
     # the generic path would wrongly report "No credentials stored". Validate
     # by performing an Azure AD client-credentials token exchange.
-    if integration.provider in ("defender", "sentinel") and (
-        integration.auth_type == "api_key"
-    ):
+    if integration.provider in ("defender", "sentinel") and (integration.auth_type == "api_key"):
         az_extra: dict = {}
         if integration.extra_config_enc:
             with suppress(Exception):
@@ -4480,17 +4234,13 @@ async def _test_integration(
             if integration.client_id_enc
             else (az_extra.get("client_id") or "").strip()
         )
-        az_client_secret = (
-            (await reveal_field(integration, "client_secret_enc"))
-            or (az_extra.get("client_secret") or "").strip()
-        )
+        az_client_secret = (await reveal_field(integration, "client_secret_enc")) or (
+            az_extra.get("client_secret") or ""
+        ).strip()
         if not (az_tenant and az_client_id and az_client_secret):
             return {
                 "status": "error",
-                "message": (
-                    "Missing tenant ID, client ID, or client secret for app-only "
-                    "(API Key) authentication."
-                ),
+                "message": ("Missing tenant ID, client ID, or client secret for app-only (API Key) authentication."),
             }
         if integration.provider == "defender":
             # Each audience has its own admin consent: report both (#2386).
@@ -4540,20 +4290,14 @@ async def _test_integration(
             else (entra_extra.get("client_id") or "")
         ).strip()
         entra_client_secret = (
-            (await reveal_field(integration, "client_secret_enc"))
-            or (entra_extra.get("client_secret") or "")
+            (await reveal_field(integration, "client_secret_enc")) or (entra_extra.get("client_secret") or "")
         ).strip()
         if not (entra_tenant and entra_client_id and entra_client_secret):
             return {
                 "status": "error",
-                "message": (
-                    "Missing tenant ID, client ID, or client secret for app-only "
-                    "(API Key) authentication."
-                ),
+                "message": ("Missing tenant ID, client ID, or client secret for app-only (API Key) authentication."),
             }
-        entra_token = await get_app_token(
-            entra_tenant, entra_client_id, entra_client_secret
-        )
+        entra_token = await get_app_token(entra_tenant, entra_client_id, entra_client_secret)
         if entra_token:
             return {
                 "status": "ok",
@@ -4650,20 +4394,14 @@ async def _test_integration(
             else (purview_extra.get("client_id") or "")
         ).strip()
         purview_client_secret = (
-            (await reveal_field(integration, "client_secret_enc"))
-            or (purview_extra.get("client_secret") or "")
+            (await reveal_field(integration, "client_secret_enc")) or (purview_extra.get("client_secret") or "")
         ).strip()
         if not (purview_tenant and purview_client_id and purview_client_secret):
             return {
                 "status": "error",
-                "message": (
-                    "Missing tenant ID, client ID, or client secret for app-only "
-                    "(API Key) authentication."
-                ),
+                "message": ("Missing tenant ID, client ID, or client secret for app-only (API Key) authentication."),
             }
-        purview_token = await get_app_graph_token(
-            purview_tenant, purview_client_id, purview_client_secret
-        )
+        purview_token = await get_app_graph_token(purview_tenant, purview_client_id, purview_client_secret)
         if purview_token:
             return {
                 "status": "ok",
@@ -4684,10 +4422,7 @@ async def _test_integration(
         token = decrypt_value(integration.access_token_enc)
     elif integration.api_key_enc:
         token = await reveal_field(integration, "api_key_enc") or ""
-    elif (
-        integration.provider in ("ransomware_live", "vuln_intel", "xtm_hub")
-        and integration.auth_type == "none"
-    ):
+    elif integration.provider in ("ransomware_live", "vuln_intel", "xtm_hub") and integration.auth_type == "none":
         # Free (unauthenticated) tier: no credential is stored. Surface the
         # no-auth sentinel so the connectivity test can probe the free API
         # (Ransomware.live free v2; Vulnerability Intelligence keyless NVD;
@@ -4782,9 +4517,7 @@ async def _test_integration(
     # know about dynamically imported providers).
     if integration.provider.startswith("custom:"):
         custom_def_result = await db.execute(
-            select(CustomIntegrationDefinition).where(
-                CustomIntegrationDefinition.provider_key == integration.provider
-            )
+            select(CustomIntegrationDefinition).where(CustomIntegrationDefinition.provider_key == integration.provider)
         )
         custom_def = custom_def_result.scalar_one_or_none()
         tc = (custom_def.metadata_json or {}).get("test_connection") if custom_def else None
@@ -4800,20 +4533,14 @@ async def _test_integration(
             # parse-time validation may carry a non-string / unsafe method,
             # and a connectivity probe must only ever use safe methods.
             tc_method_raw = tc.get("method")
-            tc_method = (
-                tc_method_raw.strip().upper()
-                if isinstance(tc_method_raw, str)
-                else "GET"
-            )
+            tc_method = tc_method_raw.strip().upper() if isinstance(tc_method_raw, str) else "GET"
             if tc_method not in ("GET", "POST", "HEAD"):
                 tc_method = "GET"
             # Strip before rstrip so a pasted base_url with surrounding
             # whitespace normalises cleanly (and a whitespace-only value is
             # treated as missing instead of producing an invalid URL).
             base_url_raw = extra.get("base_url", "")
-            base_url = (
-                base_url_raw.strip().rstrip("/") if isinstance(base_url_raw, str) else ""
-            )
+            base_url = base_url_raw.strip().rstrip("/") if isinstance(base_url_raw, str) else ""
             if not base_url:
                 return {
                     "status": "error",
@@ -4871,9 +4598,7 @@ async def _test_integration(
                 # being sent beside it; it is built in here because a stored
                 # credential httpx cannot encode raises, and must end as the
                 # generic error below, not a 500.
-                headers = httpx.Headers(
-                    {"Accept-Encoding": "identity", "User-Agent": PLATFORM_USER_AGENT}
-                )
+                headers = httpx.Headers({"Accept-Encoding": "identity", "User-Agent": PLATFORM_USER_AGENT})
                 headers.update(auth_headers)
                 # The bundle's endpoint is a third party: no HTTP(S)_PROXY /
                 # SSL_CERT_* from the environment, no redirect followed, one
@@ -4942,11 +4667,7 @@ async def _test_integration(
     # source reachable IS connected — persist it so the UI badge and the
     # tool-test gate stop reporting a stale "not_connected". "info" counts: a
     # probe reporting degraded means the integration works, with a caveat.
-    if (
-        result.get("status") in ("ok", "info")
-        and integration.auth_type == "none"
-        and integration.status != "connected"
-    ):
+    if result.get("status") in ("ok", "info") and integration.auth_type == "none" and integration.status != "connected":
         integration.status = "connected"
         await db.commit()
     # Operator escape hatch: a successful Notion connectivity test
@@ -5016,9 +4737,7 @@ async def list_integration_tools(
     the same catalog ``provider_tool_names`` validates a scope against.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
 
     from app.services.integration_tools import PROVIDER_TOOLS as _BUILDERS
 
@@ -5092,9 +4811,7 @@ async def test_integration_tool(
 ):
     """Test a single integration tool by executing it with provided arguments."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
     # The caller's own account on a per_user integration.
     await usable_credential_holder(db, integration, user.id, is_admin=user.is_admin)
 
@@ -5207,9 +4924,7 @@ async def _token_owner_name(db: AsyncSession, integration: Integration) -> str |
     if not oauth_token_owner_differs(integration):
         return None
     return (
-        await db.execute(
-            select(User.full_name).where(User.id == integration.oauth_token_owner_id)
-        )
+        await db.execute(select(User.full_name).where(User.id == integration.oauth_token_owner_id))
     ).scalar_one_or_none()
 
 
@@ -5226,9 +4941,7 @@ async def _admin_oauth_client_ids(db: AsyncSession, rows) -> dict[str, object]:
     providers = {r.provider for r in rows if r.uses_admin_oauth_credentials is None}
     if not providers:
         return {}
-    result = await db.execute(
-        select(OAuthDefault).where(OAuthDefault.provider.in_(providers))
-    )
+    result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider.in_(providers)))
     client_ids: dict[str, object] = {}
     for default in result.scalars().all():
         try:
@@ -5238,9 +4951,7 @@ async def _admin_oauth_client_ids(db: AsyncSession, rows) -> dict[str, object]:
     return client_ids
 
 
-def _effective_uses_admin_oauth_credentials(
-    r: Integration, admin_client_ids: dict[str, object] | None
-) -> bool | None:
+def _effective_uses_admin_oauth_credentials(r: Integration, admin_client_ids: dict[str, object] | None) -> bool | None:
     """The recorded value, else - for a row the migration left NULL - its stored
     client id compared with the provider's current OAuth default: the rule the
     provider-level webhook, the LinkedIn notifications and the Slack signing
@@ -5250,9 +4961,7 @@ def _effective_uses_admin_oauth_credentials(
     """
     if admin_client_ids is None:
         return r.uses_admin_oauth_credentials
-    return uses_admin_oauth_app(
-        r.uses_admin_oauth_credentials, r.client_id_enc, admin_client_ids.get(r.provider)
-    )
+    return uses_admin_oauth_app(r.uses_admin_oauth_credentials, r.client_id_enc, admin_client_ids.get(r.provider))
 
 
 def _signature_setting(r: Integration) -> IntegrationSignatureSetting | None:
@@ -5306,10 +5015,7 @@ def _to_response(
     # for the whole page instead of once per row.
     platform_governed, platform_exempt = platform_approval
     managed_by_platform = r.provider in platform_governed
-    requires_approval = (
-        r.provider not in platform_exempt if managed_by_platform
-        else bool(r.requires_approval)
-    )
+    requires_approval = r.provider not in platform_exempt if managed_by_platform else bool(r.requires_approval)
 
     # LinkedIn: required_scopes depend on the selected account type
     if r.provider == "linkedin":
@@ -5384,25 +5090,17 @@ def _to_response(
         oauth_connected_by_other=connected_by_other,
         oauth_token_owner_name=token_owner_name if connected_by_other else None,
         oauth_token_owner_id=(
-            str(r.oauth_token_owner_id)
-            if connected_by_other and getattr(r, "oauth_token_owner_id", None)
-            else None
+            str(r.oauth_token_owner_id) if connected_by_other and getattr(r, "oauth_token_owner_id", None) else None
         ),
         credential_mode=r.credential_mode or "shared",
         uses_own_credential=uses_own_credential,
         my_credential=my_credential,
         connected_user_count=connected_user_count,
-        uses_admin_oauth_credentials=_effective_uses_admin_oauth_credentials(
-            r, admin_client_ids
-        ),
-        extra_config=_decrypt_extra_config(
-            r.extra_config_enc, secret_keys=secret_config_keys
-        ),
+        uses_admin_oauth_credentials=_effective_uses_admin_oauth_credentials(r, admin_client_ids),
+        extra_config=_decrypt_extra_config(r.extra_config_enc, secret_keys=secret_config_keys),
         vault_secrets=vault_status(r, vault_viewer if can_manage else None),
         scope_config=r.scope_config,
-        relay_group_id=(
-            str(r.relay_group_id) if getattr(r, "relay_group_id", None) else None
-        ),
+        relay_group_id=(str(r.relay_group_id) if getattr(r, "relay_group_id", None) else None),
         call_count=r.call_count or 0,
         last_called_at=r.last_called_at,
         created_at=r.created_at,
@@ -5469,9 +5167,7 @@ async def _own_credential_fields(
     return fields
 
 
-def _decrypt_extra_config(
-    enc: str | None, *, secret_keys: frozenset[str] = frozenset()
-) -> dict | None:
+def _decrypt_extra_config(enc: str | None, *, secret_keys: frozenset[str] = frozenset()) -> dict | None:
     """Decrypt extra_config for display. Returns None if empty or decryption fails.
 
     Returns full JSON values (including booleans/arrays) for typed provider
@@ -5490,12 +5186,7 @@ def _decrypt_extra_config(
         if not raw:
             return None
         return {
-            k: (
-                EXTRA_CONFIG_MASK
-                if v not in (None, "")
-                and (k in secret_keys or _is_sensitive_setting_name(k))
-                else v
-            )
+            k: (EXTRA_CONFIG_MASK if v not in (None, "") and (k in secret_keys or _is_sensitive_setting_name(k)) else v)
             for k, v in raw.items()
         }
     except Exception:

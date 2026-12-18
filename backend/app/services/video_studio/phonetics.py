@@ -146,7 +146,9 @@ _IPA_DROPPED = frozenset("ˈˌ'.ːˑ‿ʔ/[]() ")
 def parse_ipa(ipa: str | None) -> tuple[str, ...]:
     """*ipa* as phonemes of the inventory; a symbol it does not know is left out."""
     text = "".join(
-        ch for ch in unicodedata.normalize("NFD", ipa or "") if ch not in _IPA_DROPPED and unicodedata.category(ch) != "Mn"
+        ch
+        for ch in unicodedata.normalize("NFD", ipa or "")
+        if ch not in _IPA_DROPPED and unicodedata.category(ch) != "Mn"
     )
     out: list[str] = []
     i = 0
@@ -256,7 +258,9 @@ _V = "[aeiouy]"
 _C = "[bcdfghjklmnpqrstvwxz]"
 
 
-def _rule(left: str, graph: str, right: str, said: str) -> tuple[re.Pattern[str] | None, str, re.Pattern[str] | None, tuple[str, ...]]:
+def _rule(
+    left: str, graph: str, right: str, said: str
+) -> tuple[re.Pattern[str] | None, str, re.Pattern[str] | None, tuple[str, ...]]:
     return (
         re.compile(f"(?:{left})$") if left else None,
         graph,

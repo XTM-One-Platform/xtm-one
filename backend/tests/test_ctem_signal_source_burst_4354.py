@@ -174,6 +174,7 @@ def test_the_facts_query_never_selects_the_whole_state() -> None:
 
 def test_tracking_state_feeds_tracked_named_the_same_organizations() -> None:
     orgs = {"ids": ["a"]}
+
     def facts(organizations: Any = None) -> admission.SourceFacts:
         return admission.SourceFacts(
             integration_id="i", provider="opencti", extra_config_enc=None, enabled=True, organizations=organizations

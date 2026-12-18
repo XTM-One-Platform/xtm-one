@@ -76,10 +76,7 @@ def validate_handover_conditions(
     """
     if not handover_agent_ids or not handover_types:
         return
-    mandatory_ids = [
-        aid for aid in handover_agent_ids
-        if handover_types.get(aid) == "mandatory_transfer"
-    ]
+    mandatory_ids = [aid for aid in handover_agent_ids if handover_types.get(aid) == "mandatory_transfer"]
     if len(mandatory_ids) <= 1:
         return
 
@@ -160,9 +157,7 @@ def sanitize_handover_config(
     return cleaned_ids, cleaned_types, cleaned_conditions
 
 
-async def revert_company_managed_to_private(
-    db: AsyncSession, agent_id: uuid.UUID, owner_id: uuid.UUID
-) -> None:
+async def revert_company_managed_to_private(db: AsyncSession, agent_id: uuid.UUID, owner_id: uuid.UUID) -> None:
     """Flip a former company-managed agent's assignments + runs back to private.
 
     Visibility (``is_company_managed``) is cleared on every assignment and run,
@@ -181,9 +176,7 @@ async def revert_company_managed_to_private(
     )
     # Visibility flips for every run regardless of who executed it.
     await db.execute(
-        AssignmentRun.__table__.update()
-        .where(AssignmentRun.agent_id == agent_id)
-        .values(is_company_managed=False)
+        AssignmentRun.__table__.update().where(AssignmentRun.agent_id == agent_id).values(is_company_managed=False)
     )
     # Owner is only backfilled onto legacy ownerless runs; run-as / manual /
     # follow-up execution identities are left intact.
@@ -214,23 +207,15 @@ BINDING_MODELS: dict[str, type] = {
 }
 
 
-def filter_integration_bindings(
-    bindings: dict, allowed: set[str]
-) -> tuple[dict[str, list], int]:
+def filter_integration_bindings(bindings: dict, allowed: set[str]) -> tuple[dict[str, list], int]:
     """``bindings`` (provider -> ids) keeping only ``allowed`` ids, and how
     many ids were dropped. A provider left with no id is removed."""
     remaining: dict[str, list] = {}
     for provider, ids in bindings.items():
-        kept_ids = [
-            iid
-            for iid in (ids if isinstance(ids, list) else [ids])
-            if canonical_id(iid) in allowed
-        ]
+        kept_ids = [iid for iid in (ids if isinstance(ids, list) else [ids]) if canonical_id(iid) in allowed]
         if kept_ids:
             remaining[provider] = kept_ids
-    return remaining, len(integration_binding_ids(bindings)) - len(
-        integration_binding_ids(remaining)
-    )
+    return remaining, len(integration_binding_ids(bindings)) - len(integration_binding_ids(remaining))
 
 
 def retain_agent_bindings(agent: Agent, keep: dict[str, set[str]]) -> dict[str, int]:
@@ -254,8 +239,7 @@ def retain_agent_bindings(agent: Agent, keep: dict[str, set[str]]) -> dict[str, 
         kept_servers = _filter("mcp_server_ids")
         if agent.mcp_allowed_tools:
             agent.mcp_allowed_tools = {
-                k: v for k, v in agent.mcp_allowed_tools.items()
-                if canonical_id(k) in kept_servers
+                k: v for k, v in agent.mcp_allowed_tools.items() if canonical_id(k) in kept_servers
             } or None
 
     if "knowledge_base_ids" in keep and agent.knowledge_base_ids:
@@ -275,14 +259,10 @@ def retain_agent_bindings(agent: Agent, keep: dict[str, set[str]]) -> dict[str, 
             agent.handover_types = handover_types_after_removal(
                 agent.handover_agent_ids,
                 agent.handover_types,
-                {
-                    k: v for k, v in agent.handover_types.items()
-                    if canonical_id(k) in kept_agents
-                },
+                {k: v for k, v in agent.handover_types.items() if canonical_id(k) in kept_agents},
             )
             agent.handover_conditions = {
-                k: v for k, v in (agent.handover_conditions or {}).items()
-                if canonical_id(k) in kept_agents
+                k: v for k, v in (agent.handover_conditions or {}).items() if canonical_id(k) in kept_agents
             } or None
         else:
             agent.handover_types = None
@@ -295,8 +275,7 @@ def retain_agent_bindings(agent: Agent, keep: dict[str, set[str]]) -> dict[str, 
         kept_skills = _filter("skill_ids")
         if agent.skill_load_modes:
             agent.skill_load_modes = {
-                k: v for k, v in agent.skill_load_modes.items()
-                if canonical_id(k) in kept_skills
+                k: v for k, v in agent.skill_load_modes.items() if canonical_id(k) in kept_skills
             } or None
 
     if "prompt_ids" in keep and agent.prompt_ids:
@@ -522,9 +501,7 @@ async def validate_company_managed_bindings(
     """
 
     async def _check(model, uuids: list[uuid.UUID], _resource_label: str, plural: str) -> None:
-        result = await db.execute(
-            select(model.id, model.name, model.is_company_managed).where(model.id.in_(uuids))
-        )
+        result = await db.execute(select(model.id, model.name, model.is_company_managed).where(model.id.in_(uuids)))
         for row in result.all():
             if not row.is_company_managed:
                 raise HTTPException(
@@ -622,9 +599,7 @@ async def validate_channel_config(
         )
         bot = result.one_or_none()
         if not bot:
-            raise HTTPException(
-                status_code=404, detail=f"Channel bot not found for channel '{ch_type}'"
-            )
+            raise HTTPException(status_code=404, detail=f"Channel bot not found for channel '{ch_type}'")
 
         expected_provider = CHANNEL_TO_BOT_PROVIDER.get(ch_type)
         if bot.provider != expected_provider:
@@ -653,9 +628,7 @@ async def validate_channel_config(
 
         # For non-admin personal agents, enforce per-direction whitelists.
         if not is_company_managed:
-            has_any_whitelist = bool(bot.allowed_receive_channels) or bool(
-                bot.allowed_publish_channels
-            )
+            has_any_whitelist = bool(bot.allowed_receive_channels) or bool(bot.allowed_publish_channels)
             if bot.is_company_managed and not has_any_whitelist:
                 raise HTTPException(
                     status_code=400,
@@ -686,9 +659,7 @@ async def validate_channel_config(
                         )
 
 
-def derive_available_channel_types(
-    channel_config: dict | None, current: list | None
-) -> list:
+def derive_available_channel_types(channel_config: dict | None, current: list | None) -> list:
     """Derive available_channel_types from channel_config.
 
     Keeps "web" if present in the current list, and adds channel types

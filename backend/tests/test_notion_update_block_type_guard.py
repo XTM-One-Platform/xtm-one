@@ -44,9 +44,7 @@ async def test_update_block_type_mismatch_refused_without_patch():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = (_block("paragraph"), None)
         result = await _call_update(
             executor,
@@ -74,9 +72,7 @@ async def test_update_block_mixed_type_keys_refused_without_patch():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = (_block("paragraph"), None)
         result = await _call_update(
             executor,
@@ -99,9 +95,7 @@ async def test_update_block_matching_type_proceeds_to_patch():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_block("paragraph"), None), (_ok(), None)]
         result = await _call_update(
             executor,
@@ -122,9 +116,7 @@ async def test_update_block_without_type_key_skips_preflight():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = (_ok(), None)
         result = await _call_update(executor, '{"archived": true}')
 
@@ -142,9 +134,7 @@ async def test_update_block_preflight_fetch_failure_falls_through_to_patch():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             (None, "Notion returned HTTP 503 while trying to retrieve block."),
             (_ok(), None),
@@ -173,14 +163,10 @@ async def test_update_block_sanitizes_rich_text_in_update_payload():
 
     long_content = "x" * 2500
     block_json = (
-        '{"paragraph": {"rich_text": [{"text": {"content": "'
-        + long_content
-        + '", "annotations": {"bold": true}}}]}}'
+        '{"paragraph": {"rich_text": [{"text": {"content": "' + long_content + '", "annotations": {"bold": true}}}]}}'
     )
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_block("paragraph"), None), (_ok(), None)]
         result = await _call_update(executor, block_json)
 
@@ -205,9 +191,7 @@ async def test_update_block_multiple_mismatched_types_message():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = (_block("paragraph"), None)
         result = await _call_update(
             executor,
@@ -241,9 +225,7 @@ async def test_update_table_row_with_bare_string_cells_normalised():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         # Pre-flight GET returns the existing block type; PATCH succeeds.
         mock_request.side_effect = [(_block("table_row"), None), (_ok(), None)]
         result = await _call_update(
@@ -273,9 +255,7 @@ async def test_update_table_row_with_bare_top_level_string_cells_normalised():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_block("table_row"), None), (_ok(), None)]
         result = await _call_update(
             executor,
@@ -305,9 +285,7 @@ async def test_update_table_row_already_correct_cells_pass_through():
         [{"type": "text", "text": {"content": "Manager"}}],
     ]
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_block("table_row"), None), (_ok(), None)]
         result = await _call_update(
             executor,

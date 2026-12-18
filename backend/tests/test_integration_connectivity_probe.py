@@ -137,17 +137,13 @@ async def test_probe_short_circuits_the_http_checks_table():
 
     register_connectivity("github", probe)
     # No network: the probe answers before the checks table is consulted.
-    result = await integration_testing.test_provider_connectivity(
-        "github", "tok", {}, "GitHub"
-    )
+    result = await integration_testing.test_provider_connectivity("github", "tok", {}, "GitHub")
     assert result == {"status": "info", "message": "local state says so"}
 
 
 @pytest.mark.asyncio
 async def test_unprobed_provider_still_falls_back_to_appears_configured():
-    result = await integration_testing.test_provider_connectivity(
-        "acme", "tok", {}, "Acme"
-    )
+    result = await integration_testing.test_provider_connectivity("acme", "tok", {}, "Acme")
     assert result == {"status": "ok", "message": "Acme appears configured"}
 
 
@@ -207,9 +203,7 @@ async def test_nova_is_registered_as_probe_backed():
 
 @pytest.mark.asyncio
 async def test_nova_without_the_integration_record_says_so():
-    result = await nova_provider.check_connectivity(
-        ProbeContext(provider="nova", name="MyNova", token=None, extra={})
-    )
+    result = await nova_provider.check_connectivity(ProbeContext(provider="nova", name="MyNova", token=None, extra={}))
     assert result.status == "error"
 
 

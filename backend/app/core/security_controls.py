@@ -776,7 +776,7 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         hardened="false",
         enforced=_is_false("scheduled_work_items_enabled"),
         impact=(
-            "No agent can schedule a one-off action from a chat (\"post this tomorrow at 9:00\") "
+            'No agent can schedule a one-off action from a chat ("post this tomorrow at 9:00") '
             "and nothing already scheduled is run: every agent's scheduling tools answer that "
             "scheduling is disabled by the administrator. Items that come due meanwhile are marked "
             "missed and their creators notified; turning the option back on lets them reschedule. "
@@ -1452,8 +1452,9 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         title="Remote MCP servers cannot reach internal addresses",
         setting="mcp_server_url_policy",
         hardened="private_networks or public_only",
-        enforced=lambda view: str(view.config("mcp_server_url_policy") or "").strip().lower()
-        in {"private_networks", "public_only"},
+        enforced=lambda view: (
+            str(view.config("mcp_server_url_policy") or "").strip().lower() in {"private_networks", "public_only"}
+        ),
         impact=(
             "Saving a remote MCP server, and every connection the platform opens to one (redirects "
             "and OAuth discovery included), also refuses a URL whose host is, or resolves to, a "

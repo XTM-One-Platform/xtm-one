@@ -1337,9 +1337,12 @@ async def test_query_github_graphql_sends_a_query_document(document):
 @pytest.mark.parametrize(
     ("document", "found"),
     [
-        ("mutation { addStar(input: {starrableId: \"x\"}) { clientMutationId } }", "'mutation'"),
+        ('mutation { addStar(input: {starrableId: "x"}) { clientMutationId } }', "'mutation'"),
         ("subscription { viewer { login } }", "'subscription'"),
-        ("query A { viewer { login } } mutation B { deleteIssue(input: {issueId: \"x\"}) { clientMutationId } }", "'mutation'"),
+        (
+            'query A { viewer { login } } mutation B { deleteIssue(input: {issueId: "x"}) { clientMutationId } }',
+            "'mutation'",
+        ),
         ("{ viewer { login } } mutation { x }", "'mutation'"),
         ("query { viewer { login }", "unfinished"),
         ("", "no query operation"),
@@ -1420,7 +1423,7 @@ async def test_gh_graphql_handles_non_json_body_without_crashing():
 _THREE_ALIASES = (
     'mutation M($t: String!) { a1: updateIssue(input: {id: "I1", title: $t}) { issue { number } } '
     'a2: updateIssue(input: {id: "I2", title: "x"}) @include(if: true) { issue { number title } } '
-    "addStar(input: {starrableId: \"R\"}) { clientMutationId } }"
+    'addStar(input: {starrableId: "R"}) { clientMutationId } }'
 )
 
 
@@ -1451,7 +1454,11 @@ async def test_a_mutation_5xx_names_the_aliases_its_partial_data_shows_applied()
 @pytest.mark.asyncio
 async def test_a_mutation_5xx_without_data_advises_a_re_read_and_smaller_batches():
     fn = _get_fn(_executor(), "github_graphql_query")
-    document = "mutation { " + " ".join(f'u{n}: updateIssue(input: {{id: "I{n}"}}) {{ clientMutationId }}' for n in range(12)) + " }"
+    document = (
+        "mutation { "
+        + " ".join(f'u{n}: updateIssue(input: {{id: "I{n}"}}) {{ clientMutationId }}' for n in range(12))
+        + " }"
+    )
     with patch("app.integrations.providers.github._common.gh_graphql", new_callable=AsyncMock) as gql:
         gql.return_value = (None, "Error: GitHub API error (502): Bad Gateway")
         result = await fn(query=document)
@@ -1473,9 +1480,15 @@ async def test_a_query_error_is_unchanged_and_asks_no_partial_data():
 @pytest.mark.parametrize(
     ("response", "expected"),
     [
-        (httpx.Response(502, json={"data": {"a1": {"issue": None}}, "errors": [{"message": "timeout"}]}), {"a1": {"issue": None}}),
+        (
+            httpx.Response(502, json={"data": {"a1": {"issue": None}}, "errors": [{"message": "timeout"}]}),
+            {"a1": {"issue": None}},
+        ),
         (httpx.Response(502, content=b"<html>502</html>"), None),
-        (httpx.Response(200, json={"data": {"a1": {"x": 1}, "a2": None}, "errors": [{"message": "Not found"}]}), {"a1": {"x": 1}, "a2": None}),
+        (
+            httpx.Response(200, json={"data": {"a1": {"x": 1}, "a2": None}, "errors": [{"message": "Not found"}]}),
+            {"a1": {"x": 1}, "a2": None},
+        ),
     ],
     ids=["5xx with json data", "5xx html", "200 with errors"],
 )
@@ -3011,7 +3024,9 @@ async def test_list_github_prs_filters_by_author_across_pages():
     page1 = [_pr_row(i, "teammate", f"feat/{i}") for i in range(1, 100)] + [_pr_row(100, "SamuelHassine", "fix/a")]
     page2 = [_pr_row(200, "samuelhassine", "fix/b"), _pr_row(201, "teammate", "feat/x")]
     calls: list[dict] = []
-    with patch("app.integrations.providers.github._common.safe_request", side_effect=_paged_pulls([page1, page2], calls)):
+    with patch(
+        "app.integrations.providers.github._common.safe_request", side_effect=_paged_pulls([page1, page2], calls)
+    ):
         result = await fn(repo="octo/repo", author="@SamuelHassine")
 
     assert [c["page"] for c in calls] == [1, 2]

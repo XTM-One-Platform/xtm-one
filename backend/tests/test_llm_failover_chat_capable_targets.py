@@ -58,9 +58,7 @@ def _openai_error(
 def _anthropic_overloaded() -> OverloadedError:
     """What ``anthropic.AsyncAnthropic`` raises for a 529."""
     body = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
-    response = httpx.Response(
-        529, json=body, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    )
+    response = httpx.Response(529, json=body, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
     return OverloadedError(f"Error code: 529 - {body}", response=response, body=body)
 
 
@@ -186,7 +184,15 @@ class _Provider(BaseLLMProvider):
         yield f"answer from {self.provider_name}"
 
     async def chat_stream_with_tools(
-        self, messages, tools=None, *, on_token=None, model=None, temperature=0.7, max_tokens=4096, **kwargs,
+        self,
+        messages,
+        tools=None,
+        *,
+        on_token=None,
+        model=None,
+        temperature=0.7,
+        max_tokens=4096,
+        **kwargs,
     ):
         return await self.chat(messages, model=model)
 

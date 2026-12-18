@@ -75,7 +75,14 @@ def test_the_tool_publishes_the_matrix_the_resolution_chain_and_the_attribution_
     analytics = next(item for item in definitions if item.name == "query_platform_analytics")
     for metric in METRICS:
         assert metric in analytics.description, metric
-    for phrase in ("MATRIX", "ATTRIBUTION", "DEPARTMENTS", "directory department", "first admin group rule", "complement"):
+    for phrase in (
+        "MATRIX",
+        "ATTRIBUTION",
+        "DEPARTMENTS",
+        "directory department",
+        "first admin group rule",
+        "complement",
+    ):
         assert phrase in analytics.description, phrase
     schema = analytics.input_schema["properties"]
     assert schema["metric"]["enum"] == list(METRICS)

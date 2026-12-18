@@ -151,7 +151,13 @@ def _client(router, db: _FakeDB, user) -> TestClient:
 
     app.dependency_overrides[get_db] = _get_db
     app.dependency_overrides[deps.get_current_user] = lambda: user
-    for gate in ("require_admin", "require_ai_enabled", "require_agentic_ai_licensed", "require_agentic_ai", "require_chat_enabled"):
+    for gate in (
+        "require_admin",
+        "require_ai_enabled",
+        "require_agentic_ai_licensed",
+        "require_agentic_ai",
+        "require_chat_enabled",
+    ):
         app.dependency_overrides[getattr(deps, gate)] = (lambda: user) if gate == "require_admin" else (lambda: None)
     app.dependency_overrides[traces_api.require_trace_read_store] = _EmptyTraceStore
     app.dependency_overrides[variables_api._require_custom_variables_enabled] = lambda: None
@@ -171,15 +177,32 @@ def _evaluation_row():
 ROUTES = {
     "group": (groups_api.router, "GET", "/{id}", True, (), (404, {"detail": "Group not found"})),
     "group-member": (
-        groups_api.router, "DELETE", f"/{UNKNOWN_ID}/members/{{id}}", True, (), (404, {"detail": "Group membership not found"}),
+        groups_api.router,
+        "DELETE",
+        f"/{UNKNOWN_ID}/members/{{id}}",
+        True,
+        (),
+        (404, {"detail": "Group membership not found"}),
     ),
     "variable": (variables_api.router, "GET", "/{id}", False, (), (404, {"detail": "Variable not found"})),
     "dataset": (datasets_api.router, "GET", "/{id}", True, (), (404, {"detail": "Dataset not found"})),
     "evaluation-datasets": (datasets_api.router, "GET", "/for-evaluation/{id}", True, (), (200, [])),
     "evaluation": (evaluations_api.router, "GET", "/{id}", True, (), (404, {"detail": "Evaluation not found"})),
-    "evaluation-run": (evaluations_api.router, "GET", "/runs/{id}", True, (), (404, {"detail": "Evaluation run not found"})),
+    "evaluation-run": (
+        evaluations_api.router,
+        "GET",
+        "/runs/{id}",
+        True,
+        (),
+        (404, {"detail": "Evaluation run not found"}),
+    ),
     "evaluation-agent-remove": (
-        evaluations_api.router, "DELETE", f"/{UNKNOWN_ID}/agents/{{id}}", True, (_evaluation_row(),), (204, None),
+        evaluations_api.router,
+        "DELETE",
+        f"/{UNKNOWN_ID}/agents/{{id}}",
+        True,
+        (_evaluation_row(),),
+        (204, None),
     ),
     "evaluation-external-subject-remove": (
         evaluations_api.router,
@@ -200,10 +223,20 @@ ROUTES = {
     "trace": (traces_api.router, "GET", "/{id}", False, (), (404, {"detail": "Trace not found"})),
     "trace-scores": (traces_api.router, "GET", "/{id}/scores", True, (), (404, {"detail": "Trace not found"})),
     "catalog-agent": (
-        public_catalog_api.router, "GET", "/catalog/agents/{id}", False, (), (404, {"detail": "Agent not found in catalog"}),
+        public_catalog_api.router,
+        "GET",
+        "/catalog/agents/{id}",
+        False,
+        (),
+        (404, {"detail": "Agent not found in catalog"}),
     ),
     "catalog-download": (
-        public_catalog_api.router, "GET", "/catalog/agents/{id}/download", False, (), (404, {"detail": "Not found"}),
+        public_catalog_api.router,
+        "GET",
+        "/catalog/agents/{id}/download",
+        False,
+        (),
+        (404, {"detail": "Not found"}),
     ),
     "user": (users_api.router, "GET", "/{id}", True, (), (404, {"detail": "User not found"})),
     "user-agents": (users_api.router, "GET", "/{id}/agents", True, (), (200, [])),
@@ -212,38 +245,88 @@ ROUTES = {
     "user-knowledge-bases": (users_api.router, "GET", "/{id}/knowledge-bases", True, (), (200, [])),
     "user-custom-tools": (users_api.router, "GET", "/{id}/custom-tools", True, (), (200, [])),
     "provider-models": (
-        settings_api.router, "GET", "/llm-providers/{id}/models", True, (), (404, {"detail": "Provider config not found"}),
+        settings_api.router,
+        "GET",
+        "/llm-providers/{id}/models",
+        True,
+        (),
+        (404, {"detail": "Provider config not found"}),
     ),
     "nova-source-sync": (
-        nova_rules_api.router, "POST", "/sources/{id}/sync", True, (), (404, {"detail": "Source not found"}),
+        nova_rules_api.router,
+        "POST",
+        "/sources/{id}/sync",
+        True,
+        (),
+        (404, {"detail": "Source not found"}),
     ),
     "kb-export-download": (
-        knowledge_bases_api.router, "GET", "/exports/{id}/download", False, (), (404, {"detail": "Export package not found"}),
+        knowledge_bases_api.router,
+        "GET",
+        "/exports/{id}/download",
+        False,
+        (),
+        (404, {"detail": "Export package not found"}),
     ),
     "platform-registration-purge": (
-        platform_api.router, "DELETE", "/registrations/{id}/purge", True, (), (404, {"detail": "Platform registration not found"}),
+        platform_api.router,
+        "DELETE",
+        "/registrations/{id}/purge",
+        True,
+        (),
+        (404, {"detail": "Platform registration not found"}),
     ),
     "video-project": (video_studio_api.router, "GET", "/projects/{id}", False, (), (404, {"detail": "Not found"})),
     "video-project-renders": (
-        video_studio_api.router, "GET", "/projects/{id}/renders", False, (), (404, {"detail": "Not found"}),
+        video_studio_api.router,
+        "GET",
+        "/projects/{id}/renders",
+        False,
+        (),
+        (404, {"detail": "Not found"}),
     ),
     "video-project-preview": (
-        video_studio_api.router, "POST", "/projects/{id}/preview", False, (), (404, {"detail": "Not found"}),
+        video_studio_api.router,
+        "POST",
+        "/projects/{id}/preview",
+        False,
+        (),
+        (404, {"detail": "Not found"}),
     ),
     "video-project-duplicate": (
-        video_studio_api.router, "POST", "/projects/{id}/duplicate", False, (), (404, {"detail": "Not found"}),
+        video_studio_api.router,
+        "POST",
+        "/projects/{id}/duplicate",
+        False,
+        (),
+        (404, {"detail": "Not found"}),
     ),
     "video-render": (video_studio_api.router, "GET", "/renders/{id}", False, (), (404, {"detail": "Not found"})),
     "video-take": (video_studio_api.router, "GET", "/takes/{id}", False, (), (404, {"detail": "Not found"})),
     "video-clip": (video_studio_api.router, "GET", "/clips/{id}", False, (), (404, {"detail": "Not found"})),
     "browser-profile": (
-        browser_profiles_api.router, "GET", "/{id}", False, (), (404, {"detail": "Not found"}),
+        browser_profiles_api.router,
+        "GET",
+        "/{id}",
+        False,
+        (),
+        (404, {"detail": "Not found"}),
     ),
     "browser-profile-sign-in": (
-        browser_profiles_api.router, "POST", "/{id}/sign-in", False, (), (404, {"detail": "Not found"}),
+        browser_profiles_api.router,
+        "POST",
+        "/{id}/sign-in",
+        False,
+        (),
+        (404, {"detail": "Not found"}),
     ),
     "browser-profile-mfa-screenshot": (
-        browser_profiles_api.router, "GET", "/{id}/mfa-screenshot", False, (), (404, {"detail": "Not found"}),
+        browser_profiles_api.router,
+        "GET",
+        "/{id}/mfa-screenshot",
+        False,
+        (),
+        (404, {"detail": "Not found"}),
     ),
 }
 
@@ -292,7 +375,9 @@ def test_the_session_explorer_answers_a_malformed_id_like_an_unknown_one(admin):
     """The same empty explorer; ``session_id`` echoes the id asked for."""
     answers = []
     for session_id in (UNKNOWN_ID, MALFORMED_ID):
-        resp = _client(traces_api.router, _FakeDB(), _user(admin=admin)).get(f"/api/v1/x/sessions/{session_id}/explorer")
+        resp = _client(traces_api.router, _FakeDB(), _user(admin=admin)).get(
+            f"/api/v1/x/sessions/{session_id}/explorer"
+        )
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body.pop("session_id") == session_id

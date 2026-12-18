@@ -70,9 +70,7 @@ def test_unknown_flag_ids_are_stripped_but_known_ids_survive(caplog):
 
     known_flag = sorted(KNOWN_FEATURE_FLAGS)[0]
     with caplog.at_level(logging.WARNING):
-        settings = Settings(
-            enabled_features=f"{known_flag},TOTALLY_MADE_UP_FLAG"
-        )
+        settings = Settings(enabled_features=f"{known_flag},TOTALLY_MADE_UP_FLAG")
     assert any("unknown flag id" in r.message for r in caplog.records)
     assert settings.enabled_features == known_flag
     assert settings.enabled_feature_flags == frozenset({known_flag})
@@ -97,9 +95,7 @@ def test_is_feature_enabled_false_by_default(monkeypatch):
 
 
 def test_is_feature_enabled_true_when_flag_present(monkeypatch):
-    monkeypatch.setattr(
-        "app.core.config.settings.enabled_features", KNOWN_FLAG
-    )
+    monkeypatch.setattr("app.core.config.settings.enabled_features", KNOWN_FLAG)
     assert is_feature_enabled(KNOWN_FLAG) is True
     assert is_feature_enabled("OTHER_FLAG") is False
 
@@ -108,16 +104,12 @@ def test_is_feature_enabled_ignores_unknown_id_in_raw_value(monkeypatch):
     # Even if an unknown id sneaks into the raw string (bypassing the
     # Settings validator, e.g. via direct attribute assignment), the
     # known-registry filter in enabled_feature_flags keeps it disabled.
-    monkeypatch.setattr(
-        "app.core.config.settings.enabled_features", "TOTALLY_MADE_UP_FLAG"
-    )
+    monkeypatch.setattr("app.core.config.settings.enabled_features", "TOTALLY_MADE_UP_FLAG")
     assert is_feature_enabled("TOTALLY_MADE_UP_FLAG") is False
 
 
 def test_is_feature_enabled_true_for_any_flag_with_wildcard(monkeypatch):
-    monkeypatch.setattr(
-        "app.core.config.settings.enabled_features", FEATURE_FLAG_ALL
-    )
+    monkeypatch.setattr("app.core.config.settings.enabled_features", FEATURE_FLAG_ALL)
     assert is_feature_enabled(KNOWN_FLAG) is True
 
 
@@ -125,9 +117,7 @@ def test_wildcard_does_not_enable_unknown_flag_ids(monkeypatch):
     # "*" expands to the known registry only (consistent with
     # resolve_enabled_feature_flags()) — an unknown id stays disabled
     # even with the wildcard set.
-    monkeypatch.setattr(
-        "app.core.config.settings.enabled_features", FEATURE_FLAG_ALL
-    )
+    monkeypatch.setattr("app.core.config.settings.enabled_features", FEATURE_FLAG_ALL)
     assert is_feature_enabled("TOTALLY_MADE_UP_FLAG") is False
 
 
@@ -140,8 +130,6 @@ def test_require_feature_dependency_raises_403_when_disabled(monkeypatch):
 
 
 def test_require_feature_dependency_passes_when_enabled(monkeypatch):
-    monkeypatch.setattr(
-        "app.core.config.settings.enabled_features", KNOWN_FLAG
-    )
+    monkeypatch.setattr("app.core.config.settings.enabled_features", KNOWN_FLAG)
     dependency = require_feature(KNOWN_FLAG)
     dependency()  # should not raise

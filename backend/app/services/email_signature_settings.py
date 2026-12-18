@@ -284,9 +284,7 @@ async def plan_signatures(
     for iid, row in sending.items():
         mode = entries.get(iid, {}).get("signature_mode", "inherit")
         if mode == "off" or (mode == "inherit" and getattr(row, "signature_enabled", True) is False):
-            plans[iid] = SignaturePlan(
-                enabled=False, off_by=OFF_BY_BINDING if mode == "off" else OFF_BY_INTEGRATION
-            )
+            plans[iid] = SignaturePlan(enabled=False, off_by=OFF_BY_BINDING if mode == "off" else OFF_BY_INTEGRATION)
             continue
         if iid in chosen_by:
             chosen = chosen_by[iid]

@@ -182,7 +182,9 @@ async def test_an_unreadable_list_answers_empty(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize(
     ("waiting_on", "expected"),
     [
-        pytest.param(None, {"gate": None, "by": "owner", "since": "2026-12-15T10:00:00Z", "decisions": 2}, id="no-wait"),
+        pytest.param(
+            None, {"gate": None, "by": "owner", "since": "2026-12-15T10:00:00Z", "decisions": 2}, id="no-wait"
+        ),
         pytest.param(
             {"gate": None, "by": "person", "since": "x"},
             {"gate": None, "by": "person", "since": "2026-12-15T10:00:00Z", "decisions": 2},

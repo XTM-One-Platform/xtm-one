@@ -88,10 +88,22 @@ def _message(msg_id: str, minute: int, **extra) -> dict:
 
 async def test_each_new_event_type_starts_from_now():
     for poll, event in (
-        (lambda wf, redis: event_poller._poll_microsoft_teams_replies("tok", ["t1:c1"], wf, redis, _Http({})), "new_teams_reply"),
-        (lambda wf, redis: event_poller._poll_microsoft_chat_messages("tok", [], wf, redis, _Http({})), "new_teams_chat_message"),
-        (lambda wf, redis: event_poller._poll_microsoft_calendar_changes("tok", wf, redis, _Http({})), "calendar_event_changed"),
-        (lambda wf, redis: event_poller._poll_microsoft_flag_changes("tok", wf, redis, _Http({})), "email_flag_changed"),
+        (
+            lambda wf, redis: event_poller._poll_microsoft_teams_replies("tok", ["t1:c1"], wf, redis, _Http({})),
+            "new_teams_reply",
+        ),
+        (
+            lambda wf, redis: event_poller._poll_microsoft_chat_messages("tok", [], wf, redis, _Http({})),
+            "new_teams_chat_message",
+        ),
+        (
+            lambda wf, redis: event_poller._poll_microsoft_calendar_changes("tok", wf, redis, _Http({})),
+            "calendar_event_changed",
+        ),
+        (
+            lambda wf, redis: event_poller._poll_microsoft_flag_changes("tok", wf, redis, _Http({})),
+            "email_flag_changed",
+        ),
     ):
         wf = _wf(event)
         redis = _Redis()
@@ -105,14 +117,21 @@ async def test_replies_after_the_cursor_come_out_oldest_first_with_their_parent(
     listing = {
         "value": [
             {"id": "200", "replies": [_message("202", 5), _message("201", 3)]},
-            {"id": "100", "replies": [_message("101", 1), _message("050", 0) | {"createdDateTime": "2026-10-29T07:59:00Z"}]},
+            {
+                "id": "100",
+                "replies": [_message("101", 1), _message("050", 0) | {"createdDateTime": "2026-10-29T07:59:00Z"}],
+            },
         ]
     }
     http = _Http({"/teams/t1/channels/c1/messages": listing})
 
     events = await event_poller._poll_microsoft_teams_replies("tok", ["t1:c1"], wf, redis, http)
 
-    assert [(e["message_id"], e["parent_message_id"]) for e in events] == [("101", "100"), ("201", "200"), ("202", "200")]
+    assert [(e["message_id"], e["parent_message_id"]) for e in events] == [
+        ("101", "100"),
+        ("201", "200"),
+        ("202", "200"),
+    ]
     assert all(e["event"] == "new_teams_reply" and e["channel_id"] == "c1" for e in events)
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-10-29T08:05:00Z"
     assert http.requests[0][1]["$expand"] == "replies"
@@ -121,7 +140,9 @@ async def test_replies_after_the_cursor_come_out_oldest_first_with_their_parent(
 async def test_chat_messages_of_the_listed_chats_after_the_cursor():
     wf = _wf("new_teams_chat_message", {"chat_ids": ["19:abc@thread.v2"]})
     redis = _Redis(CURSOR, wf.id)
-    listing = {"value": [_message("3", 4), _message("2", 2), _message("1", 0) | {"createdDateTime": "2026-10-29T07:00:00Z"}]}
+    listing = {
+        "value": [_message("3", 4), _message("2", 2), _message("1", 0) | {"createdDateTime": "2026-10-29T07:00:00Z"}]
+    }
     http = _Http({"/chats/19:abc@thread.v2/messages": listing})
 
     events = await event_poller._poll_microsoft_chat_messages("tok", ["19:abc@thread.v2"], wf, redis, http)
@@ -136,7 +157,12 @@ async def test_chats_with_no_ids_are_discovered_from_their_last_message():
     redis = _Redis(CURSOR, wf.id)
     chats = {
         "value": [
-            {"id": "19:new@thread.v2", "topic": "Deal room", "chatType": "group", "lastMessagePreview": {"createdDateTime": "2026-10-29T08:10:00Z"}},
+            {
+                "id": "19:new@thread.v2",
+                "topic": "Deal room",
+                "chatType": "group",
+                "lastMessagePreview": {"createdDateTime": "2026-10-29T08:10:00Z"},
+            },
             {"id": "19:old@thread.v2", "lastMessagePreview": {"createdDateTime": "2026-10-28T08:10:00Z"}},
         ]
     }
@@ -152,7 +178,11 @@ async def test_calendar_changes_carry_the_event_id_and_the_change_kind():
     redis = _Redis(CURSOR, wf.id)
     listing = {
         "value": [
-            {"id": "moved", "createdDateTime": "2026-10-01T08:00:00Z", "lastModifiedDateTime": "2026-10-29T08:02:00.1234567Z"},
+            {
+                "id": "moved",
+                "createdDateTime": "2026-10-01T08:00:00Z",
+                "lastModifiedDateTime": "2026-10-29T08:02:00.1234567Z",
+            },
             {"id": "new", "createdDateTime": "2026-10-29T08:01:00Z", "lastModifiedDateTime": "2026-10-29T08:01:20Z"},
             {
                 "id": "gone",
@@ -166,7 +196,11 @@ async def test_calendar_changes_carry_the_event_id_and_the_change_kind():
 
     events = await event_poller._poll_microsoft_calendar_changes("tok", wf, redis, http)
 
-    assert [(e["event_id"], e["change_kind"]) for e in events] == [("new", "created"), ("moved", "updated"), ("gone", "cancelled")]
+    assert [(e["event_id"], e["change_kind"]) for e in events] == [
+        ("new", "created"),
+        ("moved", "updated"),
+        ("gone", "cancelled"),
+    ]
     assert len({e["message_id"] for e in events}) == 3
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-10-29T08:03:00Z"
     assert http.requests[0][1]["$orderby"] == "lastModifiedDateTime asc"
@@ -192,7 +226,9 @@ async def test_flag_changes_are_told_apart_from_other_mail_updates():
 
     http = _Http({"/me/messages": {"value": [_mail("flagged", "complete", 5), _mail("read-only", "notFlagged", 6)]}})
     events = await event_poller._poll_microsoft_flag_changes("tok", wf, redis, http)
-    assert [(e["mail_id"], e["flag_status"], e["previous_flag_status"]) for e in events] == [("flagged", "complete", "flagged")]
+    assert [(e["mail_id"], e["flag_status"], e["previous_flag_status"]) for e in events] == [
+        ("flagged", "complete", "flagged")
+    ]
 
 
 async def test_a_mail_trigger_reads_the_folder_of_its_filter_and_the_headers_it_needs():

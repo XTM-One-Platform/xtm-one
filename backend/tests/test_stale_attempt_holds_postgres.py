@@ -81,10 +81,7 @@ async def test_a_first_attempt_replaced_before_its_check_writes_nothing():
             assert await fence_attempt(rerun_db, rerun_run, attempt=2) == (0, 2)
 
             # Attempt 1 reaches its check before a hold: replaced.
-            assert (
-                await _ended_elsewhere(stale_db, stale_run, place=(0, 1), starting=True)
-                == REPLACED_ATTEMPT
-            )
+            assert await _ended_elsewhere(stale_db, stale_run, place=(0, 1), starting=True) == REPLACED_ATTEMPT
             await stale_db.rollback()
 
         row = await _row(sessions, run_id)
@@ -99,10 +96,7 @@ async def test_a_first_attempt_that_checked_first_holds_the_row_until_its_hold_c
         run_id = await _seed_run(sessions, status="pending")
         async with sessions() as first_db, sessions() as rerun_db:
             first_run = await first_db.get(AssignmentRun, run_id)
-            assert (
-                await _ended_elsewhere(first_db, first_run, place=(0, 1), starting=True)
-                is None
-            )
+            assert await _ended_elsewhere(first_db, first_run, place=(0, 1), starting=True) is None
 
             rerun_run = await rerun_db.get(AssignmentRun, run_id)
             fence = asyncio.create_task(fence_attempt(rerun_db, rerun_run, attempt=2))
@@ -110,9 +104,7 @@ async def test_a_first_attempt_that_checked_first_holds_the_row_until_its_hold_c
             assert not fence.done(), "the row is locked until the first attempt commits"
 
             # The live first attempt holds, as it always did.
-            first_run.trigger_context = ai_hold.with_hold_marker(
-                first_run.trigger_context, "ai_disabled"
-            )
+            first_run.trigger_context = ai_hold.with_hold_marker(first_run.trigger_context, "ai_disabled")
             await first_db.commit()
 
             assert await fence == (0, 2)

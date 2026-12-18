@@ -61,11 +61,13 @@ def _field_diffs(old: dict, new: dict) -> list[dict]:
         old_val = old.get(field)
         new_val = new.get(field)
         if old_val != new_val:
-            diffs.append({
-                "field": field,
-                "old_value": old_val,
-                "new_value": new_val,
-            })
+            diffs.append(
+                {
+                    "field": field,
+                    "old_value": old_val,
+                    "new_value": new_val,
+                }
+            )
     return diffs
 
 
@@ -101,13 +103,15 @@ def _detect_duplicates(
         # Find IDs that appear in B but not in A — same name, different ID
         cross_dupes = [b_id for b_id in ids_b if b_id not in ids_a]
         if cross_dupes:
-            duplicates.append({
-                "type": key[0],
-                "name": key[1],
-                "ids_in_bundle_a": ids_a,
-                "ids_in_bundle_b": cross_dupes,
-                "reason": "Same type and name but different STIX IDs across bundles.",
-            })
+            duplicates.append(
+                {
+                    "type": key[0],
+                    "name": key[1],
+                    "ids_in_bundle_a": ids_a,
+                    "ids_in_bundle_b": cross_dupes,
+                    "reason": "Same type and name but different STIX IDs across bundles.",
+                }
+            )
 
     return duplicates
 
@@ -234,10 +238,7 @@ def build_stix_comparator_tool() -> tuple[list[ToolDefinition], CallableToolExec
                         return None
                     return loaded
                 except json.JSONDecodeError as exc:
-                    errors.append(
-                        f"Invalid JSON in '{label}': {exc.msg} "
-                        f"(line {exc.lineno}, col {exc.colno})"
-                    )
+                    errors.append(f"Invalid JSON in '{label}': {exc.msg} (line {exc.lineno}, col {exc.colno})")
                     return None
             errors.append(f"Provide either '{label}_json' or '{label}'.")
             return None

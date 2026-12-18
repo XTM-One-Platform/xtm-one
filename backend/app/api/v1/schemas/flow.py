@@ -39,8 +39,7 @@ EVENT_TYPE_NAME_MAX_LENGTH = 120
 # too. One `str.strip` over the whole set stays linear on any padding; a
 # trailing-anchored regex would not.
 _EVENT_TYPE_NAME_PADDING = (
-    "".join(ch for ch in map(chr, range(0x10000)) if ch.isspace())
-    + "\u200b\u200c\u200d\u2060\ufeff"
+    "".join(ch for ch in map(chr, range(0x10000)) if ch.isspace()) + "\u200b\u200c\u200d\u2060\ufeff"
 )
 
 

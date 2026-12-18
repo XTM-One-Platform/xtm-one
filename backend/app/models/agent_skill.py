@@ -55,9 +55,7 @@ class AgentSkill(Base):
 
     __tablename__ = "agent_skills"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -70,25 +68,15 @@ class AgentSkill(Base):
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Group sharing: list of Group UUIDs this entity is shared with.
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
     # rationale and ``app.api.v1.helpers.user_visible_filter`` for enforcement.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # The URL where the skill definition lives (e.g. raw GitHub URL to SKILL.md).
     # NULL when the skill was created via direct content input or file upload.
@@ -141,18 +129,14 @@ class AgentSkill(Base):
     customer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # When the content was last successfully fetched from the URL
-    fetched_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Number of consecutive 4xx failures during auto-refresh.  Resets to 0 on
     # a successful refresh or when the URL is changed/cleared.  When this
     # counter reaches ``skill_refresh_quarantine_threshold`` the skill is
     # excluded from further auto-refresh attempts so a permanently-broken URL
     # stops consuming daily HTTP budget.
-    refresh_failure_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0"
-    )
+    refresh_failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
     # Number of consecutive *authentication* failures during auto-refresh.
     # Deliberately a separate counter from
@@ -163,9 +147,7 @@ class AgentSkill(Base):
     # refresh, and on any credential/URL change.  Crossing
     # ``skill_refresh_auth_fail_alert_threshold`` raises an operator-facing
     # ERROR log (and surfaces in the skill UI) without disabling the skill.
-    auth_failure_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0"
-    )
+    auth_failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
     # Tags – free-form labels for filtering and organisation
     tags: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
@@ -184,9 +166,7 @@ class AgentSkill(Base):
     #: time. NULL on a skill that was not forked.
     forked_from: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

@@ -45,9 +45,7 @@ def _patch(monkeypatch, payload: dict) -> list[dict]:
     """Patch ``safe_request`` to capture each call and return a fixed payload."""
     calls: list[dict] = []
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         calls.append({"method": method, "url": url, "kwargs": kwargs})
         return _Resp(payload), None
 
@@ -175,9 +173,7 @@ async def test_assigned_policies_use_nested_fields_and_expand(monkeypatch):
         },
     )
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_user_assigned_policies", {"user_id": 5}
-    )
+    result = await _call(executor, "list_drata_user_assigned_policies", {"user_id": 5})
 
     assert result.is_error is False
     # Nested policy.name + acceptance verdict + policyVersion.version.
@@ -232,9 +228,7 @@ async def test_paginated_fetch_caps_page_size_to_remaining_budget(monkeypatch):
     reliable (the old fixed-size logic would over-fetch the last page and could
     silently drop records with truncated=False)."""
     sizes: list[int] = []
-    monkeypatch.setattr(
-        drata_common, "safe_request", _paged_safe_request({"served": 0, "total": 300}, sizes)
-    )
+    monkeypatch.setattr(drata_common, "safe_request", _paged_safe_request({"served": 0, "total": 300}, sizes))
 
     items, err, truncated = await drata_common._paginated_fetch_all(
         None, "http://x/users", {}, {}, max_items=250, page_size=100
@@ -252,9 +246,7 @@ async def test_paginated_fetch_no_truncation_when_dataset_fits(monkeypatch):
     """When the dataset fits within max_items, truncated is False (all rows
     returned) - no false-positive truncation warning."""
     sizes: list[int] = []
-    monkeypatch.setattr(
-        drata_common, "safe_request", _paged_safe_request({"served": 0, "total": 150}, sizes)
-    )
+    monkeypatch.setattr(drata_common, "safe_request", _paged_safe_request({"served": 0, "total": 150}, sizes))
 
     items, err, truncated = await drata_common._paginated_fetch_all(
         None, "http://x/users", {}, {}, max_items=500, page_size=100
@@ -296,9 +288,7 @@ async def test_assigned_policy_pending_not_masked_when_requires_ack_false(monkey
         },
     )
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_user_assigned_policies", {"user_id": 288}
-    )
+    result = await _call(executor, "list_drata_user_assigned_policies", {"user_id": 288})
 
     assert result.is_error is False
     assert "Data Protection Policy" in result.content
@@ -358,9 +348,7 @@ async def test_assigned_policies_collapse_archived_duplicate_rows(monkeypatch):
         },
     )
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_user_assigned_policies", {"user_id": 288}
-    )
+    result = await _call(executor, "list_drata_user_assigned_policies", {"user_id": 288})
 
     assert result.is_error is False
     # Exactly one row for the policy, kept at the current version (v1.2).
@@ -428,9 +416,7 @@ async def test_monitoring_tests_read_check_fields_and_map_filter(monkeypatch):
         },
     )
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_monitoring_tests", {"result": "failed"}
-    )
+    result = await _call(executor, "list_drata_monitoring_tests", {"result": "failed"})
 
     assert result.is_error is False
     assert "[test 191]" in result.content  # usable testId, not the account-wide id
@@ -584,11 +570,7 @@ _CONTROLS_PAYLOAD = {
             "name": "Ctrl One",
             "flags": {"isReady": False, "hasEvidence": False},
             "frameworkTags": ["SOC2"],
-            "owners": {
-                "data": [
-                    {"id": 42, "firstName": "Sam", "lastName": "H", "email": "s@x.io"}
-                ]
-            },
+            "owners": {"data": [{"id": 42, "firstName": "Sam", "lastName": "H", "email": "s@x.io"}]},
         },
         {
             "id": 200,
@@ -622,9 +604,7 @@ async def test_list_controls_without_owner_filter(monkeypatch):
     """``without_owner=true`` returns only the ownerless work queue."""
     _patch(monkeypatch, _CONTROLS_PAYLOAD)
     executor = _build_executor()
-    result = await _call(
-        executor, "list_drata_controls", {"without_owner": "true"}
-    )
+    result = await _call(executor, "list_drata_controls", {"without_owner": "true"})
 
     assert result.is_error is False
     assert "DCF-2" in result.content
@@ -692,11 +672,7 @@ async def test_set_control_owners_does_not_remove_the_owner_being_set(monkeypatc
     result = await _call(
         executor,
         "set_drata_control_owners",
-        {
-            "assignments_json": json.dumps(
-                [{"control_id": 100, "owner_id": 42, "remove_owner_ids": [42, 7]}]
-            )
-        },
+        {"assignments_json": json.dumps([{"control_id": 100, "owner_id": 42, "remove_owner_ids": [42, 7]}])},
     )
 
     assert result.is_error is False
@@ -711,9 +687,7 @@ async def test_set_control_owners_does_not_remove_the_owner_being_set(monkeypatc
 async def test_set_control_owners_rejects_invalid_json(monkeypatch):
     _patch(monkeypatch, {})
     executor = _build_executor()
-    result = await _call(
-        executor, "set_drata_control_owners", {"assignments_json": "not json"}
-    )
+    result = await _call(executor, "set_drata_control_owners", {"assignments_json": "not json"})
     assert "not valid JSON" in result.content
 
 

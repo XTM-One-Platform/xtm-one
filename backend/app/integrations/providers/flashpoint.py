@@ -256,9 +256,7 @@ class FlashpointIntegration(BaseIntegration):
 
     async def validate_connection(self, token: str) -> bool:
         """Validate the token against a minimal indicators query."""
-        base_url, api_token = (
-            p.strip() for p in parse_compound_token(token, 2, greedy_last=True)
-        )
+        base_url, api_token = (p.strip() for p in parse_compound_token(token, 2, greedy_last=True))
         if not api_token:
             return False
         api = flashpoint_api_base(base_url)
@@ -276,9 +274,7 @@ class FlashpointIntegration(BaseIntegration):
 
     async def get_user_info(self, token: str) -> dict:
         """Return minimal account context (identity is bound to the token)."""
-        base_url, _ = (
-            p.strip() for p in parse_compound_token(token, 2, greedy_last=True)
-        )
+        base_url, _ = (p.strip() for p in parse_compound_token(token, 2, greedy_last=True))
         return {"name": "Flashpoint", "base_url": flashpoint_api_base(base_url)}
 
 
@@ -302,14 +298,9 @@ def build_tools(
     # pasted whitespace can't yield a malformed base URL / Authorization
     # header, and so the empty-credential guard treats a whitespace-only
     # token as missing.
-    base_url, api_token = (
-        part.strip() for part in parse_compound_token(token, 2, greedy_last=True)
-    )
+    base_url, api_token = (part.strip() for part in parse_compound_token(token, 2, greedy_last=True))
     if not api_token:
-        logger.debug(
-            "Flashpoint API token is empty - returning no tools. Edit the "
-            "integration and set the API token."
-        )
+        logger.debug("Flashpoint API token is empty - returning no tools. Edit the integration and set the API token.")
         return []
 
     api = flashpoint_api_base(base_url)
@@ -336,10 +327,7 @@ def build_tools(
             )
             if err:
                 return err
-        return (
-            f"Connected to Flashpoint Ignite at {api}. API token is valid. "
-            f"Platform UI: {_APP_URL}"
-        )
+        return f"Connected to Flashpoint Ignite at {api}. API token is valid. Platform UI: {_APP_URL}"
 
     # ══════════════════════════════════════════════════════════════════════
     # 1. FINISHED INTELLIGENCE - REPORTS
@@ -400,10 +388,7 @@ def build_tools(
             _fmt_report,
             noun="report",
             total=total if isinstance(total, int) else None,
-            empty_msg=(
-                "No intelligence reports matched. Broaden the query or widen "
-                "the since/until window."
-            ),
+            empty_msg=("No intelligence reports matched. Broaden the query or widen the since/until window."),
         )
         if isinstance(total, int) and total > params["skip"] + len(reports):
             out += (
@@ -624,9 +609,7 @@ def build_tools(
             related = ((ind.get("relationships") or {}).get("iocs")) or []
             if related:
                 rel = ", ".join(
-                    f"{r.get('type', '?')}:{_trunc(r.get('value'), 60)}"
-                    for r in related[:5]
-                    if isinstance(r, dict)
+                    f"{r.get('type', '?')}:{_trunc(r.get('value'), 60)}" for r in related[:5] if isinstance(r, dict)
                 )
                 lines.append(f"    Related IOCs: {rel}")
         return "\n".join(lines)
@@ -649,8 +632,7 @@ def build_tools(
             ind = resp.json() or {}
         score = ind.get("score") or {}
         lines = [
-            f"Indicator [{ind.get('type', '?')}] {_trunc(ind.get('value'), 160)} "
-            f"(id {ind.get('id', iid)})",
+            f"Indicator [{ind.get('type', '?')}] {_trunc(ind.get('value'), 160)} (id {ind.get('id', iid)})",
             f"Score: {score.get('value', 'unscored')} | "
             f"Created: {_ts(ind.get('created_at'))} | "
             f"Modified: {_ts(ind.get('modified_at'))} | "
@@ -665,17 +647,11 @@ def build_tools(
                 lines.append(f"{label}: {_trunc(ind[key], 500)}")
         mitre = ind.get("mitre_attack_ids") or []
         if mitre:
-            ids = [
-                f"{m.get('id', '?')} ({m.get('name', '?')})" if isinstance(m, dict) else str(m)
-                for m in mitre[:12]
-            ]
+            ids = [f"{m.get('id', '?')} ({m.get('name', '?')})" if isinstance(m, dict) else str(m) for m in mitre[:12]]
             lines.append(f"MITRE ATT&CK: {', '.join(ids)}")
         hashes = ind.get("hashes") or {}
         if hashes:
-            lines.append(
-                "Hashes: "
-                + ", ".join(f"{k}={_trunc(v, 70)}" for k, v in list(hashes.items())[:6])
-            )
+            lines.append("Hashes: " + ", ".join(f"{k}={_trunc(v, 70)}" for k, v in list(hashes.items())[:6]))
         sightings = ind.get("sightings") or []
         if sightings:
             lines.append(f"Sightings ({len(sightings)} shown):")
@@ -690,10 +666,7 @@ def build_tools(
             lines.append("Related IOCs:")
             for r in related[:10]:
                 if isinstance(r, dict):
-                    lines.append(
-                        f"  - [{r.get('type', '?')}] {_trunc(r.get('value'), 90)} "
-                        f"(id {r.get('id', '?')})"
-                    )
+                    lines.append(f"  - [{r.get('type', '?')}] {_trunc(r.get('value'), 90)} (id {r.get('id', '?')})")
         ignite_url = (ind.get("platform_urls") or {}).get("ignite")
         if ignite_url:
             lines.append(f"Link: {ignite_url}")
@@ -707,9 +680,7 @@ def build_tools(
         event = ev.get("Event", ev) or {}
         name = event.get("info") or ev.get("name") or "?"
         tags = ev.get("Tag") or event.get("Tag") or []
-        tag_names = [
-            t.get("name", str(t)) if isinstance(t, dict) else str(t) for t in tags[:8]
-        ]
+        tag_names = [t.get("name", str(t)) if isinstance(t, dict) else str(t) for t in tags[:8]]
         line = f"  {_trunc(name, 110)} (fpid {ev.get('fpid', event.get('fpid', '?'))})"
         ts = event.get("timestamp") or ev.get("timestamp")
         if ts:
@@ -753,10 +724,7 @@ def build_tools(
             events,
             _fmt_event,
             noun="event",
-            empty_msg=(
-                "No events matched. Widen time_period (e.g. '30d') or drop "
-                "the attack_ids filter."
-            ),
+            empty_msg=("No events matched. Widen time_period (e.g. '30d') or drop the attack_ids filter."),
         )
 
     async def get_flashpoint_event(event_id: str) -> str:
@@ -780,17 +748,14 @@ def build_tools(
         ev = items[0] or {}
         event = ev.get("Event", ev) or {}
         lines = [
-            f"Event: {_trunc(event.get('info') or ev.get('name'), 160)} "
-            f"(fpid {ev.get('fpid', eid)})",
+            f"Event: {_trunc(event.get('info') or ev.get('name'), 160)} (fpid {ev.get('fpid', eid)})",
             f"Observed: {_ts(event.get('timestamp') or ev.get('timestamp'))} | "
             f"UUID: {event.get('uuid', ev.get('uuid', '?'))} | "
             f"Creator: {event.get('event_creator_email', '?')}",
         ]
         tags = ev.get("Tag") or event.get("Tag") or []
         if tags:
-            tag_names = [
-                t.get("name", str(t)) if isinstance(t, dict) else str(t) for t in tags[:15]
-            ]
+            tag_names = [t.get("name", str(t)) if isinstance(t, dict) else str(t) for t in tags[:15]]
             lines.append(f"Tags: {_trunc(', '.join(tag_names), 400)}")
         if ev.get("malware_description"):
             lines.append(f"Malware: {_trunc(ev.get('malware_description'), 600)}")
@@ -799,8 +764,7 @@ def build_tools(
             lines.append(f"Attributes ({min(len(attrs), 15)} of {len(attrs)}):")
             for a in attrs[:15]:
                 lines.append(
-                    f"  - [{a.get('type', '?')}] {_trunc(a.get('value'), 100)} "
-                    f"(category {a.get('category', '?')})"
+                    f"  - [{a.get('type', '?')}] {_trunc(a.get('value'), 100)} (category {a.get('category', '?')})"
                 )
         return "\n".join(lines)
 
@@ -845,9 +809,7 @@ def build_tools(
             "sort": {"date": "desc"},
         }
         if since.strip() or until.strip():
-            body["include"] = {
-                "date": {"start": since.strip(), "end": until.strip()}
-            }
+            body["include"] = {"date": {"start": since.strip(), "end": until.strip()}}
         async with _client(timeout=60) as client:
             resp, err = await safe_request(
                 client,
@@ -915,9 +877,7 @@ def build_tools(
             lines.append("")
             lines.extend(media)
             lines.append("download_flashpoint_media(storage_uri) stores a media asset as a file.")
-        lines.append(
-            f"\nLink: {_APP_URL}/search/context/communities/{_path(doc.get('id', did))}"
-        )
+        lines.append(f"\nLink: {_APP_URL}/search/context/communities/{_path(doc.get('id', did))}")
         return "\n".join(lines)
 
     async def download_flashpoint_media(
@@ -1141,9 +1101,7 @@ def build_tools(
         if status.strip():
             key = status.strip().lower()
             if key not in _ALERT_STATUSES:
-                return (
-                    f"Error: status must be one of {', '.join(sorted(_ALERT_STATUSES))}."
-                )
+                return f"Error: status must be one of {', '.join(sorted(_ALERT_STATUSES))}."
             params["status"] = _ALERT_STATUSES[key]
         if origin.strip():
             if origin.strip().lower() not in ("searches", "assets"):
@@ -1156,10 +1114,7 @@ def build_tools(
                 if not key:
                     continue
                 if key not in _ALERT_SOURCES:
-                    return (
-                        f"Error: sources values must be among "
-                        f"{', '.join(sorted(_ALERT_SOURCES))}."
-                    )
+                    return f"Error: sources values must be among {', '.join(sorted(_ALERT_SOURCES))}."
                 mapped.append(_ALERT_SOURCES[key])
             if mapped:
                 params["sources"] = ",".join(mapped)
@@ -1244,12 +1199,7 @@ def build_tools(
             lines.append(f"Solution: {_trunc(v.get('solution'), 600)}")
         cwes = v.get("cwes") or []
         if cwes:
-            lines.append(
-                "CWEs: "
-                + ", ".join(
-                    f"{c.get('cwe_id', '?')} {_trunc(c.get('name'), 60)}" for c in cwes[:8]
-                )
-            )
+            lines.append("CWEs: " + ", ".join(f"{c.get('cwe_id', '?')} {_trunc(c.get('name'), 60)}" for c in cwes[:8]))
         exploits = v.get("exploits") or []
         if exploits:
             lines.append(f"Exploits ({len(exploits)}):")
@@ -1306,10 +1256,7 @@ def build_tools(
             vals = [s.strip().lower() for s in ransomware_scores.split(",") if s.strip()]
             bad = [s for s in vals if s not in _VULN_RANSOMWARE_SCORES]
             if bad:
-                return (
-                    f"Error: ransomware_scores must be among "
-                    f"{', '.join(_VULN_RANSOMWARE_SCORES)}."
-                )
+                return f"Error: ransomware_scores must be among {', '.join(_VULN_RANSOMWARE_SCORES)}."
             body["ransomware_score"] = ",".join(vals)
         if _csv(products):
             body["products"] = _csv(products)
@@ -1568,14 +1515,10 @@ def build_tools(
     executor.register("download_flashpoint_media", download_flashpoint_media)
     executor.register("search_flashpoint_credentials", search_flashpoint_credentials)
     executor.register("list_flashpoint_alerts", list_flashpoint_alerts)
-    executor.register(
-        "search_flashpoint_vulnerabilities", search_flashpoint_vulnerabilities
-    )
+    executor.register("search_flashpoint_vulnerabilities", search_flashpoint_vulnerabilities)
     executor.register("lookup_flashpoint_cve", lookup_flashpoint_cve)
     executor.register("get_flashpoint_vulnerability", get_flashpoint_vulnerability)
-    executor.register(
-        "list_flashpoint_affected_components", list_flashpoint_affected_components
-    )
+    executor.register("list_flashpoint_affected_components", list_flashpoint_affected_components)
     executor.register("search_flashpoint_vuln_catalog", search_flashpoint_vuln_catalog)
 
     return [
@@ -1684,10 +1627,7 @@ def build_tools(
                     },
                     "ioc_types": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated types, e.g. 'ipv4,domain,url,file,"
-                            "email,md5,sha1,sha256'"
-                        ),
+                        "description": ("Comma-separated types, e.g. 'ipv4,domain,url,file,email,md5,sha1,sha256'"),
                     },
                     "cidr_range": {
                         "type": "string",
@@ -2014,10 +1954,7 @@ def build_tools(
                     },
                     "sources": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated sources among: "
-                            + ", ".join(sorted(_ALERT_SOURCES))
-                        ),
+                        "description": ("Comma-separated sources among: " + ", ".join(sorted(_ALERT_SOURCES))),
                     },
                     "tags": {"type": "string", "description": "Comma-separated tag filter"},
                     "asset_ip": {"type": "string", "description": "Filter by monitored asset IP"},
@@ -2048,15 +1985,11 @@ def build_tools(
                 "properties": {
                     "severities": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated among: " + ", ".join(_VULN_SEVERITIES)
-                        ),
+                        "description": ("Comma-separated among: " + ", ".join(_VULN_SEVERITIES)),
                     },
                     "ransomware_scores": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated among: " + ", ".join(_VULN_RANSOMWARE_SCORES)
-                        ),
+                        "description": ("Comma-separated among: " + ", ".join(_VULN_RANSOMWARE_SCORES)),
                     },
                     "products": {
                         "type": "string",

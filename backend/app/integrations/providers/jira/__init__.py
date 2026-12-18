@@ -126,9 +126,7 @@ class JiraIntegration(BaseIntegration):
             }
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> list[ToolDefinition]:
     """Build the full Jira tool surface.
 
     ``token`` is ``cloud_id||access_token`` (compound). Returns no tools when no
@@ -167,9 +165,7 @@ def build_tools(
     tools += issues.register(base, headers, executor)
     tools += fields.register(base, headers, executor)
     tools += comments.register(base, headers, executor)
-    tools += attachments.register(
-        base, headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += attachments.register(base, headers, executor, persist_file_fn=persist_file_fn)
     tools += agile.register(base, headers, executor)
     tools += projects.register(base, headers, executor)
     tools += metadata.register(base, headers, executor)

@@ -75,9 +75,7 @@ _TIMELINE_FIELDS: frozenset[str] = frozenset(
     }
 )
 
-_BLOCKLIST_ACTIONS: frozenset[str] = frozenset(
-    {"list", "get", "create", "update", "delete", "ips"}
-)
+_BLOCKLIST_ACTIONS: frozenset[str] = frozenset({"list", "get", "create", "update", "delete", "ips"})
 
 _MAX_MULTI_IPS = 1000
 
@@ -178,17 +176,12 @@ def _format_ip_summary(entry: dict) -> str:
             details += f" | Flags: {', '.join(flags)}"
         lines.append(details)
         if tags:
-            shown = ", ".join(
-                f"{t.get('name', '?')} ({t.get('intention', '?')})" for t in tags[:8]
-            )
+            shown = ", ".join(f"{t.get('name', '?')} ({t.get('intention', '?')})" for t in tags[:8])
             extra = f" (+{len(tags) - 8} more)" if len(tags) > 8 else ""
             lines.append(f"  Tags: {shown}{extra}")
         if isi.get("cves"):
             cves = isi["cves"]
-            lines.append(
-                f"  CVEs: {', '.join(cves[:10])}"
-                + (f" (+{len(cves) - 10} more)" if len(cves) > 10 else "")
-            )
+            lines.append(f"  CVEs: {', '.join(cves[:10])}" + (f" (+{len(cves) - 10} more)" if len(cves) > 10 else ""))
     elif isi.get("classification") or isi.get("found") is not None:
         lines.append("  Internet scanner: not observed scanning the internet")
 
@@ -210,9 +203,7 @@ def _format_quick_summary(entry: dict) -> str:
     bsi = entry.get("business_service_intelligence") or {}
     cls = isi.get("classification", "unknown") if isi.get("found") else "not seen"
     riot = (
-        f"business service (trust {bsi.get('trust_level', '?')})"
-        if bsi.get("found")
-        else "no business-service match"
+        f"business service (trust {bsi.get('trust_level', '?')})" if bsi.get("found") else "no business-service match"
     )
     return f"  {_class_icon(cls)} {entry.get('ip', '?')}: {cls} | {riot}"
 
@@ -282,9 +273,7 @@ def build_tools(
     async def get_greynoise_status() -> str:
         """Validate the GreyNoise connection and report the plan + modules."""
         async with _client() as client:
-            resp, err = await safe_request(
-                client, "get", f"{GREYNOISE_API}/ping", _PROVIDER, "ping", headers=headers
-            )
+            resp, err = await safe_request(client, "get", f"{GREYNOISE_API}/ping", _PROVIDER, "ping", headers=headers)
             if err:
                 return err
             data = resp.json() or {}
@@ -324,10 +313,7 @@ def build_tools(
         out = _format_ip_summary(data)
         restricted = (data.get("request_metadata") or {}).get("restricted_fields") or []
         if restricted:
-            out += (
-                f"\n[Note: {len(restricted)} field(s) restricted by the current "
-                "GreyNoise plan]"
-            )
+            out += f"\n[Note: {len(restricted)} field(s) restricted by the current GreyNoise plan]"
         return out
 
     async def lookup_greynoise_ips(ips: list[str], quick: bool = True) -> str:
@@ -338,10 +324,7 @@ def build_tools(
         if not cleaned:
             return "Error: provide at least one valid IP address in 'ips'."
         if len(cleaned) > _MAX_MULTI_IPS:
-            return (
-                f"Error: too many IPs ({len(cleaned)}). Submit at most "
-                f"{_MAX_MULTI_IPS} per call."
-            )
+            return f"Error: too many IPs ({len(cleaned)}). Submit at most {_MAX_MULTI_IPS} per call."
         params = {"quick": "true"} if quick else {}
         async with _client(timeout=60) as client:
             resp, err = await safe_request(
@@ -393,10 +376,7 @@ def build_tools(
                 expected_statuses={404},
             )
             if resp is not None and resp.status_code == 404:
-                return (
-                    f"{ip} has not been observed scanning the internet and is not "
-                    "a known business service."
-                )
+                return f"{ip} has not been observed scanning the internet and is not a known business service."
             if err:
                 return err
             data = resp.json() or {}
@@ -419,9 +399,7 @@ def build_tools(
     # 2. GNQL SEARCH
     # ══════════════════════════════════════════════════════════════════════
 
-    async def query_greynoise_gnql(
-        query: str, size: int = 25, scroll: str = ""
-    ) -> str:
+    async def query_greynoise_gnql(query: str, size: int = 25, scroll: str = "") -> str:
         """Run a GNQL query against the GreyNoise noise dataset."""
         query = str(query or "").strip()
         if not query:
@@ -463,8 +441,7 @@ def build_tools(
                 f"  {_class_icon(cls)} {entry.get('ip', '?')} [{cls}] "
                 f"actor: {isi.get('actor') or 'unknown'} | "
                 f"{m.get('organization') or '?'} ({m.get('source_country_code') or '?'}) | "
-                f"last seen: {isi.get('last_seen') or '?'}"
-                + (f" | tags: {tag_str}" if tag_str else "")
+                f"last seen: {isi.get('last_seen') or '?'}" + (f" | tags: {tag_str}" if tag_str else "")
             )
 
         total = meta.get("count", len(entries))
@@ -520,9 +497,7 @@ def build_tools(
             rows = stats.get(stat_key) or []
             if not rows:
                 continue
-            top = ", ".join(
-                f"{r.get(value_key, '?')} ({r.get('count', 0)})" for r in rows[:8]
-            )
+            top = ", ".join(f"{r.get(value_key, '?')} ({r.get('count', 0)})" for r in rows[:8])
             lines.append(f"{label}: {top}")
         return "\n".join(lines)
 
@@ -578,9 +553,7 @@ def build_tools(
         buckets: dict[str, list[str]] = {}
         for row in results:
             ts = str(row.get("timestamp", ""))[:16]
-            buckets.setdefault(ts, []).append(
-                f"{row.get('label', '?')} ({row.get('data', 0)})"
-            )
+            buckets.setdefault(ts, []).append(f"{row.get('label', '?')} ({row.get('data', 0)})")
         for ts in sorted(buckets):
             lines.append(f"  {ts}: {', '.join(buckets[ts][:10])}")
         return "\n".join(lines)
@@ -649,10 +622,7 @@ def build_tools(
                 f"{activity.get('threat_ip_count_30d', 0)} | "
                 f"Benign IPs (30d): {activity.get('benign_ip_count_30d', 0)}"
             )
-        lines.append(
-            f"Tip: run query_greynoise_gnql with 'cve:{cve_id}' to list the IPs "
-            "actively exploiting it."
-        )
+        lines.append(f"Tip: run query_greynoise_gnql with 'cve:{cve_id}' to list the IPs actively exploiting it.")
         return "\n".join(lines)
 
     async def list_greynoise_cves(
@@ -706,9 +676,7 @@ def build_tools(
     # 5. TAGS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_greynoise_tags(
-        name: str = "", slug: str = "", cve: str = "", limit: int = 25
-    ) -> str:
+    async def list_greynoise_tags(name: str = "", slug: str = "", cve: str = "", limit: int = 25) -> str:
         """List GreyNoise tags (intention, category, CVEs); filter by name/slug/CVE."""
         params: dict[str, Any] = {}
         if name:
@@ -740,8 +708,7 @@ def build_tools(
                 f"intention: {t.get('intention', '?')} | category: {t.get('category', '?')}"
                 + (" | recommend block" if t.get("recommend_block") else "")
                 + (
-                    f" | CVEs: {', '.join(cves[:5])}"
-                    + (f" (+{len(cves) - 5})" if len(cves) > 5 else "")
+                    f" | CVEs: {', '.join(cves[:5])}" + (f" (+{len(cves) - 5})" if len(cves) > 5 else "")
                     if cves
                     else ""
                 )
@@ -839,9 +806,7 @@ def build_tools(
                 if not ips:
                     return "The blocklist currently matches no IPs."
                 shown = ips[: max(1, int(size or 50))]
-                out = f"Blocklist {blocklist_id} - {len(ips)} IP(s):\n" + "\n".join(
-                    f"  {i}" for i in shown
-                )
+                out = f"Blocklist {blocklist_id} - {len(ips)} IP(s):\n" + "\n".join(f"  {i}" for i in shown)
                 if len(ips) > len(shown):
                     out += f"\n[Showing {len(shown)} of {len(ips)} - raise size]"
                 return out
@@ -866,10 +831,7 @@ def build_tools(
                 if err:
                     return err
                 created = resp.json() or {}
-                return (
-                    f"Blocklist created: {created.get('name') or '(unnamed)'} "
-                    f"[{created.get('id', '?')}]."
-                )
+                return f"Blocklist created: {created.get('name') or '(unnamed)'} [{created.get('id', '?')}]."
 
             if act == "update":
                 if not query.strip():

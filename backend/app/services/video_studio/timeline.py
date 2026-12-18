@@ -342,7 +342,9 @@ def _insert_parts(scene: Any) -> list[tuple[str, InsertPart]]:
                 if source.asset
                 else ("file", source.file_id)
             )
-            parts.append((insert_key(scene.id, index, pane), InsertPart(kind, str(ref), overlay, tuple(quad), index, pane)))
+            parts.append(
+                (insert_key(scene.id, index, pane), InsertPart(kind, str(ref), overlay, tuple(quad), index, pane))
+            )
     return parts
 
 
@@ -385,7 +387,9 @@ def with_quads(spec: VideoSpec, found: dict[tuple[str, int], Any], *, stand_in: 
             quad = found.get((scene.id or "", index)) if (scene.id or "", index) in autos else None
             if quad is None and stand_in and (scene.id or "", index) in autos:
                 quad = STAND_IN_QUAD
-            overlays.append(overlay.model_copy(update={"quad": [tuple(p) for p in quad]}) if quad is not None else overlay)
+            overlays.append(
+                overlay.model_copy(update={"quad": [tuple(p) for p in quad]}) if quad is not None else overlay
+            )
         scenes.append(scene.model_copy(update={"overlays": overlays}))
     return spec.model_copy(update={"scenes": scenes})
 
@@ -582,7 +586,9 @@ def _relax_pauses(segments: list[_Segment], speed: float, fill_to: float) -> lis
         return min(rate, RELAXED_PAUSE_SPEED)
 
     played = sum((b - a) / (rate * speed) for a, b, rate, _ in segments if b > a)
-    room = sum((b - a) / speed * (1 / floor(rate) - 1 / rate) for a, b, rate, compressed in segments if compressed and b > a)
+    room = sum(
+        (b - a) / speed * (1 / floor(rate) - 1 / rate) for a, b, rate, compressed in segments if compressed and b > a
+    )
     if fill_to <= played + 1e-6 or room <= 1e-6:
         return segments
     share = min(1.0, (fill_to - played) / room)
@@ -953,7 +959,9 @@ def _camera_targets(
         end = max(map_inverse(time_map, t1), t_action)
         step = event.get("step")
         focuses.append(
-            _Focus(t_action, end, (left, top, right, bottom), zoom, changes_page, step if isinstance(step, int) else None)
+            _Focus(
+                t_action, end, (left, top, right, bottom), zoom, changes_page, step if isinstance(step, int) else None
+            )
         )
     focuses.sort(key=lambda f: f.t_action)
     breaks.sort()
@@ -1716,7 +1724,11 @@ def insert_despill(overlay: Any) -> dict | None:
     despill = getattr(overlay, "despill", None)
     if despill is None:
         return None
-    read = {"edge": bool(despill.edge), "width_px": round(float(despill.width_px), 3), "strength": round(float(despill.strength), 3)}
+    read = {
+        "edge": bool(despill.edge),
+        "width_px": round(float(despill.width_px), 3),
+        "strength": round(float(despill.strength), 3),
+    }
     return {**read, "own_hues": list(despill.own_hues)} if despill.own_hues else read
 
 
@@ -1815,7 +1827,9 @@ def hold_surfaces(inserts: list[dict], length: float) -> None:
     surfaces: list[list[int]] = []
     for index in keyed:
         bounds = _quad_bounds(inserts[index]["quad"])
-        meeting = [s for s in surfaces if any(_bounds_meet(bounds, _quad_bounds(inserts[other]["quad"])) for other in s)]
+        meeting = [
+            s for s in surfaces if any(_bounds_meet(bounds, _quad_bounds(inserts[other]["quad"])) for other in s)
+        ]
         surfaces = [s for s in surfaces if s not in meeting] + [[index, *(other for s in meeting for other in s)]]
     for surface in surfaces:
         order = sorted(surface, key=lambda index: (float(inserts[index]["t0"]), index))
@@ -2039,7 +2053,14 @@ def _hold_longer(payload: dict, extra: float) -> None:
 
 
 def _motion_payload(
-    scene: Any, spec: VideoSpec, media: PlanMedia, notes: list[str], *, theme: dict, size: tuple[int, int], length: float
+    scene: Any,
+    spec: VideoSpec,
+    media: PlanMedia,
+    notes: list[str],
+    *,
+    theme: dict,
+    size: tuple[int, int],
+    length: float,
 ) -> dict:
     """What a motion scene draws: its composition and elements laid out, each picture and Lottie it can play.
 
@@ -2051,14 +2072,18 @@ def _motion_payload(
     kept = []
     for element in drawn["elements"]:
         if element["kind"] == "lottie" and media.lotties_gathered and element["lottie"]["src"] not in media.lotties:
-            notes.append(f"Scene {scene.id}: its Lottie element {element['id']} is left out, its file could not be played.")
+            notes.append(
+                f"Scene {scene.id}: its Lottie element {element['id']} is left out, its file could not be played."
+            )
             continue
         src = (element.get("image") or {}).get("src")
         if src == "logo" and not theme.get("logo"):
             notes.append(f"Scene {scene.id}: its logo element {element['id']} is left out, the video has no logo.")
             continue
         if src and src != "logo" and media.overlays_gathered and src not in media.overlays:
-            notes.append(f"Scene {scene.id}: its image element {element['id']} is left out, its picture could not be read.")
+            notes.append(
+                f"Scene {scene.id}: its image element {element['id']} is left out, its picture could not be read."
+            )
             continue
         kept.append(element)
     return {
@@ -2194,7 +2219,11 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                     "type": "clip",
                     "src": f"clip/{scene.id}",
                     "fit": scene.fit,
-                    "time_map": [[0.0, 0.0], [round(played, 4), round(source, 4)], [round(length, 4), round(source, 4)]],
+                    "time_map": [
+                        [0.0, 0.0],
+                        [round(played, 4), round(source, 4)],
+                        [round(length, 4), round(source, 4)],
+                    ],
                     "src_fps": animated.fps,
                     "src_frames": animated.frame_count,
                     "src_w": animated.width,
@@ -2224,7 +2253,11 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
                         "type": "clip",
                         "src": f"clip/{scene.id}",
                         "fit": "contain",
-                        "time_map": [[0.0, 0.0], [round(played, 4), round(played, 4)], [round(length, 4), round(played, 4)]],
+                        "time_map": [
+                            [0.0, 0.0],
+                            [round(played, 4), round(played, 4)],
+                            [round(length, 4), round(played, 4)],
+                        ],
                         "src_fps": drawn.fps,
                         "src_frames": drawn.frame_count,
                         "src_w": drawn.width,
@@ -2600,9 +2633,7 @@ def plan(spec: VideoSpec, media: PlanMedia, *, fps: int, theme: dict) -> Timelin
     )
 
 
-def estimate_duration(
-    spec: VideoSpec, takes: dict[str, TakeMedia], clips: dict[str, ClipMedia] | None = None
-) -> float:
+def estimate_duration(spec: VideoSpec, takes: dict[str, TakeMedia], clips: dict[str, ClipMedia] | None = None) -> float:
     """The planned length before any audio exists (narration paced at 156 words per minute).
 
     *clips* are the clip scenes' videos as far as they are known (by scene id):

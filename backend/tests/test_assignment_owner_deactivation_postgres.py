@@ -126,9 +126,7 @@ async def _seed(sessionmaker: async_sessionmaker) -> World:
     return World(users=users, agents=agents)
 
 
-async def _add_assignment(
-    sessionmaker: async_sessionmaker, agent: Agent, **overrides
-) -> Assignment:
+async def _add_assignment(sessionmaker: async_sessionmaker, agent: Agent, **overrides) -> Assignment:
     fields = {
         "agent_id": agent.id,
         # Owner and visibility mirror the parent agent, as every creation path
@@ -222,23 +220,9 @@ async def test_the_sql_and_instance_forms_of_the_rule_agree():
         await _set_active(sessionmaker, world, False, "owner", "company_owner")
 
         async with sessionmaker() as db:
-            runnable = set(
-                (
-                    await db.execute(
-                        select(Assignment.id).where(owner_not_deactivated())
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            runnable = set((await db.execute(select(Assignment.id).where(owner_not_deactivated()))).scalars().all())
             rows = (
-                (
-                    await db.execute(
-                        select(Assignment).where(
-                            Assignment.id.in_([a.id for a, _ in cases.values()])
-                        )
-                    )
-                )
+                (await db.execute(select(Assignment).where(Assignment.id.in_([a.id for a, _ in cases.values()]))))
                 .scalars()
                 .all()
             )
@@ -263,13 +247,9 @@ async def test_the_schedule_tick_skips_only_the_paused_assignment_until_reactiva
 
     async with _temp_database() as sessionmaker:
         world = await _seed(sessionmaker)
-        paused = await _add_assignment(
-            sessionmaker, world.agents["private"], **_due_schedule()
-        )
+        paused = await _add_assignment(sessionmaker, world.agents["private"], **_due_schedule())
         other = await _add_assignment(sessionmaker, world.agents["other"], **_due_schedule())
-        company = await _add_assignment(
-            sessionmaker, world.agents["company"], **_due_schedule()
-        )
+        company = await _add_assignment(sessionmaker, world.agents["company"], **_due_schedule())
         await _set_active(sessionmaker, world, False, "owner", "company_owner")
 
         triggered: list[uuid.UUID] = []
@@ -305,12 +285,8 @@ async def test_the_work_item_inbox_leaves_the_paused_assignments_items_unclaimed
 
     async with _temp_database() as sessionmaker:
         world = await _seed(sessionmaker)
-        paused = await _add_assignment(
-            sessionmaker, world.agents["private"], trigger_type="work_item"
-        )
-        company = await _add_assignment(
-            sessionmaker, world.agents["company"], trigger_type="work_item"
-        )
+        paused = await _add_assignment(sessionmaker, world.agents["private"], trigger_type="work_item")
+        company = await _add_assignment(sessionmaker, world.agents["company"], trigger_type="work_item")
         await _set_active(sessionmaker, world, False, "owner", "company_owner")
 
         listed: list[str] = []
@@ -320,9 +296,7 @@ async def test_the_work_item_inbox_leaves_the_paused_assignments_items_unclaimed
             return [{"id": f"item-{owner_agent_id}", "correlation_key": None}]
 
         monkeypatch.setattr(work_item, "list_dispatchable_work_items", _list)
-        monkeypatch.setattr(
-            work_item, "claim_work_item", AsyncMock(return_value={"claimed": True})
-        )
+        monkeypatch.setattr(work_item, "claim_work_item", AsyncMock(return_value={"claimed": True}))
         monkeypatch.setattr(work_item, "release_work_item_claim", AsyncMock())
         triggered: list[uuid.UUID] = []
 
@@ -359,20 +333,14 @@ def _deactivating_trigger(sessionmaker, world: World):
     return _trigger
 
 
-async def test_the_schedule_tick_absorbs_an_owner_deactivated_after_its_query(
-    monkeypatch, caplog
-):
+async def test_the_schedule_tick_absorbs_an_owner_deactivated_after_its_query(monkeypatch, caplog):
     from app.services import autonomous
 
     _stub_scheduling(monkeypatch)
     async with _temp_database() as sessionmaker:
         world = await _seed(sessionmaker)
-        paused = await _add_assignment(
-            sessionmaker, world.agents["private"], **_due_schedule()
-        )
-        monkeypatch.setattr(
-            autonomous, "trigger_assignment", _deactivating_trigger(sessionmaker, world)
-        )
+        paused = await _add_assignment(sessionmaker, world.agents["private"], **_due_schedule())
+        monkeypatch.setattr(autonomous, "trigger_assignment", _deactivating_trigger(sessionmaker, world))
 
         with caplog.at_level(logging.INFO):
             async with sessionmaker() as db:
@@ -383,15 +351,11 @@ async def test_the_schedule_tick_absorbs_an_owner_deactivated_after_its_query(
         assert reloaded.last_triggered_at == paused.last_triggered_at
         assert reloaded.enabled is True
         async with sessionmaker() as db:
-            runs = await db.execute(
-                select(AssignmentRun).where(AssignmentRun.assignment_id == paused.id)
-            )
+            runs = await db.execute(select(AssignmentRun).where(AssignmentRun.assignment_id == paused.id))
             assert runs.scalars().all() == []
 
 
-async def test_the_work_item_inbox_gives_back_an_item_claimed_before_the_deactivation(
-    monkeypatch, caplog
-):
+async def test_the_work_item_inbox_gives_back_an_item_claimed_before_the_deactivation(monkeypatch, caplog):
     from app.services import autonomous, work_item
     from app.services.company_managed_writes import agent_writer
 
@@ -404,14 +368,10 @@ async def test_the_work_item_inbox_gives_back_an_item_claimed_before_the_deactiv
             "list_dispatchable_work_items",
             AsyncMock(return_value=[{"id": "item-1", "correlation_key": None}]),
         )
-        monkeypatch.setattr(
-            work_item, "claim_work_item", AsyncMock(return_value={"claimed": True})
-        )
+        monkeypatch.setattr(work_item, "claim_work_item", AsyncMock(return_value={"claimed": True}))
         release = AsyncMock()
         monkeypatch.setattr(work_item, "release_work_item_claim", release)
-        monkeypatch.setattr(
-            autonomous, "trigger_assignment", _deactivating_trigger(sessionmaker, world)
-        )
+        monkeypatch.setattr(autonomous, "trigger_assignment", _deactivating_trigger(sessionmaker, world))
 
         with caplog.at_level(logging.INFO):
             async with sessionmaker() as db:
@@ -421,9 +381,7 @@ async def test_the_work_item_inbox_gives_back_an_item_claimed_before_the_deactiv
         release.assert_awaited_once_with(
             work_item_id="item-1",
             user_id=str(world.users["owner"].id),
-            writer=agent_writer(
-                is_company_managed=False, agent_id=world.agents["private"].id
-            ),
+            writer=agent_writer(is_company_managed=False, agent_id=world.agents["private"].id),
         )
 
 
@@ -454,9 +412,7 @@ async def test_the_trigger_funnel_refuses_before_taking_the_overlap_lock(monkeyp
 
         async with sessionmaker() as db:
             with pytest.raises(AssignmentOwnerDeactivatedError) as excinfo:
-                await assignment_engine.trigger_assignment(
-                    paused, world.agents["private"], db=db, skip_if_active=True
-                )
+                await assignment_engine.trigger_assignment(paused, world.agents["private"], db=db, skip_if_active=True)
             _assert_refused(excinfo)
             lock.assert_not_awaited()
             run_id = await assignment_engine.trigger_assignment(
@@ -481,9 +437,7 @@ async def test_the_trigger_funnel_refuses_before_taking_the_overlap_lock(monkeyp
 
 
 @pytest.mark.parametrize("caller", ["member", "admin"])
-async def test_a_manual_trigger_is_refused_until_the_owner_is_reactivated(
-    monkeypatch, caller
-):
+async def test_a_manual_trigger_is_refused_until_the_owner_is_reactivated(monkeypatch, caller):
     """A group member and an admin alike, although the run would be theirs."""
     from app.api.v1 import assignments as assignments_api
 
@@ -496,16 +450,12 @@ async def test_a_manual_trigger_is_refused_until_the_owner_is_reactivated(
 
         async with sessionmaker() as db:
             with pytest.raises(HTTPException) as excinfo:
-                await assignments_api.trigger_assignment_manual(
-                    str(paused.id), _request(), None, user, db, None
-                )
+                await assignments_api.trigger_assignment_manual(str(paused.id), _request(), None, user, db, None)
         _assert_refused(excinfo)
 
         await _set_active(sessionmaker, world, True, "owner")
         async with sessionmaker() as db:
-            response = await assignments_api.trigger_assignment_manual(
-                str(paused.id), _request(), None, user, db, None
-            )
+            response = await assignments_api.trigger_assignment_manual(str(paused.id), _request(), None, user, db, None)
         assert response.assignment_id == str(paused.id)
         assert (await _reload(sessionmaker, Assignment, paused.id)).enabled is True
 
@@ -677,9 +627,7 @@ async def test_a_skipped_inbox_run_hands_its_work_item_back(monkeypatch, dispatc
 
     async with _temp_database() as sessionmaker:
         world = await _seed(sessionmaker)
-        paused = await _add_assignment(
-            sessionmaker, world.agents["private"], trigger_type="work_item"
-        )
+        paused = await _add_assignment(sessionmaker, world.agents["private"], trigger_type="work_item")
         owner_id = str(world.users["owner"].id)
         async with sessionmaker() as db:
             run = AssignmentRun(
@@ -693,9 +641,7 @@ async def test_a_skipped_inbox_run_hands_its_work_item_back(monkeypatch, dispatc
                     "work_item_id": "item-7",
                     "work_item": {"user_id": owner_id},
                 },
-                trigger_context=(
-                    {"type": "work_item", "work_item_id": "item-7"} if dispatched else {}
-                ),
+                trigger_context=({"type": "work_item", "work_item_id": "item-7"} if dispatched else {}),
             )
             db.add(run)
             await db.commit()
@@ -725,9 +671,7 @@ async def test_a_queued_delivery_is_ended_with_the_reason(monkeypatch):
     monkeypatch.setattr(assignment_engine, "_schedule_run_execution", schedule)
     async with _temp_database() as sessionmaker:
         world = await _seed(sessionmaker)
-        paused = await _add_assignment(
-            sessionmaker, world.agents["private"], trigger_type="webhook"
-        )
+        paused = await _add_assignment(sessionmaker, world.agents["private"], trigger_type="webhook")
         queued = AssignmentRun(
             assignment_id=paused.id,
             agent_id=paused.agent_id,
@@ -790,12 +734,8 @@ async def test_the_list_and_detail_say_the_assignment_is_paused(viewer):
         user = world.users[viewer]
 
         async with sessionmaker() as db:
-            listed = await assignments_api.list_assignments(
-                str(world.agents["private"].id), user, db
-            )
-            company = await assignments_api.list_assignments(
-                str(world.agents["company"].id), user, db
-            )
+            listed = await assignments_api.list_assignments(str(world.agents["private"].id), user, db)
+            company = await assignments_api.list_assignments(str(world.agents["company"].id), user, db)
             detail = await assignments_api.get_assignment(str(paused.id), user, db)
         assert [a.paused_by_owner_deactivation for a in listed] == [True]
         assert [a.paused_by_owner_deactivation for a in company] == [False]
@@ -823,9 +763,7 @@ async def test_the_agent_builder_read_tools_say_the_assignment_is_paused(monkeyp
 
         async def _tool(name: str, **arguments: str) -> str:
             _, executor = build_agent_builder_tool(None, str(world.users["member"].id))
-            result = await executor.execute_tool(
-                ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-            )
+            result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
             return result.content
 
         listed = await _tool("list_assignments", agent_id=str(paused.agent_id))
@@ -834,12 +772,8 @@ async def test_the_agent_builder_read_tools_say_the_assignment_is_paused(monkeyp
         assert f"Enabled: Yes ({OWNER_DEACTIVATED_MESSAGE})" in detail
 
         await _set_active(sessionmaker, world, True, "owner")
-        assert "paused" not in await _tool(
-            "list_assignments", agent_id=str(paused.agent_id)
-        )
-        assert OWNER_DEACTIVATED_MESSAGE not in await _tool(
-            "get_assignment", assignment_id=str(paused.id)
-        )
+        assert "paused" not in await _tool("list_assignments", agent_id=str(paused.agent_id))
+        assert OWNER_DEACTIVATED_MESSAGE not in await _tool("get_assignment", assignment_id=str(paused.id))
 
 
 async def test_the_deactivated_users_page_does_not_count_paused_ones_as_active():
@@ -856,9 +790,7 @@ async def test_the_deactivated_users_page_does_not_count_paused_ones_as_active()
 
         async def _active(name: str) -> int:
             async with sessionmaker() as db:
-                stats = await users_api.get_user_stats(
-                    str(world.users[name].id), world.users["admin"], db
-                )
+                stats = await users_api.get_user_stats(str(world.users[name].id), world.users["admin"], db)
             return stats.active_assignment_count
 
         assert (await _active("owner"), await _active("company_owner")) == (2, 2)

@@ -178,7 +178,9 @@ async def put_departments(
     for item in body.departments:
         parsed = safe_uuid(item.id) if item.id else None
         department = existing.get(parsed) if parsed else None
-        values = sorted({value.strip()[:200] for value in item.directory_values if value and value.strip()}, key=str.casefold)
+        values = sorted(
+            {value.strip()[:200] for value in item.directory_values if value and value.strip()}, key=str.casefold
+        )
         if department is None:
             department = Department(id=uuid.uuid4())
             db.add(department)
@@ -192,10 +194,10 @@ async def put_departments(
             await db.delete(department)
     await db.flush()
 
-    group_ids = {
-        parsed for rule in body.rules if (parsed := safe_uuid(rule.group_id)) is not None
-    }
-    known_groups = set((await db.execute(select(Group.id).where(Group.id.in_(group_ids)))).scalars().all()) if group_ids else set()
+    group_ids = {parsed for rule in body.rules if (parsed := safe_uuid(rule.group_id)) is not None}
+    known_groups = (
+        set((await db.execute(select(Group.id).where(Group.id.in_(group_ids)))).scalars().all()) if group_ids else set()
+    )
     await db.execute(delete(DepartmentGroupRule))
     seen: set[uuid.UUID] = set()
     for priority, rule in enumerate(body.rules):
@@ -211,7 +213,9 @@ async def put_departments(
         db.add(DepartmentGroupRule(department_id=department.id, group_id=group_id, priority=priority))
 
     settings_row = (
-        await db.execute(select(PlatformSettings).order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc()).limit(1))
+        await db.execute(
+            select(PlatformSettings).order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc()).limit(1)
+        )
     ).scalar_one_or_none()
     if settings_row is not None:
         settings_row.department_settings = normalize_settings(body.settings.model_dump()).payload()
@@ -303,7 +307,9 @@ async def apply_departments_to_history(
         action="configure",
         entity_type="observability",
         entity_name="Departments",
-        summary="Applied the department mapping to the stored usage" if body.rewrite else "Restarted the attribution backfill",
+        summary="Applied the department mapping to the stored usage"
+        if body.rewrite
+        else "Restarted the attribution backfill",
         request=request,
     )
     await db.commit()

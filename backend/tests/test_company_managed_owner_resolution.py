@@ -34,9 +34,7 @@ def test_owner_email_visible_to_admin():
 
     owner = uuid.uuid4()
     admin = _viewer(is_admin=True, uid=uuid.uuid4())
-    assert (
-        _owner_email_for_viewer(admin, owner, "owner@x.io") == "owner@x.io"
-    )
+    assert _owner_email_for_viewer(admin, owner, "owner@x.io") == "owner@x.io"
 
 
 def test_owner_email_visible_to_owner_themself():
@@ -91,9 +89,7 @@ class _RecordingDB:
         self.sql: list[str] = []
 
     async def execute(self, statement):
-        self.sql.append(
-            str(statement.compile(compile_kwargs={"literal_binds": True}))
-        )
+        self.sql.append(str(statement.compile(compile_kwargs={"literal_binds": True})))
         return _NoneResult()
 
 

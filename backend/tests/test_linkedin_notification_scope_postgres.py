@@ -232,6 +232,7 @@ async def test_without_an_oauth_default_nobody_is_reached():
     assert response.json() == {"status": "ok", "triggered": 0}
     assert _keys(world, triggered) == set()
 
+
 @pytest.fixture(autouse=True)
 def _strict_admin_app_scoping(monkeypatch):
     """The narrowing these tests pin is what INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION turns on."""

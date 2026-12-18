@@ -178,7 +178,10 @@ def test_report_render_token_variants_are_refused(mutate):
 def test_static_report_url_carries_the_token_in_the_query(monkeypatch):
     monkeypatch.setattr(report_export, "render_base_url", lambda: "http://127.0.0.1:4000/xtm")
     report_id = uuid.uuid4()
-    assert static_report_url(report_id, "tok en") == f"http://127.0.0.1:4000/xtm/reports/{report_id}/static?render_token=tok+en"
+    assert (
+        static_report_url(report_id, "tok en")
+        == f"http://127.0.0.1:4000/xtm/reports/{report_id}/static?render_token=tok+en"
+    )
 
 
 # ── The export itself ─────────────────────────────────────────────────────────
@@ -271,7 +274,9 @@ def test_export_endpoint_applies_the_read_rule(monkeypatch):
     monkeypatch.setattr(routes, "export_report", _never)
     report = _report(uuid.uuid4())
     stranger = _user(uuid.uuid4())
-    assert _app(_FakeSession([_Result(report)]), stranger).post(f"/api/v1/reports/{report.id}/export").status_code == 403
+    assert (
+        _app(_FakeSession([_Result(report)]), stranger).post(f"/api/v1/reports/{report.id}/export").status_code == 403
+    )
     assert _app(_FakeSession([_Result(None)]), stranger).post(f"/api/v1/reports/{report.id}/export").status_code == 404
     assert _app(_FakeSession(), stranger).post("/api/v1/reports/nope/export").status_code == 404
 
@@ -364,7 +369,11 @@ def test_both_export_routes_spend_the_budget_and_hold_no_connection_while_render
         access_restricted=False,
     )
     report = _report(user_id)
-    results = [_Result(report)] if subject == "report" else [SimpleNamespace(scalars=lambda: SimpleNamespace(all=list)), _Result(deck)]
+    results = (
+        [_Result(report)]
+        if subject == "report"
+        else [SimpleNamespace(scalars=lambda: SimpleNamespace(all=list)), _Result(deck)]
+    )
     session = _Session(results)
     app = FastAPI()
     app.include_router(routes.router, prefix="/x")

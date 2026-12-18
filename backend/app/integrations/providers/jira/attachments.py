@@ -89,10 +89,7 @@ def register(
             return err
         data = resp.content
         if len(data) > _MAX_DOWNLOAD_BYTES:
-            return (
-                f"Attachment '{filename}' exceeds the "
-                f"{_MAX_DOWNLOAD_BYTES // 1024 // 1024} MB download limit."
-            )
+            return f"Attachment '{filename}' exceeds the {_MAX_DOWNLOAD_BYTES // 1024 // 1024} MB download limit."
         return await deliver_file(
             data=data,
             filename=filename,
@@ -102,9 +99,7 @@ def register(
             links=[("Download URL", meta.get("content"))],
         )
 
-    async def _attach(
-        issue_key: str, filename: str, data: bytes, mime_type: str, *, what: str
-    ) -> str:
+    async def _attach(issue_key: str, filename: str, data: bytes, mime_type: str, *, what: str) -> str:
         """Attach *data* to *issue_key*; *what* names it in the answer (``file <id>``, never its name)."""
         # Adding attachments requires the X-Atlassian-Token: no-check header.
         upload_headers = {**headers, "X-Atlassian-Token": "no-check"}
@@ -128,9 +123,7 @@ def register(
             links=[("Download URL", first.get("content"))],
         )
 
-    async def add_jira_attachment_text(
-        issue_key: str, filename: str, content: str
-    ) -> str:
+    async def add_jira_attachment_text(issue_key: str, filename: str, content: str) -> str:
         """Attach a text/markdown file (created from ``content``) to an issue.
 
         Useful for attaching generated notes, logs, or reports.
@@ -144,9 +137,7 @@ def register(
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
         """Attach a file of the run (attached, generated or downloaded) to an issue, byte-for-byte."""
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_DOWNLOAD_BYTES, target="Jira"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_DOWNLOAD_BYTES, target="Jira")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, piped_name, mime_type = piped
@@ -233,7 +224,10 @@ def register(
                 "properties": {
                     "issue_key": {"type": "string", "description": "Issue key (e.g. 'PROJ-123')"},
                     "file_id": {"type": "string", "description": "file_id of a file of this conversation"},
-                    "filename": {"type": "string", "description": "Optional attachment name (default: the file's own name)"},
+                    "filename": {
+                        "type": "string",
+                        "description": "Optional attachment name (default: the file's own name)",
+                    },
                 },
                 "required": ["issue_key", "file_id"],
             },

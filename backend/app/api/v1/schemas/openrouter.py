@@ -343,9 +343,7 @@ class LinkProviderRequest(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> LinkProviderRequest:
-        if self.provider_config_id is not None and (
-            self.available_models or self.default_model or self.display_name
-        ):
+        if self.provider_config_id is not None and (self.available_models or self.default_model or self.display_name):
             raise ValueError("adopting a provider keeps its own models and name")
         if self.default_model and self.default_model not in self.available_models:
             raise ValueError("default_model must be one of available_models")
@@ -355,9 +353,7 @@ class LinkProviderRequest(BaseModel):
 class ProviderModelsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    available_models: Annotated[list[OfferedModelId], AfterValidator(_unique)] = Field(
-        max_length=MAX_SELECTED_MODELS
-    )
+    available_models: Annotated[list[OfferedModelId], AfterValidator(_unique)] = Field(max_length=MAX_SELECTED_MODELS)
     default_model: OfferedModelId | None = None
 
     @model_validator(mode="after")
@@ -365,4 +361,3 @@ class ProviderModelsRequest(BaseModel):
         if self.default_model and self.default_model not in self.available_models:
             raise ValueError("default_model must be one of available_models")
         return self
-

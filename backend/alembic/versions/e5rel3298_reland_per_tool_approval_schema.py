@@ -67,6 +67,7 @@ _PLATFORM_REG_COLUMNS = (
     "supports_approval_prompts",
 )
 
+
 def _column_exists(conn, table: str, column: str) -> bool:
     return (
         conn.execute(

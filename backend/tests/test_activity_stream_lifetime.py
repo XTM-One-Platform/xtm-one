@@ -35,12 +35,8 @@ async def test_activity_stream_ends_after_max_lifetime(
     iteration (before emitting anything) and still run the pub/sub cleanup."""
     user_id = uuid.uuid4()
     monkeypatch.setattr(activity_module, "SSE_MAX_LIFETIME_SECONDS", 0)
-    monkeypatch.setattr(
-        "app.api.deps.decode_access_token", lambda _t: {"sub": str(user_id)}
-    )
-    monkeypatch.setattr(
-        activity_module, "release_db_connection_before_loop", AsyncMock()
-    )
+    monkeypatch.setattr("app.api.deps.decode_access_token", lambda _t: {"sub": str(user_id)})
+    monkeypatch.setattr(activity_module, "release_db_connection_before_loop", AsyncMock())
 
     pubsub = MagicMock()
     pubsub.subscribe = AsyncMock()
@@ -50,17 +46,13 @@ async def test_activity_stream_ends_after_max_lifetime(
     redis = MagicMock()
     redis.pubsub = MagicMock(return_value=pubsub)
     redis.aclose = AsyncMock()
-    monkeypatch.setattr(
-        activity_module, "redis_pubsub_client", AsyncMock(return_value=redis)
-    )
+    monkeypatch.setattr(activity_module, "redis_pubsub_client", AsyncMock(return_value=redis))
 
     db = AsyncMock()
     db_result = MagicMock()
     # ``is_active``: the stream refuses a deactivated account, so the stand-in
     # has to state it the way a real User row would.
-    db_result.scalar_one_or_none.return_value = SimpleNamespace(
-        id=user_id, is_active=True, password_changed_at=None
-    )
+    db_result.scalar_one_or_none.return_value = SimpleNamespace(id=user_id, is_active=True, password_changed_at=None)
     db.execute = AsyncMock(return_value=db_result)
 
     request = MagicMock()

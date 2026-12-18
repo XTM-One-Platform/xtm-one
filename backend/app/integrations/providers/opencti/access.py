@@ -575,9 +575,7 @@ def register(
                 "    orderMode: asc) { edges { node { id name user_email"
                 "    account_status external user_service_account } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "users")
@@ -612,12 +610,8 @@ def register(
             if not u:
                 return f"User {user_id} not found."
             roles = ", ".join(r.get("name", "") for r in (u.get("roles") or [])) or "none"
-            groups = ", ".join(
-                e.get("name", "") for e in _edges(u, "groups")
-            ) or "none"
-            orgs = ", ".join(
-                e.get("name", "") for e in _edges(u, "objectOrganization")
-            ) or "none"
+            groups = ", ".join(e.get("name", "") for e in _edges(u, "groups")) or "none"
+            orgs = ", ".join(e.get("name", "") for e in _edges(u, "objectOrganization")) or "none"
             return "\n".join(
                 [
                     f"{u.get('name')} <{u.get('user_email')}> (id: {u.get('id')})",
@@ -664,10 +658,7 @@ def register(
                 inp["account_status"] = account_status
             if group_ids:
                 inp["groups"] = group_ids
-            query = (
-                "mutation UserAdd($input: UserAddInput!) {"
-                "  userAdd(input: $input) { id name user_email user_service_account } }"
-            )
+            query = "mutation UserAdd($input: UserAddInput!) {  userAdd(input: $input) { id name user_email user_service_account } }"
             data, err = await _gql(query, {"input": inp})
             if err:
                 return err
@@ -767,9 +758,7 @@ def register(
                 "  userEdit(id: $id) { relationDelete(toId: $toId, relationship_type: $rt)"
                 "    { id } } }"
             )
-            _, err = await _gql(
-                query, {"id": user_id, "toId": group_id, "rt": _REL_MEMBER_OF}
-            )
+            _, err = await _gql(query, {"id": user_id, "toId": group_id, "rt": _REL_MEMBER_OF})
             if err:
                 return err
             return f"Removed user {user_id} from group {group_id}."
@@ -939,9 +928,7 @@ def register(
                 "  groups(first: $first, search: $search, orderBy: name,"
                 "    orderMode: asc) { edges { node { id name description } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "groups")
@@ -973,9 +960,7 @@ def register(
             g = data.get("group")
             if not g:
                 return f"Group {group_id} not found."
-            roles = ", ".join(
-                e.get("name", "") for e in _edges(g, "roles")
-            ) or "none"
+            roles = ", ".join(e.get("name", "") for e in _edges(g, "roles")) or "none"
             return "\n".join(
                 [
                     f"{g.get('name')} (id: {g.get('id')})",
@@ -1027,9 +1012,7 @@ def register(
         if action == "update":
             if not group_id:
                 return "group_id is required for action 'update'."
-            edits = _edits(
-                [("name", name or None), ("description", description or None)]
-            )
+            edits = _edits([("name", name or None), ("description", description or None)])
             sets_confidence = max_confidence is not None or confidence_overrides is not None
             if sets_confidence:
                 current, read_err = await _read_group_confidence()
@@ -1125,17 +1108,12 @@ def register(
                 "  groupEdit(id: $id) { relationDelete(toId: $toId,"
                 "    relationship_type: $rt) { id } } }"
             )
-            _, err = await _gql(
-                query, {"id": group_id, "toId": role_id, "rt": _REL_HAS_ROLE}
-            )
+            _, err = await _gql(query, {"id": group_id, "toId": role_id, "rt": _REL_HAS_ROLE})
             if err:
                 return err
             return f"Removed role {role_id} from group {group_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "delete, add_role, remove_role."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete, add_role, remove_role."
 
     # ── Roles ──────────────────────────────────────────────────────────
     async def manage_opencti_role(
@@ -1172,9 +1150,7 @@ def register(
                 "  roles(first: $first, search: $search, orderBy: name,"
                 "    orderMode: asc) { edges { node { id name description } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "roles")
@@ -1190,11 +1166,7 @@ def register(
         if action == "get":
             if not role_id:
                 return "role_id is required for action 'get'."
-            query = (
-                "query Role($id: String!) {"
-                "  role(id: $id) { id name description"
-                "    capabilities { id name } } }"
-            )
+            query = "query Role($id: String!) {  role(id: $id) { id name description    capabilities { id name } } }"
             data, err = await _gql(query, {"id": role_id})
             if err:
                 return err
@@ -1212,13 +1184,8 @@ def register(
         if action == "create":
             if not name:
                 return "name is required for action 'create'."
-            query = (
-                "mutation RoleAdd($input: RoleAddInput!) {"
-                "  roleAdd(input: $input) { id name } }"
-            )
-            data, err = await _gql(
-                query, {"input": {"name": name, "description": description or None}}
-            )
+            query = "mutation RoleAdd($input: RoleAddInput!) {  roleAdd(input: $input) { id name } }"
+            data, err = await _gql(query, {"input": {"name": name, "description": description or None}})
             if err:
                 return err
             r = data.get("roleAdd") or {}
@@ -1227,9 +1194,7 @@ def register(
         if action == "update":
             if not role_id:
                 return "role_id is required for action 'update'."
-            edits = _edits(
-                [("name", name or None), ("description", description or None)]
-            )
+            edits = _edits([("name", name or None), ("description", description or None)])
             if not edits:
                 return "Provide name and/or description to update."
             query = (
@@ -1276,9 +1241,7 @@ def register(
                 "  roleEdit(id: $id) { relationDelete(toId: $toId,"
                 "    relationship_type: $rt) { id } } }"
             )
-            _, err = await _gql(
-                query, {"id": role_id, "toId": capability_id, "rt": _REL_HAS_CAPABILITY}
-            )
+            _, err = await _gql(query, {"id": role_id, "toId": capability_id, "rt": _REL_HAS_CAPABILITY})
             if err:
                 return err
             return f"Removed capability {capability_id} from role {role_id}."
@@ -1352,9 +1315,7 @@ def register(
             if err:
                 return err
             me = data.get("me") or {}
-            groups = ", ".join(
-                e.get("name", "") for e in _edges(me, "groups")
-            ) or "none"
+            groups = ", ".join(e.get("name", "") for e in _edges(me, "groups")) or "none"
             return "\n".join(
                 [
                     f"{me.get('name')} <{me.get('user_email')}> (id: {me.get('id')})",
@@ -1420,7 +1381,10 @@ def register(
         if err:
             answer, version = err, ""
         elif not isinstance(version, str) or not version.strip():
-            answer, version = "OpenCTI answered about { version } without a version: the platform version could not be read.", ""
+            answer, version = (
+                "OpenCTI answered about { version } without a version: the platform version could not be read.",
+                "",
+            )
         else:
             version = version.strip()[:200]
             answer = f"OpenCTI version: {json.dumps({'version': version})}"
@@ -1457,9 +1421,15 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "update", "delete",
-                            "add_group", "remove_group",
-                            "add_organization", "remove_organization",
+                            "list",
+                            "get",
+                            "create",
+                            "update",
+                            "delete",
+                            "add_group",
+                            "remove_group",
+                            "add_organization",
+                            "remove_organization",
                         ],
                     },
                     "user_id": {"type": "string", "description": "User ID."},
@@ -1473,9 +1443,16 @@ def register(
                     "lastname": {"type": "string"},
                     "description": {"type": "string"},
                     "account_status": {"type": "string", "description": "e.g. Active, Inactive (create/update)."},
-                    "group_ids": {"type": "array", "items": {"type": "string"}, "description": "Group IDs to assign at creation."},
+                    "group_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Group IDs to assign at creation.",
+                    },
                     "group_id": {"type": "string", "description": "Group ID for add_group/remove_group."},
-                    "organization_id": {"type": "string", "description": "Organization ID for add/remove_organization."},
+                    "organization_id": {
+                        "type": "string",
+                        "description": "Organization ID for add/remove_organization.",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
                     "max_confidence": {
@@ -1521,8 +1498,13 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "update", "delete",
-                            "add_role", "remove_role",
+                            "list",
+                            "get",
+                            "create",
+                            "update",
+                            "delete",
+                            "add_role",
+                            "remove_role",
                         ],
                     },
                     "group_id": {"type": "string"},
@@ -1582,8 +1564,13 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "update", "delete",
-                            "add_capability", "remove_capability",
+                            "list",
+                            "get",
+                            "create",
+                            "update",
+                            "delete",
+                            "add_capability",
+                            "remove_capability",
                         ],
                     },
                     "role_id": {"type": "string"},
@@ -1631,7 +1618,10 @@ def register(
                     "language": {"type": "string", "description": "e.g. en-us, fr-fr, auto."},
                     "unit_system": {"type": "string", "description": "auto, Metric, or Imperial."},
                     "new_password": {"type": "string", "description": "New password (requires current_password)."},
-                    "current_password": {"type": "string", "description": "Current password (required to change password)."},
+                    "current_password": {
+                        "type": "string",
+                        "description": "Current password (required to change password).",
+                    },
                 },
                 "required": ["action"],
             },

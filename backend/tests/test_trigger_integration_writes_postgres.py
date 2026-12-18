@@ -49,12 +49,8 @@ pytestmark = pytest.mark.integration
 #: ``WORK_ITEM_OWNERS_REFUSED_DETAIL``, spelled out so this module also runs
 #: against a tree without the rule (``test_trigger_integration_writes.py``
 #: pins the constants to these sentences).
-TRIGGER_INTEGRATION_REFUSED_DETAIL = (
-    "The integration in trigger_config was not found or is not accessible."
-)
-WORK_ITEM_OWNERS_REFUSED_DETAIL = (
-    "One or more work-item owner agents were not found or are not accessible."
-)
+TRIGGER_INTEGRATION_REFUSED_DETAIL = "The integration in trigger_config was not found or is not accessible."
+WORK_ITEM_OWNERS_REFUSED_DETAIL = "One or more work-item owner agents were not found or are not accessible."
 
 
 @asynccontextmanager
@@ -128,9 +124,7 @@ async def _seed(sessions) -> _World:
         rows = {
             "int_owner": _integration("Owner mailbox", user_id=owner.id),
             "int_member": _integration("Member mailbox", user_id=member.id),
-            "int_group": _integration(
-                "Team mailbox", user_id=colleague.id, shared_group_ids=[str(analysts.id)]
-            ),
+            "int_group": _integration("Team mailbox", user_id=colleague.id, shared_group_ids=[str(analysts.id)]),
             "int_group_restricted": _integration(
                 "Restricted team mailbox",
                 user_id=colleague.id,
@@ -231,21 +225,13 @@ async def test_a_non_admin_cannot_name_an_integration_they_cannot_see():
     async with _temp_database() as sessions:
         w = await _seed(sessions)
         refusals = [
-            await _refused(
-                _create_assignment(sessions, w.member, w.member_agent, _trigger(w.ids[key]))
-            )
+            await _refused(_create_assignment(sessions, w.member, w.member_agent, _trigger(w.ids[key])))
             for key in HIDDEN
         ]
         refusals.append(
-            await _refused(
-                _create_assignment(sessions, w.member, w.member_agent, _trigger(str(uuid.uuid4())))
-            )
+            await _refused(_create_assignment(sessions, w.member, w.member_agent, _trigger(str(uuid.uuid4()))))
         )
-        refusals.append(
-            await _refused(
-                _create_assignment(sessions, w.member, w.member_agent, _trigger("not-a-uuid"))
-            )
-        )
+        refusals.append(await _refused(_create_assignment(sessions, w.member, w.member_agent, _trigger("not-a-uuid"))))
         changed = await _refused(
             _update_assignment(
                 sessions,
@@ -269,13 +255,10 @@ async def test_worked_on_main_every_integration_the_writer_sees_saves():
     async with _temp_database() as sessions:
         w = await _seed(sessions)
         created = {
-            key: await _create_assignment(sessions, w.member, w.member_agent, _trigger(w.ids[key]))
-            for key in VISIBLE
+            key: await _create_assignment(sessions, w.member, w.member_agent, _trigger(w.ids[key])) for key in VISIBLE
         }
         unpinned = await _create_assignment(sessions, w.member, w.member_agent, _trigger())
-        admin_hidden = await _create_assignment(
-            sessions, w.admin, w.member_agent, _trigger(w.ids["int_hidden"])
-        )
+        admin_hidden = await _create_assignment(sessions, w.admin, w.member_agent, _trigger(w.ids["int_hidden"]))
 
     for key, response in created.items():
         assert response.trigger_config["integration_id"] == w.ids[key]
@@ -302,9 +285,7 @@ async def test_worked_on_main_a_member_edit_keeps_the_stored_trigger_integration
         switched = await _update_assignment(
             sessions, w.member, w.shared_assignment, trigger_config=_trigger(w.ids["int_group"])
         )
-        removed = await _update_assignment(
-            sessions, w.member, w.shared_assignment, trigger_config=_trigger()
-        )
+        removed = await _update_assignment(sessions, w.member, w.shared_assignment, trigger_config=_trigger())
 
     assert renamed.name == "Renamed"
     assert renamed.trigger_config["integration_id"] == stored
@@ -324,9 +305,7 @@ async def _builder_call(monkeypatch, sessions, user_id, tool, **arguments):
 
     monkeypatch.setattr(database, "async_session", sessions)
     _, executor = builtin_tools_module.build_agent_builder_tool(SimpleNamespace(), str(user_id))
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments))
 
 
 @pytest.mark.asyncio
@@ -373,11 +352,7 @@ async def test_the_builder_tools_apply_the_rest_rule(monkeypatch):
         )
         async with sessions() as session:
             names = set(
-                (
-                    await session.execute(
-                        select(Assignment.name).where(Assignment.agent_id == w.member_agent)
-                    )
-                ).scalars()
+                (await session.execute(select(Assignment.name).where(Assignment.agent_id == w.member_agent))).scalars()
             )
             stored = await session.get(Assignment, w.shared_assignment)
 
@@ -440,11 +415,7 @@ async def test_an_admins_builder_writes_take_the_agent_tools_admin_bypass(monkey
         rest = await _create_assignment(sessions, w.admin, admin_agent, hidden)
         async with sessions() as session:
             names = set(
-                (
-                    await session.execute(
-                        select(Assignment.name).where(Assignment.agent_id == admin_agent)
-                    )
-                ).scalars()
+                (await session.execute(select(Assignment.name).where(Assignment.agent_id == admin_agent))).scalars()
             )
             stored = await session.get(Assignment, admin_wf)
 
@@ -506,9 +477,7 @@ async def _seed_template(sessions, ids: dict[str, str]) -> str:
             AgentTemplate(
                 slug=slug,
                 name="Mail desk",
-                default_assignments=[
-                    _wf(name, ids[key]) for name, key in TEMPLATE_TRIGGERS.items()
-                ]
+                default_assignments=[_wf(name, ids[key]) for name, key in TEMPLATE_TRIGGERS.items()]
                 + [_wf("Elsewhere", str(uuid.uuid4())), _wf("Unpinned")],
             )
         )
@@ -559,9 +528,7 @@ async def test_a_rest_agent_from_a_template_keeps_only_the_trigger_integrations_
     ],
     ids=["member", "admin-default", "admin-strict"],
 )
-async def test_a_builder_agent_from_a_template_keeps_only_what_its_caller_sees(
-    monkeypatch, who, strict, kept
-):
+async def test_a_builder_agent_from_a_template_keeps_only_what_its_caller_sees(monkeypatch, who, strict, kept):
     monkeypatch.setattr(settings, "agent_tools_strict_admin_access", strict)
     async with _temp_database() as sessions:
         w = await _seed(sessions)
@@ -575,11 +542,7 @@ async def test_a_builder_agent_from_a_template_keeps_only_what_its_caller_sees(
             template_slug=slug,
         )
         async with sessions() as session:
-            agent_id = (
-                await session.execute(
-                    select(Agent.id).where(Agent.template_slug == slug)
-                )
-            ).scalar_one()
+            agent_id = (await session.execute(select(Agent.id).where(Agent.template_slug == slug))).scalar_one()
         triggers = await _template_triggers(sessions, agent_id)
 
     assert not result.is_error, result.content
@@ -625,9 +588,7 @@ async def _import_as(sessions, user_id, bundle):
         imported = await agent_import.create_agent_from_bundle(session, user=user, bundle=bundle)
         await session.commit()
     async with sessions() as session:
-        rows = await session.execute(
-            select(Assignment).where(Assignment.agent_id == imported.agent.id)
-        )
+        rows = await session.execute(select(Assignment).where(Assignment.agent_id == imported.agent.id))
         triggers = {wf.name: wf.trigger_config for wf in rows.scalars().all()}
     return imported, triggers
 
@@ -679,9 +640,7 @@ async def _duplicate(sessions, user_id, agent_id):
         )
     async with sessions() as session:
         copy = await session.get(Agent, uuid.UUID(response.id))
-        [wf] = (
-            await session.execute(select(Assignment).where(Assignment.agent_id == copy.id))
-        ).scalars().all()
+        [wf] = (await session.execute(select(Assignment).where(Assignment.agent_id == copy.id))).scalars().all()
     return response, copy, wf
 
 
@@ -693,13 +652,9 @@ async def test_a_member_copy_leaves_out_the_trigger_integration_and_owners_they_
 
     assert copy.work_item_owner_agent_ids == [w.ids["peer_member"], w.ids["peer_company"]]
     assert wf.trigger_config == {"provider": "microsoft", "event": "new_email"}
+    assert "2 work-item owner agents of the original agent were not copied: you cannot use them." in response.warnings
     assert (
-        "2 work-item owner agents of the original agent were not copied: you cannot use them."
-        in response.warnings
-    )
-    assert (
-        "1 assignment trigger integration of the original agent was not copied: you cannot use it."
-        in response.warnings
+        "1 assignment trigger integration of the original agent was not copied: you cannot use it." in response.warnings
     )
     assert not any(value in " ".join(response.warnings) for value in w.ids.values())
 
@@ -727,9 +682,7 @@ async def _create_agent(sessions, user_id, owners):
     async with sessions() as session:
         user = await session.get(User, user_id)
         response = await agents_api.create_agent(
-            body=CreateAgentRequest(
-                name=f"Agent {uuid.uuid4().hex[:6]}", work_item_owner_agent_ids=owners
-            ),
+            body=CreateAgentRequest(name=f"Agent {uuid.uuid4().hex[:6]}", work_item_owner_agent_ids=owners),
             request=None,
             user=user,
             db=session,

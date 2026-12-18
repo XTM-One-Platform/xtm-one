@@ -77,7 +77,9 @@ class _Agent:
     ],
     ids=["operates-one", "operates-none", "carries-the-builder"],
 )
-async def test_the_own_account_tools_follow_the_accounts_the_agent_operates(monkeypatch, operates, builtin_ids, expected):
+async def test_the_own_account_tools_follow_the_accounts_the_agent_operates(
+    monkeypatch, operates, builtin_ids, expected
+):
     asked: list[tuple] = []
 
     async def _operated_by(db, agent_id, user_id):

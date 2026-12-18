@@ -649,7 +649,9 @@ async def test_a_resumed_flow_run_runs_only_the_flow_version_it_started_on(
     monkeypatch.setattr(ee, "run_flow_for_entry", _flow_answers)
 
     async def _paused_flow_run(session, run_id):
-        flow = Flow(name="Flow", graph={"nodes": [{"id": "start", "kind": "trigger.manual", "config": {}}]}, version_number=4)
+        flow = Flow(
+            name="Flow", graph={"nodes": [{"id": "start", "kind": "trigger.manual", "config": {}}]}, version_number=4
+        )
         session.add(flow)
         await session.flush()
         run = await session.get(EvaluationRun, run_id)
@@ -802,7 +804,12 @@ async def test_resumes_of_a_run_with_no_entry_finished_in_between_are_bounded(mo
 
         # A hop within one rolling restart, its entry seconds old when the stop cut it: not a stall.
         run, payload, episode = await _resume_after_a_stop(
-            sm, eval_id, execution, cut, {"runs": {str(cut): {"results": 0, "stalled": last_allowed}}}, worked_seconds=10
+            sm,
+            eval_id,
+            execution,
+            cut,
+            {"runs": {str(cut): {"results": 0, "stalled": last_allowed}}},
+            worked_seconds=10,
         )
         assert run.status == "pending"
         assert episode is None, "the cut entry is redone"

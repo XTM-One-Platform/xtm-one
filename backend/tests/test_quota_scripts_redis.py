@@ -65,14 +65,10 @@ def _new_user(users: list[uuid.UUID]) -> uuid.UUID:
 
 async def _claim(client, key: str, user: uuid.UUID, pool: int, baseline: int):
     """The caller's two-phase protocol, with a database read in between."""
-    claimed, user_epoch, global_epoch = await quota._claim_pool_slot(
-        client, key, user, pool, None
-    )
+    claimed, user_epoch, global_epoch = await quota._claim_pool_slot(client, key, user, pool, None)
     if claimed < 0:
         await asyncio.sleep(0.001)
-        claimed, user_epoch, global_epoch = await quota._claim_pool_slot(
-            client, key, user, pool, baseline
-        )
+        claimed, user_epoch, global_epoch = await quota._claim_pool_slot(client, key, user, pool, baseline)
     return claimed, user_epoch, global_epoch
 
 
@@ -189,9 +185,7 @@ async def test_a_credit_never_creates_an_epoch(real_redis):
     user = _new_user(users)
 
     await _claim(client, quota._failure_pool_key(user, uuid.uuid4(), _WINDOW), user, 5, 0)
-    await quota._count_free_credit(
-        client, quota._free_refund_key(user, uuid.uuid4(), _WINDOW), user, 0
-    )
+    await quota._count_free_credit(client, quota._free_refund_key(user, uuid.uuid4(), _WINDOW), user, 0)
 
     assert await client.exists(quota._refund_epoch_key(user)) == 0
 
@@ -226,9 +220,7 @@ async def test_a_tally_after_a_reset_is_filed_where_nothing_reads(real_redis):
         )
 
     assert stale == fresh == 1
-    assert await quota.read_refund_causes(pool, _WINDOW, user_ids=[user]) == {
-        "provider_overloaded": 1
-    }
+    assert await quota.read_refund_causes(pool, _WINDOW, user_ids=[user]) == {"provider_overloaded": 1}
 
 
 async def test_a_stashed_counter_comes_back_with_its_expiry(real_redis):
@@ -243,9 +235,7 @@ async def test_a_stashed_counter_comes_back_with_its_expiry(real_redis):
     await client.set(pool_key, 3, ex=3600)
     await client.set(usage_key, 7)
     try:
-        moved = await quota._stash_counters(
-            client, token, [pool_key, usage_key, f"{usage_key}:gone"], {}
-        )
+        moved = await quota._stash_counters(client, token, [pool_key, usage_key, f"{usage_key}:gone"], {})
         assert moved == 2
         assert await client.exists(pool_key, usage_key) == 0
         assert await client.ttl(stash) > 29 * 86_400
@@ -353,29 +343,20 @@ async def test_the_refund_paths_tally_what_the_card_reads(real_redis, monkeypatc
     agent = uuid.uuid4()
     monkeypatch.setattr(quota.settings, "agent_failure_quota_refund_enabled", True)
     monkeypatch.setattr(quota.settings, "agent_failure_quota_pool", 2)
-    monkeypatch.setattr(
-        quota, "_resolve_agentic_periods", AsyncMock(return_value=("monthly", set()))
-    )
+    monkeypatch.setattr(quota, "_resolve_agentic_periods", AsyncMock(return_value=("monthly", set())))
 
-    granted = [
-        await quota.refund_agentic_usage_for_failure(user, agent, cause="tool_error")
-        for _ in range(3)
-    ]
-    assert await quota.refund_agentic_usage_for_provider_outage(
-        user, agent, cause="provider_unreachable"
-    )
+    granted = [await quota.refund_agentic_usage_for_failure(user, agent, cause="tool_error") for _ in range(3)]
+    assert await quota.refund_agentic_usage_for_provider_outage(user, agent, cause="provider_unreachable")
 
     from app.services.agent_failure_pool import resolve_pool_window
 
     window = (await resolve_pool_window(None)).key
     assert granted == [True, True, False]
     assert int(await client.get(quota._failure_pool_key(user, agent, window))) == 2
-    assert await quota.read_refund_causes(
-        quota._POOL_USAGE_TYPE, window, user_ids=[user]
-    ) == {"tool_error": 2}
-    assert await quota.read_refund_causes(
-        quota._FREE_REFUND_USAGE_TYPE, window, user_ids=[user]
-    ) == {"provider_unreachable": 1}
+    assert await quota.read_refund_causes(quota._POOL_USAGE_TYPE, window, user_ids=[user]) == {"tool_error": 2}
+    assert await quota.read_refund_causes(quota._FREE_REFUND_USAGE_TYPE, window, user_ids=[user]) == {
+        "provider_unreachable": 1
+    }
 
 
 async def test_a_recorded_charge_is_credited_once_and_floored(real_redis):
@@ -392,8 +373,14 @@ async def test_a_recorded_charge_is_credited_once_and_floored(real_redis):
 
     async def _credit():
         return await client.eval(
-            quota._CREDIT_CHARGE_ONCE_LUA, 4, receipt, charged, empty, missing,
-            quota._CHARGE_CREDITED, 60,
+            quota._CREDIT_CHARGE_ONCE_LUA,
+            4,
+            receipt,
+            charged,
+            empty,
+            missing,
+            quota._CHARGE_CREDITED,
+            60,
         )
 
     assert await _credit() == quota.CHARGE_CREDIT_LANDED

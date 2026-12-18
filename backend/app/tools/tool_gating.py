@@ -136,9 +136,7 @@ BuiltinOnDemand = Mapping[str, tuple[str, frozenset[str]]]
 #: ``integration:slack_bot`` and were gated with the rest. Restamping them
 #: ``channel_bot:<provider>:<id>`` quietly moved a dozen send/edit/delete
 #: tools into the always-on set, growing every request's schema.
-_GATEABLE_CATEGORIES: frozenset[str] = frozenset(
-    {"integration", "mcp", "custom", "channel_bot"}
-)
+_GATEABLE_CATEGORIES: frozenset[str] = frozenset({"integration", "mcp", "custom", "channel_bot"})
 
 #: How many sample tool names to show per group in the catalogue prompt.
 _CATALOG_SAMPLE_LIMIT = 6
@@ -157,6 +155,7 @@ _SEARCH_RESULT_LIMIT = 40
 #: model cannot already see, while an uncapped one (a broad search after a
 #: large group was revealed) would re-list hundreds of visible names.
 _SEARCH_LOADED_LIMIT = 12
+
 
 def _string_items(value: Any) -> list[str]:
     """A ``load_tools`` argument as the strings it names: a bare string is one,
@@ -191,9 +190,7 @@ def _humanize(slug: str) -> str:
     return slug.replace("_", " ").replace("-", " ").strip().title() or slug
 
 
-def tool_group(
-    tool: ToolDefinition, on_demand: BuiltinOnDemand | None = None
-) -> tuple[str, str] | None:
+def tool_group(tool: ToolDefinition, on_demand: BuiltinOnDemand | None = None) -> tuple[str, str] | None:
     """Return ``(group_id, label)`` for a gateable tool, or ``None``.
 
     ``None`` means the tool is always-on (never gated).  A built-in tool is
@@ -530,9 +527,7 @@ class ToolGate:
         self._called: set[str] = set()
         #: tool name -> (group id, tool) for every gated tool.
         self._tool_index: dict[str, tuple[str, ToolDefinition]] = {
-            tool.name: (group.id, tool)
-            for group in groups.values()
-            for tool in group.tools
+            tool.name: (group.id, tool) for group in groups.values() for tool in group.tools
         }
         #: Always-on tools the budget could not keep always-on (see
         #: ``_fit_core``): demoted into the ``CORE_OVERFLOW_GROUP_ID`` group,
@@ -558,11 +553,7 @@ class ToolGate:
         #: *aliases* table must be in that space (``visible_aliases``).  The
         #: loop hands in its dispatch map's own *resolver* instance, so the
         #: two can not drift; *aliases* is for a gate built stand-alone.
-        self._names = (
-            resolver
-            if resolver is not None
-            else ToolNameResolver(self.offered_names(), aliases=aliases)
-        )
+        self._names = resolver if resolver is not None else ToolNameResolver(self.offered_names(), aliases=aliases)
         self.catalog_prompt = self._build_catalog_prompt()
 
     # ── Introspection ─────────────────────────────────────────────────
@@ -582,19 +573,11 @@ class ToolGate:
     @property
     def revealed_group_ids(self) -> set[str]:
         """Groups whose EVERY tool is currently visible."""
-        return {
-            group_id
-            for group_id, visible in self._visible.items()
-            if len(visible) == self._groups[group_id].count
-        }
+        return {group_id for group_id, visible in self._visible.items() if len(visible) == self._groups[group_id].count}
 
     @property
     def partially_revealed_group_ids(self) -> set[str]:
-        return {
-            group_id
-            for group_id, visible in self._visible.items()
-            if len(visible) < self._groups[group_id].count
-        }
+        return {group_id for group_id, visible in self._visible.items() if len(visible) < self._groups[group_id].count}
 
     @property
     def max_visible(self) -> int | None:
@@ -603,11 +586,7 @@ class ToolGate:
 
     @property
     def visible_count(self) -> int:
-        return (
-            len(self._always_on)
-            + 1
-            + sum(len(visible) for visible in self._visible.values())
-        )
+        return len(self._always_on) + 1 + sum(len(visible) for visible in self._visible.values())
 
     @property
     def min_visible_count(self) -> int:
@@ -765,9 +744,7 @@ class ToolGate:
             if group_id not in self.preloaded_group_ids:
                 self.preloaded_group_ids.append(group_id)
         fully_visible = self.revealed_group_ids
-        self.preloaded_group_ids = [
-            gid for gid in self.preloaded_group_ids if gid in fully_visible
-        ]
+        self.preloaded_group_ids = [gid for gid in self.preloaded_group_ids if gid in fully_visible]
         self.catalog_prompt = self._build_catalog_prompt()
         return [gid for gid in revealed if gid in fully_visible]
 
@@ -1199,6 +1176,7 @@ class ToolGate:
             return result
         if group_tokens and not result.scope:
             return result  # scoped to nothing that exists: search nothing
+
         def _matches(tool: ToolDefinition) -> bool:
             haystack = f"{tool.name} {tool.description or ''}".lower()
             return all(word in haystack for word in words)
@@ -1224,9 +1202,7 @@ class ToolGate:
             loaded.extend(tool.name for tool in self._always_on if _matches(tool))
         not_loaded.sort(key=lambda entry: tool_retention_key(entry[0]))
         result.not_loaded_total = len(not_loaded)
-        result.not_loaded = [
-            (tool.name, group_id) for tool, group_id in not_loaded[:_SEARCH_RESULT_LIMIT]
-        ]
+        result.not_loaded = [(tool.name, group_id) for tool, group_id in not_loaded[:_SEARCH_RESULT_LIMIT]]
         result.loaded_total = len(loaded)
         result.loaded = loaded[:_SEARCH_LOADED_LIMIT]
         if not result.scope:
@@ -1234,9 +1210,7 @@ class ToolGate:
             # against: its name alone answers, so a search for it says it is
             # withheld instead of "no tool matches".
             result.withheld = {
-                name: reason
-                for name, reason in self._withheld.items()
-                if all(word in name.lower() for word in words)
+                name: reason for name, reason in self._withheld.items() if all(word in name.lower() for word in words)
             }
         return result
 
@@ -1258,22 +1232,15 @@ class ToolGate:
                 # Nothing was searched — say so instead of answering the
                 # question the model did not ask (a catalogue-wide search).
                 parts.append(
-                    "Nothing was searched: check the group id in the catalogue, "
-                    "or omit `groups` to search every group."
+                    "Nothing was searched: check the group id in the catalogue, or omit `groups` to search every group."
                 )
                 return " ".join(parts)
         where = (
-            " in " + ", ".join(f'"{self._groups[gid].label}" ({gid})' for gid in result.scope)
-            if result.scope
-            else ""
+            " in " + ", ".join(f'"{self._groups[gid].label}" ({gid})' for gid in result.scope) if result.scope else ""
         )
         if result.not_loaded:
             shown = len(result.not_loaded)
-            count = (
-                f"{shown} of {result.not_loaded_total}"
-                if result.not_loaded_total > shown
-                else str(shown)
-            )
+            count = f"{shown} of {result.not_loaded_total}" if result.not_loaded_total > shown else str(shown)
             listed = ", ".join(f"{name} ({gid})" for name, gid in result.not_loaded)
             parts.append(
                 f'Not-loaded tool(s) matching "{result.query}"{where} ({count}): '
@@ -1291,9 +1258,7 @@ class ToolGate:
             # The tail is cut, never silently: the model is told the list is a
             # sample so it does not conclude a visible tool did not match.
             more = f", +{hidden} more loaded match(es)" if hidden > 0 else ""
-            parts.append(
-                f"Already loaded (call directly): {', '.join(result.loaded)}{more}."
-            )
+            parts.append(f"Already loaded (call directly): {', '.join(result.loaded)}{more}.")
         return " ".join(parts)
 
     def describe_reveal(self, result: RevealResult) -> str:
@@ -1304,10 +1269,7 @@ class ToolGate:
             # Sample only — the full schemas are now in the visible tool list,
             # so listing every name here would re-bloat the conversation history
             # and undercut the token savings for large groups.
-            parts.append(
-                f'Loaded {group.count} tool(s) from "{group.label}" '
-                f"({group_id}): {_sample(group.tools)}"
-            )
+            parts.append(f'Loaded {group.count} tool(s) from "{group.label}" ({group_id}): {_sample(group.tools)}')
         for group_id, visible_count in result.partial.items():
             group = self._groups[group_id]
             # EVERY not-loaded name, deliberately: ``tools=[...]`` needs the
@@ -1341,12 +1303,9 @@ class ToolGate:
         if result.pinned:
             parts.append(f"Loaded tool(s) by name: {', '.join(result.pinned)}.")
         if result.evicted:
-            labels = ", ".join(
-                f'"{self._groups[gid].label}" ({gid})' for gid in result.evicted
-            )
+            labels = ", ".join(f'"{self._groups[gid].label}" ({gid})' for gid in result.evicted)
             parts.append(
-                "Unloaded to make room (least recently used first): "
-                f"{labels}. Load them again if you need them."
+                f"Unloaded to make room (least recently used first): {labels}. Load them again if you need them."
             )
         if result.trimmed:
             labels = ", ".join(f'"{self._groups[gid].label}" ({gid}, {count})' for gid, count in result.trimmed.items())
@@ -1354,10 +1313,7 @@ class ToolGate:
                 f"Unloaded the tools not called yet to make room: {labels}. The tools already called stay loaded."
             )
         if result.displaced:
-            parts.append(
-                "Unloaded from the same group to make room: "
-                f"{', '.join(result.displaced)}."
-            )
+            parts.append(f"Unloaded from the same group to make room: {', '.join(result.displaced)}.")
         if result.no_room:
             parts.append(
                 f"Could not load {', '.join(result.no_room)}: the model's tool "
@@ -1367,10 +1323,7 @@ class ToolGate:
             parts.append(self._describe_occupancy())
         if result.unknown:
             valid = ", ".join(f'"{gid}"' for gid in self._groups)
-            parts.append(
-                f"Unknown group(s) ignored: {', '.join(result.unknown)}. "
-                f"Valid groups are: {valid}."
-            )
+            parts.append(f"Unknown group(s) ignored: {', '.join(result.unknown)}. Valid groups are: {valid}.")
         if result.unknown_tools:
             parts.append(
                 f"Unknown tool name(s) ignored: {', '.join(result.unknown_tools)}. "

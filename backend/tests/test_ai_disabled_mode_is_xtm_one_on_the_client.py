@@ -42,15 +42,12 @@ def test_nothing_compares_the_platform_mode_by_hand():
         if rel == _PREDICATE_MODULE:
             continue
         lines = [
-            i
-            for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-            if _RAW_COMPARISON.search(line)
+            i for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if _RAW_COMPARISON.search(line)
         ]
         if lines:
             offenders[rel] = lines
     assert not offenders, (
-        "compare via isXtmOneMode() instead — a literal check treats an "
-        f"AI-disabled platform as Copilot: {offenders}"
+        f"compare via isXtmOneMode() instead — a literal check treats an AI-disabled platform as Copilot: {offenders}"
     )
 
 

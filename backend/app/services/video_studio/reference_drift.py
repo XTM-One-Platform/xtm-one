@@ -217,7 +217,11 @@ class Drift:
         return f"crop: the {worst.frame} frame{file} at x {x0:.2f}-{x1:.2f}, y {y0:.2f}-{y1:.2f}"
 
     def as_dict(self) -> dict:
-        return {"reference": dict(self.reference), "measures": [m.as_dict() for m in self.measures], "found": self.found}
+        return {
+            "reference": dict(self.reference),
+            "measures": [m.as_dict() for m in self.measures],
+            "found": self.found,
+        }
 
 
 # ── Pure measures ─────────────────────────────────────────────────────────
@@ -240,7 +244,9 @@ def _lab(rgb: Any) -> Any:
 
     srgb = np.asarray(rgb, dtype=np.float64) / 255.0
     linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
-    matrix = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]])
+    matrix = np.array(
+        [[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]]
+    )
     xyz = linear @ matrix.T / np.array([0.95047, 1.0, 1.08883])
     f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16.0 / 116.0)
     return np.stack([116.0 * f[:, 1] - 16.0, 500.0 * (f[:, 0] - f[:, 1]), 200.0 * (f[:, 1] - f[:, 2])], axis=1)
@@ -319,7 +325,9 @@ class Fields:
 
         x0, y0, x1, y1 = (np.asarray(v, dtype=int).reshape(-1) for v in (x0, y0, x1, y1))
         colour = _cells(self.colour, x0, y0, x1, y1, COLOUR_CELLS)
-        colour = np.sqrt(colour / np.maximum(colour.sum(axis=-1, keepdims=True), 1e-9)).reshape(len(x0), -1) / COLOUR_CELLS
+        colour = (
+            np.sqrt(colour / np.maximum(colour.sum(axis=-1, keepdims=True), 1e-9)).reshape(len(x0), -1) / COLOUR_CELLS
+        )
         edges = _cells(self.edges, x0, y0, x1, y1, EDGE_CELLS).reshape(len(x0), -1)
         edges = edges / np.maximum(np.linalg.norm(edges, axis=-1, keepdims=True), 1e-9)
         counted = np.maximum(_cells(self.count, x0, y0, x1, y1, LIGHT_CELLS)[..., 0], 1.0)
@@ -368,7 +376,9 @@ def candidates(reference: Any, frame: Any) -> list[tuple[float, float, tuple[flo
             x0, y0 = grid_x.ravel(), grid_y.ravel()
             colour, edges, light = fields.describe(x0, y0, x0 + w, y0 + h)
             edge_match = edges @ edges_ref
-            score = (WEIGHTS[0] * (colour @ colour_ref) + WEIGHTS[1] * edge_match + WEIGHTS[2] * (light @ light_ref)) / sum(WEIGHTS)
+            score = (
+                WEIGHTS[0] * (colour @ colour_ref) + WEIGHTS[1] * edge_match + WEIGHTS[2] * (light @ light_ref)
+            ) / sum(WEIGHTS)
             for index in np.argsort(score)[::-1][:3]:
                 box = (x0[index] / width, y0[index] / height, (x0[index] + w) / width, (y0[index] + h) / height)
                 found.append((float(score[index]), float(edge_match[index]), tuple(float(v) for v in box)))  # type: ignore[arg-type]
@@ -487,7 +497,9 @@ def compare(reference: Any, frame: Any, *, name: str = "first", frame_file_id: s
     # The best window says whether the prop is seen; the one nearest in colour among its ties is what is judged.
     delta_e, _negative_match, box, crop = min(read, key=lambda item: item[:2])
     similarity = structure(picture, crop)
-    return Measure(name, frame_file_id, round(float(similarity), 4), round(float(delta_e), 2), box, round(float(best), 4))
+    return Measure(
+        name, frame_file_id, round(float(similarity), 4), round(float(delta_e), 2), box, round(float(best), 4)
+    )
 
 
 def judge(reference: dict, measures: list[Measure]) -> Drift | None:
@@ -503,7 +515,9 @@ def judge(reference: dict, measures: list[Measure]) -> Drift | None:
 
 
 def cache_digest(reference_file_id: str, frame_file_ids: list[str]) -> str:
-    text = f"{MEASURE_VERSION}|{MIN_LOCATE}|{MIN_SIMILARITY}|{MAX_DELTA_E}|{reference_file_id}|{','.join(frame_file_ids)}"
+    text = (
+        f"{MEASURE_VERSION}|{MIN_LOCATE}|{MIN_SIMILARITY}|{MAX_DELTA_E}|{reference_file_id}|{','.join(frame_file_ids)}"
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -541,7 +555,9 @@ async def measure(reference: dict, frame_file_ids: dict[str, str], workdir: str)
             if await assets.download_file(frame_file_ids[name], str(path)) is None:
                 return None
             frame = frame_qc.open_picture(path.read_bytes())
-            measures.append(compare(picture, frame, name=FRAME_WORDS.get(name, name), frame_file_id=str(frame_file_ids[name])))
+            measures.append(
+                compare(picture, frame, name=FRAME_WORDS.get(name, name), frame_file_id=str(frame_file_ids[name]))
+            )
     except Exception as exc:  # advisory: a shot is never judged on a reading that failed
         logger.info("Reference drift of a shot not measured: %s", format_exception_message(exc))
         return None
@@ -568,7 +584,9 @@ def frames_from_paths(paths: dict[str, Any]) -> dict[str, Any]:
     return {name: frame_qc.open_picture(Path(path).read_bytes()) for name, path in paths.items()}
 
 
-def drifts_from_frames(references: list[dict], pictures: dict[str, Any], reference_pictures: dict[str, Any]) -> list[Drift]:
+def drifts_from_frames(
+    references: list[dict], pictures: dict[str, Any], reference_pictures: dict[str, Any]
+) -> list[Drift]:
     """The drifts of a take's frames (``params name -> Pillow image``) from *references*, their pictures opened by id
     (``reference id -> Pillow image``): the worker's check before a take is accepted (``runners.run_clip``)."""
     found: list[Drift] = []

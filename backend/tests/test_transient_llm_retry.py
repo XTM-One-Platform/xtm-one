@@ -59,12 +59,10 @@ def test_transient_provider_errors_are_detected(error: str):
         "Error code: 400 - bad request",
         "KeyError: 'foo'",
         # Token counts in overflow errors must never look like status codes
-        "Context overflow: the input (~12,429 tokens) exceeds the model's "
-        "context window (8,192 tokens for gpt-4).",
+        "Context overflow: the input (~12,429 tokens) exceeds the model's context window (8,192 tokens for gpt-4).",
         "Tool overflow: the agent's tools (~1,500 tokens) exceed the model's "
         "context window (429,000 tokens for claude).",
-        "Request too large: the assignment's accumulated context exceeds the "
-        "provider's payload limit.",
+        "Request too large: the assignment's accumulated context exceeds the provider's payload limit.",
     ],
 )
 def test_non_transient_errors_are_not_detected(error: str | None):
@@ -85,9 +83,7 @@ def test_delay_is_exponential_and_capped(monkeypatch):
     monkeypatch.setattr(settings, "assignment_transient_retry_base_seconds", 100)
     monkeypatch.setattr(settings, "assignment_transient_retry_max_delay_seconds", 300)
     # Freeze the jitter at the top of the range to check the raw slots.
-    monkeypatch.setattr(
-        "app.services.assignment_engine.random.uniform", lambda a, b: b
-    )
+    monkeypatch.setattr("app.services.assignment_engine.random.uniform", lambda a, b: b)
     assert _transient_retry_delay_seconds(0) == 100  # base * 2^0
     assert _transient_retry_delay_seconds(1) == 200  # base * 2^1
     assert _transient_retry_delay_seconds(2) == 300  # capped
@@ -107,7 +103,5 @@ def test_delay_jitter_stays_within_half_to_full_slot(monkeypatch):
 def test_delay_never_below_one_second(monkeypatch):
     monkeypatch.setattr(settings, "assignment_transient_retry_base_seconds", 1)
     monkeypatch.setattr(settings, "assignment_transient_retry_max_delay_seconds", 1)
-    monkeypatch.setattr(
-        "app.services.assignment_engine.random.uniform", lambda a, b: a
-    )
+    monkeypatch.setattr("app.services.assignment_engine.random.uniform", lambda a, b: a)
     assert _transient_retry_delay_seconds(0) >= 1

@@ -91,7 +91,12 @@ def test_every_tool_a_fimi_skill_or_persona_cites_is_registered():
     for slug in (_ANALYST, _INVESTIGATOR):
         texts[f"persona {slug}"] = _resolve_seed_content("agent_persona", slug) or ""
     unknown = sorted(
-        {f"{where}: {name}" for where, text in texts.items() for name in _TOOL_CITATION.findall(text) if name not in known}
+        {
+            f"{where}: {name}"
+            for where, text in texts.items()
+            for name in _TOOL_CITATION.findall(text)
+            if name not in known
+        }
     )
     assert unknown == []
 

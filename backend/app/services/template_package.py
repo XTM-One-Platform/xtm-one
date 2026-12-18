@@ -251,17 +251,14 @@ def _check_field_types(container: dict[str, Any]) -> None:
         if container.get(field) is not None and not isinstance(container[field], expected)
     ]
     if problems:
-        raise TemplatePackageError(
-            "The export bundle has fields of the wrong type: " + "; ".join(problems) + "."
-        )
+        raise TemplatePackageError("The export bundle has fields of the wrong type: " + "; ".join(problems) + ".")
 
 
 def parse_bundle(bundle: object) -> TemplatePackage:
     """Validate a metadata-only JSON bundle (``format=json`` export)."""
     if not isinstance(bundle, dict):
         raise TemplatePackageError(
-            "The export bundle must be a JSON object with 'version', "
-            f"'export_type' and '{PACKAGE_EXPORT_TYPE}' keys."
+            f"The export bundle must be a JSON object with 'version', 'export_type' and '{PACKAGE_EXPORT_TYPE}' keys."
         )
     version = bundle.get("version")
     if version != PACKAGE_VERSION:
@@ -271,10 +268,7 @@ def parse_bundle(bundle: object) -> TemplatePackage:
         raise TemplatePackageError(f"Unsupported export type: {export_type!r}")
     container = bundle.get(PACKAGE_EXPORT_TYPE)
     if not isinstance(container, dict):
-        raise TemplatePackageError(
-            f"'{PACKAGE_EXPORT_TYPE}' must be an object holding the template "
-            "fields."
-        )
+        raise TemplatePackageError(f"'{PACKAGE_EXPORT_TYPE}' must be an object holding the template fields.")
     _check_field_types(container)
     if not str(container.get("name") or "").strip():
         raise TemplatePackageError("Template name is required.")
@@ -303,8 +297,7 @@ def parse_package(raw: bytes) -> TemplatePackage:
         raise TemplatePackageError("The uploaded file is empty.")
     if len(raw) > MAX_PACKAGE_BYTES:
         raise TemplatePackageError(
-            f"Package too large ({len(raw):,} bytes). Maximum is "
-            f"{MAX_PACKAGE_BYTES // (1024 * 1024)} MB."
+            f"Package too large ({len(raw):,} bytes). Maximum is {MAX_PACKAGE_BYTES // (1024 * 1024)} MB."
         )
 
     if not zipfile.is_zipfile(io.BytesIO(raw)):
@@ -315,17 +308,13 @@ def parse_package(raw: bytes) -> TemplatePackage:
         except TemplatePackageError:
             raise
         except (ValueError, UnicodeDecodeError) as exc:
-            raise TemplatePackageError(
-                "The file is neither a template package ZIP nor a JSON export "
-                "bundle."
-            ) from exc
+            raise TemplatePackageError("The file is neither a template package ZIP nor a JSON export bundle.") from exc
 
     with _unreadable_as_package_error(), zipfile.ZipFile(io.BytesIO(raw)) as archive:
         entries = archive.infolist()
         if len(entries) > MAX_ARCHIVE_ENTRIES:
             raise TemplatePackageError(
-                f"Package holds too many entries ({len(entries)}). Maximum is "
-                f"{MAX_ARCHIVE_ENTRIES}."
+                f"Package holds too many entries ({len(entries)}). Maximum is {MAX_ARCHIVE_ENTRIES}."
             )
 
         manifest_entry = next(
@@ -333,9 +322,7 @@ def parse_package(raw: bytes) -> TemplatePackage:
             None,
         )
         if manifest_entry is None:
-            raise TemplatePackageError(
-                f"Package is missing its '{MANIFEST_NAME}' manifest."
-            )
+            raise TemplatePackageError(f"Package is missing its '{MANIFEST_NAME}' manifest.")
         # A manifest may sit at the archive root or one directory down, because
         # zipping a folder is what a human actually does.
         prefix = manifest_entry.filename[: -len(MANIFEST_NAME)]
@@ -346,9 +333,7 @@ def parse_package(raw: bytes) -> TemplatePackage:
         except (ValueError, UnicodeDecodeError) as exc:
             if isinstance(exc, TemplatePackageError):
                 raise
-            raise TemplatePackageError(
-                f"'{MANIFEST_NAME}' is not valid JSON."
-            ) from exc
+            raise TemplatePackageError(f"'{MANIFEST_NAME}' is not valid JSON.") from exc
 
         declared = {
             str(item.get("filename")): item
@@ -362,11 +347,7 @@ def parse_package(raw: bytes) -> TemplatePackage:
         for entry in entries:
             if entry is manifest_entry or entry.is_dir():
                 continue
-            relative = (
-                entry.filename[len(prefix) :]
-                if prefix and entry.filename.startswith(prefix)
-                else entry.filename
-            )
+            relative = entry.filename[len(prefix) :] if prefix and entry.filename.startswith(prefix) else entry.filename
             name = _safe_asset_name(relative)
             if name is None:
                 # Not an asset (a README, an OS metadata file, or a rejected
@@ -376,9 +357,7 @@ def parse_package(raw: bytes) -> TemplatePackage:
             remaining = MAX_UNCOMPRESSED_BYTES - total
             if remaining <= 0:
                 raise TemplatePackageError(
-                    "Package expands to more than "
-                    f"{MAX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB and was "
-                    "refused."
+                    f"Package expands to more than {MAX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB and was refused."
                 )
             try:
                 data = _read_bounded(archive, entry, remaining)
@@ -398,13 +377,9 @@ def parse_package(raw: bytes) -> TemplatePackage:
                     # Hostile input: bounded and coerced on persist
                     # (``normalize_asset_description``), so a non-string or a
                     # multi-kilobyte value here cannot land as is.
-                    description=(
-                        meta["description"] if isinstance(meta.get("description"), str) else None
-                    ),
+                    description=(meta["description"] if isinstance(meta.get("description"), str) else None),
                     content_type=meta.get("content_type"),
-                    original_id=(
-                        str(meta["original_id"]) if meta.get("original_id") else None
-                    ),
+                    original_id=(str(meta["original_id"]) if meta.get("original_id") else None),
                 )
             )
 

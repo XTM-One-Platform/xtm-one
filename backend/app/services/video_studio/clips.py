@@ -109,7 +109,12 @@ async def resolve(
 
     try:
         return await get_video_provider(
-            db, user_id=user_id, provider_id=provider_id, model=(model or "").strip() or None, prefer=prefer, chose=notes
+            db,
+            user_id=user_id,
+            provider_id=provider_id,
+            model=(model or "").strip() or None,
+            prefer=prefer,
+            chose=notes,
         )
     except ValueError as exc:
         unserved = exc.reason if isinstance(exc, VideoModelUnusableError) and exc.not_served else None
@@ -150,7 +155,8 @@ def configured_model(model: str | None, *, default: str | None, fallbacks: Seque
     allowed = ", ".join([default, *fallbacks])
     raise ClipError(
         f"model {name} is not allowed by configuration: AI shots are made on the configured default video model "
-        f"{default}" + (f" or a configured video fallback ({allowed})" if fallbacks else " (no video fallback is configured)")
+        f"{default}"
+        + (f" or a configured video fallback ({allowed})" if fallbacks else " (no video fallback is configured)")
         + f". Leave model out, or change {VIDEO_MODELS_SETTING}",
         about_model=True,
     )
@@ -177,11 +183,21 @@ async def video_providers(db: Any, user: Any, video_id: object, model: str | Non
     if not video_id or not model:
         return []
     project = await load_visible_project(db, video_id, user)
-    ids = [uid for raw in referenced_ids(project.spec or {})["clip"] if (uid := safe_uuid(raw)) is not None] if project else []
+    ids = (
+        [uid for raw in referenced_ids(project.spec or {})["clip"] if (uid := safe_uuid(raw)) is not None]
+        if project
+        else []
+    )
     if not ids:
         return []
     rows = (
-        (await db.execute(select(VideoClip).where(VideoClip.id.in_(ids), VideoClip.model == model).order_by(VideoClip.created_at.desc())))
+        (
+            await db.execute(
+                select(VideoClip)
+                .where(VideoClip.id.in_(ids), VideoClip.model == model)
+                .order_by(VideoClip.created_at.desc())
+            )
+        )
         .scalars()
         .all()
     )
@@ -289,7 +305,9 @@ async def video_drops_clip_sound(db: Any, user: Any, video_id: object) -> bool:
 def sound_note(params: dict) -> str | None:
     """Why a shot was asked silent when its call did not say, as its notes say it; ``None`` otherwise."""
     if params.get(SILENT_FOR_VIDEO):
-        return "Asked silent: the video it was made for drops the clips' own sound (clip_sound off); sound: true keeps it."
+        return (
+            "Asked silent: the video it was made for drops the clips' own sound (clip_sound off); sound: true keeps it."
+        )
     return None
 
 
@@ -305,7 +323,9 @@ def takes_negative_prompt(params: dict, provider: Any, model: str) -> bool:
     return directed(params) is not None and provider is not None and provider.takes_negative_prompt(model)
 
 
-def shot_prompts(params: dict, prompt: str, negative_prompt: str | None, *, negative_field: bool) -> tuple[str, str | None]:
+def shot_prompts(
+    params: dict, prompt: str, negative_prompt: str | None, *, negative_field: bool
+) -> tuple[str, str | None]:
     """The prompt and negative prompt a shot is sent with: its art direction applied (``templates.direct_shot``)."""
     from app.services.video_studio.templates import direct_shot
 
@@ -340,7 +360,9 @@ async def resolve_direction(
     if template_id:
         row = await templates.load_usable_template(db, template_id, user)
         if row is None:
-            raise ClipError(f"No template `{template_id}` you may use (video_studio_capabilities lists the video templates).")
+            raise ClipError(
+                f"No template `{template_id}` you may use (video_studio_capabilities lists the video templates)."
+            )
         return templates.shot_direction(templates.VideoTemplate.from_container(row))
     if video_id:
         from app.services.video_studio.projects import load_visible_project
@@ -423,7 +445,11 @@ def _raster_start_picture(data: bytes, media_type: str) -> tuple[bytes, str]:
     with Image.open(io.BytesIO(data)) as image:
         image.seek(0)
         image.load()
-        if media_type in START_PICTURE_TYPES and image.format in ("PNG", "JPEG") and max(image.size) <= START_FRAME_MAX_SIDE:
+        if (
+            media_type in START_PICTURE_TYPES
+            and image.format in ("PNG", "JPEG")
+            and max(image.size) <= START_FRAME_MAX_SIDE
+        ):
             return data, media_type
         mode = "RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB"
         picture = image.convert(mode)
@@ -720,8 +746,13 @@ async def resolve_reference(
     row = await db.get(FileAttachment, uid) if uid else None
     kind = (row.content_type or "").split("/", 1)[0] if row is not None else ""
     # A render's MP4 is readable by whoever can open its video, as the media route serves it.
-    readable = row is not None and kind in ("image", "video") and (
-        await can_read_file(row, user, db) or (kind == "video" and await visible_render_file(db, row.id, user) is not None)
+    readable = (
+        row is not None
+        and kind in ("image", "video")
+        and (
+            await can_read_file(row, user, db)
+            or (kind == "video" and await visible_render_file(db, row.id, user) is not None)
+        )
     )
     if not readable:
         raise ClipError(f"No image or video `{file_id}` you can read to start the shot from.")
@@ -832,7 +863,11 @@ async def drawn_under_insert(db: Any, user: Any, clip_id: object) -> str | None:
     for title, owner, spec in rows.all():
         scene = insert_footage(dict(spec or {})).get(str(clip_id))
         if scene is not None:
-            return f"scene `{scene}` of the video `{title}`" if owner == getattr(user, "id", None) else f"scene `{scene}` of a video"
+            return (
+                f"scene `{scene}` of the video `{title}`"
+                if owner == getattr(user, "id", None)
+                else f"scene `{scene}` of a video"
+            )
     return None
 
 
@@ -871,7 +906,9 @@ async def lint_surface(
             return None, [f"{NOT_MEASURED}."]
     if surface is None:
         # A screen replacement's quad stands for its surface: none here is a picture this check could not read.
-        return None, [] if screen else ["No screen found on the start picture to measure: it shows no flat green, blue or magenta surface."]
+        return None, [] if screen else [
+            "No screen found on the start picture to measure: it shows no flat green, blue or magenta surface."
+        ]
     shape = Flatness.from_dict(surface["flatness"])
     if not shape.flat:
         why = f" ({under} draws a screen insert on this shot)" if under else ""
@@ -879,7 +916,9 @@ async def lint_surface(
     seen = shape.seen_at()
     if seen is None:
         return surface, []
-    return surface, [f"The start picture's screen is {seen}: a fact, not a fault - flat, the insert is drawn onto it exactly."]
+    return surface, [
+        f"The start picture's screen is {seen}: a fact, not a fault - flat, the insert is drawn onto it exactly."
+    ]
 
 
 async def start_surface(db: Any, user: Any, reference: dict, screen: dict | None) -> dict | None:
@@ -910,7 +949,9 @@ async def start_surface(db: Any, user: Any, reference: dict, screen: dict | None
         # A screen whose edges give no line: the quad given is the surface.
         height, width = pixels.shape[:2]
         corners = [(x * width, y * height) for x, y in given]
-        bezel = surface_refine.Bezel(tuple(given), surface_refine.flatness(corners, size=(width, height)), None, "given")
+        bezel = surface_refine.Bezel(
+            tuple(given), surface_refine.flatness(corners, size=(width, height)), None, "given"
+        )
     return None if bezel is None else bezel.as_dict()
 
 
@@ -995,7 +1036,11 @@ def record_excluded_shown(params: dict, terms: list[str]) -> None:
     """Keep in *params* the negative prompt's *terms* this take's content check failed on (``[]``: none, it passed),
     under the take's attempt - a take checked again (a run resumed) replaces its own entry."""
     attempt = _attempt(params)
-    history = [entry for entry in params.get(EXCLUDED_SHOWN) or [] if isinstance(entry, dict) and entry.get("attempt") != attempt]
+    history = [
+        entry
+        for entry in params.get(EXCLUDED_SHOWN) or []
+        if isinstance(entry, dict) and entry.get("attempt") != attempt
+    ]
     params[EXCLUDED_SHOWN] = [*history, {"attempt": attempt, "terms": list(dict.fromkeys(terms))}][-INSIST_AFTER:]
 
 
@@ -1009,7 +1054,11 @@ def insistent_terms(params: dict, negative_prompt: str | None, *, attempt: int) 
     if any(entry is None for entry in previous):
         return []
     shown = set.intersection(*({str(term).lower() for term in entry.get("terms") or []} for entry in previous))
-    kept = [term for term in excluded_terms(negative_prompt) if term.lower() in shown and len(term) <= MAX_INSISTED_TERM_CHARS]
+    kept = [
+        term
+        for term in excluded_terms(negative_prompt)
+        if term.lower() in shown and len(term) <= MAX_INSISTED_TERM_CHARS
+    ]
     return kept[:MAX_INSISTED_TERMS]
 
 
@@ -1063,7 +1112,9 @@ def insisted_note(terms: list[str], guidance: float | None, model: str) -> str:
     listed = ", ".join(terms)
     said = " ".join(f'"No {term} anywhere in the shot."' for term in terms)
     lowered = (
-        f" and its guidance lowered to {guidance:g}" if guidance is not None else f" ({model} has no guidance setting to lower)"
+        f" and its guidance lowered to {guidance:g}"
+        if guidance is not None
+        else f" ({model} has no guidance setting to lower)"
     )
     return (
         f"The last {INSIST_AFTER} takes showed {listed} against the negative prompt: this one asks it in the prompt "
@@ -1121,7 +1172,9 @@ def check_reference_combination(
                 "leave out the reference_* start to keep the reference images, for a subject that must stay the "
                 "same; leave out reference_image_file_ids to keep the start frame, for a shot that continues a picture"
             )
-        raise ClipError(f"{model} takes reference images or a start frame, not both in one shot: {ways}", about_model=True)
+        raise ClipError(
+            f"{model} takes reference images or a start frame, not both in one shot: {ways}", about_model=True
+        )
 
 
 async def resolve_reference_images(
@@ -1161,11 +1214,7 @@ async def resolve_reference_images(
     for file_id in ids:
         uid = safe_uuid(file_id)
         row = await db.get(FileAttachment, uid) if uid else None
-        if (
-            row is None
-            or not (row.content_type or "").startswith("image/")
-            or not await can_read_file(row, user, db)
-        ):
+        if row is None or not (row.content_type or "").startswith("image/") or not await can_read_file(row, user, db):
             raise ClipError(f"No picture `{file_id}` you can read to use as a reference image.")
         picture = await check_start_picture(row)
         await check_reference_shape(row, picture, provider=provider, model=model, fit=fit, notes=notes)
@@ -1551,7 +1600,9 @@ def parse_ingredients(raw: Any) -> list[Ingredient]:
         quad = None
         if item.get("quad") is not None:
             if role != "logo":
-                raise ClipError(f"ingredients.{index}.quad places a logo: a {role} is kept by the model, not drawn back.")
+                raise ClipError(
+                    f"ingredients.{index}.quad places a logo: a {role} is kept by the model, not drawn back."
+                )
             quad = _ingredient_quad(item["quad"], index)
         subject = None
         if item.get("subject") is not None:
@@ -1648,7 +1699,9 @@ def provider_prompts(params: dict, prompt: str, negative_prompt: str | None) -> 
     prompt itself."""
     from app.services.video_studio.insert_keep_out import with_line
 
-    prompt, negative = with_screen(params, consistency_prompt(with_ingredients(prompt, params), params), negative_prompt)
+    prompt, negative = with_screen(
+        params, consistency_prompt(with_ingredients(prompt, params), params), negative_prompt
+    )
     prompt, negative = with_lettering(params, with_line(params, prompt), negative)
     return insisted_prompts(params, prompt, negative)
 
@@ -1886,7 +1939,15 @@ def _consistency_ids(raw: Any) -> list[str]:
 
 
 async def resolve_consistency(
-    db: Any, user: Any, raw: Any, *, video_id: object, provider: Any, model: str, start_frame: bool, reference_images: int
+    db: Any,
+    user: Any,
+    raw: Any,
+    *,
+    video_id: object,
+    provider: Any,
+    model: str,
+    start_frame: bool,
+    reference_images: int,
 ) -> dict | None:
     """The video's references a shot is held to (``consistency``), and how they reach *model*, or :class:`ClipError`.
 
@@ -1937,7 +1998,9 @@ def keep_consistency(params: dict, consistency: dict | None) -> None:
     params[CONSISTENCY] = consistency
     if consistency.get("path") == PATH_NATIVE:
         own = [fid for fid in params.get(REFERENCE_IMAGES) or []]
-        params[REFERENCE_IMAGES] = list(dict.fromkeys([*own, *(str(item["file_id"]) for item in consistency["references"])]))
+        params[REFERENCE_IMAGES] = list(
+            dict.fromkeys([*own, *(str(item["file_id"]) for item in consistency["references"])])
+        )
 
 
 def consistency_prompt(prompt: str, params: dict) -> str:
@@ -2243,14 +2306,18 @@ def frame_region(raw: Any) -> tuple[float, float, float, float]:
             xs, ys = [p[0] for p in points], [p[1] for p in points]
             x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
     except (TypeError, ValueError):
-        raise ClipError("region is {box: [x0, y0, x1, y1]} or {quad: [[x, y] x 4]}, 0-1 across and down the frame.") from None
+        raise ClipError(
+            "region is {box: [x0, y0, x1, y1]} or {quad: [[x, y] x 4]}, 0-1 across and down the frame."
+        ) from None
     x0, y0, x1, y1 = (min(1.0, max(0.0, v)) for v in (x0, y0, x1, y1))
     if not all(math.isfinite(v) for v in (x0, y0, x1, y1)) or x1 <= x0 or y1 <= y0:
         raise ClipError("region encloses nothing of the frame: x0 < x1 and y0 < y1, 0-1 across and down it.")
     return x0, y0, x1, y1
 
 
-def cut_region(png: bytes, box: tuple[float, float, float, float]) -> tuple[bytes, tuple[int, int, int, int], tuple[int, int]]:
+def cut_region(
+    png: bytes, box: tuple[float, float, float, float]
+) -> tuple[bytes, tuple[int, int, int, int], tuple[int, int]]:
     """*box* (0-1, :func:`frame_region`) of the frame *png*, cut at 100 %: its PNG, the pixels cut, the frame's size."""
     import io
 
@@ -2290,11 +2357,15 @@ def sheet_moments(
     listed = at_seconds if isinstance(at_seconds, (list, tuple)) else None if at_seconds in (None, "") else [at_seconds]
     step = _number(step_seconds, "step_seconds")
     if (listed is None) == (step is None):
-        raise ClipError("Give at_seconds (a list of moments) or step_seconds (one frame every so many seconds), one of them.")
+        raise ClipError(
+            "Give at_seconds (a list of moments) or step_seconds (one frame every so many seconds), one of them."
+        )
     end_of = max(0.0, float(duration or 0.0))
     if listed is not None:
         if from_seconds not in (None, "") or to_seconds not in (None, ""):
-            raise ClipError("from_seconds and to_seconds bound a step_seconds sweep; at_seconds lists its moments itself.")
+            raise ClipError(
+                "from_seconds and to_seconds bound a step_seconds sweep; at_seconds lists its moments itself."
+            )
         moments = sorted({_number(value, "at_seconds") or 0.0 for value in listed})
     else:
         start = _number(from_seconds, "from_seconds") or 0.0
@@ -2303,7 +2374,9 @@ def sheet_moments(
         if step is None or step <= 0:
             raise ClipError("step_seconds is a number of seconds above 0.")
         if stop <= start:
-            raise ClipError(f"Nothing to sweep: from_seconds {start:.2f} is not before {stop:.2f} s (the video lasts {end_of:.2f} s).")
+            raise ClipError(
+                f"Nothing to sweep: from_seconds {start:.2f} is not before {stop:.2f} s (the video lasts {end_of:.2f} s)."
+            )
         count = math.ceil((stop - start) / step - 1e-9)
         if count > SHEET_FRAMES_MOST:
             raise ClipError(
@@ -2417,7 +2490,9 @@ def frame_grid(tiles: Sequence[tuple[str, bytes]]) -> bytes:
     if not tiles:
         raise ClipError("No frame to lay out.")
     count = len(tiles)
-    tile_width = next(width for most, width in _GRID_TILE_WIDTHS if count <= most) if count <= SHEET_FRAMES_MOST else 240
+    tile_width = (
+        next(width for most, width in _GRID_TILE_WIDTHS if count <= most) if count <= SHEET_FRAMES_MOST else 240
+    )
     columns = min(count, 4 if count <= 16 else 6 if count <= 36 else 8)
     rows = math.ceil(count / columns)
     pictures = []
@@ -2522,7 +2597,9 @@ async def start_frame(
 
             # The model is given the room only: the screen is the flat key it keeps.
             spec, size = screens.ScreenSpec.from_params(screen), tuple(screen["start_size"])
-            return StartFrame(await asyncio.to_thread(screens.placeholder, picture.data, spec, size), "image/png", str(image))
+            return StartFrame(
+                await asyncio.to_thread(screens.placeholder, picture.data, spec, size), "image/png", str(image)
+            )
         return StartFrame(picture.data, picture.mime, file_id=str(image))
     source = params.get("reference_video")
     if not isinstance(source, dict) or not source.get("file_id"):
@@ -2816,7 +2893,10 @@ def source_refs(params: dict | None) -> list[str]:
     named: list[tuple[str, Any]] = [("file", params.get("reference_file_id"))]
     video = params.get("reference_video")
     if isinstance(video, dict):
-        named += [(_SOURCE_MEDIUM.get(str(video.get("kind")), ""), video.get("id")), ("file", video.get("frame_file_id"))]
+        named += [
+            (_SOURCE_MEDIUM.get(str(video.get("kind")), ""), video.get("id")),
+            ("file", video.get("frame_file_id")),
+        ]
     named += [("file", file_id) for file_id in params.get(REFERENCE_IMAGES) or []]
     for item in params.get(INGREDIENTS) or []:
         if isinstance(item, dict):
@@ -2940,7 +3020,9 @@ async def _check_declared(
     """
     from app.llm.router import declared_video_reference_limits
 
-    declared = await declared_video_reference_limits(db, provider_id=provider_id, model=model, user_id=user_id, prefer=prefer)
+    declared = await declared_video_reference_limits(
+        db, provider_id=provider_id, model=model, user_id=user_id, prefer=prefer
+    )
     if declared is not None:
         chosen, limits = declared
         check_reference_combination(limits, chosen, references=references, start_frame=start_frame, again=again)
@@ -3038,7 +3120,9 @@ async def plan_clip(
             "drop one of them."
         )
     if _named(ingredients) and _named(reference_image_file_ids):
-        raise ClipError("Give ingredients or reference_image_file_ids, not both: an ingredient is a reference image with a role.")
+        raise ClipError(
+            "Give ingredients or reference_image_file_ids, not both: an ingredient is a reference image with a role."
+        )
     ids = _reference_ids(reference_image_file_ids)
     asks_start = any((reference_file_id, reference_recording_id, reference_clip_id))
     # The configured default video model makes the shot; another only when the configuration lists it as a fallback.
@@ -3050,7 +3134,13 @@ async def plan_clip(
     prefer = await video_providers(db, user, video_id, model) if not provider_id else []
     if ids and asks_start:
         await _check_declared(
-            db, user_id=user.id, provider_id=provider_id, model=model, references=len(ids), start_frame=True, prefer=prefer
+            db,
+            user_id=user.id,
+            provider_id=provider_id,
+            model=model,
+            references=len(ids),
+            start_frame=True,
+            prefer=prefer,
         )
     direction = await resolve_direction(db, user, video_id=video_id, template_id=template_id, freestyle=freestyle)
     # Made for a video that drops the clips' own sound: asked silent, its track dropped at ingest.
@@ -3059,9 +3149,13 @@ async def plan_clip(
         sound = False
     tolerance = camera_motion_tolerance(max_camera_motion)
     notes: list[str] = []
-    provider, chosen_model, config = await resolve(db, user.id, model=model, provider_id=provider_id, prefer=prefer, notes=notes)
+    provider, chosen_model, config = await resolve(
+        db, user.id, model=model, provider_id=provider_id, prefer=prefer, notes=notes
+    )
     # A locked-off camera the model does not hold is said before the take is paid for, never asked of another.
-    notes.extend(await locked_camera(db, user, (provider, chosen_model, config), tolerance=tolerance, start_frame=asks_start))
+    notes.extend(
+        await locked_camera(db, user, (provider, chosen_model, config), tolerance=tolerance, start_frame=asks_start)
+    )
     request = build_request(
         model=chosen_model,
         prompt=prompt,
@@ -3307,7 +3401,9 @@ async def _holding_camera(db: Any, user: Any, *, start_frame: bool, besides: tup
         if (str(entry.get("provider_id")), entry.get("model")) == besides:
             continue
         try:
-            provider, model, config = await resolve(db, user.id, model=entry.get("model"), provider_id=entry.get("provider_id"))
+            provider, model, config = await resolve(
+                db, user.id, model=entry.get("model"), provider_id=entry.get("provider_id")
+            )
         except ClipError:
             continue
         if provider.holds_locked_camera(model, start_frame=start_frame):
@@ -3315,7 +3411,9 @@ async def _holding_camera(db: Any, user: Any, *, start_frame: bool, besides: tup
     return None
 
 
-async def locked_camera(db: Any, user: Any, resolved: tuple, *, tolerance: float | None, start_frame: bool) -> list[str]:
+async def locked_camera(
+    db: Any, user: Any, resolved: tuple, *, tolerance: float | None, start_frame: bool
+) -> list[str]:
     """What to say of a shot asking *tolerance* of camera motion of the model *resolved*.
 
     A locked-off camera (*tolerance* at or under :data:`LOCKED_CAMERA_MOTION`)
@@ -3325,7 +3423,11 @@ async def locked_camera(db: Any, user: Any, resolved: tuple, *, tolerance: float
     model would, before anything is paid.
     """
     provider, model, config = resolved
-    if tolerance is None or tolerance > LOCKED_CAMERA_MOTION or provider.holds_locked_camera(model, start_frame=start_frame) is not False:
+    if (
+        tolerance is None
+        or tolerance > LOCKED_CAMERA_MOTION
+        or provider.holds_locked_camera(model, start_frame=start_frame) is not False
+    ):
         return []
     other = await _holding_camera(db, user, start_frame=start_frame, besides=(str(config.id), model))
     without = "" if start_frame else " from a prompt without a start frame"
@@ -3470,7 +3572,11 @@ async def resolve_fallbacks(
     if default is not None and (outside := [name for name in names if name != model and name not in allowed]):
         raise ClipError(
             f"fallback_models: {', '.join(outside)} not allowed by configuration: a shot falls back only to the "
-            + (f"configured video fallback models ({', '.join(allowed)})" if allowed else "configured video fallback models, and none is configured")
+            + (
+                f"configured video fallback models ({', '.join(allowed)})"
+                if allowed
+                else "configured video fallback models, and none is configured"
+            )
             + f". Leave fallback_models out, or change {VIDEO_MODELS_SETTING}",
             about_model=True,
         )
@@ -3520,14 +3626,21 @@ async def resolve_fallbacks(
         if resolved
         else "no fallback: a take failing a check of its frames fails the shot"
     )
-    return resolved, [f"fallback_models: {dropped[0]} is the shot's own model, dropped (its first take is made with it); {left}."]
+    return resolved, [
+        f"fallback_models: {dropped[0]} is the shot's own model, dropped (its first take is made with it); {left}."
+    ]
 
 
 def next_fallback(params: dict, current_model: str | None) -> dict | None:
     """The fallback model a shot whose take failed tries next: the first not tried in this chain, nor the one that failed."""
     tried = {str(item.get("model")) for item in params.get(FALLBACK_TRIED) or [] if isinstance(item, dict)}
     for item in params.get(FALLBACK_MODELS) or []:
-        if isinstance(item, dict) and item.get("model") and item["model"] not in tried and item["model"] != current_model:
+        if (
+            isinstance(item, dict)
+            and item.get("model")
+            and item["model"] not in tried
+            and item["model"] != current_model
+        ):
             return item
     return None
 
@@ -3543,7 +3656,10 @@ def fallback_state(clip: Any) -> dict | None:
         return None
     return {
         "models": models,
-        "tried": [{"model": item.get("model"), "provider": item.get("provider"), "reason": item.get("reason")} for item in tried],
+        "tried": [
+            {"model": item.get("model"), "provider": item.get("provider"), "reason": item.get("reason")}
+            for item in tried
+        ],
         "made_by": clip.model if clip.status == JOB_READY else None,
         "fell_back": bool(tried),
     }
@@ -3554,7 +3670,9 @@ def fallback_note(clip: Any) -> str | None:
     state = fallback_state(clip)
     if state is None or not state["tried"]:
         return None
-    failed = "; ".join(f"{item['model']}: {str(item['reason'] or 'no reason given').rstrip('. ')[:200]}" for item in state["tried"])
+    failed = "; ".join(
+        f"{item['model']}: {str(item['reason'] or 'no reason given').rstrip('. ')[:200]}" for item in state["tried"]
+    )
     if state["made_by"]:
         return f"The take kept was made by {state['made_by']}, a fallback model, after {failed}."
     return f"Every model tried failed its checks: {failed}."
@@ -3587,7 +3705,11 @@ async def generate(
             request, progress=progress, on_job=on_job, resume_job=resume_job, on_state=on_state
         )
     except VideoModelNotServedError as exc:
-        label = getattr(provider, "provider_config_label", None) or getattr(provider, "provider_name", None) or "its provider"
+        label = (
+            getattr(provider, "provider_config_label", None)
+            or getattr(provider, "provider_name", None)
+            or "its provider"
+        )
         raise ClipError(str(exc), not_served=video_served.sentence(request.model, label, exc.detail)) from None
     except VideoRequestRefusedError as exc:
         # Refused on its arguments before a job existed: nothing made, nothing paid.
@@ -3859,7 +3981,11 @@ def keep_take(params: dict, clip: Any) -> None:
 
 def _plain(media: dict) -> dict:
     """Media columns as JSON holds them: file ids as text."""
-    return {key: (str(value) if key in _TAKE_FILES and value else value) for key, value in media.items() if value is not None}
+    return {
+        key: (str(value) if key in _TAKE_FILES and value else value)
+        for key, value in media.items()
+        if value is not None
+    }
 
 
 def keep_attempt_media(params: dict, media: dict) -> None:
@@ -3944,7 +4070,10 @@ def end_attempt(params: dict, *, status: str, reason: str, made: dict | None = N
 
     if not keeps_take(params):
         return {"status": status, "error": reason[:2000], **(made or {})}
-    media = {**(params.pop(ATTEMPT_MEDIA, None) or {}), **_plain({k: v for k, v in (made or {}).items() if k in TAKE_MEDIA})}
+    media = {
+        **(params.pop(ATTEMPT_MEDIA, None) or {}),
+        **_plain({k: v for k, v in (made or {}).items() if k in TAKE_MEDIA}),
+    }
     attempt: dict[str, Any] = {
         "attempt": params.get("attempt"),
         "status": status,
@@ -3994,7 +4123,9 @@ def attempt_findings_outside(record: dict | None, covered: tuple[float, float, f
     out: list[str] = []
     failure = record.get("failure")
     if isinstance(failure, dict) and (covered is None or not _inside(failure.get("box"), covered)):
-        out.append(f'"{failure.get("word")}" reads "{failure.get("seen")}" ({str(failure.get("frame") or "").replace("_", " ")})')
+        out.append(
+            f'"{failure.get("word")}" reads "{failure.get("seen")}" ({str(failure.get("frame") or "").replace("_", " ")})'
+        )
     for item in record.get("invented") or []:
         if isinstance(item, dict) and (covered is None or not _inside(item.get("box"), covered)):
             out.append(f'invented "{item.get("word")}" ({str(item.get("frame") or "").replace("_", " ")})')
@@ -4099,7 +4230,9 @@ def retire_kept_take(params: dict, playing: list, *, media: dict | None = None) 
     if media and media.get("file_id"):
         files.extend(keep_previous_take(params, media, kept))
     else:
-        files.extend([*(str(fid) for fid in playing if fid), *frame_qc.frame_file_ids({frame_qc.QC_KEY: kept.get("frame_qc")})])
+        files.extend(
+            [*(str(fid) for fid in playing if fid), *frame_qc.frame_file_ids({frame_qc.QC_KEY: kept.get("frame_qc")})]
+        )
     for attempt in params.pop(ATTEMPTS, None) or []:
         if isinstance(attempt, dict):
             files.extend(_attempt_files(attempt))
@@ -4119,7 +4252,9 @@ MAX_PREVIOUS_TAKES = 3
 
 def previous_takes(params: dict | None) -> list[dict]:
     """The previous takes *params* keep (:data:`PREVIOUS_TAKES`), oldest first."""
-    return [entry for entry in (params or {}).get(PREVIOUS_TAKES) or [] if isinstance(entry, dict) and entry.get("file_id")]
+    return [
+        entry for entry in (params or {}).get(PREVIOUS_TAKES) or [] if isinstance(entry, dict) and entry.get("file_id")
+    ]
 
 
 def keep_previous_take(params: dict, media: dict, made: dict | None = None) -> list[str]:
@@ -4166,7 +4301,9 @@ def restore_previous_take(clip: Any, file_id: str) -> tuple[dict[str, Any], list
     entry = next((e for e in taken if str(e.get("file_id")) == wanted), None)
     if entry is None:
         known = ", ".join(f"`{e['file_id']}`" for e in taken) or "none"
-        raise ClipError(f"`{wanted}` is no previous take of this shot: restore_take takes one of its previous takes ({known}).")
+        raise ClipError(
+            f"`{wanted}` is no previous take of this shot: restore_take takes one of its previous takes ({known})."
+        )
     if clip.status in (JOB_PENDING, JOB_RUNNING):
         raise ClipError("This shot is being generated again: wait for the attempt to end, then restore the take.")
     rest = [e for e in taken if e is not entry]
@@ -4333,7 +4470,9 @@ def _ingredients_of_retry(params: dict, changes: dict) -> Any:
     """The ingredients a shot generated again is asked with: the call's, else its own unless it names reference images."""
     asked, references = changes.get("ingredients"), changes.get("reference_image_file_ids")
     if _named(asked) and _named(references):
-        raise ClipError("Give ingredients or reference_image_file_ids, not both: an ingredient is a reference image with a role.")
+        raise ClipError(
+            "Give ingredients or reference_image_file_ids, not both: an ingredient is a reference image with a role."
+        )
     if asked is not None:
         return asked
     return None if _named(references) else params.get(INGREDIENTS)
@@ -4435,7 +4574,9 @@ async def plan_restart(db: Any, user: Any, clip: Any, *, tried: list[dict] | Non
     from app.services.video_studio.text_drift import LETTERING_KEY
 
     if clip.status in (JOB_PENDING, JOB_RUNNING):
-        raise ClipError("This shot is still being made: wait for it (get_video_jobs), then generate it again if needed.")
+        raise ClipError(
+            "This shot is still being made: wait for it (get_video_jobs), then generate it again if needed."
+        )
     params = dict(clip.params or {})
     failed_before = failed_regeneration(clip)
     plays = playable(clip)
@@ -4513,7 +4654,11 @@ async def plan_restart(db: Any, user: Any, clip: Any, *, tried: list[dict] | Non
     if configured and clip.model and chosen_model != clip.model:
         chosen.append(
             f"Made again on {chosen_model}, "
-            + ("the configured default video model" if chosen_model == default_model else "a configured video fallback model")
+            + (
+                "the configured default video model"
+                if chosen_model == default_model
+                else "a configured video fallback model"
+            )
             + f": its earlier take was made on {clip.model}."
         )
     # The same reference images as before, unless the call names others: checked against the model now.
@@ -4586,7 +4731,9 @@ async def plan_restart(db: Any, user: Any, clip: Any, *, tried: list[dict] | Non
         threshold = params.get(MIN_REFERENCE_SIMILARITY)
         if threshold is not None and not started:
             threshold = None
-            notes.append("min_reference_similarity dropped: the shot has no start frame to compare its first frame with.")
+            notes.append(
+                "min_reference_similarity dropped: the shot has no start frame to compare its first frame with."
+            )
     if threshold is None:
         params.pop(MIN_REFERENCE_SIMILARITY, None)
     else:
@@ -4600,14 +4747,22 @@ async def plan_restart(db: Any, user: Any, clip: Any, *, tried: list[dict] | Non
     # A locked-off camera the model does not hold is said before the take is paid for.
     notes.extend(
         await locked_camera(
-            db, user, (provider, chosen_model, config), tolerance=params.get(frame_qc.MAX_CAMERA_MOTION), start_frame=started
+            db,
+            user,
+            (provider, chosen_model, config),
+            tolerance=params.get(frame_qc.MAX_CAMERA_MOTION),
+            start_frame=started,
         )
     )
     # A term of the negative prompt the last takes kept drawing: asked in the prompt itself this time.
     insisted = insistent_terms(params, request.negative_prompt, attempt=_attempt(params) + 1)
     if insisted:
         guidance = lowered_guidance(provider, chosen_model, params)
-        params[INSISTED] = {"terms": insisted, "model": chosen_model, **({"guidance": guidance} if guidance is not None else {})}
+        params[INSISTED] = {
+            "terms": insisted,
+            "model": chosen_model,
+            **({"guidance": guidance} if guidance is not None else {}),
+        }
         notes.append(insisted_note(insisted, guidance, chosen_model))
     else:
         params.pop(INSISTED, None)
@@ -4650,7 +4805,9 @@ async def plan_restart(db: Any, user: Any, clip: Any, *, tried: list[dict] | Non
                 cleaning,
                 negative_prompt=request.negative_prompt,
                 content_check=(
-                    changes["content_check"] if changes.get("content_check") is not None else params.get("content_check", True)
+                    changes["content_check"]
+                    if changes.get("content_check") is not None
+                    else params.get("content_check", True)
                 )
                 is not False,
             )

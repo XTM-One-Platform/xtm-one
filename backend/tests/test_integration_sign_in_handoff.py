@@ -83,8 +83,12 @@ def _user(name: str, *, role: str = "user", active: bool = True):
 
 def _integration(owner, *, auth_type: str = "oauth"):
     return SimpleNamespace(
-        id=uuid.uuid4(), name="Signature service", provider="example", auth_type=auth_type,
-        user_id=owner.id if owner else None, oauth_token_owner_id=None,
+        id=uuid.uuid4(),
+        name="Signature service",
+        provider="example",
+        auth_type=auth_type,
+        user_id=owner.id if owner else None,
+        oauth_token_owner_id=None,
     )
 
 
@@ -156,11 +160,16 @@ async def test_request_notifies_the_signer_with_a_link(sent):
     integration = _integration(owner)
     db = _Db()
     row = await handoff.request_handoff(
-        db, integration=integration, actor=owner, signer=signer, message="For the vendor document", agent_id=uuid.uuid4()
+        db,
+        integration=integration,
+        actor=owner,
+        signer=signer,
+        message="For the vendor document",
+        agent_id=uuid.uuid4(),
     )
     assert row.signer_user_id == signer.id and row.requested_by_user_id == owner.id
     assert row.expires_at - row.created_at == timedelta(days=7)
-    (to, kw), = sent["notify"]
+    ((to, kw),) = sent["notify"]
     assert to == str(signer.id)
     assert kw["extra_data"]["path"] == f"/integrations/{integration.id}"
     assert "For the vendor document" in kw["summary"] and "nothing else" in kw["summary"]
@@ -171,8 +180,12 @@ async def test_second_request_replaces_the_first(sent):
     owner, first, second = _user("owner"), _user("first"), _user("second")
     integration = _integration(owner)
     previous = IntegrationSignInHandoff(
-        id=uuid.uuid4(), integration_id=integration.id, signer_user_id=first.id, requested_by_user_id=owner.id,
-        created_at=datetime.now(UTC), expires_at=datetime.now(UTC) + timedelta(days=7),
+        id=uuid.uuid4(),
+        integration_id=integration.id,
+        signer_user_id=first.id,
+        requested_by_user_id=owner.id,
+        created_at=datetime.now(UTC),
+        expires_at=datetime.now(UTC) + timedelta(days=7),
     )
     db = _Db(row=previous)
     await handoff.request_handoff(db, integration=integration, actor=owner, signer=second)
@@ -184,9 +197,13 @@ async def test_second_request_replaces_the_first(sent):
 
 def _pending(integration, signer, requester, *, agent=None, expires_in=timedelta(days=1)):
     return IntegrationSignInHandoff(
-        id=uuid.uuid4(), integration_id=integration.id, signer_user_id=signer.id,
-        requested_by_user_id=requester.id, requested_by_agent_id=agent,
-        created_at=datetime.now(UTC), expires_at=datetime.now(UTC) + expires_in,
+        id=uuid.uuid4(),
+        integration_id=integration.id,
+        signer_user_id=signer.id,
+        requested_by_user_id=requester.id,
+        requested_by_agent_id=agent,
+        created_at=datetime.now(UTC),
+        expires_at=datetime.now(UTC) + expires_in,
     )
 
 
@@ -198,7 +215,7 @@ async def test_signer_sign_in_closes_the_handoff(sent):
     done = await handoff.complete_on_sign_in(db, integration, str(signer.id))
     assert done is not None and db.deleted == 1 and db.row is None
     assert integration.oauth_token_owner_id == signer.id
-    (to, kw), = sent["notify"]
+    ((to, kw),) = sent["notify"]
     assert to == str(owner.id) and "signed in" in kw["title"]
     assert sent["audit"][0]["details"]["step"] == "connected_and_revoked"
     data = handoff.connected_data(done)
@@ -270,8 +287,14 @@ def test_sign_in_only_view_carries_nothing_but_connect():
 
     now = datetime.now(UTC)
     row = SimpleNamespace(
-        id=uuid.uuid4(), provider="example", auth_type="oauth", status="disconnected", name="Signature service",
-        client_id_enc="enc", created_at=now, updated_at=now,
+        id=uuid.uuid4(),
+        provider="example",
+        auth_type="oauth",
+        status="disconnected",
+        name="Signature service",
+        client_id_enc="enc",
+        created_at=now,
+        updated_at=now,
     )
     view = _sign_in_only_response(row, {"is_viewer_signer": True})
     assert view.sign_in_only and view.can_authorize and not view.can_manage and view.has_client_id

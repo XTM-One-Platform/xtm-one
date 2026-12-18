@@ -65,10 +65,7 @@ async def _temp_database(prefix: str, *, extra_tables=()) -> AsyncIterator[async
         async with db.engine.begin() as conn:
             # aggregate_daily_stats stamps last_aggregation_at on the singleton row.
             await conn.execute(
-                text(
-                    "INSERT INTO platform_settings (id, created_at, updated_at) "
-                    "VALUES (:id, now(), now())"
-                ),
+                text("INSERT INTO platform_settings (id, created_at, updated_at) VALUES (:id, now(), now())"),
                 {"id": str(uuid.uuid4())},
             )
         yield db.sessions
@@ -135,14 +132,18 @@ async def test_aggregate_daily_stats_writes_user_scoped_rows_and_a_usable_histog
 
             assert inserted == 2
             rows = (
-                await session.execute(
-                    text(
-                        "SELECT user_id, trace_count, duration_histogram "
-                        "FROM llm_daily_stats WHERE date = :day ORDER BY trace_count DESC"
-                    ),
-                    {"day": day},
+                (
+                    await session.execute(
+                        text(
+                            "SELECT user_id, trace_count, duration_histogram "
+                            "FROM llm_daily_stats WHERE date = :day ORDER BY trace_count DESC"
+                        ),
+                        {"day": day},
+                    )
                 )
-            ).mappings().all()
+                .mappings()
+                .all()
+            )
 
         by_user = {row["user_id"]: row for row in rows}
         assert set(by_user) == {alice, bob}
@@ -211,7 +212,9 @@ async def test_purge_keeps_the_boundary_day_and_rescues_unaggregated_days():
             await _insert_trace(session, started_at=boundary_start + timedelta(hours=1))
             await _insert_trace(session, started_at=boundary_start + timedelta(hours=23))
             # An expired day that was never aggregated.
-            await _insert_trace(session, started_at=datetime.combine(expired_day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=5))
+            await _insert_trace(
+                session, started_at=datetime.combine(expired_day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=5)
+            )
             await session.commit()
 
             deleted = await purge_expired_traces(session, retention_days=retention)
@@ -219,15 +222,10 @@ async def test_purge_keeps_the_boundary_day_and_rescues_unaggregated_days():
             assert deleted == 1  # only the expired day
             remaining = (
                 await session.execute(
-                    text(
-                        "SELECT (started_at AT TIME ZONE 'UTC')::date AS d, COUNT(*) "
-                        "FROM llm_traces GROUP BY 1"
-                    )
+                    text("SELECT (started_at AT TIME ZONE 'UTC')::date AS d, COUNT(*) FROM llm_traces GROUP BY 1")
                 )
             ).all()
-            rollups = (
-                await session.execute(text("SELECT date, trace_count FROM llm_daily_stats ORDER BY date"))
-            ).all()
+            rollups = (await session.execute(text("SELECT date, trace_count FROM llm_daily_stats ORDER BY date"))).all()
 
         # The whole boundary day survives - both halves.
         assert dict((row[0], row[1]) for row in remaining) == {boundary_day: 2}
@@ -643,9 +641,7 @@ async def test_live_days_are_utc_days_whatever_the_session_time_zone(monkeypatch
                 session,
                 started_at=datetime.combine(hole, datetime.min.time(), tzinfo=UTC) + offset + timedelta(minutes=minute),
             )
-        await _insert_trace(
-            session, started_at=datetime.combine(today, datetime.min.time(), tzinfo=UTC) + offset
-        )
+        await _insert_trace(session, started_at=datetime.combine(today, datetime.min.time(), tzinfo=UTC) + offset)
         await session.commit()
         for target in (before_hole, after_hole):
             assert await aggregate_daily_stats(session, target_date=target) > 0
@@ -743,7 +739,9 @@ async def test_a_window_opening_mid_utc_day_reads_that_day_whole_before_and_afte
     rolled = hole + timedelta(days=4)
     read = _analytics_read(frozen_now, days=30)
     if opening == "utc+14":
-        read["start"] = datetime.combine(hole + timedelta(days=1), datetime.min.time(), tzinfo=timezone(timedelta(hours=14)))
+        read["start"] = datetime.combine(
+            hole + timedelta(days=1), datetime.min.time(), tzinfo=timezone(timedelta(hours=14))
+        )
     # The window opens on the hole's UTC day, after its two early traces and
     # before its three late ones.
     assert _noon(hole) - timedelta(hours=5) < read["start"].astimezone(UTC) <= _noon(hole)
@@ -937,7 +935,9 @@ async def test_the_user_and_group_views_name_each_user_and_count_each_group(monk
     day = frozen_now.date() - timedelta(days=2)
 
     async with (
-        _temp_database("copilot_usage_groups", extra_tables=[Group.__table__, GroupMember.__table__]) as session_factory,
+        _temp_database(
+            "copilot_usage_groups", extra_tables=[Group.__table__, GroupMember.__table__]
+        ) as session_factory,
         session_factory() as session,
     ):
         alice = User(email="alice@example.com", hashed_password="x", full_name="Alice", is_active=True)
@@ -1146,10 +1146,7 @@ async def test_migration_rekeys_the_constraint_and_downgrade_merges_users_back()
                 row[0]
                 for row in (
                     await session.execute(
-                        text(
-                            "SELECT column_name FROM information_schema.columns "
-                            "WHERE table_name = 'llm_daily_stats'"
-                        )
+                        text("SELECT column_name FROM information_schema.columns WHERE table_name = 'llm_daily_stats'")
                     )
                 ).all()
             }
@@ -1157,11 +1154,7 @@ async def test_migration_rekeys_the_constraint_and_downgrade_merges_users_back()
             assert "duration_histogram" not in columns
             # The two per-user rows collapse into one, summing the additive counters,
             # because the restored constraint cannot hold both.
-            rows = (
-                await session.execute(
-                    text("SELECT model, trace_count FROM llm_daily_stats ORDER BY model")
-                )
-            ).all()
+            rows = (await session.execute(text("SELECT model, trace_count FROM llm_daily_stats ORDER BY model"))).all()
             assert [(row[0], row[1]) for row in rows] == [("m", 10), ("m2", 10)]
 
 
@@ -1185,14 +1178,10 @@ async def test_the_backfill_rebuilds_a_traced_day_past_idle_ones():
         assert await _day_has_traces(session, idle_day) is False
         await session.rollback()
 
-        inserted = await run_daily_stats_backfill(
-            session, retention_days=10, now=now, max_days=1
-        )
+        inserted = await run_daily_stats_backfill(session, retention_days=10, now=now, max_days=1)
 
         assert inserted == 1
-        days = (
-            await session.execute(text("SELECT DISTINCT date FROM llm_daily_stats"))
-        ).scalars().all()
+        days = (await session.execute(text("SELECT DISTINCT date FROM llm_daily_stats"))).scalars().all()
         assert days == [traced_day]
 
 
@@ -1232,9 +1221,7 @@ def _noon(day: date) -> datetime:
 
 
 async def _stale_days(session) -> list[date]:
-    return list(
-        (await session.execute(text("SELECT date FROM llm_daily_stats_stale_days ORDER BY date"))).scalars()
-    )
+    return list((await session.execute(text("SELECT date FROM llm_daily_stats_stale_days ORDER BY date"))).scalars())
 
 
 async def _rollup_figures(session_factory, *, days: int = 90) -> dict:
@@ -1286,8 +1273,7 @@ async def _seed_repriceable_days(session_factory, *, priced: list[date], unprice
         if unpriced:
             await session.execute(
                 text(
-                    "UPDATE llm_traces SET total_cost = NULL "
-                    "WHERE (started_at AT TIME ZONE 'UTC')::date = ANY(:days)"
+                    "UPDATE llm_traces SET total_cost = NULL WHERE (started_at AT TIME ZONE 'UTC')::date = ANY(:days)"
                 ),
                 {"days": unpriced},
             )
@@ -1323,9 +1309,7 @@ async def test_repricing_replaces_a_stale_rollup_and_leaves_no_row_behind(monkey
         )
         await session.commit()
         assert await aggregate_daily_stats(session, target_date=day) == 1
-        stale = (
-            await session.execute(text("SELECT total_cost FROM llm_daily_stats"))
-        ).scalar_one()
+        stale = (await session.execute(text("SELECT total_cost FROM llm_daily_stats"))).scalar_one()
         assert stale == 0
 
         result = await repricing.reprice_null_costs(session)
@@ -1333,9 +1317,7 @@ async def test_repricing_replaces_a_stale_rollup_and_leaves_no_row_behind(monkey
         assert result.traces_updated == 1
         assert result.spans_updated == 1
         assert result.days_reaggregated == 1
-        fresh = (
-            await session.execute(text("SELECT total_cost FROM llm_daily_stats"))
-        ).scalars().all()
+        fresh = (await session.execute(text("SELECT total_cost FROM llm_daily_stats"))).scalars().all()
         # 5 input + 7 output tokens at $1 per token.
         assert fresh == [Decimal("12")]
         span_cost = (await session.execute(text("SELECT total_cost FROM llm_spans"))).scalar_one()
@@ -1364,9 +1346,7 @@ async def test_repricing_leaves_an_expired_days_rollup_alone(monkeypatch):
         await session.commit()
         assert await aggregate_daily_stats(session, target_date=day) == 1
         # The purge got half-way through the day; what is left has no cost.
-        await session.execute(
-            text("DELETE FROM llm_traces WHERE id = (SELECT id FROM llm_traces LIMIT 1)")
-        )
+        await session.execute(text("DELETE FROM llm_traces WHERE id = (SELECT id FROM llm_traces LIMIT 1)"))
         await session.execute(text("UPDATE llm_traces SET total_cost = NULL"))
         await session.commit()
 
@@ -1375,10 +1355,10 @@ async def test_repricing_leaves_an_expired_days_rollup_alone(monkeypatch):
         assert result.traces_updated == 1
         assert result.days_reaggregated == 0
         counts = (
-            await session.execute(
-                text("SELECT trace_count FROM llm_daily_stats WHERE date = :day"), {"day": day}
-            )
-        ).scalars().all()
+            (await session.execute(text("SELECT trace_count FROM llm_daily_stats WHERE date = :day"), {"day": day}))
+            .scalars()
+            .all()
+        )
         assert counts == [2]
         assert await _stale_days(session) == []
 
@@ -1441,9 +1421,7 @@ async def test_the_reprice_route_audits_a_run_whose_day_was_rebuilt_meanwhile(mo
     _flat_price(monkeypatch)
     day = (datetime.now(UTC) - timedelta(days=3)).date()
 
-    async with _temp_database(
-        "copilot_reprice_route", extra_tables=[AuditLog.__table__]
-    ) as session_factory:
+    async with _temp_database("copilot_reprice_route", extra_tables=[AuditLog.__table__]) as session_factory:
         async with session_factory() as session:
             admin = User(
                 email=f"admin-{uuid.uuid4().hex[:8]}@example.com",
@@ -1543,8 +1521,7 @@ async def test_the_day_aggregation_rides_the_source_index():
             await conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
             for statement, parameters in captured:
                 plan = "\n".join(
-                    row[0]
-                    for row in (await conn.exec_driver_sql("EXPLAIN " + statement, parameters)).all()
+                    row[0] for row in (await conn.exec_driver_sql("EXPLAIN " + statement, parameters)).all()
                 )
                 index_conds = [line for line in plan.splitlines() if "Index Cond" in line]
                 assert any("source" in cond and "started_at" in cond for cond in index_conds), plan
@@ -1830,7 +1807,11 @@ async def test_the_purge_keeps_a_stale_days_traces_until_the_day_is_rebuilt(monk
         monkeypatch.setattr(trace_storage, "_day_rollup_rows", _statement_timeout)
         async with session_factory() as session:
             kept = await purge_expired_traces(session, retention_days=retention)
-            kept_traces, kept_rollup, kept_record = await _traces(session), await _rollup(session), await _stale_days(session)
+            kept_traces, kept_rollup, kept_record = (
+                await _traces(session),
+                await _rollup(session),
+                await _stale_days(session),
+            )
 
         monkeypatch.setattr(trace_storage, "_day_rollup_rows", build)
         async with session_factory() as session:
@@ -1904,9 +1885,7 @@ async def test_a_rollup_rebuilt_before_its_day_is_complete_stays_recorded():
         await session.execute(text("UPDATE llm_traces SET total_cost = NULL"))
         await session.commit()
 
-        built_early = await trace_storage.rebuild_daily_stats(
-            session, yesterday, now=before_one, build_missing=True
-        )
+        built_early = await trace_storage.rebuild_daily_stats(session, yesterday, now=before_one, build_missing=True)
         rows_before_one = (await session.execute(text("SELECT count(*) FROM llm_daily_stats"))).scalar_one()
 
         # Built early anyway - an admin's manual refresh, an older release.
@@ -1990,14 +1969,10 @@ async def test_the_inline_refresh_of_92_days_is_bounded_by_the_days_it_rebuilds(
         async with session_factory() as session:
             recorded = await _stale_days(session)
             totals = (
-                await session.execute(
-                    text("SELECT SUM(trace_count), ROUND(SUM(total_cost), 3) FROM llm_daily_stats")
-                )
+                await session.execute(text("SELECT SUM(trace_count), ROUND(SUM(total_cost), 3) FROM llm_daily_stats"))
             ).one()
 
-    logging.getLogger(__name__).warning(
-        "inline refresh of %d days x %d traces: %.2fs", days, per_day, elapsed
-    )
+    logging.getLogger(__name__).warning("inline refresh of %d days x %d traces: %.2fs", days, per_day, elapsed)
     assert rebuilt == days
     assert recorded == []
     assert (int(totals[0]), float(totals[1])) == (per_day * days, round(0.001 * per_day * days, 3))

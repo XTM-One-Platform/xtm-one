@@ -354,7 +354,9 @@ def test_only_the_roles_a_provider_admits_may_write_a_reference_to_it():
     assert "Authorization" in vault.secret_fields_writer_problem(
         {"headers": {"Authorization": "vault://corp/x"}}, principal=USER_PRINCIPAL
     )
-    assert vault.secret_fields_writer_problem({"api_key": "sk-plain", "headers": None}, principal=USER_PRINCIPAL) is None
+    assert (
+        vault.secret_fields_writer_problem({"api_key": "sk-plain", "headers": None}, principal=USER_PRINCIPAL) is None
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -377,7 +379,9 @@ def test_the_value_is_the_named_entry_or_the_only_one():
         select_value("not json", "key")
 
 
-@pytest.mark.parametrize(("payload", "key"), [("", None), ({"token": ""}, "token"), ({"token": ""}, None), ('{"t": ""}', "t")])
+@pytest.mark.parametrize(
+    ("payload", "key"), [("", None), ({"token": ""}, "token"), ({"token": ""}, None), ('{"t": ""}', "t")]
+)
 def test_an_empty_value_is_never_a_credential(payload, key):
     """A caller would fall back to another credential it holds: an empty secret fails like an unreadable one."""
     with pytest.raises(VaultReadError) as empty:
@@ -386,7 +390,9 @@ def test_an_empty_value_is_never_a_credential(payload, key):
 
 
 def test_a_provider_declaration_never_shows_its_credentials():
-    config = VaultProviderConfig(name="corp", type="hashicorp", settings={"TOKEN": "s.inline-root-token", "SECRET_ID": "sid-1"})
+    config = VaultProviderConfig(
+        name="corp", type="hashicorp", settings={"TOKEN": "s.inline-root-token", "SECRET_ID": "sid-1"}
+    )
     assert "s.inline-root-token" not in repr(config) and "sid-1" not in repr(config)
 
 
@@ -411,7 +417,9 @@ def test_secret_fields_outside_the_reference_columns_refuse_a_reference():
         lambda: SSOConfigRequest(oidc_client_secret=reference),
         lambda: SSOConfigRequest(oidc_client_id=reference),
         lambda: OAuthDefaultRequest(provider="github", client_id="id", client_secret=reference),
-        lambda: OAuthDefaultRequest(provider="azure", client_id="id", client_secret="s", extra_config={"tenant_id": reference}),
+        lambda: OAuthDefaultRequest(
+            provider="azure", client_id="id", client_secret="s", extra_config={"tenant_id": reference}
+        ),
         lambda: LangfuseConfigRequest(secret_key=reference),
     ):
         with pytest.raises(ValidationError):
@@ -436,13 +444,29 @@ async def test_a_reference_in_the_oidc_secret_costs_the_oidc_sign_in_only(monkey
 
     def _row(secret: str) -> SimpleNamespace:
         return SimpleNamespace(
-            oidc_enabled=True, oidc_display_name="SSO", oidc_client_id_enc=encrypt_value("client"),
-            oidc_client_secret_enc=encrypt_value(secret), oidc_discovery_url="", oidc_authorization_url="",
-            oidc_token_url="", oidc_userinfo_url="", oidc_scopes="openid", saml_enabled=False, saml_display_name="",
-            saml_idp_metadata_url="", saml_sp_entity_id="", saml_requested_authn_context=False,
-            saml_groups_mapping_enabled=False, saml_groups_auto_create=False, oidc_auto_admin_new_users=False,
-            saml_auto_admin_new_users=False, oidc_auto_create_users=True, saml_auto_create_users=True,
-            local_auth_enabled=True, registration_enabled=False, allowed_domains="",
+            oidc_enabled=True,
+            oidc_display_name="SSO",
+            oidc_client_id_enc=encrypt_value("client"),
+            oidc_client_secret_enc=encrypt_value(secret),
+            oidc_discovery_url="",
+            oidc_authorization_url="",
+            oidc_token_url="",
+            oidc_userinfo_url="",
+            oidc_scopes="openid",
+            saml_enabled=False,
+            saml_display_name="",
+            saml_idp_metadata_url="",
+            saml_sp_entity_id="",
+            saml_requested_authn_context=False,
+            saml_groups_mapping_enabled=False,
+            saml_groups_auto_create=False,
+            oidc_auto_admin_new_users=False,
+            saml_auto_admin_new_users=False,
+            oidc_auto_create_users=True,
+            saml_auto_create_users=True,
+            local_auth_enabled=True,
+            registration_enabled=False,
+            allowed_domains="",
         )
 
     class _Db:
@@ -468,13 +492,29 @@ async def test_a_vault_that_does_not_answer_holds_the_login_configuration_for_th
     _use(fake)
     monkeypatch.setattr(sso_helpers, "OIDC_SECRET_READ_SECONDS", 0.05)
     row = SimpleNamespace(
-        oidc_enabled=True, oidc_display_name="SSO", oidc_client_id_enc=encrypt_value("client"),
-        oidc_client_secret_enc=encrypt_value("vault://corp/sso#secret"), oidc_discovery_url="", oidc_authorization_url="",
-        oidc_token_url="", oidc_userinfo_url="", oidc_scopes="openid", saml_enabled=False, saml_display_name="",
-        saml_idp_metadata_url="", saml_sp_entity_id="", saml_requested_authn_context=False,
-        saml_groups_mapping_enabled=False, saml_groups_auto_create=False, oidc_auto_admin_new_users=False,
-        saml_auto_admin_new_users=False, oidc_auto_create_users=True, saml_auto_create_users=True,
-        local_auth_enabled=True, registration_enabled=False, allowed_domains="",
+        oidc_enabled=True,
+        oidc_display_name="SSO",
+        oidc_client_id_enc=encrypt_value("client"),
+        oidc_client_secret_enc=encrypt_value("vault://corp/sso#secret"),
+        oidc_discovery_url="",
+        oidc_authorization_url="",
+        oidc_token_url="",
+        oidc_userinfo_url="",
+        oidc_scopes="openid",
+        saml_enabled=False,
+        saml_display_name="",
+        saml_idp_metadata_url="",
+        saml_sp_entity_id="",
+        saml_requested_authn_context=False,
+        saml_groups_mapping_enabled=False,
+        saml_groups_auto_create=False,
+        oidc_auto_admin_new_users=False,
+        saml_auto_admin_new_users=False,
+        oidc_auto_create_users=True,
+        saml_auto_create_users=True,
+        local_auth_enabled=True,
+        registration_enabled=False,
+        allowed_domains="",
     )
 
     class _Db:
@@ -552,9 +592,17 @@ async def test_the_scheduled_refresh_retries_once_with_a_rotated_client_secret(f
     fake = FakeVault(secrets={"secret/oauth": {"secret": "new"}})
     _use(fake)
     integration = SimpleNamespace(
-        id=uuid.uuid4(), name="Acme", provider="acme", status="connected", scopes=None, extra_config_enc=None,
-        client_id_enc=encrypt_value("cid"), client_secret_enc=encrypt_value("vault://corp/secret/oauth#secret"),
-        refresh_token_enc=encrypt_value("rt"), access_token_enc=None, token_expires_at=None,
+        id=uuid.uuid4(),
+        name="Acme",
+        provider="acme",
+        status="connected",
+        scopes=None,
+        extra_config_enc=None,
+        client_id_enc=encrypt_value("cid"),
+        client_secret_enc=encrypt_value("vault://corp/secret/oauth#secret"),
+        refresh_token_enc=encrypt_value("rt"),
+        access_token_enc=None,
+        token_expires_at=None,
         token_url="https://login.example.com/token",
     )
     sent: list[str] = []
@@ -580,9 +628,17 @@ async def test_the_scheduled_refresh_retries_once_with_a_rotated_client_secret(f
 
 def _referenced_oauth_integration() -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), name="Acme", provider="acme", status="connected", scopes=None, extra_config_enc=None,
-        client_id_enc=encrypt_value("cid"), client_secret_enc=encrypt_value("vault://corp/secret/oauth#secret"),
-        refresh_token_enc=encrypt_value("rt"), access_token_enc=None, token_expires_at=None,
+        id=uuid.uuid4(),
+        name="Acme",
+        provider="acme",
+        status="connected",
+        scopes=None,
+        extra_config_enc=None,
+        client_id_enc=encrypt_value("cid"),
+        client_secret_enc=encrypt_value("vault://corp/secret/oauth#secret"),
+        refresh_token_enc=encrypt_value("rt"),
+        access_token_enc=None,
+        token_expires_at=None,
         token_url="https://login.example.com/token",
     )
 
@@ -1018,7 +1074,11 @@ def test_a_channel_bot_request_takes_a_reference_in_its_extra_config():
 
 @pytest.mark.parametrize(
     ("transport", "sent_column", "kept_column"),
-    [("streamable_http", "headers_enc", "env_enc"), ("sse", "headers_enc", "env_enc"), ("stdio", "env_enc", "headers_enc")],
+    [
+        ("streamable_http", "headers_enc", "env_enc"),
+        ("sse", "headers_enc", "env_enc"),
+        ("stdio", "env_enc", "headers_enc"),
+    ],
 )
 async def test_an_mcp_server_resolves_only_the_credentials_its_transport_sends(
     fake_redis, transport, sent_column, kept_column
@@ -1189,7 +1249,9 @@ async def test_the_audit_reads_the_whole_failure_record(fake_redis, monkeypatch)
 
 
 @pytest.mark.parametrize("after_call", [1, 2, 3])
-async def test_a_failure_recorded_while_another_field_is_cleared_stays_in_the_audit(fake_redis, monkeypatch, after_call):
+async def test_a_failure_recorded_while_another_field_is_cleared_stays_in_the_audit(
+    fake_redis, monkeypatch, after_call
+):
     """Another worker's failure may land between any two Redis calls of a clear: its index entry survives."""
     cleared = vault.SecretOwner("integration", "abc", "api_key")
     meanwhile = vault.SecretOwner("integration", "abc", "client_secret")
@@ -1354,7 +1416,9 @@ async def test_a_failover_chain_uses_the_keys_read_for_its_call(fake_redis, monk
 
 
 def _discord_bot(reference: str = "vault://corp/discord#token") -> SimpleNamespace:
-    bot = SimpleNamespace(id="66666666-6666-6666-6666-666666666666", api_key_enc=encrypt_value(reference), extra_config_enc=None)
+    bot = SimpleNamespace(
+        id="66666666-6666-6666-6666-666666666666", api_key_enc=encrypt_value(reference), extra_config_enc=None
+    )
     bot.__tablename__ = "channel_bots"
     return bot
 
@@ -2104,7 +2168,10 @@ def test_the_mcp_form_sending_its_masked_arguments_back_is_not_a_repoint():
     shown = redact_secret_args(stored)
     assert shown != stored
     srv = _mcp_server(
-        transport="stdio", command="npx", args=stored, url=None,
+        transport="stdio",
+        command="npx",
+        args=stored,
+        url=None,
         env_enc=encrypt_value(json.dumps({"TOKEN": "vault://corp/mcp#token"})),
     )
 
@@ -2238,9 +2305,7 @@ async def test_hashicorp_a_failed_login_is_not_tried_again_by_every_waiting_read
         return httpx.Response(200, json={"data": {"data": {"k": "v"}}})
 
     provider = _hashicorp(monkeypatch, handler, AUTH_METHOD="approle", ROLE_ID="role-1", SECRET_ID="sid")
-    reads = await asyncio.gather(
-        *(provider.read(f"secret/{name}") for name in ("a", "b", "c")), return_exceptions=True
-    )
+    reads = await asyncio.gather(*(provider.read(f"secret/{name}") for name in ("a", "b", "c")), return_exceptions=True)
 
     assert [type(error) for error in reads] == [VaultReadError] * 3
     assert {error.reason for error in reads} == {"unreachable"}

@@ -678,7 +678,9 @@ def pinned_language(target: Any, language: str | None) -> str | None:
     return language if takes is True else None
 
 
-def _line_request(target, line: Line, voiceover: Any, lexicon: Any, level: str, reframe: Collection[str] = ()) -> _Request:
+def _line_request(
+    target, line: Line, voiceover: Any, lexicon: Any, level: str, reframe: Collection[str] = ()
+) -> _Request:
     from app.services.video_studio import lexicon as lexicons
 
     return _request(
@@ -937,7 +939,9 @@ async def provider_lexicon(target, rules: Sequence[Any]) -> str:
             logger.debug("Provider lexicon id not read: %s", format_exception_message(exc))
             lexicon_id = ""
         if not lexicon_id:
-            lexicon_id = await target.provider.register_pronunciation_lexicon(f"xtm-one-{key.rsplit(':', 1)[-1]}", rules)
+            lexicon_id = await target.provider.register_pronunciation_lexicon(
+                f"xtm-one-{key.rsplit(':', 1)[-1]}", rules
+            )
             body = json.dumps({"id": lexicon_id, "rules": len(rules)}).encode("utf-8")
             try:
                 await file_storage.upload_to(body, name, "application/json")
@@ -1209,7 +1213,9 @@ async def preview_audio(digest: str) -> Path | None:
 
 def _trim_previews() -> None:
     try:
-        entries = sorted(((p.stat().st_mtime, p.stat().st_size, p) for p in _PREVIEW_DIR.glob("*.m4a")), key=lambda e: e[0])
+        entries = sorted(
+            ((p.stat().st_mtime, p.stat().st_size, p) for p in _PREVIEW_DIR.glob("*.m4a")), key=lambda e: e[0]
+        )
     except OSError:
         return
     total = sum(size for _mtime, size, _path in entries)

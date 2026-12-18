@@ -34,7 +34,7 @@ pytestmark = pytest.mark.chromium
 HOST = "app.localhost"
 ROWS = "".join(
     f'<div class="row" style="background: hsl({(i * 47) % 360} 45% {30 + (i * 7) % 30}%)">Row {i} - '
-    f'{"alpha beta gamma delta " * (1 + i % 4)}</div>'
+    f"{'alpha beta gamma delta ' * (1 + i % 4)}</div>"
     for i in range(100)
 )
 PAGE = f"""<!doctype html><html><head><style>
@@ -106,7 +106,9 @@ async def _record(
         )
     )
     try:
-        return await capture.record_take(script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60)
+        return await capture.record_take(
+            script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60
+        )
     except Exception as exc:
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc).lower():
             if os.environ.get("REQUIRE_CHROMIUM") == "1":
@@ -165,7 +167,9 @@ async def test_a_recorded_scroll_plays_at_30_frames_a_second(site):
         assert samples[0][1] == 0 and samples[-1][1] >= 1990
         duration = samples[-1][0] - samples[0][0]
         assert len(samples) >= 15 * duration
-        paced = scroll_pacing.pace(result.frames, result.events, workdir=workdir, fps=30, pixel_ratio=result.pixel_ratio)
+        paced = scroll_pacing.pace(
+            result.frames, result.events, workdir=workdir, fps=30, pixel_ratio=result.pixel_ratio
+        )
         [scroll] = scroll_event["scrolls"]
         assert scroll["scroller"] == "window" and scroll["still"]["top"] >= 100, "the fixed header stands still"
         moving = [t for t, top in scroll["log"] if 0 < top < scroll["log"][-1][1]]
@@ -210,14 +214,21 @@ async def test_a_scroll_given_its_seconds_lasts_them_and_is_paced_on_what_its_ke
         [logged] = scroll_event["scrolls"]
         moving = [sample[0] for sample in logged["samples"] if 0 < sample[1] < 2000]
         paced = scroll_pacing.pace(
-            result.frames, result.events, workdir=workdir, fps=30, pixel_ratio=result.pixel_ratio, painted=result.painted
+            result.frames,
+            result.events,
+            workdir=workdir,
+            fps=30,
+            pixel_ratio=result.pixel_ratio,
+            painted=result.painted,
         )
         [scroll] = scroll_event["scrolls"]
         assert scroll["paced"] and scroll["offsets"] == "painted" and scroll["painted"] < 4, scroll
         # The wheel turned on its clock over the step's 2 seconds: read on its own log, never the page's, which the
         # browser's smooth scroll of the last turn and a busy main thread carry past it.
         (began, nothing), *_turned, (ended, all_of_it) = scroll["wheel"]
-        assert (nothing, all_of_it) == (0.0, 1.0) and ended - began == pytest.approx(2.0, abs=0.2), "the wheel turned over the step's 2 seconds"
+        assert (nothing, all_of_it) == (0.0, 1.0) and ended - began == pytest.approx(2.0, abs=0.2), (
+            "the wheel turned over the step's 2 seconds"
+        )
         start, end = min(moving), max(moving)
         during = [(t, name) for t, name in paced.frames if start <= t <= end]
         assert len(during) >= 0.9 * 30 * (end - start) - 1
@@ -236,13 +247,20 @@ async def test_a_page_painting_300_ms_an_offset_scrolls_at_30_fps_and_the_save_s
         assert result.frame_size == (1600, 900)
         scroll_event = next(event for event in result.events if event["action"] == "scroll")
         paced = scroll_pacing.pace(
-            result.frames, result.events, workdir=workdir, fps=30, pixel_ratio=result.pixel_ratio, painted=result.painted
+            result.frames,
+            result.events,
+            workdir=workdir,
+            fps=30,
+            pixel_ratio=result.pixel_ratio,
+            painted=result.painted,
         )
         [scroll] = scroll_event["scrolls"]
         assert scroll["paced"] and scroll["fps"] == 30.0 and scroll["painted"] < 12, scroll
         assert "held" not in scroll and "outran" not in scroll, scroll
         (began, nothing), *_turned, (ended, all_of_it) = scroll["wheel"]
-        assert (nothing, all_of_it) == (0.0, 1.0) and ended - began == pytest.approx(2.5, abs=0.2), "the wheel turned 600 px over 2.5 s"
+        assert (nothing, all_of_it) == (0.0, 1.0) and ended - began == pytest.approx(2.5, abs=0.2), (
+            "the wheel turned 600 px over 2.5 s"
+        )
         start, end = scroll["t"]
         shown = []
         for t, name in paced.frames:
@@ -254,13 +272,29 @@ async def test_a_page_painting_300_ms_an_offset_scrolls_at_30_fps_and_the_save_s
         rested = [k for k in range(len(shown) - 1) if np.abs(shown[k][1][40:] - shown[-1][1][40:]).mean() > 0.5]
         first, last = moved[0], rested[-1] + 1
         assert shown[last][0] - shown[first][0] == pytest.approx(2.5, abs=0.4), "the wheel's 2.5 s, at its pace"
-        repeated = [shown[k][0] for k in range(first + 1, last + 1) if np.abs(shown[k][1][40:] - shown[k - 1][1][40:]).mean() <= 0.5]
+        repeated = [
+            shown[k][0]
+            for k in range(first + 1, last + 1)
+            if np.abs(shown[k][1][40:] - shown[k - 1][1][40:]).mean() <= 0.5
+        ]
         assert repeated == [], f"repeated at {repeated}: {scroll}"
         rate = scroll_pacing.take_rate(result.events, captured_frames=len(result.frames), duration=result.duration)
         assert rate.fps == 30.0 and not rate.steps and rate.seconds is None
-        assert rate.words() == f"scrolls at 30 fps ({rate.synthesised:.0f} frames a second synthesised between keyframes)"
+        assert (
+            rate.words() == f"scrolls at 30 fps ({rate.synthesised:.0f} frames a second synthesised between keyframes)"
+        )
         spec_, document, authored = _spec(True)
-        take = timeline.TakeMedia(TAKE, result.duration, 1600, 900, 1.0, 60, round(result.duration * 60), events=result.events, captured_frames=len(result.frames))
+        take = timeline.TakeMedia(
+            TAKE,
+            result.duration,
+            1600,
+            900,
+            1.0,
+            60,
+            round(result.duration * 60),
+            events=result.events,
+            captured_frames=len(result.frames),
+        )
         found = quality.content_findings(spec_, document, quality.ContentFacts(takes={TAKE: take}), authored)
         assert not [f for f in found if f.kind == "take_frame_rate"]
         assert not [f for f in found if "scrolls will step" in f.message]

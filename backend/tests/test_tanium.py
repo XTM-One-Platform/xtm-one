@@ -86,9 +86,7 @@ def test_format_question_results_keeps_rows_single_line():
             "result_sets": [
                 {
                     "columns": [{"name": "Computer Name"}, {"name": "Process"}],
-                    "rows": [
-                        {"data": [[{"text": "HOST-1"}], [{"text": "cmd.exe\r\n/c x"}]]}
-                    ],
+                    "rows": [{"data": [[{"text": "HOST-1"}], [{"text": "cmd.exe\r\n/c x"}]]}],
                     "estimated_total": 1,
                     "mr_tested": 1,
                 }
@@ -140,9 +138,7 @@ async def test_list_alerts_clamps_nonpositive_limit(monkeypatch):
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_tanium_alerts", arguments={"limit": 0})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_tanium_alerts", arguments={"limit": 0}))
     assert not result.is_error
     assert recorder.calls[0]["params"]["limit"] == 1
 
@@ -151,16 +147,12 @@ async def test_list_alerts_clamps_nonpositive_limit(monkeypatch):
 async def test_list_actions_tail_clamps_nonpositive_limit(monkeypatch):
     # `actions[-limit:]` with limit<=0 would silently fall back to the whole list
     # (actions[-0:] == actions[:]); the clamp keeps it to the most-recent action.
-    recorder = _Recorder(
-        {"data": [{"id": 1, "name": "A1"}, {"id": 2, "name": "A2"}, {"id": 3, "name": "A3"}]}
-    )
+    recorder = _Recorder({"data": [{"id": 1, "name": "A1"}, {"id": 2, "name": "A2"}, {"id": 3, "name": "A3"}]})
     monkeypatch.setattr(t, "safe_request", recorder)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_tanium_actions", arguments={"limit": 0})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_tanium_actions", arguments={"limit": 0}))
     assert not result.is_error
     assert "Found 1 action" in result.content
     assert "A3" in result.content

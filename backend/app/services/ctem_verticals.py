@@ -192,13 +192,9 @@ METHODOLOGY: dict[str, dict[str, str]] = {
     },
     VERTICAL_FIMI: {
         _SCOPING: (
-            "Information-space coverage: breadth of narratives, channels, "
-            "languages and events tracked in OpenCTI."
+            "Information-space coverage: breadth of narratives, channels, languages and events tracked in OpenCTI."
         ),
-        _DISCOVERY: (
-            "Monitoring depth: media content captured and the diversity of "
-            "channel platforms under watch."
-        ),
+        _DISCOVERY: ("Monitoring depth: media content captured and the diversity of channel platforms under watch."),
         _PRIORITIZATION: (
             "Attribution focus: the share of monitored channels attributed to a "
             "threat actor / intrusion set (vs. anonymous noise)."
@@ -207,9 +203,7 @@ METHODOLOGY: dict[str, dict[str, str]] = {
             "Corroboration: the share of channels with mapped infrastructure "
             "(publishing to domains / URLs), evidencing real operations."
         ),
-        _REMEDIATION: (
-            "Response: closure rate of FIMI incident / response cases."
-        ),
+        _REMEDIATION: ("Response: closure rate of FIMI incident / response cases."),
     },
     VERTICAL_FRAUD: {
         _SCOPING: (
@@ -228,10 +222,7 @@ METHODOLOGY: dict[str, dict[str, str]] = {
             "Confirmation: validated-malicious share of fraud indicators, proven "
             "by OpenAEV phishing simulations when connected."
         ),
-        _REMEDIATION: (
-            "Takedown velocity: closure rate of phishing / brand-abuse takedown "
-            "cases (Case-RFT)."
-        ),
+        _REMEDIATION: ("Takedown velocity: closure rate of phishing / brand-abuse takedown cases (Case-RFT)."),
     },
 }
 

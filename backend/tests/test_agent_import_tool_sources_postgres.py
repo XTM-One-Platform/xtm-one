@@ -79,12 +79,8 @@ async def _seed(sessions) -> tuple[uuid.UUID, uuid.UUID, dict[str, str]]:
         servers = {
             "own": _server("Own", user_id=importer.id),
             "company": _server("Company", user_id=None, is_company_managed=True),
-            "group": _server(
-                "Group shared", user_id=owner.id, shared_group_ids=[str(group.id)]
-            ),
-            "user": _server(
-                "User shared", user_id=owner.id, shared_user_ids=[str(importer.id)]
-            ),
+            "group": _server("Group shared", user_id=owner.id, shared_group_ids=[str(group.id)]),
+            "user": _server("User shared", user_id=owner.id, shared_user_ids=[str(importer.id)]),
             "private": _server("Private", user_id=owner.id),
             "restricted": _server(
                 "Restricted",
@@ -141,14 +137,10 @@ def _bundle(ids: dict[str, str]) -> dict:
 async def _import_as(sessions, user_id: uuid.UUID, bundle: dict):
     async with sessions() as session:
         user = await session.get(User, user_id)
-        imported = await agent_import.create_agent_from_bundle(
-            session, user=user, bundle=bundle
-        )
+        imported = await agent_import.create_agent_from_bundle(session, user=user, bundle=bundle)
         await session.commit()
     async with sessions() as session:
-        rows = await session.execute(
-            select(Assignment).where(Assignment.agent_id == imported.agent.id)
-        )
+        rows = await session.execute(select(Assignment).where(Assignment.agent_id == imported.agent.id))
         scopes = {wf.name: wf.tool_sources for wf in rows.scalars().all()}
     return imported, scopes
 

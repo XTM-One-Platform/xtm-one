@@ -20,9 +20,16 @@ from app.tools.base import CallableToolExecutor, ToolCall
 SCHEMA = {
     "data": {
         "filterKeysSchema": [
-            {"entity_type": "Malware", "filters_schema": [
-                {"filterKey": "objectLabel"}, {"filterKey": "createdBy"}, {"filterKey": "confidence"},
-                {"filterKey": "x_opencti_detection"}, {"filterKey": "x_opencti_cvss_base_score"}]}
+            {
+                "entity_type": "Malware",
+                "filters_schema": [
+                    {"filterKey": "objectLabel"},
+                    {"filterKey": "createdBy"},
+                    {"filterKey": "confidence"},
+                    {"filterKey": "x_opencti_detection"},
+                    {"filterKey": "x_opencti_cvss_base_score"},
+                ],
+            }
         ]
     }
 }
@@ -39,11 +46,17 @@ def _rejected(
     http_status: int = 500,
     message: str = UNKNOWN_KEYS,
 ) -> dict:
-    return {"errors": [{
-        "message": message,
-        "extensions": {"code": code,
-                       "data": {"http_status": http_status, "genre": "BUSINESS", "keys": list(keys)}},
-    }]}
+    return {
+        "errors": [
+            {
+                "message": message,
+                "extensions": {
+                    "code": code,
+                    "data": {"http_status": http_status, "genre": "BUSINESS", "keys": list(keys)},
+                },
+            }
+        ]
+    }
 
 
 # Code and status vary independently: the hint must not read the status (FR-002).
@@ -54,9 +67,7 @@ REJECTIONS = pytest.mark.parametrize(
 
 
 def _fg(*keys: str) -> str:
-    return json.dumps(
-        {"mode": "and", "filters": [{"key": k, "values": ["x"]} for k in keys], "filterGroups": []}
-    )
+    return json.dumps({"mode": "and", "filters": [{"key": k, "values": ["x"]} for k in keys], "filterGroups": []})
 
 
 async def _call(filters: str, *, list_answer: dict = LIST_OK, schema: dict | int = SCHEMA):
@@ -88,7 +99,9 @@ def _schema_fetches(queries: list[str]) -> int:
 @pytest.mark.asyncio
 @REJECTIONS
 async def test_rejected_keys_come_back_with_close_schema_keys(code, http_status):
-    content, queries = await _call(_fg("created_by", "labels"), list_answer=_rejected("created_by", "labels", code=code, http_status=http_status))
+    content, queries = await _call(
+        _fg("created_by", "labels"), list_answer=_rejected("created_by", "labels", code=code, http_status=http_status)
+    )
     assert code in content
     assert "created_by -> createdBy" in content
     assert "Hint:" in content
@@ -105,15 +118,23 @@ async def test_a_call_is_always_sent_and_the_schema_is_not_read_when_it_succeeds
 @pytest.mark.asyncio
 @REJECTIONS
 async def test_a_failed_schema_fetch_returns_the_original_error(code, http_status):
-    content, _ = await _call(_fg("labels"), list_answer=_rejected("labels", code=code, http_status=http_status), schema=500)
+    content, _ = await _call(
+        _fg("labels"), list_answer=_rejected("labels", code=code, http_status=http_status), schema=500
+    )
     assert code in content
     assert "Hint:" not in content
 
 
 @pytest.mark.asyncio
 async def test_other_errors_do_not_read_the_schema():
-    auth = {"errors": [{"message": "You must be logged in to do this.",
-                        "extensions": {"code": "AUTH_REQUIRED", "data": {"http_status": 401}}}]}
+    auth = {
+        "errors": [
+            {
+                "message": "You must be logged in to do this.",
+                "extensions": {"code": "AUTH_REQUIRED", "data": {"http_status": 401}},
+            }
+        ]
+    }
     content, queries = await _call(_fg("objectLabel"), list_answer=auth)
     assert "Hint:" not in content
     assert _schema_fetches(queries) == 0
@@ -169,8 +190,9 @@ async def test_a_key_with_no_close_match_gets_the_generic_hint_only(code, http_s
 @pytest.mark.asyncio
 @REJECTIONS
 async def test_a_rejection_without_keys_is_returned_untouched(code, http_status):
-    no_keys = {"errors": [{"message": UNKNOWN_KEYS,
-                           "extensions": {"code": code, "data": {"http_status": http_status}}}]}
+    no_keys = {
+        "errors": [{"message": UNKNOWN_KEYS, "extensions": {"code": code, "data": {"http_status": http_status}}}]
+    }
     content, queries = await _call(_fg("labels"), list_answer=no_keys)
     assert "Hint:" not in content
     assert _schema_fetches(queries) == 0
@@ -198,8 +220,11 @@ async def test_a_key_that_breaks_the_keys_list_is_returned_untouched(code, http_
 @pytest.mark.asyncio
 @REJECTIONS
 async def test_an_empty_schema_gives_no_hint(code, http_status):
-    content, _ = await _call(_fg("labels"), list_answer=_rejected("labels", code=code, http_status=http_status),
-                             schema={"data": {"filterKeysSchema": []}})
+    content, _ = await _call(
+        _fg("labels"),
+        list_answer=_rejected("labels", code=code, http_status=http_status),
+        schema={"data": {"filterKeysSchema": []}},
+    )
     assert code in content
     assert "Hint:" not in content
 
@@ -238,7 +263,9 @@ def test_close_keys_break_ties_by_name():
 
     available = {"aaaaaaaaaa_b_score", "zzzzzzzzzzzzzzzzzzzz_score", "aaaaaaaaaa_a_score"}
     assert _close_keys("score", available) == [
-        "aaaaaaaaaa_a_score", "aaaaaaaaaa_b_score", "zzzzzzzzzzzzzzzzzzzz_score",
+        "aaaaaaaaaa_a_score",
+        "aaaaaaaaaa_b_score",
+        "zzzzzzzzzzzzzzzzzzzz_score",
     ]
 
 

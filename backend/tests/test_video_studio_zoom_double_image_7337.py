@@ -31,7 +31,10 @@ LABELS = 40
 def _labelled(world: Image.Image):
     rng = np.random.default_rng(7337)
     width, height = world.size
-    return [(float(rng.uniform(80, width - 300)), float(rng.uniform(80, height - 80)), f"T{1000 + i} Ingress {i}") for i in range(LABELS)]
+    return [
+        (float(rng.uniform(80, width - 300)), float(rng.uniform(80, height - 80)), f"T{1000 + i} Ingress {i}")
+        for i in range(LABELS)
+    ]
 
 
 def _with_labels(tmp_path, frames, labels):
@@ -90,9 +93,15 @@ def test_a_zoom_with_fixed_size_labels_never_draws_two_keyframes_at_once(tmp_pat
         still, _boxes = scroll_pacing.standing(levels)
         zoom = scroll_pacing.register_zoom(levels[0], levels[1], [ANCHOR, centre], still)
         assert zoom is not None
-        u = (math.log(_scale(t)) - math.log(_scale(times[k]))) / (math.log(_scale(times[k + 1])) - math.log(_scale(times[k])))
-        ahead = np.asarray(scroll_pacing._drawn_under(Image.fromarray(a.astype(np.uint8)), zoom.share(-u))[0], dtype=np.float32)
-        back = np.asarray(scroll_pacing._drawn_under(Image.fromarray(b.astype(np.uint8)), zoom.share(1 - u))[0], dtype=np.float32)
+        u = (math.log(_scale(t)) - math.log(_scale(times[k]))) / (
+            math.log(_scale(times[k + 1])) - math.log(_scale(times[k]))
+        )
+        ahead = np.asarray(
+            scroll_pacing._drawn_under(Image.fromarray(a.astype(np.uint8)), zoom.share(-u))[0], dtype=np.float32
+        )
+        back = np.asarray(
+            scroll_pacing._drawn_under(Image.fromarray(b.astype(np.uint8)), zoom.share(1 - u))[0], dtype=np.float32
+        )
         near, far = (back, ahead) if u >= 0.5 else (ahead, back)
         shown = _grey(tmp_path, name)
         inner = (slice(200, -200), slice(300, -300))
@@ -154,9 +163,21 @@ def test_a_pair_not_registered_holds_the_nearer_keyframe(tmp_path, monkeypatch):
 
 
 def test_a_take_paced_by_the_old_cross_dissolve_is_named_and_a_new_one_is_not():
-    old = [{"step": 3, "action": "scroll", "scrolls": [{"t": [12.23, 13.2], "scroller": "canvas", "paced": True, "fps": 30.0, "painted": 8.7}]}]
+    old = [
+        {
+            "step": 3,
+            "action": "scroll",
+            "scrolls": [{"t": [12.23, 13.2], "scroller": "canvas", "paced": True, "fps": 30.0, "painted": 8.7}],
+        }
+    ]
     assert scroll_pacing.blended_zooms(old) == [(3, 12.23, 13.2)]
-    new = [{"step": 3, "action": "scroll", "scrolls": [{**old[0]["scrolls"][0], "synthesis": scroll_pacing.ZOOM_SYNTHESIS}]}]
+    new = [
+        {
+            "step": 3,
+            "action": "scroll",
+            "scrolls": [{**old[0]["scrolls"][0], "synthesis": scroll_pacing.ZOOM_SYNTHESIS}],
+        }
+    ]
     assert scroll_pacing.blended_zooms(new) == []
     # A window's scroll, or a zoom kept as painted, is no canvas zoom drawn between keyframes.
     window = [{"step": 1, "scrolls": [{"t": [0, 1], "scroller": "window", "paced": True}]}]

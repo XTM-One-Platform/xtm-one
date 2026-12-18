@@ -479,8 +479,24 @@ _CALLSIGN_RE = re.compile(r"^[A-Z0-9]{1,3}$")
 #: short and obvious on purpose - moderation, not a dictionary.
 _BLOCKED_CALLSIGNS: frozenset[str] = frozenset(
     {
-        "ASS", "CUM", "DIC", "DIK", "FAG", "FCK", "FKU", "FUC", "FUK", "KKK",
-        "KYS", "NAZ", "NIG", "PD", "SEX", "SS", "TIT", "VAG",
+        "ASS",
+        "CUM",
+        "DIC",
+        "DIK",
+        "FAG",
+        "FCK",
+        "FKU",
+        "FUC",
+        "FUK",
+        "KKK",
+        "KYS",
+        "NAZ",
+        "NIG",
+        "PD",
+        "SEX",
+        "SS",
+        "TIT",
+        "VAG",
     }
 )
 #: Digits read as the letters they stand in for ("A55" is "ASS").
@@ -537,9 +553,7 @@ def default_callsign(full_name: str | None, email: str | None = None) -> str:
     return FALLBACK_CALLSIGN
 
 
-def _display_callsign(
-    profile_callsign: str | None, full_name: str | None, email: str | None
-) -> str:
+def _display_callsign(profile_callsign: str | None, full_name: str | None, email: str | None) -> str:
     return profile_callsign or default_callsign(full_name, email)
 
 
@@ -585,9 +599,7 @@ async def start_session(user_id: uuid.UUID | str, *, mode: str) -> dict[str, Any
         raise
     except Exception as exc:
         logger.warning("arcade: could not start a session: %s", format_exception_message(exc))
-        raise ArcadeError(
-            "The arcade cannot record scores right now.", status_code=503
-        ) from exc
+        raise ArcadeError("The arcade cannot record scores right now.", status_code=503) from exc
     return {"session_id": session_id, **payload}
 
 
@@ -743,9 +755,7 @@ async def _profile_for_update(db: AsyncSession, user_id: uuid.UUID) -> ArcadePro
         .values(user_id=user_id, hidden=False)
         .on_conflict_do_nothing(index_elements=[ArcadeProfile.user_id])
     )
-    result = await db.execute(
-        select(ArcadeProfile).where(ArcadeProfile.user_id == user_id).with_for_update()
-    )
+    result = await db.execute(select(ArcadeProfile).where(ArcadeProfile.user_id == user_id).with_for_update())
     return result.scalar_one()
 
 
@@ -794,9 +804,7 @@ async def player_stats(db: AsyncSession, user_id: uuid.UUID) -> dict[str, int]:
     }
 
 
-def serialize_profile(
-    user: User, profile: ArcadeProfile | None, stats: dict[str, int]
-) -> dict[str, Any]:
+def serialize_profile(user: User, profile: ArcadeProfile | None, stats: dict[str, int]) -> dict[str, Any]:
     achievements = dict((profile.achievements if profile else None) or {})
     callsign = profile.callsign if profile else None
     return {
@@ -883,9 +891,7 @@ def _ranked_board(viewer_id: uuid.UUID, since: datetime | None) -> Any:
             User.email,
             ArcadeProfile.callsign,
             ArcadeProfile.achievements,
-            func.rank()
-            .over(order_by=(best.c.score.desc(), best.c.achieved_at.asc(), best.c.user_id))
-            .label("rank"),
+            func.rank().over(order_by=(best.c.score.desc(), best.c.achieved_at.asc(), best.c.user_id)).label("rank"),
             func.count().over().label("total"),
         )
         .select_from(best)
@@ -970,9 +976,7 @@ async def leaderboard(
     # One pass: the top of the board plus the viewer's own row, wherever it is.
     rows = (
         await db.execute(
-            select(ranked)
-            .where(or_(ranked.c.rank <= limit, ranked.c.user_id == viewer.id))
-            .order_by(ranked.c.rank)
+            select(ranked).where(or_(ranked.c.rank <= limit, ranked.c.user_id == viewer.id)).order_by(ranked.c.rank)
         )
     ).all()
     entries = [_entry(row, viewer.id) for row in rows if row.rank <= limit]
@@ -1010,9 +1014,7 @@ async def rank_of(db: AsyncSession, viewer: User, period: str) -> int | None:
 async def personal_best(db: AsyncSession, user_id: uuid.UUID) -> int:
     best = (
         await db.execute(
-            select(func.max(ArcadeScore.score)).where(
-                ArcadeScore.user_id == user_id, ArcadeScore.ranked.is_(True)
-            )
+            select(func.max(ArcadeScore.score)).where(ArcadeScore.user_id == user_id, ArcadeScore.ranked.is_(True))
         )
     ).scalar()
     return int(best or 0)

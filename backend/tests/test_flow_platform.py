@@ -183,7 +183,9 @@ async def test_a_deactivated_owner_refuses_the_run(monkeypatch):
 async def test_a_completed_run_answers_its_output_uncut(monkeypatch):
     output = '{"type": "bundle", "objects": []}' + " " * 5000
     seen = _patch(monkeypatch, flows=[_flow()], output=output)
-    db = _FakeDb(statuses=["running", "completed"], run=SimpleNamespace(status="completed", error=None, flow_id=_FLOW_ID))
+    db = _FakeDb(
+        statuses=["running", "completed"], run=SimpleNamespace(status="completed", error=None, flow_id=_FLOW_ID)
+    )
 
     await flow_platform.wait_for_run(db, _RUN_ID, 30)  # type: ignore[arg-type]
     result = await flow_platform.run_result(db, _RUN_ID)  # type: ignore[arg-type]
@@ -460,9 +462,7 @@ def _patch_delivery(monkeypatch, *, answer: Any, registered: bool = True) -> lis
         return httpx.Response(answer)
 
     real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(_handler), **kw)
-    )
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(_handler), **kw))
     platform = RegisteredPlatform(
         platform_identifier="opencti-1",
         platform_url="https://opencti.example",
@@ -529,9 +529,7 @@ async def test_a_delivery_is_retried_unless_the_platform_refuses_it(monkeypatch,
     import httpx
 
     _patch(monkeypatch, flows=[_flow()])
-    _patch_delivery(
-        monkeypatch, answer=httpx.ConnectError("down") if answer is None else answer, registered=registered
-    )
+    _patch_delivery(monkeypatch, answer=httpx.ConnectError("down") if answer is None else answer, registered=registered)
 
     delivery = await flow_platform.deliver_callback(_FakeDb(run=_callback_run("completed")), _RUN_ID)  # type: ignore[arg-type]
 
@@ -569,7 +567,12 @@ def test_every_path_that_ends_a_flow_run_queues_its_callback():
     import ast
     import pathlib
 
-    terminal = {"FLOW_RUN_STATUS_COMPLETED", "FLOW_RUN_STATUS_FAILED", "FLOW_RUN_STATUS_CANCELLED", "FLOW_RUN_STATUS_SKIPPED"}
+    terminal = {
+        "FLOW_RUN_STATUS_COMPLETED",
+        "FLOW_RUN_STATUS_FAILED",
+        "FLOW_RUN_STATUS_CANCELLED",
+        "FLOW_RUN_STATUS_SKIPPED",
+    }
     app_dir = pathlib.Path(flow_platform.__file__).resolve().parents[1]
     missing: list[str] = []
     found = 0

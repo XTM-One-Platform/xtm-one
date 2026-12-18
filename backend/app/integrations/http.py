@@ -146,6 +146,7 @@ def _outage_line(provider: str, retries: int) -> str:
         f"({minutes:.0f} min), {retries} retr{'y' if retries == 1 else 'ies'} made."
     )
 
+
 # Default timeout (seconds) for integration HTTP requests.
 DEFAULT_TIMEOUT = 30
 
@@ -243,9 +244,7 @@ def format_http_error(resp: httpx.Response, provider: str, action: str) -> str:
         location = resp.headers.get("location") or ""
         if location:
             detail = f"{detail + ' ' if detail else ''}Moved to: {location}"
-    return (
-        f"Error: {provider} returned HTTP {status} while trying to {action}. {detail}"
-    )
+    return f"Error: {provider} returned HTTP {status} while trying to {action}. {detail}"
 
 
 def format_network_error(exc: Exception, provider: str, action: str) -> str:
@@ -264,10 +263,7 @@ def format_network_error(exc: Exception, provider: str, action: str) -> str:
         return f"Error: {provider} request timed out while trying to {action}. The service may be slow or overloaded."
     # format_exception_message: several transport errors stringify to "" —
     # fall back to the exception class name so the reason is never empty.
-    return (
-        f"Error: {provider} request failed while trying to {action}: "
-        f"{format_exception_message(exc)}"
-    )
+    return f"Error: {provider} request failed while trying to {action}: {format_exception_message(exc)}"
 
 
 # Keys under which HubSpot reports missing scope names in 403 bodies.
@@ -484,8 +480,7 @@ def _raw_error_detail(resp: httpx.Response) -> str:
                     code = e.get("error")
                     name = e.get("name")
                     segment = " ".join(
-                        p for p in (str(code) if code else None, f"property={name}" if name else None)
-                        if p
+                        p for p in (str(code) if code else None, f"property={name}" if name else None) if p
                     )
                     if segment:
                         parts.append(segment)
@@ -569,9 +564,7 @@ def parse_compound_token(
     tuple[str, ...]
         A tuple of exactly *field_count* strings.
     """
-    parts = (
-        token.split("||", field_count - 1) if greedy_last else token.split("||")
-    )
+    parts = token.split("||", field_count - 1) if greedy_last else token.split("||")
     result: list[str] = []
     for i in range(field_count):
         if i < len(parts) and parts[i]:
@@ -735,9 +728,7 @@ def _evict_app_tokens_if_full(now: float) -> None:
     if len(_APP_TOKEN_CACHE) < _APP_TOKEN_CACHE_MAX:
         return
     # All live — evict the soonest-to-expire batch to make room.
-    victims = sorted(_APP_TOKEN_CACHE.items(), key=lambda kv: kv[1][1])[
-        : max(1, _APP_TOKEN_CACHE_MAX // 10)
-    ]
+    victims = sorted(_APP_TOKEN_CACHE.items(), key=lambda kv: kv[1][1])[: max(1, _APP_TOKEN_CACHE_MAX // 10)]
     for key, _ in victims:
         _APP_TOKEN_CACHE.pop(key, None)
 
@@ -771,9 +762,7 @@ def drop_cached_app_token(cache_key: str) -> None:
     _APP_TOKEN_CACHE.pop(cache_key, None)
 
 
-def set_cached_app_token(
-    cache_key: str, token: str, expires_in: int | None = None
-) -> None:
+def set_cached_app_token(cache_key: str, token: str, expires_in: int | None = None) -> None:
     """Cache *token* under *cache_key* until shortly before it expires.
 
     ``expires_in`` is the token lifetime in seconds as reported by the token
@@ -879,11 +868,7 @@ class RateLimiter:
         self._tokens = self._capacity
         self._updated = self._time()
         self._lock = asyncio.Lock()
-        self._sem = (
-            asyncio.Semaphore(max_concurrency)
-            if max_concurrency and max_concurrency > 0
-            else None
-        )
+        self._sem = asyncio.Semaphore(max_concurrency) if max_concurrency and max_concurrency > 0 else None
         self._in_use = 0
 
     @property
@@ -909,9 +894,7 @@ class RateLimiter:
                 now = self._time()
                 elapsed = now - self._updated
                 if elapsed > 0:
-                    self._tokens = min(
-                        self._capacity, self._tokens + elapsed * self._rate
-                    )
+                    self._tokens = min(self._capacity, self._tokens + elapsed * self._rate)
                     self._updated = now
                 if self._tokens >= 1.0 - _RATE_LIMITER_TOKEN_EPSILON:
                     self._tokens -= 1.0
@@ -920,9 +903,7 @@ class RateLimiter:
                 await self._sleep((1.0 - self._tokens) / self._rate)
 
     @asynccontextmanager
-    async def slot(
-        self, *, admit: Callable[[], None] | None = None
-    ) -> AsyncIterator[None]:
+    async def slot(self, *, admit: Callable[[], None] | None = None) -> AsyncIterator[None]:
         """Acquire one rate-limited slot for a single outbound request.
 
         When a concurrency cap is configured the semaphore slot is acquired
@@ -975,9 +956,7 @@ def _evict_rate_limiters_if_full() -> None:
     if len(_RATE_LIMITER_REGISTRY) < _RATE_LIMITER_REGISTRY_MAX:
         return
     idle = [item for item in _RATE_LIMITER_REGISTRY.items() if not item[1].in_use]
-    victims = sorted(idle, key=lambda kv: kv[1].last_refill)[
-        : max(1, _RATE_LIMITER_REGISTRY_MAX // 10)
-    ]
+    victims = sorted(idle, key=lambda kv: kv[1].last_refill)[: max(1, _RATE_LIMITER_REGISTRY_MAX // 10)]
     for key, _ in victims:
         _RATE_LIMITER_REGISTRY.pop(key, None)
 
@@ -1310,9 +1289,7 @@ async def safe_request(
             # provider-supplied delay never wake at the same instant.
             wait = random.uniform(retry_after, retry_after + cap)  # noqa: S311
             # Retry jitter for backoff; not used for secrets or security decisions.
-            if max_total_seconds is not None and (
-                time.monotonic() - started + wait > max_total_seconds
-            ):
+            if max_total_seconds is not None and (time.monotonic() - started + wait > max_total_seconds):
                 has_retries_left = False
         if (is_rate_limited or is_transient) and has_retries_left:
             _log_request_warning(
@@ -1320,11 +1297,7 @@ async def safe_request(
                 method,
                 log_path,
                 f"retry {attempt + 1}/{_RATE_LIMIT_MAX_RETRIES} in {wait:.1f}s",
-                label=(
-                    "rate limit (429)"
-                    if is_rate_limited
-                    else f"transient error ({resp.status_code})"
-                ),
+                label=("rate limit (429)" if is_rate_limited else f"transient error ({resp.status_code})"),
             )
             await asyncio.sleep(wait)
             continue
@@ -1343,14 +1316,9 @@ async def safe_request(
                 # in the log so operators can spot sustained throttling or a
                 # genuinely down upstream without crawling per-attempt lines.
                 if is_rate_limited:
-                    label = (
-                        f"rate limit exceeded after {_RATE_LIMIT_MAX_RETRIES} retries"
-                    )
+                    label = f"rate limit exceeded after {_RATE_LIMIT_MAX_RETRIES} retries"
                 elif is_transient:
-                    label = (
-                        f"transient error ({resp.status_code}) persisted "
-                        f"after {_RATE_LIMIT_MAX_RETRIES} retries"
-                    )
+                    label = f"transient error ({resp.status_code}) persisted after {_RATE_LIMIT_MAX_RETRIES} retries"
                 else:
                     label = "HTTP error"
                 _log_request_warning(provider, method, log_path, err, label=label)
@@ -1546,9 +1514,7 @@ class RefreshableHeaders(dict):
     behaviour, so nothing changes for a static-API-key integration.
     """
 
-    def __init__(
-        self, *args: Any, refresh_fn: RefreshFn | None = None, **kwargs: Any
-    ) -> None:
+    def __init__(self, *args: Any, refresh_fn: RefreshFn | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.refresh_fn = refresh_fn
         # Lazily-bound (no running loop needed at construction on 3.10+); serialises
@@ -1739,9 +1705,7 @@ class AutoRefreshClient:
         return await self._request(method, url, **kwargs)
 
     @asynccontextmanager
-    async def stream(
-        self, method: str, url: str, **kwargs: Any
-    ) -> AsyncIterator[httpx.Response]:
+    async def stream(self, method: str, url: str, **kwargs: Any) -> AsyncIterator[httpx.Response]:
         """``httpx.AsyncClient.stream`` with the same single 401/403 refresh.
 
         The body is left unread, so a download can stop at a size cap
@@ -1752,17 +1716,11 @@ class AutoRefreshClient:
         if self._client is None:
             raise RuntimeError("Use AutoRefreshClient as an async context manager.")
         headers = kwargs.setdefault("headers", self._headers)
-        sent = [
-            str(value) for key, value in (headers or {}).items() if str(key).lower() == "authorization"
-        ]
+        sent = [str(value) for key, value in (headers or {}).items() if str(key).lower() == "authorization"]
         carries_token = sent == [self._headers.get("Authorization", "")] and bool(sent[0])
         http_method = method.upper()
         async with self._client.stream(http_method, url, **kwargs) as resp:
-            if (
-                resp.status_code not in (401, 403)
-                or not carries_token
-                or not await self.refresh_once()
-            ):
+            if resp.status_code not in (401, 403) or not carries_token or not await self.refresh_once():
                 yield resp
                 return
         kwargs["headers"] = {

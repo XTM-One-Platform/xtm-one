@@ -41,8 +41,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -64,8 +63,7 @@ def upgrade() -> None:
     with op.get_context().autocommit_block():
         op.execute("SET statement_timeout = 0")
         op.execute(
-            f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_INDEX} "
-            f"ON {_TABLE} (event_type_id, (payload ->> 'memory_id'))"
+            f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_INDEX} ON {_TABLE} (event_type_id, (payload ->> 'memory_id'))"
         )
 
 

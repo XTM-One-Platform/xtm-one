@@ -101,9 +101,7 @@ def _tunnelled_ipv4(ip: IPAddress) -> tuple[ipaddress.IPv4Address, ...]:
     return ()
 
 
-def forbidden_address_reason(
-    ip: IPAddress, *, allow_private: bool = False, allow_loopback: bool = False
-) -> str | None:
+def forbidden_address_reason(ip: IPAddress, *, allow_private: bool = False, allow_loopback: bool = False) -> str | None:
     """Why *ip* is refused, or ``None`` if the policy admits it.
 
     Named classes first, so the message tells an operator which mistake they

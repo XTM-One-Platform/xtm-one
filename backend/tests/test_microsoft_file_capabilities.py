@@ -120,7 +120,9 @@ def _json(payload: Any, status: int = 200) -> Callable[[httpx.Request], httpx.Re
 
 def _listed(*files: tuple[str, int]) -> Callable[[httpx.Request], httpx.Response]:
     """A message's attachment listing, as the read-back after an attachment reads it."""
-    return _json({"value": [{"id": f"A{i}", "name": n, "size": s, "isInline": False} for i, (n, s) in enumerate(files)]})
+    return _json(
+        {"value": [{"id": f"A{i}", "name": n, "size": s, "isInline": False} for i, (n, s) in enumerate(files)]}
+    )
 
 
 # ── Drive readers: every answer carries the links ─────────────────────────
@@ -176,9 +178,7 @@ async def test_workbook_answer_carries_the_links_and_the_download_tool(graph):
     graph.on("GET", f"{base}/{{S1}}/usedRange", _json({"address": "Q3!A1:B2", "rowCount": 2, "columnCount": 2}))
     graph.on("GET", f"{base}/{{S1}}/range(address='A1:B2')", _json({"text": [["Item", "Cost"], ["Laptops", "9000"]]}))
 
-    result = await _call(
-        _executor(), "get_microsoft_site_file_content", site_id="SITE1", item_path="Budget.xlsx"
-    )
+    result = await _call(_executor(), "get_microsoft_site_file_content", site_id="SITE1", item_path="Budget.xlsx")
 
     assert "Laptops\t9000" in result.content
     assert f'download_microsoft_file(url="{_WORKBOOK["webUrl"]}")' in result.content
@@ -328,7 +328,10 @@ async def test_email_keeps_the_links_its_stripped_body_would_lose(graph):
     share = "https://contoso.sharepoint.com/:w:/s/sales/AABB?e=x&amp;at=9"
     email = _email(
         hasAttachments=False,
-        body={"contentType": "html", "content": f'<p>Plan: <a href="{share}">plan.docx</a> <a href="{share}">again</a></p>'},
+        body={
+            "contentType": "html",
+            "content": f'<p>Plan: <a href="{share}">plan.docx</a> <a href="{share}">again</a></p>',
+        },
     )
     graph.on("GET", f"/v1.0/me/messages/{MESSAGE_ID}", _json(email))
 
@@ -351,7 +354,9 @@ async def test_email_with_only_a_pasted_image_still_lists_it(graph):
     graph.on(
         "GET",
         f"/v1.0/me/messages/{MESSAGE_ID}/attachments",
-        _json({"value": [{"id": "IMG", "name": "image001.png", "contentType": "image/png", "size": 10, "isInline": True}]}),
+        _json(
+            {"value": [{"id": "IMG", "name": "image001.png", "contentType": "image/png", "size": 10, "isInline": True}]}
+        ),
     )
 
     result = await _call(_executor(), "get_microsoft_email", message_id=MESSAGE_ID)
@@ -396,7 +401,13 @@ async def test_image_attachment_reaches_the_model_as_pixels(graph):
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
     _attachment_routes(
         graph,
-        {"@odata.type": "#microsoft.graph.fileAttachment", "id": "IMG", "name": "chart.png", "contentType": "image/png", "size": len(png)},
+        {
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            "id": "IMG",
+            "name": "chart.png",
+            "contentType": "image/png",
+            "size": len(png),
+        },
         png,
     )
 
@@ -447,7 +458,13 @@ async def test_event_attachment_in_a_shared_calendar(graph):
     owner = "/v1.0/me/calendars/CAL 1/events/EV1"
     _attachment_routes(
         graph,
-        {"@odata.type": "#microsoft.graph.fileAttachment", "id": "A1", "name": "agenda.txt", "contentType": "text/plain", "size": 6},
+        {
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            "id": "A1",
+            "name": "agenda.txt",
+            "contentType": "text/plain",
+            "size": 6,
+        },
         b"Agenda",
         owner=owner,
     )
@@ -478,7 +495,13 @@ async def test_attachment_needs_exactly_one_owner(graph):
 async def test_without_persistence_the_file_is_still_registered_for_the_next_tools(graph):
     _attachment_routes(
         graph,
-        {"@odata.type": "#microsoft.graph.fileAttachment", "id": "A1", "name": "notes.txt", "contentType": "text/plain", "size": 2},
+        {
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            "id": "A1",
+            "name": "notes.txt",
+            "contentType": "text/plain",
+            "size": 2,
+        },
         b"hi",
     )
     executor = _executor()
@@ -496,7 +519,17 @@ async def test_calendar_event_lists_its_attachments(graph):
     graph.on(
         "GET",
         "/v1.0/me/events/EV1",
-        _json({"id": "EV1", "subject": "Review", "start": {}, "end": {}, "hasAttachments": True, "webLink": OUTLOOK_LINK, "body": {"contentType": "html", "content": '<a href="https://contoso.sharepoint.com/s/plan">plan</a>'}}),
+        _json(
+            {
+                "id": "EV1",
+                "subject": "Review",
+                "start": {},
+                "end": {},
+                "hasAttachments": True,
+                "webLink": OUTLOOK_LINK,
+                "body": {"contentType": "html", "content": '<a href="https://contoso.sharepoint.com/s/plan">plan</a>'},
+            }
+        ),
     )
     graph.on(
         "GET",
@@ -609,7 +642,11 @@ async def test_a_large_attachment_goes_through_an_upload_session_without_the_tok
     graph.on(
         "POST",
         "/v1.0/me/messages/DRAFT1/attachments/createUploadSession",
-        _json({"uploadUrl": "https://outlook.office.com/api/v2.0/Users('u')/Messages('d')/AttachmentSessions('s')?authtoken=t"}),
+        _json(
+            {
+                "uploadUrl": "https://outlook.office.com/api/v2.0/Users('u')/Messages('d')/AttachmentSessions('s')?authtoken=t"
+            }
+        ),
     )
     graph.on("PUT", "/api/v2.0/Users('u')/Messages('d')/AttachmentSessions('s')", _chunk)
     graph.on("GET", "/v1.0/me/messages/DRAFT1/attachments", _listed(("big.bin", 25)))
@@ -753,7 +790,11 @@ async def test_a_second_copy_of_a_file_on_the_draft_is_removed_and_inline_images
     executor.file_context = _file_context(ref)
 
     result = await _call(
-        executor, "create_microsoft_draft_email", to="bob@contoso.com", subject="s", body="b",
+        executor,
+        "create_microsoft_draft_email",
+        to="bob@contoso.com",
+        subject="s",
+        body="b",
         attachment_file_ids=[ref.file_id],
     )
 
@@ -803,14 +844,19 @@ async def test_upload_into_a_sharepoint_site_library(graph):
     graph.on(
         "PUT",
         f"/v1.0/sites/{site}/drive/root:/Reports/q3.pdf:/content",
-        _json({"id": "I1", "webUrl": "https://contoso.sharepoint.com/sites/x/q3.pdf", "@microsoft.graph.downloadUrl": DOWNLOAD_URL}, status=201),
+        _json(
+            {
+                "id": "I1",
+                "webUrl": "https://contoso.sharepoint.com/sites/x/q3.pdf",
+                "@microsoft.graph.downloadUrl": DOWNLOAD_URL,
+            },
+            status=201,
+        ),
     )
     executor = _executor()
     executor.file_context = _file_context(ref)
 
-    result = await _call(
-        executor, "upload_microsoft_drive_file", file_id=ref.file_id, folder="Reports", site_id=site
-    )
+    result = await _call(executor, "upload_microsoft_drive_file", file_id=ref.file_id, folder="Reports", site_id=site)
 
     assert "to the SharePoint site's document library folder Reports" in result.content
     assert "Web URL: https://contoso.sharepoint.com/sites/x/q3.pdf" in result.content
@@ -927,8 +973,12 @@ async def test_chat_file_is_shared_read_only_with_every_other_member_before_it_i
     saw a card they could not open. Every member but the sender is invited read-only,
     without an email, before the message is posted."""
     ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
-    item = {"id": "I1", "name": "report.pdf", "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
-            "webDavUrl": "https://contoso-my.sharepoint.com/personal/me/dav/report.pdf"}
+    item = {
+        "id": "I1",
+        "name": "report.pdf",
+        "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
+        "webDavUrl": "https://contoso-my.sharepoint.com/personal/me/dav/report.pdf",
+    }
     graph.on("PUT", "/v1.0/me/drive/root:/Microsoft Teams Chat Files/report.pdf:/content", _json(item, status=201))
     _share_routes(graph)
     graph.on("GET", "/v1.0/me/drive/items/I1", _json(item))
@@ -949,8 +999,12 @@ async def test_chat_file_is_shared_read_only_with_every_other_member_before_it_i
 @pytest.mark.asyncio
 async def test_chat_file_whose_grant_fails_is_an_error_and_posts_no_card(graph):
     ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
-    item = {"id": "I1", "name": "report.pdf", "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
-            "webUrl": "https://contoso-my.sharepoint.com/personal/me/report.pdf"}
+    item = {
+        "id": "I1",
+        "name": "report.pdf",
+        "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
+        "webUrl": "https://contoso-my.sharepoint.com/personal/me/report.pdf",
+    }
     graph.on("PUT", "/v1.0/me/drive/root:/Microsoft Teams Chat Files/report.pdf:/content", _json(item, status=201))
     _share_routes(graph, invite=_json({"error": {"code": "accessDenied", "message": "denied"}}, status=403))
     graph.on("GET", "/v1.0/me/drive/items/I1", _json(item))
@@ -967,8 +1021,12 @@ async def test_chat_file_whose_grant_fails_is_an_error_and_posts_no_card(graph):
 @pytest.mark.asyncio
 async def test_chat_file_whose_grant_is_not_read_back_names_the_member_and_posts_no_card(graph):
     ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
-    item = {"id": "I1", "name": "report.pdf", "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
-            "webUrl": "https://contoso-my.sharepoint.com/personal/me/report.pdf"}
+    item = {
+        "id": "I1",
+        "name": "report.pdf",
+        "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
+        "webUrl": "https://contoso-my.sharepoint.com/personal/me/report.pdf",
+    }
     graph.on("PUT", "/v1.0/me/drive/root:/Microsoft Teams Chat Files/report.pdf:/content", _json(item, status=201))
     _share_routes(graph, permissions=GRANTED_TO_MEMBER[:1])
     graph.on("GET", "/v1.0/me/drive/items/I1", _json(item))
@@ -1042,8 +1100,12 @@ def _logged_sends(monkeypatch) -> list[tuple[str, str, dict]]:
 async def test_a_chat_file_is_logged_as_a_message_sent_and_a_failed_one_as_failed(graph, monkeypatch):
     logged = _logged_sends(monkeypatch)
     ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
-    item = {"id": "I1", "name": "report.pdf", "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
-            "webDavUrl": "https://contoso-my.sharepoint.com/personal/me/dav/report.pdf"}
+    item = {
+        "id": "I1",
+        "name": "report.pdf",
+        "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
+        "webDavUrl": "https://contoso-my.sharepoint.com/personal/me/dav/report.pdf",
+    }
     graph.on("PUT", "/v1.0/me/drive/root:/Microsoft Teams Chat Files/report.pdf:/content", _json(item, status=201))
     _share_routes(graph)
     graph.on("GET", "/v1.0/me/drive/items/I1", _json(item))
@@ -1072,8 +1134,12 @@ async def test_a_channel_file_is_logged_as_a_channel_message_sent(graph, monkeyp
     logged = _logged_sends(monkeypatch)
     monkeypatch.setattr(ms.files, "record_teams_channel_post", AsyncMock())
     ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
-    item = {"id": "I1", "name": "report.pdf", "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
-            "webDavUrl": "https://contoso.sharepoint.com/sites/sales/dav/report.pdf"}
+    item = {
+        "id": "I1",
+        "name": "report.pdf",
+        "eTag": '"{11111111-2222-3333-4444-555555555555},1"',
+        "webDavUrl": "https://contoso.sharepoint.com/sites/sales/dav/report.pdf",
+    }
     channel = "/v1.0/teams/T1/channels/19:c@thread.tacv2"
     graph.on("GET", f"{channel}/filesFolder", _json({"id": "F1", "parentReference": {"driveId": "D1"}}))
     graph.on("PUT", "/v1.0/drives/D1/items/F1:/report.pdf:/content", _json(item, status=201))
@@ -1081,7 +1147,9 @@ async def test_a_channel_file_is_logged_as_a_channel_message_sent(graph, monkeyp
     graph.on("POST", f"{channel}/messages", _json({"id": "p1"}, status=201))
     executor = _executor()
     executor.file_context = _file_context(ref)
-    await _call(executor, "send_microsoft_channel_file", team_id="T1", channel_id="19:c@thread.tacv2", file_id=ref.file_id)
+    await _call(
+        executor, "send_microsoft_channel_file", team_id="T1", channel_id="19:c@thread.tacv2", file_id=ref.file_id
+    )
     ((provider, tool, sent),) = logged
     assert (provider, tool) == ("microsoft_teams", "send_microsoft_channel_file")
     assert sent["conversation_id"] == "19:c@thread.tacv2" and sent["conversation_type"] == "channel"
@@ -1198,14 +1266,24 @@ async def test_a_read_only_binding_withholds_the_channel_file_tool():
     names = {definition.name for definition in definitions}
     assert "send_microsoft_channel_file" not in names
     assert "list_microsoft_channel_messages" in names
-    result = await _call(executor, "send_microsoft_channel_file", team_id="T1", channel_id="19:emt@thread.tacv2", file_id="f")
+    result = await _call(
+        executor, "send_microsoft_channel_file", team_id="T1", channel_id="19:emt@thread.tacv2", file_id="f"
+    )
     assert result.is_error
     assert result.content.startswith("Refused: send_microsoft_channel_file")
 
 
 def test_teams_message_attachment_hint_names_the_download_tool():
     out = ms._teams._format_message_attachments(
-        {"attachments": [{"contentType": "reference", "contentUrl": "https://contoso.sharepoint.com/x/plan.docx", "name": "plan.docx"}]}
+        {
+            "attachments": [
+                {
+                    "contentType": "reference",
+                    "contentUrl": "https://contoso.sharepoint.com/x/plan.docx",
+                    "name": "plan.docx",
+                }
+            ]
+        }
     )
 
     assert "get_microsoft_file_by_url" in out and "download_microsoft_file" in out
@@ -1247,7 +1325,16 @@ async def test_teams_bot_download_hands_on_the_links(graph):
     graph.on(
         "GET",
         share,
-        _json({"id": "I1", "name": "roadmap.pptx", "size": 5, "file": {"mimeType": "application/octet-stream"}, "webUrl": url, "@microsoft.graph.downloadUrl": DOWNLOAD_URL}),
+        _json(
+            {
+                "id": "I1",
+                "name": "roadmap.pptx",
+                "size": 5,
+                "file": {"mimeType": "application/octet-stream"},
+                "webUrl": url,
+                "@microsoft.graph.downloadUrl": DOWNLOAD_URL,
+            }
+        ),
     )
     graph.on("GET", f"{share}/content", httpx.Response(200, content=b"bytes"))
     executor = CallableToolExecutor()
@@ -1286,7 +1373,9 @@ async def test_meeting_recording_is_streamed_kept_and_linked(graph):
     persisted = Persisted()
     video = b"\x00\x00\x00\x18ftypmp42" + b"v" * 64
     # Graph answers /content with a redirect to the pre-authenticated location.
-    _recording_routes(graph, httpx.Response(302, headers={"Location": "https://contoso.sharepoint.com/rec/standup.mp4"}))
+    _recording_routes(
+        graph, httpx.Response(302, headers={"Location": "https://contoso.sharepoint.com/rec/standup.mp4"})
+    )
     graph.on("GET", "/rec/standup.mp4", httpx.Response(200, content=video, headers={"Content-Type": "video/mp4"}))
 
     result = await _call(
@@ -1309,7 +1398,9 @@ async def test_meeting_recording_is_streamed_kept_and_linked(graph):
 async def test_a_recording_over_the_cap_is_not_downloaded_and_keeps_its_link(graph, monkeypatch):
     monkeypatch.setattr(ms.meetings, "_MS_MAX_FILE_BYTES", 1024 * 1024)
     persisted = Persisted()
-    _recording_routes(graph, httpx.Response(200, content=b"v" * (1024 * 1024 + 1), headers={"Content-Type": "video/mp4"}))
+    _recording_routes(
+        graph, httpx.Response(200, content=b"v" * (1024 * 1024 + 1), headers={"Content-Type": "video/mp4"})
+    )
 
     result = await _call(
         _executor(persist_file_fn=persisted),
@@ -1328,7 +1419,9 @@ async def test_a_recording_over_the_cap_is_not_downloaded_and_keeps_its_link(gra
 async def test_a_refused_recording_says_who_graph_serves_it_to(graph):
     _recording_routes(graph, _json({"error": {"code": "Forbidden", "message": "no"}}, status=403))
 
-    result = await _call(_executor(), "download_microsoft_meeting_recording", meeting_id="MSpMEET=", recording_id="REC1")
+    result = await _call(
+        _executor(), "download_microsoft_meeting_recording", meeting_id="MSpMEET=", recording_id="REC1"
+    )
 
     assert result.is_error
     assert "meeting organizer" in result.content and RECORDING_LINK in result.content
@@ -1336,7 +1429,11 @@ async def test_a_refused_recording_says_who_graph_serves_it_to(graph):
 
 @pytest.mark.asyncio
 async def test_the_recording_listing_names_the_download_tool(graph):
-    graph.on("GET", "/v1.0/me/onlineMeetings/M1/recordings", _json({"value": [{"id": "REC1", "recordingContentUrl": RECORDING_LINK}]}))
+    graph.on(
+        "GET",
+        "/v1.0/me/onlineMeetings/M1/recordings",
+        _json({"value": [{"id": "REC1", "recordingContentUrl": RECORDING_LINK}]}),
+    )
 
     result = await _call(_executor(), "list_microsoft_meeting_recordings", meeting_id="M1")
 
@@ -1397,8 +1494,16 @@ async def test_a_pasted_chat_image_is_kept_and_seen(graph):
     persisted = Persisted()
     png = b"\x89PNG\r\n\x1a\n" + b"p" * 32
     message = f"/v1.0/chats/{CHAT}/messages/1695"
-    graph.on("GET", f"{message}/hostedContents/HC1/$value", httpx.Response(200, content=png, headers={"Content-Type": "image/png"}))
-    graph.on("GET", message, _json({"id": "1695", "webUrl": "https://teams.microsoft.com/l/message/19:abc123@thread.v2/1695"}))
+    graph.on(
+        "GET",
+        f"{message}/hostedContents/HC1/$value",
+        httpx.Response(200, content=png, headers={"Content-Type": "image/png"}),
+    )
+    graph.on(
+        "GET",
+        message,
+        _json({"id": "1695", "webUrl": "https://teams.microsoft.com/l/message/19:abc123@thread.v2/1695"}),
+    )
 
     result = await _call(
         _executor(persist_file_fn=persisted),
@@ -1419,7 +1524,11 @@ async def test_an_oversized_pasted_image_is_refused_without_being_buffered(graph
     monkeypatch.setattr(ms.files, "_MS_MAX_FILE_BYTES", 1024 * 1024)
     persisted = Persisted()
     message = f"/v1.0/chats/{CHAT}/messages/1695"
-    graph.on("GET", f"{message}/hostedContents/HC1/$value", httpx.Response(200, content=b"p" * (1024 * 1024 + 1), headers={"Content-Type": "image/png"}))
+    graph.on(
+        "GET",
+        f"{message}/hostedContents/HC1/$value",
+        httpx.Response(200, content=b"p" * (1024 * 1024 + 1), headers={"Content-Type": "image/png"}),
+    )
 
     result = await _call(
         _executor(persist_file_fn=persisted),
@@ -1462,7 +1571,9 @@ def _pdf_ref() -> FileRef:
 @pytest.mark.asyncio
 async def test_a_new_event_invites_its_attendees_once_the_files_are_attached(graph):
     ref = _pdf_ref()
-    graph.on("POST", "/v1.0/me/events", _json({"id": "EV1", "webLink": OUTLOOK_LINK, "start": {}, "end": {}}, status=201))
+    graph.on(
+        "POST", "/v1.0/me/events", _json({"id": "EV1", "webLink": OUTLOOK_LINK, "start": {}, "end": {}}, status=201)
+    )
     graph.on("POST", "/v1.0/me/events/EV1/attachments", _json({"id": "ATT"}, status=201))
     graph.on("PATCH", "/v1.0/me/events/EV1", _json({"id": "EV1"}))
     executor = _executor()
@@ -1514,7 +1625,11 @@ async def test_a_new_event_without_files_is_created_with_its_attendees(graph):
 async def test_a_failed_attachment_leaves_the_attendees_uninvited(graph):
     ref = _pdf_ref()
     graph.on("POST", "/v1.0/me/events", _json({"id": "EV1", "start": {}, "end": {}}, status=201))
-    graph.on("POST", "/v1.0/me/events/EV1/attachments", _json({"error": {"code": "ErrorQuotaExceeded", "message": "full"}}, status=400))
+    graph.on(
+        "POST",
+        "/v1.0/me/events/EV1/attachments",
+        _json({"error": {"code": "ErrorQuotaExceeded", "message": "full"}}, status=400),
+    )
     executor = _executor()
     executor.file_context = _file_context(ref)
 
@@ -1541,7 +1656,11 @@ async def test_a_large_event_attachment_goes_through_the_events_upload_session(g
     graph.on(
         "POST",
         "/v1.0/me/events/EV1/attachments/createUploadSession",
-        _json({"uploadUrl": "https://outlook.office.com/api/v2.0/Users('u')/Events('e')/AttachmentSessions('s')?authtoken=t"}),
+        _json(
+            {
+                "uploadUrl": "https://outlook.office.com/api/v2.0/Users('u')/Events('e')/AttachmentSessions('s')?authtoken=t"
+            }
+        ),
     )
     graph.on("PUT", "/api/v2.0/Users('u')/Events('e')/AttachmentSessions('s')", _json({"nextExpectedRanges": []}))
     executor = _executor()

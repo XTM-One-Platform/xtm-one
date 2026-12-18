@@ -67,9 +67,7 @@ def test_a_sync_source_and_a_trigger_sharing_an_id_are_logged_apart(caplog):
         assert access.log_unseen_trigger_integration(
             "assignment", target, integration_id=integration_id, acting_user_id=user_id
         )
-        assert access.log_unseen_sync_source_integration(
-            target, integration_id=integration_id, acting_user_id=user_id
-        )
+        assert access.log_unseen_sync_source_integration(target, integration_id=integration_id, acting_user_id=user_id)
 
     assert len(_warnings(caplog)) == 2
 
@@ -79,9 +77,7 @@ def test_a_sync_source_and_a_trigger_sharing_an_id_are_logged_apart(caplog):
     ("source_user", "kb_user", "expected"),
     [("source", "kb", "source"), (None, "kb", "kb"), (None, None, None)],
 )
-def test_a_source_syncs_as_its_configuring_user_else_the_knowledge_base_owner(
-    source_user, kb_user, expected, spelling
-):
+def test_a_source_syncs_as_its_configuring_user_else_the_knowledge_base_owner(source_user, kb_user, expected, spelling):
     ids = {"source": uuid.uuid4(), "kb": uuid.uuid4()}
 
     def given(key):
@@ -163,16 +159,12 @@ def sync(monkeypatch):
     monkeypatch.setattr(kb_sync_scheduler, "_run_sync_in_isolated_session", _run)
     monkeypatch.setattr(access.TriggerIntegrationVisibility, "hides", _hides)
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", _log)
-    monkeypatch.setattr(
-        "app.core.redis.redis_client", AsyncMock(return_value=SimpleNamespace(publish=AsyncMock()))
-    )
+    monkeypatch.setattr("app.core.redis.redis_client", AsyncMock(return_value=SimpleNamespace(publish=AsyncMock())))
     return record
 
 
 @pytest.mark.parametrize("run_by", ["schedule", "sync_now_by_someone_else"])
-async def test_every_sync_reads_through_the_bound_integration_and_names_a_user_who_cannot_see_it(
-    sync, caplog, run_by
-):
+async def test_every_sync_reads_through_the_bound_integration_and_names_a_user_who_cannot_see_it(sync, caplog, run_by):
     source = _source()
     kb = _knowledge_base(source, owner=uuid.uuid4())
     running_user = str(source.user_id) if run_by == "schedule" else str(uuid.uuid4())
@@ -265,9 +257,7 @@ async def test_the_audit_lists_each_source_whose_user_cannot_see_its_integration
     [(2, [("access.kb_sync_source_integrations_visible", "access", "pass")]), (0, [])],
     ids=["bound_sources", "none_bound"],
 )
-async def test_the_audit_passes_when_every_bound_source_syncs_as_a_user_who_can_see_it(
-    monkeypatch, checked, expected
-):
+async def test_the_audit_passes_when_every_bound_source_syncs_as_a_user_who_can_see_it(monkeypatch, checked, expected):
     _visibility(monkeypatch, checked=checked, unseen=[])
     findings: list[security_audit.AuditFinding] = []
 

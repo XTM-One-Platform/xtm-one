@@ -147,28 +147,52 @@ class CopyPath:
 
 
 COPY_PATHS = [
-    CopyPath("agent duplicate", Agent, "/api/v1/agents/{id}/duplicate", prefix="Copy of ",
-             source={"persona": "p"}),
-    CopyPath("evaluation copy", Evaluation, "/api/v1/evaluations/{id}/copy", prefix="Copy of ",
-             by_admin=True),
+    CopyPath("agent duplicate", Agent, "/api/v1/agents/{id}/duplicate", prefix="Copy of ", source={"persona": "p"}),
+    CopyPath("evaluation copy", Evaluation, "/api/v1/evaluations/{id}/copy", prefix="Copy of ", by_admin=True),
     CopyPath("flow duplicate", Flow, "/api/v1/flows/{id}/duplicate", suffix=" (copy)"),
-    CopyPath("presentation duplicate", Presentation, "/api/v1/presentations/{id}/duplicate",
-             prefix="Copy of ", column="title"),
-    CopyPath("template duplicate", TemplateContainer, "/api/v1/template-containers/{id}/duplicate",
-             suffix=" (copy)"),
-    CopyPath("catalog agent", Agent, "/api/v1/public/catalog/agents/{id}/add", suffix=" (copy)",
-             source={"persona": "p", "is_public_catalog": True, "is_company_managed": True}),
-    CopyPath("catalog prompt", Prompt, "/api/v1/public/catalog/prompts/{id}/add", suffix=" (copy)",
-             source={"content": "c", "is_public_catalog": True, "is_company_managed": True}),
-    CopyPath("catalog skill", AgentSkill, "/api/v1/public/catalog/skills/{id}/add", suffix=" (copy)",
-             source={"content": "c", "is_public_catalog": True, "is_company_managed": True}),
-    CopyPath("catalog MCP server", MCPServer, "/api/v1/public/catalog/mcp-servers/{id}/add",
-             suffix=" (copy)",
-             source={"transport": "stdio", "command": "docs", "is_public_catalog": True,
-                     "is_company_managed": True}),
-    CopyPath("catalog custom tool", CustomTool, "/api/v1/public/catalog/custom-tools/{id}/add",
-             suffix=" (copy)",
-             source={"js_function": "return 1;", "is_public_catalog": True, "is_company_managed": True}),
+    CopyPath(
+        "presentation duplicate",
+        Presentation,
+        "/api/v1/presentations/{id}/duplicate",
+        prefix="Copy of ",
+        column="title",
+    ),
+    CopyPath("template duplicate", TemplateContainer, "/api/v1/template-containers/{id}/duplicate", suffix=" (copy)"),
+    CopyPath(
+        "catalog agent",
+        Agent,
+        "/api/v1/public/catalog/agents/{id}/add",
+        suffix=" (copy)",
+        source={"persona": "p", "is_public_catalog": True, "is_company_managed": True},
+    ),
+    CopyPath(
+        "catalog prompt",
+        Prompt,
+        "/api/v1/public/catalog/prompts/{id}/add",
+        suffix=" (copy)",
+        source={"content": "c", "is_public_catalog": True, "is_company_managed": True},
+    ),
+    CopyPath(
+        "catalog skill",
+        AgentSkill,
+        "/api/v1/public/catalog/skills/{id}/add",
+        suffix=" (copy)",
+        source={"content": "c", "is_public_catalog": True, "is_company_managed": True},
+    ),
+    CopyPath(
+        "catalog MCP server",
+        MCPServer,
+        "/api/v1/public/catalog/mcp-servers/{id}/add",
+        suffix=" (copy)",
+        source={"transport": "stdio", "command": "docs", "is_public_catalog": True, "is_company_managed": True},
+    ),
+    CopyPath(
+        "catalog custom tool",
+        CustomTool,
+        "/api/v1/public/catalog/custom-tools/{id}/add",
+        suffix=" (copy)",
+        source={"js_function": "return 1;", "is_public_catalog": True, "is_company_managed": True},
+    ),
 ]
 
 
@@ -280,9 +304,7 @@ async def _import(client: httpx.AsyncClient, route: str, bundle: dict) -> httpx.
         upload = ("agent.yaml", text, "application/yaml")
         return await client.post("/api/v1/agents/import-file", files={"file": upload})
     assert route == "confirm"
-    return await client.post(
-        "/api/v1/agents/import/confirm", json={"bundle": {"export_type": "agent", **bundle}}
-    )
+    return await client.post("/api/v1/agents/import/confirm", json={"bundle": {"export_type": "agent", **bundle}})
 
 
 async def _written(sessions: async_sessionmaker) -> dict[str, int]:
@@ -330,13 +352,21 @@ def _fitting_bundle() -> dict:
         "variables": [{"id": str(uuid.uuid4()), "name": "TOKEN", "value": 12345, "is_secret": True}],
         "custom_tools": [{"name": "Lookup", "icon_url": "u" * limit(CustomTool, "icon_url")}],
         "mcp_servers": [
-            {"name": "Docs", "transport": "t" * limit(MCPServer, "transport"),
-             "command": "c" * limit(MCPServer, "command")}
+            {
+                "name": "Docs",
+                "transport": "t" * limit(MCPServer, "transport"),
+                "command": "c" * limit(MCPServer, "command"),
+            }
         ],
         "prompts": [{"name": "Weekly", "content": "Summarise."}],
         "assignments": [
-            {"name": "Digest", "prompt": "Go.", "description": "", "activation_prompt": None,
-             "delay": "1" * (limit(Assignment, "delay") - 1) + "m"}
+            {
+                "name": "Digest",
+                "prompt": "Go.",
+                "description": "",
+                "activation_prompt": None,
+                "delay": "1" * (limit(Assignment, "delay") - 1) + "m",
+            }
         ],
     }
 
@@ -358,11 +388,14 @@ async def test_import_keeps_every_value_its_column_takes(route):
         # No provider lists any model here, so the catalog check is skipped
         # and a model that fits is kept.
         assert (agent.name, agent.icon, agent.llm_model) == (
-            bundle["agent"]["name"], bundle["agent"]["icon"], bundle["agent"]["llm_model"]
+            bundle["agent"]["name"],
+            bundle["agent"]["icon"],
+            bundle["agent"]["llm_model"],
         )
         assert tool.icon_url == bundle["custom_tools"][0]["icon_url"]
         assert (server.transport, server.command) == (
-            bundle["mcp_servers"][0]["transport"], bundle["mcp_servers"][0]["command"]
+            bundle["mcp_servers"][0]["transport"],
+            bundle["mcp_servers"][0]["command"],
         )
 
 
@@ -375,8 +408,13 @@ async def test_import_drops_a_model_its_column_cannot_hold(route, key):
     imports, so refusing it would break that import."""
     bundle = {
         "version": 3,
-        "agent": {"name": "Imported agent", "persona": "p", "llm_provider": "anthropic",
-                  "llm_model": "claude", key: "m" * (Agent.__table__.c[key].type.length + 1)},
+        "agent": {
+            "name": "Imported agent",
+            "persona": "p",
+            "llm_provider": "anthropic",
+            "llm_model": "claude",
+            key: "m" * (Agent.__table__.c[key].type.length + 1),
+        },
     }
     async with _temp_database("import_len") as sessions:
         user, _admin = await _users(sessions)
@@ -388,10 +426,7 @@ async def test_import_drops_a_model_its_column_cannot_hold(route, key):
             agent = (await db.execute(select(Agent))).scalar_one()
         assert (agent.llm_provider, agent.llm_model) == (None, None)
         if route != "json":  # the JSON body route answers the agent alone
-            assert any(
-                w.startswith("The model override was not imported: ")
-                for w in response.json()["warnings"]
-            )
+            assert any(w.startswith("The model override was not imported: ") for w in response.json()["warnings"])
 
 
 @pytest.mark.asyncio
@@ -416,8 +451,7 @@ async def test_a_model_the_catalog_drops_keeps_its_warning(route):
 
         assert response.status_code == 201, response.text
         assert (
-            f"The model '{model}' is not available to you on this platform; the imported "
-            "agent uses the default model."
+            f"The model '{model}' is not available to you on this platform; the imported agent uses the default model."
         ) in response.json()["warnings"]
 
 

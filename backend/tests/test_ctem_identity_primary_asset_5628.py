@@ -58,9 +58,7 @@ def test_an_account_of_an_owned_domain_takes_the_owned_domain_criticality() -> N
 
 
 def test_an_owned_domain_below_the_minimum_fails_on_a_real_value() -> None:
-    decision = gate.decide(
-        _profile(identity_criticality="low"), _facts("identity", "jdoe@corp.example"), today=TODAY
-    )
+    decision = gate.decide(_profile(identity_criticality="low"), _facts("identity", "jdoe@corp.example"), today=TODAY)
     check = _check(decision)
     assert check is not None and check["value"] == "low" and check["passed"] is False
     assert decision.outcome == "watchlist"
@@ -68,9 +66,7 @@ def test_an_owned_domain_below_the_minimum_fails_on_a_real_value() -> None:
 
 
 def test_a_primary_asset_the_account_reaches_wins_over_the_owned_domain() -> None:
-    decision = gate.decide(
-        _profile(), _facts("identity", "jdoe@corp.example", assets=["Acme Hosting"]), today=TODAY
-    )
+    decision = gate.decide(_profile(), _facts("identity", "jdoe@corp.example", assets=["Acme Hosting"]), today=TODAY)
     check = _check(decision)
     assert check is not None
     assert check["value"] == "critical"

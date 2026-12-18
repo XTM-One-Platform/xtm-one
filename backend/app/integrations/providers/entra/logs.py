@@ -39,9 +39,7 @@ def _normalize_iso8601(value: str, field: str) -> str:
     try:
         parsed = datetime.fromisoformat(raw)
     except ValueError as exc:
-        raise ValueError(
-            f"{field} must be an ISO 8601 timestamp like 2026-06-01T00:00:00Z."
-        ) from exc
+        raise ValueError(f"{field} must be an ISO 8601 timestamp like 2026-06-01T00:00:00Z.") from exc
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -97,11 +95,7 @@ def _target_name(t: dict[str, Any]) -> str:
 def _fmt_audit(a: dict[str, Any]) -> str:
     initiator = a.get("initiatedBy", {}) or {}
     actor = initiator.get("user", {}) or initiator.get("app", {}) or {}
-    who = (
-        actor.get("userPrincipalName")
-        or actor.get("displayName")
-        or "system"
-    )
+    who = actor.get("userPrincipalName") or actor.get("displayName") or "system"
     targets = [t for t in (a.get("targetResources", []) or []) if isinstance(t, dict)]
     target = _target_name(targets[0]) if targets else "?"
     if len(targets) > 1:
@@ -113,9 +107,7 @@ def _fmt_audit(a: dict[str, Any]) -> str:
     )
 
 
-def register(
-    client: EntraClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     src = "integration:entra"
 
     async def list_entra_signin_logs(
@@ -128,15 +120,11 @@ def register(
         skiptoken: str = "",
     ) -> str:
         try:
-            filters = [
-                _date_range_filter(start_date, end_date, field=_SIGNIN_DATE_FIELD)
-            ]
+            filters = [_date_range_filter(start_date, end_date, field=_SIGNIN_DATE_FIELD)]
         except ValueError as exc:
             return f"Error: {exc}"
         if user_principal_name:
-            filters.append(
-                f"userPrincipalName eq '{odata_quote(user_principal_name)}'"
-            )
+            filters.append(f"userPrincipalName eq '{odata_quote(user_principal_name)}'")
         if app_display_name:
             filters.append(f"appDisplayName eq '{odata_quote(app_display_name)}'")
         if status == "failure":
@@ -171,19 +159,13 @@ def register(
         skiptoken: str = "",
     ) -> str:
         try:
-            filters = [
-                _date_range_filter(
-                    start_date, end_date, default_days=30, field=_AUDIT_DATE_FIELD
-                )
-            ]
+            filters = [_date_range_filter(start_date, end_date, default_days=30, field=_AUDIT_DATE_FIELD)]
         except ValueError as exc:
             return f"Error: {exc}"
         if activity:
             filters.append(f"activityDisplayName eq '{odata_quote(activity)}'")
         if initiated_by:
-            filters.append(
-                f"initiatedBy/user/userPrincipalName eq '{odata_quote(initiated_by)}'"
-            )
+            filters.append(f"initiatedBy/user/userPrincipalName eq '{odata_quote(initiated_by)}'")
         params: dict[str, Any] = {"$filter": " and ".join(filters)}
         if skiptoken:
             params["$skiptoken"] = skiptoken

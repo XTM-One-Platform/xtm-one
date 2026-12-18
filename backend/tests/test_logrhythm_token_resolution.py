@@ -76,9 +76,7 @@ def _resolve(monkeypatch):
         if extra is None:
             integ = _FakeIntegration(extra_config_enc=None)
         else:
-            monkeypatch.setattr(
-                integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-            )
+            monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
 
             async def _reveal_extra(_integ, _e=extra):
                 return dict(_e)

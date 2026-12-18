@@ -130,9 +130,7 @@ def test_stored_selection_with_legacy_key_stays_inert():
     assert LEGACY_KEY not in reduced, "but Stage 1 never lets one reach Stage 2"
 
     # The realistic path: Stage 1 output is what Stage 2 receives.
-    headline = combine_headline(
-        {k: m.value for k, m in reduced.items()}, [LEGACY_KEY, PERF_LOWER]
-    )
+    headline = combine_headline({k: m.value for k, m in reduced.items()}, [LEGACY_KEY, PERF_LOWER])
     assert headline.contributing_keys == [PERF_LOWER]
     assert LEGACY_KEY not in headline.contributing_keys
 
@@ -373,9 +371,7 @@ def test_the_api_refuses_a_negative_performance_tolerance():
 
 def test_a_metric_without_direction_contributes_to_no_run():
     a, b = _rid(), _rid()
-    out = normalise_across_runs(
-        {a: _agg(PERF_LOWER, 1.0, None), b: _agg(PERF_LOWER, 2.0, None)}
-    )
+    out = normalise_across_runs({a: _agg(PERF_LOWER, 1.0, None), b: _agg(PERF_LOWER, 2.0, None)})
     assert out == {}
 
 
@@ -460,9 +456,7 @@ def test_an_unavailable_metric_is_reported_as_not_applicable():
 
 def test_an_invalid_metric_is_reported_as_failed():
     run = _rid()
-    out = classify_exclusions(
-        selection=["b"], available=set(), statuses_by_run={run: {"b": "invalid"}}
-    )
+    out = classify_exclusions(selection=["b"], available=set(), statuses_by_run={run: {"b": "invalid"}})
     assert out[0].reason == REASON_FAILED
 
 
@@ -531,9 +525,7 @@ def test_family_check_does_not_override_an_observed_status():
 
 def test_no_family_given_falls_back_to_the_blob_absent_default():
     """Omitting ``family`` (existing callers, older code paths) must be unchanged."""
-    out = classify_exclusions(
-        selection=["stix.entity_prf"], available=set(), statuses_by_run={}
-    )
+    out = classify_exclusions(selection=["stix.entity_prf"], available=set(), statuses_by_run={})
     assert out[0].reason == REASON_FAILED
 
 
@@ -641,21 +633,13 @@ async def _seed_judge_off_run(
             # `evaluation_results.score` is NOT NULL, so a judge-off entry stores 0.0
             # here. The headline ignores this column; averaging it reads "0 everywhere".
             score=0.0,
-            execution_anomaly_kind=(anomaly_kinds or [])[i]
-            if anomaly_kinds and i < len(anomaly_kinds)
-            else None,
-            execution_details=(details or [])[i]
-            if details and i < len(details)
-            else None,
+            execution_anomaly_kind=(anomaly_kinds or [])[i] if anomaly_kinds and i < len(anomaly_kinds) else None,
+            execution_details=(details or [])[i] if details and i < len(details) else None,
         )
         session.add(result)
         await session.flush()
         for key, value in metrics.items():
-            session.add(
-                EvaluationMetric(
-                    run_id=run.id, result_id=result.id, key=key, value=value
-                )
-            )
+            session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key=key, value=value))
     await session.flush()
     return evaluation, run
 
@@ -697,9 +681,7 @@ async def test_a_lower_is_better_quality_metric_is_flipped_before_it_contributes
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            evaluation, run = await _seed_judge_off_run(
-                session, [{QUALITY_FLIPPED: 10.0}, {QUALITY_FLIPPED: 10.0}]
-            )
+            evaluation, run = await _seed_judge_off_run(session, [{QUALITY_FLIPPED: 10.0}, {QUALITY_FLIPPED: 10.0}])
             headline = await compute_quality_headline(session, run.id, evaluation)
         # a loss of 10 out of 100 is *good* -> 90, not 10.
         assert headline.value == pytest.approx(90.0, abs=0.01)
@@ -715,7 +697,8 @@ async def test_a_run_with_no_family_metrics_is_not_applicable_not_zero():
     try:
         async with sessionmaker() as session:
             evaluation, run = await _seed_judge_off_run(
-                session, [{"ttft_seconds": 1.2}]  # legacy execution key only
+                session,
+                [{"ttft_seconds": 1.2}],  # legacy execution key only
             )
             headline = await compute_quality_headline(session, run.id, evaluation)
         assert headline.value is None
@@ -737,9 +720,7 @@ async def test_a_run_with_no_family_metrics_is_not_applicable_not_zero():
     ],
     ids=["confirmation-seeking-counts", "transient-error-excluded"],
 )
-async def test_an_anomalous_entry_counts_toward_the_headline_only_when_confirmation_seeking(
-    anomaly_kind, expected
-):
+async def test_an_anomalous_entry_counts_toward_the_headline_only_when_confirmation_seeking(anomaly_kind, expected):
     """Anomaly exclusion before reduction matches the judge aggregate."""
     sessionmaker, cleanup = await _make_db()
     try:
@@ -787,18 +768,14 @@ async def test_confirmation_seeking_entry_counts_in_the_multi_run_status_reader(
                 agent_output="",
                 score=0.0,
                 execution_anomaly_kind="confirmation_seeking",
-                execution_details={
-                    "metric_results": {QUALITY_HIGHER: {"status": "scored"}}
-                },
+                execution_details={"metric_results": {QUALITY_HIGHER: {"status": "scored"}}},
             )
             transient_result = EvaluationResult(
                 run_id=run2.id,
                 agent_output="",
                 score=0.0,
                 execution_anomaly_kind="transient_error",
-                execution_details={
-                    "metric_results": {QUALITY_HIGHER: {"status": "scored"}}
-                },
+                execution_details={"metric_results": {QUALITY_HIGHER: {"status": "scored"}}},
             )
             session.add_all([confirm_result, transient_result])
             await session.flush()
@@ -833,9 +810,7 @@ async def test_a_selected_but_unavailable_metric_is_disclosed_with_a_reason():
             headline = await compute_quality_headline(session, run.id, evaluation)
 
         assert headline.contributing_keys == [QUALITY_HIGHER]
-        assert [(e.key, e.reason) for e in headline.excluded] == [
-            (QUALITY_SECOND, REASON_NOT_APPLICABLE)
-        ]
+        assert [(e.key, e.reason) for e in headline.excluded] == [(QUALITY_SECOND, REASON_NOT_APPLICABLE)]
     finally:
         await cleanup()
 
@@ -932,11 +907,7 @@ async def _seed_performance_runs(
             for key, value in metrics.items():
                 # A pooled metric's run value comes from its entries' counts:
                 # counts whose ratio is the seeded value, so a one-entry run reads it back.
-                counts = (
-                    (round(value * 1000), 1000)
-                    if is_pooled_key(key)
-                    else (None, None)
-                )
+                counts = (round(value * 1000), 1000) if is_pooled_key(key) else (None, None)
                 session.add(
                     EvaluationMetric(
                         run_id=run.id,
@@ -1001,14 +972,10 @@ async def test_performance_headlines_cost_the_same_whatever_the_run_count():
                 )
                 await session.commit()
                 with _QueryCounter(session) as counter:
-                    await compute_performance_headlines(
-                        session, evaluation, [r.id for r in runs]
-                    )
+                    await compute_performance_headlines(session, evaluation, [r.id for r in runs])
                 counts[run_count] = counter.count
 
-        assert counts[2] == counts[8], (
-            f"Stage-1 fetch still scales with run count: {counts}"
-        )
+        assert counts[2] == counts[8], f"Stage-1 fetch still scales with run count: {counts}"
     finally:
         await cleanup()
 
@@ -1033,21 +1000,14 @@ async def test_the_exclusion_status_pass_also_costs_the_same_whatever_the_run_co
                     [[{PERF_LOWER: 1.0 + r}] for r in range(run_count)],
                     # A selected key that never scored, so exclusions must be classified.
                     selection=[PERF_LOWER, "performance.tokens.total"],
-                    details=[
-                        [{"metric_results": {PERF_LOWER: {"status": "scored"}}}]
-                        for _ in range(run_count)
-                    ],
+                    details=[[{"metric_results": {PERF_LOWER: {"status": "scored"}}}] for _ in range(run_count)],
                 )
                 await session.commit()
                 with _QueryCounter(session) as counter:
-                    await compute_performance_headlines(
-                        session, evaluation, [r.id for r in runs]
-                    )
+                    await compute_performance_headlines(session, evaluation, [r.id for r in runs])
                 counts[run_count] = counter.count
 
-        assert counts[2] == counts[8], (
-            f"Status pass still scales with run count: {counts}"
-        )
+        assert counts[2] == counts[8], f"Status pass still scales with run count: {counts}"
     finally:
         await cleanup()
 
@@ -1060,9 +1020,7 @@ async def test_the_exclusion_status_pass_also_costs_the_same_whatever_the_run_co
 @pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("run_count", [2, 6])
-async def test_coalesced_performance_pass_runs_exactly_once_per_batch(
-    monkeypatch, run_count
-):
+async def test_coalesced_performance_pass_runs_exactly_once_per_batch(monkeypatch, run_count):
     """A re-score batch runs the shared Overall Performance pass exactly once.
 
     Drives the real ``execute_rescore_runs``, the entry point of bulk and single
@@ -1104,9 +1062,7 @@ async def test_coalesced_performance_pass_runs_exactly_once_per_batch(
             _counting_recompute,
         )
 
-        await execute_rescore_runs(
-            run_ids, previous_statuses=dict.fromkeys(run_ids, "completed")
-        )
+        await execute_rescore_runs(run_ids, previous_statuses=dict.fromkeys(run_ids, "completed"))
 
         assert call_count == 1, (
             f"a {run_count}-run batch must trigger exactly one shared "
@@ -1115,13 +1071,7 @@ async def test_coalesced_performance_pass_runs_exactly_once_per_batch(
 
         async with sessionmaker() as session:
             rows = (
-                (
-                    await session.execute(
-                        select(EvaluationRun).where(
-                            EvaluationRun.id.in_([r.id for r in runs])
-                        )
-                    )
-                )
+                (await session.execute(select(EvaluationRun).where(EvaluationRun.id.in_([r.id for r in runs]))))
                 .scalars()
                 .all()
             )
@@ -1155,9 +1105,7 @@ async def test_execute_rescore_runs_skips_the_shared_pass_when_every_run_ends_ca
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            _evaluation, runs = await _seed_performance_runs(
-                session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 2.0}]]
-            )
+            _evaluation, runs = await _seed_performance_runs(session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 2.0}]])
             for run in runs:
                 # Cancelled before the batch's turn comes up, e.g. a bulk cancel
                 # racing the dispatch.
@@ -1167,19 +1115,11 @@ async def test_execute_rescore_runs_skips_the_shared_pass_when_every_run_ends_ca
 
         monkeypatch.setattr("app.core.database.async_session", sessionmaker)
 
-        await execute_rescore_runs(
-            run_ids, previous_statuses=dict.fromkeys(run_ids, "completed")
-        )
+        await execute_rescore_runs(run_ids, previous_statuses=dict.fromkeys(run_ids, "completed"))
 
         async with sessionmaker() as session:
             rows = (
-                (
-                    await session.execute(
-                        select(EvaluationRun).where(
-                            EvaluationRun.id.in_([r.id for r in runs])
-                        )
-                    )
-                )
+                (await session.execute(select(EvaluationRun).where(EvaluationRun.id.in_([r.id for r in runs]))))
                 .scalars()
                 .all()
             )
@@ -1209,9 +1149,7 @@ async def test_execute_rescore_runs_skips_the_shared_pass_when_every_run_fails(
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            _evaluation, runs = await _seed_performance_runs(
-                session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 2.0}]]
-            )
+            _evaluation, runs = await _seed_performance_runs(session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 2.0}]])
             for run in runs:
                 # Dispatched this attempt, unlike the cancelled case above, which
                 # never reaches ``rescore_run``.
@@ -1224,34 +1162,22 @@ async def test_execute_rescore_runs_skips_the_shared_pass_when_every_run_fails(
         from app.services import evaluation_engine
 
         shared_pass = AsyncMock()
-        monkeypatch.setattr(
-            evaluation_engine, "_recompute_shared_performance_basis", shared_pass
-        )
+        monkeypatch.setattr(evaluation_engine, "_recompute_shared_performance_basis", shared_pass)
 
         async def _rescore_run_always_raises(_session, _run_id, **_kwargs):
             raise ValueError("no_predictions")
 
-        monkeypatch.setattr(
-            evaluation_engine, "rescore_run", _rescore_run_always_raises
-        )
+        monkeypatch.setattr(evaluation_engine, "rescore_run", _rescore_run_always_raises)
         monkeypatch.setattr("app.core.database.async_session", sessionmaker)
 
         # Runs that had failed before this rescore, which fails them again.
-        await execute_rescore_runs(
-            run_ids, previous_statuses=dict.fromkeys(run_ids, "failed")
-        )
+        await execute_rescore_runs(run_ids, previous_statuses=dict.fromkeys(run_ids, "failed"))
 
         shared_pass.assert_not_awaited()
 
         async with sessionmaker() as session:
             rows = (
-                (
-                    await session.execute(
-                        select(EvaluationRun).where(
-                            EvaluationRun.id.in_([r.id for r in runs])
-                        )
-                    )
-                )
+                (await session.execute(select(EvaluationRun).where(EvaluationRun.id.in_([r.id for r in runs]))))
                 .scalars()
                 .all()
             )
@@ -1301,9 +1227,7 @@ async def test_a_cancelled_run_is_excluded_from_its_siblings_shared_basis(
 
         monkeypatch.setattr("app.core.database.async_session", sessionmaker)
 
-        await execute_rescore_runs(
-            run_ids, previous_statuses=dict.fromkeys(run_ids, "completed")
-        )
+        await execute_rescore_runs(run_ids, previous_statuses=dict.fromkeys(run_ids, "completed"))
 
         async with sessionmaker() as session:
             after_cancelled = await session.get(EvaluationRun, cancelled_run.id)
@@ -1346,9 +1270,7 @@ async def test_is_rescore_pending_reflects_the_batchs_own_orchestration_executio
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            _evaluation, runs = await _seed_performance_runs(
-                session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 2.0}]]
-            )
+            _evaluation, runs = await _seed_performance_runs(session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 2.0}]])
             run, sibling = runs
             run.status = "completed"
             sibling.status = "completed"
@@ -1405,13 +1327,9 @@ async def test_a_stringified_run_id_cannot_silently_lose_its_rows():
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            _, runs = await _seed_performance_runs(
-                session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]]
-            )
+            _, runs = await _seed_performance_runs(session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]])
             await session.commit()
-            aggregates = await aggregate_metrics_by_run(
-                session, [str(r.id) for r in runs]
-            )
+            aggregates = await aggregate_metrics_by_run(session, [str(r.id) for r in runs])
 
         assert [aggregates[str(r.id)][PERF_LOWER].value for r in runs] == [1.0, 4.0]
     finally:
@@ -1447,15 +1365,12 @@ _PIN_DETAILS = [
         (
             None,
             None,
-            [[(PERF_HIGHER, REASON_MISSING_FROM_OTHER_RUNS)]] * 2
-            + [[(PERF_HIGHER, REASON_FAILED)]],
+            [[(PERF_HIGHER, REASON_MISSING_FROM_OTHER_RUNS)]] * 2 + [[(PERF_HIGHER, REASON_FAILED)]],
         ),
     ],
     ids=["with-selection-and-disclosure", "no-selection-no-details"],
 )
-async def test_batching_leaves_every_headline_value_untouched(
-    selection, details, expected_excluded
-):
+async def test_batching_leaves_every_headline_value_untouched(selection, details, expected_excluded):
     """Batching changes the fetch, never the arithmetic.
 
     The values were captured before batching. Covers both directions, a run with several
@@ -1486,25 +1401,13 @@ async def test_batching_leaves_every_headline_value_untouched(
                 details=details,
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
-        values = [
-            headlines[r.id].value if headlines.get(r.id) else None for r in runs
-        ]
-        keys = [
-            headlines[r.id].contributing_keys if headlines.get(r.id) else None
-            for r in runs
-        ]
-        counts = [
-            headlines[r.id].entry_counts if headlines.get(r.id) else None for r in runs
-        ]
+        values = [headlines[r.id].value if headlines.get(r.id) else None for r in runs]
+        keys = [headlines[r.id].contributing_keys if headlines.get(r.id) else None for r in runs]
+        counts = [headlines[r.id].entry_counts if headlines.get(r.id) else None for r in runs]
         excluded = [
-            sorted((e.key, e.reason) for e in headlines[r.id].excluded)
-            if headlines.get(r.id)
-            else None
-            for r in runs
+            sorted((e.key, e.reason) for e in headlines[r.id].excluded) if headlines.get(r.id) else None for r in runs
         ]
         assert values == PIN_VALUES
         assert keys == PIN_KEYS
@@ -1610,9 +1513,7 @@ async def test_a_judge_off_evaluation_still_produces_chart_data():
 
         quality = chart["trends"]["quality"]
         assert quality, "a judge-off evaluation must still chart"
-        assert [v for p in quality for v in p["scores"].values()] == [
-            run.quality_score
-        ]
+        assert [v for p in quality for v in p["scores"].values()] == [run.quality_score]
         # The judge trend is empty rather than a flat line at zero.
         assert all(not p["scores"] for p in chart["trends"]["judge"])
     finally:
@@ -1654,9 +1555,7 @@ async def test_a_run_with_no_headline_at_all_is_omitted_from_the_chart():
             chart = await get_chart_data(str(evaluation.id), user=admin, db=session)
 
         for name, points in chart["trends"].items():
-            assert all(not p["scores"] for p in points), (
-                f"no headline must mean no point on the {name} trend"
-            )
+            assert all(not p["scores"] for p in points), f"no headline must mean no point on the {name} trend"
         for name, points in chart["correlations"].items():
             assert points == [], f"no headline must mean no {name} point"
     finally:
@@ -1672,18 +1571,14 @@ async def test_a_judge_on_run_still_reports_its_judge_headline():
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            evaluation, run = await _seed_judge_off_run(
-                session, [{QUALITY_HIGHER: 0.9}, {QUALITY_HIGHER: 0.8}]
-            )
+            evaluation, run = await _seed_judge_off_run(session, [{QUALITY_HIGHER: 0.9}, {QUALITY_HIGHER: 0.8}])
             evaluation.scorer_selection = ["judge"]
             # Rewriting the entry scores simulates a rescore under the judge, which
             # also stamps the run's own selection: the headline pass reads that
             # snapshot, not the evaluation's.
             run.scorer_selection = ["judge"]
             for result in (
-                await session.execute(
-                    select(EvaluationResult).where(EvaluationResult.run_id == run.id)
-                )
+                await session.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))
             ).scalars():
                 result.score = 80.0
             await session.flush()
@@ -1717,11 +1612,7 @@ async def _seed_perf_run(session, evaluation, agent, latencies: list[float]):
         result = EvaluationResult(run_id=run.id, agent_output="", score=0.0)
         session.add(result)
         await session.flush()
-        session.add(
-            EvaluationMetric(
-                run_id=run.id, result_id=result.id, key=PERF_LOWER, value=latency
-            )
-        )
+        session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key=PERF_LOWER, value=latency))
     await session.flush()
     return run
 
@@ -1750,18 +1641,14 @@ async def test_rescoring_one_run_does_not_raise_it_to_the_top_of_the_scale():
             await session.commit()
 
             # Now rescore ONLY the slow run, as `rescore_run` does.
-            await _compute_run_headlines(
-                session, evaluation.id, batch_run_ids=[str(slow.id)]
-            )
+            await _compute_run_headlines(session, evaluation.id, batch_run_ids=[str(slow.id)])
             await session.commit()
             await session.refresh(fast)
             await session.refresh(slow)
 
         assert fast.performance_score == 100.0
         assert slow.performance_score is not None
-        assert slow.performance_score < 100.0, (
-            "a single-run rescore must not award the top of the scale"
-        )
+        assert slow.performance_score < 100.0, "a single-run rescore must not award the top of the scale"
     finally:
         await cleanup()
 
@@ -1785,18 +1672,14 @@ async def test_a_second_batch_rescores_the_first_against_one_basis():
             await session.flush()
 
             first = await _seed_perf_run(session, evaluation, agent, [5.0, 5.0])
-            await _compute_run_headlines(
-                session, evaluation.id, batch_run_ids=[str(first.id)]
-            )
+            await _compute_run_headlines(session, evaluation.id, batch_run_ids=[str(first.id)])
             await session.commit()
             await session.refresh(first)
             # Alone, it has nothing to be compared against.
             assert first.performance_score is None
 
             second = await _seed_perf_run(session, evaluation, agent, [1.0, 1.0])
-            await _compute_run_headlines(
-                session, evaluation.id, batch_run_ids=[str(second.id)]
-            )
+            await _compute_run_headlines(session, evaluation.id, batch_run_ids=[str(second.id)])
             await session.commit()
             await session.refresh(first)
             await session.refresh(second)
@@ -1882,9 +1765,7 @@ async def test_a_reused_prediction_still_contributes_to_the_performance_comparis
             )
             session.add(run)
             await session.flush()
-            result = EvaluationResult(
-                run_id=run.id, agent_output="", score=0.0, is_reused=True
-            )
+            result = EvaluationResult(run_id=run.id, agent_output="", score=0.0, is_reused=True)
             session.add(result)
             await session.flush()
             await log_result_metrics(
@@ -1898,18 +1779,12 @@ async def test_a_reused_prediction_still_contributes_to_the_performance_comparis
 
             keys = {
                 row.key
-                for row in (
-                    await session.execute(
-                        select(EvaluationMetric).where(EvaluationMetric.run_id == run.id)
-                    )
-                )
+                for row in (await session.execute(select(EvaluationMetric).where(EvaluationMetric.run_id == run.id)))
                 .scalars()
                 .all()
             }
 
-        assert PERF_LOWER in keys, (
-            "a reused prediction keeps its performance measurements"
-        )
+        assert PERF_LOWER in keys, "a reused prediction keeps its performance measurements"
         # The agent-level legacy keys are still omitted: the agent was not re-run.
         assert "ttft_seconds" not in keys
     finally:
@@ -1983,9 +1858,7 @@ async def test_the_chart_payload_carries_all_six_series():
             session.add_all([agent, evaluation])
             await session.flush()
             admin = await _make_admin(session)
-            await _seed_headline_run(
-                session, evaluation, agent, quality=80.0, performance=60.0, judge=70.0
-            )
+            await _seed_headline_run(session, evaluation, agent, quality=80.0, performance=60.0, judge=70.0)
             await session.commit()
 
             chart = await get_chart_data(str(evaluation.id), user=admin, db=session)
@@ -2032,9 +1905,7 @@ async def test_a_correlation_point_never_mixes_axis_values_from_two_runs():
                 performance=99.0,
                 created_at=datetime.now(UTC) - timedelta(days=2),
             )
-            await _seed_headline_run(
-                session, evaluation, agent, model_id="gpt-4o", quality=80.0
-            )
+            await _seed_headline_run(session, evaluation, agent, model_id="gpt-4o", quality=80.0)
             await session.commit()
 
             chart = await get_chart_data(str(evaluation.id), user=admin, db=session)
@@ -2089,12 +1960,8 @@ async def test_the_range_bounds_all_three_trends_identically_and_leaves_correlat
             await session.commit()
 
             default = await get_chart_data(str(evaluation.id), user=admin, db=session)
-            everything = await get_chart_data(
-                str(evaluation.id), range="all", user=admin, db=session
-            )
-            narrow = await get_chart_data(
-                str(evaluation.id), range="30d", user=admin, db=session
-            )
+            everything = await get_chart_data(str(evaluation.id), range="all", user=admin, db=session)
+            narrow = await get_chart_data(str(evaluation.id), range="30d", user=admin, db=session)
 
         # Omitting the range applies 90d, NOT all history.
         assert default["range"] == "90d"
@@ -2138,9 +2005,7 @@ async def test_a_range_matching_no_runs_returns_empty_trends_not_an_error():
             )
             await session.commit()
 
-            chart = await get_chart_data(
-                str(evaluation.id), range="30d", user=admin, db=session
-            )
+            chart = await get_chart_data(str(evaluation.id), range="30d", user=admin, db=session)
 
         assert chart["trends"]["quality"] == []
         assert chart["runs_in_range"] == 0
@@ -2168,9 +2033,7 @@ async def test_an_invalid_range_is_refused_rather_than_silently_widened():
             await session.commit()
 
             with pytest.raises(HTTPException) as exc:
-                await get_chart_data(
-                    str(evaluation.id), range="7d", user=admin, db=session
-                )
+                await get_chart_data(str(evaluation.id), range="7d", user=admin, db=session)
         assert exc.value.status_code == 400
     finally:
         await cleanup()
@@ -2205,24 +2068,14 @@ async def test_a_pre_change_run_is_never_ranked_on_its_displayed_legacy_fallback
                 headline_details={"legacy_scores": {"speed_score": 100.0}},  # never ranked
             )
             session.add(historical)
-            await _seed_headline_run(
-                session, evaluation, agent, model_id="current", performance=42.0
-            )
+            await _seed_headline_run(session, evaluation, agent, model_id="current", performance=42.0)
             await session.commit()
 
-            chart = await get_chart_data(
-                str(evaluation.id), range="all", user=admin, db=session
-            )
+            chart = await get_chart_data(str(evaluation.id), range="all", user=admin, db=session)
 
-        plotted = {
-            k: v
-            for p in chart["trends"]["performance"]
-            for k, v in p["scores"].items()
-        }
+        plotted = {k: v for p in chart["trends"]["performance"] for k, v in p["scores"].items()}
         assert list(plotted.values()) == [42.0]
-        assert not any("legacy" in k for k in plotted), (
-            "a legacy speed_score must never enter the performance ranking"
-        )
+        assert not any("legacy" in k for k in plotted), "a legacy speed_score must never enter the performance ranking"
     finally:
         await cleanup()
 
@@ -2248,15 +2101,9 @@ async def test_three_genuinely_different_leaders_are_all_surfaced():
             session.add_all([evaluation, fast, accurate, graded])
             await session.flush()
             admin = await _make_admin(session)
-            await _seed_headline_run(
-                session, evaluation, fast, quality=40.0, performance=100.0, judge=50.0
-            )
-            await _seed_headline_run(
-                session, evaluation, accurate, quality=95.0, performance=20.0, judge=60.0
-            )
-            await _seed_headline_run(
-                session, evaluation, graded, quality=55.0, performance=45.0, judge=99.0
-            )
+            await _seed_headline_run(session, evaluation, fast, quality=40.0, performance=100.0, judge=50.0)
+            await _seed_headline_run(session, evaluation, accurate, quality=95.0, performance=20.0, judge=60.0)
+            await _seed_headline_run(session, evaluation, graded, quality=55.0, performance=45.0, judge=99.0)
             await session.commit()
 
             chart = await get_chart_data(str(evaluation.id), user=admin, db=session)
@@ -2282,9 +2129,7 @@ async def test_three_genuinely_different_leaders_are_all_surfaced():
         # Nothing in the payload asserts an overall winner: there is no blended
         # field to rank on.
         assert "overall" not in chart["trends"]
-        assert not any(
-            "overall" in point for points in chart["correlations"].values() for point in points
-        )
+        assert not any("overall" in point for points in chart["correlations"].values() for point in points)
     finally:
         await cleanup()
 
@@ -2308,12 +2153,8 @@ async def test_a_pair_missing_one_axis_is_counted_as_omitted_not_plotted():
             session.add_all([evaluation, complete, partial])
             await session.flush()
             admin = await _make_admin(session)
-            await _seed_headline_run(
-                session, evaluation, complete, quality=80.0, performance=60.0, judge=70.0
-            )
-            await _seed_headline_run(
-                session, evaluation, partial, quality=90.0, performance=None, judge=75.0
-            )
+            await _seed_headline_run(session, evaluation, complete, quality=80.0, performance=60.0, judge=70.0)
+            await _seed_headline_run(session, evaluation, partial, quality=90.0, performance=None, judge=75.0)
             await session.commit()
 
             chart = await get_chart_data(str(evaluation.id), user=admin, db=session)
@@ -2345,9 +2186,7 @@ async def _seed_quality_run(session, evaluation, agent, values: dict[str, float]
     session.add(result)
     await session.flush()
     for key, value in values.items():
-        session.add(
-            EvaluationMetric(run_id=run.id, result_id=result.id, key=key, value=value)
-        )
+        session.add(EvaluationMetric(run_id=run.id, result_id=result.id, key=key, value=value))
     await session.flush()
     return run
 
@@ -2424,22 +2263,18 @@ async def test_changing_the_selection_recomposes_without_re_running_anything():
     try:
         async with sessionmaker() as session:
             agent = Agent(name="Agent")
-            evaluation = Evaluation(
-                name="Eval", family="structured_json", scorer_selection=[]
-            )
+            evaluation = Evaluation(name="Eval", family="structured_json", scorer_selection=[])
             session.add_all([agent, evaluation])
             await session.flush()
             admin = await _make_admin(session)
-            run = await _seed_quality_run(
-                session, evaluation, agent, {QUALITY_HIGHER: 100.0, QUALITY_SECOND: 0.0}
-            )
+            run = await _seed_quality_run(session, evaluation, agent, {QUALITY_HIGHER: 100.0, QUALITY_SECOND: 0.0})
             await session.commit()
 
             stored_before = (
-                await session.execute(
-                    select(EvaluationMetric).where(EvaluationMetric.run_id == run.id)
-                )
-            ).scalars().all()
+                (await session.execute(select(EvaluationMetric).where(EvaluationMetric.run_id == run.id)))
+                .scalars()
+                .all()
+            )
 
             # Compose from the higher-is-better metric alone: 100 -> 100.
             await update_evaluation(
@@ -2455,9 +2290,7 @@ async def test_changing_the_selection_recomposes_without_re_running_anything():
             # single agent call.
             await update_evaluation(
                 str(evaluation.id),
-                UpdateEvaluationRequest(
-                    overall_quality_metrics=[QUALITY_HIGHER, QUALITY_SECOND]
-                ),
+                UpdateEvaluationRequest(overall_quality_metrics=[QUALITY_HIGHER, QUALITY_SECOND]),
                 user=admin,
                 db=session,
             )
@@ -2465,13 +2298,11 @@ async def test_changing_the_selection_recomposes_without_re_running_anything():
             assert run.quality_score == 50.0
 
             stored_after = (
-                await session.execute(
-                    select(EvaluationMetric).where(EvaluationMetric.run_id == run.id)
-                )
-            ).scalars().all()
-            assert {(m.key, m.value) for m in stored_after} == {
-                (m.key, m.value) for m in stored_before
-            }
+                (await session.execute(select(EvaluationMetric).where(EvaluationMetric.run_id == run.id)))
+                .scalars()
+                .all()
+            )
+            assert {(m.key, m.value) for m in stored_after} == {(m.key, m.value) for m in stored_before}
     finally:
         await cleanup()
 
@@ -2521,9 +2352,7 @@ async def test_changing_the_spread_penalty_recomposes_the_headlines():
             await session.commit()
 
             async def save(**fields) -> tuple[float | None, float | None]:
-                await update_evaluation(
-                    str(evaluation.id), UpdateEvaluationRequest(**fields), user=admin, db=session
-                )
+                await update_evaluation(str(evaluation.id), UpdateEvaluationRequest(**fields), user=admin, db=session)
                 await session.refresh(run)
                 return run.score, run.quality_score
 
@@ -2560,9 +2389,7 @@ async def test_a_metric_that_stops_contributing_loses_its_entry_count():
             await session.commit()
 
             async def counts_after(**fields) -> dict[str, int]:
-                await update_evaluation(
-                    str(evaluation.id), UpdateEvaluationRequest(**fields), user=admin, db=session
-                )
+                await update_evaluation(str(evaluation.id), UpdateEvaluationRequest(**fields), user=admin, db=session)
                 await session.refresh(run)
                 return run.headline_details["metric_entry_counts"]
 
@@ -2592,15 +2419,11 @@ async def test_selection_semantics_null_empty_subset_and_unknown_keys():
     try:
         async with sessionmaker() as session:
             agent = Agent(name="Agent")
-            evaluation = Evaluation(
-                name="Eval", family="structured_json", scorer_selection=[]
-            )
+            evaluation = Evaluation(name="Eval", family="structured_json", scorer_selection=[])
             session.add_all([agent, evaluation])
             await session.flush()
             admin = await _make_admin(session)
-            run = await _seed_quality_run(
-                session, evaluation, agent, {QUALITY_HIGHER: 100.0, QUALITY_SECOND: 0.0}
-            )
+            run = await _seed_quality_run(session, evaluation, agent, {QUALITY_HIGHER: 100.0, QUALITY_SECOND: 0.0})
             await session.commit()
 
             async def recompose(selection):
@@ -2637,7 +2460,7 @@ async def test_selection_semantics_null_empty_subset_and_unknown_keys():
 # ``ScoreResult`` keeps a value in ``[0, 100]``, so a 0-1 range guard drops every real
 # quality metric, and 0-1 fixtures hid it. These use values observed in a real run.
 
-_PROSE_TOKEN_PRF = "prose.token_prf"            # higher_is_better, averaged
+_PROSE_TOKEN_PRF = "prose.token_prf"  # higher_is_better, averaged
 
 
 @pytest.mark.parametrize(
@@ -2662,9 +2485,7 @@ def test_quality_values_are_kept_on_the_package_score_range(key, values, expecte
     [([0.0, 0.0], 100.0), ([100.0, 100.0], 0.0), ([10.0], 90.0)],
     ids=["no-mistakes", "all-mistakes", "ten-percent-mistakes"],
 )
-def test_a_lower_is_better_quality_metric_is_oriented_not_averaged_raw(
-    monkeypatch, values, expected
-) -> None:
+def test_a_lower_is_better_quality_metric_is_oriented_not_averaged_raw(monkeypatch, values, expected) -> None:
     """A lower_is_better quality metric: more mistakes must score LOWER.
 
     Averaging it raw would invert Overall Quality: a run that makes more mistakes would
@@ -2673,7 +2494,6 @@ def test_a_lower_is_better_quality_metric_is_oriented_not_averaged_raw(
     _declare_lower_is_better(monkeypatch, QUALITY_FLIPPED)
     out = reduce_grouped_metrics({QUALITY_FLIPPED: values}, penalty_factor=0.5)
     assert out[QUALITY_FLIPPED].value == expected
-
 
 
 # --- Per-metric contributions (merged Metrics section) --------------------------------
@@ -2896,12 +2716,8 @@ def test_a_run_that_measured_nothing_discloses_nothing() -> None:
 
 def test_a_failed_non_default_metric_is_reported_as_failed_under_a_selection() -> None:
     """Selection branch: the actionable reason wins."""
-    disclosed = classify_exclusions(
-        ["prose.exact_match"], set(), {uuid.uuid4(): {"prose.exact_match": "invalid"}}
-    )
-    assert [(item.key, item.reason) for item in disclosed] == [
-        ("prose.exact_match", REASON_FAILED)
-    ]
+    disclosed = classify_exclusions(["prose.exact_match"], set(), {uuid.uuid4(): {"prose.exact_match": "invalid"}})
+    assert [(item.key, item.reason) for item in disclosed] == [("prose.exact_match", REASON_FAILED)]
 
 
 def test_a_failed_non_default_metric_is_not_disclosed_without_a_selection() -> None:
@@ -3035,10 +2851,13 @@ def test_json_schema_validity_stays_selectable_and_advertised() -> None:
     keys = {metric["key"] for metric in quality_catalog(families.STRUCTURED_JSON)}
 
     assert "json.schema_validity" in keys
-    assert combine_headline(
-        {"json.schema_validity": 0.0, "json.field_accuracy": 75.0},
-        ["json.schema_validity", "json.field_accuracy"],
-    ).value == 37.5
+    assert (
+        combine_headline(
+            {"json.schema_validity": 0.0, "json.field_accuracy": 75.0},
+            ["json.schema_validity", "json.field_accuracy"],
+        ).value
+        == 37.5
+    )
 
 
 def test_the_json_validity_exclusion_does_not_leak_into_other_families() -> None:
@@ -3177,9 +2996,7 @@ async def test_a_run_with_no_performance_data_does_not_veto_its_siblings():
                 [LEGACY_ENTRIES, [{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         legacy, fast, slow = runs
         # An abstainer stays consistent: no value, no contributing keys, no contributions.
@@ -3202,13 +3019,9 @@ async def test_every_run_abstaining_scores_nobody():
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            evaluation, runs = await _seed_performance_runs(
-                session, [LEGACY_ENTRIES, LEGACY_ENTRIES, LEGACY_ENTRIES]
-            )
+            evaluation, runs = await _seed_performance_runs(session, [LEGACY_ENTRIES, LEGACY_ENTRIES, LEGACY_ENTRIES])
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         assert [headlines[r.id].value for r in runs] == [None, None, None]
         assert all(headlines[r.id].contributing_keys == [] for r in runs)
@@ -3229,9 +3042,7 @@ async def test_a_single_eligible_run_is_not_awarded_the_top_of_the_scale():
                 session, [LEGACY_ENTRIES, LEGACY_ENTRIES, [{PERF_LOWER: 1.0}]]
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         assert [headlines[r.id].value for r in runs] == [None, None, None]
         assert headlines[runs[2].id].value != 100.0
@@ -3291,9 +3102,7 @@ async def test_a_batch_scoped_refresh_still_rescores_the_whole_evaluation():
             )
             await session.commit()
             # Only the fast run is "in the batch"; the slow one must be rescored too.
-            await _compute_run_headlines(
-                session, evaluation.id, batch_run_ids=[str(runs[1].id)]
-            )
+            await _compute_run_headlines(session, evaluation.id, batch_run_ids=[str(runs[1].id)])
             for r in runs:
                 await session.refresh(r)
 
@@ -3323,9 +3132,7 @@ async def test_a_measured_zero_anchors_the_range():
                 [[{PERF_LOWER: 0.0}], [{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         zero, mid, slow = runs
         assert headlines[zero.id].value == 100.0
@@ -3360,9 +3167,7 @@ async def test_absent_and_zero_are_different_answers():
                 [LEGACY_ENTRIES, [{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]],
             )
             await session.commit()
-            zero_headlines = await compute_performance_headlines(
-                session, with_zero_eval, [r.id for r in with_zero]
-            )
+            zero_headlines = await compute_performance_headlines(session, with_zero_eval, [r.id for r in with_zero])
             absent_headlines = await compute_performance_headlines(
                 session, with_absent_eval, [r.id for r in with_absent]
             )
@@ -3414,9 +3219,7 @@ async def test_abstention_is_disclosed_with_the_abstaining_run_ids():
                 [LEGACY_ENTRIES, [{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         entry = _run_level(headlines[runs[1].id], REASON_NO_PERFORMANCE_DATA)
         assert entry is not None
@@ -3465,9 +3268,7 @@ async def test_a_configured_selection_and_abstainers_are_disclosed_together():
                 ],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         headline = headlines[runs[1].id]
         metric_level = [(e.key, e.reason) for e in headline.excluded if e.key == PERF_HIGHER]
@@ -3494,9 +3295,7 @@ async def test_too_few_comparable_runs_is_disclosed_separately():
                 session, [LEGACY_ENTRIES, LEGACY_ENTRIES, [{PERF_LOWER: 1.0}]]
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         entry = _run_level(headlines[runs[2].id], REASON_TOO_FEW_COMPARABLE_RUNS)
         assert entry is not None
@@ -3526,9 +3325,7 @@ async def test_an_eligible_run_is_never_named_as_an_abstainer():
                 [LEGACY_ENTRIES, [{PERF_LOWER: 0.0}], [{PERF_LOWER: 4.0}]],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         abstainer, zero_run, _ = runs
         entry = _run_level(headlines[zero_run.id], REASON_NO_PERFORMANCE_DATA)
@@ -3609,8 +3406,7 @@ async def test_the_disclosure_is_rewritten_wholesale_on_each_refresh():
             await _compute_run_headlines(session, evaluation.id)
             await session.refresh(runs[1])
             assert any(
-                e["reason"] == REASON_NO_PERFORMANCE_DATA
-                for e in runs[1].headline_details["performance_excluded"]
+                e["reason"] == REASON_NO_PERFORMANCE_DATA for e in runs[1].headline_details["performance_excluded"]
             )
 
             # The abstainer ceases to be completed, so it leaves the basis.
@@ -3620,8 +3416,7 @@ async def test_the_disclosure_is_rewritten_wholesale_on_each_refresh():
             await session.refresh(runs[1])
 
             assert not any(
-                e["reason"] == REASON_NO_PERFORMANCE_DATA
-                for e in runs[1].headline_details["performance_excluded"]
+                e["reason"] == REASON_NO_PERFORMANCE_DATA for e in runs[1].headline_details["performance_excluded"]
             ), "a stale run-level exclusion survived the recompute"
     finally:
         await cleanup()
@@ -3639,9 +3434,7 @@ async def test_abstention_adds_no_database_round_trip():
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            clean_eval, clean = await _seed_performance_runs(
-                session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]]
-            )
+            clean_eval, clean = await _seed_performance_runs(session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]])
             mixed_eval, mixed = await _seed_performance_runs(
                 session,
                 [LEGACY_ENTRIES, LEGACY_ENTRIES, [{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]],
@@ -3649,13 +3442,9 @@ async def test_abstention_adds_no_database_round_trip():
             await session.commit()
 
             with _QueryCounter(session) as c1:
-                await compute_performance_headlines(
-                    session, clean_eval, [r.id for r in clean]
-                )
+                await compute_performance_headlines(session, clean_eval, [r.id for r in clean])
             with _QueryCounter(session) as c2:
-                await compute_performance_headlines(
-                    session, mixed_eval, [r.id for r in mixed]
-                )
+                await compute_performance_headlines(session, mixed_eval, [r.id for r in mixed])
 
         assert c1.count == c2.count, f"abstainers cost extra queries: {c1.count} vs {c2.count}"
     finally:
@@ -3671,20 +3460,14 @@ async def test_adding_abstainers_does_not_move_a_measured_run_s_score():
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            without_eval, without = await _seed_performance_runs(
-                session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]]
-            )
+            without_eval, without = await _seed_performance_runs(session, [[{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]])
             with_eval, with_runs = await _seed_performance_runs(
                 session,
                 [LEGACY_ENTRIES, LEGACY_ENTRIES, [{PERF_LOWER: 1.0}], [{PERF_LOWER: 4.0}]],
             )
             await session.commit()
-            a = await compute_performance_headlines(
-                session, without_eval, [r.id for r in without]
-            )
-            b = await compute_performance_headlines(
-                session, with_eval, [r.id for r in with_runs]
-            )
+            a = await compute_performance_headlines(session, without_eval, [r.id for r in without])
+            b = await compute_performance_headlines(session, with_eval, [r.id for r in with_runs])
 
         assert [a[r.id].value for r in without] == [b[r.id].value for r in with_runs[2:]]
         assert [a[r.id].value for r in without] == [100.0, 0.0]
@@ -3782,9 +3565,7 @@ async def test_a_null_performance_score_is_never_sorted_or_charted_as_zero():
     from app.services.evaluation_engine import _compute_run_headlines
 
     assert ("performance", "performance_score") in _TREND_SERIES, "registry drifted"
-    perf_correlations = [
-        name for name, x, y in _CORRELATIONS if "performance_score" in (x, y)
-    ]
+    perf_correlations = [name for name, x, y in _CORRELATIONS if "performance_score" in (x, y)]
     assert set(perf_correlations) == {"quality_performance", "judge_performance"}
 
     sessionmaker, cleanup = await _make_db()
@@ -3812,21 +3593,13 @@ async def test_a_null_performance_score_is_never_sorted_or_charted_as_zero():
             assert (abstainer.performance_score, fast.performance_score) == (None, 100.0)
             assert slow.performance_score == 0.0, "precondition: a genuine 0.0 is present"
 
-            chart = await get_chart_data(
-                evaluation_id=str(evaluation.id), user=admin, db=session
-            )
+            chart = await get_chart_data(evaluation_id=str(evaluation.id), user=admin, db=session)
 
             # Trends: a run with no value for a series is ABSENT from it, never 0.
-            plotted = {
-                series
-                for point in chart["trends"]["performance"]
-                for series in point["scores"]
-            }
+            plotted = {series for point in chart["trends"]["performance"] for series in point["scores"]}
             assert plotted == {"Agent/model-1", "Agent/model-2"}
             assert "Agent/model-0" not in plotted
-            assert 0.0 in {
-                v for point in chart["trends"]["performance"] for v in point["scores"].values()
-            }
+            assert 0.0 in {v for point in chart["trends"]["performance"] for v in point["scores"].values()}
 
             # Correlations: the unmeasured pair is omitted and COUNTED as omitted,
             # rather than pinned to an axis edge next to the genuine zero.
@@ -3885,11 +3658,7 @@ async def test_an_abstainer_that_gains_measurements_rejoins_and_rebases_its_sibl
             # The abstainer is rescored and now records a measurement -- a better one
             # than any sibling, so rejoining must move everyone, not just itself.
             result_id = (
-                await session.execute(
-                    select(EvaluationResult.id).where(
-                        EvaluationResult.run_id == abstainer.id
-                    )
-                )
+                await session.execute(select(EvaluationResult.id).where(EvaluationResult.run_id == abstainer.id))
             ).scalar_one()
             session.add(
                 EvaluationMetric(
@@ -3911,8 +3680,7 @@ async def test_an_abstainer_that_gains_measurements_rejoins_and_rebases_its_sibl
             assert slow.performance_score == 0.0
             assert abstainer.headline_details["performance_metric_keys"] == [PERF_LOWER]
             assert not any(
-                e["reason"] == REASON_NO_PERFORMANCE_DATA
-                for e in fast.headline_details["performance_excluded"]
+                e["reason"] == REASON_NO_PERFORMANCE_DATA for e in fast.headline_details["performance_excluded"]
             ), "nobody abstains any more, so the disclosure must be gone"
     finally:
         await cleanup()
@@ -3957,8 +3725,7 @@ async def test_when_the_eligible_runs_leave_every_survivor_returns_to_not_measur
             assert e2.headline_details["performance_metric_keys"] == []
             assert abstainer.performance_score is None
             assert any(
-                e["reason"] == REASON_TOO_FEW_COMPARABLE_RUNS
-                for e in e2.headline_details["performance_excluded"]
+                e["reason"] == REASON_TOO_FEW_COMPARABLE_RUNS for e in e2.headline_details["performance_excluded"]
             )
 
             # The last eligible run leaves too: only abstainers remain.
@@ -4096,9 +3863,7 @@ async def test_default_selection_records_a_metric_some_runs_lack():
                 details=[[None], [_skipped(_TOOL_ERRORS)]],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         # The headline itself is unchanged: built from what every run has.
         assert all(headlines[r.id].contributing_keys == [PERF_LOWER] for r in runs)
@@ -4134,9 +3899,7 @@ async def test_default_selection_reads_a_metric_no_status_explains_as_failed():
                 selection=None,
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         [entry] = _metric_exclusions(headlines[runs[1].id])
         assert (entry.key, entry.reason, entry.run_ids) == (PERF_HIGHER, REASON_FAILED, [runs[1].id])
@@ -4158,9 +3921,7 @@ async def test_default_selection_records_nothing_when_every_run_shares_its_metri
                 selection=None,
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         assert all(_metric_exclusions(h) == [] for h in headlines.values())
     finally:
@@ -4182,9 +3943,7 @@ async def test_an_explicitly_empty_selection_still_records_no_metric():
                 selection=[],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         assert all(_metric_exclusions(h) == [] for h in headlines.values())
         assert all(h.value is None for h in headlines.values())
@@ -4210,9 +3969,7 @@ async def test_an_abstaining_run_is_disclosed_once_not_as_lacking_each_metric():
                 selection=None,
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         headline = headlines[runs[1].id]
         assert _run_level(headline, REASON_NO_PERFORMANCE_DATA).run_ids == [runs[0].id]
@@ -4252,9 +4009,7 @@ async def test_a_lone_run_records_no_metric_only_that_it_cannot_be_compared(sele
                 session, [[{PERF_LOWER: 1.0, PERF_HIGHER: 1.0}]], selection=selection
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         headline = headlines[runs[0].id]
         assert _run_level(headline, REASON_TOO_FEW_COMPARABLE_RUNS) is not None
@@ -4291,9 +4046,7 @@ async def test_an_explicit_selection_never_names_an_abstaining_run_as_lacking_a_
                 ],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         for headline in headlines.values():
             assert _metric_exclusions(headline) == []
@@ -4321,19 +4074,14 @@ async def test_the_default_selections_status_pass_costs_the_same_whatever_the_ru
                 evaluation, runs = await _seed_performance_runs(
                     session,
                     # Only the first run measured PERF_HIGHER, so it is dropped and classified.
-                    [[{PERF_LOWER: 1.0, PERF_HIGHER: 1.0}]]
-                    + [[{PERF_LOWER: 1.0 + r}] for r in range(1, run_count)],
+                    [[{PERF_LOWER: 1.0, PERF_HIGHER: 1.0}]] + [[{PERF_LOWER: 1.0 + r}] for r in range(1, run_count)],
                     selection=None,
                 )
                 await session.commit()
                 with _QueryCounter(session) as counter:
-                    headlines = await compute_performance_headlines(
-                        session, evaluation, [r.id for r in runs]
-                    )
+                    headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
                 counts[run_count] = counter.count
-                assert _metric_exclusions(headlines[runs[0].id]), (
-                    "the dropped metric was not classified"
-                )
+                assert _metric_exclusions(headlines[runs[0].id]), "the dropped metric was not classified"
 
         assert counts[2] == counts[8], f"Status pass scales with run count: {counts}"
     finally:
@@ -4360,9 +4108,7 @@ async def test_the_default_selection_leaves_time_to_first_token_out_and_says_why
                 selection=None,
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         for run in runs:
             headline = headlines[run.id]
@@ -4389,9 +4135,7 @@ async def test_time_to_first_token_counts_once_an_author_selects_it():
                 selection=[PERF_LOWER, PERF_TTFT],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         for run in runs:
             assert headlines[run.id].contributing_keys == sorted([PERF_LOWER, PERF_TTFT])
@@ -4415,9 +4159,7 @@ async def test_time_to_first_token_some_runs_lack_is_not_counted_by_default_not_
                 selection=None,
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         measured, lacking = (headlines[r.id] for r in runs)
         assert [(e.key, e.reason) for e in _metric_exclusions(measured)] == [
@@ -4448,9 +4190,7 @@ async def test_an_n_a_headline_says_when_the_only_shared_metric_is_opt_in():
                 selection=None,
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         for run in runs:
             assert headlines[run.id].value is None
@@ -4476,9 +4216,7 @@ async def test_a_headline_with_a_counted_metric_names_no_opt_in_cause():
                 selection=None,
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         for run in runs:
             assert _run_level(headlines[run.id], REASON_ONLY_OPT_IN_METRICS_SHARED) is None
@@ -4504,9 +4242,7 @@ async def test_an_explicitly_empty_selection_is_disclosed_as_the_cause():
                 selection=[],
             )
             await session.commit()
-            headlines = await compute_performance_headlines(
-                session, evaluation, [r.id for r in runs]
-            )
+            headlines = await compute_performance_headlines(session, evaluation, [r.id for r in runs])
 
         for run in runs:
             assert headlines[run.id].value is None
@@ -4523,9 +4259,7 @@ POOLED_RATE = "performance.reliability.tool_error_rate"
 def test_a_pooled_metric_divides_the_runs_counts_with_no_spread_penalty():
     """5 failed calls of 10, then 0 of 1. Averaging the rates gives 0.25,
     raised to 0.375 by the penalty; the share of the run's calls that failed is 5 / 11."""
-    out = reduce_grouped_metrics(
-        {POOLED_RATE: [0.5, 0.0]}, penalty_factor=0.5, counts={POOLED_RATE: [(5, 10), (0, 1)]}
-    )
+    out = reduce_grouped_metrics({POOLED_RATE: [0.5, 0.0]}, penalty_factor=0.5, counts={POOLED_RATE: [(5, 10), (0, 1)]})
     assert out[POOLED_RATE].value == pytest.approx(5 / 11, abs=1e-6)
     assert out[POOLED_RATE].entry_count == 2
 
@@ -4568,8 +4302,7 @@ async def test_case_7_pools_the_run_s_tool_calls_end_to_end():
 
     def entry(outcomes: list[str]) -> dict:
         traces = [{"type": "llm", "duration_ms": 10, "outcome": "success"}] + [
-            {"type": "tool", "tool_name": "check", "duration_ms": 1, "outcome": o}
-            for o in outcomes
+            {"type": "tool", "tool_name": "check", "duration_ms": 1, "outcome": o} for o in outcomes
         ]
         results = run_performance(
             execution_details={"agent_wall_clock_ms": 100, "traces": traces},
@@ -4585,14 +4318,12 @@ async def test_case_7_pools_the_run_s_tool_calls_end_to_end():
     sessionmaker, cleanup = await _make_db()
     try:
         async with sessionmaker() as session:
-            _evaluation, (run,) = await _seed_performance_runs(
-                session, [[{}, {}]], details=[details]
-            )
+            _evaluation, (run,) = await _seed_performance_runs(session, [[{}, {}]], details=[details])
             results = (
-                await session.execute(
-                    select(EvaluationResult).where(EvaluationResult.run_id == run.id)
-                )
-            ).scalars().all()
+                (await session.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id)))
+                .scalars()
+                .all()
+            )
             for result in results:
                 await run_metrics.log_result_metrics(
                     session,
@@ -4786,7 +4517,11 @@ async def test_the_sql_and_python_counting_rules_agree_on_every_kind_of_row():
         s.add_all([agent, evaluation])
         await s.flush()
         run = EvaluationRun(
-            evaluation_id=evaluation.id, agent_id=agent.id, model_id="gpt-4o", trigger_reason="manual", status="completed"
+            evaluation_id=evaluation.id,
+            agent_id=agent.id,
+            model_id="gpt-4o",
+            trigger_reason="manual",
+            status="completed",
         )
         s.add(run)
         await s.flush()
@@ -4854,8 +4589,10 @@ async def test_a_run_s_quality_figures_are_its_own_without_the_spread_penalty():
                 session, [{QUALITY_HIGHER: 100.0, PERF_LOWER: 1.0}, {QUALITY_HIGHER: 50.0, PERF_LOWER: 3.0}]
             )
             results = (
-                await session.execute(select(EvaluationResult.id).where(EvaluationResult.run_id == run.id))
-            ).scalars().all()
+                (await session.execute(select(EvaluationResult.id).where(EvaluationResult.run_id == run.id)))
+                .scalars()
+                .all()
+            )
             for result_id, (value, numerator, denominator) in zip(
                 sorted(results), [(100.0, 10, 10), (0.0, 0, 1)], strict=True
             ):
@@ -4898,7 +4635,12 @@ async def test_a_run_s_cost_adds_up_its_counted_entries_and_says_how_many_are_pr
         async with sessionmaker() as session:
             _, run = await _seed_judge_off_run(
                 session,
-                [{LLM_COST_KEY: 0.25, QUALITY_HIGHER: 90.0}, {LLM_COST_KEY: 0.5}, {QUALITY_HIGHER: 50.0}, {LLM_COST_KEY: 8.0}],
+                [
+                    {LLM_COST_KEY: 0.25, QUALITY_HIGHER: 90.0},
+                    {LLM_COST_KEY: 0.5},
+                    {QUALITY_HIGHER: 50.0},
+                    {LLM_COST_KEY: 8.0},
+                ],
                 anomaly_kinds=[None, "confirmation_seeking", None, "transient_error"],
             )
             _, unpriced = await _seed_judge_off_run(session, [{QUALITY_HIGHER: 50.0}])
@@ -4916,7 +4658,9 @@ async def test_a_run_s_cost_adds_up_its_counted_entries_and_says_how_many_are_pr
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("include_cost", "shown"), [(False, True), (True, True), (True, False)], ids=["not_asked", "asked", "cost_data_hidden"]
+    ("include_cost", "shown"),
+    [(False, True), (True, True), (True, False)],
+    ids=["not_asked", "asked", "cost_data_hidden"],
 )
 async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(monkeypatch, include_cost, shown):
     """A failed run spent what its entries record; a running one's total is still partial."""
@@ -4941,9 +4685,7 @@ async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(mon
     monkeypatch.setattr(evaluations_api, "_get_user_evaluation", AsyncMock())
     monkeypatch.setattr(evaluations_api, "_held_reasons_for", AsyncMock(return_value={}))
     monkeypatch.setattr(evaluations_api, "load_run_modes", AsyncMock(return_value={}))
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.batch_compute_run_replayability", AsyncMock(return_value={})
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.batch_compute_run_replayability", AsyncMock(return_value={}))
 
     async def _build(_db, run, **_kwargs):
         return {"id": str(run.id)}
@@ -5148,9 +4890,7 @@ async def test_the_runs_list_serves_the_asked_figures_of_its_completed_runs(monk
     monkeypatch.setattr(evaluations_api, "_get_user_evaluation", AsyncMock())
     monkeypatch.setattr(evaluations_api, "_held_reasons_for", AsyncMock(return_value={}))
     monkeypatch.setattr(evaluations_api, "load_run_modes", AsyncMock(return_value={}))
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.batch_compute_run_replayability", AsyncMock(return_value={})
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.batch_compute_run_replayability", AsyncMock(return_value={}))
 
     async def _build(_db, run, **_kwargs):
         return {"id": str(run.id)}
@@ -5186,7 +4926,11 @@ def test_an_entry_left_out_by_a_marker_counts_under_its_reason_whatever_it_score
     that no headline reads: the coverage counts it out, under ``platform_error``."""
     scored = {"m": {"status": "scored", "value": 80.0}}
     coverage = entry_coverage(
-        [scored, {"m": {"status": "unavailable", "detail": {"reason": "reference_empty"}}}, LeftOutEntry("platform_error")],
+        [
+            scored,
+            {"m": {"status": "unavailable", "detail": {"reason": "reference_empty"}}},
+            LeftOutEntry("platform_error"),
+        ],
         ["m"],
     )
     assert coverage is not None

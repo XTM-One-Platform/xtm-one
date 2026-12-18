@@ -111,10 +111,7 @@ def _is_notion_file_host(url: str) -> bool:
         host = (urlparse(url).hostname or "").lower()
     except ValueError:
         return False
-    return bool(host) and any(
-        host == suffix or host.endswith("." + suffix)
-        for suffix in _NOTION_FILE_HOST_SUFFIXES
-    )
+    return bool(host) and any(host == suffix or host.endswith("." + suffix) for suffix in _NOTION_FILE_HOST_SUFFIXES)
 
 
 def _caption_rich_text(text: str) -> list[dict]:
@@ -180,9 +177,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         boundary itself.
         """
         upload_id = upload.get("id")
-        send_url = upload.get("upload_url") or (
-            f"{_BASE_URL}/file_uploads/{upload_id}/send"
-        )
+        send_url = upload.get("upload_url") or (f"{_BASE_URL}/file_uploads/{upload_id}/send")
         send_headers = {
             "Authorization": headers["Authorization"],
             "Notion-Version": _NOTION_VERSION,
@@ -218,9 +213,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
     ) -> tuple[dict | None, str | None]:
         """POST .../complete — finalize a multi_part upload."""
         upload_id = upload.get("id")
-        complete_url = upload.get("complete_url") or (
-            f"{_BASE_URL}/file_uploads/{upload_id}/complete"
-        )
+        complete_url = upload.get("complete_url") or (f"{_BASE_URL}/file_uploads/{upload_id}/complete")
         resp, err = await _throttled_request(
             client,
             "post",
@@ -249,19 +242,14 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             return None, err
         return resp.json(), None
 
-    def _verify_uploaded(
-        result: dict | None, upload: dict
-    ) -> tuple[str | None, str | None]:
+    def _verify_uploaded(result: dict | None, upload: dict) -> tuple[str | None, str | None]:
         """Confirm a send/complete result reached ``uploaded`` status."""
         upload_id = (result or {}).get("id") or upload.get("id")
         if not upload_id:
             return None, "Error: Notion did not return a file upload id."
         status = (result or {}).get("status")
         if status and status != "uploaded":
-            return None, (
-                f"Error: Notion file upload status is '{status}', "
-                "expected 'uploaded'."
-            )
+            return None, (f"Error: Notion file upload status is '{status}', expected 'uploaded'.")
         return upload_id, None
 
     async def _await_import(
@@ -346,9 +334,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         # pre-building a list of every chunk. Materializing all slices at once
         # would add a second full-size copy and roughly double peak RSS for a
         # large (up to 100 MB) file.
-        num_parts = (
-            len(data) + _NOTION_MULTI_PART_CHUNK - 1
-        ) // _NOTION_MULTI_PART_CHUNK
+        num_parts = (len(data) + _NOTION_MULTI_PART_CHUNK - 1) // _NOTION_MULTI_PART_CHUNK
         upload, err = await _create_file_upload(
             client,
             mode="multi_part",
@@ -370,10 +356,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
                 part_number=idx,
             )
             if err:
-                return None, (
-                    f"Uploaded {idx - 1}/{num_parts} parts to Notion, "
-                    f"then failed: {err}"
-                )
+                return None, (f"Uploaded {idx - 1}/{num_parts} parts to Notion, then failed: {err}")
         completed, err = await _complete_file_upload(client, upload)
         if err:
             return None, err
@@ -438,9 +421,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         # (pdf/image/video/audio -> inline preview); an explicit ``block_type``
         # wins, so block_type="file" forces the COMPACT download row even for a
         # PDF (Notion renders a pdf/image/etc. block as a big inline reader).
-        resolved_type = (
-            _notion_file_block_type(content_type) if block_type == "auto" else block_type
-        )
+        resolved_type = _notion_file_block_type(content_type) if block_type == "auto" else block_type
         inner = dict(file_upload_ref)
         caption_rt = _caption_rich_text(caption)
         if caption_rt:
@@ -449,9 +430,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         # pdf/image/video/audio blocks reject it.
         if resolved_type == "file" and filename:
             inner["name"] = filename
-        body: dict[str, Any] = {
-            "children": [{"type": resolved_type, resolved_type: inner}]
-        }
+        body: dict[str, Any] = {"children": [{"type": resolved_type, resolved_type: inner}]}
         # ``after`` (a sibling block ID) inserts the block right AFTER that
         # block instead of at the end of the page - the only way to place a
         # file under a specific heading (Notion has no move-block API). Without
@@ -584,8 +563,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             return _upload_error(alignment_refusal)
         if not page_id:
             return _upload_error(
-                "Error: page_id is required (a Notion page ID, or a container "
-                "block ID such as a toggle or column)."
+                "Error: page_id is required (a Notion page ID, or a container block ID such as a toggle or column)."
             )
         if file_id and external_url:
             return _upload_error(
@@ -600,13 +578,11 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             )
         if block_type not in _NOTION_FILE_BLOCK_TYPES:
             return _upload_error(
-                f"Error: block_type must be one of "
-                f"{', '.join(_NOTION_FILE_BLOCK_TYPES)} (got '{block_type}')."
+                f"Error: block_type must be one of {', '.join(_NOTION_FILE_BLOCK_TYPES)} (got '{block_type}')."
             )
         if attach_as not in _NOTION_ATTACH_TARGETS:
             return _upload_error(
-                f"Error: attach_as must be one of "
-                f"{', '.join(_NOTION_ATTACH_TARGETS)} (got '{attach_as}')."
+                f"Error: attach_as must be one of {', '.join(_NOTION_ATTACH_TARGETS)} (got '{attach_as}')."
             )
         if property_name and attach_as != "block":
             return _upload_error(
@@ -653,28 +629,21 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         label = "the external_url file" if external_url else f"file {file_id}"
         if external_url:
             if not external_url.lower().startswith("https://"):
-                return _upload_error(
-                    "Error: external_url must be a publicly reachable HTTPS URL."
-                )
+                return _upload_error("Error: external_url must be a publicly reachable HTTPS URL.")
             # Fall back to a safe display name so we never send an empty
             # filename to Notion or surface a confusing "Uploaded ''" message
             # (e.g. when the URL ends in "/" with no explicit filename given).
-            filename = (
-                filename or _filename_from_url(external_url) or "upload"
-            ).strip()
+            filename = (filename or _filename_from_url(external_url) or "upload").strip()
             content_type = mimetypes.guess_type(filename)[0] or ""
         else:
             if file_context is None:
                 return _upload_error(
-                    f"Error: file '{file_id}' is not available — no files are "
-                    "attached to this conversation."
+                    f"Error: file '{file_id}' is not available — no files are attached to this conversation."
                 )
             try:
                 resolved = await file_context.resolve_upload(file_id)
             except Exception as exc:  # pragma: no cover - defensive
-                return _upload_error(
-                    f"Error: could not read attached file {file_id}: {exc}"
-                )
+                return _upload_error(f"Error: could not read attached file {file_id}: {exc}")
             if not resolved:
                 return _upload_error(
                     f"Error: file '{file_id}' is not available in this "
@@ -723,8 +692,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
                         + "; ".join(problems)
                         + ". Nothing has been uploaded. Fix the rendering, LOOK at "
                         "the new PNG (read_file_content) and compare it with the "
-                        "user's last screenshot, then call again. "
-                        + format_visual_summary(summary)
+                        "user's last screenshot, then call again. " + format_visual_summary(summary)
                     )
 
         # Once the bytes were read, every outcome - success, a failed send, a
@@ -756,8 +724,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             if err:
                 return _upload_error(
                     uploaded_file_answer(
-                        f"Uploaded {label} to Notion (file id {upload_id}) but "
-                        f"could not attach it: {err}{visual_tail}",
+                        f"Uploaded {label} to Notion (file id {upload_id}) but could not attach it: {err}{visual_tail}",
                         target=_PROVIDER,
                         filename=filename,
                         content_type=content_type,
@@ -772,11 +739,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         elif property_name:
             target = f"property '{property_name}'"
         else:
-            rendered = (
-                _notion_file_block_type(content_type)
-                if block_type == "auto"
-                else block_type
-            )
+            rendered = _notion_file_block_type(content_type) if block_type == "auto" else block_type
             placement = f" after block {after_block_id}" if after_block_id else ""
             target = f"page body (as a {rendered} block{placement})"
             # An image block is the one media block whose alignment the user
@@ -788,8 +751,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
                 alignment_note = f" {_NOTION_ALIGNMENT_NOTE}"
         size_note = f" ({round(len(data) / 1024, 1)} KB)" if data is not None else ""
         chain_hint = (
-            f" New block id: {new_block_id} "
-            "(pass it as after_block_id to place the next file right after this one)."
+            f" New block id: {new_block_id} (pass it as after_block_id to place the next file right after this one)."
             if new_block_id
             else ""
         )
@@ -803,13 +765,9 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             if color_check and summary is not None:
                 checks = []
                 if expected:
-                    checks.append(
-                        "expected " + ", ".join(format_hex(rgb) for rgb in expected) + " present"
-                    )
+                    checks.append("expected " + ", ".join(format_hex(rgb) for rgb in expected) + " present")
                 if forbidden:
-                    checks.append(
-                        "forbidden " + ", ".join(format_hex(rgb) for rgb in forbidden) + " absent"
-                    )
+                    checks.append("forbidden " + ", ".join(format_hex(rgb) for rgb in forbidden) + " absent")
                 visual_note += " Colour check passed: " + "; ".join(checks) + "."
         return uploaded_file_answer(
             f"Uploaded {label}{size_note} to Notion and attached it to the "
@@ -851,13 +809,10 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         file_url = (file_url or "").strip()
         filename = (filename or "").strip()
         if block_id and file_url:
-            return _upload_error(
-                "Error: provide EITHER block_id OR file_url, not both."
-            )
+            return _upload_error("Error: provide EITHER block_id OR file_url, not both.")
         if not block_id and not file_url:
             return _upload_error(
-                "Error: provide block_id (a Notion file block) or file_url (a "
-                "Notion file URL) to download."
+                "Error: provide block_id (a Notion file block) or file_url (a Notion file URL) to download."
             )
 
         url = file_url
@@ -885,21 +840,15 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
             fileobj = block_data.get("file") or block_data.get("external") or {}
             url = (fileobj.get("url") or "").strip()
             if not url:
-                return _upload_error(
-                    f"Error: block {block_id} has no downloadable file URL."
-                )
+                return _upload_error(f"Error: block {block_id} has no downloadable file URL.")
             if not derived_name:
                 derived_name = (block_data.get("name") or "").strip()
             parent_page = str((block.get("parent") or {}).get("page_id") or "").replace("-", "")
             if parent_page:
-                web_url = (
-                    f"https://www.notion.so/{parent_page}#{str(block.get('id') or block_id).replace('-', '')}"
-                )
+                web_url = f"https://www.notion.so/{parent_page}#{str(block.get('id') or block_id).replace('-', '')}"
 
         if not url.lower().startswith("https://"):
-            return _upload_error(
-                "Error: the file URL must be an HTTPS Notion-hosted file URL."
-            )
+            return _upload_error("Error: the file URL must be an HTTPS Notion-hosted file URL.")
         if not _is_notion_file_host(url):
             host = urlparse(url).hostname or "?"
             return _upload_error(
@@ -911,9 +860,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         # Fetch with a plain client: the signed URL carries its own auth in the
         # query string, so the Notion bearer token must NOT be sent to S3.
         async with egress_client(follow_redirects=True, timeout=120.0) as dl:
-            resp, err = await _throttled_request(
-                dl, "get", url, _PROVIDER, "download file bytes"
-            )
+            resp, err = await _throttled_request(dl, "get", url, _PROVIDER, "download file bytes")
         if err:
             return _upload_error(err)
         content = resp.content
@@ -925,9 +872,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
                 f"the {_NOTION_MAX_UPLOAD_BYTES // 1024 // 1024} MB download limit."
             )
 
-        derived_name = (
-            derived_name or _filename_from_url(url) or "notion-download"
-        ).strip()
+        derived_name = (derived_name or _filename_from_url(url) or "notion-download").strip()
         mime = (
             resp.headers.get("content-type", "").split(";", 1)[0].strip()
             or mimetypes.guess_type(derived_name)[0]
@@ -944,9 +889,7 @@ def register(ctx: NotionContext, executor, *, persist_file_fn=None) -> list[Tool
         if file_ref is None:
             # No persistence scope (e.g. evaluation) - fall back to an inline
             # FileRef so the bytes are still forwardable within this run.
-            file_ref = FileRef.from_bytes(
-                data=content, filename=derived_name, content_type=mime
-            )
+            file_ref = FileRef.from_bytes(data=content, filename=derived_name, content_type=mime)
         facts = untrusted_file_facts(
             source="Notion",
             filename=derived_name,

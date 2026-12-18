@@ -82,14 +82,9 @@ async def test_an_anonymous_channel_turn_keeps_its_files(monkeypatch):
         async with db.sessions() as session:
             messages = {
                 m.role: m
-                for m in (
-                    await session.execute(select(Message).where(Message.conversation_id == conv_id))
-                ).scalars()
+                for m in (await session.execute(select(Message).where(Message.conversation_id == conv_id))).scalars()
             }
-            rows = {
-                row.filename: row
-                for row in (await session.execute(select(FileAttachment))).scalars()
-            }
+            rows = {row.filename: row for row in (await session.execute(select(FileAttachment))).scalars()}
             # Bound to the conversation and to the message that shows it.
             assert rows["invoice.pdf"].conversation_id == conv_id
             assert rows["invoice.pdf"].message_id == messages["user"].id

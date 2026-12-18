@@ -101,9 +101,7 @@ async def test_auto_falls_back_to_subprocess_with_warning(monkeypatch, caplog):
     assert result2 == "subprocess-ok"
     assert calls == ["subprocess", "subprocess"]
 
-    isolation_warnings = [
-        r for r in caplog.records if "WITHOUT" in r.getMessage()
-    ]
+    isolation_warnings = [r for r in caplog.records if "WITHOUT" in r.getMessage()]
     assert len(isolation_warnings) == 1, "Isolation warning must be logged once"
     assert isolation_warnings[0].levelno == logging.WARNING
 
@@ -129,11 +127,7 @@ async def test_repeated_executions_log_debug_breadcrumb_only(monkeypatch, caplog
     assert len(full_notices) == 1, "Full security notice must be logged exactly once"
     assert full_notices[0].levelno == logging.WARNING
 
-    breadcrumbs = [
-        r
-        for r in caplog.records
-        if "security notice already logged" in r.getMessage()
-    ]
+    breadcrumbs = [r for r in caplog.records if "security notice already logged" in r.getMessage()]
     assert len(breadcrumbs) == 1, "Second execution must leave one DEBUG breadcrumb"
     assert breadcrumbs[0].levelno == logging.DEBUG
 
@@ -166,9 +160,7 @@ async def test_docker_unavailable_probe_log_is_info_once_then_debug(monkeypatch,
         )
         assert await cte._probe_docker_available() is False
 
-    probe_logs = [
-        r for r in caplog.records if "Docker is not available" in r.getMessage()
-    ]
+    probe_logs = [r for r in caplog.records if "Docker is not available" in r.getMessage()]
     assert [r.levelno for r in probe_logs] == [logging.INFO, logging.DEBUG]
 
 
@@ -585,21 +577,14 @@ async def test_isolation_warn_single_flight_under_concurrency(monkeypatch, caplo
     monkeypatch.setattr(cte, "_resolve_node_permission_flags", slow_probe)
 
     with caplog.at_level(logging.DEBUG, logger="app.services.custom_tool_executor"):
-        tasks = [
-            asyncio.create_task(cte._warn_subprocess_isolation_once())
-            for _ in range(5)
-        ]
+        tasks = [asyncio.create_task(cte._warn_subprocess_isolation_once()) for _ in range(5)]
         await asyncio.sleep(0)  # let all tasks reach the lock
         release.set()
         await asyncio.gather(*tasks)
 
     security_records = [r for r in caplog.records if "SECURITY" in r.getMessage()]
     assert len(security_records) == 1, "Notice must be emitted exactly once"
-    breadcrumbs = [
-        r
-        for r in caplog.records
-        if "security notice already logged" in r.getMessage()
-    ]
+    breadcrumbs = [r for r in caplog.records if "security notice already logged" in r.getMessage()]
     assert len(breadcrumbs) == 4, "Each caller the notice was not said for must leave a breadcrumb"
     assert all(r.levelno == logging.DEBUG for r in breadcrumbs)
 
@@ -694,9 +679,7 @@ async def test_node_permission_unsupported_returns_empty(monkeypatch):
 async def test_node_permission_result_is_cached(monkeypatch):
     """The probe runs once per process; later calls hit the cache."""
     monkeypatch.setattr(cte, "_node_permission_flags", None)
-    probed = _set_node_probe(
-        monkeypatch, frozenset({("--permission", "--allow-net")})
-    )
+    probed = _set_node_probe(monkeypatch, frozenset({("--permission", "--allow-net")}))
 
     first = await cte._resolve_node_permission_flags()
     second = await cte._resolve_node_permission_flags()
@@ -709,9 +692,7 @@ async def test_node_permission_disabled_by_setting(monkeypatch):
     """CUSTOM_TOOL_NODE_PERMISSION=false -> no probe, no flags."""
     monkeypatch.setattr(settings, "custom_tool_node_permission", False)
     monkeypatch.setattr(cte, "_node_permission_flags", None)
-    probed = _set_node_probe(
-        monkeypatch, frozenset({("--permission", "--allow-net")})
-    )
+    probed = _set_node_probe(monkeypatch, frozenset({("--permission", "--allow-net")}))
 
     assert await cte._resolve_node_permission_flags() == ()
     assert probed == [], "Disabled setting must not spawn a probe"

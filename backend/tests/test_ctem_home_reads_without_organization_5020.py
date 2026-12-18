@@ -40,7 +40,10 @@ def no_organization(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("no_organization")
 async def test_the_counts_answer_an_empty_count_without_an_organization() -> None:
     answer = await signals_route.count_ctem_signals(
-        group_by=["state", "source", "state"], recorded_since=None, db=None, user=None  # type: ignore[arg-type]
+        group_by=["state", "source", "state"],
+        recorded_since=None,
+        db=None,
+        user=None,  # type: ignore[arg-type]
     )
     assert answer == {"total": 0, "group_by": ["state", "source"], "rows": []}
 
@@ -48,7 +51,10 @@ async def test_the_counts_answer_an_empty_count_without_an_organization() -> Non
 @pytest.mark.usefixtures("no_organization")
 async def test_the_hourly_tiles_read_answers_an_empty_count_without_an_organization() -> None:
     answer = await signals_route.count_ctem_signals(
-        group_by=["recorded_hour", "state"], recorded_since=None, db=None, user=None  # type: ignore[arg-type]
+        group_by=["recorded_hour", "state"],
+        recorded_since=None,
+        db=None,
+        user=None,  # type: ignore[arg-type]
     )
     assert answer["total"] == 0 and answer["rows"] == []
 

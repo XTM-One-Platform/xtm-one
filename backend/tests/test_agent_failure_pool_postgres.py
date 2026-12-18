@@ -217,13 +217,9 @@ async def test_redeeming_a_code_clears_pool_counters_only(monkeypatch):
         pool_key = _usage_key(user.id, _POOL_USAGE_TYPE, None, window, agent_id)
         usage_key = _usage_key(user.id, "agentic", None, "2026-08")
         redis = _FakeRedis({pool_key: 3, usage_key: 42})
-        monkeypatch.setattr(
-            pool_mod, "redis_client", lambda: _awaitable(redis)
-        )
+        monkeypatch.setattr(pool_mod, "redis_client", lambda: _awaitable(redis))
 
-        result = await redeem_pool_recharge_code(
-            session, _mint(key, note="SUPPORT-77"), user.id
-        )
+        result = await redeem_pool_recharge_code(session, _mint(key, note="SUPPORT-77"), user.id)
 
         assert result["note"] == "SUPPORT-77"
         # Both counts, reported apart: the durable rows and the live keys
@@ -233,19 +229,13 @@ async def test_redeeming_a_code_clears_pool_counters_only(monkeypatch):
         assert result["truncated"] is False
 
         # Durable pool rows gone, billable usage intact.
-        remaining = (
-            await session.execute(
-                select(QuotaUsage.usage_type, QuotaUsage.count)
-            )
-        ).all()
+        remaining = (await session.execute(select(QuotaUsage.usage_type, QuotaUsage.count))).all()
         assert [(r.usage_type, r.count) for r in remaining] == [("agentic", 42)]
         # Live counters: the pool key swept, the usage key left alone.
         assert pool_key not in redis.store
         assert redis.store[usage_key] == 42
 
-        ledger = (
-            await session.execute(select(SupportCodeRedemption))
-        ).scalars().all()
+        ledger = (await session.execute(select(SupportCodeRedemption))).scalars().all()
         assert len(ledger) == 1
         assert ledger[0].code_id == result["code_id"]
         assert ledger[0].redeemed_by_user_id == user.id
@@ -259,18 +249,14 @@ async def test_a_code_cannot_be_redeemed_twice(monkeypatch):
     key = _signing_key(monkeypatch)
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        monkeypatch.setattr(
-            pool_mod, "redis_client", lambda: _awaitable(_FakeRedis())
-        )
+        monkeypatch.setattr(pool_mod, "redis_client", lambda: _awaitable(_FakeRedis()))
         code = _mint(key)
 
         await redeem_pool_recharge_code(session, code, user.id)
         with pytest.raises(SupportCodeError, match="already been used"):
             await redeem_pool_recharge_code(session, code, user.id)
 
-        ledger = (
-            await session.execute(select(SupportCodeRedemption))
-        ).scalars().all()
+        ledger = (await session.execute(select(SupportCodeRedemption))).scalars().all()
         assert len(ledger) == 1
 
 
@@ -280,16 +266,12 @@ async def test_two_distinct_codes_both_redeem(monkeypatch):
     key = _signing_key(monkeypatch)
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        monkeypatch.setattr(
-            pool_mod, "redis_client", lambda: _awaitable(_FakeRedis())
-        )
+        monkeypatch.setattr(pool_mod, "redis_client", lambda: _awaitable(_FakeRedis()))
 
         await redeem_pool_recharge_code(session, _mint(key), user.id)
         await redeem_pool_recharge_code(session, _mint(key), user.id)
 
-        ledger = (
-            await session.execute(select(SupportCodeRedemption))
-        ).scalars().all()
+        ledger = (await session.execute(select(SupportCodeRedemption))).scalars().all()
         assert len(ledger) == 2
 
 
@@ -300,18 +282,12 @@ async def test_an_expired_code_leaves_no_trace(monkeypatch):
     key = _signing_key(monkeypatch)
     async with _temp_database() as session_factory, session_factory() as session:
         user = await _seed_user(session)
-        monkeypatch.setattr(
-            pool_mod, "redis_client", lambda: _awaitable(_FakeRedis())
-        )
+        monkeypatch.setattr(pool_mod, "redis_client", lambda: _awaitable(_FakeRedis()))
 
         with pytest.raises(SupportCodeError, match="expired"):
-            await redeem_pool_recharge_code(
-                session, _mint(key, exp="2020-01-01T00:00:00Z"), user.id
-            )
+            await redeem_pool_recharge_code(session, _mint(key, exp="2020-01-01T00:00:00Z"), user.id)
 
-        ledger = (
-            await session.execute(select(SupportCodeRedemption))
-        ).scalars().all()
+        ledger = (await session.execute(select(SupportCodeRedemption))).scalars().all()
         assert ledger == []
 
 
@@ -472,26 +448,18 @@ async def test_a_quota_reset_forgets_the_credit_causes_of_its_user(monkeypatch):
             hashes={
                 _refund_cause_key(_POOL_USAGE_TYPE, window): {"unknown": 3},
                 _refund_cause_key(_POOL_USAGE_TYPE, older): {"unknown": 1},
-                _refund_cause_key(_FREE_REFUND_USAGE_TYPE, window): {
-                    "provider_unreachable": 1
-                },
+                _refund_cause_key(_FREE_REFUND_USAGE_TYPE, window): {"provider_unreachable": 1},
                 _refund_cause_key(_POOL_USAGE_TYPE, window, user.id): {"tool_error": 1},
                 _refund_cause_key(_POOL_USAGE_TYPE, older, user.id): {"tool_error": 4},
                 _refund_cause_key(_POOL_USAGE_TYPE, window, other.id): {"tool_error": 1},
             }
         )
-        monkeypatch.setattr(
-            "app.services.quota.redis_client", lambda: _awaitable(redis)
-        )
+        monkeypatch.setattr("app.services.quota.redis_client", lambda: _awaitable(redis))
 
         await reset_user_quota_usage(session, user.id)
 
-        remaining = (
-            await session.execute(select(QuotaUsage.user_id, QuotaUsage.usage_type))
-        ).all()
-        assert [(r.user_id, r.usage_type) for r in remaining] == [
-            (other.id, _POOL_USAGE_TYPE)
-        ]
+        remaining = (await session.execute(select(QuotaUsage.user_id, QuotaUsage.usage_type))).all()
+        assert [(r.user_id, r.usage_type) for r in remaining] == [(other.id, _POOL_USAGE_TYPE)]
         assert set(redis.hashes) == {
             # The user had no credit in either of these two.
             _refund_cause_key(_POOL_USAGE_TYPE, older),
@@ -542,11 +510,7 @@ async def test_a_flush_never_writes_back_what_a_reset_deleted(monkeypatch):
             database.async_session = flush_sessions
 
         async with session_factory() as session:
-            rows = (
-                await session.execute(
-                    select(QuotaUsage.count).where(QuotaUsage.user_id == user.id)
-                )
-            ).all()
+            rows = (await session.execute(select(QuotaUsage.count).where(QuotaUsage.user_id == user.id))).all()
         assert rows == [], "the flush wrote back a counter the reset had deleted"
         assert key not in redis.store
 
@@ -630,17 +594,11 @@ async def test_a_reset_behind_a_lock_that_stays_taken_resets_nothing(monkeypatch
             )
             async with session_factory() as admin_session:
                 with pytest.raises(QuotaClearBusyError):
-                    await asyncio.wait_for(
-                        reset_user_quota_usage(admin_session, user.id), timeout=10
-                    )
+                    await asyncio.wait_for(reset_user_quota_usage(admin_session, user.id), timeout=10)
             await flush_session.rollback()
 
         async with session_factory() as session:
-            rows = (
-                await session.execute(
-                    select(QuotaUsage.count).where(QuotaUsage.user_id == user.id)
-                )
-            ).all()
+            rows = (await session.execute(select(QuotaUsage.count).where(QuotaUsage.user_id == user.id))).all()
         assert [row.count for row in rows] == [4]
         assert redis.store[key] == 5
         assert quota._FLUSH_YIELD_KEY in redis.store, "the flush was not asked to yield"
@@ -671,9 +629,7 @@ async def test_a_long_flush_stands_aside_for_a_reset_instead_of_writing_back(
     async with _temp_database() as session_factory:
         async with session_factory() as session:
             user = await _seed_user(session)
-        redis = _CauseRedis(
-            {_usage_key(user.id, "agentic", None, f"2026-{m:02d}"): 3 for m in range(1, 13)}
-        )
+        redis = _CauseRedis({_usage_key(user.id, "agentic", None, f"2026-{m:02d}"): 3 for m in range(1, 13)})
         monkeypatch.setattr("app.services.quota.redis_client", lambda: _awaitable(redis))
         reset: asyncio.Task | None = None
 
@@ -719,11 +675,7 @@ async def test_a_long_flush_stands_aside_for_a_reset_instead_of_writing_back(
         await asyncio.wait_for(reset, timeout=60)
 
         async with session_factory() as session:
-            rows = (
-                await session.execute(
-                    select(QuotaUsage.count).where(QuotaUsage.user_id == user.id)
-                )
-            ).all()
+            rows = (await session.execute(select(QuotaUsage.count).where(QuotaUsage.user_id == user.id))).all()
         assert rows == [], "the flush wrote back counters the reset deleted"
         assert not [key for key in redis.store if key.startswith(f"quota:usage:{user.id}")]
 
@@ -772,9 +724,7 @@ class _PooledPair:
 
         await quota._lock_pool_clear(admin_session, self.user_id)
         self.redis.store.pop(self.pool_key, None)
-        await admin_session.execute(
-            delete(QuotaUsage).where(QuotaUsage.user_id == self.user_id)
-        )
+        await admin_session.execute(delete(QuotaUsage).where(QuotaUsage.user_id == self.user_id))
 
 
 @asynccontextmanager
@@ -811,9 +761,7 @@ async def _pooled_pair(monkeypatch, count: int) -> AsyncIterator[_PooledPair]:
         monkeypatch.setattr("app.services.quota.redis_client", lambda: _awaitable(redis))
         monkeypatch.setattr(pool_mod, "redis_client", lambda: _awaitable(redis))
         monkeypatch.setattr(pool_mod, "resolve_pool_window", AsyncMock(return_value=window))
-        monkeypatch.setattr(
-            quota, "_resolve_agentic_periods", AsyncMock(return_value=("monthly", set()))
-        )
+        monkeypatch.setattr(quota, "_resolve_agentic_periods", AsyncMock(return_value=("monthly", set())))
         yield _PooledPair(
             session_factory,
             redis,
@@ -937,11 +885,7 @@ async def test_a_reset_whose_commit_fails_loses_no_increment(monkeypatch):
         assert await pair.claim() is False
         assert pair.redis.store[pair.pool_key] == 3
         async with pair.sessions() as session:
-            rows = (
-                await session.execute(
-                    select(QuotaUsage.count).where(QuotaUsage.user_id == pair.user_id)
-                )
-            ).all()
+            rows = (await session.execute(select(QuotaUsage.count).where(QuotaUsage.user_id == pair.user_id))).all()
         assert [row.count for row in rows] == [1], "the rolled-back reset kept the row"
 
 
@@ -1046,9 +990,7 @@ async def test_a_recharge_whose_commit_fails_loses_no_increment_nor_the_code(
         ("commit", 2, [False, True, True, True]),
     ],
 )
-async def test_claims_waiting_on_a_reset_share_the_pool_it_leaves(
-    monkeypatch, outcome, count, granted
-):
+async def test_claims_waiting_on_a_reset_share_the_pool_it_leaves(monkeypatch, outcome, count, granted):
     """Four failures of one pair claim while the reset is in flight. However
     it ends, they are decided together against the pool it leaves: never more
     refunds than that pool holds, and none it holds refused."""
@@ -1157,12 +1099,8 @@ async def test_dead_lettered_run_credits_its_action_back(monkeypatch):
 
         # One action charged, as the engine would have.
         redis = _FakeRedis()
-        monkeypatch.setattr(
-            "app.services.quota.redis_client", lambda: _awaitable(redis)
-        )
-        monkeypatch.setattr(
-            pool_mod, "redis_client", lambda: _awaitable(redis)
-        )
+        monkeypatch.setattr("app.services.quota.redis_client", lambda: _awaitable(redis))
+        monkeypatch.setattr(pool_mod, "redis_client", lambda: _awaitable(redis))
         from app.services.quota import increment_agentic_usage
 
         await increment_agentic_usage(user.id, agent_id=agent.id)
@@ -1171,19 +1109,13 @@ async def test_dead_lettered_run_credits_its_action_back(monkeypatch):
         # points at the configured database rather than this scratch one. Pin
         # the window so the assertion is about the credit, not about which
         # database answered.
-        fixed_window = _window_from_anchor(
-            datetime(2026, 1, 1, tzinfo=UTC), datetime.now(UTC), "test"
-        )
-        monkeypatch.setattr(
-            pool_mod, "resolve_pool_window", AsyncMock(return_value=fixed_window)
-        )
+        fixed_window = _window_from_anchor(datetime(2026, 1, 1, tzinfo=UTC), datetime.now(UTC), "test")
+        monkeypatch.setattr(pool_mod, "resolve_pool_window", AsyncMock(return_value=fixed_window))
         window = fixed_window.key
         period_key = _current_period_key("monthly")
         assert redis.store[_usage_key(user.id, "agentic", None, period_key)] == 1
 
-        await AssignmentAdapter().on_dead_letter(
-            AdapterContext(db=session, worker_id="test"), execution
-        )
+        await AssignmentAdapter().on_dead_letter(AdapterContext(db=session, worker_id="test"), execution)
         await session.commit()
 
         await session.refresh(run)
@@ -1233,18 +1165,14 @@ async def test_dead_lettered_run_that_never_started_is_not_credited(monkeypatch)
         await session.commit()
 
         redis = _FakeRedis()
-        monkeypatch.setattr(
-            "app.services.quota.redis_client", lambda: _awaitable(redis)
-        )
+        monkeypatch.setattr("app.services.quota.redis_client", lambda: _awaitable(redis))
         monkeypatch.setattr(pool_mod, "redis_client", lambda: _awaitable(redis))
         # Another run's legitimate usage, which must survive untouched.
         other_user = await _seed_user(session)
         await increment_agentic_usage(other_user.id, agent_id=agent.id)
         period_key = _current_period_key("monthly")
 
-        await AssignmentAdapter().on_dead_letter(
-            AdapterContext(db=session, worker_id="test"), execution
-        )
+        await AssignmentAdapter().on_dead_letter(AdapterContext(db=session, worker_id="test"), execution)
         await session.commit()
 
         await session.refresh(run)
@@ -1300,27 +1228,17 @@ async def test_abandoned_sub_agent_task_credits_its_action_back(monkeypatch):
         await session.commit()
 
         redis = _FakeRedis()
-        monkeypatch.setattr(
-            "app.services.quota.redis_client", lambda: _awaitable(redis)
-        )
+        monkeypatch.setattr("app.services.quota.redis_client", lambda: _awaitable(redis))
         monkeypatch.setattr(pool_mod, "redis_client", lambda: _awaitable(redis))
-        fixed_window = _window_from_anchor(
-            datetime(2026, 1, 1, tzinfo=UTC), datetime.now(UTC), "test"
-        )
-        monkeypatch.setattr(
-            pool_mod, "resolve_pool_window", AsyncMock(return_value=fixed_window)
-        )
+        fixed_window = _window_from_anchor(datetime(2026, 1, 1, tzinfo=UTC), datetime.now(UTC), "test")
+        monkeypatch.setattr(pool_mod, "resolve_pool_window", AsyncMock(return_value=fixed_window))
 
         # The charge, exactly as the agent turn makes it.
-        await increment_agentic_usage(
-            user.id, agent_id=target.id, receipt_token=f"sub_agent_task:{task.id}"
-        )
+        await increment_agentic_usage(user.id, agent_id=target.id, receipt_token=f"sub_agent_task:{task.id}")
         period_key = _current_period_key("monthly")
         assert redis.store[_usage_key(user.id, "agentic", None, period_key)] == 1
 
-        await SubAgentAdapter().on_dead_letter(
-            AdapterContext(db=session, worker_id="test"), execution
-        )
+        await SubAgentAdapter().on_dead_letter(AdapterContext(db=session, worker_id="test"), execution)
         await session.commit()
 
         await session.refresh(task)
@@ -1329,8 +1247,6 @@ async def test_abandoned_sub_agent_task_credits_its_action_back(monkeypatch):
         assert redis.store[_free_refund_key(user.id, target.id, fixed_window.key)] == 1
         # The receipt is redeemed, so a second sweep credits nothing.
         assert redis.store[f"quota:receipt:sub_agent_task:{task.id}"] == "redeemed"
-        await SubAgentAdapter().on_dead_letter(
-            AdapterContext(db=session, worker_id="test"), execution
-        )
+        await SubAgentAdapter().on_dead_letter(AdapterContext(db=session, worker_id="test"), execution)
         assert redis.store[_usage_key(user.id, "agentic", None, period_key)] == 0
         assert redis.store[_free_refund_key(user.id, target.id, fixed_window.key)] == 1

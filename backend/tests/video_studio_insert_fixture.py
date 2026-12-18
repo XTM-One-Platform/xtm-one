@@ -118,10 +118,24 @@ def clip_document(scenes: list[tuple], *, to_end: bool = True) -> dict:
         }
         timeline.hold_surfaces([payload], round(end - start, 4))
         planned.append(
-            {"id": scene_id, "type": "clip", "start": start, "end": end, "transition_in": {"type": kind, "duration": seconds}, "inserts": [payload]}
+            {
+                "id": scene_id,
+                "type": "clip",
+                "start": start,
+                "end": end,
+                "transition_in": {"type": kind, "duration": seconds},
+                "inserts": [payload],
+            }
         )
     duration = planned[-1]["end"]
-    return {"fps": FPS, "frames": math.ceil(duration * FPS), "duration": duration, "fade_in": 0.0, "fade_out": 0.0, "scenes": planned}
+    return {
+        "fps": FPS,
+        "frames": math.ceil(duration * FPS),
+        "duration": duration,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": planned,
+    }
 
 
 def clamp01(value: float) -> float:
@@ -194,7 +208,11 @@ def transition_layers(kind: str, p: float) -> tuple[LayerStyle, LayerStyle, floa
         leaving = LayerStyle(opacity=1.0 - out3(p), scale=1.0 + 0.35 * e, blur=e * 10)
         return leaving, LayerStyle(opacity=out3(p), scale=1.18 - 0.18 * e, blur=(1.0 - e) * 10), 0.0
     if kind == "blur":
-        return LayerStyle(opacity=1.0 - e, blur=e * 14), LayerStyle(opacity=e, blur=(1.0 - e) * 14, scale=1.04 - 0.04 * e), 0.0
+        return (
+            LayerStyle(opacity=1.0 - e, blur=e * 14),
+            LayerStyle(opacity=e, blur=(1.0 - e) * 14, scale=1.04 - 0.04 * e),
+            0.0,
+        )
     if kind == "wipe":
         return LayerStyle(), LayerStyle(wipe=e * 116 - 8), 0.0
     if kind == "flash":
@@ -210,7 +228,9 @@ def painted_layer(rgb: np.ndarray, layer: LayerStyle) -> np.ndarray:
     picture = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
     if abs(layer.scale - 1.0) > 1e-4:
         s, cx, cy = layer.scale, W / 2, H / 2
-        picture = picture.transform((W, H), Image.Transform.AFFINE, (1 / s, 0, cx - cx / s, 0, 1 / s, cy - cy / s), Image.Resampling.BILINEAR)
+        picture = picture.transform(
+            (W, H), Image.Transform.AFFINE, (1 / s, 0, cx - cx / s, 0, 1 / s, cy - cy / s), Image.Resampling.BILINEAR
+        )
     radius = layer.blur * layer.scale * W / STAGE_W
     if radius > 0.01:
         picture = picture.filter(ImageFilter.GaussianBlur(radius))
@@ -259,7 +279,9 @@ class PresenceRender:
         self.audits: dict[str, dict] = {key: {"frames": {}, "evidence": {}, "placed": {}} for key in self.inserts}
         self._drawn: dict[int, dict[str, np.ndarray]] = {}
 
-    def _compose(self, key: str, picture: Image.Image, scene: dict, frame: int, visibility: float | None, state) -> screen_insert.Layer:
+    def _compose(
+        self, key: str, picture: Image.Image, scene: dict, frame: int, visibility: float | None, state
+    ) -> screen_insert.Layer:
         return screen_insert.compose(
             self.inserts[key],
             picture,
@@ -316,7 +338,8 @@ class PresenceRender:
         if frame not in self._drawn:
             stack, _flash = self._transition(frame)
             self._drawn[frame] = {
-                scene["id"]: self._scene(scene, frame, layer, [over for _s, over in stack[i + 1 :]]) for i, (scene, layer) in enumerate(stack)
+                scene["id"]: self._scene(scene, frame, layer, [over for _s, over in stack[i + 1 :]])
+                for i, (scene, layer) in enumerate(stack)
             }
         return self._drawn[frame]
 
@@ -333,7 +356,9 @@ class PresenceRender:
     def frame(self, frame: int) -> np.ndarray:
         """Output *frame* as encoded: the scenes the page paints there, blended as ``applyTransition`` blends them."""
         buffer = io.BytesIO()
-        Image.fromarray(np.clip(self._stack(frame, self.layers(frame)), 0, 255).astype(np.uint8)).save(buffer, format="JPEG", quality=90)
+        Image.fromarray(np.clip(self._stack(frame, self.layers(frame)), 0, 255).astype(np.uint8)).save(
+            buffer, format="JPEG", quality=90
+        )
         return np.asarray(Image.open(io.BytesIO(buffer.getvalue())).convert("RGB"))
 
     def keep_blends(self, folder: str) -> None:

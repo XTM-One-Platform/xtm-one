@@ -242,19 +242,14 @@ def _derive_platform_read_tools() -> tuple[dict[str, frozenset[str]], bool]:
             )
         except Exception:
             logger.exception(
-                "Could not introspect %s tools — its read tools will keep "
-                "asking for approval",
+                "Could not introspect %s tools — its read tools will keep asking for approval",
                 provider,
             )
             derived[provider] = frozenset()
             complete = False
             continue
         derived[provider] = frozenset(
-            d.name
-            for d in definitions
-            if d.name
-            and d.name not in HAND_GATED
-            and infer_tool_type(d.name) == "read"
+            d.name for d in definitions if d.name and d.name not in HAND_GATED and infer_tool_type(d.name) == "read"
         )
     return derived, complete
 
@@ -270,9 +265,7 @@ def read_tools_for(providers: frozenset[str]) -> frozenset[str]:
     """
     by_provider = platform_read_tools()
     return frozenset(
-        name
-        for provider in providers & PLATFORM_PROVIDERS
-        for name in by_provider.get(provider, frozenset())
+        name for provider in providers & PLATFORM_PROVIDERS for name in by_provider.get(provider, frozenset())
     )
 
 

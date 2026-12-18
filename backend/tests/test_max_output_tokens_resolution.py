@@ -153,9 +153,7 @@ def test_mistral_output_fits_beside_a_full_prompt(model):
     from app.llm.model_limits import resolve_effective_context_window, resolve_provider_max_output_tokens
 
     provider = MistralProvider(api_key="test-key")
-    window = resolve_effective_context_window(
-        model=model, overrides=None, provider_default=provider.context_window
-    )
+    window = resolve_effective_context_window(model=model, overrides=None, provider_default=provider.context_window)
 
     assert resolve_provider_max_output_tokens(provider, model) <= window * 0.2
 
@@ -226,18 +224,13 @@ def test_snapshot_strips_version_and_variant_suffix(monkeypatch):
         "app.llm.model_limits._load_model_metadata",
         lambda: {"claude-3.5-sonnet": {"max_output_tokens": 8_192}},
     )
-    assert (
-        resolve_snapshot_max_output_tokens("anthropic/claude-3.5-sonnet:beta")
-        == 8_192
-    )
+    assert resolve_snapshot_max_output_tokens("anthropic/claude-3.5-sonnet:beta") == 8_192
     # Multi-segment aggregator id reduces to the bare trailing model id.
     monkeypatch.setattr(
         "app.llm.model_limits._load_model_metadata",
         lambda: {"some-model": {"max_output_tokens": 4_096}},
     )
-    assert (
-        resolve_snapshot_max_output_tokens("openrouter/anthropic/some-model") == 4_096
-    )
+    assert resolve_snapshot_max_output_tokens("openrouter/anthropic/some-model") == 4_096
 
 
 # --- Full chain --------------------------------------------------------------
@@ -255,10 +248,7 @@ def test_effective_admin_override_wins():
 def test_effective_snapshot_beats_family_floor():
     # opus-4-7 is snapshot-listed (128k) and must not regress to the 64k floor.
     assert (
-        resolve_effective_max_output_tokens(
-            model="claude-opus-4-7", overrides=None, provider_default=8_192
-        )
-        == 128_000
+        resolve_effective_max_output_tokens(model="claude-opus-4-7", overrides=None, provider_default=8_192) == 128_000
     )
 
 
@@ -266,28 +256,19 @@ def test_effective_family_floor_rescues_new_model():
     # A dated variant missing from the snapshot -> family floor instead of the
     # 8_192 default.
     assert (
-        resolve_effective_max_output_tokens(
-            model="claude-opus-4-8-20260901", overrides=None, provider_default=8_192
-        )
+        resolve_effective_max_output_tokens(model="claude-opus-4-8-20260901", overrides=None, provider_default=8_192)
         == 64_000
     )
 
 
 def test_effective_provider_default_for_legacy():
     # Legacy model unknown to snapshot + family falls back to the flat default.
-    assert (
-        resolve_effective_max_output_tokens(
-            model="claude-2.1", overrides=None, provider_default=8_192
-        )
-        == 8_192
-    )
+    assert resolve_effective_max_output_tokens(model="claude-2.1", overrides=None, provider_default=8_192) == 8_192
 
 
 def test_effective_hard_fallback():
     assert (
-        resolve_effective_max_output_tokens(
-            model="totally-unknown", overrides=None, provider_default=None
-        )
+        resolve_effective_max_output_tokens(model="totally-unknown", overrides=None, provider_default=None)
         == _FALLBACK_MAX_OUTPUT_TOKENS
     )
 
@@ -298,9 +279,7 @@ def test_agent_loop_resolver_anthropic():
     # Snapshot-listed models resolve to their true cap; a dated variant newer
     # than the snapshot is rescued by the family floor.
     assert _resolve_effective_max_tokens(provider, "claude-opus-4-8") == 128_000
-    assert (
-        _resolve_effective_max_tokens(provider, "claude-opus-4-8-20260901") == 64_000
-    )
+    assert _resolve_effective_max_tokens(provider, "claude-opus-4-8-20260901") == 64_000
     # Mythos 5.1 shipped after the snapshot: the family floor, not 8_192, for a
     # model whose thinking is always on and shares the budget.
     assert _resolve_effective_max_tokens(provider, "claude-mythos-5-1") == 128_000
@@ -324,9 +303,7 @@ def test_agent_loop_resolver_none_model_uses_provider_default_model():
     assert _resolve_effective_max_tokens(provider, None) == 64_000
 
 
-@pytest.mark.parametrize(
-    "model", ["claude-sonnet-5-5", "claude-opus-4-8-20260901", "totally-unknown", None]
-)
+@pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-4-8-20260901", "totally-unknown", None])
 def test_an_answer_gets_the_room_the_agentic_loop_gives_its_model(model):
     """An evaluation's single model call asks for this room: one rule with the
     loop's."""
@@ -346,18 +323,8 @@ def test_failover_clamp_uses_full_chain():
     wrapper = FailoverLLMProvider(primary=primary)
 
     assert wrapper.max_output_tokens == 8_192  # mirrored flat default
-    assert (
-        _resolve_effective_max_tokens(wrapper, "claude-opus-4-8-20260901") == 64_000
-    )
-    assert (
-        FailoverLLMProvider._resolve_max_tokens_limit(
-            wrapper, "claude-opus-4-8-20260901"
-        )
-        == 64_000
-    )
+    assert _resolve_effective_max_tokens(wrapper, "claude-opus-4-8-20260901") == 64_000
+    assert FailoverLLMProvider._resolve_max_tokens_limit(wrapper, "claude-opus-4-8-20260901") == 64_000
     # And a snapshot-listed model keeps its true cap (regression: previously
     # clamped to 8_192 on the failover path).
-    assert (
-        FailoverLLMProvider._resolve_max_tokens_limit(wrapper, "claude-opus-4-7")
-        == 128_000
-    )
+    assert FailoverLLMProvider._resolve_max_tokens_limit(wrapper, "claude-opus-4-7") == 128_000

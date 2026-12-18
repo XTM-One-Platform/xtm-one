@@ -18,9 +18,7 @@ from fastapi import HTTPException
 
 from app.api.v1 import tool_approvals as api
 
-USER = SimpleNamespace(
-    id=uuid.uuid4(), role="user", email="u@example.com", impersonated_by=None
-)
+USER = SimpleNamespace(id=uuid.uuid4(), role="user", email="u@example.com", impersonated_by=None)
 
 
 class _DB:
@@ -134,9 +132,7 @@ async def test_a_tool_with_no_definition_yet_is_refused_with_the_reason(_grantin
 @pytest.mark.asyncio
 async def test_an_empty_tool_key_is_refused(_granting):
     with pytest.raises(HTTPException) as exc:
-        await api.grant_my_tool_approval(
-            api.GrantRequest(tool_key="   "), request=None, user=USER, db=_DB()
-        )
+        await api.grant_my_tool_approval(api.GrantRequest(tool_key="   "), request=None, user=USER, db=_DB())
 
     assert exc.value.status_code == 400
 
@@ -150,13 +146,9 @@ async def test_an_mcp_tool_is_granted_against_what_the_server_discovered(_granti
     and so do the provider and bot builders. The refusal now means what it says:
     nothing connected still claims this name.
     """
-    db = _DB(
-        mcp_tools=[{"name": "search_wiki", "input_schema": {"type": "object"}}]
-    )
+    db = _DB(mcp_tools=[{"name": "search_wiki", "input_schema": {"type": "object"}}])
 
-    result = await api.grant_my_tool_approval(
-        api.GrantRequest(tool_key="search_wiki"), request=None, user=USER, db=db
-    )
+    result = await api.grant_my_tool_approval(api.GrantRequest(tool_key="search_wiki"), request=None, user=USER, db=db)
 
     assert result["tool_source"] == "mcp:Wiki server"
     # Keyed by the server's id, not its name: the name is the owner's to choose.

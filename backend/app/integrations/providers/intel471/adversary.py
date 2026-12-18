@@ -116,9 +116,7 @@ def _entity_line(obj: dict[str, Any]) -> str:
     return f"  {value} ({etype}){tail}"
 
 
-def register(
-    headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register the adversary + finished-intelligence tools; return definitions."""
 
     # --- Global search ---------------------------------------------------
@@ -191,7 +189,10 @@ def register(
         items = extract_items(payload, "search", "results")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _fmt, noun="result", total=total,
+            items,
+            _fmt,
+            noun="result",
+            total=total,
             empty_msg="No Titan records matched the search.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -226,8 +227,11 @@ def register(
         if forum.strip():
             params["forum"] = forum.strip()
         add_time_filters(
-            params, from_=from_time, until=until_time,
-            last_updated_from=last_updated_from, last_updated_until=last_updated_until,
+            params,
+            from_=from_time,
+            until=until_time,
+            last_updated_from=last_updated_from,
+            last_updated_until=last_updated_until,
         )
         payload, err = await titan_get(headers, "/actors", "search actors", params=params)
         if err:
@@ -235,7 +239,10 @@ def register(
         items = extract_items(payload, "actors")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _actor_line, noun="actor", total=total,
+            items,
+            _actor_line,
+            noun="actor",
+            total=total,
             empty_msg="No actors matched the search.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -249,9 +256,7 @@ def register(
         uid = (uid or "").strip()
         if not safe_seg(uid):
             return "Error: 'uid' must be a plain actor uid (no path separators)."
-        payload, err = await titan_get(
-            headers, f"/actors/{uid}", f"get actor {uid}", expected_statuses={404}
-        )
+        payload, err = await titan_get(headers, f"/actors/{uid}", f"get actor {uid}", expected_statuses={404})
         if err:
             return f"No actor found with uid '{uid}'." if _is_404(payload) else err
         actor = _first_record(payload, "actors")
@@ -311,8 +316,11 @@ def register(
             if value and str(value).strip():
                 params[key] = str(value).strip()
         add_time_filters(
-            params, from_=from_time, until=until_time,
-            last_updated_from=last_updated_from, last_updated_until=last_updated_until,
+            params,
+            from_=from_time,
+            until=until_time,
+            last_updated_from=last_updated_from,
+            last_updated_until=last_updated_until,
         )
         payload, err = await titan_get(headers, "/reports", "search reports", params=params)
         if err:
@@ -320,7 +328,10 @@ def register(
         items = extract_items(payload, "reports")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _report_line, noun="report", total=total,
+            items,
+            _report_line,
+            noun="report",
+            total=total,
             empty_msg="No reports matched the search.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -336,16 +347,11 @@ def register(
         uid = (uid or "").strip()
         rtype = (report_type or "report").strip().lower()
         if rtype not in _REPORT_PATHS:
-            return (
-                "Error: report_type must be one of "
-                f"{', '.join(sorted(_REPORT_PATHS))}."
-            )
+            return f"Error: report_type must be one of {', '.join(sorted(_REPORT_PATHS))}."
         if not safe_seg(uid):
             return "Error: 'uid' must be a plain report uid (no path separators)."
         path = _REPORT_PATHS[rtype].format(uid=uid)
-        payload, err = await titan_get(
-            headers, path, f"get {rtype} {uid}", expected_statuses={404}
-        )
+        payload, err = await titan_get(headers, path, f"get {rtype} {uid}", expected_statuses={404})
         if err:
             return f"No {rtype} found with uid '{uid}'." if _is_404(payload) else err
         obj = payload if isinstance(payload, dict) else {}
@@ -367,9 +373,7 @@ def register(
                     break
             if body:
                 break
-        created = next(
-            (h.get("created") for h in layers if h.get("created")), ""
-        )
+        created = next((h.get("created") for h in layers if h.get("created")), "")
         if created:
             lines.append(f"created: {ms_to_dt(created)}")
         if body:
@@ -415,18 +419,22 @@ def register(
             if value and str(value).strip():
                 params[key] = str(value).strip()
         add_time_filters(
-            params, from_=from_time, until=until_time,
-            last_updated_from=last_updated_from, last_updated_until=last_updated_until,
+            params,
+            from_=from_time,
+            until=until_time,
+            last_updated_from=last_updated_from,
+            last_updated_until=last_updated_until,
         )
-        payload, err = await titan_get(
-            headers, "/breachAlerts", "search breach alerts", params=params
-        )
+        payload, err = await titan_get(headers, "/breachAlerts", "search breach alerts", params=params)
         if err:
             return err
         items = extract_items(payload, "breachAlerts")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _report_line, noun="breach alert", total=total,
+            items,
+            _report_line,
+            noun="breach alert",
+            total=total,
             empty_msg="No breach alerts matched the search.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -462,18 +470,22 @@ def register(
             if value and str(value).strip():
                 params[key] = str(value).strip()
         add_time_filters(
-            params, from_=from_time, until=until_time,
-            last_updated_from=last_updated_from, last_updated_until=last_updated_until,
+            params,
+            from_=from_time,
+            until=until_time,
+            last_updated_from=last_updated_from,
+            last_updated_until=last_updated_until,
         )
-        payload, err = await titan_get(
-            headers, "/spotReports", "search spot reports", params=params
-        )
+        payload, err = await titan_get(headers, "/spotReports", "search spot reports", params=params)
         if err:
             return err
         items = extract_items(payload, "spotReports")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _report_line, noun="spot report", total=total,
+            items,
+            _report_line,
+            noun="spot report",
+            total=total,
             empty_msg="No spot reports matched the search.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -509,18 +521,22 @@ def register(
             if value and str(value).strip():
                 params[key] = str(value).strip()
         add_time_filters(
-            params, from_=from_time, until=until_time,
-            last_updated_from=last_updated_from, last_updated_until=last_updated_until,
+            params,
+            from_=from_time,
+            until=until_time,
+            last_updated_from=last_updated_from,
+            last_updated_until=last_updated_until,
         )
-        payload, err = await titan_get(
-            headers, "/situationReports", "search situation reports", params=params
-        )
+        payload, err = await titan_get(headers, "/situationReports", "search situation reports", params=params)
         if err:
             return err
         items = extract_items(payload, "situationReports")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _report_line, noun="situation report", total=total,
+            items,
+            _report_line,
+            noun="situation report",
+            total=total,
             empty_msg="No situation reports matched the search.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -556,8 +572,11 @@ def register(
         if entity_type.strip():
             params["entityType"] = entity_type.strip()
         add_time_filters(
-            params, from_=from_time, until=until_time,
-            last_updated_from=last_updated_from, last_updated_until=last_updated_until,
+            params,
+            from_=from_time,
+            until=until_time,
+            last_updated_from=last_updated_from,
+            last_updated_until=last_updated_until,
         )
         payload, err = await titan_get(headers, "/entities", "search entities", params=params)
         if err:
@@ -565,7 +584,10 @@ def register(
         items = extract_items(payload, "entities")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _entity_line, noun="entity", total=total,
+            items,
+            _entity_line,
+            noun="entity",
+            total=total,
             empty_msg=f"No entities matched '{entity}'.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -596,8 +618,11 @@ def register(
         if news_type.strip():
             params["newsType"] = news_type.strip()
         add_time_filters(
-            params, from_=from_time, until=until_time,
-            last_updated_from=last_updated_from, last_updated_until=last_updated_until,
+            params,
+            from_=from_time,
+            until=until_time,
+            last_updated_from=last_updated_from,
+            last_updated_until=last_updated_until,
         )
         payload, err = await titan_get(headers, "/news", "search news", params=params)
         if err:
@@ -605,7 +630,10 @@ def register(
         items = extract_items(payload, "news")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _report_line, noun="news item", total=total,
+            items,
+            _report_line,
+            noun="news item",
+            total=total,
             empty_msg="No news items matched the search.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -645,7 +673,10 @@ def register(
         items = extract_items(payload, "girs")
         total = extract_total(payload, len(items))
         out = format_entity_list(
-            items, _fmt, noun="GIR", total=total,
+            items,
+            _fmt,
+            noun="GIR",
+            total=total,
             empty_msg="No GIRs matched the filters.",
         )
         return out + more_hint(total, len(items), clamp_offset(offset))
@@ -673,7 +704,10 @@ def register(
         items = payload if isinstance(payload, list) else extract_items(payload, "tags")
         items = [i for i in items if isinstance(i, dict)]
         return format_entity_list(
-            items, _fmt, noun="tag", total=len(items),
+            items,
+            _fmt,
+            noun="tag",
+            total=len(items),
             empty_msg="No tags found.",
         )
 

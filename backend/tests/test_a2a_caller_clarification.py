@@ -41,17 +41,11 @@ class TestTheStateAQuestionPutsTheTaskIn:
     async def test_a_finished_run_with_a_question_is_input_required(self):
         _run = run(status="completed")
         _task = task(_run.id, caller_question="Which tenant?")
-        assert (
-            await task_svc.resolve_state(FakeDb(_run), _task)
-            is proto.A2AState.INPUT_REQUIRED
-        )
+        assert await task_svc.resolve_state(FakeDb(_run), _task) is proto.A2AState.INPUT_REQUIRED
 
     async def test_without_one_it_is_whatever_the_run_says(self):
         _run = run(status="completed")
-        assert (
-            await task_svc.resolve_state(FakeDb(_run), task(_run.id))
-            is proto.A2AState.COMPLETED
-        )
+        assert await task_svc.resolve_state(FakeDb(_run), task(_run.id)) is proto.A2AState.COMPLETED
 
     async def test_a_cancelled_task_is_not_reopened_by_a_question(self):
         """Cancel is terminal. A question outstanding when it lands must not
@@ -64,23 +58,16 @@ class TestTheStateAQuestionPutsTheTaskIn:
             caller_question="Which tenant?",
             cancel_requested_at=datetime.now(UTC),
         )
-        assert (
-            await task_svc.resolve_state(FakeDb(_run), _task)
-            is proto.A2AState.CANCELED
-        )
+        assert await task_svc.resolve_state(FakeDb(_run), _task) is proto.A2AState.CANCELED
 
 
 class TestAskingIsOfferedOnlyToAnExternalTask:
-    async def test_the_executor_hands_the_run_somewhere_to_put_a_question(
-        self, monkeypatch
-    ):
+    async def test_the_executor_hands_the_run_somewhere_to_put_a_question(self, monkeypatch):
         captured = drive_executor(monkeypatch)
         await task_svc.execute_task_run(uuid.uuid4())
         assert captured["chat_kwargs"]["ask_caller_out"] == {}
 
-    async def test_the_run_is_told_an_agent_asked_and_gets_the_answer(
-        self, monkeypatch
-    ):
+    async def test_the_run_is_told_an_agent_asked_and_gets_the_answer(self, monkeypatch):
         """A consult by the partner: the run acts for its run-as user rather
         than addressing them, so a question it needs answered goes to the
         tool, not into a reply the partner reads as the answer."""
@@ -111,9 +98,7 @@ class TestAskingIsOfferedOnlyToAnExternalTask:
 
 
 class TestWhatARunThatAskedRecords:
-    async def test_the_question_lands_on_the_task_not_the_answer(
-        self, monkeypatch
-    ):
+    async def test_the_question_lands_on_the_task_not_the_answer(self, monkeypatch):
         captured = drive_executor(monkeypatch, returns=("ignore me", None))
 
         async def _chat(**kwargs):
@@ -317,9 +302,7 @@ class TestAContinuationStaysOnItsOwnCard:
         _exposure = exposure()
         asking = task(run().id, caller_question="Which tenant?")
         assert asking.exposure_id != _exposure.id
-        response, answered = self._send(
-            monkeypatch, asking=asking, addressed_exposure=_exposure
-        )
+        response, answered = self._send(monkeypatch, asking=asking, addressed_exposure=_exposure)
         body = response.json()
         assert answered == [], "the crossing must be refused before it executes"
         assert body["error"]["code"] == proto.UNSUPPORTED_OPERATION
@@ -338,12 +321,8 @@ class TestAContinuationStaysOnItsOwnCard:
 
     def test_its_own_card_still_continues_it(self, monkeypatch):
         _exposure = exposure()
-        asking = task(
-            run().id, caller_question="Which tenant?", exposure_id=_exposure.id
-        )
-        response, answered = self._send(
-            monkeypatch, asking=asking, addressed_exposure=_exposure
-        )
+        asking = task(run().id, caller_question="Which tenant?", exposure_id=_exposure.id)
+        response, answered = self._send(monkeypatch, asking=asking, addressed_exposure=_exposure)
         assert "error" not in response.json()
         assert len(answered) == 1
 
@@ -425,17 +404,12 @@ class TestATaskWaitingOnItsCallerIsStillBounded:
         _task = task(_run.id, caller_question="Which tenant?")
         await task_svc.request_cancel(FakeDb(_run), _task)
         # Read back on a session of its own, as a poll would.
-        assert (
-            await task_svc.resolve_state(FakeDb(_run), _task)
-            is proto.A2AState.CANCELED
-        )
+        assert await task_svc.resolve_state(FakeDb(_run), _task) is proto.A2AState.CANCELED
 
     async def test_without_a_cancel_it_is_still_input_required(self):
         _run = run(status="completed")
         assert (
-            await task_svc.resolve_state(
-                FakeDb(_run), task(_run.id, caller_question="Which tenant?")
-            )
+            await task_svc.resolve_state(FakeDb(_run), task(_run.id, caller_question="Which tenant?"))
             is proto.A2AState.INPUT_REQUIRED
         )
 
@@ -451,16 +425,10 @@ class TestATaskWaitingOnItsCallerIsStillBounded:
             _run.id,
             caller_question="Which tenant?",
             reaped=True,
-            created_at=datetime.now(UTC)
-            - timedelta(seconds=settings.a2a_task_max_lifetime_seconds + 60),
+            created_at=datetime.now(UTC) - timedelta(seconds=settings.a2a_task_max_lifetime_seconds + 60),
         )
         reaped: list = []
-        assert (
-            await task_svc.reap_stale_tasks(
-                FakeDb(Result([_task]), Result([_run])), reaped_out=reaped
-            )
-            == 1
-        )
+        assert await task_svc.reap_stale_tasks(FakeDb(Result([_task]), Result([_run])), reaped_out=reaped) == 1
         assert _task.cancel_requested_at is not None
         assert reaped == [_task]
 
@@ -489,6 +457,7 @@ class TestAnAnswerCannotReuseAnotherTasksMessageId:
         would fail the flush on the constraint — a 500 with the session
         poisoned, where every other partner-supplied value gets a protocol
         error."""
+
         async def _taken(*_a, **_k):
             return False
 
@@ -633,9 +602,7 @@ class TestAnAnswerIsIdempotentLikeASubmission:
 
         monkeypatch.setattr(task_svc, "answer_question", answer or _answer)
         spawned: list = []
-        monkeypatch.setattr(
-            a2a_server, "_spawn_task_run", lambda i: spawned.append(i)
-        )
+        monkeypatch.setattr(a2a_server, "_spawn_task_run", lambda i: spawned.append(i))
 
         app = FastAPI()
         app.include_router(a2a_server.router)
@@ -667,17 +634,13 @@ class TestAnAnswerIsIdempotentLikeASubmission:
             message_id="m-answer",
             exposure_id=_exposure.id,
         )
-        response, answered, spawned = self._send(
-            monkeypatch, asking=asking, exposure_=_exposure, message_id="m-answer"
-        )
+        response, answered, spawned = self._send(monkeypatch, asking=asking, exposure_=_exposure, message_id="m-answer")
         body = response.json()
         assert "error" not in body, body
         assert answered == [], "the answer already landed"
         assert spawned == [], "and a second run would make one exchange look like two"
 
-    def test_a_different_message_on_a_task_that_is_not_asking_is_still_refused(
-        self, monkeypatch
-    ):
+    def test_a_different_message_on_a_task_that_is_not_asking_is_still_refused(self, monkeypatch):
         """The refusal has to survive: a task that never asked, or has already
         been answered by something else, is not continuable."""
         _exposure = exposure()

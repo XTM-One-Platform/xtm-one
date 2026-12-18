@@ -53,7 +53,13 @@ _ANSWER = {"data": {"stixCoreObjectsNumber": {"total": 42, "count": 39}}}
 
 
 def _widget(wid: str, integration_id: uuid.UUID, source: str = "opencti", native: dict | None = None) -> dict:
-    return {"kind": "platform", "id": wid, "source": source, "integration_id": str(integration_id), "native": native or _NUMBER}
+    return {
+        "kind": "platform",
+        "id": wid,
+        "source": source,
+        "integration_id": str(integration_id),
+        "native": native or _NUMBER,
+    }
 
 
 @asynccontextmanager
@@ -120,14 +126,20 @@ async def _world():
             await db.flush()
             own = Integration(name="own", provider="opencti", auth_type="api_key", user_id=owner.id)
             shared = Integration(
-                name="shared", provider="opencti", auth_type="api_key", user_id=other.id, shared_user_ids=[str(owner.id)]
+                name="shared",
+                provider="opencti",
+                auth_type="api_key",
+                user_id=other.id,
+                shared_user_ids=[str(owner.id)],
             )
             private = Integration(name="private", provider="opencti", auth_type="api_key", user_id=other.id)
             per_user = Integration(
                 name="peruser", provider="opencti", auth_type="api_key", user_id=other.id,
                 shared_user_ids=[str(owner.id)], credential_mode="per_user",
             )  # fmt: skip
-            crq = Integration(name="crq", provider="opencrq", auth_type="api_key", user_id=None, is_company_managed=True)
+            crq = Integration(
+                name="crq", provider="opencrq", auth_type="api_key", user_id=None, is_company_managed=True
+            )
             db.add_all([own, shared, private, per_user, crq])
             await db.flush()
             spec = validate_spec(
@@ -173,11 +185,17 @@ async def test_the_owner_reads_through_their_own_and_a_shared_integration(platfo
         shared = await client.post(_data_url(ids, "shared"), json={})
     assert own.status_code == 200, own.text
     body = own.json()
-    assert (body["status"], body["shape"], body["data"]) == ("ok", "number", {"value": 42.0, "change": 3.0, "previous": 39.0, "period": "day"})
+    assert (body["status"], body["shape"], body["data"]) == (
+        "ok",
+        "number",
+        {"value": 42.0, "change": 3.0, "previous": 39.0, "period": "day"},
+    )
     assert body["open_url"] == "https://own.example/dashboard/workspaces/dashboards"
     assert shared.json()["status"] == "ok"
     # An empty draft header: the live graph, never the account's own UI draft.
-    assert [(r.url.host, r.url.path, r.headers["authorization"], r.headers.get("opencti-draft-id")) for r in platform] == [
+    assert [
+        (r.url.host, r.url.path, r.headers["authorization"], r.headers.get("opencti-draft-id")) for r in platform
+    ] == [
         ("own.example", "/graphql", "Bearer key-own", ""),
         ("shared.example", "/graphql", "Bearer key-shared", ""),
     ]
@@ -215,7 +233,9 @@ async def test_a_revoked_share_stops_the_data_at_once_despite_a_warm_cache(platf
     assert len(platform) == 1
 
 
-async def test_the_page_s_refresh_reads_the_platform_again_through_the_route(platform, dashboard_studio_enabled) -> None:
+async def test_the_page_s_refresh_reads_the_platform_again_through_the_route(
+    platform, dashboard_studio_enabled
+) -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
         await client.post(_data_url(ids, "own"), json={})
         cached = await client.post(_data_url(ids, "own"), json={})
@@ -231,7 +251,8 @@ async def test_another_person_does_not_read_the_dashboard(platform, dashboard_st
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["other"]) as client:
         read = await client.post(_data_url(ids, "shared"), json={})
         preview = await client.post(
-            f"/api/v1/custom-dashboards/{ids['dashboard']}/widgets/preview", json={"widget": _widget("x", ids["shared"])}
+            f"/api/v1/custom-dashboards/{ids['dashboard']}/widgets/preview",
+            json={"widget": _widget("x", ids["shared"])},
         )
     assert (read.status_code, preview.status_code) == (404, 404)
     assert platform == []
@@ -242,7 +263,9 @@ async def test_another_person_does_not_read_the_dashboard(platform, dashboard_st
     [("missing", {}, 404), ("note", {}, 404), ("own", {"range": "2y"}, 422), ("own", {"widget": {}}, 422)],
     ids=["unknown-widget", "not-a-platform-widget", "unknown-range", "unknown-key"],
 )
-async def test_the_data_route_reads_only_stored_platform_widgets(platform, dashboard_studio_enabled, wid, body, status) -> None:
+async def test_the_data_route_reads_only_stored_platform_widgets(
+    platform, dashboard_studio_enabled, wid, body, status
+) -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
         response = await client.post(_data_url(ids, wid), json=body)
     assert response.status_code == status

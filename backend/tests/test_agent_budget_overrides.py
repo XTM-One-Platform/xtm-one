@@ -77,9 +77,7 @@ def test_garbage_reads_as_unset_rather_than_failing():
     """A JSON column and a node's config dict can hold anything an older UI
     wrote. An unparseable value must defer to the next layer, not break a run.
     """
-    parsed = parse_overrides(
-        {"max_cost_usd": "not a number", "max_tool_calls": None, "junk": 1}
-    )
+    parsed = parse_overrides({"max_cost_usd": "not a number", "max_tool_calls": None, "junk": 1})
     assert parsed.is_empty
     assert parse_overrides("nonsense").is_empty
     assert parse_overrides(None).is_empty
@@ -154,19 +152,12 @@ def test_the_reserve_falls_back_to_the_platform_value(_budget_settings):
 
 def test_a_non_admin_may_always_tighten(_budget_settings):
     _budget_settings.agent_loop_max_cost_usd = 1.0
-    assert (
-        ceiling_violations(
-            BudgetOverrides(max_cost_usd=0.25), is_admin=False
-        )
-        == []
-    )
+    assert ceiling_violations(BudgetOverrides(max_cost_usd=0.25), is_admin=False) == []
 
 
 def test_a_non_admin_may_not_raise_above_the_platform_ceiling(_budget_settings):
     _budget_settings.agent_loop_max_cost_usd = 1.0
-    violations = ceiling_violations(
-        BudgetOverrides(max_cost_usd=5.0), is_admin=False
-    )
+    violations = ceiling_violations(BudgetOverrides(max_cost_usd=5.0), is_admin=False)
     assert [v.key for v in violations] == ["max_cost_usd"]
     # The message quotes both numbers: "refused" without "refused against
     # what" is unactionable for someone who cannot see the env file.
@@ -176,9 +167,7 @@ def test_a_non_admin_may_not_raise_above_the_platform_ceiling(_budget_settings):
 
 def test_an_admin_may_raise_it(_budget_settings):
     _budget_settings.agent_loop_max_cost_usd = 1.0
-    assert (
-        ceiling_violations(BudgetOverrides(max_cost_usd=5.0), is_admin=True) == []
-    )
+    assert ceiling_violations(BudgetOverrides(max_cost_usd=5.0), is_admin=True) == []
 
 
 def test_every_offending_dimension_is_reported_at_once(_budget_settings):
@@ -204,9 +193,7 @@ def test_an_unchanged_above_ceiling_value_is_not_re_litigated(_budget_settings):
     stored = BudgetOverrides(max_cost_usd=5.0)
     assert ceiling_violations(stored, previous=stored, is_admin=False) == []
     # Changing it further still needs an admin.
-    assert ceiling_violations(
-        BudgetOverrides(max_cost_usd=6.0), previous=stored, is_admin=False
-    )
+    assert ceiling_violations(BudgetOverrides(max_cost_usd=6.0), previous=stored, is_admin=False)
 
 
 def test_setting_a_limit_the_platform_leaves_unbounded_is_a_tightening(
@@ -216,10 +203,7 @@ def test_setting_a_limit_the_platform_leaves_unbounded_is_a_tightening(
     more restrictive than what applies today. There is no ceiling to exceed.
     """
     assert platform_ceilings().max_cost_usd is None
-    assert (
-        ceiling_violations(BudgetOverrides(max_cost_usd=999.0), is_admin=False)
-        == []
-    )
+    assert ceiling_violations(BudgetOverrides(max_cost_usd=999.0), is_admin=False) == []
 
 
 def test_the_ungated_fields_need_no_admin(_budget_settings):
@@ -253,15 +237,13 @@ def test_the_helper_refuses_a_non_admin_escalation_with_403(_budget_settings):
 
 
 def test_the_helper_normalises_what_it_stores(_budget_settings):
-    """"No override" has ONE representation (NULL), so an empty object must not
+    """ "No override" has ONE representation (NULL), so an empty object must not
     persist as ``{}`` — otherwise "has a budget" becomes ambiguous everywhere
     downstream.
     """
     assert assert_budget_within_ceiling({}, user=_user()) is None
     assert assert_budget_within_ceiling(None, user=_user()) is None
-    assert assert_budget_within_ceiling(
-        {"max_cost_usd": 0, "max_tool_calls": 5}, user=_user()
-    ) == {"max_tool_calls": 5}
+    assert assert_budget_within_ceiling({"max_cost_usd": 0, "max_tool_calls": 5}, user=_user()) == {"max_tool_calls": 5}
 
 
 def test_the_helper_accepts_a_pydantic_model_too(_budget_settings):
@@ -270,9 +252,7 @@ def test_the_helper_accepts_a_pydantic_model_too(_budget_settings):
     """
     from app.api.v1.schemas.agent import AgentBudgetConfig
 
-    stored = assert_budget_within_ceiling(
-        AgentBudgetConfig(max_tool_calls=7), user=_user()
-    )
+    stored = assert_budget_within_ceiling(AgentBudgetConfig(max_tool_calls=7), user=_user())
     assert stored == {"max_tool_calls": 7}
 
 
@@ -386,9 +366,7 @@ def test_an_empty_inherited_budget_reads_as_no_budget():
     """So the agent's own Budget tab still applies, instead of an empty dict
     shadowing it.
     """
-    runner = _runner_with(
-        {"nodes": [], "edges": []}, trigger_context={"budget_overrides": {}}
-    )
+    runner = _runner_with({"nodes": [], "edges": []}, trigger_context={"budget_overrides": {}})
     assert runner._inherited_budget() is None
     assert _runner_with({"nodes": [], "edges": []})._inherited_budget() is None
 
@@ -399,9 +377,7 @@ def test_the_flow_call_node_takes_a_budget_socket():
     """
     from app.services.flow_catalog import PORT_CAP_BUDGET, get_node_kind
 
-    socket = next(
-        p for p in get_node_kind("flow.call").inputs if p.id == "budget"
-    )
+    socket = next(p for p in get_node_kind("flow.call").inputs if p.id == "budget")
     assert PORT_CAP_BUDGET in socket.types
     assert socket.multiple, "one Budget node must be able to feed several calls"
     runner = _runner_with(_budget_graph("f1", "flow.call"))
@@ -443,9 +419,10 @@ def test_a_copied_budget_is_lowered_not_refused(_budget_settings):
     from app.api.v1.helpers import lower_budget_to_ceiling
 
     _budget_settings.agent_loop_max_cost_usd = 1.0
-    assert lower_budget_to_ceiling(
-        {"max_cost_usd": 5.0, "max_tool_calls": 3}, user=_user()
-    ) == {"max_cost_usd": 1.0, "max_tool_calls": 3}
+    assert lower_budget_to_ceiling({"max_cost_usd": 5.0, "max_tool_calls": 3}, user=_user()) == {
+        "max_cost_usd": 1.0,
+        "max_tool_calls": 3,
+    }
 
 
 def test_an_admins_copy_keeps_its_values(_budget_settings):
@@ -453,18 +430,14 @@ def test_an_admins_copy_keeps_its_values(_budget_settings):
     from app.api.v1.helpers import lower_budget_to_ceiling
 
     _budget_settings.agent_loop_max_cost_usd = 1.0
-    assert lower_budget_to_ceiling({"max_cost_usd": 5.0}, user=_user(is_admin=True)) == {
-        "max_cost_usd": 5.0
-    }
+    assert lower_budget_to_ceiling({"max_cost_usd": 5.0}, user=_user(is_admin=True)) == {"max_cost_usd": 5.0}
 
 
 def test_a_dimension_the_platform_leaves_unbounded_is_not_lowered(_budget_settings):
     """There is no ceiling to lower to — and a finite limit is a tightening."""
     from app.api.v1.helpers import lower_budget_to_ceiling
 
-    assert lower_budget_to_ceiling({"max_cost_usd": 999.0}, user=_user()) == {
-        "max_cost_usd": 999.0
-    }
+    assert lower_budget_to_ceiling({"max_cost_usd": 999.0}, user=_user()) == {"max_cost_usd": 999.0}
 
 
 def test_a_copied_flow_graph_has_its_budget_nodes_lowered(_budget_settings):
@@ -527,9 +500,7 @@ def test_a_flow_node_may_still_tighten_it(_budget_settings):
     """
     from app.services.budget_policy import bound_by
 
-    composed = bound_by(
-        BudgetOverrides(max_cost_usd=0.05), BudgetOverrides(max_cost_usd=0.10)
-    )
+    composed = bound_by(BudgetOverrides(max_cost_usd=0.05), BudgetOverrides(max_cost_usd=0.10))
     assert composed.max_cost_usd == 0.05
 
 
@@ -543,9 +514,9 @@ def test_the_bound_is_per_dimension(_budget_settings):
         BudgetOverrides(max_cost_usd=0.05, max_tool_calls=50),
         BudgetOverrides(max_cost_usd=0.10, max_total_tokens=1_000),
     )
-    assert composed.max_cost_usd == 0.05          # node is tighter
-    assert composed.max_total_tokens == 1_000     # only the agent sets it
-    assert composed.max_tool_calls == 50          # only the node sets it
+    assert composed.max_cost_usd == 0.05  # node is tighter
+    assert composed.max_total_tokens == 1_000  # only the agent sets it
+    assert composed.max_tool_calls == 50  # only the node sets it
 
 
 def test_the_ungated_fields_keep_nearest_wins(_budget_settings):
@@ -571,9 +542,7 @@ def test_the_canvas_layers_merge_per_dimension_not_whole(_budget_settings):
     graph["nodes"][0]["config"] = {"max_cost_usd": 0.5}
     runner = _runner_with(
         graph,
-        trigger_context={
-            "budget_overrides": {"max_cost_usd": 9.0, "max_total_tokens": 100_000}
-        },
+        trigger_context={"budget_overrides": {"max_cost_usd": 9.0, "max_total_tokens": 100_000}},
     )
     composed = runner._compose_budget("a1")
     assert composed == {"max_cost_usd": 0.5, "max_total_tokens": 100_000}
@@ -615,7 +584,7 @@ def _graph_with_two_agents(cost: float, targets: tuple[str, ...]):
 def test_a_non_admin_cannot_rewire_an_above_ceiling_budget_to_more_agents(
     _budget_settings,
 ):
-    """"The wiring IS the distribution" — so gating only the VALUE left an
+    """ "The wiring IS the distribution" — so gating only the VALUE left an
     admin-authored exception free to be spread across the canvas by anyone:
     identical config, zero value violations, every agent on the ceiling's
     exception.

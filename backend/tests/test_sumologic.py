@@ -96,13 +96,9 @@ def test_headers_and_base_url_helpers():
     assert headers["Accept"] == "application/json"
     # default + trailing-slash normalisation + /api append
     assert sumologic_api_base("") == "https://api.sumologic.com/api"
-    assert sumologic_api_base("https://api.eu.sumologic.com/api/") == (
-        "https://api.eu.sumologic.com/api"
-    )
+    assert sumologic_api_base("https://api.eu.sumologic.com/api/") == ("https://api.eu.sumologic.com/api")
     # a base entered without the trailing /api segment is tolerated
-    assert sumologic_api_base("https://api.au.sumologic.com") == (
-        "https://api.au.sumologic.com/api"
-    )
+    assert sumologic_api_base("https://api.au.sumologic.com") == ("https://api.au.sumologic.com/api")
 
 
 def test_tools_without_credentials_return_error():
@@ -111,9 +107,7 @@ def test_tools_without_credentials_return_error():
     build_tools(token="https://api.sumologic.com/api||", executor=executor)
 
     async def _run() -> str:
-        result = await executor.execute_tool(
-            ToolCall(id="c0", name="get_sumologic_status", arguments={})
-        )
+        result = await executor.execute_tool(ToolCall(id="c0", name="get_sumologic_status", arguments={}))
         return result.content
 
     import asyncio
@@ -209,9 +203,7 @@ async def test_run_search_aggregation_uses_records(monkeypatch):
 @pytest.mark.asyncio
 async def test_run_search_requires_query(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c3", name="run_sumologic_search", arguments={"query": "  "})
-    )
+    result = await executor.execute_tool(ToolCall(id="c3", name="run_sumologic_search", arguments={"query": "  "}))
     assert "query is required" in result.content.lower()
     assert recorder.calls == []
 
@@ -242,9 +234,7 @@ async def test_run_search_handles_non_json_poll(monkeypatch):
     monkeypatch.setattr(sl, "safe_request", fake_safe_request)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="cj", name="run_sumologic_search", arguments={"query": "error"})
-    )
+    result = await executor.execute_tool(ToolCall(id="cj", name="run_sumologic_search", arguments={"query": "error"}))
     assert "unreadable" in result.content.lower()
     # The job is cleaned up even on the decode-failure path.
     assert any(c["method"] == "delete" for c in calls)

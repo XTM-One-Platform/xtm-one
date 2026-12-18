@@ -88,7 +88,9 @@ def _hunks(base: list[str], side: list[str]) -> list[tuple[int, int, int, int]]:
 def _added(base: list[str], side: list[str]) -> list[str]:
     """The lines *side* inserted or rewrote against *base*, in order (the lines it kept are left out)."""
     matcher = difflib.SequenceMatcher(None, base, side, autojunk=False)
-    return [line for tag, _i1, _i2, j1, j2 in matcher.get_opcodes() if tag in ("insert", "replace") for line in side[j1:j2]]
+    return [
+        line for tag, _i1, _i2, j1, j2 in matcher.get_opcodes() if tag in ("insert", "replace") for line in side[j1:j2]
+    ]
 
 
 def _subsumes(base: list[str], wide: list[str], narrow: list[str]) -> bool:

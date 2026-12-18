@@ -72,9 +72,7 @@ class SubAgentTask(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Metadata
-    metadata_json: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    metadata_json: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

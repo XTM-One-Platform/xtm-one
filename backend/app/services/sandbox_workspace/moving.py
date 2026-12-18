@@ -114,7 +114,9 @@ def plan(
         else:
             files = {p: dst + p[len(src) :] for p in current if is_under(p, src)}
             if not files:
-                raise MoveError(f"{display(src)} is not in the workspace; list it with sandbox_list_files. Nothing was written.")
+                raise MoveError(
+                    f"{display(src)} is not in the workspace; list it with sandbox_list_files. Nothing was written."
+                )
         for old, new in files.items():
             if old in moved:
                 raise MoveError(f"{display(old)} is {verb} twice in one call. Nothing was written.")
@@ -143,7 +145,9 @@ def plan(
             )
         holder = next((p for p in current if is_under(p, new) and p != new and p not in leaving), None)
         if holder is not None:
-            raise MoveError(f"{display(new)} is a directory of the workspace: {display(old)} cannot replace it. Nothing was written.")
+            raise MoveError(
+                f"{display(new)} is a directory of the workspace: {display(old)} cannot replace it. Nothing was written."
+            )
         parents = [new.rsplit("/", i)[0] for i in range(1, new.count("/") + 1)]
         blocking = next((p for p in parents if p in current and p not in leaving), None)
         if blocking is not None:
