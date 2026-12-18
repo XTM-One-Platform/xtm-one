@@ -399,6 +399,18 @@ _WRITES = [
 ]
 
 
+def _without_contract_read(requests: list[tuple[str, str]], api: str) -> list[tuple[str, str]]:
+    """Drop the contract read a scenario inject create makes first (#6171).
+
+    The create reads its injector contract to default the expectations to the
+    registered security platforms; that read must carry the same scope as the
+    write, so it is asserted here before it is left out.
+    """
+    if requests[:1] == [("get", f"{api}/injector_contracts/c1")]:
+        return requests[1:]
+    return requests
+
+
 @pytest.mark.parametrize(
     ("module", "tool", "arguments", "method", "suffix"),
     _READS + _WRITES,
@@ -407,7 +419,9 @@ _WRITES = [
 async def test_every_module_requests_the_default_tenant(monkeypatch, module, tool, arguments, method, suffix):
     transport, executor = _install(monkeypatch, settings=MT)
     await _run(executor, tool, arguments)
-    assert transport.requests[:1] == [(method, f"{BASE}/api/tenants/t1{suffix}")]
+    assert _without_contract_read(transport.requests, f"{BASE}/api/tenants/t1")[:1] == [
+        (method, f"{BASE}/api/tenants/t1{suffix}")
+    ]
 
 
 async def test_document_upload_is_scoped_too(monkeypatch):
@@ -754,7 +768,7 @@ def test_unscoped_call_pattern(line, flagged):
 async def test_single_tenant_requests_are_unchanged(monkeypatch, module, tool, arguments, method, suffix):
     transport, executor = _install(monkeypatch, settings={"platform_version": "2.3"})
     await _run(executor, tool, arguments)
-    assert transport.requests[:1] == [(method, f"{BASE}/api{suffix}")]
+    assert _without_contract_read(transport.requests, f"{BASE}/api")[:1] == [(method, f"{BASE}/api{suffix}")]
 
 
 async def test_single_tenant_scenario_flow_is_unchanged(monkeypatch):

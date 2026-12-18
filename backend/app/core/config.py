@@ -936,13 +936,17 @@ class Settings(BaseSettings):
     # GC_FREEZE_AFTER_SECONDS or more, so collections walk what is new; the
     # whole heap is collected (the one long pause left) every
     # GC_THAW_INTERVAL_SECONDS at most, sooner when the container nears its
-    # memory limit; 0 = under memory pressure only. GC_YOUNG_THRESHOLD is the
+    # memory limit; 0 = under memory pressure only. The SAQ worker reads
+    # GC_WORKER_THAW_INTERVAL_SECONDS instead, 0 by default: its interval
+    # collections stopped the loop 5 to 15 s each, so it collects the whole
+    # heap under memory pressure only (#6163). GC_YOUNG_THRESHOLD is the
     # collector's first threshold (Python's is 2,000; 0 keeps it). Clamped at
     # load time.
     gc_policy_enabled: bool = True
     gc_young_threshold: int = 10_000
     gc_freeze_after_seconds: float = 0.1
     gc_thaw_interval_seconds: int = 1800
+    gc_worker_thaw_interval_seconds: int = 0
 
     # --- Embedding auto-retry (self-healing for failed documents) ---
     # When a document fails to embed for a *retryable* reason (provider
@@ -4533,6 +4537,7 @@ class Settings(BaseSettings):
         self.gc_young_threshold = max(0, min(int(self.gc_young_threshold), 1_000_000))
         self.gc_freeze_after_seconds = max(0.01, min(float(self.gc_freeze_after_seconds), 10.0))
         self.gc_thaw_interval_seconds = max(0, min(int(self.gc_thaw_interval_seconds), 86_400))
+        self.gc_worker_thaw_interval_seconds = max(0, min(int(self.gc_worker_thaw_interval_seconds), 86_400))
 
         # Model-prices git sync bounds (defence in depth for env typos).
         self.model_prices_git_sync_interval_minutes = max(

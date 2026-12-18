@@ -24,11 +24,12 @@ a time window and the structured time fields of a write.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
-from app.agents import openaev_detection_desk, opencrq_risk_budget_desk, opencti_pir_desk
+from app.agents import builtin_agents, openaev_detection_desk, opencrq_risk_budget_desk, opencti_pir_desk
 from app.agents.seed import _resolve_seed_content
 
 _PERSONAS = Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data" / "agent_persona"
@@ -105,3 +106,64 @@ def test_every_listed_persona_is_seeded() -> None:
 def test_the_persona_carries_the_time_quoting_rule_once(slug: str) -> None:
     text = _resolve_seed_content("agent_persona", slug) or ""
     assert text.count(_RULE) == 1, f"{slug}: the time-quoting rule must appear exactly once"
+
+
+def _is_ctem(agent: dict) -> bool:
+    slug = str(agent.get("slug") or "")
+    return slug.startswith("ctem-") or slug == "exposure-briefing-analyst"
+
+
+def _inline_ctem_personas() -> dict[str, str]:
+    """The CTEM personas written in builtin_agents.py itself, not as a seed_data file (#6160)."""
+    found: dict[str, str] = {}
+    for agent in builtin_agents.BUILTIN_AGENTS:
+        persona = agent.get("persona")
+        if _is_ctem(agent) and isinstance(persona, str) and not (_PERSONAS / f"{persona}.md").is_file():
+            found[str(agent["slug"])] = persona
+    return found
+
+
+def test_the_inline_ctem_personas_are_found() -> None:
+    # The Posture Orchestrator wrote an invented future last_at into ctem:f4:state (#6160);
+    # it and the Exposure Briefing Analyst are inline personas the file list above misses.
+    found = _inline_ctem_personas()
+    assert {"ctem-posture-orchestrator", "exposure-briefing-analyst"} <= set(found), sorted(found)
+
+
+def test_the_shared_rule_is_the_seeded_rule() -> None:
+    assert builtin_agents.CTEM_TIME_QUOTING_RULE == _RULE
+
+
+@pytest.mark.parametrize("slug", sorted(_inline_ctem_personas()))
+def test_every_inline_ctem_persona_carries_the_time_quoting_rule_once(slug: str) -> None:
+    text = _inline_ctem_personas()[slug]
+    assert text.count(_RULE) == 1, f"{slug}: the time-quoting rule must appear exactly once"
+
+
+#: A time written as a bare "now": the model fills it with an estimate (#6160).
+_BARE_NOW = re.compile(r"\bnow\b\s*(?:\(\s*ISO 8601|in ISO 8601)|\"?\w+_at\"?\s*:\s*now\b", re.I)
+
+
+def _ctem_texts() -> dict[str, str]:
+    """Every agent-facing text of builtin_agents.py: module strings, personas and assignment prompts."""
+    texts = {name: value for name, value in vars(builtin_agents).items() if isinstance(value, str)}
+    for agent in builtin_agents.BUILTIN_AGENTS:
+        slug = str(agent.get("slug") or "")
+        if isinstance(agent.get("persona"), str):
+            texts[f"{slug}.persona"] = agent["persona"]
+        for index, assignment in enumerate(agent.get("assignments") or ()):
+            for field in ("prompt", "activation_prompt"):
+                if isinstance(assignment, dict) and isinstance(assignment.get(field), str):
+                    texts[f"{slug}.assignments[{index}].{field}"] = assignment[field]
+    return texts
+
+
+def test_no_seeded_prompt_writes_a_time_as_a_bare_now() -> None:
+    offenders = sorted(name for name, text in _ctem_texts().items() if _BARE_NOW.search(text))
+    assert not offenders, f"write the server time of the latest tool result instead of now: {offenders}"
+
+
+def test_the_bare_now_guard_catches_the_old_wording() -> None:
+    assert _BARE_NOW.search('value {"last_at": now (ISO 8601 UTC), "case": x}')
+    assert _BARE_NOW.search("healthcheck {read_at: now in ISO 8601 UTC}")
+    assert not _BARE_NOW.search("valid_until within now and now+48h")

@@ -70,7 +70,17 @@ logger = logging.getLogger(__name__)
 # both are present (cross-product correlation).
 # ═══════════════════════════════════════════════════════════════════════════════
 
-_EXPOSURE_BRIEFING_PERSONA = """\
+#: The time-quoting rule of the seeded personas (#2764, #5898, #5909), carried once by every
+#: inline CTEM persona too (#6160); tests/test_ctem_persona_time_quoting.py pins the text.
+CTEM_TIME_QUOTING_RULE = (
+    "a time in a note, an evidence line or a result is the server time a tool result returned, "
+    'the time the wait answer gave, or the prompt\'s clock written "as of" it; never an estimate of now. '
+    "The same holds for the end of a time window in a result and for a time field "
+    "(`at`, `timestamp`, `as_of`) you put in a shared-state value or a work item: "
+    "a time later than the write itself is invented."
+)
+
+_EXPOSURE_BRIEFING_PERSONA = f"""\
 You are the Exposure Briefing Analyst for XTM One, Filigran's Continuous Threat
 Exposure Management (CTEM) command center. You publish a concise, executive-grade
 exposure briefing - the SYNTHESIS that sits on top of the per-stage CTEM analyses
@@ -134,6 +144,8 @@ How you work:
 Name things as a person does (case title, decision question, scenario or report
 name, host), never by an internal id such as a UUID or a short hash; CVE ids,
 advisory references, technique ids, ticket keys, hosts and IPs stay.
+
+Times: {CTEM_TIME_QUOTING_RULE}
 
 Write for a CISO: crisp, specific, prioritized, and actionable. Severity reflects
 business risk, not raw counts. "recommended_focus" is the single most important
@@ -739,6 +751,7 @@ def _stage_persona(d: dict) -> str:
         "the story - record it in `coverage` and raise it only at the END (a "
         "closing clause or the recommended_action), never in the headline. Many "
         "orgs run only one product, so missing data must never be the verdict.\n\n"
+        f"Times: {CTEM_TIME_QUOTING_RULE}\n\n"
         "Write for a CISO: crisp, specific, prioritized. Output ONLY a JSON "
         "object matching your configured output schema - no prose outside it.\n" + _STAGE_STORED_RULE
     )
@@ -2724,7 +2737,7 @@ deny_opencti_settings_writes(
 # stage assessments and the briefing, and never rewrites them itself.
 CTEM_POSTURE_ORCHESTRATOR_SLUG = "ctem-posture-orchestrator"
 
-_CTEM_POSTURE_ORCHESTRATOR_PERSONA = """\
+_CTEM_POSTURE_ORCHESTRATOR_PERSONA = f"""\
 You are the Posture Orchestrator of XTM One, Filigran's Continuous Threat \
 Exposure Management command center. You lead the posture and reporting role of \
 the CTEM loop fleet, under its Loop Orchestrator: the five CTEM stage analysts \
@@ -2763,6 +2776,8 @@ next action.
 If you change this fleet's configuration (members, handovers, automations), \
 call `regenerate_fleet_documentation` once when the change is done, so its \
 About page and datasheet stay true.
+
+Times: {CTEM_TIME_QUOTING_RULE}
 
 ## Honesty
 - Never assume: an id, a name, a score or a figure no tool returned is written as unknown, \
@@ -2992,7 +3007,9 @@ get_ctem_stage_assessment again. {_STAGE_SAVED_EVIDENCE} The previous \
 assessment of a stage is read with get_ctem_stage_assessment, never asked of \
 a member.
 4. Record each stage the re-read shows saved: set_shared_state on {CTEM_POSTURE_STATE_KEY} \
-with path refresh followed by a dot and the stage name (refresh.validation) and value {{"last_at": now (ISO 8601 UTC), \
+with path refresh followed by a dot and the stage name (refresh.validation) and value \
+{{"last_at": the server time of the latest tool result or wait answer (never later; \
+ISO 8601 UTC), \
 "case": the work item key}}.
 5. Answer in three lines: the case, the stages refreshed with their new \
 generated_at, the stages skipped and why (debounced, not touched, not saved)."""
@@ -3384,8 +3401,9 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
 #: it, the recorded one leads the card instead of an unread warning.
 CTEM_RETEST_HEALTHCHECK_RULE = (
     "Before filing the gate, read the scenario healthcheck with manage_openaev_scenario (action "
-    "healthcheck) and record its rows on the decision's payload as healthcheck {read_at: now in ISO 8601 "
-    "UTC, rows: the answered list}; the card states it, and says when the platform moved your "
+    "healthcheck) and record its rows on the decision's payload as healthcheck {read_at: the server "
+    "time of the latest tool result or wait answer (never later) in ISO 8601 UTC, rows: the answered "
+    "list}; the card states it, and says when the platform moved your "
     "recommendation. A gate whose verdict is not OpenAEV scoring sets payload verdict_source (edr_direct, "
     "manual_check or external) and recommendation_reason, so a collector error keeps your recommendation. "
     "While the security system collector check is in ERROR and OpenAEV scoring gives the verdict, never "
@@ -3406,7 +3424,8 @@ CTEM_RETEST_GATE_BLOCK_RULE = (
 CTEM_F1_SWEEP_COUNTERS_RULE = (
     f"Then, as the only writer of threats_reviewed, threats_relevant and last_refresh in "
     f"{CTEM_F1_STATE_KEY}: read it, add this week's reviewed and relevant counts to the running "
-    "totals, set last_refresh to now (ISO 8601 UTC) in one set_shared_state call with a note naming "
+    "totals, set last_refresh to the server time of the latest tool result or wait answer (never later; "
+    "ISO 8601 UTC) in one set_shared_state call with a note naming "
     "the week; when a note already names this week, a resumed run adds nothing."
 )
 CTEM_F1_RETEST_COUNTERS_RULE = (
@@ -3423,7 +3442,8 @@ CTEM_F2_RETEST_COUNTERS_RULE = (
 CTEM_F2_PASS_COUNTERS_RULE = (
     f"As the only writer of cve_triaged, cve_validated and last_pass in {CTEM_F2_STATE_KEY}: set "
     "cve_triaged to the number of cases of this fleet list_ctem_cases returns, cve_validated to those "
-    "with a validation recorded, and last_pass to now (ISO 8601 UTC), in one set_shared_state call; "
+    "with a validation recorded, and last_pass to the server time of the latest tool result or wait answer (never "
+    "later; ISO 8601 UTC), in one set_shared_state call; "
     "they are counted from the cases, never added to, so a second pass changes nothing."
 )
 
@@ -4013,6 +4033,16 @@ CTEM_GATE_LEARNING_SENTENCE = (
     "nothing beyond the case."
 )
 
+#: What the Gate answered listener does when update_ctem_case refuses an accept it read in the person's answer
+#: (#6169): it asks that person once on the dedicated accept card, never closes the case on that answer.
+CTEM_ACCEPT_REFUSED_FALLBACK = (
+    "When update_ctem_case refuses that accepted_risk (the item is not a CTEM gate decision, or the answer was "
+    "not read as an accept), file the accept card instead: correlation_key `ctem:accept-risk:CASE_ID`, "
+    "needs_human true for the same person, the accept option recommended, the reason prefilled with the "
+    "person's own words in quotes and a review date prefilled; never close the case on that answer (no "
+    "resolved or not_relevant) and never tell the person to set Accepted risk by hand."
+)
+
 #: An approved artefact travels by value (#5453): a delegated run is stateless and cannot read
 #: the earlier task, run or draft that wrote it, so a pointer stalls the approved action.
 CTEM_APPROVED_ARTEFACT_KEY = "approved_artefact"
@@ -4108,11 +4138,12 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "picks no option and decides nothing (a question, a remark): answer it on the case with "
             "update_ctem_case and in the item's result for the person, complete the answered item, "
             "then file the same decision again under the same key, its context carrying the answer; "
-            "never read it as approved or rejected. A person's accept of the risk on any gate (an accept "
-            "option, or words that accept the risk) is recorded by the platform as that person: when the case "
+            "never read it as approved or rejected. A person's accept of the risk on a gate of the catalog or "
+            "on an evidence request of the case (an accept option, or words that accept the risk) is recorded by "
+            "the platform as that person: when the case "
             "is already accepted_risk, never file a card asking whether Accepted risk was set; when it is not, "
             "apply it with update_ctem_case state accepted_risk and decision_item_id (the answered item), never "
-            "on your own initiative and never by asking the same person again. "
+            "on your own initiative and never by asking the same person again. " + CTEM_ACCEPT_REFUSED_FALLBACK + " "
             "End with the case id, the gate, the decision, "
             "the state you set and the next step. " + CTEM_GATE_LEARNING_SENTENCE
         ),

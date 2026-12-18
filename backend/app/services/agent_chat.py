@@ -137,6 +137,7 @@ from app.tools.base import (
     CallableToolExecutor,
     CompositeToolExecutor,
     FileContext,
+    FinalizeTurnCall,
     HumanInputRequestedError,
     InterceptedExecutor,
     ScopedToolExecutor,
@@ -973,6 +974,24 @@ def _turn_tool_call_names(messages: list[ChatMessage], trace_ctx: dict[str, Any]
     for name in dict.fromkeys([*logged, *traced]):
         names.extend([name] * max(logged[name], traced[name]))
     return names
+
+
+def _turn_tool_call_results(messages: list[ChatMessage]) -> list[FinalizeTurnCall]:
+    """The turn's logged tool calls with their arguments and result texts, for its FINALIZE step (#6164).
+
+    A call whose result the log no longer holds (pruned, compacted) carries ``result`` None.
+    """
+    results = {m.tool_call_id: m.content for m in messages if m.role == "tool" and m.tool_call_id}
+    return [
+        FinalizeTurnCall(
+            name=call.name,
+            arguments=dict(call.arguments) if isinstance(call.arguments, dict) else {},
+            result=results.get(call.id),
+        )
+        for message in messages
+        for call in (message.tool_calls or [])
+        if getattr(call, "name", None)
+    ]
 
 
 def _build_native_structured_output(
@@ -8756,7 +8775,9 @@ async def run_agent_chat(
                                 }
                             )
                         # The step reads what the turn really called (#5381).
-                        with finalizing_after(_turn_tool_call_names(messages, trace_ctx)):
+                        with finalizing_after(
+                            _turn_tool_call_names(messages, trace_ctx), _turn_tool_call_results(messages)
+                        ):
                             _fin_result = await _fin_exec.execute_tool(_fin_call)
                         if _effective_on_event:
                             await _effective_on_event(

@@ -182,7 +182,8 @@ def test_named_targets_read_the_payload_and_the_options() -> None:
 
 
 def test_outside_targets_fold_names_and_accept_ids() -> None:
-    out = targets.outside_targets(["Laptop-1 ", "srv-a", "1f0e"], ["laptop-1"], ["1F0E"])
+    held = [{"name": "laptop-1", "asset_id": "1F0E", "source_ids": []}]
+    out = targets.outside_targets(["Laptop-1 ", "srv-a", "1f0e"], held)
     assert out == ["srv-a"]
 
 
@@ -190,8 +191,8 @@ def test_outside_targets_fold_names_and_accept_ids() -> None:
 async def test_a_validation_gate_naming_a_non_case_host_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     case_id = uuid.uuid4()
 
-    async def held(_db: object, _case_id: uuid.UUID) -> tuple[list[str], list[str]]:
-        return ["laptop-1", "laptop-2"], []
+    async def held(_db: object, _case_id: uuid.UUID, _reader: object = None) -> list[dict[str, object]]:
+        return [{"name": "laptop-1", "asset_id": "a1"}, {"name": "laptop-2", "asset_id": "a2"}]
 
     monkeypatch.setattr(targets, "case_assets", held)
     key = f"ctem:validation:{case_id}"
@@ -211,7 +212,7 @@ async def test_a_validation_gate_naming_a_non_case_host_is_refused(monkeypatch: 
 async def test_no_target_another_gate_or_an_unreadable_case_is_never_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     case_id = uuid.uuid4()
 
-    async def unreadable(_db: object, _case_id: uuid.UUID) -> None:
+    async def unreadable(_db: object, _case_id: uuid.UUID, _reader: object = None) -> None:
         return None
 
     monkeypatch.setattr(targets, "case_assets", unreadable)

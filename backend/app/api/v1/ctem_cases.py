@@ -47,6 +47,7 @@ from app.services import ctem_case_stall as case_stall
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions as case_versions
 from app.services import ctem_cases as rules
+from app.services import ctem_cases_list_query as list_query_of
 from app.services import ctem_cases_overview as overview
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
@@ -301,6 +302,13 @@ async def list_ctem_cases(
     sort: Literal["title", "state", "priority", "due"] | None = Query(default=None),
     order: Literal["asc", "desc"] = Query(default="asc"),
     q: str = Query(default="", max_length=100),
+    scope: str | None = Query(default=None, max_length=40),
+    quick: str = Query(default="", max_length=200),
+    f: list[str] | None = Query(default=None, max_length=80),
+    list_sort: str | None = Query(default=None, max_length=40),
+    list_order: Literal["asc", "desc"] = Query(default="desc"),
+    group: str | None = Query(default=None, max_length=40),
+    columns: str | None = Query(default=None, max_length=40),
     *,
     response: Response,
     db: AsyncSession = Depends(get_db),
@@ -322,8 +330,21 @@ async def list_ctem_cases(
     asset group page); ``open_only`` keeps every case not resolved; ``sort`` (``title``, ``state``,
     ``priority``, ``due``) and ``order`` order the whole filtered set before the page; ``q`` keeps the
     cases whose title holds it; ``total`` answers the rows of that set, so a table pages on the server.
+
+    #6141: ``scope`` puts the read in the Cases list's server mode: the list sends its scope (``open``,
+    ``waiting_decision``, ``closed``, ``all``, ``in_work`` or one status), its toggles (``quick``, comma
+    separated), its filters (``f=key:value``, repeatable), its search (``q`` over fix, product and
+    version), its sort (``list_sort``, ``list_order``) and its grouping (``group``), and gets one page of
+    the matching rows with ``total``, ``chip_counts``, ``facet_counts`` and ``group_counts`` over the whole
+    read. ``columns`` (``state`` or ``phase``): the Kanban's ``column_counts``, every match per column, the
+    order of the rows kept (the board holds one page, its headers count every match). The history phases
+    run for the page alone (and for the scoped rows a history filter, sort, group or columns read), never
+    for every case the viewer sees.
     """
     _require_xtm_one()
+    list_query: list_query_of.ListQuery | None = None
+    if scope is not None:
+        list_query = _list_query(scope, quick, f, q, list_sort, list_order, group, columns)
     include_demo = include_demo and bool(getattr(user, "is_admin", False))
     signal_types = _signal_type_filter(signal_type)
     phases = view_of.start_timing()
@@ -369,8 +390,15 @@ async def list_ctem_cases(
         continuation=offset > 0,
     )
     view, counts = read.view, read.counts
-    matched = search_rows(read.rows, q)
-    ordered = sort_rows(matched, sort, order) if sort else matched
+    list_extra: dict[str, Any] = {}
+    if list_query is not None:
+        list_query = list_query_of.replace_viewer(list_query, str(user.id), await _my_teams(db, user.id))
+        async with view_of.timed("list-query"):
+            matched, list_extra = await _list_mode(db, read, list_query)
+        ordered = matched
+    else:
+        matched = search_rows(read.rows, q)
+        ordered = sort_rows(matched, sort, order) if sort else matched
     # Each page owns its rows: the phases below write on them, the shared read stays as built.
     rows = copy.deepcopy(ordered[max(0, offset) : max(0, offset) + max(1, limit)])
     # The CTEM phase of each case on the page and what it waits on (#1503): the list groups by
@@ -404,8 +432,6 @@ async def list_ctem_cases(
     async with view_of.timed("next-check"):
         await case_stall.with_next_check(db, rows)
     visibility = read.visibility
-    from app.services import ctem_case_owner as owner_of
-
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
         fresh = await refresh.freshness(vertical)
@@ -432,12 +458,120 @@ async def list_ctem_cases(
         # #5204: the rows of the whole filtered read, so a table pages on the server.
         "total": len(matched),
         # #5271: the teams the caller manages or belongs to: their cases are the caller's too ("Mine").
-        "my_team_ids": await owner_of.teams_of_person(db, user.id),
+        "my_team_ids": await _my_teams(db, user.id),
+        # #6141: the chip, facet and group counts of the list's server mode.
+        **list_extra,
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.
     logger.info("CTEM cases: list page of %s: %s", user.id, view_of.server_timing(phases))
     return body
+
+
+#: #6141: past this many scoped rows, the history facets (phase, opened by, waits on) are counted only
+#: when one of them filters, sorts or groups the list: their read is one query per batch of cases.
+HISTORY_FACET_CAP = 500
+
+
+def _list_query(
+    scope: str,
+    quick: str,
+    raw_filters: list[str] | None,
+    q: str,
+    list_sort: str | None,
+    list_order: str,
+    group: str | None,
+    columns: str | None = None,
+) -> list_query_of.ListQuery:
+    """The Cases list state of a server-mode read (#6141); 422 on a value the list does not know."""
+    if not list_query_of.is_scope(scope):
+        raise HTTPException(status_code=422, detail=f"Unknown scope {scope}")
+    toggles = tuple(t for t in list_query_of.TOGGLES if t in {s.strip() for s in quick.split(",")})
+    try:
+        filters = list_query_of.parse_filters(raw_filters)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    sort_key = list_sort or "last_change"
+    if sort_key not in list_query_of.SORTS:
+        raise HTTPException(status_code=422, detail=f"Unknown list_sort {sort_key}")
+    if group and group not in list_query_of.GROUPS:
+        raise HTTPException(status_code=422, detail=f"Unknown group {group}")
+    if columns and columns not in list_query_of.KANBAN_COLUMNS:
+        raise HTTPException(status_code=422, detail=f"Unknown columns {columns}")
+    return list_query_of.ListQuery(
+        scope=scope,
+        toggles=toggles,
+        filters=filters,
+        q=q,
+        sort=sort_key,
+        order=list_order,
+        group=group or None,
+        columns=columns or None,
+    )
+
+
+async def _my_teams(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
+    from app.services import ctem_case_owner as owner_of
+
+    return await owner_of.teams_of_person(db, user_id)
+
+
+async def _owner_names(db: AsyncSession, rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Owner id -> name (a team's name, else a person's), for the CTEM owner sort (#6141)."""
+    from sqlalchemy import select
+
+    from app.models.group import Group
+
+    team_ids = {str(r["owner_group_id"]) for r in rows if r.get("owner_group_id")}
+    user_ids = {str(r["owner_user_id"]) for r in rows if r.get("owner_user_id")}
+    names: dict[str, str] = {}
+    if team_ids:
+        result = await db.execute(select(Group.id, Group.name).where(Group.id.in_([uuid.UUID(t) for t in team_ids])))
+        names.update({str(i): str(n or "") for i, n in result.all()})
+    if user_ids:
+        result = await db.execute(select(User.id, User.full_name).where(User.id.in_([uuid.UUID(u) for u in user_ids])))
+        names.update({str(i): str(n or "") for i, n in result.all()})
+    return names
+
+
+async def _with_list_history(db: AsyncSession, rows: list[dict[str, Any]], view: Any) -> None:
+    """Add the history fields the list filters, sorts and groups on (phase, opened by, waits on), in place."""
+    from app.services import ctem_case_delete as case_delete
+
+    history = await store.position_events_of(db, [uuid.UUID(r["id"]) for r in rows])
+    for row in rows:
+        events = history.get(uuid.UUID(row["id"]), [])
+        row.update(view_of.case_position(events, view, row.get("owner_user_id"), state=row.get("state")))
+        row["opened_by"] = case_delete.origin(events)
+    await case_stall.with_next_check(db, rows)
+
+
+async def _list_mode(
+    db: AsyncSession, read: _ListRead, query: list_query_of.ListQuery
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The ordered matches of the Cases list's state and its counts (#6141).
+
+    The rows the scope and toggles keep are the only ones the history fields are read for, and only
+    when a history filter, sort or grouping needs them or they are few enough to count the history
+    facets: the Open scope of a deployment with 1,300 cases reads the history of its 39 open cases.
+    """
+    now = datetime.now(UTC)
+    scoped = [
+        r for r in list_query_of.quick_filtered(read.rows, query, now) if list_query_of.matches_search(r, query.q)
+    ]
+    history_read = query.needs_history() or len(scoped) <= HISTORY_FACET_CAP
+    if history_read:
+        # Copies: the shared read stays as built for the other pages (#4166).
+        scoped = copy.deepcopy(scoped)
+        await _with_list_history(db, scoped, read.view)
+    names = await _owner_names(db, scoped) if query.sort == "owner" else {}
+    found = list_query_of.answer(scoped, query, now, names, history_read=history_read, chips_from=read.rows)
+    extra: dict[str, Any] = {"chip_counts": found.chip_counts, "facet_counts": found.facet_counts}
+    if found.group_counts is not None:
+        extra["group_counts"] = found.group_counts
+    if found.column_counts is not None:
+        extra["column_counts"] = found.column_counts
+    return found.rows, extra
 
 
 @dataclass(frozen=True)

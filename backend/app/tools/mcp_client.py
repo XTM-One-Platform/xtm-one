@@ -1425,6 +1425,34 @@ class ClientSession(_SDKClientSession):
         )
 
 
+@contextlib.asynccontextmanager
+async def streamable_http_session(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 30,
+    route: EgressRoute | None = None,
+) -> Any:
+    """One initialized session on a streamable HTTP MCP server, closed on exit.
+
+    For a provider that calls a remote MCP server outside the registered MCP
+    servers (one request, then done): the session is this module's
+    :class:`ClientSession`, so the server's ``outputSchema`` is never run, and
+    the HTTP client is pinned to *route* like every MCP connection.
+    """
+    async with (
+        streamablehttp_client(
+            url=url,
+            headers=headers,
+            timeout=timeout,
+            httpx_client_factory=mcp_http_client_factory(route),
+        ) as (read, write, *_),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        yield session
+
+
 # ---------------------------------------------------------------------------
 # Files in MCP tool results
 # ---------------------------------------------------------------------------

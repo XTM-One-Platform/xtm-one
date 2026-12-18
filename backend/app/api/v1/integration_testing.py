@@ -1073,6 +1073,16 @@ async def test_provider_connectivity(
         compound = f"{wordsmith_base_url(region)}||{credential}" if region else credential
         ok, message = await wordsmith_validate(compound)
         return {"status": "ok" if ok else "error", "message": message}
+    elif provider == "legora":
+        # A one-row read with the key (region host, scope named on a 403), or
+        # an MCP session on Ask Legora with the OAuth grant.
+        from app.integrations.providers.legora import compose_token as legora_token
+        from app.integrations.providers.legora import validate_connection as legora_validate
+
+        auth_type = getattr(integration, "auth_type", None) if integration is not None else None
+        compound = legora_token((extra.get("region") or "").strip(), auth_type, token or "")
+        ok, message = await legora_validate(compound)
+        return {"status": "ok" if ok else "error", "message": message}
     elif provider == "hackerone":
         # HackerOne uses HTTP Basic auth (token identifier + token value).
         # Delegate to the provider's own validate_connection so the test shares

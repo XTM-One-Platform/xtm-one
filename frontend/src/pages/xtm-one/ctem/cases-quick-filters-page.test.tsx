@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The cases list's quick toggles filter the rows and never write into the table's search (#3319):
 // they lived in `c_q`, the DataTable's own search key under its `c_` prefix, so "Critical and high"
-// showed "critical_high" in the search box and no row.
+// showed "critical_high" in the search box and no row. Since #6141 the server filters: the mock below
+// answers the toggles and the search it is sent, so the test reads what the page asks for.
 
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -56,15 +57,22 @@ function LocationProbe() {
 }
 
 function renderList(entry = "/ctem/cases", owner: string | null = null) {
-  get.mockResolvedValue({
-    vertical: "cyber",
-    counts: { new: 3 },
-    cases: [
-      row({ id: "c1", title: "Critical nginx", priority: "critical", owner_user_id: owner }),
-      row({ id: "c2", title: "High openssl", priority: "high", owner_user_id: owner }),
-      row({ id: "c3", title: "Medium curl", priority: "medium", owner_user_id: owner }),
-    ],
-    details_unavailable: [],
+  const all = [
+    row({ id: "c1", title: "Critical nginx", priority: "critical", owner_user_id: owner }),
+    row({ id: "c2", title: "High openssl", priority: "high", owner_user_id: owner }),
+    row({ id: "c3", title: "Medium curl", priority: "medium", owner_user_id: owner }),
+  ];
+  get.mockImplementation((path: string) => {
+    const params = new URL(path, "http://x").searchParams;
+    const quick = (params.get("quick") ?? "").split(",");
+    const q = (params.get("q") ?? "").toLowerCase();
+    const cases = all.filter(
+      (c) =>
+        (!quick.includes("critical_high") || c.priority === "critical" || c.priority === "high") &&
+        (!quick.includes("unassigned") || !c.owner_user_id) &&
+        (!q || String(c.title).toLowerCase().includes(q)),
+    );
+    return Promise.resolve({ vertical: "cyber", counts: { new: 3 }, cases, total: cases.length, details_unavailable: [] });
   });
   return renderWithProviders(
     <MemoryRouter initialEntries={[entry]}>

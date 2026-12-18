@@ -1180,7 +1180,7 @@ export function useCtemCasesForAsset(scope: CtemCasesScope, page: CtemCasesTable
 
 /** Every open case of the scope, in the table's sort, read page by page: the CSV export (#5204). */
 export async function readEveryScopedCase(scope: CtemCasesScope, page: CtemCasesTableQuery): Promise<CtemCaseSummary[]> {
-  return (await readAllCtemCases(scopedCasesQuery(scope, page))).cases;
+  return readEveryMatch(scopedCasesQuery(scope, page));
 }
 
 /** The cases one of whose issues reaches a primary asset: the primary asset page (#1980 S2). */
@@ -1193,6 +1193,83 @@ export function useCtemCasesForPrimaryAsset(primaryAsset: string | undefined) {
     retry: ctemCasesRetry,
     throwOnError: false,
   });
+}
+
+/**
+ * The state of the Cases list as the server pages it (#6141): its scope (`?state=`), toggles (`?c_quick=`),
+ * filters (`c_f_*`), search, sort and grouping. The list used to read every case to show 25 (ctem.one: 1,328
+ * cases in 7 parallel pages of about 460 KB, the database primary pinned); it now reads one page.
+ */
+export interface CtemCasesListQuery {
+  scope: string;
+  toggles: readonly string[];
+  filters: Record<string, readonly string[]>;
+  q: string;
+  sort: { key: string; direction: "asc" | "desc" } | null;
+  group: string | null;
+  includeDemo?: boolean;
+  /** The Kanban's columns (`state` or `phase`): the server counts every match per column (`column_counts`). */
+  columns?: "state" | "phase" | null;
+}
+
+/** One page of the Cases list with the counts its chips, its Filters panel and its group headers draw (#6141). */
+export type CtemCasesListPage = CtemCasePage & {
+  chip_counts?: Record<string, number>;
+  facet_counts?: Record<string, Record<string, number>>;
+  group_counts?: Record<string, number>;
+  /** Every match per Kanban column, when the read named its `columns` (UX r1 B1 on #6147). */
+  column_counts?: Record<string, number>;
+};
+
+/** The query string of a Cases list read (`GET /ctem-cases` server mode, #6141), without limit and offset. */
+export function ctemCasesListParams(query: CtemCasesListQuery): string {
+  const params = new URLSearchParams({ scope: query.scope });
+  if (query.toggles.length) params.set("quick", query.toggles.join(","));
+  for (const [key, values] of Object.entries(query.filters).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const value of values) params.append("f", `${key}:${value}`);
+  }
+  if (query.q.trim()) params.set("q", query.q.trim());
+  if (query.sort) {
+    params.set("list_sort", query.sort.key);
+    params.set("list_order", query.sort.direction);
+  }
+  if (query.group) params.set("group", query.group);
+  if (query.columns) params.set("columns", query.columns);
+  if (query.includeDemo) params.set("include_demo", "true");
+  return params.toString();
+}
+
+/** One page of the Cases list, filtered, sorted, counted and paged by the server: one request (#6141). */
+export function useCtemCasesListPage(query: CtemCasesListQuery, page: { offset: number; limit: number }) {
+  const params = ctemCasesListParams(query);
+  return useQuery<CtemCasesListPage>({
+    queryKey: [...CTEM_CASE_LIST_KEY, "page", params, page.offset, page.limit],
+    queryFn: () => api.get(`/ctem-cases?limit=${page.limit}&offset=${page.offset}&${params}`),
+    retry: ctemCasesRetry,
+    refetchInterval: (q) => ctemCasesPollInterval(q.state.status, q.state.error),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Every case of the Cases list's state, in its order, read on demand: its CSV export (#6141). */
+export async function readEveryListCase(query: CtemCasesListQuery): Promise<CtemCaseSummary[]> {
+  return readEveryMatch(ctemCasesListParams({ ...query, group: null, columns: null }));
+}
+
+/**
+ * Every case a filtered `GET /ctem-cases` read matches, in its order (#6141): pages of 200 up to its
+ * `total`, the matches of the filters alone (the counts by state cover every case the caller sees).
+ */
+async function readEveryMatch(params: string): Promise<CtemCaseSummary[]> {
+  const path = (offset: number) => `/ctem-cases?limit=${CTEM_CASES_PAGE}&offset=${offset}&${params}`;
+  const first = await api.get<CtemCasesListPage>(path(0));
+  // `total` counts the matches of the list's state, never every case the caller sees.
+  const total = first.total ?? first.cases.length;
+  const offsets: number[] = [];
+  for (let offset = CTEM_CASES_PAGE; offset < total; offset += CTEM_CASES_PAGE) offsets.push(offset);
+  const rest = await Promise.all(offsets.map((offset) => api.get<CtemCasesListPage>(path(offset))));
+  const seen = new Set<string>();
+  return [first, ...rest].flatMap((page) => page.cases ?? []).filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
 }
 
 /** One loop duration over the cases the caller sees: the median in hours, `null` with no sample. */

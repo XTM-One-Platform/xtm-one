@@ -66,6 +66,12 @@ _UNREGISTERED_TOOL_SUGGESTION_CUTOFF = 0.65
 #: it, so a wording tweak can never silently break the detection.
 TOOL_NOT_AVAILABLE_SENTINEL = "is not available in this context."
 
+#: Marker of a refusal for a name that denotes no tool at all (an invented name such as
+#: ``search_cases_placeholder``), as opposed to a real tool withheld this turn
+#: (:func:`describe_withheld`) or a real built-in the agent does not carry. The friction
+#: ledger refuses to accept such a tool error as the platform's answer (#6161).
+UNKNOWN_TOOL_MARKER = "[unknown tool: no registered tool has this name]"
+
 
 def declared_aliases(definitions: Iterable[ToolDefinition]) -> dict[str, str]:
     """The alias table *definitions* declare: alias -> the name of the tool declaring it.
@@ -331,6 +337,11 @@ def _format_tool_not_found(
     builtin_note = describe_unavailable_builtin(requested, names, registered)
     if builtin_note:
         return f"{prefix} {builtin_note} Available tools: {available_str}"
+    # From here the name is no real built-in. Mark it only when no executor registered it
+    # either, so the friction ledger tells an invented name from a real integration, MCP
+    # or custom tool that is deny-listed or left out of the offered surface (#6161).
+    if registered is None or requested not in registered:
+        prefix = f"{prefix} {UNKNOWN_TOOL_MARKER}"
     suggestions: list[str] = list(
         difflib.get_close_matches(
             requested,
@@ -1772,13 +1783,43 @@ def finalize_turn_calls() -> tuple[str, ...] | None:
     return _finalize_turn_calls.get()
 
 
+@dataclass(frozen=True)
+class FinalizeTurnCall:
+    """One tool call of the turn a FINALIZE step runs after: its name, arguments and result text (#6164).
+
+    ``result`` is ``None`` when the turn's log no longer holds the result (pruned or compacted).
+    """
+
+    name: str
+    arguments: Mapping[str, Any]
+    result: str | None
+
+
+#: The tool calls of the running turn with their arguments and results, while its FINALIZE
+#: step runs (#6164): a finalize tool checks what a call returned, not only that it ran.
+_finalize_turn_results: ContextVar[tuple[FinalizeTurnCall, ...] | None] = ContextVar(
+    "finalize_turn_results", default=None
+)
+
+
+def finalize_turn_results() -> tuple[FinalizeTurnCall, ...] | None:
+    """The tool calls, arguments and results of the turn a FINALIZE step runs after, ``None`` when unknown (#6164)."""
+    return _finalize_turn_results.get()
+
+
 @contextmanager
-def finalizing_after(names: Iterable[str]) -> Iterator[None]:
-    """Expose *names* (the turn's tool calls, one entry per call) to the FINALIZE step run inside (#5381)."""
+def finalizing_after(names: Iterable[str], results: Iterable[FinalizeTurnCall] | None = None) -> Iterator[None]:
+    """Expose *names* (the turn's tool calls, one entry per call) to the FINALIZE step run inside (#5381).
+
+    *results*: the same calls with their arguments and result texts (#6164), ``None`` when unknown.
+    """
     token = _finalize_turn_calls.set(tuple(n for n in names if isinstance(n, str) and n))
+    kept = None if results is None else tuple(r for r in results if isinstance(r, FinalizeTurnCall))
+    results_token = _finalize_turn_results.set(kept)
     try:
         yield
     finally:
+        _finalize_turn_results.reset(results_token)
         _finalize_turn_calls.reset(token)
 
 

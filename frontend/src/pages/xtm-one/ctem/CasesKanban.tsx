@@ -12,14 +12,16 @@
  */
 import { Link } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { KanbanBoard } from "@/components/ui/kanban-board";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useToast } from "@/components/ui/toast";
 import { useMoveCtemCase, type CtemCaseState, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { caseGroupLabel } from "./cases-grouping";
-import { kanbanColumns, kanbanDropRefusal, kanbanDropUpdate, type KanbanColumnsBy } from "./cases-kanban";
+import { kanbanColumns, kanbanColumnTotal, kanbanDropRefusal, kanbanDropUpdate, type KanbanColumnsBy } from "./cases-kanban";
 import { CaseLoopLine, CaseUrgencyChip } from "./case-loop";
 import { CaseOwner, CaseStateChip } from "./cases-shared";
 import { caseWaitWho } from "./case-wait";
@@ -34,6 +36,13 @@ interface CasesKanbanProps {
   ownerName: (id: string | null) => string | null;
   /** The name of a team owning a case alone (#5271). */
   teamName: (id: string | null | undefined) => string | null;
+  /**
+   * Every match per column as the server counts it (#6141, UX r1 B1 on #6147): the board holds one page of
+   * the matches, so a header counts the column's matches, never the cards it holds.
+   */
+  counts?: Readonly<Record<string, number>>;
+  /** The list filtered on one column, where a column cut short sends for the rest; null: no link. */
+  columnHref?: (key: string) => string | null;
 }
 
 function KanbanCard({
@@ -103,11 +112,11 @@ function KanbanCard({
   );
 }
 
-export function CasesKanban({ cases, by, now, meId, ownerName, teamName }: CasesKanbanProps) {
-  const { t_i18n } = useFormatter();
+export function CasesKanban({ cases, by, now, meId, ownerName, teamName, counts, columnHref }: CasesKanbanProps) {
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const move = useMoveCtemCase();
-  const columns = kanbanColumns(by, cases);
+  const columns = kanbanColumns(by, cases, counts);
 
   const onMove = (c: CtemCaseSummary, target: string) => {
     const state = target as CtemCaseState;
@@ -134,11 +143,28 @@ export function CasesKanban({ cases, by, now, meId, ownerName, teamName }: Cases
       onMove={by === "state" ? onMove : undefined}
       columns={[...columns.entries()].map(([key, list]) => {
         const label = t_i18n(caseGroupLabel(by, key));
+        const total = kanbanColumnTotal(key, list.length, counts);
+        const href = columnHref?.(key) ?? null;
         return {
           key,
           label,
           header: by === "state" ? <CaseStateChip state={key as CtemCaseState} /> : undefined,
           items: list,
+          total,
+          // A column cut short says so and links to the list of its cases, never "No case" (#6141).
+          more: (
+            <p className="flex flex-col gap-0.5 py-2 text-center content-caption text-default-secondary" data-testid="ctem-cases-kanban-more">
+              {/* Compact from 1,000, the exact figures on hover (UX r2 B1 on #6147). */}
+              <CompactFigure exact={t_i18n("Showing {shown} of {total}", { shown: exactCount(intl.locale, list.length), total: exactCount(intl.locale, total) })}>
+                {t_i18n("Showing {shown} of {total}", { shown: formatCount(intl.locale, list.length), total: formatCount(intl.locale, total) })}
+              </CompactFigure>
+              {href && (
+                <Link to={href} className="text-feedback-info-primary hover:underline">
+                  {t_i18n("See all results")}
+                </Link>
+              )}
+            </p>
+          ),
         };
       })}
       renderCard={(c) => <KanbanCard c={c} by={by} now={now} ownerName={ownerName} teamName={teamName} />}

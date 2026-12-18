@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
-import { caseViewPath, kanbanColumnKeys, kanbanColumns, kanbanDropRefusal, kanbanDropUpdate, readCaseView } from "./cases-kanban";
+import { caseViewPath, kanbanColumnKeys, kanbanColumns, kanbanColumnTotal, kanbanDropRefusal, kanbanDropUpdate, readCaseView } from "./cases-kanban";
 import { caseGroupLabel, caseGroupRank } from "./cases-grouping";
 
 function kase(over: Partial<CtemCaseSummary>): CtemCaseSummary {
@@ -69,6 +69,19 @@ describe("CTEM cases Kanban (#1503)", () => {
     expect(caseGroupLabel("phase", "remediation")).toBe("Mobilization");
     expect(caseGroupLabel("phase", "")).toBe("Phase not known yet");
     expect(caseGroupRank("phase")?.("")).toBe(5);
+  });
+
+  it("counts a column from the server's counts of every match, never the page of cards it holds (UX r1 B1 on #6147)", () => {
+    const counts = { resolved: 1260, remediating: 8, validating: 8, new: 2 };
+    // The page of 200 held no remediating card: the header still says 8, never 0.
+    expect(kanbanColumnTotal("remediating", 0, counts)).toBe(8);
+    expect(kanbanColumnTotal("resolved", 196, counts)).toBe(1260);
+    expect(kanbanColumnTotal("analyzing", 0, counts)).toBe(0);
+    // No server count: the cards held.
+    expect(kanbanColumnTotal("new", 3, undefined)).toBe(3);
+    // By phase, a no-phase column the page holds no card of still shows when the server counts some.
+    const keys = kanbanColumnKeys("phase", [kase({ phase: "validation" })], { "": 4 });
+    expect(keys[keys.length - 1]).toBe("");
   });
 
   it("refuses the drops a person cannot make from the board, with the reason", () => {

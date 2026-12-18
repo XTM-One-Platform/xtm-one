@@ -108,12 +108,16 @@ def test_a_staging_run_reads_the_gate_instead_of_always_asking(name: str) -> Non
     item = flat.index("whose gate waits gets one approval work item keyed")
     assert gate < item
     assert PIR_DRAFT_VALIDATION_HIGH_GATE in flat
-    assert "read in the Fleet autonomy level block of this run, never a rule of your own" in flat
-    # Runs alone: applied by the run, recorded, counted, no card.
-    assert "apply_opencti_draft, record it on the case, count it in drafts_applied" in flat
+    # #6167: the platform derives the key from the draft, the agent never picks it.
+    assert "The platform derives the key from the draft's own markings and rules" in flat
+    assert "never from your choice" in flat
+    assert "above TLP:GREEN), read in the Fleet autonomy level block of this run" not in flat
+    # The marking check stays first; runs alone: applied, recorded with the derived key, counted, no card.
+    assert "Once the marking check says no downgrade, call apply_opencti_draft" in flat
+    assert "record it on the case with the gate key the answer names, count it in drafts_applied" in flat
     assert "file no approval item for it" in flat
-    # Waits: the card names the gate and the level (or the pin).
-    assert "its context names the gate key and the fleet level that made it wait" in flat
+    # Waits: the card names the derived gate and the level (or the pin).
+    assert "names that derived gate key and the fleet level that made it wait" in flat
     assert "whose gate waits gets one approval work item keyed" in flat
     orchestrator = next(a for a in pir.PIR_DESK_AGENTS if a["slug"] == pir.ORCHESTRATOR)
     assert "drafts_applied" in orchestrator["output_schema"]["properties"]
@@ -143,5 +147,8 @@ def test_the_persona_states_the_gate_and_the_rolling_draft() -> None:
 
     text = (SEED_DATA_DIR / "agent_persona" / f"{pir.ORCHESTRATOR}.md").read_text(encoding="utf-8")
     assert "`pir.draft_validation`" in text and "`pir.draft_validation.high`" in text
+    # #6167: the key is derived by the platform, never stated as the agent's own choice.
+    assert "The platform derives which one from the draft's own markings and rules" in text
+    assert "as the Fleet autonomy level block states it" not in text
     assert "**One rolling draft per standing case**" in text
     assert "only when a person validates the draft" not in text

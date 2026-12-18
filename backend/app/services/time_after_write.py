@@ -180,6 +180,60 @@ def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERA
     return named[:_MAX_NAMED]
 
 
+#: A key naming a time still to come (``due_at``, ``next_check_at``, ``expires_at``, ``valid_until``):
+#: its value is a plan, never an observation, so a shared-state value never flags it (#6160).
+_PLANNED_KEY_PARTS = frozenset(
+    {
+        "due",
+        "next",
+        "expires",
+        "expiry",
+        "expire",
+        "deadline",
+        "valid",
+        "until",
+        "planned",
+        "scheduled",
+        "schedule",
+        "follow",
+        "reminder",
+        "retry",
+    }
+)
+
+
+def _planned_key(key: str) -> bool:
+    parts = re.split(r"[^a-z0-9]+", key.lower())
+    return any(part in _PLANNED_KEY_PARTS for part in parts)
+
+
+def value_times_after(value: object, at: datetime, *, tolerance: timedelta = TOLERANCE) -> list[str]:
+    """The explicit UTC times of a JSON value's text leaves later than *at* (#6160).
+
+    A leaf under a key naming a planned time (``due_at``, ``next_check_at``) is left out:
+    only times a writer says it observed (``last_at``, ``read_at``, ``as_of``) are judged.
+    """
+    named: list[str] = []
+
+    def _walk(node: object) -> None:
+        if len(named) >= _MAX_NAMED:
+            return
+        if isinstance(node, dict):
+            for child_key, child in node.items():
+                if not _planned_key(str(child_key)):
+                    _walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                _walk(child)
+        elif isinstance(node, str):
+            for written in times_after(node, at, tolerance=tolerance):
+                if written not in named:
+                    named.append(written)
+
+    _walk(value)
+    return named[:_MAX_NAMED]
+
+
 def write_note(times: list[str], at: datetime) -> str:
     """The warning a write answers with when it named times later than itself."""
     if not times:

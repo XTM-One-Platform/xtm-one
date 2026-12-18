@@ -6530,8 +6530,10 @@ async def execute_assignment_run(
                     if _fleet_autonomy is not None:
                         # The tools a gate of the run's fleet decides (#1480).
                         from app.services.fleet_autonomy import (
+                            FLEET_GATE_KEYS_CONTEXT_KEY,
                             FLEET_GATED_TOOLS_CONTEXT_KEY,
                             FLEET_WAITING_GATES_CONTEXT_KEY,
+                            fleet_gate_keys,
                             gate_tool_names,
                             waiting_gate_keys,
                         )
@@ -6540,6 +6542,9 @@ async def execute_assignment_run(
                         # The gates that wait at the level, read by a tool whose
                         # safe use depends on one (#2102).
                         integration_context[FLEET_WAITING_GATES_CONTEXT_KEY] = waiting_gate_keys(*_fleet_autonomy)
+                        # Every gate the fleet declares: a tool that derives its
+                        # gate key from the content reads which rows exist (#6167).
+                        integration_context[FLEET_GATE_KEYS_CONTEXT_KEY] = fleet_gate_keys(_fleet_autonomy[1])
 
                     # Resolved bindings: a template-bound provider marked
                     # read-only narrows the integration resolved for it above.

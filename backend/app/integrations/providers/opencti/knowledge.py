@@ -1309,12 +1309,13 @@ _DRAFT_CHECK_PAGE = 500
 _DRAFT_CONTENT_ENTITIES_QUERY = (
     "query DraftContentEntities($id: String!, $first: Int, $after: ID) {"
     " draftWorkspaceEntities(draftId: $id, first: $first, after: $after) { " + "pageInfo { hasNextPage endCursor }"
-    " edges { node { id entity_type ... on StixObject { representative { main } } } } } }"
+    " edges { node { id entity_type ... on StixObject { representative { main } }"
+    " ... on StixCoreObject { objectMarking { definition definition_type } } } } } }"
 )
 _DRAFT_CONTENT_RELATIONSHIPS_QUERY = (
     "query DraftContentRelationships($id: String!, $first: Int, $after: ID) {"
     " draftWorkspaceRelationships(draftId: $id, first: $first, after: $after) { " + "pageInfo { hasNextPage endCursor }"
-    " edges { node { id } } } }"
+    " edges { node { id ... on StixCoreRelationship { objectMarking { definition definition_type } } } } } }"
 )
 _DRAFT_CHECK_MAX_OBJECTS = 20_000
 _DRAFT_CHECK_DEADLINE_S = 150.0
@@ -1613,6 +1614,8 @@ def register_knowledge(
     gated_draft_validation: bool = False,
     case_draft_fn: Callable[[str], Awaitable[bool]] | None = None,
     draft_card_fn: Callable[[str], Awaitable[str | None]] | None = None,
+    draft_gate_keys: tuple[str, str] | None = None,
+    waiting_gates: frozenset[str] = frozenset(),
 ) -> list[ToolDefinition]:
     """Build the OpenCTI STIX knowledge, draft, NLQ-filter and dev tools.
 
@@ -1658,6 +1661,13 @@ def register_knowledge(
     ``draft_card_fn`` (#6073) answers the approval card text a person was
     shown for a draft (``None`` when no card gates it): ``apply_opencti_draft``
     refuses a draft whose content no longer matches the fingerprint it names.
+
+    ``draft_gate_keys`` (#6167) is the ``(low, high)`` pair of the run's fleet
+    draft validation gates (the PIR desk's ``pir.draft_validation`` rows), and
+    ``waiting_gates`` the fleet's gate keys that wait at its level, pins
+    included: ``apply_opencti_draft`` derives the key from the draft's own
+    markings and rules, and refuses a draft whose derived key waits until a
+    person answered its approval card.
     """
     _draft_id = draft_id
     _offer_apply = live_writes or gated_draft_validation
@@ -7470,6 +7480,13 @@ def register_knowledge(
         """
         from .draft_fingerprint import summarize
 
+        parts, err = await _draft_nodes(did)
+        if parts is None:
+            return None, err
+        return summarize(parts["entities"], parts["relationships"]), None
+
+    async def _draft_nodes(did: str) -> tuple[dict[str, list[dict[str, Any]]] | None, str | None]:
+        """Every entity and relationship node of draft *did* with its markings, or why not (#6073, #6167)."""
         dh = with_draft(headers, did)
         parts: dict[str, list[dict[str, Any]]] = {}
         async with _client(dh, timeout=60) as client:
@@ -7496,7 +7513,41 @@ def register_knowledge(
                     if not edges or not after:
                         return None, f"its {part} have no cursor to the next page"
                 parts[part] = nodes
-        return summarize(parts["entities"], parts["relationships"]), None
+        return parts, None
+
+    async def _derived_gate_check(did: str) -> tuple[str, str | None]:
+        """The gate line of a validation and the refusal of a draft whose derived gate waits (#6167).
+
+        Without ``draft_gate_keys`` (a fleet with no PIR draft gate) nothing is
+        derived: ``("", None)``. Otherwise the draft is read whole and its key
+        derived from its markings and rules, never from the agent's claim; a
+        key that waits at the fleet's level (pins included) applies only once
+        a person answered the draft's approval card. Fails closed: a draft not
+        read whole is not validated.
+        """
+        if draft_gate_keys is None:
+            return "", None
+        from .draft_fingerprint import derived_gate
+
+        parts, err = await _draft_nodes(did)
+        if parts is None:
+            return "", (
+                f"Error: draft `{did}` was not validated: its gate key could not be derived ({err}). "
+                "Nothing was changed."
+            )
+        low, high = draft_gate_keys
+        key, why = derived_gate(parts["entities"], parts["relationships"], low, high)
+        waits = key in waiting_gates
+        answered = waits and draft_card_fn is not None and await draft_card_fn(did) is not None
+        if waits and not answered:
+            return "", (
+                f"Error: draft `{did}` was not validated: gate {key} waits for a person at this fleet's "
+                f"level (derived from the draft: {why}). Nothing was changed. File or refresh the draft's "
+                f"approval item naming gate {key}, with needs_human true, and validate it once a person "
+                "answers."
+            )
+        how = "approved by the person who answered its card" if waits else "runs without approval at this level"
+        return f" Gate {key} (derived from the draft: {why}; {how}).", None
 
     async def delete_opencti_draft(draft_id: str) -> str:
         """Delete a draft workspace and everything staged in it.
@@ -7556,6 +7607,9 @@ def register_knowledge(
             refused = await _undisclosed_content(did)
             if refused:
                 return refused
+            gate_line, refused = await _derived_gate_check(did)
+            if refused:
+                return refused
             async with _client(headers, timeout=60) as client:
                 node, err = await _read_draft(client, did)
                 if err:
@@ -7582,6 +7636,7 @@ def register_knowledge(
                 f"✅ Draft '{name}' (`{did}`) validated: status `{final}`.{work_line} "
                 "Its changes are written to the live graph as OpenCTI processes "
                 "the work; later changes in this run need a new draft or live writes."
+                f"{gate_line}"
             )
 
         executor.register("apply_opencti_draft", apply_opencti_draft)
