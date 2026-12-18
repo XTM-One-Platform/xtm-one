@@ -122,11 +122,28 @@ def test_priority_sort_and_grouping_with_counts() -> None:
     assert found.group_counts == {"critical": 1, "low": 2}
 
 
+def test_kanban_column_counts_cover_every_match_not_one_page() -> None:
+    """UX r1 B1 on #6147: the board holds one page, its headers count every match per column."""
+    rows = (
+        [_row(n, "resolved") for n in range(1260)]
+        + [_row(2000 + n, "remediating") for n in range(8)]
+        + [_row(3000 + n, "validating") for n in range(8)]
+    )
+    found = lq.answer(rows, lq.ListQuery(scope="all", columns="state"), NOW, history_read=False)
+    assert found.column_counts == {"resolved": 1260, "remediating": 8, "validating": 8}
+    # The rows keep the list's sort, never regrouped by column.
+    assert found.rows[0]["state"] == "resolved"
+    assert found.group_counts is None
+    assert lq.answer(rows, lq.ListQuery(scope="all"), NOW, history_read=False).column_counts is None
+
+
 def test_history_needs() -> None:
     assert not lq.ListQuery().needs_history()
     assert lq.ListQuery(filters={"phase": ("discovery",)}).needs_history()
     assert lq.ListQuery(sort="waits_on").needs_history()
     assert lq.ListQuery(group="phase").needs_history()
+    assert lq.ListQuery(columns="phase").needs_history()
+    assert not lq.ListQuery(columns="state").needs_history()
 
 
 def test_unknown_filter_keys_are_refused() -> None:

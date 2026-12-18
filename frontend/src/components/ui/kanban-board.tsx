@@ -27,6 +27,13 @@ export interface KanbanColumn<T> {
   /** What the header shows; the label in bold when absent. */
   header?: ReactNode;
   items: T[];
+  /**
+   * Every item of the column when the board holds one page of them (a server-paged list): the header
+   * counts it, and a column holding fewer items than it draws `more` under its cards, never "empty".
+   */
+  total?: number;
+  /** Drawn under the cards of a column cut short (`total` above its items): where to read the rest. */
+  more?: ReactNode;
 }
 
 interface KanbanBoardProps<T> {
@@ -87,6 +94,8 @@ export function KanbanBoard<T>({
       <div className="flex min-w-max gap-3">
         {columns.map((column) => {
           const key = column.key;
+          const total = Math.max(column.total ?? column.items.length, column.items.length);
+          const cut = total > column.items.length;
           return (
             <section
               key={key || "none"}
@@ -104,10 +113,10 @@ export function KanbanBoard<T>({
             >
               <header className="flex items-center justify-between gap-2">
                 {column.header ?? <span className="content-base font-semibold">{column.label}</span>}
-                <span className="content-base font-semibold tabular-nums">{exactCount(intl.locale, column.items.length)}</span>
+                <span className="content-base font-semibold tabular-nums">{exactCount(intl.locale, total)}</span>
               </header>
               {column.items.length === 0 ? (
-                <p className="py-4 text-center content-caption text-default-secondary">{emptyLabel}</p>
+                !cut && <p className="py-4 text-center content-caption text-default-secondary">{emptyLabel}</p>
               ) : (
                 <ul className="flex flex-col gap-2">
                   {column.items.map((item) => {
@@ -134,6 +143,7 @@ export function KanbanBoard<T>({
                   })}
                 </ul>
               )}
+              {cut && column.more}
             </section>
           );
         })}

@@ -167,6 +167,18 @@ export default function CtemCases() {
     sort: table.sort,
     group: grouped ? groupKey : null,
     includeDemo: showDemo,
+    // The Kanban holds one page; the server counts every match per column for its headers (UX r1 B1 on #6147).
+    columns: view === "kanban" ? kanbanBy : null,
+  };
+  // A column cut short links to the list filtered on that status or phase, the rest of the state kept.
+  const kanbanColumnHref = (key: string): string | null => {
+    if (!key) return null;
+    const next = new URLSearchParams(location.search);
+    const filterKey = `${CASES_TABLE_URL_KEY}f_${kanbanBy === "phase" ? "phase" : "status"}`;
+    next.delete(filterKey);
+    next.delete(`${CASES_TABLE_URL_KEY}page`);
+    next.append(filterKey, key);
+    return `${caseViewPath("list")}?${next.toString()}`;
   };
   const page = view === "kanban" ? { offset: 0, limit: CTEM_CASES_PAGE } : { offset: table.page * table.pageSize, limit: table.pageSize };
   const { data, isLoading, isError, refetch } = useCtemCasesListPage(listQuery, page);
@@ -522,7 +534,18 @@ export default function CtemCases() {
         paginate={view !== "kanban"}
         renderGrid={
           view === "kanban"
-            ? (shown) => <CasesKanban cases={shown} by={kanbanBy} now={now} meId={meId} ownerName={ownerName} teamName={teamName} />
+            ? (shown) => (
+                <CasesKanban
+                  cases={shown}
+                  by={kanbanBy}
+                  now={now}
+                  meId={meId}
+                  ownerName={ownerName}
+                  teamName={teamName}
+                  counts={data?.column_counts}
+                  columnHref={kanbanColumnHref}
+                />
+              )
             : undefined
         }
         toolbar={

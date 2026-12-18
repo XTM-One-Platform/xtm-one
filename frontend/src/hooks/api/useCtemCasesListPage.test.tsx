@@ -56,6 +56,12 @@ describe("ctemCasesListParams", () => {
     expect(params.get("q")).toBe("nginx");
     expect(params.get("group")).toBe("phase");
     expect(params.get("include_demo")).toBe("true");
+    expect(params.has("columns")).toBe(false);
+  });
+
+  it("asks the Kanban's column counts by status (UX r1 B1 on #6147)", () => {
+    const params = new URLSearchParams(ctemCasesListParams({ ...OPEN, scope: "all", columns: "state" }));
+    expect(params.get("columns")).toBe("state");
   });
 });
 

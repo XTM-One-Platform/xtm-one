@@ -1206,6 +1206,8 @@ export interface CtemCasesListQuery {
   sort: { key: string; direction: "asc" | "desc" } | null;
   group: string | null;
   includeDemo?: boolean;
+  /** The Kanban's columns (`state` or `phase`): the server counts every match per column (`column_counts`). */
+  columns?: "state" | "phase" | null;
 }
 
 /** One page of the Cases list with the counts its chips, its Filters panel and its group headers draw (#6141). */
@@ -1213,6 +1215,8 @@ export type CtemCasesListPage = CtemCasePage & {
   chip_counts?: Record<string, number>;
   facet_counts?: Record<string, Record<string, number>>;
   group_counts?: Record<string, number>;
+  /** Every match per Kanban column, when the read named its `columns` (UX r1 B1 on #6147). */
+  column_counts?: Record<string, number>;
 };
 
 /** The query string of a Cases list read (`GET /ctem-cases` server mode, #6141), without limit and offset. */
@@ -1228,6 +1232,7 @@ export function ctemCasesListParams(query: CtemCasesListQuery): string {
     params.set("list_order", query.sort.direction);
   }
   if (query.group) params.set("group", query.group);
+  if (query.columns) params.set("columns", query.columns);
   if (query.includeDemo) params.set("include_demo", "true");
   return params.toString();
 }
@@ -1246,7 +1251,7 @@ export function useCtemCasesListPage(query: CtemCasesListQuery, page: { offset: 
 
 /** Every case of the Cases list's state, in its order, read on demand: its CSV export (#6141). */
 export async function readEveryListCase(query: CtemCasesListQuery): Promise<CtemCaseSummary[]> {
-  return readEveryMatch(ctemCasesListParams({ ...query, group: null }));
+  return readEveryMatch(ctemCasesListParams({ ...query, group: null, columns: null }));
 }
 
 /**

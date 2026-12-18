@@ -308,6 +308,7 @@ async def list_ctem_cases(
     list_sort: str | None = Query(default=None, max_length=40),
     list_order: Literal["asc", "desc"] = Query(default="desc"),
     group: str | None = Query(default=None, max_length=40),
+    columns: str | None = Query(default=None, max_length=40),
     *,
     response: Response,
     db: AsyncSession = Depends(get_db),
@@ -335,13 +336,15 @@ async def list_ctem_cases(
     separated), its filters (``f=key:value``, repeatable), its search (``q`` over fix, product and
     version), its sort (``list_sort``, ``list_order``) and its grouping (``group``), and gets one page of
     the matching rows with ``total``, ``chip_counts``, ``facet_counts`` and ``group_counts`` over the whole
-    read. The history phases run for the page alone (and for the scoped rows a history filter, sort or
-    group reads), never for every case the viewer sees.
+    read. ``columns`` (``state`` or ``phase``): the Kanban's ``column_counts``, every match per column, the
+    order of the rows kept (the board holds one page, its headers count every match). The history phases
+    run for the page alone (and for the scoped rows a history filter, sort, group or columns read), never
+    for every case the viewer sees.
     """
     _require_xtm_one()
     list_query: list_query_of.ListQuery | None = None
     if scope is not None:
-        list_query = _list_query(scope, quick, f, q, list_sort, list_order, group)
+        list_query = _list_query(scope, quick, f, q, list_sort, list_order, group, columns)
     include_demo = include_demo and bool(getattr(user, "is_admin", False))
     signal_types = _signal_type_filter(signal_type)
     phases = view_of.start_timing()
@@ -478,6 +481,7 @@ def _list_query(
     list_sort: str | None,
     list_order: str,
     group: str | None,
+    columns: str | None = None,
 ) -> list_query_of.ListQuery:
     """The Cases list state of a server-mode read (#6141); 422 on a value the list does not know."""
     if not list_query_of.is_scope(scope):
@@ -492,8 +496,17 @@ def _list_query(
         raise HTTPException(status_code=422, detail=f"Unknown list_sort {sort_key}")
     if group and group not in list_query_of.GROUPS:
         raise HTTPException(status_code=422, detail=f"Unknown group {group}")
+    if columns and columns not in list_query_of.KANBAN_COLUMNS:
+        raise HTTPException(status_code=422, detail=f"Unknown columns {columns}")
     return list_query_of.ListQuery(
-        scope=scope, toggles=toggles, filters=filters, q=q, sort=sort_key, order=list_order, group=group or None
+        scope=scope,
+        toggles=toggles,
+        filters=filters,
+        q=q,
+        sort=sort_key,
+        order=list_order,
+        group=group or None,
+        columns=columns or None,
     )
 
 
@@ -556,6 +569,8 @@ async def _list_mode(
     extra: dict[str, Any] = {"chip_counts": found.chip_counts, "facet_counts": found.facet_counts}
     if found.group_counts is not None:
         extra["group_counts"] = found.group_counts
+    if found.column_counts is not None:
+        extra["column_counts"] = found.column_counts
     return found.rows, extra
 
 

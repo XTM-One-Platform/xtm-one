@@ -70,6 +70,8 @@ HISTORY_SORTS: frozenset[str] = frozenset({"waits_on"})
 GROUPS: tuple[str, ...] = ("owner", "state", "phase", "priority", "fix_family")
 #: The groupings whose values come from the case history.
 HISTORY_GROUPS: frozenset[str] = frozenset({"phase"})
+#: What the Kanban lays its columns out by (``?columns=``): status or CTEM phase.
+KANBAN_COLUMNS: tuple[str, ...] = ("state", "phase")
 
 #: How far ahead an accepted risk counts as expiring (``EXPIRING_DAYS`` in cases-due.ts).
 EXPIRING_DAYS = 14
@@ -218,13 +220,16 @@ class ListQuery:
     group: str | None = None
     me: str | None = None
     my_teams: tuple[str, ...] = ()
+    #: The Kanban's columns (``state`` or ``phase``): every match counted per column, the order kept.
+    columns: str | None = None
 
     def needs_history(self) -> bool:
-        """Whether a filter, the sort or the grouping reads the case history."""
+        """Whether a filter, the sort, the grouping or the Kanban's columns read the case history."""
         return (
             any(key in HISTORY_FACETS and values for key, values in self.filters.items())
             or self.sort in HISTORY_SORTS
             or (self.group or "") in HISTORY_GROUPS
+            or (self.columns or "") in HISTORY_GROUPS
         )
 
 
@@ -432,6 +437,8 @@ class ListAnswer:
     chip_counts: dict[str, int]
     facet_counts: dict[str, dict[str, int]]
     group_counts: dict[str, int] | None
+    #: Every match per Kanban column (UX r1 B1 on #6147): the board holds one page, its headers count all.
+    column_counts: dict[str, int] | None = None
 
 
 def answer(
@@ -460,5 +467,6 @@ def answer(
     if query.group in GROUPS:
         ordered = grouped(ordered, query.group)
         groups = group_counts(ordered, query.group)
+    columns = group_counts(ordered, query.columns) if query.columns in KANBAN_COLUMNS else None
     chips = chip_counts(rows if chips_from is None else chips_from, query, now)
-    return ListAnswer(rows=ordered, chip_counts=chips, facet_counts=facets, group_counts=groups)
+    return ListAnswer(rows=ordered, chip_counts=chips, facet_counts=facets, group_counts=groups, column_counts=columns)
