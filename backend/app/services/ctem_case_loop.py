@@ -3646,11 +3646,15 @@ def _iso(value: datetime | None) -> str | None:
     return at.isoformat() if at else None
 
 
-def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
+def _evidence_move(
+    case: CtemCase, events: list[Any], at: datetime, *, actor: str, routed: bool = True
+) -> CtemCaseEvent | None:
     """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none.
 
     Only the requests a person answers park a case (#4849); a case parked while its open requests are
     all agent reads goes back to ``analyzing``, its reason naming the read, the agent and the next try.
+    *routed* ``False`` (#6222): no open decision item asks the person, so the case is never parked and
+    a case parked on its requests goes back to ``analyzing`` (``ctem_case_status.after_evidence_request``).
     """
     from app.services.ctem_gate_order import agent_evidence_wait, person_evidence_requests, unreadable_evidence
 
@@ -3663,7 +3667,74 @@ def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: st
         actor=actor,
         agent_read=agent_evidence_wait(ordered),
         unreadable=unreadable_evidence(ordered),
+        routed=routed,
     )
+
+
+#: How long a case parked on an evidence request may wait for its ``ctem:evidence:<case>`` item (#6222):
+#: the agent that writes the request files the item in the same run; past it the sweep sends the case back.
+EVIDENCE_ITEM_GRACE = timedelta(minutes=15)
+
+
+def _evidence_park_at(events: list[Any]) -> datetime | None:
+    """When the case was last parked on an evidence request (its newest such move), else ``None``. Pure."""
+    moves = [
+        rules.as_utc(e.at)
+        for e in events
+        if getattr(e, "kind", None) == "state"
+        and getattr(e, "to_value", None) == "waiting_decision"
+        and str(getattr(e, "reason", "") or "").startswith(case_status.EVIDENCE_WAIT_LEAD)
+    ]
+    return max((m for m in moves if m is not None), default=None)
+
+
+def evidence_routed(case: CtemCase, events: list[Any], *, has_decision: bool, now: datetime) -> bool:
+    """Whether *case* may wait on its evidence requests (#6222). Pure.
+
+    An open decision item of the case asks the person (*has_decision*), or the case was parked on its
+    requests less than :data:`EVIDENCE_ITEM_GRACE` ago (the writer files the item in the same run).
+    """
+    if has_decision:
+        return True
+    if case.state != "waiting_decision":
+        return False
+    parked = _evidence_park_at(events)
+    return parked is not None and now - parked < EVIDENCE_ITEM_GRACE
+
+
+async def _cases_with_open_decision(db: AsyncSession, cases: list[CtemCase]) -> set[uuid.UUID]:
+    """The ids of *cases* with an open decision item (#6222): the batched read of ``ctem_gate_order.open_gate_item_keys``.
+
+    An open ``needs_human`` ``ctem:`` item whose key ends with the case id, or one grouped or parked behind
+    another card; read without a viewer's visibility, the same read as the stall sweep.
+    """
+    from sqlalchemy import or_
+
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+    from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
+
+    by_id = {str(case.id): case.id for case in cases}
+    if not by_id:
+        return set()
+    rows = await db.execute(
+        select(WorkItem.correlation_key).where(
+            or_(
+                WorkItem.needs_human.is_(True),
+                WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
+                WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+            ),
+            WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+            or_(*(WorkItem.correlation_key.like(f"ctem:%{case_id}") for case_id in by_id)),
+        )
+    )
+    found: set[uuid.UUID] = set()
+    for key in rows.scalars().all():
+        text = str(key or "")
+        for case_id, case_uuid in by_id.items():
+            if text.startswith("ctem:") and text.endswith(case_id):
+                found.add(case_uuid)
+    return found
 
 
 #: The result an evidence question item is cancelled with once no person is asked anything (#4877).
@@ -3733,6 +3804,11 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
     :data:`WITHDRAWN_EVIDENCE_REQUEST`, so the case is never parked on it again and a case
     parked on it goes back to ``analyzing``. A request asked after it, or with no item ever
     filed, is untouched.
+
+    A case never waits for a decision nobody was asked (#6222): a case is parked only while an open
+    decision item of the case asks the person, and a case parked on its requests with no open decision
+    item past :data:`EVIDENCE_ITEM_GRACE` goes back to ``analyzing`` (:func:`evidence_routed`), so the
+    cases parked before the fix are repaired by this sweep after the upgrade.
     """
     now = now or datetime.now(UTC)
     asked = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "evidence_request")
@@ -3753,6 +3829,7 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
         .all()
     )
     withdrawn_by = await _withdrawn_evidence_bounds(db, cases)
+    decided = await _cases_with_open_decision(db, cases)
     moved_count = 0
     for case in cases:
         events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all())
@@ -3760,7 +3837,8 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
             events += answer_withdrawn_evidence_requests(db, case, events, withdrawn_by[case.id], now=now)
         else:
             await cancel_unreadable_evidence_question(db, case, events, now=now)
-        moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR)
+        routed = evidence_routed(case, events, has_decision=case.id in decided, now=now)
+        moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR, routed=routed)
         if moved is not None:
             db.add(moved)
             moved_count += 1
