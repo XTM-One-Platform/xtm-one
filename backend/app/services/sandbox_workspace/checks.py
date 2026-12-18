@@ -173,6 +173,10 @@ class CheckSpec:
     #: which starts the image's offline postgres on 127.0.0.1:5432, exports ``PGHOST`` / ``PGPORT`` / ``PGUSER``
     #: / ``PGPASSWORD`` / ``PGDATABASE`` and ``DATABASE_URL``, runs the command and stops it (#1858).
     stores: bool = False
+    #: The memory the check needs, a Kubernetes quantity (``"8Gi"``), ``""`` for the image key's default (#6128):
+    #: a direct create of its container takes it as its ``resource``; a key whose ``Pool`` gives less is refused
+    #: before the run starts, with both numbers, instead of being OOM-killed mid-run.
+    memory: str = ""
 
 
 #: The stores runner every sandbox image with ``/opt/stores`` carries (``.xtm-one/stores.py`` copied there
@@ -452,6 +456,9 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
             or not all(isinstance(k, str) and k in PRE_PUSH_KINDS for k in pre_push_on)
         ):
             raise ChecksError(f"[check.{name}] pre_push_on must be a non-empty list of {', '.join(PRE_PUSH_KINDS)}.")
+        memory = raw.get("memory", "")
+        if memory != "" and (not isinstance(memory, str) or memory_bytes(memory) is None):
+            raise ChecksError(f'[check.{name}] memory must be a Kubernetes memory quantity such as "8Gi" or "512Mi".')
         stands_for = raw.get("stands_for", [])
         if (
             not isinstance(stands_for, list)
@@ -490,8 +497,16 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
             stands_for=tuple(stands_for),
             git_repo=git_repo,
             stores=stores,
+            memory=str(memory).strip(),
         )
     return specs
+
+
+def memory_bytes(value: object) -> int | None:
+    """Bytes of a declared ``memory`` (``sandbox_workspace.memory.parse_quantity``); ``None`` when not a quantity."""
+    from app.services.sandbox_workspace.memory import parse_quantity
+
+    return parse_quantity(value)
 
 
 def _fallback(raw: dict[str, object], name: str) -> tuple[str, str, str]:
