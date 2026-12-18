@@ -403,7 +403,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    outcome's `phases` also carry `rows_prepared` (the rows the decision step
    got) and the slowest row's seconds, `slowest_row` and
    `slowest_row_<step>` by step of `evaluate` (`reads`, `related`, `resolve`,
-   `decide`, `inventory`).
+   `decide`, `inventory`, `join`: the open-case joins of a held signal or PIR
+   desk hits).
+   #6221: the slowest row alone did not say where a slow pass went (40-76 rows
+   in a ~40 s prefetch while the bulk reads took ~4 s). The phases now also
+   carry the sums: `prepare_<step>` for the sequential prepare loop
+   (`inventory_records`, `cve_software`, `threat_software`, `cve_fixes`,
+   `cve_scores`, `resolve`) with `prepare_rows` the rows it reached, and
+   `decide_<step>` for every decided row by step of `evaluate`. Measurement
+   only: no read, bound or decision changes.
    #4409 sixth reopen: with the bulk read answering in about a second, the
    prefetch still held its whole window on one row: a CVE that OpenCTI relates
    to hundreds of Software names made each `gate.resolve` scan every pair of

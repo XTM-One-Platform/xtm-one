@@ -259,4 +259,5 @@ async def test_evaluate_names_the_seconds_of_each_step(monkeypatch: pytest.Monke
         timings=timings,
     )
     assert timings["resolve"] == 7.0 and timings["related"] == 0.5
-    assert set(timings) == {"reads", "related", "resolve", "decide", "inventory"}
+    # #6221: the open-case joins are a named step too.
+    assert set(timings) == {"reads", "related", "resolve", "decide", "inventory", "join"}
