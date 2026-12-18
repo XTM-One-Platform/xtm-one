@@ -496,21 +496,11 @@ def _ask_arguments(schema: dict[str, Any], task: str, project: str, jurisdiction
 
 async def _mcp_session_call(credential: str, fn: Callable[[Any], Any]) -> Any:
     """Open one MCP session on Ask Legora with the user's OAuth token and run *fn* in it."""
-    from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
+    from app.tools.mcp_client import streamable_http_session
 
-    from app.tools.mcp_client import mcp_http_client_factory
-
-    async with (
-        streamablehttp_client(
-            url=MCP_URL,
-            headers={"Authorization": f"Bearer {credential}"},
-            timeout=_ASK_TIMEOUT,
-            httpx_client_factory=mcp_http_client_factory(None),
-        ) as (read, write, *_),
-        ClientSession(read, write) as session,
-    ):
-        await session.initialize()
+    async with streamable_http_session(
+        MCP_URL, headers={"Authorization": f"Bearer {credential}"}, timeout=_ASK_TIMEOUT
+    ) as session:
         return await fn(session)
 
 
