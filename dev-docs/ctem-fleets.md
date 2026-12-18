@@ -2211,7 +2211,15 @@ stands, then rewrites that item's ask card with `update_work_item(ask=...)`
 marking result, options and recommendation), counted in
 `approval_items_refreshed`, so a validate answer never covers content the
 person was not shown; `opencti:pir-desk:state` stores the draft id next to the case
-id of each PIR. Every desk prompt starts with the case check (`_CASE_CHECK`):
+id of each PIR. Every list in it is bounded in the write that appends to it (#4987,
+#6162): `answers` (keep_last 50) and `triage_runs` (keep_last 30) at top level,
+and under each PIR's object (`path` `pirs.<pir id>`) `hunt_groupings` and
+`hunt_draft_ids` (keep_last 20, archive
+`opencti:pir-desk:state:groupings-archive`, `archive_evict`), a Grouping id
+being removed with `remove_json` once its draft is validated or discarded. A
+`size_warning` or hard-limit refusal on a value whose largest key is an object
+also names its longest nested list and the `path` that bounds it
+(`largest_nested_list`). Every desk prompt starts with the case check (`_CASE_CHECK`):
 the stored draft is read with `get_opencti_draft_info` and the case in the
 live data; a validated draft keeps the live case and clears the draft id; a
 draft gone with no live case clears both ids, names the loss in
