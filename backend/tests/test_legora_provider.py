@@ -202,6 +202,13 @@ def test_destructive_tools_always_ask() -> None:
     }
 
 
+def test_snapshot_export_tools_are_hand_gated() -> None:
+    """Both tools bring the legal-hold zip into the conversation: a person approves each call."""
+    from app.services.hitl_whitelist_platform import HAND_GATED
+
+    assert {"export_legora_legal_hold_snapshot", "get_legora_snapshot_export"} <= HAND_GATED.keys()
+
+
 async def test_delete_sends_the_body_and_dry_run(http: AsyncMock) -> None:
     http.return_value = (_resp(200, {"dryRun": True, "summary": {}, "results": []}, method="DELETE"), None)
     _, handlers = _tools()
