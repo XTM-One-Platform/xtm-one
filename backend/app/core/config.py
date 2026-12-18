@@ -42,8 +42,8 @@ _PROMETHEUS_TOKEN_MIN_LENGTH = 16
 # (check-published-images.py holds them together); a merge that bumps it there
 # publishes it (sandbox-image-pin.yml).
 _OPENSANDBOX_DEFAULT_IMAGES = {
-    "python": "docker.io/xtmone/sandbox-python:0.10",
-    "nodejs": "docker.io/xtmone/sandbox-nodejs:0.10",
+    "python": "docker.io/xtmone/sandbox-python:0.11",
+    "nodejs": "docker.io/xtmone/sandbox-nodejs:0.11",
 }
 
 # Default per-pod reconciler heartbeat path. Derived from the platform temp dir

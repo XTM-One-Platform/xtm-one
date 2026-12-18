@@ -72,7 +72,7 @@ RUN apt-get update \
 # The venv is on the base image's own interpreter (final-full runs it from the
 # same path), seeded with pip as `python -m venv` did. --compile-bytecode does
 # what pip did by default: the non-root sandbox user cannot write the .pyc.
-COPY --from=ghcr.io/astral-sh/uv:0.11.26@sha256:3d868e555f8f1dbc324afa005066cd11e1053fc4743b9808ca8025283e65efa5 /uv /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /usr/local/bin/
 RUN uv venv --seed --python /usr/local/bin/python3 /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
