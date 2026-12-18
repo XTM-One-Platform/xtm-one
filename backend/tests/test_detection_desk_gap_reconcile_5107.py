@@ -65,9 +65,9 @@ def test_the_acceptance_state_keeps_only_conforming_keyed_entries() -> None:
     assert next(e for e in kept if e["key"] == _GAP_C)["item_id"] == _ITEM_C
     reasons = sorted(e["abandoned_reason"] for e in value[desk.ABANDONED_GAPS])
     assert reasons == [rec.MALFORMED_KEY_REASON, rec.NO_KEY_REASON, "remediation item cancelled"]
-    assert counts == {"folded": 1, "abandoned": 1, "unkeyed": 2, "remediated": 0}
+    assert counts == {"folded": 1, "abandoned": 1, "unkeyed": 2, "remediated": 0, "accepted": 0}
     again, counts = rec.reconcile_open_gaps(value, status, now=_NOW, item_keys=item_keys, key_items=key_items)
-    assert again == value and counts == {"folded": 0, "abandoned": 0, "unkeyed": 0, "remediated": 0}
+    assert again == value and counts == {"folded": 0, "abandoned": 0, "unkeyed": 0, "remediated": 0, "accepted": 0}
 
 
 def test_a_keyed_entry_with_no_item_filed_leaves_with_its_reason() -> None:
@@ -313,7 +313,7 @@ def test_the_ctem_one_state_keeps_only_its_live_gaps() -> None:
     assert all("item" not in e for e in value[desk.OPEN_GAPS])
     assert [e["key"] for e in value[desk.ABANDONED_GAPS]] == [_GAP_B]
     assert rec.REMEDIATED_GAPS not in value
-    assert counts == {"folded": 0, "abandoned": 1, "unkeyed": 0, "remediated": 0}
+    assert counts == {"folded": 0, "abandoned": 1, "unkeyed": 0, "remediated": 0, "accepted": 0}
     kept, moved = rec.split_archive(value)
     assert set(moved) == {desk.ABANDONED_GAPS}
     assert set(kept) == {desk.OPEN_GAPS}
