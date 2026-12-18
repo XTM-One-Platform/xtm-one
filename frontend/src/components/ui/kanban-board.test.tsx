@@ -34,13 +34,13 @@ describe("KanbanBoard column count", () => {
     expect(screen.getByText("1,260")).toBeTruthy();
   });
 
-  it("keeps the screen-reader count inside a positioned box, so it never widens the page (UX r3 B1 on #6147)", () => {
+  it("keeps the screen-reader count in one box with the figure, so it never widens the page (UX r3 B1 on #6147)", () => {
     renderWithProviders(board());
     const sr = screen.getByText("1,260");
-    expect(sr.className).toContain("sr-only");
-    const box = sr.parentElement;
-    expect(box?.className.split(/\s+/)).toContain("relative");
-    expect(box?.contains(screen.getByTestId("board-resolved-count"))).toBe(true);
+    const figure = screen.getByTestId("board-resolved-count");
+    expect(figure.getAttribute("aria-hidden")).toBe("true");
+    expect(sr.parentElement).toBe(figure.parentElement);
+    expect(figure.nextElementSibling).toBe(sr);
   });
 
   it("draws a count under 1,000 as is, with no tooltip", () => {
