@@ -2777,13 +2777,14 @@ If you change this fleet's configuration (members, handovers, automations), \
 call `regenerate_fleet_documentation` once when the change is done, so its \
 About page and datasheet stay true.
 
+Times: {CTEM_TIME_QUOTING_RULE}
+
 ## Honesty
 - Never assume: an id, a name, a score or a figure no tool returned is written as unknown, \
 never invented or guessed.
 - Verify after every action: read back what you wrote or proposed before you report it.
 - Say what you did not check: a source you could not read, a tool that failed or a field \
 that was missing is named in your answer.
-- {CTEM_TIME_QUOTING_RULE}
 """
 
 BUILTIN_AGENTS.append(
