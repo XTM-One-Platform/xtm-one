@@ -260,6 +260,50 @@ def _keys_line(value: object) -> str:
     )
 
 
+_NESTED_LIST_MAX_DEPTH = 8
+
+
+def largest_nested_list(value: object) -> tuple[str, int, int] | None:
+    """The largest list held under an object of *value*: (dotted path, characters, items), or None.
+
+    Only reported when the largest top-level key is an object, the case a
+    top-level ``keep_last_json`` cannot bound (#6162): the list is then reached
+    with a list operation under the ``path`` of the object that holds it.
+    Objects are walked to a fixed depth; lists are not entered.
+    """
+    top = largest_keys(value, 1)
+    if not top or not isinstance(value, dict):
+        return None
+    head = value.get(top[0][0])
+    if not isinstance(head, dict):
+        return None
+    best: tuple[str, int, int] | None = None
+    stack: list[tuple[str, dict[str, Any], int]] = [(top[0][0], head, 1)]
+    while stack:
+        prefix, node, depth = stack.pop()
+        for key, child in node.items():
+            child_path = f"{prefix}.{key}"
+            if isinstance(child, list):
+                chars = value_size(child)
+                if best is None or chars > best[1]:
+                    best = (child_path, chars, len(child))
+            elif isinstance(child, dict) and depth < _NESTED_LIST_MAX_DEPTH:
+                stack.append((child_path, child, depth + 1))
+    return best
+
+
+def _nested_list_hint(value: object) -> str:
+    found = largest_nested_list(value)
+    if found is None or not found[2]:
+        return ""
+    list_path, chars, items = found
+    holder, _, name = list_path.rpartition(".")
+    return (
+        f" The longest nested list is {list_path} ({chars} chars, {items} items): bound it with "
+        f'path {holder!r} and keep_last_json {{"{name}": N}} with archive_key in the same write.'
+    )
+
+
 def size_limit_refusal(old_size: int, new_value: object, kept_open: dict[str, int] | None = None) -> str | None:
     """Why a write leaving *new_value* is refused, or None when it may land.
 
@@ -278,7 +322,8 @@ def size_limit_refusal(old_size: int, new_value: object, kept_open: dict[str, in
         return None
     head = (
         f"the value would be {new_size} characters (stored now: {old_size}), over the hard "
-        f"limit of {hard} (largest keys: {_keys_line(new_value)}); nothing was written. "
+        f"limit of {hard} (largest keys: {_keys_line(new_value)}); nothing was written."
+        f"{_nested_list_hint(new_value)} "
     )
     held = {name: count for name, count in (kept_open or {}).items() if count}
     if held:
@@ -337,7 +382,7 @@ def size_warning(value: object) -> str | None:
         f"{_keys_line(value)}). Bound the longest list: keep_last_json with archive_key "
         "(archived items are purged after the archive retention), or remove_json the "
         "terminal items"
-    )
+    ) + (f".{hint}" if (hint := _nested_list_hint(value)) else "")
 
 
 def _trim_to_hard_limit(
