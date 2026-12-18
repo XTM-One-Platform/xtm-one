@@ -1335,9 +1335,25 @@ async def read_opencrq_scores(
     holds on *cves*, read with *user_id*'s own OpenCRQ connection (the one :func:`read_scenarios` uses).
 
     Never raises: no connection or a failed read answers ``(None, None)`` and the reason.
+
+    #6221: on ctem.one this read was half of the new-signal recheck's prefetch (``prepare_cve_scores`` 22-37 s of
+    37-50 s for 45-100 rows, the OpenCTI scores already seeded by the bulk read): every row resolved the OpenCRQ
+    connection again (an integration query and a token mint), listed the tenants and read each CVE, even when the
+    row before it had just read the same ones. The connection and the tenant are now kept per reader for the
+    session (:func:`_session_cached`, :data:`READ_CACHE_SECONDS`; the headers re-mint a stale token themselves), and
+    each CVE OpenCRQ answered is kept per reader and CVE, so a row reads only the CVEs no row read before it. A CVE
+    that did not answer is never kept: it is read again, as before. The answer for a CVE list is the same highest
+    CVSS and EPSS over the same per-CVE answers. The prepare loop's timings (:data:`_PREPARE_TIMINGS`) get
+    ``opencrq_connection``, ``opencrq_tenant`` and ``opencrq_cves`` (seconds, within ``cve_scores``).
     """
     if user_id is None:
         return (None, None), "OpenCRQ not read: no reader"
+    timings = _PREPARE_TIMINGS.get()
+
+    def _spent(name: str, since: float) -> None:
+        if timings is not None:
+            timings[name] = timings.get(name, 0.0) + max(0.0, time.monotonic() - since)
+
     try:
         from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
         from app.services.ctem_cve_software import MAX_CVES, read_timeout
@@ -1347,10 +1363,24 @@ async def read_opencrq_scores(
         if timeout is None:
             # #4293: the pass read deadline has passed: not read, decided without it.
             return (None, None), OPENCRQ_SCORES_FAILED
-        connection = await _opencrq_connection(db, str(user_id))
+        started = time.monotonic()
+        connection = await _session_cached(
+            db,
+            ("opencrq_connection", user_id),
+            lambda: _opencrq_connection(db, str(user_id)),
+            keep=lambda value: not isinstance(value, str),
+        )
+        _spent("opencrq_connection", started)
         if isinstance(connection, str):
             return (None, None), f"OpenCRQ not read: {connection}"
         base_url, headers = connection
+        wanted = list(dict.fromkeys(cves[:MAX_CVES]))
+        answered: dict[str, dict[str, Any]] = {}
+        for cve in wanted:
+            hit = _session_hit(db, ("opencrq_cve", user_id, cve))
+            if isinstance(hit, dict):
+                answered[cve] = hit
+        missing = [cve for cve in wanted if cve not in answered]
 
         async def one(cve: str, tenant: str) -> dict[str, Any] | None:
             found, error = await _trpc(
@@ -1358,17 +1388,34 @@ async def read_opencrq_scores(
             )
             return found if not error and isinstance(found, dict) else None
 
-        async def read() -> tuple[str | None, list[Any]]:
+        async def tenant_of() -> tuple[str | None, str | None]:
             tenant, err = await _resolve_tenant(base_url, headers, "")
-            if err:
-                return str(err), []
-            return None, list(await asyncio.gather(*(one(cve, tenant or "") for cve in cves[:MAX_CVES])))
+            return (None, str(err)) if err else (tenant or "", None)
 
-        # #4293 reopen: the tenant read is an OpenCRQ call too: bounded with the CVE reads, never before them.
-        err, rows = await asyncio.wait_for(read(), timeout=timeout)
-        if err:
-            return (None, None), f"OpenCRQ not read: {err}"
-        known = [row for row in rows if row]
+        async def read() -> tuple[str | None, list[Any]]:
+            mark = time.monotonic()
+            tenant, err = await _session_cached(
+                db, ("opencrq_tenant", user_id, base_url), tenant_of, keep=lambda value: value[1] is None
+            )
+            _spent("opencrq_tenant", mark)
+            if err:
+                return err, []
+            mark = time.monotonic()
+            try:
+                return None, list(await asyncio.gather(*(one(cve, tenant or "") for cve in missing)))
+            finally:
+                _spent("opencrq_cves", mark)
+
+        if missing:
+            # #4293 reopen: the tenant read is an OpenCRQ call too: bounded with the CVE reads, never before them.
+            err, rows = await asyncio.wait_for(read(), timeout=timeout)
+            if err:
+                return (None, None), f"OpenCRQ not read: {err}"
+            for cve, row in zip(missing, rows, strict=True):
+                if isinstance(row, dict):
+                    _session_put(db, ("opencrq_cve", user_id, cve), row)
+                    answered[cve] = row
+        known = [answered[cve] for cve in wanted if cve in answered]
         return (_highest([r.get("cvss") for r in known]), _highest([r.get("epss") for r in known])), gate.LOOKUP_READ
     except TimeoutError:
         logger.warning("CTEM scope gate: OpenCRQ CVE scores timed out")
