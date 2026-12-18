@@ -45,7 +45,9 @@ it.
    since the last time. A thaw that reclaims little waits twice as long before
    the next one (up to :data:`MAX_THAW_BACKOFF` times). That whole-heap
    collection is the one long pause left; it is logged with what it reclaimed,
-   so its cost and its use are both measured.
+   so its cost and its use are both measured. The SAQ worker thaws under
+   memory pressure only (``GC_WORKER_THAW_INTERVAL_SECONDS``, 0 by default):
+   its interval thaws stopped its loop 5 to 15 s each (#6163).
 
 A process whose collections are fast is left alone but for its startup heap: it
 never freezes again and never thaws. The policy is process wide (the collector
@@ -418,7 +420,10 @@ def _under_test_runner() -> bool:
 def install_gc_policy(name: str) -> GcPolicy | None:
     """Install the process's policy from settings, on the running loop. Idempotent.
 
-    ``None`` when ``GC_POLICY_ENABLED`` is off or under the test runner. Called
+    ``None`` when ``GC_POLICY_ENABLED`` is off or under the test runner. The
+    ``worker`` process reads ``GC_WORKER_THAW_INTERVAL_SECONDS`` (0 by default:
+    the whole heap under memory pressure only, #6163), every other process
+    ``GC_THAW_INTERVAL_SECONDS``. Called
     from inside the event loop the process serves on. Never raises: a process
     without the policy collects as Python does.
     """
@@ -433,7 +438,9 @@ def install_gc_policy(name: str) -> GcPolicy | None:
                 name,
                 young_threshold=settings.gc_young_threshold,
                 freeze_after_seconds=settings.gc_freeze_after_seconds,
-                thaw_interval_seconds=settings.gc_thaw_interval_seconds,
+                thaw_interval_seconds=(
+                    settings.gc_worker_thaw_interval_seconds if name == "worker" else settings.gc_thaw_interval_seconds
+                ),
             )
         try:
             loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
