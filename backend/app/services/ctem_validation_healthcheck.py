@@ -64,6 +64,13 @@ its effect, and when every running option is so bounded and no other check fails
 line. An error that stays names the uncovered expectation types, the injects carrying them and the
 registered platform types, and says the collector is not in error when it ran recently
 (:func:`healthcheck_line`).
+
+The recommended option is achievable (#6185 fix 6): a recommended option that runs only after a repair gets a
+:data:`REPAIR_LEAD` line naming the check to repair and who owns it. When the platform read shows a collector
+repair cannot clear the check (:func:`repair_cannot_clear`: the collector ran recently, or the uncovered
+expectations name only security tool types the tenant never registered), the repair is not recommended as
+written: the recommendation moves to a run bounded to injects a collector answers, else to an option that runs
+nothing and is no cleanup, and an :data:`UNREPAIRABLE_LEAD` line says why.
 """
 
 from __future__ import annotations
@@ -161,9 +168,23 @@ _REPAIR_THEN_RUN = re.compile(
     r"(?:re-?)?(?:run|launch|play|start|validate|execute)\b",
     re.I,
 )
+#: The first words of the card line naming the repair a recommended repair-first option waits for and who owns
+#: it (#6185 fix 6).
+REPAIR_LEAD = "Repair before running:"
+#: The first words of the card line saying a repair-first option waits for a repair that cannot clear the check
+#: (#6185 fix 6, #6171): the failing expectations sit on injects no registered security tool answers.
+UNREPAIRABLE_LEAD = "Repair that cannot clear the check:"
+#: Who repairs each healthcheck type, in plain words (#6185 fix 6); any other type is the OpenAEV administrator's.
+_REPAIR_OWNERS = {
+    "security_system_collector": "an OpenAEV administrator (the security tool connection)",
+    "agent_or_executor": "the endpoint owners (the OpenAEV agents back online)",
+}
+_DEFAULT_REPAIR_OWNER = "an OpenAEV administrator"
 #: The lines the platform writes from the healthcheck, removed before each re-write.
 _LEADS = (
     HEALTHCHECK_LEAD,
+    REPAIR_LEAD,
+    UNREPAIRABLE_LEAD,
     UNREAD_LEAD,
     PRECONDITION_LEAD,
     WARNING_LEAD,
@@ -694,6 +715,58 @@ def take_warnings() -> list[str]:
     return found
 
 
+def repair_cannot_clear(types: Iterable[str] | None, coverage: ScenarioCoverage | None) -> bool:
+    """Whether a collector repair cannot clear the failing check, from what the platform read (pure, #6185 fix 6).
+
+    Only a security system collector error judged per inject (#6171): some enabled inject carries an expectation
+    no collector answers, and either the collector ran recently (it is not broken) or every such expectation
+    names security tool types the tenant never registered. Repairing the collector changes neither.
+    """
+    if list(types or []) != [COLLECTOR_CHECK] or coverage is None:
+        return False
+    uncovered = coverage.uncovered()
+    if not uncovered:
+        return False
+    registered = {str(t).upper() for t in coverage.tenant.registered}
+    return coverage.tenant.ran_recently() or all(u.scope and not set(u.scope) & registered for u in uncovered)
+
+
+def repair_line(key: str, types: Iterable[str], coverage: ScenarioCoverage | None = None) -> str:
+    """The card line of a recommended option that runs only after a repair: what it is and who owns it (pure).
+
+    #6185 fix 6. When the platform knows the repair cannot clear the check (:func:`repair_cannot_clear`), the
+    line says so and names what does clear it: a launch leaving those injects out.
+    """
+    types = list(types)
+    if repair_cannot_clear(types, coverage):
+        why = (
+            "the collector itself ran recently"
+            if coverage is not None and coverage.tenant.ran_recently()
+            else "the failing expectations match no registered security tool"
+        )
+        return (
+            f"{UNREPAIRABLE_LEAD} option {key} waits for a collector repair, but {why}, so only a launch that "
+            "leaves those injects out is scored."
+        )
+    names = ", ".join(_type_words(t) for t in types) or "unknown"
+    owners: list[str] = []
+    for kind in types:
+        owner = _REPAIR_OWNERS.get(kind, _DEFAULT_REPAIR_OWNER)
+        if owner not in owners:
+            owners.append(owner)
+    return (
+        f"{REPAIR_LEAD} option {key} runs only once the {names} check passes in OpenAEV; "
+        f"who repairs it: {' and '.join(owners) or _DEFAULT_REPAIR_OWNER}."
+    )
+
+
+def _waits_without_cleanup(option: Mapping[str, Any]) -> bool:
+    """Whether *option* runs nothing, waits for no repair and cleans nothing up (pure, #6185 fix 6)."""
+    from app.services.ctem_validation_scenario import _intent, _runs
+
+    return not _runs(option) and not runs_after_repair(option) and _intent(option) != "cleanup"
+
+
 def _runs_nothing(option: Mapping[str, Any]) -> bool:
     from app.services.ctem_validation_scenario import _intent, _runs
 
@@ -743,8 +816,12 @@ def apply_errors(
         running = [
             o for o in (out.get("options") or []) if isinstance(o, Mapping) and _runs(o) and not runs_after_repair(o)
         ]
-        if running and all(_covered_bounded(o, coverage) for o in running):
+        waits_for_repair = any(
+            isinstance(o, Mapping) and runs_after_repair(o) for o in (out.get("options") or [])
+        ) and repair_cannot_clear(types, coverage)
+        if running and all(_covered_bounded(o, coverage) for o in running) and not waits_for_repair:
             # #6171: the injects the launch plays are all answered; the scenario-wide error is not this run's.
+            # #6185 fix 6: kept while an option waits for a repair that cannot clear it, so the card says so.
             types = []
     if types is not None and not types:
         if warnings:
@@ -777,6 +854,22 @@ def apply_errors(
         if better is not None:
             out["recommendation"] = str(better.get("key"))
             moved = (recommended, str(better.get("key")))
+    if (
+        move
+        and source == OPENAEV_SCORE
+        and chosen is not None
+        and out.get("recommendation") == recommended
+        and runs_after_repair(chosen)
+        and repair_cannot_clear(types, coverage)
+    ):
+        # #6185 fix 6: never recommend a repair the platform knows cannot clear the check (#6171); prefer a run
+        # bounded to injects a collector answers, else an option that runs nothing.
+        better = next(
+            (o for o in options if _runs(o) and not runs_after_repair(o) and _covered_bounded(o, coverage)), None
+        ) or next((o for o in options if _waits_without_cleanup(o)), None)
+        if better is not None:
+            out["recommendation"] = str(better.get("key"))
+            moved = (recommended, str(better.get("key")))
     per_option = [(str(o.get("key")), s) for o in options if (s := _option_source(o, declared))]
     # #6112: the agent wrote a verdict read outside OpenAEV without declaring verdict_source.
     undeclared = (
@@ -796,6 +889,15 @@ def apply_errors(
             out["options"], types, skip_claims=undeclared, coverage=coverage, declared=declared
         )
     head = unread_lines(payload, reason) if types is None else healthcheck_line(types, coverage)
+    if types:
+        # #6185 fix 6: a recommendation that waits for a repair says what it is and who owns it; a repair-first
+        # option the platform moved off says why.
+        origin = next((o for o in options if moved and str(o.get("key")) == moved[0]), None)
+        current = next((o for o in options if str(o.get("key")) == str(out.get("recommendation") or "")), None)
+        if origin is not None and runs_after_repair(origin):
+            head = f"{head}\n{repair_line(str(origin.get('key')), types, coverage)}"
+        elif current is not None and runs_after_repair(current):
+            head = f"{head}\n{repair_line(str(current.get('key')), types, coverage)}"
     if source != OPENAEV_SCORE:
         head = f"{head}\n{verdict_line(source)}"
     else:
@@ -805,7 +907,12 @@ def apply_errors(
     if moved is not None:
         # #6185: the move bookkeeping is under Full context, after the agent's own text.
         origin = next((o for o in options if str(o.get("key")) == moved[0]), None)
-        under = f"{MOVED_LEAD} from {moved[0]} to {moved[1]}, because nothing says a run on the whole scope would be scored."
+        because = (
+            "the repair it waits for cannot clear the failing check"
+            if origin is not None and runs_after_repair(origin)
+            else "nothing says a run on the whole scope would be scored"
+        )
+        under = f"{MOVED_LEAD} from {moved[0]} to {moved[1]}, because {because}."
         under = f"{under}\n{agent_line(origin, moved[0], payload)}"
     return _subject_first(out, head, rest, _MAX_CONTEXT_CHARS, _keeps_sentence, under)
 
