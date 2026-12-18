@@ -115,10 +115,13 @@ async def pending_handoff(db: AsyncSession, integration_id: Any) -> IntegrationS
 
 
 async def signer_handoff(db: AsyncSession, user_id: Any, integration_id: Any) -> IntegrationSignInHandoff | None:
-    """The handoff that makes *user_id* the designated signer of *integration_id*, if any."""
+    """The handoff that makes *user_id* the designated signer of *integration_id*, if any.
+
+    Every OAuth callback asks it, so a row that carries no signer is read as no handoff.
+    """
     row = await pending_handoff(db, integration_id)
     uid = _uuid(user_id)
-    if row is None or uid is None or row.signer_user_id != uid:
+    if row is None or uid is None or getattr(row, "signer_user_id", None) != uid:
         return None
     return row
 
