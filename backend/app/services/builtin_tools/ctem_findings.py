@@ -210,7 +210,7 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
                     },
                     "query": {
                         "type": "string",
-                        "description": "Part of the finding key, asset key or title (a CVE id: exact); ANDed with asset.",
+                        "description": "Part of the finding key, asset key or title; ANDed with asset.",
                     },
                     "kev": {"type": "boolean"},
                     "min_cvss": {"type": "number", "minimum": 0, "maximum": 10},
