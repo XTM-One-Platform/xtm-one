@@ -25,7 +25,10 @@ Checked on the ask as the agent wrote it, before the platform completes it
 - filler and plumbing text (``please note``, ``work item``, ``tool call``);
 - an acronym outside the common security vocabulary that the card never
   spells out, unless the question or a name the case already carries (its
-  title, product, threat package or scenario, #5356) holds it.
+  title, product, threat package or scenario, #5356) holds it;
+- a visible card that leaves one of the five answers out (#6185 fix 5): what
+  this is about, why now, what exactly fails and who fixes it, what each
+  option does, what happens if nobody answers (:func:`missing_answers`).
 
 The readability guard of every card (``decision_ask.unreadable_reasons``:
 UUIDs, hashes, timestamps, keys) and the run pointer refusal hold as before.
@@ -362,6 +365,120 @@ def _check_acronyms(
             )
 
 
+#: The five answers the visible part of a gate card gives (#6185 fix 5), in the order a refusal names them.
+ABOUT = "what this decision is about"
+WHY_NOW = "why it is asked now"
+WHO_FIXES = "what exactly fails and who fixes it"
+OPTION_EFFECTS = "what each option does"
+IF_UNANSWERED = "what happens if nobody answers"
+FIVE_ANSWERS = (ABOUT, WHY_NOW, WHO_FIXES, OPTION_EFFECTS, IF_UNANSWERED)
+#: A visible context that opens on a pronoun has lost its subject (the sentence naming it fell under Full context).
+_PRONOUN_START = re.compile(r"^\W*(?:it|its|they|their|them|he|she|this|these|that|those)\b", re.I)
+#: Words that say why the decision is asked now: a date, a change, a cause, a deadline.
+_WHY_NOW = re.compile(
+    r"\b(?:now|today|yesterday|tonight|since|because|after|new(?:ly)?|recent(?:ly)?|latest|this\s+(?:week|month|morning)|"
+    r"last\s+(?:week|month|night|run)|deadline|due|before|until|SLA|exploited|published|released|detected|found|"
+    r"match(?:es)?|reported|changed|appeared|confirmed|so\s+that|in\s+order\s+to|to\s+(?:close|confirm|check|measure|test|"
+    r"prove|validate|fix|remediate))\b|\b(?:reach(?:es|ed)?|runs?|exposed|affected|missing|open(?:ed)?)\b"
+    # Change verbs in the past tense, listed: a generic "-ed" suffix also matched "speed", "embed", "based".
+    r"|\b(?:scanned|flagged|added|removed|updated|raised|closed|failed|triggered|discovered|identified|observed|"
+    r"expired|escalated|requested|blocked|completed|finished|started|ended|stopped|dropped|rose|fell)\b"
+    # A date: "12 March", "3 Dec" (month names listed, the pattern is case-insensitive) or ISO 8601.
+    r"|\b\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+    r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b\d{4}-\d{2}-\d{2}\b",
+    re.I,
+)
+#: A card that says something is failing must say who repairs it.
+_FAILS = re.compile(r"\b(?:fail(?:s|ed|ing|ure)?|errors?|offline|broken|unreachable|disconnected)\b", re.I)
+_FIXER = re.compile(
+    r"\b(?:administrators?|admins?|owners?|teams?|operators?|engineers?|vendors?|providers?|support|analysts?|"
+    r"on-call|the\s+platform|the\s+agent|(?:IT|SOC|security)\s+(?:team|staff|desk))\b",
+    re.I,
+)
+#: What happens when the decision gets no answer.
+_IF_UNANSWERED = re.compile(
+    r"\b(?:if|when|until|while|as\s+long\s+as)\s+(?:nobody|no\s+one|no-one|no\s+person)\b|\bnobody\s+answers\b"
+    r"|\bwithout\s+an?\s+(?:answer|decision|choice|reply)\b|\bunanswered\b|\bno\s+answer\b|\bno\s+decision\b",
+    re.I,
+)
+
+
+def _visible_text(ask: Mapping[str, Any]) -> str:
+    """What a person reads on the card without opening Full context: question, context, labels, effects."""
+    return _without_addresses("\n".join(t for _, t in _texts(ask)))
+
+
+def missing_answers(ask: Mapping[str, Any]) -> list[str]:
+    """The answers of :data:`FIVE_ANSWERS` the visible part of *ask* leaves out, in order (pure, #6185 fix 5).
+
+    Read on the card as composed (the platform lines count: a failing check's line names who repairs it), never
+    on Full context: what the reader must open to find is missing from the card.
+    """
+    context = str(ask.get("context") or "").strip()
+    visible = _visible_text(ask)
+    missing: list[str] = []
+    if not str(ask.get("question") or "").strip() or not context or _PRONOUN_START.match(context):
+        missing.append(ABOUT)
+    if not _WHY_NOW.search(_without_addresses(f"{ask.get('question') or ''}\n{context}")):
+        missing.append(WHY_NOW)
+    if _FAILS.search(visible) and not _FIXER.search(visible):
+        missing.append(WHO_FIXES)
+    options = _options(ask)
+    if not options or any(not _norm(o.get("effect")) for o in options):
+        missing.append(OPTION_EFFECTS)
+    if not _IF_UNANSWERED.search(visible):
+        missing.append(IF_UNANSWERED)
+    return missing
+
+
+def _check_answers(ask: Mapping[str, Any]) -> None:
+    from app.services.decision_ask import is_attestation
+
+    if is_attestation(dict(ask)):
+        # An attestation asks a fact only the person knows; it has no options to weigh (#5396).
+        return
+    # What happens without an answer is the platform's to say (:func:`with_unanswered_line`), never a refusal.
+    missing = [m for m in missing_answers(ask) if m != IF_UNANSWERED]
+    if missing:
+        where = "context" if missing[0] != OPTION_EFFECTS else "options"
+        _refuse(
+            where,
+            f"leaves out {', '.join(missing)}; the visible card answers {', '.join(FIVE_ANSWERS)}",
+            "Write each missing answer in plain words in the context: the first sentence names the subject "
+            '(never "it"), one sentence says why the decision is asked now, and a failing check names who '
+            "repairs it",
+        )
+
+
+#: The line the platform writes on a gate card that does not say what happens without an answer (#6185 fix 5).
+UNANSWERED_LINE = "If nobody answers, nothing runs and the case waits for this decision."
+
+
+def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
+    """*ask* whose visible context says what happens if nobody answers, on a CTEM gate card (pure, #6185 fix 5).
+
+    A gate waits for its person: the platform states it once, after the agent's text, when the card does not
+    already say it. Off a gate, an attestation or a card that says it, *ask* is returned as is.
+    """
+    from app.services.ctem_gate_order import gate_of
+    from app.services.decision_ask import MAX_CONTEXT_CHARS, full_context, is_attestation, lead_full_context
+
+    if gate_of(correlation_key) is None or not isinstance(ask, Mapping) or not ask.get("options"):
+        return ask
+    if is_attestation(dict(ask)) or IF_UNANSWERED not in missing_answers(ask):
+        return ask
+    context = str(ask.get("context") or "").strip()
+    if len(context) + 1 + len(UNANSWERED_LINE) <= MAX_CONTEXT_CHARS:
+        out = dict(ask)
+        out["context"] = f"{context}\n{UNANSWERED_LINE}" if context else UNANSWERED_LINE
+        full = full_context(ask)
+        if full and full != context:
+            out["context_full"] = f"{full}\n{UNANSWERED_LINE}"
+        return out
+    # No room left: the line leads and the agent's text is fitted after it, kept whole under Full context.
+    return lead_full_context(dict(ask), UNANSWERED_LINE, full_context(ask), MAX_CONTEXT_CHARS)
+
+
 def refuse_low_quality(
     correlation_key: object,
     ask: object,
@@ -392,13 +509,17 @@ def refuse_low_quality(
     _check_context(ask)
     _check_filler(ask)
     _check_acronyms(ask, case_names, written if isinstance(written, Mapping) else None)
+    _check_answers(ask)
 
 
 __all__ = [
+    "FIVE_ANSWERS",
     "KNOWN_ACRONYMS",
     "NEAR_DUPLICATE_RATIO",
     "REPEATED_CONTEXT_RATIO",
     "id_label_problem",
     "internal_name_check",
+    "missing_answers",
     "refuse_low_quality",
+    "with_unanswered_line",
 ]

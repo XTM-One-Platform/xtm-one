@@ -2486,6 +2486,10 @@ async def create_work_item(
             structured_ask, written_ask, internal_name_check(key, written_ask)
         )
         ask_warnings += composed_warnings
+        # A gate card says what happens if nobody answers (#6185 fix 5).
+        from app.services.ctem_card_quality import with_unanswered_line
+
+        structured_ask = with_unanswered_line(key, structured_ask)
         named_workspace = workspace_id
         if workspace_id is None:
             workspace_id = await _default_workspace(db, user_id, creator_uuid)
@@ -3502,6 +3506,10 @@ async def update_work_item(
                 completed, new_ask, internal_name_check(item.correlation_key, new_ask)
             )
             ask_warnings += composed_warnings
+            # A gate card says what happens if nobody answers (#6185 fix 5).
+            from app.services.ctem_card_quality import with_unanswered_line
+
+            completed = with_unanswered_line(item.correlation_key, completed)
             asked_before = getattr(item, "ask", None)
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
