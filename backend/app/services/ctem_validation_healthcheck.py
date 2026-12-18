@@ -674,19 +674,35 @@ def split_subject(rest: str) -> tuple[str, str]:
 
     The subject is the first sentence of the first line the platform did not write (what the decision is
     about); it leads the visible card, before any platform line. A text with no agent line has no subject.
+    When that sentence is a question (the agent's own question, moved into the context when the platform asks
+    its stock one, #5507), the first sentence of the agent's next line (why the decision is needed now) is
+    part of the subject too, on its own line (#6211), so the cut of the card never drops it.
     """
     lines = str(rest or "").splitlines()
+    subject: list[str] = []
+    while len(subject) < 2:
+        taken = _take_agent_sentence(lines)
+        if taken is None:
+            break
+        sentence, lines, remainder = taken
+        subject.append(sentence)
+        if remainder or not sentence.endswith("?"):
+            break
+    return "\n".join(subject), "\n".join(lines).strip()
+
+
+def _take_agent_sentence(lines: list[str]) -> tuple[str, list[str], str] | None:
+    """``(sentence, lines without it, rest of its line)`` for the first agent line of *lines* (pure, #6211)."""
     leads = _platform_leads()
     for index, line in enumerate(lines):
         text = line.strip()
         if not text or text.startswith(leads):
             continue
         found = _SUBJECT_SENTENCE.match(text)
-        subject = found.group(0).strip() if found else text
-        remainder = text[len(subject) :].strip()
-        kept = [*lines[:index], *([remainder] if remainder else []), *lines[index + 1 :]]
-        return subject, "\n".join(kept).strip()
-    return "", str(rest or "").strip()
+        sentence = found.group(0).strip() if found else text
+        remainder = text[len(sentence) :].strip()
+        return sentence, [*lines[:index], *([remainder] if remainder else []), *lines[index + 1 :]], remainder
+    return None
 
 
 def _subject_first(

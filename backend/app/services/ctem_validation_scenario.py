@@ -987,14 +987,18 @@ def _incompatible_parts(found: Mapping[str, Any], count: int, ids: list[str]) ->
 
 
 def partial_line(found: Mapping[str, Any]) -> str:
-    """The first line of the card of a scenario playable in part, from its figures (pure, #4817)."""
+    """The first line of the card of a scenario playable in part, from its figures (pure, #4817).
+
+    #6211: the line states the figures once; :data:`PARTIAL_RUN` closes each launch effect only, never this line
+    too, so the card does not repeat it.
+    """
     playable = found.get("techniques_playable") or 0
     total = found.get("techniques_total") or 0
     gap = untested(found)
     line = f"{PARTIAL_LEAD} {playable} of {total} techniques are playable"
     if gap["count"]:
         line += f"; {gap['count']} will not be tested: {gap['text']}"
-    return f"{line}. {PARTIAL_RUN}"
+    return f"{line}."
 
 
 def _coverage(found: Mapping[str, Any]) -> str:
