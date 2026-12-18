@@ -72,7 +72,12 @@ _DATE = re.compile(
 )
 #: How far before a bare time its date is looked for, cut at the clause.
 _DATE_BEFORE = 48
-_CLAUSE_END = re.compile(r"[;\n]|\.\s")
+#: A clause ends at ``;``, a newline or a sentence end; the period of an abbreviated month
+#: (``17 Dec. 16:39 UTC``, ``Sept. 3``) is part of the date, not a sentence end.
+_CLAUSE_END = re.compile(
+    r"[;\n]|(?<!\b(?:jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec))(?<!\bsept)\.\s",
+    re.I,
+)
 _DATE_AFTER = re.compile(r"\s*(?:on\s+|,\s*|\(\s*)?")
 
 

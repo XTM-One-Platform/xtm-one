@@ -67,3 +67,14 @@ def test_a_date_without_a_year_across_new_year() -> None:
     assert times_after("read 31 Dec 23:50 UTC", new_year) == []
     end_of_year = datetime(2026, 12, 30, 23, 0, tzinfo=UTC)
     assert times_after("observed 2 Jan 08:00 UTC", end_of_year) == ["08:00 UTC"]
+
+
+def test_an_abbreviated_month_with_a_period_keeps_its_date() -> None:
+    assert times_after("telemetry only starts 17 Dec. 16:39 UTC", _MIDDAY) == []
+    assert times_after("read Dec. 17 09:33 UTC", _AFTER_MIDNIGHT) == []
+    assert times_after("read 17 Sept. 09:33 UTC", datetime(2026, 9, 18, 0, 29, tzinfo=UTC)) == []
+
+
+def test_a_sentence_end_still_cuts_the_date_window() -> None:
+    at = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+    assert times_after("opened 17 Dec 2026. Read at 11:30 UTC", at) == ["11:30 UTC"]
