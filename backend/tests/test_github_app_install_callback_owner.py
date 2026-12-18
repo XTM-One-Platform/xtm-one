@@ -35,6 +35,7 @@ from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit as real_enforce_rate_limit
 from app.core.security import decrypt_value, encrypt_value
 from app.models.integration import Integration
+from app.models.integration_sign_in_handoff import IntegrationSignInHandoff
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
 
@@ -95,16 +96,21 @@ class _Session:
             Integration: list(integrations),
             OAuthDefault: [oauth_default] if oauth_default else [],
             User: list(users),
+            # No sign-in handoff is pending (#6106): every callback asks for one.
+            IntegrationSignInHandoff: [],
         }
         self.commits = 0
         self.statements = []
         self.events = events if events is not None else []
 
     async def execute(self, stmt):
-        self.statements.append(stmt)
-        self.events.append("query")
         column = stmt.column_descriptions[0]
         entity = column["entity"]
+        if entity is not IntegrationSignInHandoff:
+            # The handoff lookup reads no integration row: the order of the
+            # row reads, commits and GitHub calls below is what is asserted.
+            self.statements.append(stmt)
+            self.events.append("query")
         rows = [r for r in self.rows[entity] if _matches(r, stmt._where_criteria)]
         if stmt._order_by_clauses:
             descending = getattr(stmt._order_by_clauses[0], "modifier", None) is operators.desc_op
