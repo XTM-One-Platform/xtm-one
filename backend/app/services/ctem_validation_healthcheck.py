@@ -127,6 +127,12 @@ VERDICT_SOURCES = {
     "manual_check": "a manual alert check",
     "external": "a source outside OpenAEV",
 }
+#: Where each declared verdict source takes a gate's results from, as the card line says it (#6209).
+_VERDICT_FROM = {
+    "edr_direct": "directly from the EDR",
+    "manual_check": "from a manual alert check",
+    "external": "from a source outside OpenAEV",
+}
 #: The room of the agent's reason on the card (#5662).
 _MAX_AGENT_REASON_CHARS = 200
 #: The first words of the card line an earlier build wrote for an undeclared verdict source (#6112). Since #6185
@@ -476,8 +482,8 @@ def verdict_source(payload: object) -> str:
 
 def verdict_line(source: str) -> str:
     """The card line of a gate whose verdict is read outside OpenAEV scoring (pure, #5662)."""
-    words = VERDICT_SOURCES.get(source, VERDICT_SOURCES["external"])
-    return f"{VERDICT_LEAD} this gate's results are read through {words}, so the recommendation stays as proposed."
+    words = _VERDICT_FROM.get(source, _VERDICT_FROM["external"])
+    return f"{VERDICT_LEAD} this gate takes its results {words}, so the recommendation stays as proposed."
 
 
 def option_verdict_sources(payload: object) -> dict[str, str]:
@@ -505,8 +511,8 @@ def _option_source(option: Mapping[str, Any], declared: Mapping[str, str]) -> st
 
 def option_verdict_line(key: str, source: str) -> str:
     """The card line of one option whose verdict is read outside OpenAEV scoring (pure, #6179)."""
-    words = VERDICT_SOURCES.get(source, VERDICT_SOURCES["external"])
-    return f"{VERDICT_LEAD} option {key} is read through {words}, so its results do not depend on this check."
+    words = _VERDICT_FROM.get(source, _VERDICT_FROM["external"])
+    return f"{VERDICT_LEAD} option {key} takes its results {words}, so they do not depend on this check."
 
 
 def runs_after_repair(option: Mapping[str, Any]) -> bool:
@@ -864,8 +870,19 @@ def apply_errors(
         and not _option_source(chosen, declared)
         and not runs_after_repair(chosen)
     ):
-        better = next((o for o in options if runs_sample(o)), None) or next(
-            (o for o in options if _runs_nothing(o)), None
+        # #6209: first a run whose declared verdict source avoids the failing check, then the repair that clears
+        # it; a sample or an option that runs nothing leaves the fault in place, so they come last.
+        better = (
+            next(
+                (o for o in options if _runs(o) and _option_source(o, declared) and not runs_after_repair(o)),
+                None,
+            )
+            or next(
+                (o for o in options if types and runs_after_repair(o) and not repair_cannot_clear(types, coverage)),
+                None,
+            )
+            or next((o for o in options if runs_sample(o)), None)
+            or next((o for o in options if _runs_nothing(o)), None)
         )
         if better is not None:
             out["recommendation"] = str(better.get("key"))

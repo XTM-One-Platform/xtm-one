@@ -42,7 +42,7 @@ def test_a_declared_edr_verdict_keeps_the_recommendation() -> None:
     assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
     assert out["recommendation"] == "A"
     assert healthcheck.MOVED_LEAD not in full
-    assert healthcheck.VERDICT_LEAD in full and "direct read in the EDR" in full
+    assert healthcheck.VERDICT_LEAD in full and "directly from the EDR" in full
     assert healthcheck.apply_errors(out, _ERROR, payload=payload) == out
 
 
