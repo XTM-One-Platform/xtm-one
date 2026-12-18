@@ -12,6 +12,7 @@ takes rows apart, as ``SKIP LOCKED`` does.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import itertools
 import time
 from types import SimpleNamespace
@@ -107,6 +108,43 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Table, record: Any, workers:
     monkeypatch.setattr(inbox, "_record_seconds", inbox.INITIAL_RECORD_SECONDS)
 
 
+class _VirtualClock:
+    """A monotonic clock that moves only once every recording in flight waits on it.
+
+    A recording costs *seconds* of this clock, not of the runner's: the workers overlap their waits as
+    on a real recorder, and a loaded runner (CPU stolen between two rows) changes nothing, so the
+    throughput the pass measures is exact. The clock jumps to the earliest wake-up once the event loop
+    has run every task that was ready (``IDLE_TURNS`` loop turns with nothing to wake).
+    """
+
+    IDLE_TURNS = 50
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self._sleepers: list[tuple[float, int, asyncio.Future[None]]] = []
+        self._order = itertools.count()
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        woken: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._sleepers, (self.now + seconds, next(self._order), woken))
+        await woken
+
+    async def run(self) -> None:
+        while True:
+            for _ in range(self.IDLE_TURNS):
+                await asyncio.sleep(0)
+            if not self._sleepers:
+                continue
+            self.now = self._sleepers[0][0]
+            while self._sleepers and self._sleepers[0][0] <= self.now:
+                _, _, woken = heapq.heappop(self._sleepers)
+                if not woken.done():
+                    woken.set_result(None)
+
+
 def test_the_workers_are_bounded_by_the_intake_pool(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
 
@@ -140,25 +178,41 @@ async def test_workers_record_side_by_side_and_never_the_same_row(monkeypatch: p
 
 
 async def test_four_workers_drain_a_slow_backlog_faster_than_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same budget and per-delivery cost: the throughput scales with the workers, nothing is lost."""
+    """The same budget and per-delivery cost: the throughput scales with the workers, nothing is lost.
 
-    async def record(*_a: Any, **_k: Any) -> bool:
-        await asyncio.sleep(0.002)
-        return True
-
+    The pass runs on a virtual clock (:class:`_VirtualClock`): a wall-clock ratio failed on a loaded
+    CI runner (324 against 2 x 205 recorded).
+    """
     drained: dict[int, int] = {}
     for workers in (1, 4):
+        clock = _VirtualClock()
+
+        async def record(*_a: Any, _clock: _VirtualClock = clock, **_k: Any) -> bool:
+            await _clock.sleep(0.002)
+            return True
+
         table = _Table(5000)
         _patch(monkeypatch, table, record, workers=workers)
-        monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 0.05)
-        totals = await inbox.drain_within(limit=50, deadline=time.monotonic() + 0.5)
+        monkeypatch.setattr(
+            inbox,
+            "time",
+            SimpleNamespace(monotonic=clock.monotonic, process_time=time.process_time, thread_time=time.thread_time),
+        )
+        # The recording window is the budget past the timeout, 0.5 s of the virtual clock; the timeout itself
+        # runs on the loop's real clock and stays far above the few loop turns a virtual recording takes.
+        monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 1.0)
+        ticker = asyncio.create_task(clock.run())
+        try:
+            totals = await inbox.drain_within(limit=50, deadline=clock.monotonic() + 1.5)
+        finally:
+            ticker.cancel()
         drained[workers] = totals["recorded"]
-        # Nothing lost: a row leaves the inbox only recorded and deleted; one whose recording timed out (a
-        # loaded runner) is held for its retry, the rest are live again; none is left under its claim lease.
+        # Nothing lost: a row leaves the inbox only recorded and deleted; one whose recording timed out is
+        # held for its retry, the rest are live again; none is left under its claim lease.
         assert len(table.deleted) == totals["recorded"]
         assert len(table.held) == totals["retried"] and not table.dead and not table.leased
         assert totals["recorded"] + table.total() == 5000
-    assert drained[4] > 2 * drained[1] > 0
+    assert drained[4] > 2 * drained[1] > 0, drained
 
 
 async def test_the_backlog_depth_falls_at_every_pass(monkeypatch: pytest.MonkeyPatch) -> None:

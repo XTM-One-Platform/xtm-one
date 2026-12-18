@@ -66,7 +66,7 @@ import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
-import { caseEventLabel, caseEventSubject, evidenceRequestStep } from "./ctem/case-events";
+import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep } from "./ctem/case-events";
 import {
   PQC_DEADLINE_RISK_LABELS,
   PQC_REQUIREMENT_LABELS,
@@ -217,7 +217,7 @@ const RUN_OUTCOME_VARIANTS: Partial<Record<TimelineOutcome, "success" | "warning
   interrupted: "warning",
 };
 
-type DialogKind = "start" | "resolve" | "accept" | "reopen" | "split" | null;
+type DialogKind = "start" | "resolve" | "accept" | "reopen" | "split" | "reason" | null;
 
 /**
  * The fixed version of one issue and where OpenCTI's knowledge came from (CTEM-11, #946; shown by #928):
@@ -507,11 +507,15 @@ export default function CtemCaseDetail() {
         {e.kind === "applied_change" && isAppliedChangeKind(e.to) && (
           <span className="font-medium" data-testid="ctem-case-applied-change-event">{t_i18n(APPLIED_CHANGE_KIND_LABEL[e.to])}</span>
         )}
+        {/* #6126: an edited accepted reason names the previous words and the relaying agent, translated, once. */}
+        {acceptedReasonFacts(e, t_i18n)?.map((fact) => (
+          <span key={fact} className="text-default-secondary" data-testid="ctem-case-accepted-reason-fact">{fact}</span>
+        ))}
         {/* A request the platform closed says so in its label, never its stored evidence (#4352). */}
         {evidenceRequestStep(e) === "closed" && (
           <span className="text-default-secondary" data-testid="ctem-case-evidence-request-closed">{t_i18n("Case closed by the platform")}</span>
         )}
-        {e.evidence && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && (
+        {e.evidence && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>
@@ -834,6 +838,7 @@ export default function CtemCaseDetail() {
     resolve: t_i18n("Resolve this case"),
     accept: t_i18n("Accept risk"),
     reopen: t_i18n("Reopen this case"),
+    reason: t_i18n("Edit the accepted reason"),
     split: t_i18n("{count, plural, one {Split # issue into a new case} other {Split # issues into a new case}}", { count: picked.length }),
   };
 
@@ -843,6 +848,8 @@ export default function CtemCaseDetail() {
     else if (dialog === "start") submit({ state: "remediating", owner_user_id: kase.owner_user_id || kase.owner_group_id ? undefined : me?.id });
     else if (dialog === "resolve") submit({ state: "resolved", evidence: evidence.trim() });
     else if (dialog === "reopen") submit({ state: "new", reason: reason.trim() });
+    // #6126: the accepted reason alone, audited on the history; state and expiry unchanged, no new decision.
+    else if (dialog === "reason") submit({ reason: reason.trim() });
     else if (dialog === "accept")
       submit({
         state: "accepted_risk",
@@ -931,7 +938,23 @@ export default function CtemCaseDetail() {
       {kase.state === "accepted_risk" && (
         <Card>
           <CardContent className="space-y-1 p-4 content-base">
-            <div className="font-medium">{t_i18n(CASE_STATE_LABEL.accepted_risk)}</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-medium">{t_i18n(CASE_STATE_LABEL.accepted_risk)}</div>
+              {/* #6126: the owner or a writer corrects the reason in their own words, without a reopen. */}
+              {ctemRights.decide && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="ctem-case-edit-accepted-reason"
+                  onClick={() => {
+                    open("reason");
+                    setReason(kase.accepted_reason ?? "");
+                  }}
+                >
+                  {t_i18n("Edit reason")}
+                </Button>
+              )}
+            </div>
             {kase.accepted_reason && <div className="text-default-secondary">{kase.accepted_reason}</div>}
             {kase.accepted_until && (
               <div className="text-default-secondary">
@@ -1143,8 +1166,13 @@ export default function CtemCaseDetail() {
                 />
               </SettingsField>
             )}
-            {(dialog === "accept" || dialog === "reopen") && (
-              <SettingsField id="case-reason" label={t_i18n("Reason")} required>
+            {(dialog === "accept" || dialog === "reopen" || dialog === "reason") && (
+              <SettingsField
+                id="case-reason"
+                label={t_i18n("Reason")}
+                helper={dialog === "reason" ? t_i18n("The case stays accepted until the same date. The history keeps the previous reason.") : undefined}
+                required
+              >
                 <Textarea
                   id="case-reason"
                   aria-labelledby={settingsFieldLabelId("case-reason")}
@@ -1181,11 +1209,12 @@ export default function CtemCaseDetail() {
                 split.isPending ||
                 (dialog === "split" && (!splitTitle.trim() || picked.length === 0)) ||
                 (dialog === "resolve" && !evidence.trim()) ||
-                ((dialog === "accept" || dialog === "reopen") && !reason.trim()) ||
+                ((dialog === "accept" || dialog === "reopen" || dialog === "reason") && !reason.trim()) ||
+                (dialog === "reason" && reason.trim() === (kase.accepted_reason ?? "").trim()) ||
                 (dialog === "accept" && !expiry)
               }
             >
-              {dialog ? dialogTitle[dialog] : ""}
+              {dialog === "reason" ? t_i18n("Save") : dialog ? dialogTitle[dialog] : ""}
             </Button>
           </DialogFooter>
         </DialogContent>

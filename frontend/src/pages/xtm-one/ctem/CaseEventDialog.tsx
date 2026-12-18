@@ -177,6 +177,8 @@ export function CaseEventDialog({
     event && event.kind !== "gate" && event.kind !== "ticket" && event.kind !== "retest_requested" && event.kind !== "applied_change" &&
     // A threat package's page is its named link (#5355), never a raw URL.
     event.kind !== "threat_package" &&
+    // An edited accepted reason says its previous words once, under What happened (UX round 1 on #6132, B1).
+    event.kind !== "accepted_reason" &&
     // A request the platform closed says so in the title, never its stored marker (#4352).
     evidenceRequestStep(event) !== "closed"
       ? event.evidence
