@@ -91,6 +91,31 @@ def test_what_a_preview_is_made_from_moves_with_what_it_draws_and_says(made_from
     assert made_from.of(scene_id="gone") is None
 
 
+def test_what_a_preview_is_made_from_survives_a_deploy_that_draws_the_same(made_from, monkeypatch):
+    """#6131: a new build that draws as the last one did serves the previews made before it; a drawing moved does
+    not."""
+    from app.core.config import settings
+    from app.services.video_studio import screen_insert
+
+    monkeypatch.setattr(settings, "app_version", "1.261218.0-dev.0f5774d")
+    kept_previews.drawing_release.cache_clear()
+    before = made_from.of()
+    monkeypatch.setattr(settings, "app_version", "1.261218.0-dev.d651b5e")
+    kept_previews.drawing_release.cache_clear()
+    assert made_from.of().digest == before.digest
+    monkeypatch.setattr(screen_insert, "DRAWING_VERSION", screen_insert.DRAWING_VERSION + 1)
+    from app.services.video_studio import compositor
+
+    compositor.drawing_release.cache_clear()
+    kept_previews.drawing_release.cache_clear()
+    try:
+        assert made_from.of().digest != before.digest
+    finally:
+        monkeypatch.undo()
+        compositor.drawing_release.cache_clear()
+        kept_previews.drawing_release.cache_clear()
+
+
 def test_a_kept_previews_checks_name_the_copies_of_its_files():
     proof, crop, strip = (str(uuid.uuid4()) for _ in range(3))
     checks = {
