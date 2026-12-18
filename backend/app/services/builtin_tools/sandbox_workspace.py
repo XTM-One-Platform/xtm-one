@@ -3285,12 +3285,18 @@ def build_sandbox_workspace_tools(
         base = command.without_defaults()
         keep_going = commands.continue_on_collection_errors(base)
         room = max(0, MAX_ARGS - len(base) - len(keep_going))
-        chosen = runnable[:room]
+        # A check's run limit bounds one process by memory too: 56 files were OOM-killed at 4 GiB (#6190).
+        limit = command.affected_run_limit
+        bound = f"this check's affected_run_limit of {limit}" if limit and limit < room else f"argv bound {MAX_ARGS}"
+        chosen = runnable[: min(room, limit) if limit else room]
         text = selection.describe() + _untracked_line(changes, record)
         if len(runnable) > len(chosen):
+            rest = runnable[len(chosen) :]
             text += (
-                f"\nOnly the first {len(chosen)} test file(s) run (argv bound {MAX_ARGS}); run the rest with args, "
-                "or the check without affected."
+                f"\nOnly the first {len(chosen)} test file(s) run ({bound}); {len(rest)} not run: "
+                + ", ".join(rest[:5])
+                + (f", +{len(rest) - 5} more" if len(rest) > 5 else "")
+                + ". Run the rest with args, a few per call, or leave them to the pull request's CI."
             )
         return dataclasses.replace(command, argv=(*base, *keep_going, *chosen), default_args=()), text
 
