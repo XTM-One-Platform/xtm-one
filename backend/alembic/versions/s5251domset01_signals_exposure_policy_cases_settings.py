@@ -79,14 +79,17 @@ DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-# The keys of one domain present in one organization's profile become its settings row.
+# The keys of one domain present in one organization's profile become its settings row. The author is kept
+# only while that user exists: ``organization_profiles.author_user_id`` has no foreign key (``p5187orgprof01``),
+# so a deleted author leaves an id the settings tables' key to ``users`` refuses (#6214).
 _COPY = """
     INSERT INTO {table} (id, organization_id, revision, settings, author_user_id, created_at, updated_at)
     SELECT gen_random_uuid(), p.organization_id, 1,
            COALESCE((SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(p.profile) e
                      WHERE e.key = ANY(:keys)), '{{}}'::jsonb),
-           p.author_user_id, p.created_at, p.updated_at
+           u.id, p.created_at, p.updated_at
     FROM organization_profiles p
+    LEFT JOIN users u ON u.id = p.author_user_id
     WHERE p.organization_id = :org
     ON CONFLICT (organization_id) DO NOTHING
 """
