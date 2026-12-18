@@ -304,6 +304,8 @@ def test_the_repository_backend_unit_check_caps_its_source_scan_gates() -> None:
     # 56 files with 8 gates were still OOM-killed at 4 GiB; 19 passed in 98 s. The gates and the
     # always gates fit under the run limit beside some named hits.
     assert len(spec.affected_always) + spec.affected_scan_limit < spec.affected_run_limit <= 30
+    # The 7 always gates alone were still OOM-killed in one process: the files run 4 per process.
+    assert spec.argv[:5] == ("python", "-m", "scripts.batch_pytest", "--batch", "4")
 
 
 def test_checks_toml_declares_the_run_limit_of_a_tests_check() -> None:
