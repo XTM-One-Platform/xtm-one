@@ -25043,6 +25043,7 @@
   "it scores {score} in an intelligence requirement, under its bar of {bar} (why now)": "elle obtient {score} dans un besoin de renseignement, sous son seuil de {bar}",
   "Sign-in requested": "Connexion demandée",
   "{name} asks you to sign in to this integration with your own account. You only get the sign-in: nothing else of the integration is shared with you, and this access ends when you are signed in.": "{name} vous demande de connecter cette intégration avec votre propre compte. Vous n'obtenez que la connexion : rien d'autre de l'intégration ne vous est partagé, et cet accès prend fin une fois la connexion faite.",
+  "{name} asks you to sign in to this integration with your own account. The request ends once you are signed in.": "{name} vous demande de connecter cette intégration avec votre propre compte. La demande prend fin une fois la connexion faite.",
   "A colleague": "Un collègue",
   "They were notified with a link to this integration.": "La personne a reçu une notification avec un lien vers cette intégration.",
   "Sign-in request cancelled": "Demande de connexion annulée",
