@@ -89,8 +89,10 @@ UNREAD_LINE = (
     f"{UNREAD_LEAD} OpenAEV's readiness checks for this scenario could not be read, so nothing says a run "
     "would give a result for each step; check the security tool connection in OpenAEV before launching."
 )
-#: The first words of the card line carrying the precondition the filing agent recorded (#5507, #6185).
-PRECONDITION_LEAD = "Before launching:"
+#: The first words of the card line carrying the precondition the filing agent recorded (#5507, #6185). A phrase
+#: the agent does not write itself: lines starting with a lead are stripped before each re-write, so a generic
+#: lead such as "Before launching:" would remove the agent's own lines.
+PRECONDITION_LEAD = "Precondition to check before launching:"
 #: The first words of the card line listing the warnings of a healthcheck the agent recorded (#5552, #6185).
 WARNING_LEAD = "OpenAEV readiness warnings:"
 #: The first words of the card line saying the platform moved the recommendation (#5552).

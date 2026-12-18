@@ -95,6 +95,17 @@ def test_platform_lines_hold_to_the_reader_rules() -> None:
         assert not _LINT.search(line), line
 
 
+def test_an_agent_line_starting_with_before_launching_is_kept() -> None:
+    agent_line = "Before launching: confirm the change window with the IT team."
+    card = {**_REFERENCE, "context": f"{_REFERENCE['context']}\n{agent_line}"}
+    for out in (healthcheck.apply_errors(card, []), healthcheck.apply_errors(card, _COLLECTOR)):
+        full = str(out.get("context_full") or out["context"])
+        assert agent_line in full
+        assert full.count(agent_line) == 1
+        again = healthcheck.apply_errors(out, _COLLECTOR)
+        assert agent_line in str(again.get("context_full") or again["context"])
+
+
 def test_the_move_bookkeeping_is_under_full_context_only() -> None:
     broad = {
         **_REFERENCE,
