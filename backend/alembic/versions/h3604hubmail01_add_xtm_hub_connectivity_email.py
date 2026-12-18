@@ -16,7 +16,7 @@ rolling deploy. Canonical pre-flight: idempotency probe -> terminate_lock_holder
 -> set_lock_timeout -> guarded DDL.
 
 Revision ID: h3604hubmail01
-Revises: c6055gateitem1
+Revises: f6146fkey01
 """
 
 from collections.abc import Sequence
@@ -30,7 +30,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "h3604hubmail01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "c6055gateitem1"
+down_revision: str | None = "f6146fkey01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
