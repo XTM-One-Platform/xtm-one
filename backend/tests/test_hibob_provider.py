@@ -6,6 +6,8 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
+import pytest
+
 from app.integrations.providers import hibob
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -2698,7 +2700,33 @@ def test_list_timeoff_policies_survives_an_empty_answer(monkeypatch) -> None:
         calls,
     )
     content = _run_tool("list_hibob_timeoff_policies", {"policy_type": "Holiday"})
-    assert "Holiday: no policies" in content
+    assert "Holiday: no policies (HiBob answered an empty body)" in content
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"policyNames": ["Vacations"]},
+        ["Vacations"],
+        {"names": [{"name": "Vacations"}]},
+        {"policies": [{"policyName": "Vacations"}]},
+    ],
+)
+def test_list_timeoff_policies_reads_every_names_shape(monkeypatch, answer: Any) -> None:
+    calls: list[dict[str, Any]] = []
+    _route_requests(monkeypatch, {"/timeoff/policies/names": answer}, calls)
+    content = _run_tool("list_hibob_timeoff_policies", {"policy_type": "Holiday"})
+    assert calls[0]["params"] == {"policyTypeName": "Holiday"}
+    assert content.startswith("Time-off policies (1) by policy type (1):")
+    assert "Holiday: Vacations" in content
+
+
+def test_list_timeoff_policies_names_an_answer_it_cannot_read(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+    _route_requests(monkeypatch, {"/timeoff/policies/names": {"unexpected": "x"}}, calls)
+    content = _run_tool("list_hibob_timeoff_policies", {"policy_type": "Holiday"})
+    assert "Holiday: answer not understood" in content and "unexpected" in content
+    assert "no policies" not in content
 
 
 def test_search_job_profiles_sends_an_empty_filters_array_without_filter(monkeypatch) -> None:
@@ -2911,10 +2939,140 @@ def test_get_employee_expands_a_category_and_tells_empty_from_withheld(monkeypat
     )
     content = _run_tool("get_hibob_employee", {"identifier": "1001", "fields_json": '["financial"]'})
     people_read = next(c for c in calls if c["url"].endswith("/people/1001"))
-    assert people_read["json"]["fields"] == ["financial.iban", "financial.bic", "financial.taxCode"]
+    assert people_read["json"]["fields"] == [
+        "financial.iban",
+        "financial.bic",
+        "financial.taxCode",
+        *hibob._EMPLOYEE_HEADER_FIELDS,
+    ]
     assert "Categories expanded to their fields: financial" in content
+    assert "Employee ID: 1001" in content
+    assert "Requested fields: 3, with a value 1, empty 1, not returned 1" in content
     assert "Requested fields empty for this employee (1):\n  financial.bic" in content
     assert (
         "Requested fields withheld (not returned: the service user may not read them) (1):\n  financial.taxCode"
         in content
     )
+
+
+def test_get_employee_expands_a_category_known_only_by_its_id_prefix(monkeypatch) -> None:
+    """The metadata may file financial.* fields under another categoryId: the
+    id prefix still expands the name, never 'withheld (1): financial'."""
+    calls: list[dict[str, Any]] = []
+    _route_requests(
+        monkeypatch,
+        {
+            "/company/people/fields": [
+                {"id": "financial.iban", "categoryId": "payroll", "categoryDisplayName": "Payroll"},
+                {"id": "financial.bic", "categoryId": "payroll"},
+                {"id": "work.title", "categoryId": "work"},
+            ],
+            "/people/1001": {"/root/id": "1001", "/root/displayName": "Person A", "financial": {"iban": "FR76"}},
+        },
+        calls,
+    )
+    content = _run_tool("get_hibob_employee", {"identifier": "1001", "fields_json": "financial"})
+    people_read = next(c for c in calls if c["url"].endswith("/people/1001"))
+    assert people_read["json"]["fields"][:2] == ["financial.iban", "financial.bic"]
+    assert "Categories expanded to their fields: financial" in content
+    assert "Name: Person A" in content
+    assert "withheld (not returned: the service user may not read them) (1):\n  financial.bic" in content
+    assert "  financial\n" not in content
+
+
+def test_get_employee_names_a_requested_name_that_is_no_category(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+    _route_requests(
+        monkeypatch,
+        {
+            "/company/people/fields": [{"id": "work.title", "categoryId": "work"}],
+            "/people/1001": {"id": "1001"},
+        },
+        calls,
+    )
+    content = _run_tool("get_hibob_employee", {"identifier": "1001", "fields_json": "financal"})
+    assert "Not a field category (sent as a field id): financal; categories known: work" in content
+
+
+def test_get_employee_header_keeps_the_resolved_id_when_none_is_returned(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+    _route_requests(
+        monkeypatch,
+        {
+            "/company/people/fields": [{"id": "identification.ssn", "categoryId": "identification"}],
+            "/people/1001": {"identification": {"ssn": None}},
+        },
+        calls,
+    )
+    content = _run_tool("get_hibob_employee", {"identifier": "1001", "fields_json": '["identification"]'})
+    assert "Employee ID: 1001" in content
+    assert "Requested fields empty for this employee (1):\n  identification.ssn" in content
+
+
+def test_custom_table_entries_name_empty_cells_and_history_restricted_columns(monkeypatch) -> None:
+    """API reference: a null cell is empty, a filtered column is listed under
+    restricted_columns (no_view_permission, no_view_history_permission)."""
+    calls: list[dict[str, Any]] = []
+    table = "equity__table_1"
+    _route_requests(
+        monkeypatch,
+        {
+            f"/people/custom-tables/1001/{table}": {
+                "values": [{"id": 7, "changedBy": "55", "column_1": "A", "column_2": None}],
+                "restricted_columns": {
+                    "no_view_permission": ["column_3"],
+                    "no_view_history_permission": ["column_4"],
+                },
+            }
+        },
+        calls,
+    )
+    content = _run_tool("get_hibob_custom_table_entries", {"employee_id": "1001", "table_id": table})
+    assert "[7] changedBy: 55 | column_1: A | empty: column_2" in content
+    assert "withheld by the service user's permissions: column_3" in content
+    assert "withheld for lack of View history permission: column_4" in content
+
+
+def test_custom_table_entries_without_rows_still_name_restricted_columns(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+    table = "equity__table_1"
+    _route_requests(
+        monkeypatch,
+        {
+            f"/people/custom-tables/1001/{table}": _FakeResponse(
+                {"values": []}, headers={"X-Has-Restricted-Columns": "true"}
+            )
+        },
+        calls,
+    )
+    content = _run_tool("get_hibob_custom_table_entries", {"employee_id": "1001", "table_id": table})
+    assert content.startswith(f"No entries in custom table {table} for employee 1001.")
+    assert "Some columns were withheld" in content
+
+
+def test_timeoff_changes_say_why_rows_carry_no_status(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+    _route_requests(
+        monkeypatch,
+        {
+            "/timeoff/requests/changes": {
+                "changes": [{"changeType": "Deleted", "employeeId": "1001", "requestId": 9, "startDate": "2026-12-20"}]
+            },
+            "/timeoff/employees/1001/requests/9": "Error: HiBob API returned 404",
+        },
+        calls,
+    )
+    content = _run_tool("get_hibob_timeoff_changes", {"since": "2026-12-01"})
+    assert "Change: Deleted" in content
+    assert "1 change(s) carry no Status" in content
+
+
+def test_out_today_says_rows_carry_no_status_or_request_id(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+    _route_requests(
+        monkeypatch,
+        {"/timeoff/outtoday": {"outs": [{"employeeId": "1001", "startDate": "2026-12-18"}]}},
+        calls,
+    )
+    content = _run_tool("get_hibob_out_today", {})
+    assert "Out-today rows carry no request status or request id (API reference)." in content
