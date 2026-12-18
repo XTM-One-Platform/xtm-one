@@ -21,10 +21,14 @@ named, so the writer can correct them and the reader never takes them as
 observed.
 
 Only explicit UTC times are read: an ISO 8601 date and time with ``Z`` or an
-offset, or a bare ``HH:MM`` followed by ``Z`` or ``UTC`` (dated the day of the
-write; one more than 12 hours ahead is read as the day before). A time right
-after a future-facing word (expires, due, scheduled, next, deadline, valid)
-is a plan, not an observation, and is left out.
+offset, or a bare ``HH:MM`` followed by ``Z`` or ``UTC``. A bare time takes the
+date written beside it in the same clause (``17 Dec 2026``, ``17 Dec``,
+``Dec 17``, ``2026-12-17``, today, yesterday, tomorrow), the write's year when
+none is written (#6151); with no date it is dated the day of the write, and
+one more than 12 hours ahead is read as the day before. A time right after a
+future-facing word (expires, due, scheduled, next, deadline, valid, planned,
+moved to, follow-up, reminder) is a plan, not an observation, and is
+left out.
 """
 
 from __future__ import annotations
@@ -42,7 +46,34 @@ _ISO = re.compile(
     r"\b(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s?(Z|[+-]\d{2}:?\d{2})(?![\w:])"
 )
 _BARE = re.compile(r"(?<![\d:.T-])(\d{1,2}):(\d{2})(?::(\d{2}))?\s?(Z|UTC)\b")
-_FUTURE_WORDS = re.compile(r"\b(expir\w*|due|schedul\w*|next|deadline|valid\w*|planned)\b[^.;\n]{0,24}$", re.I)
+_FUTURE_WORDS = re.compile(
+    r"\b(expir\w*|due|schedul\w*|next|deadline|valid\w*|planned|moved\s+to|follow-?ups?|reminders?)\b"
+    r"[^.;\n]{0,24}$",
+    re.I,
+)
+
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+)
+_MONTHS = {
+    name: index
+    for index, name in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), start=1
+    )
+}
+#: A date written in words or digits beside a bare time (#6151).
+_DATE = re.compile(
+    r"\b(?:(?P<dmy_day>\d{1,2})\s+(?P<dmy_month>" + _MONTH + r")(?:,?\s+(?P<dmy_year>\d{4}))?"
+    r"|(?P<mdy_month>" + _MONTH + r")\s+(?P<mdy_day>\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(?P<mdy_year>\d{4}))?"
+    r"|(?P<iso_year>\d{4})-(?P<iso_month>\d{2})-(?P<iso_day>\d{2})"
+    r"|(?P<relative>today|yesterday|tomorrow))(?![\w:-])",
+    re.I,
+)
+#: How far before a bare time its date is looked for, cut at the clause.
+_DATE_BEFORE = 48
+_CLAUSE_END = re.compile(r"[;\n]|\.\s")
+_DATE_AFTER = re.compile(r"\s*(?:on\s+|,\s*|\(\s*)?")
 
 
 def _offset(text: str) -> timedelta:
@@ -55,6 +86,48 @@ def _offset(text: str) -> timedelta:
 
 def _planned(text: str, start: int) -> bool:
     return bool(_FUTURE_WORDS.search(text[max(0, start - 40) : start]))
+
+
+def _date_of(match: re.Match[str], at: datetime) -> datetime | None:
+    """The midnight UTC of the date *match* names, the write's year when none is written."""
+    relative = match.group("relative")
+    if relative:
+        shift = {"today": 0, "yesterday": -1, "tomorrow": 1}[relative.lower()]
+        return at.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=shift)
+    if match.group("iso_year"):
+        year, month, day = int(match.group("iso_year")), int(match.group("iso_month")), int(match.group("iso_day"))
+        written_year = True
+    else:
+        prefix = "dmy" if match.group("dmy_month") else "mdy"
+        month = _MONTHS[match.group(f"{prefix}_month")[:3].lower()]
+        day = int(match.group(f"{prefix}_day"))
+        written_year = bool(match.group(f"{prefix}_year"))
+        year = int(match.group(f"{prefix}_year")) if written_year else at.year
+    try:
+        date = datetime(year, month, day, tzinfo=UTC)
+    except ValueError:
+        return None
+    if not written_year and abs(date - at) > timedelta(days=183):
+        # "31 Dec" written on 1 Jan is last year's, "2 Jan" written on 30 Dec is next year's.
+        try:
+            date = date.replace(year=year - 1 if date > at else year + 1)
+        except ValueError:
+            return None
+    return date
+
+
+def _date_beside(text: str, start: int, end: int, at: datetime) -> datetime | None:
+    """The date written in the same clause just before, else just after, the time at *start*..*end*."""
+    window = text[max(0, start - _DATE_BEFORE) : start]
+    ends = [found.end() for found in _CLAUSE_END.finditer(window)]
+    if ends:
+        window = window[ends[-1] :]
+    before = list(_DATE.finditer(window))
+    if before:
+        return _date_of(before[-1], at)
+    lead = _DATE_AFTER.match(text, end)
+    after = _DATE.match(text, lead.end() if lead else end)
+    return _date_of(after, at) if after else None
 
 
 def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERANCE) -> list[str]:
@@ -85,9 +158,13 @@ def times_after(text: str | None, at: datetime, *, tolerance: timedelta = TOLERA
         hour, minute, second = int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
         if hour > 23 or minute > 59 or second > 59:
             continue
-        when = at.replace(hour=hour, minute=minute, second=second, microsecond=0)
-        if when - at > timedelta(hours=12):
-            when -= timedelta(days=1)
+        date = _date_beside(text, match.start(), match.end(), at)
+        if date is not None:
+            when = date.replace(hour=hour, minute=minute, second=second)
+        else:
+            when = at.replace(hour=hour, minute=minute, second=second, microsecond=0)
+            if when - at > timedelta(hours=12):
+                when -= timedelta(days=1)
         if when > limit:
             found.append((match.start(), match.group(0)))
     found.sort()
