@@ -155,6 +155,7 @@ class GcPolicy:
         self._started: float | None = None
         self._previous_threshold: tuple[int, ...] | None = None
         self._freezes_at_thaw = 0
+        self._pressure_skips_at_thaw = 0
         self._last_thaw_at = clock()
         self._freezes_at_report = 0
         self._last_report_at = clock()
@@ -310,8 +311,12 @@ class GcPolicy:
 
     def thaw_reason(self, now: float | None = None) -> str | None:
         """Why a whole-heap collection is due now (``interval`` or ``memory``), or ``None``."""
-        if not self._installed or self.freezes == self._freezes_at_thaw:
-            # Nothing was frozen since the last whole-heap collection: nothing to find.
+        if not self._installed:
+            return None
+        if self.freezes == self._freezes_at_thaw and self.pressure_skips == self._pressure_skips_at_thaw:
+            # Nothing was frozen since the last whole-heap collection, and no slow collection was left unfrozen
+            # under memory pressure (#6119: the heap a memory thaw froze again can hold cycles that died since; a
+            # skipped freeze is a reason to collect it whole, or the pressure that skipped it never clears).
             return None
         since = (self._clock() if now is None else now) - self._last_thaw_at
         if self.thaw_interval and since >= self.thaw_interval * self.thaw_backoff:
@@ -372,6 +377,7 @@ class GcPolicy:
         self.whole_heap_seconds = seconds
         self.frozen_seconds = 0.0
         self._freezes_at_thaw = self.freezes
+        self._pressure_skips_at_thaw = self.pressure_skips
         self._last_thaw_at = self._clock()
         # A fresh reading for the next memory check: this collection changed what the heap holds.
         self._memory_read_at = None

@@ -255,6 +255,26 @@ async def test_a_slow_collection_under_memory_pressure_freezes_nothing() -> None
     assert collector.calls == [] and policy.pressure_skips == 1
 
 
+async def test_a_skipped_freeze_keeps_the_next_memory_thaw_reachable() -> None:
+    """Review of #6121: after a memory thaw froze the heap again, slow collections skipped under pressure leave
+    ``freezes`` unchanged; they must still make the next whole-heap collection due, or pressure never clears."""
+    used = {"bytes": 100}
+    policy, _collector, wall, cpu = _gc(used)
+    _slow(policy, cpu)
+    used["bytes"] = 900
+    wall.now = gc_policy.MEMORY_THAW_SPACING_SECONDS
+    policy.maintain()  # memory thaw: the heap is collected whole and frozen again
+    assert policy.thaws == 1
+    wall.now += gc_policy.MEMORY_THAW_SPACING_SECONDS
+    assert policy.thaw_reason() is None, "nothing frozen and nothing skipped since the thaw"
+    _slow(policy, cpu)
+    assert policy.pressure_skips == 1 and policy.freezes == 1
+    assert policy.thaw_reason() == "memory"
+    policy.maintain()
+    assert policy.thaws == 2
+    assert policy.thaw_reason() is None
+
+
 async def test_a_memory_thaw_is_never_backed_off() -> None:
     used = {"bytes": 100}
     policy, _collector, wall, cpu = _gc(used)
