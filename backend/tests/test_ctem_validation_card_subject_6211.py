@@ -110,8 +110,8 @@ def test_the_lab_card_keeps_its_exact_text() -> None:
             _WHY_NOW,
             "Run results at risk: the security system collector check failed in OpenAEV, so a run's results would "
             "come back unscored until an OpenAEV administrator repairs it.",
-            "Results read outside OpenAEV: option B is read through a direct read in the EDR, so its results do not "
-            "depend on this check.",
+            "Results read outside OpenAEV: option B takes its results directly from the EDR, so they do not depend "
+            "on this check.",
             "Partial scenario: 3 of 4 techniques are playable; 1 will not be tested: 1 without a payload.",
             _SECOND,
         ]
