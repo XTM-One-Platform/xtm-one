@@ -2198,7 +2198,7 @@ def build_shared_state_tools(
                     },
                     "keep_last_json": {
                         "type": "string",
-                        "description": 'List keys to a count N: after removals and appends, only the newest N items stay, e.g. {"runs": 30}. Trimming more than appended needs confirm_trim or archive_key',
+                        "description": 'List keys to a count N: after removals and appends, only the newest N items stay, e.g. {"runs": 30}; a trim past the append needs confirm_trim or archive_key',
                     },
                     "confirm_trim": {
                         "type": "boolean",
