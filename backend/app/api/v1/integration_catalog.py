@@ -5777,6 +5777,71 @@ PROVIDER_CATALOG = {
             "notes": "Each person can connect their own key or OAuth grant, so their XTM One agents reach their own Wordsmith agents, sessions and tasks. OAuth needs this platform's redirect URI on Wordsmith's allowlist (support@wordsmith.ai); until then, use an API key. Rate limit: 400 requests a minute per organisation.",
         },
     },
+    "legora": {
+        "name": "Legora",
+        "description": "Legal AI platform — Ask Legora (per-user OAuth) and the whole Public API: client matters and metadata, members, groups, audit logs, AI actions, projects, legal holds and snapshot exports",
+        "logo": "/logos/legora.svg",
+        "category": "integration",
+        "integration_category": "business_operations",
+        "integration_types": ["legal"],
+        # API key (an organisation key a Legora admin creates) reaches the
+        # Public API; OAuth signs one person in to Ask Legora, the remote MCP
+        # server https://mcp.legora.com/mcp. Its authorization server
+        # (https://token.legora.com, read from the server's protected resource
+        # metadata) takes PKCE S256 and dynamic client registration, so the
+        # platform registers itself (oauth_registration).
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key", "oauth"],
+        "fields": ["api_key"],
+        "authorize_url": "https://token.legora.com/mcp/oauth/authorize",
+        "token_url": "https://token.legora.com/mcp/oauth/token",
+        "oauth_registration": {
+            "registration_url": "https://token.legora.com/mcp/oauth/register",
+            "resource": "https://mcp.legora.com/mcp",
+        },
+        "scopes": "agent:invoke offline_access",
+        "extra_fields": {"region": "API Region"},
+        "extra_field_options": {
+            "region": [
+                {"value": "eu", "label": "EU — api.eu.legora.com"},
+                {"value": "us", "label": "US — api.us.legora.com"},
+                {"value": "ap", "label": "AP — api.ap.legora.com"},
+                {"value": "au", "label": "AU — api.au.legora.com"},
+            ],
+        },
+        "setup_guide": {
+            "title": "Legora Setup",
+            "url": "https://support.legora.com/api/index.md",
+            "steps": [
+                "API key (the Public API): in Legora, an admin opens Settings > Advanced > Keys and creates a key named like '{APP_NAME}'.",
+                "Tick only the scopes the agents need (matters, users, groups, audit logs, AI actions, AI actions content, projects, legal holds) and pick a validity of 90 or 365 days.",
+                "Copy the key (shown once), paste it below and pick your organisation's region: a key works in its own region only.",
+                "Ask Legora instead: choose the OAuth mode, leave the API key empty, save, then Authorize and sign in to Legora. Ask Legora must be enabled for the organisation by Legora support.",
+            ],
+            "permissions": [
+                {
+                    "scope": "matters:read / matters:write",
+                    "description": "Read client matters and their metadata / create, update and delete matters and clients",
+                },
+                {
+                    "scope": "users:read / groups:read",
+                    "description": "Members with their roles, groups and their members",
+                },
+                {"scope": "audit-logs:read", "description": "The organisation's audit log"},
+                {
+                    "scope": "ai-actions:read / ai-actions-content:read",
+                    "description": "AI action activity / the prompts and answers of AI actions",
+                },
+                {"scope": "projects:read", "description": "Projects with their client and matter"},
+                {
+                    "scope": "legal-holds:read / legal-holds:write",
+                    "description": "Legal holds, their people, snapshots and exports / putting people on hold or releasing them",
+                },
+                {"scope": "agent:invoke (OAuth)", "description": "Ask Legora as the signed-in user"},
+            ],
+            "notes": "An API key integration offers the Public API tools; an OAuth integration offers Ask Legora. Deleting matters or clients and changing legal holds ask a person on every call; a read-only binding withholds every write. Rate limit: 300 requests a minute per organisation.",
+        },
+    },
     "concord": {
         "name": "Concord",
         "description": "Contract Lifecycle Management — Agreements, Documents (PDF / Word, versions, attachments), Signatures, Templates, Negotiation",
