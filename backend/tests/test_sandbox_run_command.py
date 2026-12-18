@@ -1031,23 +1031,22 @@ async def test_a_run_lost_with_its_container_keeps_its_output_so_far_and_names_t
     async def info(sandbox_id: str) -> SimpleNamespace:
         assert sandbox_id == killed_id
         return SimpleNamespace(
-            status=SimpleNamespace(
-                state="Terminated", reason="OOMKilled", message="container exceeded its memory limit"
-            )
+            status=SimpleNamespace(state="Terminated", reason="Evicted", message="the node was drained")
         )
 
     api.info = info
     await workspace.put_tree([("co/again", b"1")])
     monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
     polled = await commands.poll_run(first.run_id, workspace=workspace, sandbox_api=api)
+    # An eviction is started again once; an out-of-memory loss is not (#6128, the test after the next one).
     assert polled.exit_code == 0 and "rerun-done" in polled.text, polled.text
-    assert "Cause: out of memory" in polled.text and "OOMKilled" in polled.text, polled.text
+    assert "Cause: node drain or eviction" in polled.text and "Evicted" in polled.text, polled.text
     assert "partial-line-one" in polled.text and "Output staged before the container went" in polled.text
     assert "partial-unit.xml: the report written so far" in polled.text, polled.text
     _entry, junit = await workspace.get_bytes(f".xtm/runs/{first.run_id}/partial-unit.xml")
     assert b'testcase name="t1"' in junit
     _entry, lost = await workspace.get_bytes(f".xtm/runs/{first.run_id}/{commands.LOST_FILE}")
-    assert "out of memory" in json.loads(lost)["cause"]
+    assert "eviction" in json.loads(lost)["cause"]
 
 
 async def test_a_second_loss_in_a_row_is_answered_at_once_with_no_third_start(api, monkeypatch):
@@ -1095,6 +1094,87 @@ def test_the_cause_of_a_lost_container_is_named_from_the_server_status(
 ) -> None:
     words = commands.loss_cause_words(state, reason, message)
     assert (expected in words) if expected else words == ""
+
+
+async def test_an_oom_kill_the_server_reports_as_running_is_named_and_not_started_again(api, monkeypatch):
+    """#6128: the server says Running (the container restarted in place); the pod says OOMKilled: no second start."""
+    from app.services.sandbox_workspace.memory import Termination
+
+    workspace = _workspace()
+    script = "import time; print('so-far', flush=True); time.sleep(30)"
+    await workspace.put_tree(
+        [("co/.xtm-one/checks.toml", f'[check.slow]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode())]
+    )
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 1.5)
+    first = await commands.run_command(await _resolve(workspace, check="slow"), workspace=workspace, sandbox_api=api)
+    assert first.running and first.run_id, first.text
+    (container,) = api.containers.values()
+    killed_id = container.id
+    await container.kill()
+
+    async def info(_sandbox_id: str) -> SimpleNamespace:
+        return SimpleNamespace(status=SimpleNamespace(state="Running", reason="RUNNING", message="Sandbox is running"))
+
+    async def termination(sandbox_id: str, _since=None) -> Termination:
+        assert sandbox_id == killed_id
+        return Termination(reason="OOMKilled", restarts=3, limit_bytes=4 * 1024**3, exit_code=137, pod="pool-x95gm")
+
+    api.info, api.termination = info, termination
+    created = len(api.containers)
+    polled = await commands.poll_run(first.run_id, workspace=workspace, sandbox_api=api)
+    assert polled.lost and polled.repeated_loss, polled.text
+    assert "out of memory (limit 4 GiB)" in polled.text and "Running" not in polled.text, polled.text
+    assert "not started again" in polled.text and "--part" in polled.text, polled.text
+    assert len(api.containers) == created  # no second start
+    _entry, lost = await workspace.get_bytes(f".xtm/runs/{first.run_id}/{commands.LOST_FILE}")
+    assert "out of memory" in json.loads(lost)["cause"]
+
+
+async def test_a_declared_memory_reaches_the_create_call(api, monkeypatch):
+    """#6128: memory = "8Gi" in checks.toml is the memory the command container is created with."""
+    workspace = _workspace()
+    toml = '[check.big]\nargv = ["python", "-c", "print(\'big-done\')"]\nmemory = "8Gi"\n'
+    await workspace.put_tree([("co/.xtm-one/checks.toml", toml.encode())])
+    asked: list[str] = []
+    create = api.create
+
+    async def sized_create(image: str, lifetime, memory: str = ""):
+        asked.append(memory)
+        return await create(image, lifetime)
+
+    async def allowed(_image_key: str):
+        return None, ""
+
+    api.create, api.memory_allowed = sized_create, allowed
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    done = await commands.run_command(await _resolve(workspace, check="big"), workspace=workspace, sandbox_api=api)
+    assert done.exit_code == 0 and "big-done" in done.text, done.text
+    assert asked == ["8Gi"]
+
+
+async def test_a_declared_memory_the_pool_cannot_give_is_refused_before_the_run(api, monkeypatch):
+    """#6128: the key's Pool gives 4 GiB, the check declares 8Gi: refused up front with both numbers, nothing created."""
+    workspace = _workspace()
+    toml = '[check.big]\nargv = ["python", "-c", "print(\'big-done\')"]\nmemory = "8Gi"\n'
+    await workspace.put_tree([("co/.xtm-one/checks.toml", toml.encode())])
+
+    async def allowed(image_key: str):
+        return 4 * 1024**3, f"the Pool copilot-python-dev-sandbox-pool of image key {image_key!r}"
+
+    api.memory_allowed = allowed
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    refused = await commands.run_command(await _resolve(workspace, check="big"), workspace=workspace, sandbox_api=api)
+    assert refused.refused and not refused.running, refused.text
+    assert "8 GiB" in refused.text and "4 GiB" in refused.text and "copilot-python-dev-sandbox-pool" in refused.text
+    assert api.containers == {}
+
+
+def test_a_check_memory_that_is_not_a_quantity_is_refused() -> None:
+    from app.services.sandbox_workspace.checks import ChecksError, load_checks
+
+    with pytest.raises(ChecksError, match="memory must be a Kubernetes memory quantity"):
+        load_checks('[check.x]\nargv = ["true"]\nmemory = "lots"\n')
+    assert load_checks('[check.x]\nargv = ["true"]\nmemory = "8Gi"\n')["x"].memory == "8Gi"
 
 
 async def test_a_second_check_of_the_same_container_queues_behind_the_running_one(api, monkeypatch):

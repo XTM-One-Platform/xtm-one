@@ -136,7 +136,9 @@ RECONCILE_STEP = (
     f"{STATE_KEY}:gaps-archive, read them there. A gap whose remediation item is done stays in "
     f"{OPEN_GAPS}, stamped remediated_at, while its re-test is due: its retest_id and result are recorded on "
     "that entry, and a passing re-run removes it; only a done gap with no re-test result after 30 days "
-    "moves to remediated_gaps in the archive (#5119)."
+    "moves to remediated_gaps in the archive (#5119). A gap whose remediation card a person answered "
+    "accept_unmet is no fix: the platform moves it to accepted_gaps in the archive (accepted as residual "
+    "risk, by whom and when), never stamped remediated_at and with no re-test (#6130)."
 )
 #: What every item of the desk carries in its payload, so a CTEM case delete cancels it (#2389).
 CASE_LINK_RULE = (
@@ -509,6 +511,14 @@ _REPORT_SCHEMA: dict[str, Any] = {
             "description": "Open gaps with no remediation item at all.",
             "items": {"type": "string"},
         },
+        "accepted_risks": {
+            "type": "array",
+            "description": (
+                "Gaps a person accepted as residual risk (accept_unmet), counted apart from the fixes "
+                "awaiting a re-test; never an open gap."
+            ),
+            "items": {"type": "string"},
+        },
         "silent_collectors": {"type": "array", "items": {"type": "string"}},
         "missing_context": {"type": "array", "items": {"type": "string"}},
     },
@@ -849,7 +859,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"A remediation ({REMEDIATION_PREFIX}) answered: when its payload names a ctem_case_id, record "
             "the answer on the case with record_ctem_case_detection_gap (action answer). Answered accept_unmet: "
             "also record action accept with the case id, the asset, the technique, the gap's missing controls, "
-            "by the person and evidence their words; it files no re-test. Answered done on a no_rule or "
+            "by the person and evidence their words; it files no re-test, and its gap is no fix awaiting a "
+            f"re-test: never stamp it remediated_at; the platform's reconcile moves it from {OPEN_GAPS} to "
+            "accepted_gaps in the gaps archive (accepted as residual risk, by whom and when) (#6130). "
+            "Answered done on a no_rule or "
             "matching_defect gap (#6045): first read the new or changed rule back in the EDR through the "
             f"{RULE_DEPLOYER} (exists, enabled, query matching the approved change) and record the answer "
             "with rule_id and evidence naming what it read; the tool refuses the answer without them. Rule "
