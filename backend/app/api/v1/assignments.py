@@ -4239,9 +4239,7 @@ async def update_assignment(
     # The allow list as stored before this write: names it holds pass (#6120).
     # Read only when the write carries the field.
     builtin_allowed_before_write = (
-        assignment.builtin_allowed_tools
-        if "builtin_allowed_tools" in body.model_fields_set
-        else None
+        assignment.builtin_allowed_tools if "builtin_allowed_tools" in body.model_fields_set else None
     )
     for field in _UPDATE_LOOP_FIELDS:
         if field not in body.model_fields_set:
