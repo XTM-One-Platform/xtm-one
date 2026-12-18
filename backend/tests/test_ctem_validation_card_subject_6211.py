@@ -101,6 +101,27 @@ def test_the_lab_card_leads_with_the_agent_question_then_its_why_now() -> None:
     assert lines[1] == _WHY_NOW
 
 
+def test_the_lab_card_keeps_its_exact_text() -> None:
+    # Golden text (release insurance, Sam, 18 Dec 2026): any change of the composed card fails CI.
+    card = _card()
+    assert card["context"] == "\n".join(
+        [
+            _QUESTION,
+            _WHY_NOW,
+            "Run results at risk: the security system collector check failed in OpenAEV, so a run's results would "
+            "come back unscored until an OpenAEV administrator repairs it.",
+            "Results read outside OpenAEV: option B is read through a direct read in the EDR, so its results do not "
+            "depend on this check.",
+            "Partial scenario: 3 of 4 techniques are playable; 1 will not be tested: 1 without a payload.",
+            _SECOND,
+        ]
+    )
+    assert [o["key"] for o in card["options"]] == ["A", "B", "C", "D", "E", "F"]
+    # Each launch effect stands alone and closes with the partial-run sentence once.
+    for option in card["options"][:2]:
+        assert str(option["effect"]).endswith(f"Not tested: 1 without a payload. {scenario_mod.PARTIAL_RUN}")
+
+
 def test_every_platform_line_stands_alone() -> None:
     leads = healthcheck._platform_leads()
     for line in _lines(_card()):
