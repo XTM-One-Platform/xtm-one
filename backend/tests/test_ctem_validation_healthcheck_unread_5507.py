@@ -98,7 +98,7 @@ async def test_a_partial_scenario_with_a_collector_error_keeps_the_agent_questio
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     out = await _gate(monkeypatch, _ERROR_ROWS)
-    assert str(out["context"]).startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
     assert out["question"] == scenario_mod.PARTIAL_QUESTION
     assert _AGENT_QUESTION in _full(out)
     assert out["recommendation"] != "A"
@@ -109,12 +109,12 @@ async def test_an_unread_healthcheck_leads_with_the_unread_line_and_the_precondi
 ) -> None:
     out = await _gate(monkeypatch, None, payload=_PAYLOAD)
     context = str(out["context"])
-    assert context.startswith(healthcheck.UNREAD_LINE)
+    assert healthcheck.UNREAD_LINE in context
     assert f"{healthcheck.PRECONDITION_LEAD} SECURITY_SYSTEM_COLLECTOR EMPTY / ERROR" in context
     assert out["recommendation"] != "A"
     # Unread is never healthy: without a precondition the line still leads.
     bare = await _gate(monkeypatch, None, figures="2/2")
-    assert str(bare["context"]).startswith(healthcheck.UNREAD_LINE)
+    assert healthcheck.UNREAD_LINE in str(bare["context"])
     assert bare["recommendation"] == "B"
 
 

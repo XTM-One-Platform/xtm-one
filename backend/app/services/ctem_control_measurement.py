@@ -125,7 +125,7 @@ def card_line(max_age_days: int) -> str:
 
 
 #: #5173: the words a card says before the scanner sources the platform reads as connected.
-CONNECTED_SCANNERS_LEAD = "Connected scanner sources (a measuring source is connected, never propose connecting one):"
+CONNECTED_SCANNERS_LEAD = "Scanners already connected and measuring:"
 
 
 def scanners_line(sources: list[str] | tuple[str, ...] | None) -> str:

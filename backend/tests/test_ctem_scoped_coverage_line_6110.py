@@ -80,9 +80,11 @@ def test_an_approved_inject_launch_names_its_steps_and_the_whole_scenario_figure
     assert scenario_mod.PARTIAL_RUN not in context
     assert out["question"] == _ASK["question"] and out["recommendation"] == "A"
     assert [o["key"] for o in out["options"]] == ["A", "B"]
-    # The agent's "seven" is kept, the scenario record's count written next to it.
+    # The agent's "seven" is kept, the scenario record's count said in a separate sentence after it (#6185).
     effect = out["options"][1]["effect"]
-    assert "The seven (scenario record: 2 untested by any launch) techniques stay untested." in effect
+    assert (
+        "The seven techniques stay untested. The scenario record counts 2 techniques untested by any launch." in effect
+    )
     assert out["options"][0] == _ASK["options"][0]
     again = scenario_mod.complete_ask(out, found, None, "APT-X", scoped=True, approved=5)
     assert again == out
@@ -95,9 +97,17 @@ def test_one_approved_step_is_singular() -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("The seven techniques stay untested.", "The seven (scenario record: 2 untested by any launch) techniques"),
-        ("7 techniques will not be tested", "7 (scenario record: 2 untested by any launch) techniques will not"),
-        ("Twelve are not tested yet.", "Twelve (scenario record: 2 untested by any launch) are not tested"),
+        (
+            "The seven techniques stay untested.",
+            "The seven techniques stay untested. The scenario record counts 2 techniques untested by any launch.",
+        ),
+        (
+            "7 techniques will not be tested",
+            "7 techniques will not be tested. The scenario record counts 2 techniques untested by any launch.",
+        ),
+        # #6185: technique counts only; a count of devices, assets or steps is never read.
+        ("Twelve are not tested yet.", "Twelve are not tested yet."),
+        ("The 3 offline devices stay untested", "The 3 offline devices stay untested"),
         ("Two techniques stay untested.", "Two techniques stay untested."),
         ("2 untested", "2 untested"),
         ("Runs 5 steps on 3 hosts.", "Runs 5 steps on 3 hosts."),
@@ -113,7 +123,16 @@ def test_the_count_check_reads_digits_and_words(text: str, expected: str) -> Non
 def test_the_agent_context_count_is_reconciled_too() -> None:
     ask = {**_ASK, "context": "After it, nine techniques stay untested."}
     out = scenario_mod.complete_ask(ask, _found(), None, "APT-X", scoped=True, approved=5)
-    assert "nine (scenario record: 2 untested by any launch) techniques stay untested" in _full(out)
+    assert "nine techniques stay untested. The scenario record counts 2 techniques untested" in _full(out)
+
+
+def test_a_device_count_is_unchanged_and_a_legacy_note_is_removed() -> None:
+    # #6185 acceptance: the device count case is unchanged; the old mid-sentence note goes.
+    assert scenario_mod.reconciled_count_text("The 3 offline devices stay untested", 1) == (
+        "The 3 offline devices stay untested"
+    )
+    legacy = "The 3 (scenario record: 1 untested by any launch) offline devices stay untested."
+    assert scenario_mod.reconciled_count_text(legacy, 1) == "The 3 offline devices stay untested."
 
 
 def test_a_scoped_gate_with_no_approved_set_keeps_the_scenario_line() -> None:

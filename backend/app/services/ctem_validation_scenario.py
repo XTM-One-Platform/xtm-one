@@ -2514,31 +2514,45 @@ _NUMBER_WORDS: dict[str, int] = {
         )
     )
 }
-#: #6110: a count (digits or a number word), at most four words, then "untested" or "not (be) tested". The
-#: words between are letters only, so a count already followed by :data:`_COUNT_NOTE` never matches again.
+#: #6110: a count (digits or a number word), at most four words, then "untested" or "not (be) tested". #6185:
+#: only a count of techniques: the word "technique(s)" follows the count among those words, so a count of
+#: devices, assets or steps is never read.
 _UNTESTED_COUNT = re.compile(
-    r"\b(\d{1,3}|" + "|".join(_NUMBER_WORDS) + r")\b(?=(?:[ \t]+[A-Za-z][A-Za-z'&-]*){0,4}?[ \t]+"
-    r"(?:untested|not[ \t]+(?:be[ \t]+)?tested)\b)",
+    r"\b(\d{1,3}|" + "|".join(_NUMBER_WORDS) + r")\b(?=(?:[ \t]+[A-Za-z][A-Za-z'&-]*){0,3}?[ \t]+techniques?\b"
+    r"(?:[ \t]+[A-Za-z][A-Za-z'&-]*){0,3}?[ \t]+(?:untested|not[ \t]+(?:be[ \t]+)?tested)\b)",
     re.I,
 )
-#: #6110: what follows an agent count the scenario record does not carry, with the record's count.
-_COUNT_NOTE = " (scenario record: {count} untested by any launch)"
+#: #6185: the separate sentence that follows the sentence holding an agent count the scenario record does not
+#: carry, with the record's count; the agent's sentence itself is never edited.
+_COUNT_SENTENCE = "The scenario record counts {count} technique{plural} untested by any launch."
+#: The parenthetical an earlier build inserted after the agent's count (#6110), removed on the next completion.
+_LEGACY_COUNT_NOTE = re.compile(r" \(scenario record: \d+ untested by any launch\)")
 
 
 def reconciled_count_text(text: str, platform: int) -> str:
-    """*text* with each count of untested techniques that differs from *platform* followed by it (pure, #6110).
+    """*text* with the scenario record's count said after a differing count of untested techniques (pure, #6110).
 
-    A count is digits or a number word up to twenty, followed within four words by "untested" or "not (be)
-    tested". The agent's words are kept; the scenario record's count is written next to a count that does not
-    match it, never silently replaced. A count equal to *platform*, or already noted, is unchanged.
+    A count is digits or a number word up to twenty, followed within a few words by "technique(s)" then
+    "untested" or "not (be) tested" (#6185: a count of devices, assets or steps is never read). The agent's
+    sentence is kept as written; one separate sentence (:data:`_COUNT_SENTENCE`) follows the first sentence
+    whose count differs from *platform*, never an insertion inside it. A text already carrying that sentence,
+    or whose counts all match, is unchanged.
     """
-
-    def _note(match: re.Match[str]) -> str:
+    text = _LEGACY_COUNT_NOTE.sub("", str(text or ""))
+    sentence = _COUNT_SENTENCE.format(count=platform, plural="" if platform == 1 else "s")
+    if sentence in text:
+        return text
+    for match in _UNTESTED_COUNT.finditer(text):
         raw = match.group(1)
         value = int(raw) if raw.isdigit() else _NUMBER_WORDS[raw.lower()]
-        return raw if value == platform else raw + _COUNT_NOTE.format(count=platform)
-
-    return _UNTESTED_COUNT.sub(_note, str(text or ""))
+        if value == platform:
+            continue
+        end = re.search(r"[.!?](?=\s|$)", text[match.end() :])
+        at = match.end() + end.end() if end else len(text)
+        head, tail = text[:at].rstrip(), text[at:]
+        joined = head if head.endswith((".", "!", "?")) else f"{head}."
+        return f"{joined} {sentence}{tail}"
+    return text
 
 
 def _reconciled_counts(out: dict[str, Any], platform: int) -> dict[str, Any]:
