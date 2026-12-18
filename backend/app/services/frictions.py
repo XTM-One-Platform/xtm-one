@@ -1222,6 +1222,26 @@ def _refuse_accepting_a_server_error(row: AgentFriction, friction_class: str) ->
     )
 
 
+def _refuse_accepting_an_unknown_tool(row: AgentFriction, friction_class: str, disposition: str) -> None:
+    """Refuse to accept a tool error answering a call to a name no tool has (#6161).
+
+    The model invented the name (``search_cases_placeholder``): the refusal is the agent's
+    own error, and accepting it hides the drift from friction review. A real tool withheld
+    this turn carries no marker (``describe_withheld``) and is left alone.
+    """
+    from app.tools.base import UNKNOWN_TOOL_MARKER
+
+    if row.kind != "tool_error" or UNKNOWN_TOOL_MARKER not in (row.evidence or ""):
+        return
+    if disposition == "accepted" or friction_class in UNSEEN_ID_REFUSED_CLASSES:
+        raise ValueError(
+            "this tool error answered a call to a tool name that no tool has (the friction carries "
+            f"'{UNKNOWN_TOOL_MARKER}'): the name was invented, it is not the platform's answer. Dispose it "
+            "procedure with the skill or prompt section that names the real tool (skill_edit or prompt_edit), "
+            "or harness with the gaps register key or a work item; the friction stays undisposed"
+        )
+
+
 def _undrained_item_message(item_id: str, state: str) -> str:
     why = (
         "its owner has no work-item inbox"
@@ -1274,7 +1294,8 @@ async def dispose_friction(
     A ``work_item`` disposition must name a work item the caller sees;
     ``accepted`` needs no ref; every other disposition needs one. A ``harness``
     friction never takes a skill or prompt edit (:data:`HARNESS_REFUSED_DISPOSITIONS`), and a
-    tool error carrying an HTTP 5xx is never ``platform_acceptable`` (:data:`SERVER_ERROR_STATUS`).
+    tool error carrying an HTTP 5xx is never ``platform_acceptable`` (:data:`SERVER_ERROR_STATUS`), and
+    a call to a tool name no tool has is never ``accepted`` (``UNKNOWN_TOOL_MARKER``, #6161).
     The friction must belong to the calling agent or to the person it acts for,
     or to an agent the caller may supervise (*supervised_agent_ids*, ``None``
     for every agent: :func:`supervision_clause`).
@@ -1331,6 +1352,7 @@ async def dispose_friction(
             raise FrictionNotFoundError(friction_id)
         _refuse_hiding_an_unseen_id(row, friction_class, disposition)
         _refuse_accepting_a_server_error(row, friction_class)
+        _refuse_accepting_an_unknown_tool(row, friction_class, disposition)
         row.friction_class = friction_class
         row.disposition_kind = disposition
         row.disposition_ref = ref or None
