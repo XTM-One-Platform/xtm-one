@@ -31,6 +31,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   stalled: "Stalled: waiting on nobody",
   // A person or a supervising run asked the loop to run again, e.g. an approved re-scope (#4353).
   loop_requested: "Asked the loop to run again",
+  // An accepted case's reason edited in a person's words, the previous one kept in evidence (#6126, `acceptedReasonFacts`).
+  accepted_reason: "Edited the accepted reason",
   // A post-quantum compliance deadline the case covers is at risk or passed (#3975).
   deadline_risk: "Compliance deadline at risk",
   // How the CVE would be exploited, read from OpenCRQ by triage (CTEM-24-UI, #936).
@@ -103,6 +105,28 @@ export function caseEventLabel(event: EventWords): string | null {
   const step = evidenceRequestStep(event);
   if (step) return EVIDENCE_REQUEST_EVENT_LABELS[step];
   return (event.kind && CASE_EVENT_LABEL[event.kind]) || null;
+}
+
+/**
+ * The facts of an `accepted_reason` event (#6126), translated: the previous words and, when an agent
+ * relayed the new ones, that agent by name. The store writes them as JSON `{previous, relayed_by}` so
+ * they render through the catalog, never a stored English sentence or a raw id (UX round 1 on #6132, B2).
+ * Null for any other kind or an unreadable evidence.
+ */
+export function acceptedReasonFacts(event: CtemCaseEvent, t: Translate): string[] | null {
+  if (event.kind !== "accepted_reason") return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(event.evidence ?? "");
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object") return null;
+  const { previous, relayed_by } = value as { previous?: unknown; relayed_by?: unknown };
+  const words = typeof previous === "string" ? previous.trim() : "";
+  const facts = [words ? t("Previous reason: {reason}", { reason: words }) : t("No previous reason")];
+  if (relayed_by) facts.push(t("Relayed by {agent}", { agent: event.relayed_by_name || t("an agent") }));
+  return facts;
 }
 
 /** The kinds of event about one case member: each names that member (#1936, #4352). */

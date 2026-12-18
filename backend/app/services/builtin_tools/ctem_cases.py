@@ -79,6 +79,11 @@ _BULK_TIME_BUDGET_SECONDS = 150.0
 _bulk_clock = time.monotonic
 #: ``ctem_cases.check_transition``'s refusal of a move to the state the case is in (#4579).
 _ALREADY_IN_STATE = "the case is already {state}"
+#: Why a reason sent alone on an accepted case was not written (#6126): the person whose words it is.
+REASON_BY_NEEDED = (
+    "a reason alone edits an accepted case's reason in a person's own words: "
+    "name that person with reason_by (their user id)"
+)
 #: The built-in agents that carry the tools (design section 8): the two loop
 #: orchestrators run a case from ``ctem_case.opened`` to its proof (#891).
 CTEM_CASE_AGENT_SLUGS: frozenset[str] = frozenset(
@@ -1372,6 +1377,31 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         reason = await ctem_access.refusal(db, str(scope), write=True)
         return f"Refused: {reason or ctem_access.VIEW_ONLY_MESSAGE} Nothing was changed."
 
+    async def _reason_alone(
+        db: AsyncSession, case: Any, rows: list[Any], reason: str, reason_by: str, vertical: str, agent_id: str
+    ) -> str | None:
+        """A reason sent with no state (#6126): the accepted reason's edit, or why it was not written.
+
+        Written only on a case in ``accepted_risk``, in the words of the person *reason_by* names, who
+        acts on the case (its owner or a writer); the agent is named in the event's evidence. ``None``
+        when written, else the plain reason it was not, for ``unchanged_why``.
+        """
+        from app.services import ctem_cases_store as store
+        from app.services import ctem_cases_view as view_of
+
+        if case.state != "accepted_risk":
+            return store.REASON_NEEDS_STATE.format(state=case.state)
+        person = _uuid(reason_by)
+        if person is None:
+            return REASON_BY_NEEDED
+        if not await view_of.acts_on_case(db, str(person), rows, vertical) or not view_of.owner_sees(
+            rows, await view_of.viewer_view(db, str(person), vertical)
+        ):
+            return "reason_by does not act on this case (its owner or a writer of the case edits the reason)"
+        if not store.edit_accepted_reason(db, case, reason, person=str(person), relayed_by=agent_id or None):
+            return "the accepted reason already reads this"
+        return None
+
     async def _list(
         state: str = "",
         priority: str = "",
@@ -1597,6 +1627,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         side_findings: list[dict[str, Any]] | None = None,
         title: str = "",
         decision_item_id: str = "",
+        reason_by: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1626,6 +1657,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return "Refused: a title needs a reason (why the old one is wrong). Nothing was changed."
         if owner_user_id and _uuid(owner_user_id) is None:
             return "owner_user_id must be a user id."
+        if reason_by and _uuid(reason_by) is None:
+            return "reason_by must be the user id of the person whose words the reason are."
         if owner_group_id and _uuid(owner_group_id) is None:
             return "owner_group_id must be a group id."
         if owner_user_id and owner_group_id:
@@ -1683,6 +1716,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         raise rules.CaseRuleError(guard_refusal)
                 known = {e.id for e in before}
                 unchanged: list[str] = []
+                unchanged_why: dict[str, str] = {}
+                # #6126: True once a reason sent alone edited the accepted reason (listed in changed).
+                reason_edited = False
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") in ("waited", "passed_automatically"):
                     from app.services.ctem_gate_order import (
                         close_at_scoping_refusal,
@@ -1832,7 +1868,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     team=team,
                     set_team=team is not None,
                     due_at=due,
-                    reason=accept_reason,
+                    # #6126: a reason with no state is handled below (the accepted reason's edit), never here.
+                    reason=accept_reason if state else None,
                     evidence=evidence or None,
                     accepted_until=accept_until,
                     note=note or None,
@@ -1847,6 +1884,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     db, case, title, actor=agent_id, reason=reason, now=datetime.now(UTC)
                 ):
                     unchanged.append("title")
+                if reason.strip() and not state and not title and not request_loop:
+                    # #6126: a reason alone is never dropped: it edits an accepted case's reason in the
+                    # words of the person reason_by names, or it is listed in unchanged with why.
+                    reason_why = await _reason_alone(db, case, rows, reason, reason_by, vertical, agent_id)
+                    if reason_why:
+                        unchanged.append("reason")
+                        unchanged_why["reason"] = reason_why
+                    else:
+                        reason_edited = True
                 if exploitation is not None:
                     case_loop.record_exploitation(db, case, exploitation, actor=agent_id)
                 if attack_path is not None:
@@ -2004,10 +2050,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("request_loop", request_loop or None),
                                     ("side_findings", side_findings or None),
                                     ("title", title),
+                                    # #6126: a reason sent alone, as the accepted reason's edit; one not
+                                    # written is in unchanged. A reason sent with a state, a title or a
+                                    # loop request is part of that change and is not listed apart (#4353).
+                                    ("reason", reason.strip() if reason_edited else ""),
                                 )
                                 if value not in (None, "") and name not in unchanged
                             ),
                             "unchanged": unchanged,
+                            **({"unchanged_why": unchanged_why} if unchanged_why else {}),
                             "history_written": written,
                             **({"side_findings": side_written} if side_written else {}),
                             **({"time_after_write": late_times, "time_note": late_note} if late_times else {}),
@@ -4933,6 +4984,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "state": state_enum,
                     "decision_item_id": {"type": "string"},
+                    # #6126: a reason alone without reason_by is answered in unchanged_why (REASON_BY_NEEDED).
+                    "reason_by": {"type": "string"},
                     "owner_user_id": {"type": "string"},
                     "owner_group_id": {"type": "string"},
                     "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset"},
