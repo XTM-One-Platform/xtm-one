@@ -4120,15 +4120,18 @@ async def reset_assignment_override(
     }
 
 
-def _builtin_allowed_or_422(value):
-    """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions."""
+def _builtin_allowed_or_422(value, stored=None):
+    """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions.
+
+    *stored* is the row's value before the write: names it already holds pass (#6120).
+    """
     from app.services.builtin_allowed_tools import (
         BuiltinAllowedToolsError,
         normalize_builtin_allowed_tools,
     )
 
     try:
-        return normalize_builtin_allowed_tools(value)
+        return normalize_builtin_allowed_tools(value, stored)
     except BuiltinAllowedToolsError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -4411,6 +4414,8 @@ async def update_assignment(
     if "activation_check" in body.model_fields_set and body.activation_check is not None:
         await _gate_fleet_or_422(db, body.activation_check)
 
+    # The allow list as stored before this write: names it holds pass (#6120).
+    builtin_allowed_before_write = assignment.builtin_allowed_tools
     for field in _UPDATE_LOOP_FIELDS:
         if field not in body.model_fields_set:
             continue
@@ -4492,7 +4497,7 @@ async def update_assignment(
     # functions (a 422 names them), null-valued groups dropped, {} -> None.
     if "builtin_allowed_tools" in body.model_fields_set:
         assignment.builtin_allowed_tools = _builtin_allowed_or_422(
-            assignment.builtin_allowed_tools
+            assignment.builtin_allowed_tools, builtin_allowed_before_write
         )
 
     # Normalize integration_allowed_tools: strip null-valued keys, empty dict → None,

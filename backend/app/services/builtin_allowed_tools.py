@@ -83,6 +83,24 @@ def builtin_group_functions(group_id: str) -> tuple[str, ...]:
     return builtin_suite_tools(group_id)
 
 
+def builtin_group_known_functions(group_id: str) -> tuple[str, ...]:
+    """Every function name group *group_id* has in the product, whatever this deployment's mode (#6120).
+
+    :func:`builtin_group_functions` lists what this deployment builds; a mode
+    switch hides some functions (the inventory reads build nothing in Copilot
+    mode). Such a name is known, never a typo: it is accepted in an allow list
+    and simply grants nothing while the mode hides it.
+    """
+    names = list(builtin_group_functions(group_id))
+    if not names:
+        return ()
+    from app.services.builtin_tools.inventory_tile import INVENTORY_GROUP, inventory_tool_names
+
+    if group_id == INVENTORY_GROUP:
+        names += [name for name in inventory_tool_names() if name not in names]
+    return tuple(names)
+
+
 def builtin_functions_outside_allowlist(value: Any) -> dict[str, list[str]]:
     """Per scoped group, the functions it ships that *value* does not grant (#12192).
 
@@ -212,13 +230,19 @@ def record_person_scope(agent: Any, before: Any) -> None:
         agent.config = with_implicit_scope(agent.config, remove=gone)
 
 
-def normalize_builtin_allowed_tools(value: Any) -> dict[str, list[str]] | None:
+def normalize_builtin_allowed_tools(value: Any, stored: Any = None) -> dict[str, list[str]] | None:
     """Validate and normalise a ``builtin_allowed_tools`` value.
 
     ``None`` or an empty map is ``None`` (no scoping). A group mapped to
     ``None`` is dropped (every function, same as absent). Function lists are
     de-duplicated in their given order. Raises :class:`BuiltinAllowedToolsError`
     naming the valid group ids or the group's valid functions.
+
+    *stored* is the value the row holds before this write (#6120): a name it
+    already lists for the same group is not this write's and passes as it is,
+    so a stale stored name never blocks a change to another group. Only the
+    names a write adds are checked, against every function the product has
+    (:func:`builtin_group_known_functions`).
     """
     if value is None:
         return None
@@ -226,11 +250,14 @@ def normalize_builtin_allowed_tools(value: Any) -> dict[str, list[str]] | None:
         raise BuiltinAllowedToolsError(
             "builtin_allowed_tools must be an object mapping a built-in group id to a list of function names"
         )
+    kept_before = stored if isinstance(stored, Mapping) else {}
     cleaned: dict[str, list[str]] = {}
     for group_id, functions in value.items():
         group = str(group_id)
-        valid = builtin_group_functions(group)
-        if not valid:
+        valid = builtin_group_known_functions(group)
+        stored_names = kept_before.get(group)
+        already = {str(name) for name in stored_names} if isinstance(stored_names, list) else set()
+        if not valid and not already:
             raise BuiltinAllowedToolsError(
                 f"builtin_allowed_tools: unknown built-in group '{group}'. Valid groups: {', '.join(builtin_group_ids())}"
             )
@@ -241,7 +268,7 @@ def normalize_builtin_allowed_tools(value: Any) -> dict[str, list[str]] | None:
                 f"builtin_allowed_tools['{group}'] must be a list of function names or null"
             )
         names = list(dict.fromkeys(str(name) for name in functions))
-        unknown = [name for name in names if name not in valid]
+        unknown = [name for name in names if name not in valid and name not in already]
         if unknown:
             raise BuiltinAllowedToolsError(
                 f"builtin_allowed_tools['{group}']: unknown function(s) {', '.join(sorted(unknown))}. "
