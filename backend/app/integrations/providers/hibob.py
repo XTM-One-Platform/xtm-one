@@ -612,6 +612,60 @@ def _returned_paths(emp: dict[str, Any]) -> set[str]:
     return paths
 
 
+#: Ids a single-employee read always asks for, so its header names the person.
+_EMPLOYEE_HEADER_FIELDS = ("root.id", "root.displayName", "root.email")
+
+
+def _restricted_column_lines(data: Any, resp: Any) -> list[str]:
+    """Name the columns an employee table read filtered out.
+
+    The API reference lists them under ``restricted_columns``
+    (``no_view_permission``, ``no_view_history_permission``) and flags the
+    answer with ``X-Has-Restricted-Columns: true``; a column outside both is
+    readable, and a cell it sends as null is empty.
+    """
+    restricted = data.get("restricted_columns") if isinstance(data, dict) else None
+    lines: list[str] = []
+    for key, label in (
+        ("no_view_permission", "Columns withheld by the service user's permissions"),
+        ("no_view_history_permission", "Columns withheld for lack of View history permission"),
+    ):
+        cols = restricted.get(key) if isinstance(restricted, dict) else None
+        if cols:
+            lines.append(f"{label}: {', '.join(map(str, cols))}")
+    flagged = str((getattr(resp, "headers", None) or {}).get("X-Has-Restricted-Columns", "")).lower() == "true"
+    if flagged and not lines:
+        lines.append("Some columns were withheld by the service user's permissions (HiBob did not name them).")
+    return lines
+
+
+def _policy_names(data: Any) -> list[str] | None:
+    """The policy names of a ``GET /timeoff/policies/names`` answer.
+
+    The API reference documents ``{"policyNames": ["..."]}``; a bare list,
+    a ``names`` or ``policies`` list and items that are objects carrying a
+    ``name`` or ``policyName`` are read too. ``None`` when the answer holds
+    no list at all, so the caller says the shape was not understood instead
+    of reporting no policies.
+    """
+    items: Any = data
+    if isinstance(data, dict):
+        items = next(
+            (data[k] for k in ("policyNames", "names", "policies", "values") if isinstance(data.get(k), list)), None
+        )
+        if items is None:
+            return [] if not data else None
+    if not isinstance(items, list):
+        return None
+    names: list[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            item = item.get("name") or item.get("policyName") or item.get("displayName")
+        if item not in (None, "") and not isinstance(item, (dict, list)):
+            names.append(str(item))
+    return names
+
+
 def _withheld_field_ids(emp: dict[str, Any], requested: list[str]) -> list[str]:
     """The requested field ids the People read did not return.
 
@@ -1037,18 +1091,26 @@ def _parse_json_param(value: str) -> Any | None:
 _MAX_PEOPLE_FIELD_IDS = 400
 
 
-async def _expand_field_categories(headers: dict[str, str], requested: list[Any]) -> tuple[list[str], list[str]]:
+async def _expand_field_categories(
+    headers: dict[str, str], requested: list[Any]
+) -> tuple[list[str], list[str], list[str], list[str]]:
     """Expand the category names in *requested* to their field ids.
 
     A requested id without a dot (``identification``, ``financial``) that
     names a field category (``categoryId``, ``category`` or its display name,
     case-insensitive) becomes every field id of that category, read from
-    ``GET /company/people/fields``.  Answers ``(field ids, categories
-    expanded)``; ids that are not a category are kept as they are.
+    ``GET /company/people/fields``.  A name no field carries as its category
+    still matches the fields whose id starts with it (``financial.iban``):
+    the metadata may file a field under another ``categoryId`` than its id
+    prefix.  Answers ``(field ids, categories expanded, names matching no
+    category, the categories the metadata knows)``: a dotless name that
+    matches no category is still sent (it may be a top-level field such as
+    ``displayName``) but named apart, so a misspelt category is never read
+    as withheld; ids with a dot are kept as they are.
     """
     names = [str(f) for f in requested if isinstance(f, str) and f]
     if not any("." not in f for f in names):
-        return names, []
+        return names, [], [], []
     async with _client() as client:
         resp, err = await safe_request(
             client,
@@ -1059,12 +1121,15 @@ async def _expand_field_categories(headers: dict[str, str], requested: list[Any]
             headers=headers,
         )
     by_category: dict[str, list[str]] = {}
+    by_prefix: dict[str, list[str]] = {}
     if not err and resp is not None:
         data, parse_err = _safe_parse_json(resp, "listing employee fields")
         fields = [] if parse_err else (data if isinstance(data, list) else (data or {}).get("fields", []))
         for field in fields:
             if not isinstance(field, dict) or not isinstance(field.get("id"), str):
                 continue
+            if "." in field["id"]:
+                by_prefix.setdefault(field["id"].split(".", 1)[0].lower(), []).append(field["id"])
             for key in ("categoryId", "category", "categoryDisplayName"):
                 cat = field.get(key)
                 if isinstance(cat, str) and cat:
@@ -1073,14 +1138,18 @@ async def _expand_field_categories(headers: dict[str, str], requested: list[Any]
                         bucket.append(field["id"])
     out: list[str] = []
     expanded: list[str] = []
+    unknown: list[str] = []
     for fid in names:
-        ids = by_category.get(fid.lower()) if "." not in fid else None
+        ids = (by_category.get(fid.lower()) or by_prefix.get(fid.lower())) if "." not in fid else None
         if ids:
             expanded.append(fid)
             out.extend(i for i in ids if i not in out)
         elif fid not in out:
+            if "." not in fid and by_category:
+                unknown.append(fid)
             out.append(fid)
-    return out[:_MAX_PEOPLE_FIELD_IDS], expanded
+    known = sorted(by_category)[:_MAX_WITHHELD_LISTED] if unknown else []
+    return out[:_MAX_PEOPLE_FIELD_IDS], expanded, unknown, known
 
 
 async def _all_employee_field_ids(headers: dict) -> list[str]:
@@ -1593,10 +1662,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if isinstance(parsed_fields, str):
             parsed_fields = [parsed_fields]
         expanded: list[str] = []
+        unknown: list[str] = []
+        known: list[str] = []
         if isinstance(parsed_fields, list) and parsed_fields:
-            parsed_fields, expanded = await _expand_field_categories(headers, parsed_fields)
+            parsed_fields, expanded, unknown, known = await _expand_field_categories(headers, parsed_fields)
         if parsed_fields:
-            body["fields"] = parsed_fields
+            # The header ids ride along so a categories-only read still names
+            # the employee; they are not counted in the requested footers.
+            body["fields"] = [*parsed_fields, *(f for f in _EMPLOYEE_HEADER_FIELDS if f not in parsed_fields)]
         elif include_custom_fields:
             # A fieldless People read only returns the default categories
             # (root/about/employment/work), so custom fields living in other
@@ -1624,12 +1697,24 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             if parse_err:
                 return parse_err
             emp = data if isinstance(data, dict) else {}
+            if not emp.get("id") and not _extract_field(emp, "root.id", default=""):
+                emp = {**emp, "id": resolved_id}
             lines = [_format_employee_detail(emp)]
             if expanded:
                 lines.append(f"Categories expanded to their fields: {', '.join(expanded)}")
-            requested = body.get("fields")
+            if unknown:
+                lines.append(
+                    f"Not a field category (sent as a field id): {', '.join(unknown)}; "
+                    f"categories known: {', '.join(known)}"
+                )
+            requested = parsed_fields if parsed_fields else body.get("fields")
             if isinstance(requested, list):
-                empty, withheld = _split_empty(emp, _withheld_field_ids(emp, requested))
+                missing = _withheld_field_ids(emp, requested)
+                empty, withheld = _split_empty(emp, missing)
+                lines.append(
+                    f"Requested fields: {len(requested)}, with a value {len(requested) - len(missing)}, "
+                    f"empty {len(empty)}, not returned {len(withheld)}"
+                )
                 lines.extend(_withheld_lines(withheld, empty))
             return "\n".join(lines)
 
@@ -1921,7 +2006,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             if not outs or (isinstance(outs, list) and len(outs) == 0):
                 return "No one is out of office today."
             if isinstance(outs, list):
-                return format_entity_list(outs, _format_timeoff, noun="time-off entry")
+                return (
+                    format_entity_list(outs, _format_timeoff, noun="time-off entry")
+                    + "\nOut-today rows carry no request status or request id (API reference)."
+                )
             return _json_dump(outs)
 
     async def get_hibob_timeoff_balance(
@@ -2197,14 +2285,17 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     lines.append(f"  {ptype}: {err}")
                     continue
                 if resp is None or not resp.content:
-                    lines.append(f"  {ptype}: no policies")
+                    lines.append(f"  {ptype}: no policies (HiBob answered an empty body)")
                     continue
                 data, parse_err = _safe_parse_json(resp, f"listing policies of '{ptype}'")
                 if parse_err:
                     lines.append(f"  {ptype}: {parse_err}")
                     continue
-                names = data.get("policyNames", []) if isinstance(data, dict) else data
-                names = [str(n) for n in names or [] if n]
+                names = _policy_names(data)
+                if names is None:
+                    shape = sorted(data) if isinstance(data, dict) else type(data).__name__
+                    lines.append(f"  {ptype}: answer not understood (no policyNames list; answer keys: {shape})")
+                    continue
                 total += len(names)
                 lines.append(f"  {ptype}: " + (", ".join(names) if names else "no policies"))
         return "\n".join([f"Time-off policies ({total}) by policy type ({len(types)}):", *lines])
@@ -2308,12 +2399,20 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                         detail = req_resp.json()
                         if isinstance(detail, dict) and detail.get("status"):
                             row["status"] = detail["status"]
-                return format_entity_list(
+                listed = format_entity_list(
                     changes,
                     _format_timeoff,
                     noun="time-off change",
                     empty_msg="No time-off changes found for the specified period.",
                 )
+                no_status = sum(1 for row in changes if isinstance(row, dict) and not row.get("status"))
+                if no_status:
+                    listed += (
+                        f"\n{no_status} change(s) carry no Status: a change row has its changeType only "
+                        f"(API reference); the request's current status is read for the first "
+                        f"{_CHANGES_STATUS_LOOKUPS} rows, and a deleted request has none."
+                    )
+                return listed
             return _json_dump(data)
 
     async def create_hibob_timeoff_balance_adjustment(
@@ -3354,7 +3453,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             entries = data.get("values", data) if isinstance(data, dict) else data
             if isinstance(entries, list):
                 if not entries:
-                    return f"No entries in custom table {table_id} for employee {employee_id}."
+                    return "\n".join(
+                        [
+                            f"No entries in custom table {table_id} for employee {employee_id}.",
+                            *_restricted_column_lines(data, resp),
+                        ]
+                    )
                 lines = [f"Custom table '{table_id}' for employee {employee_id} ({len(entries)} entries):"]
                 for e in entries:
                     if not isinstance(e, dict):
@@ -3363,8 +3467,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     readable = e.get("humanReadable")
                     shown: dict[str, Any] = readable if isinstance(readable, dict) else {}
                     cells: list[str] = []
+                    empty_cells: list[str] = []
                     for k, v in e.items():
-                        if k in ("id", "humanReadable") or v is None:
+                        if k in ("id", "humanReadable"):
+                            continue
+                        if v is None:
+                            empty_cells.append(str(k))
                             continue
                         if k in shown and shown[k] not in (None, ""):
                             v = shown[k]
@@ -3373,11 +3481,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                         elif isinstance(v, (dict, list)):
                             continue
                         cells.append(f"{k}: {v}")
+                    if empty_cells:
+                        cells.append(f"empty: {', '.join(empty_cells)}")
                     lines.append(f"  [{eid}] " + " | ".join(cells))
-                restricted = data.get("restricted_columns") if isinstance(data, dict) else None
-                hidden = restricted.get("no_view_permission") if isinstance(restricted, dict) else None
-                if hidden:
-                    lines.append(f"Columns withheld by the service user's permissions: {', '.join(map(str, hidden))}")
+                lines.extend(_restricted_column_lines(data, resp))
                 return "\n".join(lines)
             return _json_dump(data)
 
