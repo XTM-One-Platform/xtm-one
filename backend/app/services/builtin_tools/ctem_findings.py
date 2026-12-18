@@ -38,6 +38,14 @@ DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 NOT_ADMIN = "Refused: the exposure findings are read by an administrator, as on the Exposure findings page."
 COPILOT = "Exposure findings exist only in XTM One mode."
+#: #6146: what a search that still timed out answers, apart from a read error: the agent can narrow it.
+TIMED_OUT = (
+    "Error: the findings search timed out; narrow it with source, kind or since, or retry. "
+    "Say so; do not guess the findings."
+)
+#: #6146: a text search counts at most this many matches (``total_capped``), under its own bound.
+QUERY_COUNT_CAP = 1000
+QUERY_COUNT_TIMEOUT_MS = 5000
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -120,16 +128,34 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
             query=str(query or "").strip()[:100],
         )
         size = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
-        try:
+        # #6146: a text search does not pay for an exact total: capped, under its own bound (null past it).
+        bounded = {"count_cap": QUERY_COUNT_CAP, "count_timeout_ms": QUERY_COUNT_TIMEOUT_MS} if flt.query else {}
+
+        async def _read(**count: Any) -> str:
             async with async_session() as db:
                 organization_id, stop = await _gate(db)
                 if stop:
                     return stop
                 if organization_id is None:
                     return json.dumps({"findings": [], "next_cursor": None, "total": 0})
-                page = await findings.list_findings(db, organization_id, flt, limit=size, cursor=after)
+                page = await findings.list_findings(db, organization_id, flt, limit=size, cursor=after, **count)
                 return json.dumps(page, default=str)
-        except Exception:
+
+        from app.core.utils import is_statement_timeout
+
+        try:
+            return await _read(**bounded)
+        except Exception as exc:
+            if not is_statement_timeout(exc):
+                logger.warning("exposure findings read failed", exc_info=True)
+                return "Error: the exposure findings could not be read right now. Say so; do not guess them."
+            logger.info("exposure findings read timed out; retrying once without the total", exc_info=True)
+        try:
+            return await _read(with_total=False)
+        except Exception as exc:
+            if is_statement_timeout(exc):
+                logger.warning("exposure findings search timed out twice", exc_info=True)
+                return TIMED_OUT
             logger.warning("exposure findings read failed", exc_info=True)
             return "Error: the exposure findings could not be read right now. Say so; do not guess them."
 
@@ -184,7 +210,7 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
                     },
                     "query": {
                         "type": "string",
-                        "description": "Part of the finding key, asset key or title; ANDed with asset.",
+                        "description": "Part of the finding key, asset key or title (a CVE id: exact); ANDed with asset.",
                     },
                     "kev": {"type": "boolean"},
                     "min_cvss": {"type": "number", "minimum": 0, "maximum": 10},
