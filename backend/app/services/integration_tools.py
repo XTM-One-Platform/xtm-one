@@ -6939,8 +6939,13 @@ async def _build_integration_tools_inner(
                     # review, #1480) offers it with Live writes off: the gate,
                     # not the setting, decides the validation. Never on a
                     # read-only binding.
-                    from app.agents.builtin_fleet_docs import CTEM_VALIDATION_GATE
+                    from app.agents.builtin_fleet_docs import (
+                        CTEM_VALIDATION_GATE,
+                        PIR_DRAFT_VALIDATION_GATE,
+                        PIR_DRAFT_VALIDATION_HIGH_GATE,
+                    )
                     from app.services.fleet_autonomy import (
+                        FLEET_GATE_KEYS_CONTEXT_KEY,
                         FLEET_GATED_TOOLS_CONTEXT_KEY,
                         FLEET_WAITING_GATES_CONTEXT_KEY,
                     )
@@ -6954,6 +6959,18 @@ async def _build_integration_tools_inner(
                         from app.services.pir_draft_card import make_draft_card_fn
 
                         _builder_kwargs["draft_card_fn"] = make_draft_card_fn(str(context.get("user_id") or "") or None)
+                        # #6167: a fleet carrying the PIR draft gates derives the
+                        # key from the draft's markings, never from the agent.
+                        if {PIR_DRAFT_VALIDATION_GATE, PIR_DRAFT_VALIDATION_HIGH_GATE} <= set(
+                            context.get(FLEET_GATE_KEYS_CONTEXT_KEY) or ()
+                        ):
+                            _builder_kwargs["draft_gate_keys"] = (
+                                PIR_DRAFT_VALIDATION_GATE,
+                                PIR_DRAFT_VALIDATION_HIGH_GATE,
+                            )
+                            _builder_kwargs["waiting_gates"] = frozenset(
+                                context.get(FLEET_WAITING_GATES_CONTEXT_KEY) or ()
+                            )
                     # The CTEM validation gate waits: a security coverage
                     # carrying a periodicity would start its OpenAEV scenario
                     # before the decision, so the tool refuses it (#2102).

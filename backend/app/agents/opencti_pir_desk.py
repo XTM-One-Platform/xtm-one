@@ -510,16 +510,20 @@ _DRAFT_UNDER_DECISION = (
 #: #4971: the draft validation is a fleet gate, so the level and the pins decide it like any
 #: catalog gate (``builtin_fleet_docs.PIR_DRAFT_GATE_KEYS``): low for a filing into the standing
 #: case, high when the draft holds a detection, a hunt rule or a marking above TLP:GREEN.
+#: #6167: the platform derives the key from the draft itself at apply_opencti_draft, never
+#: from the agent's choice, and refuses a draft whose derived key waits.
 _DRAFT_GATE = (
-    f" The validation of a draft is the fleet gate {PIR_DRAFT_VALIDATION_GATE} (a filing into the "
-    f"standing case, no detection, no hunt rule, nothing marked above TLP:GREEN) or "
-    f"{PIR_DRAFT_VALIDATION_HIGH_GATE} (the draft holds a detection, a hunt rule or content marked "
-    "above TLP:GREEN), read in the Fleet autonomy level block of this run, never a rule of your "
-    "own. When that gate runs without approval, validate the draft yourself once the marking "
-    "check says no downgrade: apply_opencti_draft, record it on the case, count it in "
-    "drafts_applied, and file no approval item for it. When it waits, file or refresh the "
-    "approval item below; its context names the gate key and the fleet level that made it wait "
-    "(a pin when the level alone would let it run)."
+    f" The validation of a draft is the fleet gate {PIR_DRAFT_VALIDATION_GATE} (nothing marked "
+    f"above TLP:GREEN, no detection, no hunt rule) or {PIR_DRAFT_VALIDATION_HIGH_GATE} (the draft "
+    "holds a detection, an indicator pattern, a hunt rule or content marked above TLP:GREEN). "
+    "The platform derives the key from the draft's own markings and rules when you call "
+    "apply_opencti_draft, never from your choice, and its answer names the derived key. Once the "
+    "marking check says no downgrade, call apply_opencti_draft: when the derived gate runs without "
+    "approval it validates the draft, then record it on the case with the gate key the answer "
+    "names, count it in drafts_applied, and file no approval item for it. When the answer says "
+    "the derived gate waits for a person, file or refresh the approval item below; its context "
+    "names that derived gate key and the fleet level that made it wait (a pin when the level "
+    "alone would let it run)."
 )
 
 #: #3256: the standing case lives in an OpenCTI draft until it is validated. Every staged
@@ -620,8 +624,8 @@ _ROLLING_DRAFT = (
 #: a card whose gate waits stays open with one note naming the gate and the level.
 _CARDS_UNDER_THE_GATE = (
     f"Then re-evaluate each open, unanswered card under {DRAFT_APPROVAL_PREFIX} once under the "
-    f"fleet gate ({PIR_DRAFT_VALIDATION_GATE} or {PIR_DRAFT_VALIDATION_HIGH_GATE}, by what its "
-    "draft holds). The gate runs without approval: run the marking check, apply the draft with "
+    f"fleet gate ({PIR_DRAFT_VALIDATION_GATE} or {PIR_DRAFT_VALIDATION_HIGH_GATE}, derived by the "
+    "platform from what its draft holds). The gate runs without approval: run the marking check, apply the draft with "
     "apply_opencti_draft, record it on the case and close the card with complete_work_item, "
     f"status done and the result '{DRAFT_APPLIED_BY_GATE_RESULT}'. The gate waits: leave the card "
     "open with one note naming the gate key and the level, unless a note already names them; "

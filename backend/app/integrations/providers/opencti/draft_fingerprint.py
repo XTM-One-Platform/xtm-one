@@ -103,6 +103,55 @@ def summarize(
     )
 
 
+#: TLP markings at or below TLP:GREEN (#6167): any other TLP marking is above it.
+_TLP_AT_MOST_GREEN = frozenset({"TLP:CLEAR", "TLP:WHITE", "TLP:GREEN"})
+
+
+def _above_green(node: Mapping[str, object]) -> str | None:
+    """The first TLP marking of *node* above TLP:GREEN, or ``None``."""
+    markings = node.get("objectMarking")
+    if not isinstance(markings, (list, tuple)):
+        return None
+    for marking in markings:
+        if not isinstance(marking, Mapping):
+            continue
+        kind = str(marking.get("definition_type") or "").strip().upper()
+        name = str(marking.get("definition") or "").strip().upper()
+        if (kind == "TLP" or name.startswith("TLP:")) and name not in _TLP_AT_MOST_GREEN:
+            return name or "TLP"
+    return None
+
+
+def derived_gate(
+    entities: Iterable[Mapping[str, object]],
+    relationships: Iterable[Mapping[str, object]],
+    low: str,
+    high: str,
+) -> tuple[str, str]:
+    """The draft validation gate a draft's content calls for, and why (#6167).
+
+    *high* when an object or a relationship carries a TLP marking above
+    TLP:GREEN, or the draft holds a detection, an indicator pattern or a hunt
+    rule (staged as ``indicator``); *low* otherwise. Read from the draft, never
+    from the agent's claim.
+    """
+    rules = 0
+    for node in entities:
+        marked = _above_green(node)
+        if marked:
+            kind = str(node.get("entity_type") or "object")
+            return high, f"{kind} `{node.get('id') or ''}` is marked {marked}, above TLP:GREEN"
+        if str(node.get("entity_type") or "").strip().lower() == RULE_TYPE:
+            rules += 1
+    for node in relationships:
+        marked = _above_green(node)
+        if marked:
+            return high, f"relationship `{node.get('id') or ''}` is marked {marked}, above TLP:GREEN"
+    if rules:
+        return high, f"the draft holds {rules} detection or hunt rule(s) (indicator)"
+    return low, "nothing marked above TLP:GREEN, no detection, no hunt rule"
+
+
 def disclosed(text: object) -> str | None:
     """The fingerprint a card's context (or an answer's) names, or ``None``."""
     found = _TOKEN_RE.search(str(text or ""))
