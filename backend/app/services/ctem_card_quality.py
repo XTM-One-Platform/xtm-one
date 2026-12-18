@@ -461,7 +461,14 @@ def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
     already say it. Off a gate, an attestation or a card that says it, *ask* is returned as is.
     """
     from app.services.ctem_gate_order import gate_of
-    from app.services.decision_ask import MAX_CONTEXT_CHARS, full_context, is_attestation, lead_full_context
+    from app.services.decision_ask import (
+        MAX_CONTEXT_CHARS,
+        fit_sentences,
+        full_context,
+        is_attestation,
+        lead_full_context,
+        with_full_context,
+    )
 
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping) or not ask.get("options"):
         return ask
@@ -475,8 +482,16 @@ def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
         if full and full != context:
             out["context_full"] = f"{full}\n{UNANSWERED_LINE}"
         return out
-    # No room left: the line leads and the agent's text is fitted after it, kept whole under Full context.
-    return lead_full_context(dict(ask), UNANSWERED_LINE, full_context(ask), MAX_CONTEXT_CHARS)
+    # No room left: the agent's opening lines keep their place (subject and why-now first, #6217), its last
+    # sentences move under Full context, and the line still closes the card.
+    whole = full_context(ask) or context
+    kept = fit_sentences(context, MAX_CONTEXT_CHARS - 1 - len(UNANSWERED_LINE), lambda _sentence: False)
+    if kept:
+        out = dict(ask)
+        out["context"] = f"{kept}\n{UNANSWERED_LINE}"
+        return with_full_context(out, f"{whole}\n{UNANSWERED_LINE}")
+    # Not even the agent's first sentence fits beside it: the line leads, the agent's text is fitted after it.
+    return lead_full_context(dict(ask), UNANSWERED_LINE, whole, MAX_CONTEXT_CHARS)
 
 
 def refuse_low_quality(
