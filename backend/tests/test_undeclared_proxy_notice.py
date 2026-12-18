@@ -447,7 +447,7 @@ class TestAHeaderUvicornAlreadyRead:
             # A client sent the proxy's own address and the proxy appended the client.
             (f"{PROXY}, {USER}",),
             # The client's line names the proxy, the proxy's own line the client:
-            # uvicorn reads the last line only, and from a peer it trusts only.
+            # uvicorn joins the lines and walks them from the right, from a peer it trusts only.
             (PROXY, USER),
         ],
     )
