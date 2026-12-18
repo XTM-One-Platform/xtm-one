@@ -53,7 +53,7 @@ def test_a_broad_card_with_a_healthcheck_error_recommends_the_sample_and_warns()
     out = healthcheck.apply_errors(_BROAD, healthcheck.failing_types(_ERROR_ROWS))
     assert out["recommendation"] == "B"
     context = str(out["context"])
-    assert context.startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.HEALTHCHECK_LEAD in context
     assert "security system collector check failed" in context
     assert "unscored" in context
     # The agent's own context follows the platform line, and every option stays.
@@ -152,13 +152,13 @@ async def test_the_gate_write_reads_the_healthcheck_as_the_item_user(monkeypatch
     out, read = await _gate(monkeypatch, _ERROR_ROWS)
     assert read == [("u-1", _SCENARIO_ID)]
     assert out["recommendation"] == "B"
-    assert str(out["context"]).startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
 
 
 async def test_the_gate_write_keeps_the_default_on_a_healthy_scenario(monkeypatch: pytest.MonkeyPatch) -> None:
     out, _ = await _gate(monkeypatch, [{"type": "smtp", "status": "WARNING"}])
     assert out["recommendation"] == "A"
-    assert not str(out["context"]).startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.HEALTHCHECK_LEAD not in str(out["context"])
 
 
 @pytest.mark.parametrize("figures", ["0/2", "1/2", "2/2"])

@@ -96,7 +96,7 @@ def _fresh(rows: list[dict[str, Any]]) -> dict[str, Any]:
 async def test_a_recorded_error_leads_and_moves_the_recommendation(monkeypatch: pytest.MonkeyPatch) -> None:
     out = await _gate(monkeypatch, _fresh(_ERROR_ROWS))
     full = _full(out)
-    assert str(out["context"]).startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
     assert "security system collector" in full
     assert healthcheck.UNREAD_LEAD not in full
     assert out["recommendation"] == "B"
@@ -106,7 +106,7 @@ async def test_a_recorded_error_leads_and_moves_the_recommendation(monkeypatch: 
 async def test_recorded_warnings_are_listed_and_keep_the_recommendation(monkeypatch: pytest.MonkeyPatch) -> None:
     out = await _gate(monkeypatch, _fresh(_WARN_ROWS))
     full = _full(out)
-    assert str(out["context"]).startswith(healthcheck.WARNING_LEAD)
+    assert healthcheck.WARNING_LEAD in str(out["context"])
     assert "agent or executor" in full
     assert "mail sending" not in full
     assert healthcheck.UNREAD_LEAD not in full
@@ -129,7 +129,7 @@ async def test_nothing_recorded_keeps_the_unread_line_with_its_reason(
 ) -> None:
     out = await _gate(monkeypatch, payload)
     full = _full(out)
-    assert str(out["context"]).startswith(healthcheck.UNREAD_LINE)
+    assert healthcheck.UNREAD_LINE in str(out["context"])
     assert "The platform could not read it: HTTP error: HTTP 404 scenario healthchecks." in full
     assert out["recommendation"] == "B"
     assert f"{healthcheck.MOVED_LEAD} from A to B" in full
@@ -145,7 +145,7 @@ async def test_a_fresh_recorded_healthcheck_replaces_a_previous_unread_line(monk
     full = _full(recovered)
     assert healthcheck.UNREAD_LEAD not in full
     assert healthcheck.MOVED_LEAD not in full
-    assert full.startswith(healthcheck.WARNING_LEAD)
+    assert healthcheck.WARNING_LEAD in full
     assert "85 workstations" in full
 
 

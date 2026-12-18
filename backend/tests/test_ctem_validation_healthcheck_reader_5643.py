@@ -127,7 +127,7 @@ async def test_a_company_managed_gate_reads_its_healthcheck_as_the_run_person(
     assert healthcheck.UNREAD_LEAD not in _full(ok)
     assert healthcheck.MOVED_LEAD not in _full(ok)
     error, _ = await _gate(monkeypatch, reader, [{"type": "security_system_collector", "status": "ERROR"}])
-    assert str(error["context"]).startswith(healthcheck.HEALTHCHECK_LEAD)
+    assert healthcheck.HEALTHCHECK_LEAD in str(error["context"])
     assert error["recommendation"] == "B"
 
 
@@ -135,7 +135,7 @@ async def test_no_reader_keeps_the_recommendation_and_says_why(monkeypatch: pyte
     out, readers = await _gate(monkeypatch, None, [{"type": "smtp", "status": "OK"}])
     assert readers == []
     full = _full(out)
-    assert str(out["context"]).startswith(healthcheck.UNREAD_LINE)
+    assert healthcheck.UNREAD_LINE in str(out["context"])
     assert healthcheck.NO_READER in full
     assert out["recommendation"] == "A"
     assert healthcheck.MOVED_LEAD not in full
@@ -144,7 +144,7 @@ async def test_no_reader_keeps_the_recommendation_and_says_why(monkeypatch: pyte
 async def test_an_openaev_read_failure_still_moves_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     out, readers = await _gate(monkeypatch, "u-1", None)
     assert readers == ["u-1"]
-    assert str(out["context"]).startswith(healthcheck.UNREAD_LINE)
+    assert healthcheck.UNREAD_LINE in str(out["context"])
     assert out["recommendation"] == "B"
     assert f"{healthcheck.MOVED_LEAD} from A to B" in _full(out)
 

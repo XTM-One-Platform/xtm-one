@@ -493,7 +493,7 @@ def recommendation_at_create(correlation_key: object, ask: object) -> tuple[obje
 
 
 #: The lead of the context line carrying a payload fault's drafted change (#5724).
-DRAFTED_CHANGE_LEAD = "Drafted payload change, applied on repair_payload: "
+DRAFTED_CHANGE_LEAD = "Drafted fix, applied if you choose to apply it: "
 #: The lead of the line a route option gains when it names no target (#5724).
 ROUTE_TARGET_LEAD = "Repair target: "
 #: The context line of an executor fault whose route was dropped: nothing names who repairs it (#5724).
@@ -587,6 +587,8 @@ def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> 
             )
         cut = change if len(change) <= _CHANGE_CHARS else f"{change[:_CHANGE_CHARS].rstrip()}... (whole in the payload)"
         context = str(out.get("context") or "")
+        context = context.replace("Drafted payload change, applied on repair_payload: ", DRAFTED_CHANGE_LEAD)
+        out["context"] = context
         if change[:80] not in context:
             led = _with_context_line(out, f"{DRAFTED_CHANGE_LEAD}{cut}")
             out = dict(led) if isinstance(led, Mapping) else out
