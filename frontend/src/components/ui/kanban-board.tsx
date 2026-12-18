@@ -13,7 +13,8 @@
  */
 import { useState, type DragEvent, type ReactNode } from "react";
 import { useFormatter } from "@/i18n";
-import { exactCount } from "@/lib/number-format";
+import { CompactFigure } from "@/components/ui/compact-figure";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 
 /** The column surface, fixed per theme (contrast held by tests_unit/ctem-cases-board-contrast.test.ts). */
@@ -113,7 +114,10 @@ export function KanbanBoard<T>({
             >
               <header className="flex items-center justify-between gap-2">
                 {column.header ?? <span className="content-base font-semibold">{column.label}</span>}
-                <span className="content-base font-semibold tabular-nums">{exactCount(intl.locale, total)}</span>
+                {/* Compact from 1,000 ("1.3K"), the exact count on hover, as the toolbar total (UX r2 B1 on #6147). */}
+                <CompactFigure exact={exactCount(intl.locale, total)} srExact className="content-base font-semibold" testId={`${testId}-${key || "none"}-count`}>
+                  {formatCount(intl.locale, total)}
+                </CompactFigure>
               </header>
               {column.items.length === 0 ? (
                 !cut && <p className="py-4 text-center content-caption text-default-secondary">{emptyLabel}</p>

@@ -12,12 +12,13 @@
  */
 import { Link } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { KanbanBoard } from "@/components/ui/kanban-board";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useToast } from "@/components/ui/toast";
 import { useMoveCtemCase, type CtemCaseState, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
-import { exactCount } from "@/lib/number-format";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { caseGroupLabel } from "./cases-grouping";
 import { kanbanColumns, kanbanColumnTotal, kanbanDropRefusal, kanbanDropUpdate, type KanbanColumnsBy } from "./cases-kanban";
@@ -153,7 +154,10 @@ export function CasesKanban({ cases, by, now, meId, ownerName, teamName, counts,
           // A column cut short says so and links to the list of its cases, never "No case" (#6141).
           more: (
             <p className="flex flex-col gap-0.5 py-2 text-center content-caption text-default-secondary" data-testid="ctem-cases-kanban-more">
-              <span>{t_i18n("Showing {shown} of {total}", { shown: exactCount(intl.locale, list.length), total: exactCount(intl.locale, total) })}</span>
+              {/* Compact from 1,000, the exact figures on hover (UX r2 B1 on #6147). */}
+              <CompactFigure exact={t_i18n("Showing {shown} of {total}", { shown: exactCount(intl.locale, list.length), total: exactCount(intl.locale, total) })}>
+                {t_i18n("Showing {shown} of {total}", { shown: formatCount(intl.locale, list.length), total: formatCount(intl.locale, total) })}
+              </CompactFigure>
               {href && (
                 <Link to={href} className="text-feedback-info-primary hover:underline">
                   {t_i18n("See all results")}
