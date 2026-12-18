@@ -66,6 +66,12 @@ _UNREGISTERED_TOOL_SUGGESTION_CUTOFF = 0.65
 #: it, so a wording tweak can never silently break the detection.
 TOOL_NOT_AVAILABLE_SENTINEL = "is not available in this context."
 
+#: Marker of a refusal for a name that denotes no tool at all (an invented name such as
+#: ``search_cases_placeholder``), as opposed to a real tool withheld this turn
+#: (:func:`describe_withheld`) or a real built-in the agent does not carry. The friction
+#: ledger refuses to accept such a tool error as the platform's answer (#6161).
+UNKNOWN_TOOL_MARKER = "[unknown tool: no registered tool has this name]"
+
 
 def declared_aliases(definitions: Iterable[ToolDefinition]) -> dict[str, str]:
     """The alias table *definitions* declare: alias -> the name of the tool declaring it.
@@ -331,6 +337,11 @@ def _format_tool_not_found(
     builtin_note = describe_unavailable_builtin(requested, names, registered)
     if builtin_note:
         return f"{prefix} {builtin_note} Available tools: {available_str}"
+    # From here the name is no real built-in. Mark it only when no executor registered it
+    # either, so the friction ledger tells an invented name from a real integration, MCP
+    # or custom tool that is deny-listed or left out of the offered surface (#6161).
+    if registered is None or requested not in registered:
+        prefix = f"{prefix} {UNKNOWN_TOOL_MARKER}"
     suggestions: list[str] = list(
         difflib.get_close_matches(
             requested,
