@@ -650,7 +650,9 @@ def _reset_security_options_snapshot(monkeypatch):
     from app.core import security_options
     from app.core.config import settings
 
-    monkeypatch.setattr(settings, "_environment_fields", frozenset())
+    # Pydantic keeps private attrs in __pydantic_private__; patch it as a dict
+    # (monkeypatch.setattr cannot restore them on pytest 9.2+).
+    monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset())
     security_options.reset_snapshot()
     yield
     security_options.reset_snapshot()

@@ -1002,7 +1002,7 @@ def test_xtm_one_quotas_always_fail_closed_and_the_audit_recommends_nothing(
     monkeypatch.setattr(settings, "platform_mode", platform_mode)
     monkeypatch.setattr(settings, "quota_fail_mode", variable or "open")
     if variable is not None:
-        monkeypatch.setattr(settings, "_environment_fields", frozenset({"quota_fail_mode"}))
+        monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset({"quota_fail_mode"}))
     _rate, quota_finding = security_audit._fail_mode_findings(reachable)
     assert (quota_finding.id, quota_finding.severity) == ("infrastructure.quota_fails_closed", "pass")
     assert quota_finding.control == "infrastructure.quota_fail_mode"

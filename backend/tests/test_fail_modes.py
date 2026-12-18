@@ -60,7 +60,7 @@ def _xtm_one_with_quota_fail_mode_open(monkeypatch, mode: str = "xtm_one") -> No
     """XTM One mode with ``QUOTA_FAIL_MODE=open`` set, which it ignores."""
     monkeypatch.setattr(config.settings, "platform_mode", mode)
     monkeypatch.setattr(config.settings, "quota_fail_mode", "open")
-    monkeypatch.setattr(config.settings, "_environment_fields", frozenset({"quota_fail_mode"}))
+    monkeypatch.setitem(config.settings.__pydantic_private__, "_environment_fields", frozenset({"quota_fail_mode"}))
 
 
 # ── quota_fail_closed helper ─────────────────────────────────────────────
