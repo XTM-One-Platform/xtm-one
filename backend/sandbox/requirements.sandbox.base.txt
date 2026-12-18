@@ -1,7 +1,7 @@
-numpy==2.4.6
-pandas==3.0.3
+numpy==2.5.5
+pandas==3.1.2
 matplotlib==3.11.2
-scipy==1.17.1
+scipy==1.18.1
 tabulate==0.10.0
 # YAML: an agent parses the playbook, values file or workflow it is editing to
 # check the edit (yaml.safe_load); same pin as backend/pyproject.toml.
@@ -16,7 +16,7 @@ XlsxWriter==3.2.9
 # pycryptodomex; cryptography carries the same pin as backend/pyproject.toml.
 pyzipper==0.4.0
 pycryptodomex==3.24.2
-cryptography==50.0.0
+cryptography==50.0.2
 # Video frames: PyAV decodes MP4/WebM/MOV in process (its manylinux wheel bundles
 # the FFmpeg libraries), so code_interpreter reads a frame with no ffmpeg binary
 # and no subprocess (both absent from the distroless image).
