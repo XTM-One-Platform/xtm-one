@@ -342,7 +342,7 @@ class TestWhenItFires:
 
     async def test_the_variable_wins_over_the_value_set_in_settings_security(self, monkeypatch, redis, caplog):
         # TRUST_PROXY_HEADERS=false is set: the stored "on" is not applied, so nothing is declared.
-        monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset({"trust_proxy_headers"}))
+        monkeypatch.setattr(settings, "_environment_fields", frozenset({"trust_proxy_headers"}))
         security_options.publish_stored({"trust_proxy_headers": True})
         with caplog.at_level(logging.WARNING, logger=_LOGGER):
             _report(_request())

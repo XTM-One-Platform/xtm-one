@@ -73,7 +73,7 @@ class _Environment:
         module first imported during the test must not keep another object.
         """
         fresh = config.Settings()
-        self._monkeypatch.setitem(config.settings.__pydantic_private__, "_environment_fields", fresh.environment_fields)
+        self._monkeypatch.setattr(config.settings, "_environment_fields", fresh.environment_fields)
         for key in ("platform_mode", *SECURITY_OPTIONS):
             self._monkeypatch.setattr(config.settings, key, getattr(fresh, key))
 

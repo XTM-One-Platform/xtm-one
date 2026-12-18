@@ -178,7 +178,7 @@ def xtm_one_store_down(monkeypatch):
     _use_store(monkeypatch, redis)
     monkeypatch.setattr(config.settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(config.settings, "quota_fail_mode", "open")
-    monkeypatch.setitem(config.settings.__pydantic_private__, "_environment_fields", frozenset({"quota_fail_mode"}))
+    monkeypatch.setattr(config.settings, "_environment_fields", frozenset({"quota_fail_mode"}))
     monkeypatch.setattr(quota_module, "redis_client", AsyncMock(side_effect=ConnectionError("quota store unreachable")))
     return redis
 

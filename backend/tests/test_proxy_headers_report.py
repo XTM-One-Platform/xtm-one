@@ -159,7 +159,7 @@ class TestTheStartupWarning:
 
     def test_a_flag_its_variable_sets_is_turned_off_there(self, monkeypatch, caplog):
         monkeypatch.setattr(settings, "trust_proxy_headers", True)
-        monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset({"trust_proxy_headers"}))
+        monkeypatch.setattr(settings, "_environment_fields", frozenset({"trust_proxy_headers"}))
         caplog.set_level(logging.WARNING, logger=LOGGER)
 
         proxy_headers.log_proxy_header_configuration()
