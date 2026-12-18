@@ -269,7 +269,7 @@ def test_chat_override_is_clamped_to_platform_ceiling():
     can never exceed MAX_ITERATIONS_CEILING (a raw ``max(1, ...)`` would let
     a future caller bypass the platform safety ceiling)."""
     source = inspect.getsource(agent_chat.run_agent_chat)
-    branch = source.split("elif max_iterations_override is not None:", 1)[1]
+    branch = source.split('if max_iterations_override is not None and not _overrides.has("max_iterations"):', 1)[1]
     branch = branch.split("else:", 1)[0]
     assert "clamp_max_iterations(" in branch
 
