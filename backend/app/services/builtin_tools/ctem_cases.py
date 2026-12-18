@@ -1717,6 +1717,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 known = {e.id for e in before}
                 unchanged: list[str] = []
                 unchanged_why: dict[str, str] = {}
+                # #6126: True once a reason sent alone edited the accepted reason (listed in changed).
+                reason_edited = False
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") in ("waited", "passed_automatically"):
                     from app.services.ctem_gate_order import (
                         close_at_scoping_refusal,
@@ -1889,6 +1891,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if reason_why:
                         unchanged.append("reason")
                         unchanged_why["reason"] = reason_why
+                    else:
+                        reason_edited = True
                 if exploitation is not None:
                     case_loop.record_exploitation(db, case, exploitation, actor=agent_id)
                 if attack_path is not None:
@@ -2046,9 +2050,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("request_loop", request_loop or None),
                                     ("side_findings", side_findings or None),
                                     ("title", title),
-                                    # #6126: the reason written (a state's, a title's, a loop request's
-                                    # or the accepted reason's edit); one not written is in unchanged.
-                                    ("reason", reason.strip()),
+                                    # #6126: a reason sent alone, as the accepted reason's edit; one not
+                                    # written is in unchanged. A reason sent with a state, a title or a
+                                    # loop request is part of that change and is not listed apart (#4353).
+                                    ("reason", reason.strip() if reason_edited else ""),
                                 )
                                 if value not in (None, "") and name not in unchanged
                             ),
