@@ -576,6 +576,35 @@ def _stored_dependencies(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+async def _scope_created_expectations(base_url: str, headers: dict[str, str], body: dict[str, Any]) -> str:
+    """Write the scoped default expectations on a create *body* whose content names none (#6171).
+
+    The rule of :func:`expectation_coverage.scoped_default_expectations`; returns its line for the answer.
+    Best-effort: an unreadable contract or platform list leaves the body as given (OpenAEV seeds the set).
+    """
+    from .expectation_coverage import scoped_default_expectations
+
+    contract_id = body.get("inject_injector_contract")
+    content = body.get("inject_content")
+    if not contract_id or (isinstance(content, dict) and content.get("expectations")):
+        return ""
+    try:
+        resp, err = await _api(
+            base_url, headers, "get", f"/api/injector_contracts/{contract_id}", "contract expectations scope"
+        )
+        record = resp.json() if not err and resp is not None else None
+        content_json = record.get("injector_contract_content") if isinstance(record, dict) else None
+        kept, line = await scoped_default_expectations(
+            base_url, headers, content_json if isinstance(content_json, str) else None
+        )
+    except Exception:
+        logger.warning("Could not scope the expectations of a created inject", exc_info=True)
+        return ""
+    if kept:
+        body["inject_content"] = {**(content if isinstance(content, dict) else {}), "expectations": kept}
+    return line
+
+
 def _keep_stored_expectations(body: dict[str, Any], stored_content: Any) -> None:
     """Carry the stored expectations onto a new ``inject_content`` that names none.
 
@@ -1288,7 +1317,11 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                     "injector_contract_id, content, depends_duration, team_ids, "
                     "asset_ids, asset_group_ids, all_teams, tag_ids, or enabled)."
                 )
+            scope_note = ""
             if action == "create":
+                # #6171: the create path scopes the contract's predefined expectations like
+                # add_openaev_inject_to_scenario, so no inject carries one no collector answers.
+                scope_note = await _scope_created_expectations(base_url, headers, body)
                 resp, err = await _api(
                     base_url,
                     headers,
@@ -1346,7 +1379,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                     keep_tag_rule_targets,
                 )
             targets = inject_targets_line(i, asked_assets, asked_groups, exact=action == "create")
-            lines += [t for t in (targets_note, targets, honour_note) if t]
+            lines += [t for t in (targets_note, targets, honour_note, scope_note) if t]
             return "\n".join(lines)
 
         if action == "replace":

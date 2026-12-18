@@ -2696,7 +2696,13 @@ async def complete_gate_ask(
     out = _with_other_scenario(out, found, latest)
     errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
     if errors is not None:
-        return healthcheck.apply_errors(out, errors, payload=payload)
+        # #6171: a collector error is judged per inject, against the injects each option plays.
+        coverage = (
+            await healthcheck.scenario_coverage(db, user_id, found["scenario_id"])
+            if healthcheck.COLLECTOR_CHECK in errors
+            else None
+        )
+        return healthcheck.apply_errors(out, errors, payload=payload, coverage=coverage)
     # #5552: the platform could not read it; a healthcheck the filing agent read and recorded leads instead.
     recorded = healthcheck.recorded_healthcheck(payload)
     if recorded is not None:

@@ -18,6 +18,7 @@ VULNERABILITY is never auto-added (no collector fills it on a non-scan step).
 """
 
 import json
+from typing import Any
 
 import pytest
 
@@ -117,7 +118,7 @@ class _Resp:
     text = "{}"
     headers: dict = {}
 
-    def __init__(self, data):
+    def __init__(self, data: Any) -> None:
         self._data = data
 
     def json(self):
@@ -144,6 +145,9 @@ class _Recorder:
         #: The registered security platform types; None makes the read fail.
         self.security_platform_types: list[str] | None = None
         self.platform_reads = 0
+        #: ``GET /api/security_platforms`` and ``GET /api/collectors`` answers (#6171); None: not served.
+        self.platforms_with_collectors: list[dict[str, Any]] | None = None
+        self.collectors: list[dict[str, Any]] | None = None
 
     async def __call__(self, client, method, url, provider, action, **kwargs):
         if url == f"{BASE}/api/settings":
@@ -151,6 +155,10 @@ class _Recorder:
         if url == f"{BASE}/api/me/tenants":
             # No membership route: an OpenAEV without default-tenant scoping.
             return None, "OpenAEV error (HTTP 404): Not Found"
+        if url.endswith("/api/security_platforms") and self.platforms_with_collectors is not None:
+            return _Resp(self.platforms_with_collectors), None
+        if url.endswith("/api/collectors") and self.collectors is not None:
+            return _Resp(self.collectors), None
         if "/security_platforms/search" in url:
             self.platform_reads += 1
             if self.security_platform_types is None:
@@ -661,3 +669,73 @@ async def test_omitting_on_a_siem_tenant_writes_each_kept_type_once(monkeypatch)
     assert "Expectations left out" in out
     assert "PREVENTION (expects NDR, XDR)" in out
     assert "LOGGING (expects" not in out
+
+
+# ── #6171: LOGGING no collector declares is left out, scope or not ─────────
+
+#: A SIEM platform managed by one collector that declared DETECTION only.
+_SIEM_DETECTION_ONLY = [
+    {"asset_id": "sp-1", "security_platform_type": "SIEM", "security_platform_collectors": ["col-1"]}
+]
+_DETECTION_COLLECTOR = [{"collector_id": "col-1", "collector_supported_expectation_types": ["DETECTION"]}]
+
+
+@pytest.mark.asyncio
+async def test_logging_no_collector_declares_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder, executor = _install(monkeypatch)
+    recorder.contract_content = _both_lists_content(TCP_SCAN_PREDEFINED)
+    recorder.security_platform_types = ["SIEM"]
+    recorder.platforms_with_collectors = _SIEM_DETECTION_ONLY
+    recorder.collectors = _DETECTION_COLLECTOR
+
+    out = await _add(executor)
+
+    assert _types(_content(recorder)["expectations"]) == ["DETECTION"]
+    assert "LOGGING left out" in out
+
+
+@pytest.mark.asyncio
+async def test_unscoped_logging_no_collector_declares_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder, executor = _install(monkeypatch)
+    recorder.available_expectations = [
+        _expectation("DETECTION", predefined=True),
+        _expectation("LOGGING", predefined=True),
+    ]
+    recorder.security_platform_types = ["SIEM"]
+    recorder.platforms_with_collectors = _SIEM_DETECTION_ONLY
+    recorder.collectors = _DETECTION_COLLECTOR
+
+    out = await _add(executor)
+
+    assert _types(_content(recorder)["expectations"]) == ["DETECTION"]
+    assert "LOGGING left out" in out
+
+
+@pytest.mark.asyncio
+async def test_logging_a_collector_declares_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder, executor = _install(monkeypatch)
+    recorder.contract_content = _both_lists_content(TCP_SCAN_PREDEFINED)
+    recorder.security_platform_types = ["SIEM"]
+    recorder.platforms_with_collectors = _SIEM_DETECTION_ONLY
+    recorder.collectors = [{"collector_id": "col-1", "collector_supported_expectation_types": ["DETECTION", "LOGGING"]}]
+
+    out = await _add(executor)
+
+    assert _types(_content(recorder)["expectations"]) == ["DETECTION", "LOGGING"]
+    assert "LOGGING left out" not in out
+
+
+@pytest.mark.asyncio
+async def test_the_create_path_of_manage_openaev_inject_scopes_the_expectations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Nuclei inject kept XDR/SIEM/NDR scopes on an EDR tenant: the generic create path wrote the
+    # contract's predefined set as OpenAEV seeds it. It now applies the same rule.
+    recorder, executor = _install(monkeypatch)
+    recorder.available_expectations = NUCLEI_CVE_CONTRACT
+    recorder.security_platform_types = ["EDR", "VULNERABILITY_SCANNER"]
+    args = {"action": "create", "parent_id": "s1", "title": "Nuclei", "injector_contract_id": "c1"}
+    result = await executor.execute_tool(ToolCall(id="c", name="manage_openaev_inject", arguments=args))
+
+    assert _types(_content(recorder)["expectations"]) == ["VULNERABILITY"]
+    assert "Expectations left out" in result.content

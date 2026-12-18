@@ -75,6 +75,7 @@ from ._common import (
     tool_client,
     ui_tenant_id,
 )
+from .expectation_coverage import scoped_default_expectations
 from .injects import honour_asked_targets
 from .read_scope import area_scope, count_text, with_scope
 
@@ -1048,39 +1049,6 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
 
     # ── 18. Add inject to scenario ────────────────────────────────────
 
-    async def _registered_security_platform_types() -> set[str] | None:
-        """The security platform types registered in this OpenAEV tenant, or
-        None when they cannot be read (the caller then decides nothing)."""
-        try:
-            resp, err = await _api(
-                base_url,
-                hdrs,
-                "post",
-                "/api/security_platforms/search",
-                "search security platforms for expectations scope",
-                json=_search_body(size=500),
-                retry_transient=True,
-            )
-            if err or resp is None:
-                logger.warning(
-                    "Could not read the security platforms to scope an inject's expectations (%s); "
-                    "the inject keeps the contract's predefined ones",
-                    err or "no response",
-                )
-                return None
-            data = resp.json()
-        except Exception:
-            logger.warning("Failed to read the security platforms", exc_info=True)
-            return None
-        items = data.get("content") if isinstance(data, dict) else data
-        if not isinstance(items, list):
-            return None
-        return {
-            str(p["security_platform_type"]).upper()
-            for p in items
-            if isinstance(p, dict) and isinstance(p.get("security_platform_type"), str)
-        }
-
     async def _read_contract(
         contract_id: str, cache: dict[str, dict[str, Any] | None] | None = None
     ) -> dict[str, Any] | None:
@@ -1146,28 +1114,8 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         keeps its predefined expectations, and the failure is logged so an
         unscored inject can be traced to it.
         """
-        content_json = await _contract_content_json(contract_id, cache)
-        if content_json is None:
-            return [], ""
-        defaults = _contract_default_expectations(content_json)
-        if defaults:
-            return defaults, ""
-        predefined = _contract_predefined_expectations(content_json)
-        if not any(
-            e.get("expectation_type") in _PLATFORM_SCOPED_EXPECTATION_TYPES
-            and e.get("expectation_expected_security_platform_types")
-            for e in predefined
-        ):
-            return [], ""
-        registered = await _registered_security_platform_types()
-        kept, left_out = _expectations_for_registered_platforms(content_json, registered)
-        if not left_out or registered is None:
-            return [], ""
-        if not kept:
-            # OpenAEV seeds the predefined set again when the list is empty, so
-            # an inject left with nothing measurable keeps it and says why.
-            return [], _left_out_line(left_out, registered, kept=False)
-        return kept, _left_out_line(left_out, registered)
+        # One rule for every inject creation path (#6171): expectation_coverage.scoped_default_expectations.
+        return await scoped_default_expectations(base_url, hdrs, await _contract_content_json(contract_id, cache))
 
     async def add_openaev_inject_to_scenario(
         scenario_id: str,
