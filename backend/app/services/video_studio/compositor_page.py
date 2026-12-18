@@ -448,6 +448,12 @@ const AHEAD_S = 30;
 const AHEAD_SCENES = 2;
 const LOADING_AT_ONCE = 2;
 const PRIME_S = 5;
+// The pre-roll of the next take (#6077): within PREROLL_S output seconds of its scene, playing, the incoming scene's
+// hidden take already plays, muted, at PREROLL_RATE, so its decoder runs when the clock reaches the boundary. A take
+// started by play() at the boundary barely advanced for 300 to 550 ms on a CI Chromium, and the picture held the clock
+// there (`pictureWaits`). At PREROLL_RATE the take moves at most a few hundredths of a second before its scene.
+const PREROLL_S = 0.5;
+const PREROLL_RATE = 0.0625;
 const READY_EVENTS = ['loadeddata', 'seeked', 'canplay', 'playing'];
 
 const mediaId = (key) => key + '\n' + (S.ids[key] || S.media[key]);
@@ -746,6 +752,20 @@ function readAhead(source, first) {
     return true;
   };
   source.rest = () => { if (!source.active && video.paused && video.readyState < 2 && video.preload === 'auto') video.preload = 'metadata'; };
+  // Playing, right before its scene: the take plays from its first frame, hidden and muted, slowed to PREROLL_RATE
+  // (`prepareAhead`); `drive` takes it over at the boundary without a seek. Never from elsewhere than its first frame.
+  source.preroll = () => {
+    if (source.active || !S.playing || video.seeking || video.error) return;
+    source.prerolling = true;
+    if (!video.paused) return;
+    // Not at its first frame yet (a take buffered while playing is never primed, `want`): sent there first, it plays
+    // on a later frame of the window once the seek is done.
+    if (Math.abs(video.currentTime - first) > 0.05) { source.prime(); return; }
+    if (video.preload !== 'auto') video.preload = 'auto';
+    video.muted = true;
+    if (Math.abs(video.playbackRate - PREROLL_RATE) > 0.001) video.playbackRate = PREROLL_RATE;
+    video.play().catch(() => {});
+  };
   return source;
 }
 
@@ -2832,6 +2852,10 @@ function prepareAhead(T, active, ahead = AHEAD_S) {
       if (!source.want) { if (source.prime) source.prime(); continue; }
       if (source.want(loading < LOADING_AT_ONCE)) loading++;
     }
+    // The next scene, about to come on screen while playing: its take pre-rolls (#6077).
+    if (i === last + 1 && S.playing && S.scenes[i].start - T <= PREROLL_S * Math.max(1, S.rate || 1)) {
+      for (const source of b.sources) if (source.preroll) source.preroll();
+    }
   }
   // One element can serve several scenes (an insert's key): it rests only when none of them is kept.
   const keep = new Set();
@@ -3233,7 +3257,7 @@ async function renderFrame(index) {
     if (!S.media && S.scenes[i].end <= T) { b.layer.remove(); S.built.delete(i); }
     else b.layer.style.display = 'none';
   }
-  for (const s of S.sources) s.active = false;
+  for (const s of S.sources) { s.active = false; s.prerolling = false; }
   let prev = null;
   S.flash = 0;
   for (const i of active) {
@@ -3261,8 +3285,8 @@ async function renderFrame(index) {
     for (const entry of S.drop) if (!entry.standing) release(entry);
     S.drop = [];
   }
-  // A scene off screen is silent: its video stops where it is.
-  for (const s of S.sources) if (!s.active) for (const video of videosOf(s)) if (!video.paused) video.pause();
+  // A scene off screen is silent: its video stops where it is (the next take pre-rolling, muted, excepted).
+  for (const s of S.sources) if (!s.active && !s.prerolling) for (const video of videosOf(s)) if (!video.paused) video.pause();
   const pending = S.loads; S.loads = [];
   // Playing, the preview never waits on a load: the clock runs, and what loads shows as soon as it can.
   if (S.media && S.playing) return true;
