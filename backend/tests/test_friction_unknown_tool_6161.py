@@ -59,6 +59,32 @@ def test_a_near_name_is_still_suggested() -> None:
     assert UNKNOWN_TOOL_MARKER in message and "Did you mean: list_ctem_cases" in message
 
 
+def test_a_registered_but_not_offered_tool_is_not_marked() -> None:
+    # A real integration, MCP or custom tool the scoped executor refuses (deny-listed or
+    # gated) stays in its inner registry: it is no invented name.
+    name = "search_notion"
+    message = _format_tool_not_found(
+        f"Tool '{name}' {TOOL_NOT_AVAILABLE_SENTINEL}", name, NAMES, registered=[*NAMES, name]
+    )
+    assert UNKNOWN_TOOL_MARKER not in message
+    assert TOOL_NOT_AVAILABLE_SENTINEL in message
+
+
+def test_a_name_absent_from_the_registry_is_marked() -> None:
+    name = "foo_placeholder"
+    message = _format_tool_not_found(f"Tool '{name}' {TOOL_NOT_AVAILABLE_SENTINEL}", name, NAMES, registered=NAMES)
+    assert UNKNOWN_TOOL_MARKER in message
+
+
+def test_a_registered_but_not_offered_tool_error_may_be_accepted(store: Any) -> None:  # noqa: F811
+    name = "search_notion"
+    evidence = _format_tool_not_found(
+        f"Tool '{name}' {TOOL_NOT_AVAILABLE_SENTINEL}", name, NAMES, registered=[*NAMES, name]
+    )
+    done = _dispose(_record(evidence), "platform_acceptable", "accepted")
+    assert done["disposition"]["kind"] == "accepted"
+
+
 def test_a_withheld_real_tool_is_not_marked() -> None:
     assert UNKNOWN_TOOL_MARKER not in describe_withheld("list_ctem_cases", "the run is read-only")
 

@@ -337,9 +337,11 @@ def _format_tool_not_found(
     builtin_note = describe_unavailable_builtin(requested, names, registered)
     if builtin_note:
         return f"{prefix} {builtin_note} Available tools: {available_str}"
-    # From here the name is no real tool: mark it so the friction ledger tells an
-    # invented name from a withheld or uncarried tool (#6161).
-    prefix = f"{prefix} {UNKNOWN_TOOL_MARKER}"
+    # From here the name is no real built-in. Mark it only when no executor registered it
+    # either, so the friction ledger tells an invented name from a real integration, MCP
+    # or custom tool that is deny-listed or left out of the offered surface (#6161).
+    if registered is None or requested not in registered:
+        prefix = f"{prefix} {UNKNOWN_TOOL_MARKER}"
     suggestions: list[str] = list(
         difflib.get_close_matches(
             requested,
