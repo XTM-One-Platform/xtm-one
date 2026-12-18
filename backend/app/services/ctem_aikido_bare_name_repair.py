@@ -7,6 +7,12 @@ name the detail answers (``connectors``) next to its id, and :func:`ctem_aikido_
 read no id once a name was present: the ``owner/name`` the inventory row carries was never written,
 and every such signal parked ``to_validate`` / ``subject_unresolved``.
 
+Version ``6136.2``: the first pass wrote the forge API path the repository detail answers in its first URL
+field (``repos/Org/connectors``, from ``https://api.github.com/repos/Org/connectors``) as the name, which
+no inventory row carries either. A signal recording that form is read again: its id (the number that
+follows the API name or its bare name in ``evidence.assets``) is resolved once more, and the API name is
+replaced by the ``owner/name`` it stands for.
+
 This repair reads the parked ``aikido`` signals (``to_validate`` / ``subject_unresolved`` only: a
 dismissed, discarded or decided signal is never read), rebuilds the repository fields each one
 recorded (the name in ``code_repo_name`` / ``container_repo_name``, the id the listener wrote right
@@ -34,7 +40,7 @@ from app.core.utils import format_exception_message
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "6136"
+UPGRADE_REPAIR_VERSION = "6136.2"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:aikido-bare-name-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-aikido-bare-name-repair"
@@ -53,8 +59,12 @@ def delivery_body(evidence: dict[str, Any]) -> dict[str, Any]:
     """The repository fields a parked Aikido signal recorded, as a delivery body (pure).
 
     The listener (``ctem_signal_listeners._AIKIDO_ASSET_KEYS``) writes each name followed by its id to
-    ``evidence.assets``; the id is the numeric value right after the name, when there is one.
+    ``evidence.assets``; the id is the numeric value right after the name, when there is one. A code
+    repository name in a forge API form (``repos/Org/connectors``, written by the first pass of this repair
+    ahead of the delivered bare name) also looks for the id after that bare name (``connectors``).
     """
+    from app.services.ctem_aikido_repo_names import api_repository_name, is_api_repository_name
+
     assets = [str(a) for a in evidence.get("assets") or []]
     body: dict[str, Any] = {}
     for name_key, id_key in _NAME_ID_KEYS:
@@ -62,10 +72,18 @@ def delivery_body(evidence: dict[str, Any]) -> dict[str, Any]:
         if not name:
             continue
         body[name_key] = name
-        if name in assets:
-            following = assets[assets.index(name) + 1 : assets.index(name) + 2]
+        candidates = [name]
+        if name_key == "code_repo_name" and is_api_repository_name(name):
+            bare = api_repository_name(name).rsplit("/", 1)[-1]
+            if bare:
+                candidates.append(bare)
+        for candidate in candidates:
+            if candidate not in assets:
+                continue
+            following = assets[assets.index(candidate) + 1 : assets.index(candidate) + 2]
             if following and following[0].strip().isdigit():
                 body[id_key] = following[0].strip()
+                break
     return body
 
 
