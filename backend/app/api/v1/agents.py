@@ -1528,15 +1528,18 @@ def _admin_bound_or_403(user, requested, before=()) -> None:
         )
 
 
-def _builtin_allowed_or_422(value: Any) -> dict[str, list[str]] | None:
-    """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions."""
+def _builtin_allowed_or_422(value: Any, stored: Any = None) -> dict[str, list[str]] | None:
+    """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions.
+
+    *stored* is the row's value before the write: names it already holds pass (#6120).
+    """
     from app.services.builtin_allowed_tools import (
         BuiltinAllowedToolsError,
         normalize_builtin_allowed_tools,
     )
 
     try:
-        return normalize_builtin_allowed_tools(value)
+        return normalize_builtin_allowed_tools(value, stored)
     except BuiltinAllowedToolsError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -2134,8 +2137,8 @@ async def update_agent(
             if nullable_field == "builtin_allowed_tools":
                 from app.services.builtin_allowed_tools import record_person_scope
 
-                raw = _builtin_allowed_or_422(raw)
                 before_allowed = agent.builtin_allowed_tools
+                raw = _builtin_allowed_or_422(raw, before_allowed)
                 setattr(agent, nullable_field, raw)
                 # A list a person wrote is no longer the platform's (#39).
                 record_person_scope(agent, before_allowed)
