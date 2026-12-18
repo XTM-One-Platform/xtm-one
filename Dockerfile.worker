@@ -9,7 +9,7 @@
 # from the same locked install as the platform's frontend-build stage (these
 # instructions are its first ones, so a build next to the platform's reuses its
 # cached layers), and only their latin woff2 subsets are kept (~1 MB).
-FROM docker.io/library/node:24.21.0-alpine3.24@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1 AS deck-fonts
+FROM docker.io/library/node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS deck-fonts
 
 WORKDIR /app
 COPY frontend/package.json frontend/yarn.lock frontend/.yarnrc.yml ./
