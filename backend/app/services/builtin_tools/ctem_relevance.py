@@ -76,16 +76,37 @@ so a read that never ran never settles a threat. Then ``exposure_confirmed`` tru
 ``exposure_confirmed`` false, is a contradiction: the step marks ``exposure_unbacked`` and says so in
 ``reason``, and neither the exploitation floor nor the below-bar settle relies on the claim. A threat
 with no ``exposure_reads`` list is not checked.
+
+Exposure reads are checked against what the calls returned (#6164). The step also knows each call's
+arguments and result (``finalize_turn_results``); a read is matched to the calls of its kind whose
+arguments share a word with its ``product`` (a call no word ties to it backs nothing). A ``none``
+read whose matched calls returned rows (every one for an inventory read, any one for a discovery
+read), and whose ``pointer`` does not name those rows (their
+asset id, 8-character id prefix or name), is set to ``candidate``: rows came back, so ``none`` is
+not proof of absence. An inventory read of a combined product (``IIS/.NET Framework``) whose
+calls searched only some of its parts is set to ``not_run`` for the parts never searched. Both are
+stated in ``reason`` as a platform correction, and neither read settles the threat. A call whose
+result the turn no longer holds, or whose result carries no row count (the inventory tools write
+``N matching``), is never read as rows.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
-from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, finalize_turn_calls
+from app.tools.base import (
+    CallableToolExecutor,
+    FinalizeTurnCall,
+    ToolDefinition,
+    ToolResult,
+    finalize_turn_calls,
+    finalize_turn_results,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -410,6 +431,172 @@ def exposure_contradiction(threat: dict[str, Any]) -> str | None:
     return None
 
 
+#: Words of a product or of a call's arguments that say nothing about which product was read (#6164).
+_NOISE_WORDS = frozenset(
+    {
+        "the", "and", "for", "with", "all", "any", "yes", "true", "false", "none", "unknown",
+        "host", "hosts", "asset", "assets", "server", "servers", "device", "devices", "system", "systems",
+        "query", "family", "category", "limit", "offset", "version", "versions", "product", "vendor",
+        "software", "running", "min", "max", "inclusive", "through", "dependencies", "group", "source",
+        "status", "type", "entity",
+    }
+)  # fmt: skip
+#: The row count an inventory tool writes on its first line: ``Assets: 2 matching, rows 1-2``.
+_ROWS_HEAD = re.compile(r"^[^\n:]{1,80}: (\d+) matching")
+_ROW_ID = re.compile(r'"(?:id|asset_id)": "([0-9a-fA-F-]{8,36})"')
+_ROW_NAME = re.compile(r'"(?:name|asset_name)": "([^"\\]{3,120})"')
+#: How a combined product names its parts: ``IIS/.NET Framework``, ``Exchange and Outlook``.
+_PRODUCT_PARTS = re.compile(r"\s*(?:/|,|\+|&|\band\b)\s*", re.IGNORECASE)
+
+
+def _words(text: str) -> frozenset[str]:
+    """The words of *text* that can name a product: three characters or more, a letter in each, no noise word."""
+    return frozenset(
+        w
+        for w in re.findall(r"[a-z0-9]+", text.lower())
+        if len(w) >= 3 and any(c.isalpha() for c in w) and w not in _NOISE_WORDS
+    )
+
+
+def _argument_text(value: Any) -> str:
+    if isinstance(value, Mapping):
+        return " ".join(f"{k} {_argument_text(v)}" for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return " ".join(_argument_text(v) for v in value)
+    return value if isinstance(value, str) else ""
+
+
+@dataclass(frozen=True)
+class CallRows:
+    """What one read tool call of the turn searched and returned (#6164).
+
+    ``rows`` is ``None`` when the result is gone or writes no row count: never read as rows.
+    """
+
+    name: str
+    words: frozenset[str]
+    rows: int | None
+    ids: tuple[str, ...] = ()
+    names: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, call: FinalizeTurnCall) -> CallRows:
+        result = call.result if isinstance(call.result, str) else ""
+        head = _ROWS_HEAD.match(result.lstrip())
+        return cls(
+            name=call.name,
+            words=_words(_argument_text(dict(call.arguments or {}))),
+            rows=int(head.group(1)) if head else None,
+            ids=tuple(dict.fromkeys(_ROW_ID.findall(result))),
+            names=tuple(dict.fromkeys(_ROW_NAME.findall(result))),
+        )
+
+
+def read_calls(results: Sequence[FinalizeTurnCall] | None) -> list[CallRows] | None:
+    """The turn's read tool calls with what they searched and returned (#6164), ``None`` when unknown."""
+    if results is None:
+        return None
+    return [CallRows.of(call) for call in results if call.name in DISCOVERY_READ_TOOLS]
+
+
+def _kind_calls(read: dict[str, Any], calls: Sequence[CallRows]) -> list[CallRows]:
+    tools = INVENTORY_READ_TOOLS if read.get("source") == READ_INVENTORY else DISCOVERY_READ_TOOLS
+    return [call for call in calls if call.name in tools]
+
+
+def _matched_calls(read: dict[str, Any], calls: Sequence[CallRows]) -> list[CallRows]:
+    """The calls behind *read*: those of its kind whose arguments share a word with its product.
+
+    A call no word ties to the read (a broad surface search) is never read as its backing: its rows
+    may all be other products, so they contradict nothing.
+    """
+    product = _words(str(read.get("product") or ""))
+    return [call for call in _kind_calls(read, calls) if call.words & product]
+
+
+def unsearched_parts(read: dict[str, Any], calls: Sequence[CallRows]) -> list[str]:
+    """The parts of a combined product no inventory call of the turn searched, when another part was (#6164).
+
+    ``IIS/.NET Framework`` read ``none`` after a search for IIS alone answers ``[".NET Framework"]``.
+    Empty for a single product, a read of another source, or when no part was searched at all.
+    """
+    if read.get("source") != READ_INVENTORY or read.get("result") != READ_CLEAN:
+        return []
+    parts = [p.strip() for p in _PRODUCT_PARTS.split(str(read.get("product") or "")) if _words(p)]
+    if len(parts) < 2:
+        return []
+    searched: frozenset[str] = frozenset().union(*(call.words for call in _kind_calls(read, calls)))
+    missing = [part for part in parts if not _words(part) & searched]
+    return missing if len(missing) < len(parts) else []
+
+
+def _pointer_names_rows(read: dict[str, Any], calls: Sequence[CallRows]) -> bool:
+    if not _pointer(read):
+        return False
+    pointer = str(read["pointer"]).lower()
+    ids = [i.lower() for call in calls for i in call.ids]
+    names = [n.lower() for call in calls for n in call.names]
+    if not ids and not names:
+        return True
+    return any(i in pointer or i[:8] in pointer for i in ids) or any(n in pointer for n in names)
+
+
+def rows_behind_clean_read(read: dict[str, Any], calls: Sequence[CallRows]) -> list[CallRows]:
+    """The calls that returned rows behind a ``none`` *read* its pointer does not name (#6164), else empty.
+
+    An inventory ``none`` is contradicted when every call behind it returned rows (a version-scoped
+    call that found nothing beside a name search that did is the analyst's call to make). A
+    discovery ``none`` is contradicted when any call behind it returned rows: a surface row of the
+    product is a candidate. A call with no readable row count never counts, and a ``pointer`` that
+    names the returned rows keeps the read.
+    """
+    if read.get("result") != READ_CLEAN or read.get("source") not in (READ_INVENTORY, READ_DISCOVERY):
+        return []
+    matched = _matched_calls(read, calls)
+    with_rows = [call for call in matched if call.rows is not None and call.rows > 0]
+    if not with_rows or (read.get("source") == READ_INVENTORY and len(with_rows) < len(matched)):
+        return []
+    return [] if _pointer_names_rows(read, with_rows) else with_rows
+
+
+def _rows_why(read: dict[str, Any], behind: Sequence[CallRows]) -> str:
+    calls = ", ".join(f"{call.name} {call.rows} row{'s' if call.rows != 1 else ''}" for call in behind)
+    ids = [i[:8] for call in behind for i in call.ids][:5]
+    named = f" (asset ids {', '.join(ids)})" if ids else ""
+    return (
+        f"exposure read {read.get('product')!r} ({read.get('source')}) set from none to candidate: "
+        f"the calls behind it returned rows ({calls}){named} and its pointer names none of them, "
+        "so none is not proof of absence."
+    )
+
+
+def _unsearched_why(read: dict[str, Any], missing: Sequence[str]) -> str:
+    return (
+        f"exposure read {read.get('product')!r} (inventory) set from none to not_run: no call of the run "
+        f"searched {', '.join(missing)}."
+    )
+
+
+def _check_read_results(threat: dict[str, Any], calls: Sequence[CallRows], changes: dict[str, tuple[Any, Any]]) -> None:
+    """Downgrade the ``none`` reads of *threat* that what the calls returned contradicts (#6164), into *changes*."""
+    reads = threat.get("exposure_reads")
+    sentences: list[str] = []
+    for read in reads if isinstance(reads, list) else []:
+        if not isinstance(read, dict):
+            continue
+        missing = unsearched_parts(read, calls)
+        if missing:
+            read["result"] = READ_NOT_RUN
+            sentences.append(_unsearched_why(read, missing))
+            continue
+        behind = rows_behind_clean_read(read, calls)
+        if behind:
+            read["result"] = READ_CANDIDATE
+            sentences.append(_rows_why(read, behind))
+    if sentences:
+        changes["exposure_reads_results"] = (None, sentences)
+
+
 def _not_run_why(count: int) -> str:
     reads = "read" if count == 1 else "reads"
     return (
@@ -450,6 +637,8 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
         sentences.append(_unconfirmed_why())
     if "exposure_reads_not_run" in changes:
         sentences.append(_not_run_why(len(changes["exposure_reads_not_run"][1])))
+    if "exposure_reads_results" in changes:
+        sentences.extend(changes["exposure_reads_results"][1])
     if "exposure_unbacked" in changes:
         old, new = changes["exposure_unbacked"]
         if new is True:
@@ -474,12 +663,16 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
 
 
 def _check_exposure_reads(
-    threat: dict[str, Any], calls: ReadBudget | None, changes: dict[str, tuple[Any, Any]]
+    threat: dict[str, Any],
+    calls: ReadBudget | None,
+    changes: dict[str, tuple[Any, Any]],
+    results: Sequence[CallRows] | None = None,
 ) -> None:
     """Check *threat*'s exposure reads against *calls* and its ``exposure_confirmed`` (#5381), into *changes*.
 
     *calls*: the budget the answer's threats share; ``None``: the run's tool calls are unknown and no
-    read is downgraded.
+    read is downgraded. *results*: what the read calls searched and returned (#6164); ``None`` when
+    unknown, and no ``none`` read is checked against rows.
     """
     reads = threat.get("exposure_reads")
     if calls is not None and isinstance(reads, list):
@@ -488,6 +681,8 @@ def _check_exposure_reads(
             changes["exposure_reads_not_run"] = (None, unbacked)
             for index in unbacked:
                 reads[index]["result"] = READ_NOT_RUN
+    if results is not None and isinstance(reads, list):
+        _check_read_results(threat, results, changes)
     flagged = exposure_contradiction(threat) is not None
     previous = threat.get("exposure_unbacked")
     if flagged and previous is not True:
@@ -505,6 +700,7 @@ def _correct_threat(
     *,
     search: bool = False,
     calls: ReadBudget | None = None,
+    results: Sequence[CallRows] | None = None,
 ) -> dict[str, tuple[Any, Any]] | None:
     """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``.
 
@@ -512,7 +708,7 @@ def _correct_threat(
     end of ``reason`` (:func:`_state_corrections`). *search*: a search integration is bound to the
     analyst, so a ``known_exploited`` with no web evidence is marked unconfirmed (#5344). *calls*: the
     budget of the run's tool calls the answer's threats share, which backs the exposure reads (#5381);
-    ``None`` when unknown.
+    ``None`` when unknown. *results*: what the run's read calls searched and returned (#6164).
     """
     computed = weighted_score(threat.get("factors"), weights)
     submitted = threat.get("score")
@@ -527,7 +723,7 @@ def _correct_threat(
     ):
         changes["known_exploited_unconfirmed"] = (threat.get("known_exploited_unconfirmed"), True)
         threat["known_exploited_unconfirmed"] = True
-    _check_exposure_reads(threat, calls, changes)
+    _check_exposure_reads(threat, calls, changes, results)
     if submitted != computed:
         changes["score"] = (submitted, computed)
         threat["score"] = computed
@@ -580,7 +776,12 @@ async def live_relevance_bar() -> int:
 
 
 def correct_relevance_answer(
-    content: str, bar: int | None = None, *, search: bool = False, calls: Sequence[str] | None = None
+    content: str,
+    bar: int | None = None,
+    *,
+    search: bool = False,
+    calls: Sequence[str] | None = None,
+    results: Sequence[FinalizeTurnCall] | None = None,
 ) -> str:
     """*content* with every readable threat's ``score`` and ``relevant`` recomputed.
 
@@ -589,6 +790,9 @@ def correct_relevance_answer(
     (:func:`search_bound`), so an unconfirmed ``known_exploited`` is marked (#5344).
     *calls*: the run's tool call names (:func:`app.tools.base.finalize_turn_calls`),
     against which the exposure reads are checked (#5381); ``None`` when unknown.
+    *results*: the same calls with their arguments and results
+    (:func:`app.tools.base.finalize_turn_results`): a ``none`` read the rows
+    contradict is downgraded (#6164); ``None`` when unknown.
     Returned unchanged (the same string) when nothing needed a
     correction or the answer is not a JSON object with a ``threats`` list.
     """
@@ -605,10 +809,11 @@ def correct_relevance_answer(
     corrected = False
     # One budget for the whole answer: a call backs one read across every threat (#5381).
     budget = None if calls is None else ReadBudget(calls)
+    rows = read_calls(results)
     for threat in payload["threats"]:
         if not isinstance(threat, dict):
             continue
-        changes = _correct_threat(threat, weights, bar, search=search, calls=budget)
+        changes = _correct_threat(threat, weights, bar, search=search, calls=budget, results=rows)
         if changes:
             corrected = True
             logger.warning(
@@ -628,7 +833,11 @@ def build_ctem_relevance_score_tool(*, search: bool = False) -> tuple[list[ToolD
     async def _score(response: str = "") -> ToolResult:
         # The turn's tool calls, set by the pipeline FINALIZE step (#5381).
         corrected = correct_relevance_answer(
-            response, await live_relevance_bar(), search=search, calls=finalize_turn_calls()
+            response,
+            await live_relevance_bar(),
+            search=search,
+            calls=finalize_turn_calls(),
+            results=finalize_turn_results(),
         )
         return ToolResult(tool_call_id="", content=corrected)
 

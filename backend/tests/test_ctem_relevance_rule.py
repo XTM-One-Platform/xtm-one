@@ -803,6 +803,169 @@ def test_the_turn_call_names_take_the_larger_count_of_log_and_ledger(monkeypatch
     assert agent_chat._turn_tool_call_names(messages, None) == ["search_software"]
 
 
+# #6164: a read "none" is checked against what the calls behind it returned.
+def _rows_result(what: str, rows: list[dict[str, str]]) -> str:
+    head = f"{what}: {len(rows)} matching, rows 1-{len(rows)}" if rows else f"{what}: 0 matching"
+    return head + "; end of the results.\n" + json.dumps({"items": rows, "total": len(rows)})
+
+
+_WIN_ROWS = [
+    {"id": "0a1b2c3d-1111-4222-8333-444455556666", "name": "web-01"},
+    {"id": "9f8e7d6c-1111-4222-8333-444455556666", "name": "web-02"},
+]
+
+
+def _kev_with_results(
+    discovery_rows: list[dict[str, str]],
+    *,
+    pointer: str | None = None,
+    inventory_product: str = "Windows",
+    inventory_query: str = "Windows",
+) -> dict[str, Any]:
+    from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
+    from app.tools.base import FinalizeTurnCall
+
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    reads = [
+        {"product": inventory_product, "source": "inventory", "result": "none", "pointer": None},
+        # The discovery read of the internet-facing Windows surface (the sighting of #6164).
+        {"product": "Windows", "source": "discovery", "result": "none", "pointer": pointer},
+    ]
+    threat.update(known_exploited=True, exposure_confirmed=False, exposure_reads=reads)
+    results = [
+        FinalizeTurnCall("find_assets_running", {"product": inventory_query}, _rows_result("Assets running it", [])),
+        FinalizeTurnCall(
+            "search_assets",
+            {"internet_facing": ["yes"], "os_family": ["windows"]},
+            _rows_result("Assets", discovery_rows),
+        ),
+    ]
+    calls = [r.name for r in results]
+    content = json.dumps({"threats": [threat]})
+    out: dict[str, Any] = json.loads(correct_relevance_answer(content, 50, calls=calls, results=results))["threats"][0]
+    return out
+
+
+def test_a_discovery_read_none_whose_call_returned_rows_is_corrected_and_never_settles() -> None:
+    out = _kev_with_results(_WIN_ROWS)
+    assert [r["result"] for r in out["exposure_reads"]] == ["none", "candidate"]
+    assert out["below_bar_settled"] is False
+    assert "Platform correction:" in out["reason"]
+    assert "'Windows' (discovery) set from none to candidate" in out["reason"]
+    assert "search_assets 2 rows" in out["reason"] and "0a1b2c3d" in out["reason"]
+
+
+def test_the_same_answer_with_no_row_returned_is_unchanged_and_settled() -> None:
+    out = _kev_with_results([])
+    assert [r["result"] for r in out["exposure_reads"]] == ["none", "none"]
+    assert out["below_bar_settled"] is True
+    assert "Platform correction" not in out["reason"]
+
+
+def test_a_pointer_naming_the_returned_assets_keeps_the_read() -> None:
+    out = _kev_with_results(_WIN_ROWS, pointer="0a1b2c3d and 9f8e7d6c checked: patched build")
+    assert [r["result"] for r in out["exposure_reads"]] == ["none", "none"]
+    assert out["below_bar_settled"] is True
+
+
+def test_a_pointer_naming_none_of_the_returned_assets_is_corrected() -> None:
+    out = _kev_with_results(_WIN_ROWS, pointer="nothing relevant")
+    assert out["exposure_reads"][1]["result"] == "candidate" and out["below_bar_settled"] is False
+
+
+def test_a_combined_product_searched_by_one_part_is_not_run_for_the_other() -> None:
+    out = _kev_with_results([], inventory_product="IIS/.NET Framework", inventory_query="IIS")
+    assert out["exposure_reads"][0]["result"] == "not_run"
+    assert out["below_bar_settled"] is False
+    assert "no call of the run searched .NET Framework" in out["reason"]
+
+
+def test_a_combined_product_searched_by_every_part_still_settles() -> None:
+    from app.services.builtin_tools.ctem_relevance import CallRows, unsearched_parts
+    from app.tools.base import FinalizeTurnCall
+
+    read = {"product": "IIS/.NET Framework", "source": "inventory", "result": "none"}
+    calls = [
+        CallRows.of(FinalizeTurnCall("search_software", {"query": "IIS"}, "Software: 0 matching")),
+        CallRows.of(FinalizeTurnCall("search_software", {"query": ".NET Framework"}, "Software: 0 matching")),
+    ]
+    assert unsearched_parts(read, calls) == []
+
+
+def test_a_call_no_word_ties_to_the_read_contradicts_nothing() -> None:
+    from app.services.builtin_tools.ctem_relevance import CallRows, rows_behind_clean_read
+    from app.tools.base import FinalizeTurnCall
+
+    read = {"product": "ESXi", "source": "discovery", "result": "none"}
+    broad = CallRows.of(
+        FinalizeTurnCall("search_assets", {"internet_facing": ["yes"]}, _rows_result("Assets", _WIN_ROWS))
+    )
+    assert broad.rows == 2 and rows_behind_clean_read(read, [broad]) == []
+
+
+def test_a_result_without_a_row_count_is_never_read_as_rows() -> None:
+    from app.services.builtin_tools.ctem_relevance import CallRows
+    from app.tools.base import FinalizeTurnCall
+
+    assert CallRows.of(FinalizeTurnCall("search_assets", {"query": "x"}, None)).rows is None
+    assert CallRows.of(FinalizeTurnCall("search_assets", {"query": "x"}, "Error: timeout.")).rows is None
+
+
+def test_the_turn_call_results_pair_each_call_with_its_result() -> None:
+    from app.llm.base import ChatMessage
+    from app.services import agent_chat
+    from app.tools.base import ToolCall
+
+    messages = [
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=[
+                ToolCall(id="1", name="search_assets", arguments={"os_family": ["windows"]}),
+                ToolCall(id="2", name="search_software", arguments={"query": "IIS"}),
+            ],
+        ),
+        ChatMessage(role="tool", content="Assets: 2 matching", tool_call_id="1", name="search_assets"),
+    ]
+    out = agent_chat._turn_tool_call_results(messages)
+    assert [(c.name, dict(c.arguments), c.result) for c in out] == [
+        ("search_assets", {"os_family": ["windows"]}, "Assets: 2 matching"),
+        ("search_software", {"query": "IIS"}, None),
+    ]
+
+
+def test_the_finalize_tool_reads_the_turn_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from app.services.builtin_tools import ctem_relevance as cr
+    from app.tools.base import FinalizeTurnCall, ToolCall, finalize_turn_results, finalizing_after
+
+    async def _bar() -> int:
+        return 50
+
+    monkeypatch.setattr(cr, "live_relevance_bar", _bar)
+    threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
+    reads = [
+        {"product": "FortiOS", "source": "inventory", "result": "none"},
+        {"product": "FortiOS", "source": "discovery", "result": "none"},
+    ]
+    threat.update(known_exploited=True, exposure_confirmed=False, exposure_reads=reads)
+    content = json.dumps({"threats": [threat]})
+    results = [FinalizeTurnCall("find_assets_running", {"product": "FortiOS"}, _rows_result("Assets", _WIN_ROWS))]
+    _defs, executor = cr.build_ctem_relevance_score_tool()
+
+    async def _run() -> str:
+        call = ToolCall(id="c", name=cr.TOOL_NAME, arguments={"response": content})
+        with finalizing_after(["find_assets_running"], results):
+            assert finalize_turn_results() == tuple(results)
+            return (await executor.execute_tool(call)).content
+
+    out = json.loads(asyncio.run(_run()))["threats"][0]
+    assert finalize_turn_results() is None
+    assert [r["result"] for r in out["exposure_reads"]] == ["candidate", "candidate"]
+    assert out["below_bar_settled"] is False
+
+
 def test_a_platform_written_settled_flag_alone_leaves_the_reason_as_written() -> None:
     from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
 
