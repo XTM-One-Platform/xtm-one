@@ -321,7 +321,12 @@ def test_the_prompt_and_the_tools_read_the_one_peer_list(module):
     # types, the tags, the consult refusal and self-fan-out.
     offered_name = "_offered_types" if module is agent_chat else "_offered_handover_types"
     assert source.count(f"offered={offered_name}") == 5
-    self_fanout_gate = re.split(r"\n\s*\)", source.split("_self_fanout_allowed = (", 1)[1], maxsplit=1)[0]
+    gate_source = source.split("_self_fanout_allowed = ", 1)[1]
+    # The gate is one line or a parenthesised block, whichever the formatter leaves.
+    if gate_source.startswith("("):
+        self_fanout_gate = re.split(r"\n\s*\)", gate_source, maxsplit=1)[0]
+    else:
+        self_fanout_gate = gate_source.split("\n", 1)[0]
     assert f'"delegate" in {offered_name}' in self_fanout_gate
     # Built from the agent's deny list, before the tools are.
     assert "tool_deny_list=agent.tool_deny_list" in source[offered:reachable]

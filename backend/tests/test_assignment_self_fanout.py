@@ -32,7 +32,7 @@ def _background_task_block(source: str) -> str:
     assert "_self_fanout_allowed" in source, (
         "execute_assignment_run must compute _self_fanout_allowed (chat/assignment parity for spawn_background_task)"
     )
-    block = source.split("_self_fanout_allowed = (", 1)[1]
+    block = source.split("_self_fanout_allowed = ", 1)[1]
     return block.split("Inject file context", 1)[0]
 
 
