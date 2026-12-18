@@ -177,6 +177,28 @@ def gate_key(correlation_key: object) -> tuple[str, str] | None:
     return (_VALIDATION_GATE if gate == _LAUNCH_GATE else gate), case_id
 
 
+#: The decision cards outside the gate catalog that may carry a person's accept of the risk (#6169), by key
+#: prefix: the evidence request a case files for a person (``ctem_gate_order``, ``ctem:evidence:<case>``). An
+#: accept there must name the risk (:func:`answer_accepts` on a gate outside ``ACCEPT_GATES``).
+ACCEPT_CARD_PREFIXES: dict[str, str] = {"ctem:evidence:": "ctem.evidence"}
+
+
+def accept_card_key(correlation_key: object) -> tuple[str, str] | None:
+    """``(gate, case id)`` of a decision card that may carry a person's accept (#6169), else ``None``. Pure.
+
+    A gate decision of the catalog (:func:`gate_key`), or an evidence request of :data:`ACCEPT_CARD_PREFIXES`.
+    """
+    found = gate_key(correlation_key)
+    if found is not None:
+        return found
+    key = str(correlation_key or "")
+    for prefix, gate in ACCEPT_CARD_PREFIXES.items():
+        case_id = key[len(prefix) :].strip() if key.startswith(prefix) else ""
+        if case_id and ":" not in case_id:
+            return gate, case_id
+    return None
+
+
 def accepts_risk(option: object, label: object = None) -> bool:
     """Whether an answer with *option* (its key, or its *label*) accepts the risk (#5170). Pure."""
     for value in (option, label):
@@ -578,8 +600,9 @@ async def answered_acceptance(
 ) -> tuple[uuid.UUID, str, datetime, Any]:
     """The person, reason, review date and item of a person's answered accept on *case* (#6001).
 
-    *decision_item_id* names a gate decision of this case (its key names the gate and the case) that a person
-    answered (its ``decisions`` row: answered, ``answered_by`` a user id, no component acting for them) with
+    *decision_item_id* names a gate decision of this case (its key names the gate and the case), or an
+    evidence request of this case (``ctem:evidence:<case>``, #6169, read through :func:`accept_card_key`), that a
+    person answered (its ``decisions`` row: answered, ``answered_by`` a user id, no component acting for them) with
     an accept (:func:`answer_accepts`: an accept option, or words that accept the risk), and that no state
     event of the case applied already. The reason is the person's own words, else the reason the card
     proposed (:func:`proposed_reason`), else :data:`ANSWERED_ACCEPT_REASON`, never the option's label nor its
@@ -602,7 +625,7 @@ async def answered_acceptance(
             "no decision_item_id given" if not decision_item_id else "decision_item_id is not an id"
         ) from None
     item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id))).scalar_one_or_none()
-    found = gate_key(getattr(item, "correlation_key", None)) if item is not None else None
+    found = accept_card_key(getattr(item, "correlation_key", None)) if item is not None else None
     if item is None or found is None:
         raise refused(f"decision {item_id} is not a CTEM gate decision")
     gate, case_ref = found
