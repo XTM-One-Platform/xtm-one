@@ -25066,5 +25066,8 @@
   "Edit reason": "Modifier le motif",
   "Edit the accepted reason": "Modifier le motif d'acceptation",
   "Edited the accepted reason": "A modifié le motif d'acceptation",
-  "The case stays accepted until the same date. The history keeps the previous reason.": "Le cas reste accepté jusqu'à la même date. L'historique conserve le motif précédent."
+  "The case stays accepted until the same date. The history keeps the previous reason.": "Le cas reste accepté jusqu'à la même date. L'historique conserve le motif précédent.",
+  "Previous reason: {reason}": "Motif précédent : {reason}",
+  "No previous reason": "Aucun motif précédent",
+  "Relayed by {agent}": "Transmis par {agent}"
 }
