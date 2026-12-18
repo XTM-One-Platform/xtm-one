@@ -25043,7 +25043,7 @@
   "it scores {score} in an intelligence requirement, under its bar of {bar} (why now)": "インテリジェンス要件でスコア {score} となり、しきい値 {bar} 未満",
   "Sign-in requested": "サインインの依頼",
   "{name} asks you to sign in to this integration with your own account. You only get the sign-in: nothing else of the integration is shared with you, and this access ends when you are signed in.": "{name} さんから、ご自身のアカウントでこの連携にサインインするよう依頼されています。付与されるのはサインインのみで、連携のそれ以外は共有されません。サインインが完了するとこのアクセスは終了します。",
-  "{name} asks you to sign in to this integration with your own account. The request ends once you are signed in.": "{name} さんから、自分のアカウントでこの連携にサインインするよう依頼が届いている。サインインが完了すると依頼は終了する。",
+  "{name} asks you to sign in to this integration with your own account. The request ends once you are signed in.": "{name} さんから、ご自身のアカウントでこの連携にサインインするよう依頼されています。サインインが完了すると依頼は終了します。",
   "A colleague": "同僚",
   "They were notified with a link to this integration.": "この連携へのリンク付きで通知しました。",
   "Sign-in request cancelled": "サインインの依頼を取り消しました",
