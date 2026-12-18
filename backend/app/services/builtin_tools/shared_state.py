@@ -1459,6 +1459,11 @@ def build_shared_state_tools(
         expect_dropped: dict[str, list] | None = None
         if archive_key is not None and not isinstance(archive_key, str):
             return "Error: archive_key must be a shared state key. Nothing was written."
+        # A trim larger than the append is a loss only when nothing keeps the
+        # dropped items: with an archive_key every item a cap drops is written
+        # whole to the archive first (and checked under the source's row lock),
+        # so the guard stands down; without one it still refuses.
+        guard_trim = not (confirm_trim or bool((archive_key or "").strip()))
         if (archive_key or "").strip():
             target = archive_key.strip()
             value_path = (path or "").strip() or None
@@ -1472,7 +1477,7 @@ def build_shared_state_tools(
                 )
             if drops:
                 line, expect_dropped = await _archive_dropped(
-                    key, target, parsed, guard_trim=not confirm_trim, path=value_path, evict=bool(archive_evict)
+                    key, target, parsed, guard_trim=guard_trim, path=value_path, evict=bool(archive_evict)
                 )
                 if line.startswith("Error:"):
                     return line
@@ -1517,8 +1522,9 @@ def build_shared_state_tools(
                 update=parsed["update_json"],
                 fold=parsed["fold_json"],
                 # A cap never drops more than the call appends unless the
-                # caller confirms it: a first cap on a long ledger is a loss.
-                guard_trim=not confirm_trim,
+                # caller confirms it or archives what it drops: a first cap on
+                # a long ledger without an archive is a loss.
+                guard_trim=guard_trim,
                 # Nested objects merge key by key: a write to one
                 # sub-key never drops a sibling another run wrote.
                 deep=True,
@@ -2192,7 +2198,7 @@ def build_shared_state_tools(
                     },
                     "keep_last_json": {
                         "type": "string",
-                        "description": 'List keys to a count N: after removals and appends, only the newest N items stay, e.g. {"runs": 30}. Trimming more than appended needs confirm_trim',
+                        "description": 'List keys to a count N: after removals and appends, only the newest N items stay, e.g. {"runs": 30}. Trimming more than appended needs confirm_trim or archive_key',
                     },
                     "confirm_trim": {
                         "type": "boolean",
