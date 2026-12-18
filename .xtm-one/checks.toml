@@ -1720,6 +1720,10 @@ affected_scan_patterns = ['\bfrom tests(?:\.app_sources\s+import\b|\s+import\s+[
 # named with how to run them. About 50 in one pytest process were OOM-killed at the 4 GiB of the
 # python-dev sandbox, where the same run without them passed in 98 s (#6190). CI runs them all.
 affected_scan_limit = 8
+# At most this many selected test files run in one affected call, the best ranked first (changed tests,
+# ratchet gates, named hits, then the gates); the rest are named with how to run them. 56 files with 8
+# gates were still OOM-killed at 4 GiB after 257 s, where 19 files passed in 98 s (#6190). CI runs them all.
+affected_run_limit = 24
 
 # The backend tests marked `integration` (pyproject.toml: "requires external
 # services"), offline: .xtm-one/stores.py starts PostgreSQL 16 + pgvector, a

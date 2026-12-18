@@ -575,10 +575,13 @@ def wording_words(path: str, old_text: str, new_text: str) -> set[str] | None:
     asserting the new value imports the module, so its change keeps the
     definition and module selection. The answer is the words removed or added
     in the comments and docstrings (a word diff), kept when distinctive
-    (:func:`_kept`); no distinctive word left means ``None``, the code path,
-    never an empty selection. A rename of a product in docstrings and comments
-    across 17 modules selected 55 test files through the edited definitions and
-    module paths, about 60 minutes of run for no code change.
+    (:func:`_kept`) and not a plain lower-case word: prose words such as
+    ``committed`` or ``throwaway`` are in the comments of hundreds of test
+    files, and a three-comment change selected 260 of them (#6190). No
+    distinctive word left means ``None``, the code path, never an empty
+    selection. A rename of a product in docstrings and comments across 17
+    modules selected 55 test files through the edited definitions and module
+    paths, about 60 minutes of run for no code change.
     """
     if not path.endswith(".py") or old_text == new_text:
         return None
@@ -593,7 +596,7 @@ def wording_words(path: str, old_text: str, new_text: str) -> set[str] | None:
         if tag != "equal":
             words.update(before[i1:i2])
             words.update(after[j1:j2])
-    kept = {w for w in words if _kept(w)}
+    kept = {w for w in words if _kept(w) and not _PLAIN_WORD.fullmatch(w)}
     return kept or None
 
 

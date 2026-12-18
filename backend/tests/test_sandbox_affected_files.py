@@ -301,6 +301,20 @@ def test_the_repository_backend_unit_check_caps_its_source_scan_gates() -> None:
     root = Path(__file__).resolve().parents[2]
     spec = load_checks((root / ".xtm-one" / "checks.toml").read_text(encoding="utf-8"))["backend-unit"]
     assert 0 < spec.affected_scan_limit <= 10
+    # 56 files with 8 gates were still OOM-killed at 4 GiB; 19 passed in 98 s. The gates and the
+    # always gates fit under the run limit beside some named hits.
+    assert len(spec.affected_always) + spec.affected_scan_limit < spec.affected_run_limit <= 30
+
+
+def test_checks_toml_declares_the_run_limit_of_a_tests_check() -> None:
+    specs = load_checks('[check.unit]\nargv = ["pytest"]\naffected_run_limit = 24\n')
+    assert specs["unit"].affected_run_limit == 24
+    assert load_checks('[check.unit]\nargv = ["pytest"]\n')["unit"].affected_run_limit == 0
+    with pytest.raises(ChecksError, match="affected_run_limit applies"):
+        load_checks('[check.x]\nargv = ["x"]\naffected = "files"\naffected_run_limit = 3\n')
+    for bad in ("-1", "true", '"24"'):
+        with pytest.raises(ChecksError, match="affected_run_limit must be"):
+            load_checks(f'[check.x]\nargv = ["x"]\naffected_run_limit = {bad}\n')
 
 
 def test_the_repository_backend_unit_check_selects_the_app_sources_tripwires() -> None:
