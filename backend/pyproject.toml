@@ -14,18 +14,18 @@ requires-python = ">=3.14"
 dependencies = [
   # Web framework
   "fastapi==0.136.1",
-  "uvicorn[standard]==0.47.0",
+  "uvicorn[standard]==0.56.0",
   "python-multipart==0.0.34",
 
   # Database
   "sqlalchemy[asyncio]==2.1.10",
-  "asyncpg==0.31.0",
-  "alembic==1.18.4",
+  "asyncpg==0.32.0",
+  "alembic==1.20.1",
   "pgvector==0.5.1",
 
   # Redis / background tasks
   "redis[hiredis]==7.4.1",
-  "saq==0.26.4",
+  "saq==0.26.5",
 
   # LLM providers
   "anthropic==0.104.0",
@@ -43,10 +43,10 @@ dependencies = [
 
   # Auth & security
   "pyjwt==2.15.1",
-  "cryptography==50.0.0",
+  "cryptography==50.0.2",
   # Web Push payload encryption (RFC 8188 / 8291) for linked phones
   # (services/mobile_push.py); VAPID is signed with pyjwt above.
-  "http-ece==1.2.1",
+  "http-ece==1.2.2",
   "bcrypt==5.1.0",
   "authlib==1.9.11",
   "defusedxml==0.7.1",  # untrusted XML parsing (template asset SVG sanitizer)
@@ -54,7 +54,7 @@ dependencies = [
   "python3-saml==1.16.0",
   # TOTP two-factor authentication (RFC 6238) — authenticator apps such as
   # Google Authenticator, Microsoft Authenticator, KeePassXC (see services/mfa.py).
-  "pyotp==2.9.0",
+  "pyotp==2.12.5",
   # QR rendering for TOTP enrollment. Used with `qrcode.image.svg.SvgPathImage`,
   # which is pure Python and needs NO Pillow/system libraries — the QR is built
   # server-side so the frontend gains no new dependency and enrollment works on
@@ -79,7 +79,7 @@ dependencies = [
   "openpyxl==3.1.5",
   "xlrd==2.0.2",
   "beautifulsoup4==4.15.0",
-  "trafilatura==2.0.0",
+  "trafilatura==2.4.0",
   "tld==0.13.2",  # Public suffix list (offline): a domain IOC must end on a real TLD (services/stix_extraction/iocs.py)
   "markdown==3.11.4",  # Markdown → HTML rendering for agent PDF/HTML file generation
   "nh3==0.3.8",  # HTML sanitizer (Rust ammonia bindings) — email body normalization (services/email_html.py)
@@ -127,9 +127,9 @@ dependencies = [
 
   # Code interpreter (sandboxed Python execution in chat)
   "matplotlib==3.11.2",
-  "numpy==2.4.6",
-  "pandas==3.0.3",
-  "scipy==1.17.1",  # also the evaluation metrics: pairing JSON list entries
+  "numpy==2.5.5",
+  "pandas==3.1.2",
+  "scipy==1.18.1",  # also the evaluation metrics: pairing JSON list entries
   "tabulate==0.10.0",
   # Wheel tags, requirements and versions of the sandbox workspace's package
   # installs (services/sandbox_workspace/packages.py), depended on by name.
@@ -145,8 +145,8 @@ dependencies = [
   "scalar-fastapi==1.14.0",
 
   # Utilities
-  "pydantic[email]==2.13.4",
-  "pydantic-settings==2.14.2",
+  "pydantic[email]==2.14.4",
+  "pydantic-settings==2.16.4",
   "python-dotenv==1.2.4",
   "json-repair==0.64.10",
   "jsonschema==4.26.0",

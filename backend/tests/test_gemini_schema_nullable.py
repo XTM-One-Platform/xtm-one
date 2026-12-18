@@ -43,8 +43,11 @@ def _unions(node: object, path: str = "") -> list[str]:
 
 
 def test_a_nullable_type_list_is_refused_by_gemini_as_written() -> None:
-    """The failure the gap reports, pinned so the cleaning stays needed or goes."""
-    with pytest.raises(ValueError):
+    """The failure the gap reports, pinned so the cleaning stays needed or goes.
+
+    pydantic 2.14 surfaces the enum's own error (AttributeError) where 2.13 raised ValueError.
+    """
+    with pytest.raises((ValueError, AttributeError)):
         genai_types.FunctionDeclaration(
             name="t",
             description="d",
