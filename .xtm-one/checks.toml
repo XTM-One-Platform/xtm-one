@@ -1691,7 +1691,11 @@ report_path = ".xtm/dead-code.xml"
 
 [check.backend-unit]
 description = "backend unit tests (no external service); args: a test file or -k expression; add --repeat N to run each selected test N times (flaky check); affected=true also runs the backend-tripwires suites on any source change"
-argv = ["python", "-m", "pytest", "-m", "not integration", "-q", "--junitxml=.xtm/pytest.xml"]
+# scripts/batch_pytest.py runs the test files 4 per pytest process, one process after the other, and
+# merges the JUnit reports: the parsed-source cache of tests/app_sources.py and the app import are held
+# per process, and the 7 ratchet gates alone in one process were OOM-killed at the 4 GiB of the
+# python-dev sandbox after 266 s, where 3 and 4 of them passed in 84 s and 105 s (#6190).
+argv = ["python", "-m", "scripts.batch_pytest", "--batch", "4", "-m", "not integration", "-q", "--junitxml=.xtm/pytest.xml"]
 cwd = "backend"
 timeout = 1800
 image = "python-dev"
@@ -1749,7 +1753,7 @@ report_path = ".xtm/integration.xml"
 # network.
 [check.backend-tripwires]
 description = "the repository-wide tripwire suites over backend/app (placeholders, no workaround, layering, logging, BaseException catches, write routes commit before the response, AI-disabled read surface); run after any change under backend/app"
-argv = ["python", "-m", "pytest", "-m", "not integration", "-q", "--junitxml=.xtm/tripwires.xml", "tests/test_agent_facing_placeholders.py", "tests/test_no_workarounds.py", "tests/test_layering_private_api_imports.py", "tests/test_logging_conventions.py", "tests/test_baseexception_catch_convention.py", "tests/test_write_routes_commit_before_response.py", "tests/test_ai_disabled_read_surface.py"]
+argv = ["python", "-m", "scripts.batch_pytest", "--batch", "4", "-m", "not integration", "-q", "--junitxml=.xtm/tripwires.xml", "tests/test_agent_facing_placeholders.py", "tests/test_no_workarounds.py", "tests/test_layering_private_api_imports.py", "tests/test_logging_conventions.py", "tests/test_baseexception_catch_convention.py", "tests/test_write_routes_commit_before_response.py", "tests/test_ai_disabled_read_surface.py"]
 cwd = "backend"
 timeout = 900
 image = "python-dev"
