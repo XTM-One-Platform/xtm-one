@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed, for review (#3287). Nothing here is implemented. |
+| Status | In delivery (#3287). Done: the single override accessor (#4613); the `evaluation_variants` table, the run columns, the catalog's checks and the variant routes (#4614, first part). |
 | Area | Evaluations (`dev-docs/reference/evaluations.md`, `dev-docs/agent-placebo-evaluation.md`, `dev-docs/health-evaluation.md`) |
 | Depends on | #3286 (runs grouped by launch); #3275, #3277 (the reuse fingerprint carries the agent's state) for reuse, not for a first delivery |
 
@@ -92,8 +92,8 @@ The dataset, metrics, judge and judge instructions, execution mode, prompt guard
 
 `evaluation_variants`, one row per variant, owned by the evaluation:
 
-- `agent_id` set: the variant is that agent's (it may target its Prompts, skills, tools).
-- `agent_id` NULL: shared by every agent of the evaluation; only `set` on `temperature`, `reasoning_effort`, `max_iterations`, `persona` and `guardrails` is allowed, since they target no element (`set skill:<id>` names a skill another agent may not have). A shared variant applies to each agent of the launch.
+- `agent_id`: the variant is that agent's (it may target its Prompts, skills, tools). The first delivery builds per-agent variants only, so the column is NOT NULL (open question 1).
+- Not built yet, `agent_id` NULL: shared by every agent of the evaluation; only `set` on `temperature`, `reasoning_effort`, `max_iterations`, `persona` and `guardrails` is allowed, since they target no element (`set skill:<id>` names a skill another agent may not have). A shared variant applies to each agent of the launch.
 - `enabled`: whether a launch runs it by default; the trigger may name variants explicitly.
 
 Editing a variant bumps its `revision`. Runs never read the row: each stores the resolved variant (D7), so an edit, or deleting the variant, changes no past run.
@@ -192,8 +192,8 @@ A run of a variant launch never reuses, whatever the evaluation's reuse setting.
 evaluation_variants
   id UUID PK
   evaluation_id UUID FK evaluations ON DELETE CASCADE, index
-  agent_id UUID NULL FK agents ON DELETE CASCADE   -- NULL: shared, set ops only
-  name String(100), unique NULLS NOT DISTINCT (evaluation_id, agent_id, name)
+  agent_id UUID FK agents ON DELETE CASCADE, index -- per-agent only for now (open question 1)
+  name String(100), unique (evaluation_id, agent_id, name)
   changes JSONB                                    -- [{op, target, value?}]
   enabled Boolean default true
   position Integer
@@ -205,7 +205,7 @@ evaluation_runs (new columns)
   variant_snapshot JSONB NULL                      -- name, revision, resolved changes
 ```
 
-`NULLS NOT DISTINCT` makes two shared variants of one name collide, as other tables of the schema do. A shared variant applies to every agent, so the validator also refuses an agent's variant named like a shared one, and the reverse: a run's variant name is never ambiguous in its tags or its statistics cell. It also refuses the reference's label, `As configured` (case-insensitive, trimmed), so no variant reads like the reference in Activity or on the card.
+The name is unique per agent; the validator compares it case-insensitively, under a lock on the evaluation's row. Shared variants, if they come, make `agent_id` nullable and the constraint `NULLS NOT DISTINCT`, which makes two shared variants of one name collide, as other tables of the schema do. A shared variant applies to every agent, so the validator also refuses an agent's variant named like a shared one, and the reverse: a run's variant name is never ambiguous in its tags or its statistics cell. It also refuses the reference's label, `As configured` (case-insensitive, trimmed), so no variant reads like the reference in Activity or on the card.
 
 Two migrations, lock-safe recipe (`migrations-safety.md` rules 2, 4, 5, 6); `variant_id` gets no index: a run's variant is read with the run, statistics select by `launch_id` within one evaluation. The variant table is an evaluation's child, not a shareable entity: it follows the evaluation's visibility and route gates (section 6.1).
 
@@ -300,7 +300,7 @@ Each phase ships alone and leaves chat and assignments unchanged.
 
 ## 9. Open questions for review
 
-1. Shared variants (`set` ops on every agent): in the first delivery, or per-agent variants only?
+1. Shared variants (`set` ops on every agent): in the first delivery, or per-agent variants only? Built so far: per-agent only (#4966, `agent_id` NOT NULL). Shared variants would add a nullable `agent_id` without changing the per-agent ones; awaiting product confirmation.
 2. Default trials with variants: 3 (proposed) or the placebo's 5?
 3. Should a scheduled evaluation be allowed to run variants, or stay a reference-only regression check?
 4. Phase 5 (Platform Health) before or after phase 4 (placebo)?
