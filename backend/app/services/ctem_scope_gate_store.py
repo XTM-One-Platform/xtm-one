@@ -3643,12 +3643,15 @@ class VersionRecheckMatcher:
     candidates: the worker loop stalled 30 to 156 s (ctem.one, 16 to 18 Dec 2026, "Worker absent").
     The index is built once, a reference is matched once per run, and :attr:`after` (the ``updated_at``,
     id of the last candidate read) moves past what a decided round read, so the next round reads on.
+    :attr:`unfinished` says the last round stopped (match budget or scan cap) before the candidates ran
+    out with fewer than its batch found: the caller runs another round instead of reading it as the end.
     Used by one recheck at a time, from its CPU lane thread (:func:`run_in_cpu_lane`).
     """
 
     def __init__(self, products: list[str]) -> None:
         self.products = list(products)
         self.after: tuple[datetime, uuid.UUID] | None = None
+        self.unfinished = False
         self._index: Any = None
         self._seen: dict[str, bool] = {}
 
@@ -3694,8 +3697,9 @@ class VersionRecheckMatcher:
 
 async def _version_recheck_ids(
     db: AsyncSession, organization_id: uuid.UUID, since: datetime, matcher: VersionRecheckMatcher, batch: int
-) -> tuple[list[uuid.UUID], tuple[datetime, uuid.UUID] | None]:
-    """#6118: the ids of up to *batch* candidates after ``matcher.after`` naming a product, and the last key read.
+) -> tuple[list[uuid.UUID], tuple[datetime, uuid.UUID] | None, bool]:
+    """#6118: the ids of up to *batch* candidates after ``matcher.after`` naming a product, the last key read,
+    and whether the candidates after that key ran out (False: the budget or the scan cap stopped the call).
 
     Pages of :data:`VERSION_RECHECK_PAGE` rows carrying only the id, ``updated_at`` and the two reference
     lists (never the whole decision), :data:`VERSION_RECHECK_SCAN` rows per call at most, each page matched
@@ -3708,6 +3712,7 @@ async def _version_recheck_ids(
     after = matcher.after
     ids: list[uuid.UUID] = []
     scanned = 0
+    exhausted = False
     while scanned < VERSION_RECHECK_SCAN and len(ids) < batch:
         query = select(CtemSignal.id, CtemSignal.updated_at, reconcile["software_refs"], reconcile["products"]).where(
             *_version_unverified_filter(organization_id, since)
@@ -3722,15 +3727,18 @@ async def _version_recheck_ids(
         size = min(VERSION_RECHECK_PAGE, VERSION_RECHECK_SCAN - scanned)
         page = list((await db.execute(query.order_by(CtemSignal.updated_at, CtemSignal.id).limit(size))).all())
         if not page:
+            exhausted = True
             break
         scanned += len(page)
         left = max(0.0, deadline - time.monotonic())
         found, last, read_all = await run_in_cpu_lane(partial(matcher.pick, page, batch - len(ids), left), lane="bulk")
         ids.extend(found)
         after = last or after
+        if read_all and len(page) < size:
+            exhausted = True
         if not read_all or len(page) < size:
             break
-    return ids, after
+    return ids, after, exhausted
 
 
 async def recheck_version_unverified(
@@ -3757,14 +3765,18 @@ async def recheck_version_unverified(
 
     #6118: the matching runs in the bulk CPU lane, never on the event loop, under
     :data:`VERSION_RECHECK_MATCH_BUDGET_S`; *matcher* (one per sync run) keeps the index, the answers per
-    reference and the read position across rounds, moved only once a round's decisions are taken.
+    reference and the read position across rounds, moved only once a round's decisions are taken, and
+    ``matcher.unfinished`` when the round was cut before the candidates ran out with fewer than *batch* found.
     """
     if not products:
         return {}
     matcher = matcher if matcher is not None else VersionRecheckMatcher(products)
-    ids, after = await _version_recheck_ids(db, organization_id, since, matcher, max(1, int(batch)))
+    matcher.unfinished = False
+    want = max(1, int(batch))
+    ids, after, exhausted = await _version_recheck_ids(db, organization_id, since, matcher, want)
     if not ids:
         matcher.after = after
+        matcher.unfinished = not exhausted
         return {}
     rows = list(
         (await db.execute(select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(CtemSignal.updated_at))).scalars()
@@ -3775,6 +3787,7 @@ async def recheck_version_unverified(
     else:
         decided = {}
     matcher.after = after
+    matcher.unfinished = not exhausted and len(ids) < want
     return decided
 
 

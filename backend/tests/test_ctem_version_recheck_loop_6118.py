@@ -112,6 +112,68 @@ async def test_a_recheck_over_5000_signals_and_2000_products_keeps_the_loop_resp
     # The read position moved to the last candidate read: the next round reads on, never rescans.
     assert matcher.after is not None
     assert matcher.after == (db.rows[db.served - 1][1], db.rows[db.served - 1][0])
+    # Fewer than the batch found and the call stopped by its budget or scan cap: the round is unfinished.
+    assert matcher.unfinished is True
+
+
+@pytest.mark.asyncio
+async def test_a_round_that_reads_every_candidate_is_finished() -> None:
+    matcher = store.VersionRecheckMatcher(["Google Chrome"])
+    rows = [(uuid.uuid4(), SINCE - timedelta(days=1, seconds=-i), ["Mozilla Firefox"], None) for i in range(3)]
+    counts = await store.recheck_version_unverified(
+        _PagedDb(rows, matcher),  # type: ignore[arg-type]
+        organization_id=uuid.uuid4(),
+        products=matcher.products,
+        since=SINCE,
+        batch=100,
+        matcher=matcher,
+    )
+    assert counts == {}
+    assert matcher.unfinished is False
+
+
+class _Nested:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *_exc: Any) -> bool:
+        return False
+
+
+class _SyncDb:
+    async def flush(self) -> None:
+        return None
+
+    def begin_nested(self) -> _Nested:
+        return _Nested()
+
+
+@pytest.mark.asyncio
+async def test_the_sync_keeps_rechecking_after_a_round_the_budget_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #6122: a cut round (fewer than the batch, ``unfinished``) never ends the sync's rounds."""
+    from app.services import organizations
+    from app.services.inventory import sync as inventory_sync
+
+    class _Primary:
+        id = uuid.uuid4()
+
+    async def _primary(_db: Any) -> _Primary:
+        return _Primary()
+
+    rounds: list[int] = []
+    script = [(0, True), (0, True), (2, False)]
+
+    async def _recheck(_db: Any, *, matcher: store.VersionRecheckMatcher, **_kw: Any) -> dict[str, int]:
+        decided, unfinished = script[len(rounds)]
+        rounds.append(decided)
+        matcher.unfinished = unfinished
+        return {"validated": decided} if decided else {}
+
+    monkeypatch.setattr(organizations, "get_primary", _primary)
+    monkeypatch.setattr(store, "recheck_version_unverified", _recheck)
+    counts = await inventory_sync._recheck_version_unverified(_SyncDb(), ["Google Chrome"])  # type: ignore[arg-type]
+    assert rounds == [0, 0, 2]
+    assert counts == {"validated": 2}
 
 
 def test_the_matching_runs_off_the_event_loop_thread(monkeypatch: pytest.MonkeyPatch) -> None:
