@@ -5,11 +5,12 @@ import { screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseTicket } from "@/hooks/api/useCtemCasesApi";
-import { CaseTicketChip, CaseTicketRelinkNotice, caseTicket, relinkRefusal, ticketSyncSentence, ticketSyncState } from "./case-ticket";
+import { CaseTicketChip, CaseTicketRelinkNotice, caseTicket, relinkRefusal, ticketSyncSentence, ticketSyncState, ticketSyncView } from "./case-ticket";
 
 const t = (id: string, values?: Record<string, string | number>) =>
   Object.entries(values ?? {}).reduce((s, [k, v]) => s.replace(`{${k}}`, String(v)), id);
 const date = (iso: string) => iso.slice(0, 10);
+const ago = () => "16 minutes ago";
 
 const synced: CtemCaseTicket = {
   integration: "i-1",
@@ -36,7 +37,7 @@ describe("caseTicket", () => {
 });
 
 describe("ticketSyncSentence", () => {
-  it("says since when a ticket is out of date, with its fix in words from the fix code", () => {
+  it("says a read failed and when, with its fix in words from the fix code (#6227: never the overdue wording)", () => {
     const late = {
       ...synced,
       sync: {
@@ -47,7 +48,21 @@ describe("ticketSyncSentence", () => {
         fix_code: "check_servicenow_credentials",
       },
     };
-    expect(ticketSyncSentence(late, t, date)).toBe("The ticket has not been read since 2026-11-20. Check the ServiceNow credentials.");
+    expect(ticketSyncView(late)).toBe("read_failed");
+    expect(ticketSyncSentence(late, t, date, ago)).toBe("The last read of the ticket failed on 2026-11-20. Check the ServiceNow credentials.");
+  });
+
+  it("says a ticket read within the sync cycle was last read some minutes ago (#6227)", () => {
+    expect(ticketSyncView(synced)).toBe("in_sync");
+    expect(ticketSyncSentence({ ...synced, sync: { ...synced.sync!, external_status: undefined } }, t, date, ago)).toBe(
+      "Last read 16 minutes ago.",
+    );
+  });
+
+  it("says a ticket not read in a full sync cycle is late, not failed, with no fix (#6227)", () => {
+    const overdue: CtemCaseTicket = { ...synced, sync: { state: "out_of_date", since: "2026-11-20T08:00:00+00:00", provider: "jira", read_overdue: true } };
+    expect(ticketSyncView(overdue)).toBe("read_overdue");
+    expect(ticketSyncSentence(overdue, t, date, ago)).toBe("Not read in a full sync cycle. Last read 16 minutes ago.");
   });
 
   it("says the sync failed and its fix, never the raw backend error or fix text", () => {
@@ -73,7 +88,7 @@ describe("ticketSyncSentence", () => {
   });
 
   it("names the external status when in sync", () => {
-    expect(ticketSyncSentence(synced, t, date)).toBe("In sync since 2026-11-21, status in the ticketing system: In Review.");
+    expect(ticketSyncSentence(synced, t, date, ago)).toBe("Last read 16 minutes ago, status in the ticketing system: In Review.");
   });
 });
 
@@ -82,6 +97,21 @@ describe("CaseTicketChip", () => {
     renderWithProviders(<CaseTicketChip tickets={[synced]} />);
     expect(screen.getByTestId("ctem-case-ticket")).toHaveAttribute("data-sync-state", "in_sync");
     expect(screen.getByTestId("ctem-case-ticket-link")).toHaveTextContent("Jira SEC-12");
+  });
+
+  it("draws a read overdue and a read failed apart, by word (#6227)", () => {
+    const overdue: CtemCaseTicket = { ...synced, sync: { state: "out_of_date", since: "2026-11-20T08:00:00+00:00", provider: "jira", read_overdue: true } };
+    const failed: CtemCaseTicket = {
+      ...synced,
+      sync: { state: "out_of_date", since: "2026-11-20T08:00:00+00:00", provider: "jira", error: "503", fix_code: "check_integration" },
+    };
+    const { unmount } = renderWithProviders(<CaseTicketChip tickets={[overdue]} />);
+    expect(screen.getByTestId("ctem-case-ticket")).toHaveAttribute("data-sync-state", "read_overdue");
+    expect(screen.getByTestId("ctem-case-ticket-sync")).toHaveTextContent("Read overdue");
+    unmount();
+    renderWithProviders(<CaseTicketChip tickets={[failed]} />);
+    expect(screen.getByTestId("ctem-case-ticket")).toHaveAttribute("data-sync-state", "read_failed");
+    expect(screen.getByTestId("ctem-case-ticket-sync")).toHaveTextContent("Read failed");
   });
 
   it("words the fix in the reader's language on the sync chip (fr)", async () => {
@@ -163,7 +193,7 @@ describe("CaseTicketChip", () => {
       sync: { state: "out_of_date", provider: "jira", fix: "relink", fix_code: "relink_case", since: "2026-11-20T08:00:00+00:00" },
     };
     expect(ticketSyncSentence(gone, t, date)).toBe(
-      "The ticket has not been read since 2026-11-20. The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.",
+      "The last read of the ticket failed on 2026-11-20. The ticket no longer exists in the ticketing system: relink the case to an existing ticket or create a new one.",
     );
     const { unmount } = renderWithProviders(<CaseTicketRelinkNotice tickets={[gone]} caseId="c-1" caseOpen />);
     // The reason is visible text, the field has a visible label (UX round 1 on #3180, B2 and B3).

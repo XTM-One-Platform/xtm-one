@@ -464,6 +464,10 @@ async def viewer_view(
     """
     async with timed("view"):
         view = await _product_view(db, user_id, vertical, fresh=fresh, members=members, stale_ok=stale_ok)
+    # #6227: the ticketing pass's lap the case tickets are read against (one Redis read at most every 30 s).
+    from app.services.ctem_ticketing import refresh_sync_lap
+
+    await refresh_sync_lap()
     if members:
         view = await _with_signal_facts(db, user_id, view, members)
     seen = set(view.issues) | set(view.unavailable)
@@ -1640,7 +1644,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         # The OpenCRQ expected loss of a priced post-quantum case (#3879): orders the list.
         "risk_expected_loss": case.risk_expected_loss if view.opencrq else None,
         "risk_currency": case.risk_currency if view.opencrq else None,
-        # #5415: a ticket the scheduled pass has not pulled for several cadences reads out of date, never in sync.
+        # #5415, #6227: a ticket the pass has not read in a full lap reads out of date with read_overdue.
         "tickets": _tickets_as_read(case),
         "validations": list(case.validations or []),
         "validation_plan": bool(case.validation_plan),
@@ -1652,10 +1656,10 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
 
 
 def _tickets_as_read(case: CtemCase) -> list[Any]:
-    """#5415: the case's tickets, a managed one not pulled for several cadences marked out of date."""
-    from app.services.ctem_ticketing import with_staleness
+    """#5415, #6227: the case's tickets, a managed one not read in a full lap of the pass marked read overdue."""
+    from app.services.ctem_ticketing import with_read_age
 
-    return with_staleness(case)
+    return with_read_age(case)
 
 
 #: The running-versions record of a case (``ctem_case_version_history.KIND``, #1694).
