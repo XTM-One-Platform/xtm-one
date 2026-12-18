@@ -272,6 +272,8 @@ class CtemCaseEvent(Base):
     #:   confirm, evidence the assets, #2798)
     #: | validation_window (a validation or re-test simulation launched: from the start, to the planned
     #:   end, issue ``openaev:<simulation id>``, evidence the window as JSON, #3620)
+    #: | accepted_reason (an accepted case's reason edited in a person's words: reason the new words,
+    #:   evidence the previous ones and the agent that relayed them, #6126)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)

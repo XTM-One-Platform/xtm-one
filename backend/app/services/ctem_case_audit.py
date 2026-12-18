@@ -137,6 +137,8 @@ CARRY_KINDS: frozenset[str] = frozenset(
         "merge",
         "merged",
         "split",
+        # An accepted case's reason edited in a person's words (#6126): reason the new words, evidence the old.
+        "accepted_reason",
     }
 )
 
@@ -158,6 +160,8 @@ CHANGE_KINDS: frozenset[str] = frozenset(
         "issue_reopened",
         # A title set through update_ctem_case (#5640).
         "title",
+        # An accepted case's reason edited (#6126).
+        "accepted_reason",
     }
 )
 

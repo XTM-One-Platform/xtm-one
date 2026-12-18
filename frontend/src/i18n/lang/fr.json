@@ -25062,5 +25062,12 @@
   "Integration signed in": "Intégration connectée",
   "The person asked to sign an integration in did so with their own account.": "La personne à qui la connexion d'une intégration a été demandée l'a faite avec son propre compte.",
   "Any active account. They get a notification with a link to sign in, and nothing else of this integration.": "Tout compte actif. La personne reçoit une notification avec un lien pour se connecter, et rien d'autre de cette intégration.",
-  "Shown to them in their notification.": "Affiché dans sa notification."
+  "Shown to them in their notification.": "Affiché dans sa notification.",
+  "Edit reason": "Modifier le motif",
+  "Edit the accepted reason": "Modifier le motif d'acceptation",
+  "Edited the accepted reason": "A modifié le motif d'acceptation",
+  "The case stays accepted until the same date. The history keeps the previous reason.": "Le cas reste accepté jusqu'à la même date. L'historique conserve le motif précédent.",
+  "Previous reason: {reason}": "Motif précédent : {reason}",
+  "No previous reason": "Aucun motif précédent",
+  "Relayed by {agent}": "Transmis par {agent}"
 }

@@ -341,6 +341,8 @@ export interface CtemCaseEvent {
   /** #5355: an owner event's previous and new owner by name (a person or a team); absent on an older API. */
   from_name?: string | null;
   to_name?: string | null;
+  /** #6126: the name of the agent that relayed an edited accepted reason, when the viewer may see it. */
+  relayed_by_name?: string | null;
   headline?: string | null;
   refs?: { kind: "task" | "run" | "item"; id: string; full: boolean }[];
   /** A waiting gate: its later answer, null while it still waits. */
