@@ -11,6 +11,7 @@ loop event queued), or is refused on any other state; the agent tool names the p
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_audit as audit
+from app.services import ctem_case_audit_view as audit_view
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services.ctem_case_loop import PendingEvents
@@ -64,7 +66,8 @@ async def test_a_persons_reason_alone_edits_an_accepted_case_with_one_audited_ev
     assert case.state == "accepted_risk" and case.state_since == since and case.accepted_until == until
     events = _events(db)
     assert [(e.kind, e.actor, e.reason) for e in events] == [(store.ACCEPTED_REASON_KIND, PERSON, WORDS)]
-    assert events[0].evidence == f"Previous reason: {DRAFTED}"
+    # Structured, rendered through the catalog: never a stored English sentence (UX round 1 on #6132, B2).
+    assert json.loads(events[0].evidence or "") == {"previous": DRAFTED, "relayed_by": None}
     assert events[0].at == NOW
     # No reopen, no loop re-run, no owner change: nothing is queued for the loop.
     assert not pending.items
@@ -76,7 +79,9 @@ async def test_the_relaying_agent_is_named_and_the_same_words_write_nothing() ->
     db = _Session()
     assert store.edit_accepted_reason(cast(AsyncSession, db), case, WORDS, person=PERSON, relayed_by=AGENT, now=NOW)
     (event,) = _events(db)
-    assert event.actor == PERSON and f"Relayed by agent {AGENT}" in (event.evidence or "")
+    assert event.actor == PERSON and json.loads(event.evidence or "") == {"previous": DRAFTED, "relayed_by": AGENT}
+    assert audit_view.relayed_by({"kind": event.kind, "evidence": event.evidence}) == AGENT
+    assert audit_view.relayed_by({"kind": "note", "evidence": event.evidence}) is None
     assert not store.edit_accepted_reason(cast(AsyncSession, db), case, f"  {WORDS} ", person=PERSON, now=NOW)
     assert len(_events(db)) == 1
 

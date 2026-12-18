@@ -15,6 +15,7 @@ that wrote to the case, most active first, so the page never shows a raw id.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections import Counter
 from typing import Any
@@ -29,6 +30,8 @@ from app.services import ctem_case_audit as audit
 
 #: The prefix of a team owner in an ``owner`` event value (``ctem_case_owner.owner_value``, #5271).
 TEAM_PREFIX = "group:"
+#: The history kind of an edit of an accepted case's reason (``ctem_cases_store.ACCEPTED_REASON_KIND``, #6126).
+ACCEPTED_REASON_KIND = "accepted_reason"
 
 
 def _ids(values: list[str]) -> list[uuid.UUID]:
@@ -90,9 +93,24 @@ def _desc(text: str) -> tuple[int, ...]:
     return tuple(-ord(c) for c in text)
 
 
+def relayed_by(event: dict[str, Any]) -> str | None:
+    """The agent id an ``accepted_reason`` event says relayed the words (pure, #6126), else ``None``."""
+    if event.get("kind") != ACCEPTED_REASON_KIND:
+        return None
+    try:
+        value = json.loads(str(event.get("evidence") or ""))
+    except ValueError:
+        return None
+    agent = value.get("relayed_by") if isinstance(value, dict) else None
+    return str(agent) if agent else None
+
+
 async def audit_trail(db: AsyncSession, history: list[dict[str, Any]], *, viewer_id: uuid.UUID) -> dict[str, Any]:
     """``{history, phases, current_phase, workers}``: the served history annotated for this viewer."""
-    actor_ids = _ids(sorted({e.get("actor") for e in history if e.get("actor") and e.get("actor") != "system"}))
+    relays = {a for a in (relayed_by(e) for e in history) if a}
+    actor_ids = _ids(
+        sorted({e.get("actor") for e in history if e.get("actor") and e.get("actor") != "system"} | relays)
+    )
     owner_people, owner_teams = owner_refs(history)
     person_ids = _ids(sorted({str(i) for i in actor_ids} | owner_people))
     names: dict[str, str] = {}
@@ -121,6 +139,10 @@ async def audit_trail(db: AsyncSession, history: list[dict[str, Any]], *, viewer
         event["actor_name"] = (
             agents.get(actor) if kind == audit.ACTOR_AGENT else names.get(actor) if kind == audit.ACTOR_PERSON else None
         )
+        # #6126 (UX round 1 on #6132, B2): the agent that relayed an edited reason, by name, never its id.
+        relay = relayed_by(event)
+        if relay:
+            event["relayed_by_name"] = agents.get(relay)
         if event.get("kind") == "owner":
             event["from_name"] = owner_name(event.get("from"), names, teams)
             event["to_name"] = owner_name(event.get("to"), names, teams)

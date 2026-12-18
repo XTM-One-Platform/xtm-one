@@ -1037,8 +1037,10 @@ def edit_accepted_reason(
 ) -> bool:
     """Edit the reason of a case in ``accepted_risk`` in *person*'s words (#6126); False when it is unchanged.
 
-    One ``accepted_reason`` event, written as *person* (the agent that relayed the words, if any, named
-    in its evidence): reason the new words, evidence the previous ones. The state, ``state_since`` and
+    One ``accepted_reason`` event, written as *person*: reason the new words, evidence the JSON
+    ``{previous, relayed_by}`` (the previous words, the agent that relayed the new ones or ``None``), structured
+    so the page renders it through its catalog, never a stored English sentence (UX round 1 on #6132, B2).
+    The state, ``state_since`` and
     ``accepted_until`` are kept, no decision card is filed and the loop is not asked to run again.
     Raises :class:`ctem_cases.CaseRuleError` on a case in any other state or on an empty reason.
     """
@@ -1050,16 +1052,14 @@ def edit_accepted_reason(
     previous = (getattr(case, "accepted_reason", None) or "").strip()
     if text_ == previous:
         return False
-    evidence = f"Previous reason: {previous}" if previous else "Previous reason: none"
-    if relayed_by:
-        evidence += f"\nRelayed by agent {relayed_by}"
+    evidence = json.dumps({"previous": previous or None, "relayed_by": relayed_by or None}, ensure_ascii=False)
     db.add(
         _event(
             case.id,
             person,
             ACCEPTED_REASON_KIND,
             reason=text_,
-            evidence=evidence[:4000],
+            evidence=evidence,
             at=now or datetime.now(UTC),
         )
     )

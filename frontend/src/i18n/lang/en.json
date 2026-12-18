@@ -25066,5 +25066,8 @@
   "Edit reason": "Edit reason",
   "Edit the accepted reason": "Edit the accepted reason",
   "Edited the accepted reason": "Edited the accepted reason",
-  "The case stays accepted until the same date. The history keeps the previous reason.": "The case stays accepted until the same date. The history keeps the previous reason."
+  "The case stays accepted until the same date. The history keeps the previous reason.": "The case stays accepted until the same date. The history keeps the previous reason.",
+  "Previous reason: {reason}": "Previous reason: {reason}",
+  "No previous reason": "No previous reason",
+  "Relayed by {agent}": "Relayed by {agent}"
 }
