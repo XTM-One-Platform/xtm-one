@@ -1106,6 +1106,9 @@ def resolve_facts(facts: gate.SignalFacts) -> gate.SignalFacts:
 #: #4409 third reopen: where :func:`evaluate` adds its step seconds when its caller passes no *timings*
 #: (the decision step of a bulk pass sets it per row, so a test double of ``evaluate`` keeps its signature).
 _EVALUATE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_evaluate_timings", default=None)
+#: #6221: where :func:`_with_remote_software` adds its step seconds inside the prepare loop (:func:`_prepare_each`):
+#: the loop took 0.1 to 1 s a row on a production platform and the pass log did not say which read.
+_PREPARE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_prepare_timings", default=None)
 
 
 class ReadDeadlinePassedError(Exception):
@@ -1390,20 +1393,37 @@ async def _with_remote_software(
     software (#2523), the CVEs' fixed versions when a versionless match needs them (#2829),
     then the CVEs' scores when the policy needs them (#2631)."""
     kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
+    # #6221: the seconds of each step, added to the prepare loop's timings when it set them (:func:`_prepare_each`).
+    timings = _PREPARE_TIMINGS.get()
+    mark = time.monotonic()
+
+    def _step(name: str) -> None:
+        nonlocal mark
+        moment = time.monotonic()
+        if timings is not None:
+            timings[name] = timings.get(name, 0.0) + max(0.0, moment - mark)
+        mark = moment
+
     # #5383: the evidence hosts past the profile's capped asset list, read from the inventory records first.
     facts = await _with_evidence_inventory(db, row, facts, profile)
+    _step("inventory_records")
     facts = await _with_cve_software(db, row, facts, profile, primary_assets, **kw)
+    _step("cve_software")
     # #4409: a bulk prefetch stops between the steps of a row too: the local work around each bounded
     # read (the resolve, the credential lookup) carried one row seconds past the read deadline.
     if _read_deadline_passed():
         return facts
     facts = await _with_threat_software(db, row, facts, profile, primary_assets, **kw)
+    _step("threat_software")
     if _read_deadline_passed():
         return facts
     facts = await _with_cve_fixes(db, row, facts, profile, primary_assets, **kw)
+    _step("cve_fixes")
     if _read_deadline_passed():
         return facts
-    return await _with_cve_scores(db, row, facts, profile, **kw)
+    facts = await _with_cve_scores(db, row, facts, profile, **kw)
+    _step("cve_scores")
+    return facts
 
 
 #: #5383: the evidence host values one signal reads from the inventory records at most, and the records answered.
@@ -1679,6 +1699,7 @@ async def _prepare_rows(
         states=states,
         row_seconds=row_seconds,
         leftover=leftover,
+        stats=stats,
     )
     if stats is not None and row_seconds is not None:
         # The marker of this fix in the pass phases: the head rows prepared, past the window or not.
@@ -1705,11 +1726,59 @@ async def _prepare_each(
     states: tuple[str, ...],
     row_seconds: float | None,
     leftover: dict[str, Any] | None = None,
+    stats: dict[str, float] | None = None,
 ) -> int:
     """:func:`_prepare_rows`' per-row reads: the first *head* rows end by *head_by*, the others by *deadline*.
 
     #6134: *leftover* as :func:`prepare_cve_reads` (the rows from the cut on, prepared from the cache only).
+
+    #6221: *stats* (when given) gets the loop's seconds by step, ``prepare_<step>``: the inventory records, each
+    OpenCTI read of :func:`_with_remote_software` and the resolve, and ``prepare_rows`` the rows it reached.
     """
+    timings: dict[str, float] = {}
+    token = _PREPARE_TIMINGS.set(timings)
+    reached = [0]
+    try:
+        return await _prepare_each_row(
+            db,
+            rows,
+            head,
+            profiles=profiles,
+            links=links,
+            release=release,
+            deadline=deadline,
+            head_by=head_by,
+            states=states,
+            row_seconds=row_seconds,
+            leftover=leftover,
+            timings=timings,
+            reached=reached,
+        )
+    finally:
+        _PREPARE_TIMINGS.reset(token)
+        if stats is not None:
+            for step, seconds in timings.items():
+                stats[f"prepare_{step}"] = round(stats.get(f"prepare_{step}", 0.0) + seconds, 3)
+            stats["prepare_rows"] = round(stats.get("prepare_rows", 0.0) + reached[0], 3)
+
+
+async def _prepare_each_row(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    head: int,
+    *,
+    profiles: dict[uuid.UUID, Any] | None,
+    links: dict[uuid.UUID, Any] | None,
+    release: bool,
+    deadline: float | None,
+    head_by: float | None,
+    states: tuple[str, ...],
+    row_seconds: float | None,
+    leftover: dict[str, Any] | None,
+    timings: dict[str, float],
+    reached: list[int],
+) -> int:
+    """The loop of :func:`_prepare_each`; *timings* gets the resolve seconds, *reached* the rows it read."""
     for index, row in enumerate(rows):
         bound = head_by if index < head else deadline
         # #4409: the deadline is read before every row; only the first row is read whatever the clock
@@ -1720,6 +1789,7 @@ async def _prepare_each(
             continue
         # gate.resolve is CPU-bound: hand the loop back between rows, a cached read never suspends (#2900).
         await asyncio.sleep(0)
+        reached[0] += 1
         try:
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
@@ -1744,7 +1814,11 @@ async def _prepare_each(
                 # #4409 third reopen: the resolve the decision runs on the facts read (a fixed version included)
                 # is started here, inside the prefetch bound, so the decision step finds it done.
                 if isinstance(read, gate.SignalFacts) and read is not facts and not _read_deadline_passed():
-                    await resolve_off_loop(profile, read, primary_assets)
+                    resolving = time.monotonic()
+                    try:
+                        await resolve_off_loop(profile, read, primary_assets)
+                    finally:
+                        timings["resolve"] = timings.get("resolve", 0.0) + time.monotonic() - resolving
         except ReadDeadlinePassedError:
             # #4409 reopen: a resolve met the read deadline: the row is not prepared (the check below).
             pass
@@ -2530,18 +2604,22 @@ async def evaluate(
     row.state = decision.state
     row.decision = decision.record
     mark_gate_attempt(row, at)
-    # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
-    if row.state == "watchlist":
-        from app.services import ctem_case_loop
+    # #6221: the joins below read the open cases per row; their seconds are named (``join``), never left untimed.
+    try:
+        # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
+        if row.state == "watchlist":
+            from app.services import ctem_case_loop
 
-        if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
-            return None
-    # #5178: PIR desk hits on a threat join its open case even when no asset resolved (accounts, IPs).
-    if row.state in ("to_validate", "watchlist"):
-        from app.services import ctem_case_loop
+            if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
+                return None
+        # #5178: PIR desk hits on a threat join its open case even when no asset resolved (accounts, IPs).
+        if row.state in ("to_validate", "watchlist"):
+            from app.services import ctem_case_loop
 
-        if await ctem_case_loop.join_threat_hits(db, row, events=events, now=at) is not None:
-            return None
+            if await ctem_case_loop.join_threat_hits(db, row, events=events, now=at) is not None:
+                return None
+    finally:
+        _step("join")
     after = signals.verdict_of(row.state)
     if events is not None and before is not None and after is not None and after != before:
         events.add(
@@ -2645,7 +2723,7 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 
 
 #: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
-_EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory")
+_EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory", "join")
 
 
 async def _decide_and_open(
@@ -3287,6 +3365,8 @@ async def _decide_again(
         decide_by = min(max(deadline, mark + DECIDE_FLOOR_SECONDS), deadline + 2 * DECIDE_FLOOR_SECONDS)
     # #4409 third reopen: the rows the decision step got and the slowest row's seconds by step, in the outcome.
     slowest: dict[str, float] = {}
+    # #6221: every decided row's seconds by step, in the pass phases (``decide_<step>``).
+    sums: dict[str, float] | None = {} if phases is not None else None
     cut = [] if cut is None else cut
     bound_cut: list[tuple[Any, Any]] = []
     try:
@@ -3307,6 +3387,7 @@ async def _decide_again(
             row_seconds=row_seconds,
             cut=cut,
             bound_cut=bound_cut,
+            sums=sums,
         )
         if new_lane:
             _keep_recheck_attempts(rows, attempts, aged_ids)
@@ -3333,6 +3414,8 @@ async def _decide_again(
                 phases[step] = round(phases.get(step, 0.0) + seconds, 3)
             phases["rows_prepared"] = phases.get("rows_prepared", 0) + len(rows)
             phases["rows_decided"] = phases.get("rows_decided", 0) + _decided(counts)
+            for step, seconds in (sums or {}).items():
+                phases[f"decide_{step}"] = round(phases.get(f"decide_{step}", 0.0) + seconds, 3)
             if slowest and slowest.get("total", 0.0) > phases.get("slowest_row", 0.0):
                 for step in [key for key in phases if key.startswith("slowest_row_")]:
                     del phases[step]
@@ -3371,8 +3454,11 @@ async def _decide_rows(
     row_seconds: float | None = None,
     cut: list[tuple[Any, Any]] | None = None,
     bound_cut: list[tuple[Any, Any]] | None = None,
+    sums: dict[str, float] | None = None,
 ) -> None:
     """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
+
+    #6221: *sums* (when given) gets every row's seconds by step of :func:`evaluate`, not only the slowest row's.
 
     #4409: *deadline* (the decision bound, the decide floor included) bounds the decisions and the
     OpenCRQ read alike: a read that needs more is cut, never cached, and its rows wait for the next pass.
@@ -3475,6 +3561,9 @@ async def _decide_rows(
         finally:
             _EVALUATE_TIMINGS.reset(token)
             took = round(time.monotonic() - started, 3)
+            if sums is not None:
+                for step, seconds in timings.items():
+                    sums[step] = sums.get(step, 0.0) + seconds
             if slowest is not None and took >= slowest.get("total", -1.0):
                 slowest.clear()
                 slowest.update(timings)
