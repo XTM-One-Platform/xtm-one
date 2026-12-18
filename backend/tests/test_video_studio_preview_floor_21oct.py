@@ -24,6 +24,7 @@ Three gaps of the 21 Oct 2026 sweep, and the loop that kept producing them:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -57,6 +58,10 @@ _GIB = 1 << 30
 UHD = (3840, 2160)
 #: The 7 s scene of the sweep, previewed at 1080p30 with its screen insert: 210 frames.
 SCENE_FRAMES = 210
+#: The 2160p page peak of the sweep's worker (the 13 Nov 2026 record): its ultra render drawn on 3 pages of its 16 GiB.
+#: Pinned, so a re-measured ``render_page_peak.json`` moves the layout the product reads, never the scenario here.
+SWEEP_PAGE_PEAK = 4574473885
+SWEEP_ULTRA_PAGES = 3
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +79,9 @@ def _worker(monkeypatch):
     monkeypatch.setattr(resources, "memory_limit", lambda: 24 * _GIB)
     monkeypatch.setattr(resources, "host_memory", lambda: None)
     monkeypatch.setattr(resources, "cpu_budget", lambda: 8)
+    measured = render_preflight.page_peaks()
+    pinned = tuple(dataclasses.replace(peak, peak=SWEEP_PAGE_PEAK) for peak in measured)
+    monkeypatch.setattr(render_preflight, "page_peaks", lambda: pinned)
 
 
 def _ultra_in_flight() -> render_process._Attempt:
@@ -85,6 +93,10 @@ def _ultra_in_flight() -> render_process._Attempt:
     inserts = render_preflight.page_peak(UHD, "slow").inserts
     drawn = render_preflight.layout(UHD, x264_preset="slow", ceiling=room, cpus=8, inserts=inserts)
     render_process._holding(attempt)(render_preflight.layout_event(drawn, UHD, x264_preset="slow", inserts=inserts))
+    # The scenario these tests describe: fewer pages leave room for both previews, and a held preview never returns.
+    assert attempt.pages == SWEEP_ULTRA_PAGES, (
+        f"the sweep's render is on {SWEEP_ULTRA_PAGES} pages, not {attempt.pages}"
+    )
     return attempt
 
 
