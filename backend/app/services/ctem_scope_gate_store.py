@@ -1638,6 +1638,12 @@ async def _prepare_rows(
     # the rows a 4-6 s read would have left to the one-by-one loop below are read together here; the loop stays
     # sequential because it shares the pass's session (#1953), and reads the head's answers from the cache.
     # #6134: the new-signal recheck takes the same bound, on its own lane.
+    if lane == BULK_LANE_NEW:
+        # #6207: the CVE software and scores the bulk read left unanswered are read for every row together, on one
+        # client, before the one-by-one loop below, which then finds them in the cache instead of reading each.
+        await _prefetch_row_cves(
+            db, rows, profiles=profiles, release=release, deadline=deadline, states=states, stats=stats
+        )
     head = rows if bounded is None else rows[: prefetch_row_bound(len(rows), deadline, lane=bounded)]
     if stats is not None and bounded is not None:
         stats["rows_bulk"] = round(stats.get("rows_bulk", 0.0) + len(head), 3)
@@ -2306,6 +2312,88 @@ async def _prefetch_rows_bulk(
     finally:
         stats["row_elapsed"] = round(stats.get("row_elapsed", 0.0) + time.monotonic() - started, 3)
         stats["row_io"] = round(stats.get("row_io", 0.0) + io[0], 3)
+
+
+async def _prefetch_row_cves(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    *,
+    profiles: dict[uuid.UUID, Any] | None,
+    release: bool,
+    deadline: float | None,
+    states: tuple[str, ...],
+    stats: dict[str, float] | None = None,
+) -> int:
+    """#6207: the CVE software and scores of *rows* the cache misses, read together; never raises.
+
+    On a backlog each 25-row batch spent 13-20 s in the one-by-one loop of :func:`_prepare_rows`: a row whose CVE
+    the bulk read left unanswered read its software and scores itself, one credential lookup and one client each,
+    one row after the other. Here those keys are gathered first and read per reader with one credential lookup
+    and one client, :data:`ctem_cve_software.BULK_READ_CONCURRENCY` at a time
+    (:func:`ctem_cve_software.reads_with_access`), within :data:`BULK_READ_SHARE` of the window left. Each answer
+    lands under the key :func:`_with_cve_software` and :func:`_with_cve_scores` read, a failure under its
+    ``failed`` key (the loop reuses it, one timeout per key and pass); a key the window cut stays unread and its
+    row reads it itself, as before. The session is never used while the reads are in flight (#1953). Answers the
+    number of keys seeded; *stats* gets ``row_cves_read`` and ``row_cves_seeded``.
+    """
+    from app.services import ctem_cve_software
+
+    stats = {} if stats is None else stats
+    try:
+        fallback = _session_hit(db, ("fallback_reader",))
+        wanted: dict[Any, dict[tuple[Any, ...], ctem_cve_software.Read]] = {}
+        for row in rows:
+            if row.state not in states:
+                continue
+            facts = facts_of(row)
+            if not isinstance(facts, gate.SignalFacts):
+                continue
+            reader = scenario_reader(row, fallback)
+            if reader is None:
+                continue
+            cves = gate.matched_cve_ids(facts)
+            key = ("cve_software", reader, tuple(cves))
+            if cves and _software_hit(db, key) is None:
+                wanted.setdefault(reader, {})[key] = partial(
+                    _cve_list_read, ctem_cve_software.read_cve_software, list(cves)
+                )
+            profile = (profiles or {}).get(row.organization_id)
+            scored = _needs_scores(profile, facts) if profile is not None else []
+            key = ("cve_scores", reader, tuple(scored))
+            if scored and _software_hit(db, key) is None:
+                wanted.setdefault(reader, {})[key] = partial(
+                    _cve_list_read, ctem_cve_software.read_cve_scores, list(scored)
+                )
+        if not wanted:
+            return 0
+        window = None
+        if deadline is not None:
+            window = time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
+        found: dict[tuple[Any, ...], Any] = {}
+        with ctem_cve_software.read_deadline(window):
+            for reader, reads in wanted.items():
+                found.update(await ctem_cve_software.reads_with_access(db, reader, reads, release=release, stats=stats))
+        seeded = 0
+        for key, answer in found.items():
+            if key[0] == "cve_software":
+                done = (tuple(answer), gate.LOOKUP_READ) if answer is not None else None
+                seeded += _seed_read(db, key, done, ((), ctem_cve_software.LOOKUP_FAILED))
+            else:
+                done = (answer, gate.LOOKUP_READ) if answer is not None else None
+                seeded += _seed_read(db, key, done, ((None, None, False), ctem_cve_software.LOOKUP_FAILED))
+        stats["row_cves_read"] = round(stats.get("row_cves_read", 0.0) + sum(len(r) for r in wanted.values()), 3)
+        stats["row_cves_seeded"] = round(stats.get("row_cves_seeded", 0.0) + seeded, 3)
+        return seeded
+    except Exception:
+        logger.warning("CTEM scope gate: row CVE prefetch not taken", exc_info=True)
+        return 0
+
+
+def _cve_list_read(read: Any, cves: list[str], client: Any, base_url: str, headers: dict[str, str]) -> Any:
+    """#6207: one CVE list's software or scores read on a shared client (:func:`_prefetch_row_cves`)."""
+    from app.services.ctem_cve_software import MAX_CVES
+
+    return read(client, base_url, headers, cves[:MAX_CVES])
 
 
 def _threat_read(module: Any, threat_id: str, client: Any, base_url: str, headers: dict[str, str]) -> Any:
@@ -3134,11 +3222,20 @@ async def _decide_again(
             profiles[org] = await _session_cached(db, ("profile", org), partial(_profile, db, org))
             links[org] = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
     _lap("profile")
+    # #6207: on the new-signal lane a row past its age bound (:func:`recheck_aged`) takes no read: it is decided
+    # first, on what the session holds, and never rotated again; the attempts of every row are kept for its record.
+    new_lane = rotate and lane == BULK_LANE_NEW
+    attempts = {id(row): recheck_attempts(row) for row in rows} if new_lane else {}
+    aged = [row for row in rows if recheck_aged(row, at)] if new_lane else []
+    aged_ids = {id(row) for row in aged}
+    total = len(rows)
+    if aged:
+        rows = [row for row in rows if id(row) not in aged_ids]
     if not prefetched:
         # #3044: the reads stop with time left to decide; only the rows prepared are decided, the rest
         # are deferred, so a slow OpenCTI never leaves a pass that decided nothing (every row deferred).
         # #4524 slice 5: a large batch keeps 0.1 s a row to decide what it prepares, never only the fixed reserve.
-        until = None if deadline is None else deadline - decide_reserve(len(rows), deadline - time.monotonic())
+        until = None if deadline is None else deadline - decide_reserve(total, deadline - time.monotonic())
         # #4409 fifth reopen: the bulk CVE read's figures go into the pass phases (``bulk_*``).
         bulk: dict[str, float] = {}
         # #5972: the lookup retry bounds each row's reads by its row limit, as it bounds each decision.
@@ -3160,7 +3257,10 @@ async def _decide_again(
             if left:
                 counts["deferred"] = len(left)
                 if rotate and any(row is stop for row in left):
-                    mark_gate_attempt(stop, at)
+                    if new_lane:
+                        rotate_new(stop, at)
+                    else:
+                        mark_gate_attempt(stop, at)
             if phases is not None:
                 # #6134: the rows the cache prepared past the row the reads stopped at, in the pass outcome.
                 phases["rows_from_cache"] = phases.get("rows_from_cache", 0) + len(rows) - leftover["cut"] - len(left)
@@ -3172,6 +3272,10 @@ async def _decide_again(
                 mark_gate_attempt(rows[prepared], at)
             rows = rows[:prepared]
     _lap("prefetch")
+    if aged:
+        rows = aged + rows
+        if phases is not None:
+            phases["rows_aged"] = phases.get("rows_aged", 0) + len(aged)
     # #4409: the rows prepared are decided even when the prefetch ran into the pass deadline (one
     # row's local work around its bounded reads can carry it past its own stop): the decision step
     # keeps at least DECIDE_FLOOR_SECONDS, so the reads already taken are never thrown away with
@@ -3204,6 +3308,8 @@ async def _decide_again(
             cut=cut,
             bound_cut=bound_cut,
         )
+        if new_lane:
+            _keep_recheck_attempts(rows, attempts, aged_ids)
         if rotate:
             # #5988: no row decided: the rows the decision bound cut after a real try are charged and rotated too.
             if not _decided(counts):
@@ -3215,7 +3321,11 @@ async def _decide_again(
             for row in rows:
                 # the gate never decides ``new``: a row still there was deferred
                 if id(row) not in held and row.state == "new":
-                    mark_gate_attempt(row, at)
+                    if not new_lane:
+                        mark_gate_attempt(row, at)
+                    elif id(row) not in aged_ids:
+                        # #6207: an aged row keeps its place (and its old clock), so the next pass takes it first.
+                        rotate_new(row, at)
     finally:
         _lap("decide")
         if phases is not None:
@@ -3472,6 +3582,97 @@ def mark_gate_attempt(row: Any, at: datetime) -> None:
     row.gate_attempted_at = at
 
 
+#: #6207: the rotations a ``new`` row takes on the new-signal recheck before it is decided on what it has.
+RECHECK_NEW_ATTEMPTS_MAX = 6
+#: #6207: past the grace, the most a ``new`` row waits from its record time before it is decided on what it has.
+RECHECK_NEW_MAX_AGE = timedelta(hours=2)
+
+
+def recheck_attempts(row: Any) -> int:
+    """#6207: how many times the new-signal recheck rotated *row* undecided (kept on its pending decision)."""
+    record = getattr(row, "decision", None)
+    count = record.get("recheck_attempts") if isinstance(record, dict) else None
+    return count if isinstance(count, int) and count > 0 else 0
+
+
+def recheck_aged(row: Any, at: datetime, grace: timedelta = UNDECIDED_GRACE) -> bool:
+    """#6207: whether *row* is past its age bound: :data:`RECHECK_NEW_ATTEMPTS_MAX` rotations, or recorded
+    :data:`RECHECK_NEW_MAX_AGE` past *grace* ago. Such a row is decided on what the session holds, never rotated."""
+    if recheck_attempts(row) >= RECHECK_NEW_ATTEMPTS_MAX:
+        return True
+    recorded = getattr(row, "created_at", None)
+    return isinstance(recorded, datetime) and at - recorded >= grace + RECHECK_NEW_MAX_AGE
+
+
+def rotate_new(row: Any, at: datetime) -> None:
+    """#6207: *row* left ``new`` by the new-signal recheck: rotated (:func:`mark_gate_attempt`), its attempt counted.
+
+    The count lives on the row's pending decision (``recheck_attempts``, ``recheck_rotated_at``): a ``new`` row
+    holds no gate decision, and a row a case delete released starts again from none.
+    """
+    record = dict(row.decision) if isinstance(getattr(row, "decision", None), dict) else {}
+    record["recheck_attempts"] = recheck_attempts(row) + 1
+    record["recheck_rotated_at"] = at.isoformat()
+    row.decision = record
+    mark_gate_attempt(row, at)
+
+
+def _keep_recheck_attempts(rows: list[Any], attempts: dict[int, int], aged: set[int]) -> None:
+    """#6207: the rows the new-signal recheck decided keep their rotations on their decision.
+
+    A row rotated before, decided ``incomplete`` or past its age bound carries ``recheck_attempts`` (this attempt
+    included); an aged row also carries ``recheck_aged``. An aged row takes no read: a read it needed and the
+    session misses leaves its decision ``incomplete`` (the gate's own rule, #2542), and the lookup retry
+    (:func:`recheck_lookup_failed`) takes it again on its own bounds.
+    """
+    for row in rows:
+        record = row.decision if row.state != "new" else None
+        if not isinstance(record, dict):
+            continue
+        before = attempts.get(id(row), 0)
+        if not (before or record.get("incomplete") or id(row) in aged):
+            continue
+        record = dict(record)
+        if id(row) in aged:
+            record["recheck_aged"] = True
+        record["recheck_attempts"] = before + 1
+        row.decision = record
+
+
+#: #6207: the places of a backlog batch :func:`recheck_new` keeps for the rows past the age bound, oldest first.
+RECHECK_NEW_AGED_ROWS = 5
+
+
+async def _aged_new_rows(db: AsyncSession, at: datetime, grace: timedelta, limit: int) -> list[CtemSignal]:
+    """#6207: up to *limit* ``new`` rows recorded :data:`RECHECK_NEW_MAX_AGE` past *grace* ago, oldest first.
+
+    Read in a savepoint: a failed read answers none, and the batch is selected on the recheck clock alone, as before.
+    """
+    if limit <= 0:
+        return []
+    try:
+        async with db.begin_nested():
+            return list(
+                (
+                    await db.execute(
+                        select(CtemSignal)
+                        .where(
+                            CtemSignal.state == "new",
+                            recheck_clock() < at - grace,
+                            CtemSignal.created_at < at - grace - RECHECK_NEW_MAX_AGE,
+                        )
+                        .order_by(CtemSignal.created_at)
+                        .limit(limit)
+                    )
+                ).scalars()
+            )
+    except Exception as exc:
+        if session_unusable(exc):
+            raise
+        logger.debug("CTEM new-signal recheck: aged rows not read", exc_info=True)
+        return []
+
+
 async def count_new_backlog(
     db: AsyncSession,
     *,
@@ -3545,16 +3746,15 @@ async def recheck_new(
     reads the cache holds.
     """
     at = now or datetime.now(UTC)
-    rows = list(
-        (
-            await db.execute(
-                select(CtemSignal)
-                .where(CtemSignal.state == "new", recheck_clock() < at - grace)
-                .order_by(recheck_clock())
-                .limit(max(1, int(batch)))
-            )
-        ).scalars()
-    )
+    size = max(1, int(batch))
+    # #6207: on a backlog the oldest rows by record time past the age bound take the first places of the batch: a
+    # row rotated behind a backlog of thousands would otherwise reach its age bound and still wait for its turn.
+    rows = await _aged_new_rows(db, at, grace, min(RECHECK_NEW_AGED_ROWS, size)) if new_backlog_high() else []
+    picked = select(CtemSignal).where(CtemSignal.state == "new", recheck_clock() < at - grace)
+    if rows:
+        picked = picked.where(CtemSignal.id.notin_([row.id for row in rows]))
+    if size > len(rows):
+        rows += list((await db.execute(picked.order_by(recheck_clock()).limit(size - len(rows)))).scalars())
     # #4409: rotate: the rows reached but left ``new`` move behind the backlog, never selected again first.
     if progress is None:
         return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, rotate=True, lane=BULK_LANE_NEW)
