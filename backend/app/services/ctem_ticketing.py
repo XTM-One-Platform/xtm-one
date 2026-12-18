@@ -3011,8 +3011,18 @@ SYNC_COMMIT_MARGIN = 2.0
 #: #5415: the Redis key of the scheduled pass's cursor: the id of the last case it committed.
 SYNC_CURSOR_KEY = "ctem:ticketing:sync:cursor"
 
-#: #5415: a managed ticket of an open case not pulled for this many cadences reads stale (``out_of_date``).
-STALE_CADENCES = 3
+#: #5415: the floor of the read-overdue threshold, in cadences: an open case's managed ticket is never
+#: read overdue sooner (one pass making the whole lap keeps the #5415 behaviour).
+READ_OVERDUE_CADENCES = 3
+
+#: #6227: the margin over the last complete lap, in cadences, before a ticket not read reads overdue.
+LAP_MARGIN_CADENCES = 2
+
+#: #6227: the Redis key of the scheduled pass's lap: when the running lap started, how long the last one took.
+SYNC_LAP_KEY = "ctem:ticketing:sync:lap"
+
+#: #6227: how long a process keeps the lap it read before reading it again (the case views read it).
+LAP_CACHE_SECONDS = 30.0
 
 
 #: The cadence of the ticketing pass when ``CTEM_TICKETING_SYNC_SECONDS`` is not set.
@@ -3075,6 +3085,93 @@ async def write_sync_cursor(case_id: uuid.UUID | None) -> None:
             await client.set(SYNC_CURSOR_KEY, str(case_id))
     except Exception:  # no Redis: the next pass starts from the first case
         logger.debug("CTEM ticketing sync cursor not written", exc_info=True)
+
+
+@dataclass(frozen=True)
+class SyncLap:
+    """#6227: the lap of the scheduled pass: one walk over every ticketed case, one or several passes long."""
+
+    #: When the running lap started (the start of the pass that began it), None before the first pass.
+    started_at: datetime | None = None
+    #: How long the last complete lap took, None until one completed.
+    last_seconds: float | None = None
+
+
+async def read_sync_lap() -> SyncLap | None:
+    """#6227: the lap the scheduled pass recorded, None without Redis or before its first pass."""
+    import json
+
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        value = await client.get(SYNC_LAP_KEY)
+    except Exception:  # no Redis: the read-overdue threshold falls back to its floor
+        return None
+    if not value:
+        return None
+    try:
+        data = json.loads(value.decode() if isinstance(value, bytes) else str(value))
+        last = data.get("last_seconds")
+        return SyncLap(
+            started_at=_when(data["started_at"]) if data.get("started_at") else None,
+            last_seconds=float(last) if last is not None else None,
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+async def write_sync_lap(lap: SyncLap) -> None:
+    """#6227: record the lap of the scheduled pass for the case views of every process."""
+    import json
+
+    payload = {
+        "started_at": lap.started_at.isoformat() if lap.started_at else None,
+        "last_seconds": lap.last_seconds,
+    }
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.set(SYNC_LAP_KEY, json.dumps(payload))
+    except Exception:  # no Redis: the views keep the floor threshold
+        logger.debug("CTEM ticketing sync lap not written", exc_info=True)
+
+
+def next_lap(lap: SyncLap | None, now: datetime, *, ended: bool) -> SyncLap | None:
+    """#6227: the lap after a pass started at *now* (pure); None when nothing changes.
+
+    The first pass starts a lap; a pass that ended a lap (one pass walked every ticketed case, or the walk
+    wrapped to the first cases) records how long the lap took and starts the next one at *now*.
+    """
+    if lap is None or lap.started_at is None:
+        return SyncLap(started_at=now, last_seconds=None)
+    if not ended:
+        return None
+    return SyncLap(started_at=now, last_seconds=max(0.0, (now - lap.started_at).total_seconds()))
+
+
+@dataclass
+class _LapCache:
+    read_at: float = 0.0
+    lap: SyncLap | None = None
+
+
+_lap_cache = _LapCache()
+
+
+async def refresh_sync_lap() -> SyncLap | None:
+    """#6227: the pass's lap for this process's case views, read from Redis at most every :data:`LAP_CACHE_SECONDS`."""
+    if _lap_cache.read_at and time.monotonic() - _lap_cache.read_at < LAP_CACHE_SECONDS:
+        return _lap_cache.lap
+    _lap_cache.lap = await read_sync_lap()
+    _lap_cache.read_at = time.monotonic()
+    return _lap_cache.lap
+
+
+def cached_sync_lap() -> SyncLap | None:
+    """#6227: the lap :func:`refresh_sync_lap` last read in this process, None when it never did."""
+    return _lap_cache.lap
 
 
 async def _sync_batch(db: AsyncSession, organization_id: Any, after: uuid.UUID | None) -> list[CtemCase]:
@@ -3173,12 +3270,18 @@ async def sync_cases(
     if default is not None:
         adapters[(default.id, "")] = adapter
     counts.update(walked=0, skipped_no_ticket=0)
-    cases = await _sync_batch(db, row.organization_id, await read_sync_cursor() if commit_each else None)
+    cursor = await read_sync_cursor() if commit_each else None
+    # #6227: the lap this pass belongs to; a walk that reaches a case at or before the cursor wrapped: a lap ended.
+    lap = await read_sync_lap() if commit_each else None
+    wrapped = False
+    cases = await _sync_batch(db, row.organization_id, cursor)
     for index, case in enumerate(cases):
         if deadline is not None and _monotonic() >= deadline:
             counts["deferred"] = len(cases) - index
             break
         counts["walked"] += 1
+        if cursor is not None and case.id <= cursor:
+            wrapped = True
         if not has_sync_work(case, now, adopt=not routed):
             # #5456: a retired or detached ticket only, or a creation retry not due yet: no routing, no adapter.
             counts["skipped_no_ticket"] += 1
@@ -3215,7 +3318,11 @@ async def sync_cases(
             await case_loop.publish_pending(events)
             await write_sync_cursor(case.id)
     # #5456: a batch shorter than SYNC_BATCH walked to its end holds every ticketed case: one pass made the lap.
-    counts["lap_complete"] = int(len(cases) < SYNC_BATCH and not counts["deferred"])
+    counts["lap_complete"] = int((len(cases) < SYNC_BATCH and not counts["deferred"]) or wrapped)
+    if commit_each:
+        advanced = next_lap(lap, now, ended=bool(counts["lap_complete"]))
+        if advanced is not None:
+            await write_sync_lap(advanced)
     counts["pass_ms"] = int((time.monotonic() - started) * 1000)
     return counts
 
@@ -3241,26 +3348,55 @@ def has_sync_work(case: CtemCase, now: datetime, *, adopt: bool = False) -> bool
     return False
 
 
-def stale_after() -> timedelta:
-    """#5415: how old the last pull of an open case's ticket may be before it reads stale."""
-    return timedelta(seconds=STALE_CADENCES * sync_seconds())
+def read_overdue_after(lap: SyncLap | None, now: datetime) -> timedelta:
+    """#6227: how old the last read of an open case's ticket may be before it reads overdue.
+
+    The pass reads each ticketed case once per lap, and a lap may last many passes: the threshold is the last
+    complete lap plus :data:`LAP_MARGIN_CADENCES` cadences, never under :data:`READ_OVERDUE_CADENCES` cadences
+    (a lap of one pass keeps the #5415 threshold). Before a lap completed, the running lap stands for it.
+    """
+    floor = timedelta(seconds=READ_OVERDUE_CADENCES * sync_seconds())
+    margin = timedelta(seconds=LAP_MARGIN_CADENCES * sync_seconds())
+    if lap is None:
+        return floor
+    if lap.last_seconds is not None:
+        return max(floor, timedelta(seconds=lap.last_seconds) + margin)
+    if lap.started_at is not None:
+        return max(floor, (now - lap.started_at) + margin)
+    return floor
 
 
-def with_staleness(case: CtemCase, now: datetime | None = None) -> list[dict[str, Any]]:
-    """The tickets of *case* as a reader sees them (#5415): a managed ticket ``in_sync`` on an open case whose
-    last pull (``sync.since``) is older than :func:`stale_after` reads ``out_of_date`` with ``stale``, its since
-    kept, so the case never says in sync on a status the pass has not read for several cadences."""
+#: #6227: :func:`with_read_age` reads the lap this process cached when no lap is given.
+_CACHED_LAP = SyncLap()
+
+
+def with_read_age(
+    case: CtemCase, now: datetime | None = None, lap: SyncLap | None = _CACHED_LAP
+) -> list[dict[str, Any]]:
+    """The tickets of *case* as a reader sees them (#5415, #6227).
+
+    A managed ticket ``in_sync`` on an open case that the pass did not read in its running lap and whose last
+    read (``sync.since``) is older than :func:`read_overdue_after` reads ``out_of_date`` with ``read_overdue``
+    true, its since kept: a full lap passed without reading it. A ticket read within the lap stays ``in_sync``.
+    A read that failed is stored ``out_of_date`` with its ``error`` and ``fix_code`` and never carries
+    ``read_overdue``, so a late read and a failed read stay apart. *lap* defaults to the one this process
+    last read (:func:`refresh_sync_lap`); None reads the floor threshold. The stored record is never changed.
+    """
     tickets = [dict(t) if isinstance(t, dict) else t for t in (case.tickets or [])]
     if case.state not in OPEN_STATES:
         return tickets
-    limit = (now or datetime.now(UTC)) - stale_after()
+    now = now or datetime.now(UTC)
+    lap = cached_sync_lap() if lap is _CACHED_LAP else lap
+    limit = now - read_overdue_after(lap, now)
     for ticket in tickets:
         if not isinstance(ticket, dict) or is_retired(ticket) or is_detached(ticket):
             continue
         sync = ticket.get("sync") or {}
         pulled = _when(sync.get("since")) if sync.get("state") == "in_sync" else None
-        if pulled is not None and pulled < limit:
-            ticket["sync"] = {**sync, "state": "out_of_date", "stale": True}
+        if pulled is None or (lap is not None and lap.started_at is not None and pulled >= lap.started_at):
+            continue
+        if pulled < limit:
+            ticket["sync"] = {**sync, "state": "out_of_date", "read_overdue": True}
     return tickets
 
 
