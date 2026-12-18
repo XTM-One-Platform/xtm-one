@@ -92,6 +92,22 @@ def removal_ask(
     removed, kept = change_label(newer, changes), change_label(first, changes)
     techniques = ", ".join(duplicate.get("techniques") or [])
     scope = duplicate.get("scope") or "tenant-wide"
+    uncovered = ", ".join(duplicate.get("uncovered") or [])
+    if uncovered:
+        coverage = (
+            f"Removing the newer one drops the detection of {uncovered}, which {kept} does not cover: keep both, "
+            "or deploy that coverage first."
+        )
+        apply_effect = (
+            f"{removed} is removed through its security platform with its recorded rollback and read back; {kept} "
+            f"stays deployed and {uncovered} is no longer detected."
+        )
+    else:
+        coverage = "Removing the newer one keeps the coverage."
+        apply_effect = (
+            f"{removed} is removed through its security platform with its recorded rollback and read back; {kept} "
+            "stays deployed."
+        )
     question = fit(f"Remove the duplicate detection change {removed}, which repeats {kept}?", 500)
     title = fit(f"Production change: remove the duplicate detection change {removed}", 200)
     ask = {
@@ -99,14 +115,13 @@ def removal_ask(
         "context": gap_ask_context(
             case_title,
             f"Two deployed detection changes overlap on {techniques} ({scope}): {removed} duplicates {kept}, so "
-            "every detection alerts twice and has two rollback paths. Removing the newer one keeps the coverage.",
+            f"every detection alerts twice and has two rollback paths. {coverage}",
         ),
         "options": [
             {
                 "key": APPLY,
                 "label": "Remove the duplicate",
-                "effect": f"{removed} is removed through its security platform with its recorded rollback and read "
-                f"back; {kept} stays deployed.",
+                "effect": apply_effect,
             },
             {
                 "key": KEEP_BOTH,
@@ -116,7 +131,7 @@ def removal_ask(
             },
             {"key": DECLINED, "label": "Declined", "effect": "Nothing is removed."},
         ],
-        "recommendation": APPLY,
+        "recommendation": KEEP_BOTH if uncovered else APPLY,
     }
     body = [
         f"Production change: remove the duplicate detection change {removed} (event "
@@ -125,6 +140,11 @@ def removal_ask(
         f"It duplicates {kept} (event {first.get('event_id') or 'unknown'}, ids "
         f"{', '.join(map(str, first.get('ids') or [])) or 'none'}) on {techniques} ({scope}).",
         f"Rollback of the change to remove, as recorded: {newer.get('rollback') or 'none recorded'}.",
+        *(
+            [f"Partial duplicate: {removed} alone covers {uncovered}; removing it drops that detection."]
+            if uncovered
+            else []
+        ),
         "Answered apply: remove it through the member holding its platform with that rollback, read it back and "
         "note the result on this item; keep_both or declined: note it, nothing to change. This decision opens no "
         "gap: answering, folding or re-filing a gap or a validation gate of the case never ends it.",
@@ -145,6 +165,53 @@ def removal_payload(
         "ctem_case_id": entry["case_id"],
         "changes": [entry],
     }
+
+
+async def removal_states(db: Any, events: list[Any]) -> dict[str, str]:
+    """The state of the removal decision of each duplicate change of a case, by its event id (#6111).
+
+    ``open`` for a decision not finished yet, ``decided`` for a done or cancelled one; a duplicate with no
+    decision (overlap recorded before #6111, a filing that failed or was cut at :data:`MAX_REMOVALS`) is
+    absent, so the validation card never claims a production change that does not exist. Raises on a
+    database error: the caller keeps the card without the lead.
+    """
+    from sqlalchemy import select
+
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_cases_view import (
+        REMOVAL_DECIDED,
+        REMOVAL_OPEN,
+        applied_detection_changes_of,
+        overlap_duplicates,
+    )
+
+    wanted: dict[str, str] = {}
+    for duplicate in overlap_duplicates(applied_detection_changes_of(events)):
+        event_id = str(duplicate["newer"].get("event_id") or "")
+        key = removal_key(duplicate)
+        if event_id and key:
+            wanted[event_id] = key
+    if not wanted:
+        return {}
+    rows = (
+        await db.execute(
+            select(WorkItem.correlation_key, WorkItem.status, WorkItem.payload).where(
+                WorkItem.correlation_key.in_(sorted(set(wanted.values())))
+            )
+        )
+    ).all()
+    out: dict[str, str] = {}
+    for event_id, key in wanted.items():
+        for row_key, status, payload in rows:
+            changes = (payload or {}).get("changes") if isinstance(payload, dict) else None
+            if row_key != key or not any(
+                isinstance(c, dict) and str(c.get("remove_event_id") or "") == event_id for c in changes or []
+            ):
+                continue
+            state = REMOVAL_DECIDED if status in WORK_ITEM_TERMINAL_STATUSES else REMOVAL_OPEN
+            if out.get(event_id) != REMOVAL_OPEN:
+                out[event_id] = state
+    return out
 
 
 async def _decided_before(key: str, event_id: object) -> bool:
@@ -259,4 +326,5 @@ __all__ = [
     "removal_key",
     "removal_payload",
     "removal_rule",
+    "removal_states",
 ]

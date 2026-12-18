@@ -1954,11 +1954,38 @@ def overlapping_changes(changes: list[dict[str, Any]]) -> list[list[dict[str, An
     return [group["changes"] for group in overlap_groups(changes)]
 
 
+def _uncovered_by_older(change: Mapping[str, Any], changes: list[dict[str, Any]]) -> list[str]:
+    """The techniques of *change* no older change of *changes* covers on its scope (#6111). Pure.
+
+    An older change covers a technique when it names it or its parent, on the same asset scope or
+    tenant-wide. Removing *change* drops the detection of what this returns.
+    """
+    identity = _change_identity(change)
+    older: list[dict[str, Any]] = []
+    for candidate in changes:
+        if _change_identity(candidate) == identity:
+            break
+        older.append(candidate)
+    scope = str(change.get("asset") or "").strip().lower()
+    out: list[str] = []
+    for technique in change.get("techniques") or []:
+        covered = any(
+            str(o.get("asset") or "").strip().lower() in ("", scope)
+            and any(t == technique or technique.startswith(f"{t}.") for t in o.get("techniques") or [])
+            for o in older
+        )
+        if not covered:
+            out.append(technique)
+    return out
+
+
 def overlap_duplicates(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The deployed changes that duplicate an older one, once each (#6111). Pure.
 
-    ``{newer, first, techniques, scope}``: *newer* a later member of an overlap group, *first* that
-    group's oldest change, the techniques and scope of the first group naming it.
+    ``{newer, first, techniques, scope, uncovered}``: *newer* a later member of an overlap group, *first*
+    that group's oldest change, the techniques and scope of the first group naming it, and the techniques
+    of *newer* no older change covers (``[]`` when it is a full duplicate): removing a partial duplicate
+    drops their detection.
     """
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
@@ -1969,7 +1996,15 @@ def overlap_duplicates(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if identity in seen or identity == _change_identity(first):
                 continue
             seen.add(identity)
-            out.append({"newer": newer, "first": first, "techniques": group["techniques"], "scope": group["scope"]})
+            out.append(
+                {
+                    "newer": newer,
+                    "first": first,
+                    "techniques": group["techniques"],
+                    "scope": group["scope"],
+                    "uncovered": _uncovered_by_older(newer, changes),
+                }
+            )
     return out
 
 
@@ -2001,12 +2036,19 @@ def change_label(change: Mapping[str, Any], changes: list[dict[str, Any]] | None
 _OVERLAP_GROUPS_SHOWN = 3
 
 
-def overlap_sentence(events: list[CtemCaseEvent]) -> str:
+#: The state of a duplicate's removal decision (``ctem_overlap_removal.removal_states``).
+REMOVAL_OPEN = "open"
+REMOVAL_DECIDED = "decided"
+
+
+def overlap_sentence(events: list[CtemCaseEvent], removals: Mapping[str, str] | None = None) -> str:
     """The sentence a validation gate of the case carries when two deployed detection changes overlap (#6043). Pure.
 
     ``""`` when none do. One part per overlap group, deduplicated by membership (#6111), naming its
-    changes and which one duplicates which; the removal of each duplicate is its own production change
-    (``ctem_overlap_removal``), so the card points to it and asks for no action its options cannot carry.
+    changes and which one duplicates which. *removals* maps a duplicate's event id to the state of its
+    removal decision (``ctem_overlap_removal.removal_states``): the card says the removal is tracked only
+    for an open decision, says it was answered for a decided one, and otherwise asks for the removal
+    through a production change, none being filed. A partial duplicate names the techniques it alone covers.
     """
     changes = applied_detection_changes_of(events)
     groups = overlap_groups(changes)
@@ -2022,11 +2064,27 @@ def overlap_sentence(events: list[CtemCaseEvent]) -> str:
             f"{listed} on {', '.join(group['techniques'])} ({group['scope'] or 'tenant-wide'}): "
             f"{newer} {verb} {names[0]}"
         )
-    removed = list(dict.fromkeys(change_label(d["newer"], changes) for d in overlap_duplicates(changes)))
-    return (
-        f"Overlap: {'; '.join(parts)}. The removal of {', '.join(removed)} is tracked as its own production "
-        "change with its rollback; it is not new coverage to validate."
-    )
+    tracked: list[str] = []
+    decided: list[str] = []
+    unfiled: list[str] = []
+    for duplicate in overlap_duplicates(changes):
+        name = change_label(duplicate["newer"], changes)
+        if duplicate.get("uncovered"):
+            name = f"{name} (it alone covers {', '.join(duplicate['uncovered'])})"
+        state = (removals or {}).get(str(duplicate["newer"].get("event_id") or ""))
+        bucket = tracked if state == REMOVAL_OPEN else decided if state == REMOVAL_DECIDED else unfiled
+        if name not in bucket:
+            bucket.append(name)
+    clauses = []
+    if tracked:
+        clauses.append(
+            f"The removal of {', '.join(tracked)} is tracked as its own production change with its rollback."
+        )
+    if decided:
+        clauses.append(f"The removal of {', '.join(decided)} was already answered on its production change.")
+    if unfiled:
+        clauses.append(f"No production change is filed yet to remove {', '.join(unfiled)}: remove it through one.")
+    return f"Overlap: {'; '.join(parts)}. {' '.join(clauses)} The duplicate is not new coverage to validate."
 
 
 #: The file extension of a drafted rule's language (#5194): the case page opens each rule as a chat

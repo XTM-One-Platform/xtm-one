@@ -66,13 +66,76 @@ def test_a_third_change_on_two_techniques_is_a_second_group_and_one_more_duplica
 
 
 def test_the_sentence_names_the_changes_and_points_to_the_removal() -> None:
-    line = view_of.overlap_sentence(_pair())
+    events = _pair()
+    line = view_of.overlap_sentence(events, {str(events[1].id): view_of.REMOVAL_OPEN})
 
     assert line.startswith("Overlap: rule 784 and rule 912 on T1070.004, T1110.004, T1133, T1486 (tenant-wide)")
     assert "rule 912 duplicates rule 784" in line
     assert "removal of rule 912 is tracked as its own production change" in line
     assert line.count("on T1070.004") == 1
-    assert "The newer one" not in line and "remove it through" not in line
+    assert "The newer one" not in line and "No production change is filed" not in line
+
+
+def test_the_sentence_claims_a_tracked_removal_only_when_its_decision_exists() -> None:
+    events = _pair()
+
+    unfiled = view_of.overlap_sentence(events)
+    decided = view_of.overlap_sentence(events, {str(events[1].id): view_of.REMOVAL_DECIDED})
+
+    assert "tracked" not in unfiled
+    assert "No production change is filed yet to remove rule 912: remove it through one." in unfiled
+    assert "tracked" not in decided and "rule 912 was already answered" in decided
+
+
+def test_a_partial_duplicate_is_not_recommended_for_removal() -> None:
+    events = [
+        _applied(["T1070.004"], ["784"], _NOW - timedelta(hours=2)),
+        _applied(["T1070.004", "T1486"], ["912"], _NOW),
+    ]
+    changes = view_of.applied_detection_changes_of(events)
+    duplicate = view_of.overlap_duplicates(changes)[0]
+
+    ask, _title, description = removal.removal_ask(duplicate, changes, "Case")
+
+    assert duplicate["uncovered"] == ["T1486"]
+    assert ask["recommendation"] == removal.KEEP_BOTH
+    assert "keeps the coverage" not in ask["context"] and "drops the detection of T1486" in ask["context"]
+    assert "T1486 is no longer detected" in ask["options"][0]["effect"]
+    assert "Partial duplicate" in description
+    assert "rule 912 (it alone covers T1486)" in view_of.overlap_sentence(events)
+
+
+def test_a_full_duplicate_keeps_the_apply_recommendation() -> None:
+    changes = view_of.applied_detection_changes_of(_pair())
+    duplicate = view_of.overlap_duplicates(changes)[0]
+
+    assert duplicate["uncovered"] == []
+    assert removal.removal_ask(duplicate, changes, "Case")[0]["recommendation"] == removal.APPLY
+
+
+@pytest.mark.asyncio
+async def test_removal_states_read_the_decision_of_each_duplicate() -> None:
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES
+
+    events = [*_pair(), _applied(["T1070.004"], ["1001"], _NOW + timedelta(hours=1))]
+    terminal = sorted(WORK_ITEM_TERMINAL_STATUSES)[0]
+    rows = [
+        ("ctem:production-change:rule:912", "open", {"changes": [{"remove_event_id": str(events[1].id)}]}),
+        ("ctem:production-change:rule:1001", terminal, {"changes": [{"remove_event_id": str(events[2].id)}]}),
+    ]
+
+    class _Result:
+        def all(self) -> list[Any]:
+            return rows
+
+    class _Db:
+        async def execute(self, _query: Any) -> _Result:
+            return _Result()
+
+    states = await removal.removal_states(_Db(), events)
+
+    assert states == {str(events[1].id): view_of.REMOVAL_OPEN, str(events[2].id): view_of.REMOVAL_DECIDED}
+    assert await removal.removal_states(None, _pair()[:1]) == {}
 
 
 def test_the_removal_decision_is_keyed_on_the_newer_rule_with_its_rollback() -> None:

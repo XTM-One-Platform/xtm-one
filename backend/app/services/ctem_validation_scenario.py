@@ -2519,13 +2519,15 @@ async def with_overlap_lead(
         return ask
     from app.services import ctem_cases_store as store
     from app.services.ctem_cases_view import overlap_sentence
+    from app.services.ctem_overlap_removal import removal_states
 
     try:
         events = (await store.events_of(db, [case_id])).get(case_id, [])
+        removals = await removal_states(db, events)
     except Exception:  # the card is written whatever the case answers
         logger.info("CTEM validation overlap unavailable for %s", case_id, exc_info=True)
         return ask
-    line = overlap_sentence(events)
+    line = overlap_sentence(events, removals)
     if not line:
         return ask
     from app.services.decision_ask import full_context, lead_full_context
