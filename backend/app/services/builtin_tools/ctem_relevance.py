@@ -431,16 +431,6 @@ def exposure_contradiction(threat: dict[str, Any]) -> str | None:
     return None
 
 
-#: Words of a product or of a call's arguments that say nothing about which product was read (#6164).
-_NOISE_WORDS = frozenset(
-    {
-        "the", "and", "for", "with", "all", "any", "yes", "true", "false", "none", "unknown",
-        "host", "hosts", "asset", "assets", "server", "servers", "device", "devices", "system", "systems",
-        "query", "family", "category", "limit", "offset", "version", "versions", "product", "vendor",
-        "software", "running", "min", "max", "inclusive", "through", "dependencies", "group", "source",
-        "status", "type", "entity",
-    }
-)  # fmt: skip
 #: The row count an inventory tool writes on its first line: ``Assets: 2 matching, rows 1-2``.
 _ROWS_HEAD = re.compile(r"^[^\n:]{1,80}: (\d+) matching")
 _ROW_ID = re.compile(r'"(?:id|asset_id)": "([0-9a-fA-F-]{8,36})"')
@@ -449,21 +439,38 @@ _ROW_NAME = re.compile(r'"(?:name|asset_name)": "([^"\\]{3,120})"')
 _PRODUCT_PARTS = re.compile(r"\s*(?:/|,|\+|&|\band\b)\s*", re.IGNORECASE)
 
 
-def _words(text: str) -> frozenset[str]:
-    """The words of *text* that can name a product: three characters or more, a letter in each, no noise word."""
-    return frozenset(
-        w
-        for w in re.findall(r"[a-z0-9]+", text.lower())
-        if len(w) >= 3 and any(c.isalpha() for c in w) and w not in _NOISE_WORDS
-    )
+def _normalized(text: str) -> str:
+    """*text* lower-cased, every run of non-alphanumeric characters one space: ``.NET  Framework`` is ``net framework``."""
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
 
-def _argument_text(value: Any) -> str:
+def _argument_values(value: Any) -> list[str]:
+    """The string values a call was given, normalized, never its argument names (#6164)."""
     if isinstance(value, Mapping):
-        return " ".join(f"{k} {_argument_text(v)}" for k, v in value.items())
+        return [v for item in value.values() for v in _argument_values(item)]
     if isinstance(value, list | tuple):
-        return " ".join(_argument_text(v) for v in value)
-    return value if isinstance(value, str) else ""
+        return [v for item in value for v in _argument_values(item)]
+    if isinstance(value, str) and (normalized := _normalized(value)):
+        return [normalized]
+    return []
+
+
+def _product_parts(product: str) -> list[str]:
+    """The normalized parts of a product: ``IIS/.NET Framework`` is ``["iis", "net framework"]``."""
+    return [part for part in (_normalized(p) for p in _PRODUCT_PARTS.split(product)) if part]
+
+
+def _same_product(part: str, value: str) -> bool:
+    """Whether a searched *value* names the product *part*: equal, or one opens the other at a word.
+
+    ``windows`` searched ties to ``Windows Server 2019``, ``exchange server`` to ``Exchange``; a value
+    that only appears inside the product (``server`` in ``windows server``) ties to nothing.
+    """
+    return part == value or part.startswith(value + " ") or value.startswith(part + " ")
+
+
+def _searches(part: str, values: Sequence[str]) -> bool:
+    return any(_same_product(part, value) for value in values)
 
 
 @dataclass(frozen=True)
@@ -474,7 +481,7 @@ class CallRows:
     """
 
     name: str
-    words: frozenset[str]
+    values: tuple[str, ...]
     rows: int | None
     ids: tuple[str, ...] = ()
     names: tuple[str, ...] = ()
@@ -485,7 +492,7 @@ class CallRows:
         head = _ROWS_HEAD.match(result.lstrip())
         return cls(
             name=call.name,
-            words=_words(_argument_text(dict(call.arguments or {}))),
+            values=tuple(dict.fromkeys(_argument_values(dict(call.arguments or {})))),
             rows=int(head.group(1)) if head else None,
             ids=tuple(dict.fromkeys(_ROW_ID.findall(result))),
             names=tuple(dict.fromkeys(_ROW_NAME.findall(result))),
@@ -505,13 +512,13 @@ def _kind_calls(read: dict[str, Any], calls: Sequence[CallRows]) -> list[CallRow
 
 
 def _matched_calls(read: dict[str, Any], calls: Sequence[CallRows]) -> list[CallRows]:
-    """The calls behind *read*: those of its kind whose arguments share a word with its product.
+    """The calls behind *read*: those of its kind given a value that names its product or one of its parts.
 
-    A call no word ties to the read (a broad surface search) is never read as its backing: its rows
-    may all be other products, so they contradict nothing.
+    A call no argument value ties to the read (a broad surface search) is never read as its backing:
+    its rows may all be other products, so they contradict nothing.
     """
-    product = _words(str(read.get("product") or ""))
-    return [call for call in _kind_calls(read, calls) if call.words & product]
+    parts = _product_parts(str(read.get("product") or ""))
+    return [call for call in _kind_calls(read, calls) if any(_searches(part, call.values) for part in parts)]
 
 
 def unsearched_parts(read: dict[str, Any], calls: Sequence[CallRows]) -> list[str]:
@@ -522,11 +529,11 @@ def unsearched_parts(read: dict[str, Any], calls: Sequence[CallRows]) -> list[st
     """
     if read.get("source") != READ_INVENTORY or read.get("result") != READ_CLEAN:
         return []
-    parts = [p.strip() for p in _PRODUCT_PARTS.split(str(read.get("product") or "")) if _words(p)]
+    parts = [p.strip() for p in _PRODUCT_PARTS.split(str(read.get("product") or "")) if _normalized(p)]
     if len(parts) < 2:
         return []
-    searched: frozenset[str] = frozenset().union(*(call.words for call in _kind_calls(read, calls)))
-    missing = [part for part in parts if not _words(part) & searched]
+    searched = [value for call in _kind_calls(read, calls) for value in call.values]
+    missing = [part for part in parts if not _searches(_normalized(part), searched)]
     return missing if len(missing) < len(parts) else []
 
 
