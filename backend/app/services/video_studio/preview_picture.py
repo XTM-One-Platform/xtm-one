@@ -563,11 +563,13 @@ def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_
         from app.core.database import async_session
         from app.models.user import User
         from app.models.video_studio import VideoProject
-        from app.services.video_studio import projects
+        from app.services.video_studio import projects, render_checks
 
+        claimed = queued = False
         try:
             if not await _claim_queued(kept_digest):
                 return
+            claimed = True
             async with _gate():
                 async with async_session() as db:
                     project = await db.get(VideoProject, project_id)
@@ -575,15 +577,24 @@ def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_
                     if project is None or user is None:
                         return
                     if await _preview_in_flight(db, project_id, scene_id):
-                        await _release_queued(kept_digest)
                         return
                     started = await projects.start_scene_render(db, project, user, scene=scene_id)
                     await db.commit()
+                    queued = True
                 await projects.run_started(started)
-        except Exception as exc:  # a preview refused by its lint: the editor plays its compositor there
+        except render_checks.RenderGateError as exc:
+            # Refused by its lint: the editor plays its compositor there. Kept claimed: the same digest is refused
+            # the same way until the scene changes, which changes its digest.
+            queued = True
+            logger.info("The draft preview of scene %s for the preview picture was not queued: %s", scene_id, exc)
+        except Exception as exc:
             logger.info("The draft preview of scene %s for the preview picture was not queued: %s", scene_id, exc)
         finally:
             _PREVIEWING.pop(kept_digest, None)
+            # Not queued (the video or its person gone, a preview already in flight, a failure before the commit):
+            # the claim is released, so a later plan on any worker queues it (#6133 review).
+            if claimed and not queued:
+                await _release_queued(kept_digest)
 
     _PREVIEWING[kept_digest] = asyncio.create_task(_run())
 

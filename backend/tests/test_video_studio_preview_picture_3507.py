@@ -476,6 +476,44 @@ def test_a_queued_digest_is_claimed_once_across_workers_and_restarts(monkeypatch
     assert asyncio.run(run()) == [True, False, True]
 
 
+def test_a_claim_is_released_when_its_preview_is_not_queued(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6133 review: the video gone (or a failure before the commit) leaves no 6 h claim behind."""
+    import contextlib
+    import uuid
+
+    from app.core import database
+
+    released: list[str] = []
+
+    async def claim(_digest):
+        return True
+
+    async def release(digest):
+        released.append(digest)
+
+    class _Gone:
+        async def get(self, *_a):
+            return None
+
+    @contextlib.asynccontextmanager
+    async def session():
+        yield _Gone()
+
+    monkeypatch.setattr(preview_picture, "_claim_queued", claim)
+    monkeypatch.setattr(preview_picture, "_release_queued", release)
+    monkeypatch.setattr(database, "async_session", session)
+    monkeypatch.setattr(preview_picture, "_QUEUED", {})
+    monkeypatch.setattr(preview_picture, "_PREVIEWING", {})
+    monkeypatch.setattr(preview_picture, "_GATE", None)
+
+    async def run() -> None:
+        preview_picture._queue_preview("f" * 40, uuid.uuid4(), uuid.uuid4(), "s1")
+        await preview_picture._PREVIEWING["f" * 40]
+
+    asyncio.run(run())
+    assert released == ["f" * 40]
+
+
 def test_a_claim_without_redis_falls_back_to_the_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import redis as redis_module
 
