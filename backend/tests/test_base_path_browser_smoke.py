@@ -81,7 +81,7 @@ def _platform_config(base_url: str) -> dict:
         },
         "xtm_license": None,
         "agentic_enabled": True,
-        "agentic_quotas": {"daily": 30, "monthly": 100, "yearly": 300},
+        "agentic_quotas": {"daily": None, "monthly": None, "yearly": 3000},
         "agentic_source": "none",
         "edition": "enterprise",
         "chat_enabled": True,

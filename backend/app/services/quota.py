@@ -10,7 +10,8 @@ Provides rate-limiting for:
 Quota resolution order: user > group (most permissive) > global > Filigran license.
 When in XTM One mode, the Filigran license quotas act as the platform-level
 fallback for agentic executions.  If no Filigran license is present but an EE
-platform is registered, a hardcoded daily quota applies.
+platform is registered, the included allowance applies (``included_agentic_ceilings``:
+no daily or monthly ceiling, 3,000 a year).
 
 Usage counters are held in Redis for fast check/increment and periodically
 flushed to the ``quota_usage`` PostgreSQL table for durability, the
@@ -1256,8 +1257,8 @@ async def _resolve_xtm_agentic_config(db: AsyncSession) -> dict | None:
         get_platform_settings as _load_ps,
     )
     from app.enterprise.licensing import (
-        DEFAULT_AGENTIC_DAILY_QUOTA,
         get_xtm_license_info,
+        included_agentic_ceilings,
     )
     from app.enterprise.xtm_ca import XTM_CA_PEM
     from app.models.platform_registration import PlatformRegistration
@@ -1294,11 +1295,13 @@ async def _resolve_xtm_agentic_config(db: AsyncSession) -> dict | None:
         )
     )
     if result.first() is not None:
-        return {
-            "default": DEFAULT_AGENTIC_DAILY_QUOTA,
-            "period": "daily",
-            "global": True,
-        }
+        # The included allowance: its tightest capped period (yearly only since
+        # the pricing policy of 18 Dec 2026), as for a license above.
+        included = included_agentic_ceilings()
+        for period in ("daily", "monthly", "yearly"):
+            if period in included:
+                return {"default": included[period], "period": period, "global": True}
+        return None
 
     return None
 
@@ -1316,10 +1319,8 @@ async def get_xtm_agentic_ceilings(db: AsyncSession) -> dict[str, int] | None:
         get_platform_settings as _load_ps,
     )
     from app.enterprise.licensing import (
-        DEFAULT_AGENTIC_DAILY_QUOTA,
-        DEFAULT_AGENTIC_MONTHLY_QUOTA,
-        DEFAULT_AGENTIC_YEARLY_QUOTA,
         get_xtm_license_info,
+        included_agentic_ceilings,
     )
     from app.enterprise.xtm_ca import XTM_CA_PEM
     from app.models.platform_registration import PlatformRegistration
@@ -1349,11 +1350,7 @@ async def get_xtm_agentic_ceilings(db: AsyncSession) -> dict[str, int] | None:
         )
     )
     if result.first() is not None:
-        return {
-            "daily": DEFAULT_AGENTIC_DAILY_QUOTA,
-            "monthly": DEFAULT_AGENTIC_MONTHLY_QUOTA,
-            "yearly": DEFAULT_AGENTIC_YEARLY_QUOTA,
-        }
+        return included_agentic_ceilings() or None
 
     return None
 
@@ -1494,7 +1491,7 @@ async def resolve_full_quota_info(
     agentic ceiling as the effective fallback when no per-user, group
     or PlatformSettings quota is configured — otherwise the per-user
     quota overview would report "unlimited usage" for an account that
-    is actually capped at the platform-wide ``30/100/300`` defaults
+    is actually capped at the included allowance (3,000 a year)
     (or whatever the Filigran license carries). The reported source for
     that case is still ``"global"`` so the badge already shipped on
     the user detail page ("Platform default") stays accurate.
@@ -4746,7 +4743,9 @@ async def get_platform_quota_monitoring(
             ("monthly", _EE_MONTHLY),
             ("yearly", _EE_YEARLY),
         ):
-            quotas_summary.append(await _scan_period("agentic", period, quota_val, is_global=True))
+            # None is no ceiling for the period, as for a license period above.
+            limit_val = quota_val if quota_val else None
+            quotas_summary.append(await _scan_period("agentic", period, limit_val, is_global=True))
     else:
         for qt in ("agentic", "llm_proxy"):
             cfg = platform_cfg.get(qt) or {}

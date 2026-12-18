@@ -1193,7 +1193,7 @@ export default function QuotasSection() {
   // license (``xtm_license``) and the no-license fallback
   // (``ee_platform``). Without this, the EE-platform fallback would
   // render as a single gauge with "No platform limit" copy even though
-  // the 30/100/300 ceilings are actively enforced.
+  // the included allowance's ceilings are actively enforced.
   const isMultiGauge = isXtmOne && agenticQuotas.length > 1;
 
   const agenticConsumers = monitoring?.top_consumers?.agentic ?? [];
@@ -1216,7 +1216,7 @@ export default function QuotasSection() {
               ? agenticSource === "xtm_license"
                 ? t_i18n("Platform-wide agentic execution quotas are defined by your Filigran license. You can set default per-user quotas below, and override them at the group or user level.")
                 : agenticSource === "ee_platform"
-                  ? t_i18n("Enterprise Edition through your connected platform: the included agentic allowance (30 daily · 100 monthly · 300 yearly) applies because no Filigran license is installed. The platform-wide cap is read-only; install a license to carry your own capacity. You can still set per-user defaults and group/user overrides below.")
+                  ? t_i18n("Enterprise Edition through your connected platform: the included agentic allowance (3,000 a year, no daily or monthly ceiling) applies because no Filigran license is installed. The platform-wide cap is read-only; install a license to carry your own capacity. You can still set per-user defaults and group/user overrides below.")
                   : t_i18n("Community Edition: AI is not activated, so no agentic execution runs and the quota controls below are locked. Connect an Enterprise Edition platform or install a Filigran license to unlock them.")
               : t_i18n("Define platform-wide quotas and default per-user quotas applied to all users on the platform. Individual users or groups can override the per-user defaults. Resolution order: user override > group > platform default.")}
           </p>
@@ -1284,7 +1284,7 @@ export default function QuotasSection() {
               {isXtmOne && agenticSource === "xtm_license"
                 ? t_i18n("Real-time agentic usage against the daily, monthly and yearly caps from your Filigran license.")
                 : isXtmOne && agenticSource === "ee_platform"
-                  ? t_i18n("Real-time agentic usage against the included 30 daily · 100 monthly · 300 yearly allowance. Install a Filigran license to carry your own capacity.")
+                  ? t_i18n("Real-time agentic usage against the included allowance of 3,000 a year, with no daily or monthly ceiling. Install a Filigran license to carry your own capacity.")
                   : t_i18n("Real-time quota usage across all platform users.")}
             </p>
           </div>

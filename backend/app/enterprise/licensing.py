@@ -61,20 +61,34 @@ _SHORT_LIVED_TYPES = ("trial", "ci")
 GRACE_PERIOD_MONTHS = 3
 CACHE_TTL_SECONDS = 300  # 5 minutes
 
-# The INCLUDED AGENTIC ALLOWANCE of the XTM Platform model (FY2027).
+# The INCLUDED AGENTIC ALLOWANCE of the XTM Platform model (pricing policy of
+# 18 Dec 2026; it replaces 30 a day, 100 a month and 300 a year).
 #
 # Every Enterprise deployment carries an acts ceiling. When a Filigran license is
 # installed the ceilings are the ones on the certificate; when Enterprise
 # Edition is granted by a connected EE platform (OpenCTI / OpenAEV / OpenCRQ
-# EE) with no Filigran license, these figures are the allowance — sized to
-# discover, test and demonstrate value, not to run production workloads.
+# EE) with no Filigran license, these figures are the allowance: no daily or
+# monthly ceiling (``None``), 3,000 acts a year, shared across the deployment.
 # Capacity for production comes from the acts packs, delivered as license
-# ceilings. The yearly cap is set so daily * ~10 ≤ monthly * 3 ≤ yearly,
-# keeping the three periods consistent for the consumption gauges rendered in
-# Settings → Usage and quotas → Quotas.
-DEFAULT_AGENTIC_DAILY_QUOTA = 30
-DEFAULT_AGENTIC_MONTHLY_QUOTA = 100
-DEFAULT_AGENTIC_YEARLY_QUOTA = 300
+# ceilings on the yearly period. A license period without a claim (or a ``0``
+# claim) still means no ceiling, and a license already issued with daily or
+# monthly claims keeps them: a signed claim is never rewritten.
+DEFAULT_AGENTIC_DAILY_QUOTA: int | None = None
+DEFAULT_AGENTIC_MONTHLY_QUOTA: int | None = None
+DEFAULT_AGENTIC_YEARLY_QUOTA: int | None = 3_000
+
+
+def included_agentic_ceilings() -> dict[str, int]:
+    """The periods the included allowance caps, ``{period: ceiling}``.
+
+    A period without a ceiling is absent, the shape of a license's ceilings.
+    """
+    periods = (
+        ("daily", DEFAULT_AGENTIC_DAILY_QUOTA),
+        ("monthly", DEFAULT_AGENTIC_MONTHLY_QUOTA),
+        ("yearly", DEFAULT_AGENTIC_YEARLY_QUOTA),
+    )
+    return {period: value for period, value in periods if value}
 
 
 @dataclass

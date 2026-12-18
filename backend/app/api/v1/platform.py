@@ -1080,7 +1080,8 @@ async def is_chat_enabled(db: AsyncSession, *, licensed: bool | None = None) -> 
 
     * Licensed (Enterprise Edition, or a valid license in Copilot mode): on.
       The license carries the quotas — chat on an Enterprise Edition granted
-      by a connected EE platform runs under the included 30/100/300 allowance.
+      by a connected EE platform runs under the included allowance (no daily
+      or monthly ceiling, 3,000 a year).
     * Community Edition: off.
     * When AI is disabled: always false, whatever the licence says.
 
@@ -1639,7 +1640,7 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
     * ``enterprise`` — a valid Filigran license OR a connected Enterprise Edition
       platform. Everything is on (``agentic_enabled``); ``agentic_quotas`` /
       ``agentic_source`` say which ceilings apply and where they come from
-      (the license's own figures, or the included 30/100/300 allowance when
+      (the license's own figures, or the included allowance, 3,000 a year, when
       Enterprise Edition is inherited from a connected EE platform).
     * ``community``  — no Filigran license and no EE platform. AI is off: chat
       is blocked at the API layer (``is_chat_enabled``) and at the UI layer

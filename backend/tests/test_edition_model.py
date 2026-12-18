@@ -605,6 +605,52 @@ async def test_config_with_an_ee_platform_and_no_license_is_fully_enterprise(mon
     assert cfg.features.all_integrations and cfg.features.all_templates and cfg.features.ai_adoption
 
 
+def test_included_allowance_is_yearly_only():
+    """Pricing policy of 18 Dec 2026: no daily or monthly ceiling, 3,000 a year."""
+    from app.enterprise.licensing import included_agentic_ceilings
+
+    assert DEFAULT_AGENTIC_DAILY_QUOTA is None
+    assert DEFAULT_AGENTIC_MONTHLY_QUOTA is None
+    assert DEFAULT_AGENTIC_YEARLY_QUOTA == 3_000
+    assert included_agentic_ceilings() == {"yearly": 3_000}
+
+
+@pytest.mark.asyncio
+async def test_ee_platform_fallback_caps_the_yearly_period_only(monkeypatch):
+    """With no license and a registered EE platform, the ceilings and the per-user
+    fallback carry the yearly period alone; daily and monthly have no ceiling."""
+
+    class _Result:
+        def first(self):
+            return object()
+
+    class _Db:
+        async def execute(self, *_args, **_kwargs):
+            return _Result()
+
+    from app.api.v1 import platform_settings_helpers
+    from app.enterprise import licensing
+    from app.services import quota as quota_module
+
+    monkeypatch.setattr(quota_module.settings, "platform_mode", "xtm_one")
+    monkeypatch.setattr(
+        platform_settings_helpers,
+        "get_platform_settings",
+        AsyncMock(return_value=SimpleNamespace(enterprise_license=None, created_at=None)),
+    )
+    monkeypatch.setattr(
+        licensing,
+        "get_xtm_license_info",
+        lambda **_kwargs: SimpleNamespace(license_validated=False),
+    )
+    assert await quota_module.get_xtm_agentic_ceilings(_Db()) == {"yearly": 3_000}
+    assert await quota_module._resolve_xtm_agentic_config(_Db()) == {
+        "default": 3_000,
+        "period": "yearly",
+        "global": True,
+    }
+
+
 @pytest.mark.asyncio
 async def test_config_on_community_edition_has_ai_off(monkeypatch):
     cfg = await _config(monkeypatch, validated=False, has_ee=False)
