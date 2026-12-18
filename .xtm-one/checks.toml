@@ -1716,6 +1716,10 @@ affected_always = [
 # them as source-scan gates on any source change, after the named hits.
 # Both import spellings: `from tests import app_sources` and `from tests.app_sources import ...`.
 affected_scan_patterns = ['\bfrom tests(?:\.app_sources\s+import\b|\s+import\s+[^\n]*\bapp_sources\b)']
+# At most this many of those gates run beside the named tests, the most related first; the rest are
+# named with how to run them. About 50 in one pytest process were OOM-killed at the 4 GiB of the
+# python-dev sandbox, where the same run without them passed in 98 s (#6190). CI runs them all.
+affected_scan_limit = 8
 
 # The backend tests marked `integration` (pyproject.toml: "requires external
 # services"), offline: .xtm-one/stores.py starts PostgreSQL 16 + pgvector, a
