@@ -32,7 +32,8 @@ from app.models.prompt import Prompt
 from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
 from app.models.user import User
-from tests.scratch_database import ALL_TABLES, scratch_database
+from app.services.evaluation.variants import store as variant_store
+from tests.scratch_database import ALL_TABLES, LOCK_WAITERS_IN_THIS_DATABASE, scratch_database
 
 pytestmark = pytest.mark.integration
 
@@ -285,6 +286,41 @@ async def test_an_edit_of_the_name_or_the_changes_bumps_the_revision_a_switch_do
         assert changed.json()["revision"] == 3
         assert changed.json()["changes"][0]["target"] == "reasoning_effort"
         assert missing.status_code == 404
+
+
+async def test_a_rename_and_a_change_at_once_both_land_and_bump_the_revision_twice():
+    async with _scratch("variants_update_race") as scratch:
+        seed = await _seed(scratch.sessions)
+        async with _client(scratch.sessions, seed.admin) as client:
+            variant_id = (await client.post(_url(seed), json=_body(seed))).json()["id"]
+            # Both edits are sent while another transaction holds the evaluation's
+            # lock, and it is released once both wait on it: each must read the
+            # variant after the other one's write, not before.
+            async with scratch.sessions() as holder, scratch.sessions() as observer:
+                await variant_store.lock_evaluation(holder, uuid.UUID(seed.evaluation_id))
+                edits = [
+                    asyncio.create_task(client.patch(_url(seed, variant_id), json={"name": "Coolest"})),
+                    asyncio.create_task(
+                        client.patch(
+                            _url(seed, variant_id),
+                            json={"changes": [{"op": "set", "target": "reasoning_effort", "value": "low"}]},
+                        )
+                    ),
+                ]
+                for _ in range(150):
+                    waiting = (await observer.execute(LOCK_WAITERS_IN_THIS_DATABASE)).scalar_one()
+                    await observer.rollback()
+                    if waiting == 2:
+                        break
+                    await asyncio.sleep(0.02)
+                assert waiting == 2, "both edits wait for the evaluation's lock"
+                await holder.commit()
+            responses = await asyncio.gather(*edits)
+
+        assert [response.status_code for response in responses] == [200, 200]
+        async with scratch.sessions() as db:
+            variant = await db.get(EvaluationVariant, uuid.UUID(variant_id))
+            assert (variant.name, variant.changes[0]["target"], variant.revision) == ("Coolest", "reasoning_effort", 3)
 
 
 async def test_a_variant_is_deleted_and_removing_the_agent_deletes_its_variants():

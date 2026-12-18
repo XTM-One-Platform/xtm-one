@@ -70,6 +70,12 @@ async def _linked_agent(db: AsyncSession, evaluation_id: uuid.UUID, agent_id: uu
     return agent
 
 
+async def lock_evaluation(db: AsyncSession, evaluation_id: uuid.UUID) -> None:
+    """Lock the evaluation's row until the transaction ends: its variants are
+    read, checked and written by one request at a time."""
+    await db.execute(select(Evaluation.id).where(Evaluation.id == evaluation_id).with_for_update())
+
+
 async def checked_variant(
     db: AsyncSession,
     evaluation: Evaluation,
@@ -86,9 +92,8 @@ async def checked_variant(
     """
     agent = await _linked_agent(db, evaluation.id, agent_id)
     checked_name = check_name(name)
-    # The evaluation's row is locked until the write commits, so two requests at
-    # once never both pass the name check or the per-agent cap.
-    await db.execute(select(Evaluation.id).where(Evaluation.id == evaluation.id).with_for_update())
+    # Two requests at once never both pass the name check or the per-agent cap.
+    await lock_evaluation(db, evaluation.id)
     siblings = select(EvaluationVariant).where(
         EvaluationVariant.evaluation_id == evaluation.id, EvaluationVariant.agent_id == agent_id
     )

@@ -4593,8 +4593,7 @@ async def remove_agent(
             EvaluationAgent.agent_id == aid,
         )
     )
-    # The cascade covers the agent's deletion only: a link added back would
-    # otherwise bring its old variants back unseen.
+    # Unlinking the agent drops its variants too: a link added back starts with none.
     await variant_store.delete_agent_variants(db, evaluation.id, aid)
     await db.commit()
 
@@ -4833,6 +4832,9 @@ async def update_variant(
     edit changes no past run.
     """
     evaluation = await _manageable_evaluation(db, user, evaluation_id)
+    # Locked before the variant is read, so a concurrent edit is read once it
+    # commits, never written back stale nor bumped from the same revision.
+    await variant_store.lock_evaluation(db, evaluation.id)
     variant = await _variant_or_404(db, evaluation, variant_id)
     fields = body.model_fields_set
     if fields & {"name", "changes"}:
