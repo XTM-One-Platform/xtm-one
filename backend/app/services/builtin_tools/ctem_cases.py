@@ -1951,7 +1951,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     after = (await store.events_of(db, [case.id])).get(case.id, [])
                     written = [_written(e) for e in after if e.id not in known]
                 except Exception:
+                    after = []
                     logger.info("CTEM case update: written events unreadable for %s", wanted, exc_info=True)
+                removals: list[dict[str, Any]] = []
+                if applied_change is not None and after and scope is not None:
+                    # #6111: a deployed change that duplicates an older one is its own removal decision,
+                    # never an action asked on the validation card that no option carries.
+                    from app.services.ctem_overlap_removal import file_overlap_removals
+
+                    removals = await file_overlap_removals(case, after, user_id=scope, agent_id=agent_id)
                 if isinstance(applied_change, dict) and str(applied_change.get("kind") or "").strip() == (
                     "detection_rule"
                 ):
@@ -1998,6 +2006,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "history_written": written,
                             **({"side_findings": side_written} if side_written else {}),
                             **({"time_after_write": late_times, "time_note": late_note} if late_times else {}),
+                            **({"overlap_removals": removals} if removals else {}),
                         }
                     }
                 )

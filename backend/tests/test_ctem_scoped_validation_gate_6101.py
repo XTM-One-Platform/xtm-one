@@ -208,7 +208,7 @@ async def test_a_scoped_gate_gets_no_overlap_lead(monkeypatch: pytest.MonkeyPatc
         return {ids[0]: []}
 
     monkeypatch.setattr(store, "events_of", _events_of)
-    monkeypatch.setattr(view, "overlap_sentence", lambda _events: "Overlap: two changes on T1003.")
+    monkeypatch.setattr(view, "overlap_sentence", lambda _events, _removals=None: "Overlap: two changes on T1003.")
     key = f"ctem:validation:{uuid.uuid4()}"
     for ask, payload in ((_BUILD_ASK, _BUILD), (_RETEST_ASK, {"approved_inject_ids": ["i1"]})):
         out = await scenario_mod.with_overlap_lead(None, key, ask, payload=payload)  # type: ignore[arg-type]
