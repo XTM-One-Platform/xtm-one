@@ -151,6 +151,7 @@ from app.services.branding import (
 )
 from app.services.builtin_tool_catalog import (
     build_builtin_tool_catalog,
+    withhold_ctem_tools,
     withhold_evaluation_tools,
     withhold_flow_builder_tools,
     withhold_health_tools,
@@ -6468,6 +6469,7 @@ async def _scannable_tool_groups(db: AsyncSession) -> list[ScannableToolGroup]:
     if not is_feature_enabled("MOBILE_COMPANION"):
         catalog.pop("phone", None)
     withhold_health_tools(catalog)
+    withhold_ctem_tools(catalog)
     if not is_feature_enabled("DASHBOARD_STUDIO"):
         catalog.pop("custom_dashboards", None)
     if not is_feature_enabled("VIDEO_STUDIO"):
@@ -8184,8 +8186,9 @@ async def get_builtin_tool_catalog(
 
     ``deep_investigation`` is withheld the same way while "DEEP_INVESTIGATION"
     is off, ``video_studio`` while "VIDEO_STUDIO" is off and ``phone`` while
-    "MOBILE_COMPANION" is off, and every ``gate="health"`` group while
-    Platform Health is not available; they stay registry keys for the same reason, and the
+    "MOBILE_COMPANION" is off, every ``gate="health"`` group while
+    Platform Health is not available, and every ``gate="ctem"`` group in the
+    Copilot modes, which run no CTEM loop (#6123); they stay registry keys for the same reason, and the
     flags also withhold the tool at run time. The evaluation tools leave the ``agent_builder``
     alias the same way while evaluation is off.
     """
@@ -8206,6 +8209,7 @@ def _offered_builtin_tool_catalog() -> dict[str, list[dict]]:
     if not is_feature_enabled("VIDEO_STUDIO"):
         catalog.pop("video_studio", None)
     withhold_health_tools(catalog)
+    withhold_ctem_tools(catalog)
     return withhold_evaluation_tools(catalog)
 
 

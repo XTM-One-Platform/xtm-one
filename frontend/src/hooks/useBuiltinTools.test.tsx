@@ -118,3 +118,34 @@ describe("useBuiltinTools Platform Health internal group (#1943)", () => {
     expect(result.current.describe("health_specialists").internal).toBe(true);
   });
 });
+
+describe("useBuiltinTools CTEM-gated groups (#6123)", () => {
+  const ctem = { ...GROUP, id: "ctem", name: "CTEM", gate: "ctem", agent_keyed: true, internal: false };
+  const inventory = { ...ctem, id: "inventory", name: "Inventory and findings" };
+
+  it("offers none of them where the server withholds them (Copilot mode), and lists one an agent carries", async () => {
+    get.mockResolvedValueOnce([
+      { ...GROUP, internal: false, offered: true },
+      { ...ctem, offered: false, functions: [] },
+      { ...inventory, offered: false, functions: [] },
+    ] as never);
+    const { result } = renderHook(() => useBuiltinTools(), { wrapper: withProviders(appClient()) });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+    expect(result.current.offered("agent").map((tool) => tool.id)).toEqual(["web_fetch"]);
+    expect(result.current.listedInAgentConfig([], []).map((tool) => tool.id)).toEqual(["web_fetch"]);
+    // Carried by the agent: listed disabled so it can be removed, never added.
+    expect(result.current.listedInAgentConfig(["ctem"], []).map((tool) => tool.id)).toEqual(["web_fetch", "ctem"]);
+    expect(result.current.describe("ctem").available).toBe(false);
+  });
+
+  it("offers them where the server does (XTM One mode)", async () => {
+    get.mockResolvedValueOnce([
+      { ...GROUP, internal: false, offered: true },
+      { ...ctem, offered: true, functions: ["list_ctem_cases"] },
+      { ...inventory, offered: true, functions: ["search_assets"] },
+    ] as never);
+    const { result } = renderHook(() => useBuiltinTools(), { wrapper: withProviders(appClient()) });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+    expect(result.current.offered("agent").map((tool) => tool.id)).toEqual(["web_fetch", "ctem", "inventory"]);
+  });
+});

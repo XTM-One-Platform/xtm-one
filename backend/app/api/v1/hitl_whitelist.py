@@ -403,6 +403,7 @@ async def tool_gate_catalog(
     """
     from app.services.builtin_tool_catalog import (
         build_builtin_tool_catalog,
+        withhold_ctem_tools,
         withhold_evaluation_tools,
         withhold_flow_builder_tools,
         withhold_health_tools,
@@ -418,6 +419,8 @@ async def tool_gate_catalog(
     # The flow functions of the platform group.
     withhold_flow_builder_tools(_builtin_catalog)
     withhold_health_tools(_builtin_catalog)
+    # The CTEM-gated groups in the Copilot modes, which run none of them (#6123).
+    withhold_ctem_tools(_builtin_catalog)
     # The evaluation tools, while evaluation is off (#5503).
     withhold_evaluation_tools(_builtin_catalog)
 

@@ -2591,11 +2591,13 @@ def _describe_builtin_change(before: list[str], after: list[str]) -> str:
 
 
 def _advertised_builtin_tool_ids() -> tuple[str, ...]:
-    """``_VALID_BUILTIN_TOOL_IDS`` minus Platform Health's internal group (#1943)
-    and the ids whose feature flag is off."""
+    """``_VALID_BUILTIN_TOOL_IDS`` minus Platform Health's internal group (#1943),
+    the CTEM-gated groups in the Copilot modes (#6123) and the ids whose feature
+    flag is off."""
+    from app.services.builtin_tool_catalog import withheld_ctem_groups
     from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 
-    internal = {group.id for group in BUILTIN_TOOL_GROUPS if group.internal}
+    internal = {group.id for group in BUILTIN_TOOL_GROUPS if group.internal} | withheld_ctem_groups()
     return tuple(
         tool_id
         for tool_id in _VALID_BUILTIN_TOOL_IDS

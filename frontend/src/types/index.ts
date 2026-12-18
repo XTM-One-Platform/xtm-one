@@ -1547,7 +1547,8 @@ export interface BuiltinToolGroup {
   category: string;
   /** A lucide-react icon name. */
   icon: string;
-  gate: "code_interpreter" | "runners" | "dashboard_studio" | "health" | "flow_builder" | "deep_investigation" | "video_studio" | "mobile_companion" | null;
+  /** `ctem`: the CTEM loop, withheld by the server in the Copilot modes (`offered` false, #6123). */
+  gate: "code_interpreter" | "runners" | "dashboard_studio" | "health" | "ctem" | "flow_builder" | "deep_investigation" | "video_studio" | "mobile_companion" | null;
   default_on: boolean;
   admin_only: boolean;
   /** Only an administrator adds it to an agent: a picker shows it locked to anyone else. */
