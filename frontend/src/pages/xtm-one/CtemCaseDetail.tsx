@@ -217,7 +217,7 @@ const RUN_OUTCOME_VARIANTS: Partial<Record<TimelineOutcome, "success" | "warning
   interrupted: "warning",
 };
 
-type DialogKind = "start" | "resolve" | "accept" | "reopen" | "split" | null;
+type DialogKind = "start" | "resolve" | "accept" | "reopen" | "split" | "reason" | null;
 
 /**
  * The fixed version of one issue and where OpenCTI's knowledge came from (CTEM-11, #946; shown by #928):
@@ -834,6 +834,7 @@ export default function CtemCaseDetail() {
     resolve: t_i18n("Resolve this case"),
     accept: t_i18n("Accept risk"),
     reopen: t_i18n("Reopen this case"),
+    reason: t_i18n("Edit the accepted reason"),
     split: t_i18n("{count, plural, one {Split # issue into a new case} other {Split # issues into a new case}}", { count: picked.length }),
   };
 
@@ -843,6 +844,8 @@ export default function CtemCaseDetail() {
     else if (dialog === "start") submit({ state: "remediating", owner_user_id: kase.owner_user_id || kase.owner_group_id ? undefined : me?.id });
     else if (dialog === "resolve") submit({ state: "resolved", evidence: evidence.trim() });
     else if (dialog === "reopen") submit({ state: "new", reason: reason.trim() });
+    // #6126: the accepted reason alone, audited on the history; state and expiry unchanged, no new decision.
+    else if (dialog === "reason") submit({ reason: reason.trim() });
     else if (dialog === "accept")
       submit({
         state: "accepted_risk",
@@ -931,7 +934,23 @@ export default function CtemCaseDetail() {
       {kase.state === "accepted_risk" && (
         <Card>
           <CardContent className="space-y-1 p-4 content-base">
-            <div className="font-medium">{t_i18n(CASE_STATE_LABEL.accepted_risk)}</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-medium">{t_i18n(CASE_STATE_LABEL.accepted_risk)}</div>
+              {/* #6126: the owner or a writer corrects the reason in their own words, without a reopen. */}
+              {ctemRights.decide && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="ctem-case-edit-accepted-reason"
+                  onClick={() => {
+                    open("reason");
+                    setReason(kase.accepted_reason ?? "");
+                  }}
+                >
+                  {t_i18n("Edit reason")}
+                </Button>
+              )}
+            </div>
             {kase.accepted_reason && <div className="text-default-secondary">{kase.accepted_reason}</div>}
             {kase.accepted_until && (
               <div className="text-default-secondary">
@@ -1143,8 +1162,13 @@ export default function CtemCaseDetail() {
                 />
               </SettingsField>
             )}
-            {(dialog === "accept" || dialog === "reopen") && (
-              <SettingsField id="case-reason" label={t_i18n("Reason")} required>
+            {(dialog === "accept" || dialog === "reopen" || dialog === "reason") && (
+              <SettingsField
+                id="case-reason"
+                label={t_i18n("Reason")}
+                helper={dialog === "reason" ? t_i18n("The case stays accepted until the same date. The history keeps the previous reason.") : undefined}
+                required
+              >
                 <Textarea
                   id="case-reason"
                   aria-labelledby={settingsFieldLabelId("case-reason")}
@@ -1181,11 +1205,12 @@ export default function CtemCaseDetail() {
                 split.isPending ||
                 (dialog === "split" && (!splitTitle.trim() || picked.length === 0)) ||
                 (dialog === "resolve" && !evidence.trim()) ||
-                ((dialog === "accept" || dialog === "reopen") && !reason.trim()) ||
+                ((dialog === "accept" || dialog === "reopen" || dialog === "reason") && !reason.trim()) ||
+                (dialog === "reason" && reason.trim() === (kase.accepted_reason ?? "").trim()) ||
                 (dialog === "accept" && !expiry)
               }
             >
-              {dialog ? dialogTitle[dialog] : ""}
+              {dialog === "reason" ? t_i18n("Save") : dialog ? dialogTitle[dialog] : ""}
             </Button>
           </DialogFooter>
         </DialogContent>

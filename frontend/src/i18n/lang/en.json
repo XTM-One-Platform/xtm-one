@@ -25062,5 +25062,9 @@
   "Integration signed in": "Integration signed in",
   "The person asked to sign an integration in did so with their own account.": "The person asked to sign an integration in did so with their own account.",
   "Any active account. They get a notification with a link to sign in, and nothing else of this integration.": "Any active account. They get a notification with a link to sign in, and nothing else of this integration.",
-  "Shown to them in their notification.": "Shown to them in their notification."
+  "Shown to them in their notification.": "Shown to them in their notification.",
+  "Edit reason": "Edit reason",
+  "Edit the accepted reason": "Edit the accepted reason",
+  "Edited the accepted reason": "Edited the accepted reason",
+  "The case stays accepted until the same date. The history keeps the previous reason.": "The case stays accepted until the same date. The history keeps the previous reason."
 }

@@ -31,6 +31,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   stalled: "Stalled: waiting on nobody",
   // A person or a supervising run asked the loop to run again, e.g. an approved re-scope (#4353).
   loop_requested: "Asked the loop to run again",
+  // An accepted case's reason edited in a person's words, the previous one kept in evidence (#6126).
+  accepted_reason: "Edited the accepted reason",
   // A post-quantum compliance deadline the case covers is at risk or passed (#3975).
   deadline_risk: "Compliance deadline at risk",
   // How the CVE would be exploited, read from OpenCRQ by triage (CTEM-24-UI, #936).

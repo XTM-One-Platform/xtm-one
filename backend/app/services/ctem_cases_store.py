@@ -934,6 +934,12 @@ async def update_case(
 
         # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.
         loop.apply_scoping_verdict(case, loop.scoping_verdict(note))
+    if state is None and (reason or "").strip():
+        # #6126: a reason sent alone is never dropped: on an accepted case a person edits its reason
+        # (audited, nothing else moves); anywhere else it is refused, so nothing is silently lost.
+        if actor_kind != "user":
+            raise rules.CaseRuleError(REASON_ALONE_AGENT)
+        edit_accepted_reason(db, case, reason or "", person=actor, now=now)
     if state is not None:
         closing = case.state in OPEN_STATES and state in CLOSED_STATES
         reopening = case.state in CLOSED_STATES and state in OPEN_STATES
@@ -1007,6 +1013,58 @@ async def update_case(
             to_team=str(new_team) if new_team else None,
         )
     return case
+
+
+#: The history kind of an edit of an accepted case's reason (#6126).
+ACCEPTED_REASON_KIND = "accepted_reason"
+#: The refusal of a reason sent with no state on a case that is not accepted (#6126).
+REASON_NEEDS_STATE = (
+    "a reason alone edits only the reason of a case in accepted_risk; this case is {state}: "
+    "send it with a state change, or as a note"
+)
+#: The refusal of a reason sent alone through the store by an agent (#6126): update_ctem_case names the person.
+REASON_ALONE_AGENT = "an agent edits an accepted case's reason only for a person it names (reason_by)"
+
+
+def edit_accepted_reason(
+    db: AsyncSession,
+    case: CtemCase,
+    reason: str,
+    *,
+    person: str,
+    relayed_by: str | None = None,
+    now: datetime | None = None,
+) -> bool:
+    """Edit the reason of a case in ``accepted_risk`` in *person*'s words (#6126); False when it is unchanged.
+
+    One ``accepted_reason`` event, written as *person* (the agent that relayed the words, if any, named
+    in its evidence): reason the new words, evidence the previous ones. The state, ``state_since`` and
+    ``accepted_until`` are kept, no decision card is filed and the loop is not asked to run again.
+    Raises :class:`ctem_cases.CaseRuleError` on a case in any other state or on an empty reason.
+    """
+    if case.state != "accepted_risk":
+        raise rules.CaseRuleError(REASON_NEEDS_STATE.format(state=case.state))
+    text_ = (reason or "").strip()[:2000]
+    if not text_:
+        raise rules.CaseRuleError("the accepted reason cannot be empty")
+    previous = (getattr(case, "accepted_reason", None) or "").strip()
+    if text_ == previous:
+        return False
+    evidence = f"Previous reason: {previous}" if previous else "Previous reason: none"
+    if relayed_by:
+        evidence += f"\nRelayed by agent {relayed_by}"
+    db.add(
+        _event(
+            case.id,
+            person,
+            ACCEPTED_REASON_KIND,
+            reason=text_,
+            evidence=evidence[:4000],
+            at=now or datetime.now(UTC),
+        )
+    )
+    case.accepted_reason = text_
+    return True
 
 
 #: The result written on a work item a close cancelled (#2494).
