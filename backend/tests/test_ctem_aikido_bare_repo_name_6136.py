@@ -184,6 +184,46 @@ async def test_a_container_next_to_an_owner_name_code_repository_reads_nothing()
     assert reader.asked == []
 
 
+API_URL = "https://api.github.com/repos/Org/connectors"
+
+
+def test_an_api_url_next_to_the_web_url_gives_owner_name() -> None:
+    """Reopen acceptance 1: Aikido answers the forge API URL in its first URL field."""
+    detail = {"id": 1915175, "name": "connectors", "url": API_URL, "html_url": "https://github.com/Org/connectors"}
+    assert names.repository_name(detail) == "Org/connectors"
+
+
+def test_an_api_url_alone_gives_owner_name() -> None:
+    """Reopen acceptance 2."""
+    assert names.repository_name({"id": 1915175, "name": "connectors", "url": API_URL}) == "Org/connectors"
+    assert names.repository_name({"repo_url": "https://github.example.com/api/v3/repos/Org/connectors"}) == (
+        "Org/connectors"
+    )
+
+
+def test_a_name_never_starts_with_an_api_segment() -> None:
+    assert names.repository_name({"url": "https://gitlab.com/api/v4/projects/42", "name": "connectors"}) == (
+        "connectors"
+    )
+    assert names.repository_name({"full_name": "repos/Org/connectors"}) == "Org/connectors"
+    assert names.repository_name({"name": "repos/x"}) == ""
+    assert names.repository_name({"web_url": "https://gitlab.com/group/sub/connectors", "url": API_URL}) == (
+        "group/sub/connectors"
+    )
+    assert names.is_api_repository_name("repos/Org/connectors")
+    assert not names.is_api_repository_name("Org/connectors")
+
+
+async def test_a_live_delivery_whose_detail_answers_an_api_url_resolves_to_owner_name() -> None:
+    reader = _Reader({"/repositories/code/1915175": {"id": 1915175, "name": "connectors", "url": API_URL}})
+    fields = await _signal(_delivery(**BARE), reader)
+    assert fields["evidence"]["assets"][0] == "Org/connectors"
+    assert fields["evidence"]["code_repo_name"] == "Org/connectors"
+    assert not any(str(a).startswith("repos/") for a in fields["evidence"]["assets"])
+    decision = gate.decide(_profile(_repo("Org/connectors")), _facts(fields), today=TODAY)
+    assert decision.record.get("reason_code") != "subject_unresolved"
+
+
 def _row(evidence: dict[str, Any], state: str = "to_validate") -> Any:
     return SimpleNamespace(subject_ref="connectors", evidence=evidence, state=state)
 
@@ -203,6 +243,49 @@ async def test_the_boot_repair_refreshes_a_parked_signal_and_leaves_a_dismissed_
     names.clear_cache()
     # A second run finds nothing new: idempotent.
     assert await repair.refresh_evidence(row, read=_Reader(DETAIL)) is False
+
+
+async def test_the_bumped_repair_replaces_a_recorded_api_name_with_owner_name() -> None:
+    """Reopen acceptance 3: the evidence the first pass wrote on production."""
+    recorded = {
+        "assets": ["repos/Org/connectors", "connectors", "1915175", "opencti/connector-misp-intel", "2537407"],
+        "code_repo_name": "repos/Org/connectors",
+        "xtm_integration_id": "int-1",
+    }
+    assert repair.delivery_body(recorded) == {"code_repo_name": "repos/Org/connectors", "code_repo_id": "1915175"}
+    row = SimpleNamespace(subject_ref="repos/Org/connectors", evidence=dict(recorded), state="to_validate")
+    api_detail: dict[str, Mapping[str, Any] | None] = {
+        "/repositories/code/1915175": {"id": 1915175, "name": "connectors", "url": API_URL}
+    }
+    assert await repair.refresh_evidence(row, read=_Reader(api_detail)) is True
+    assert row.evidence["code_repo_name"] == "Org/connectors"
+    assert row.evidence["assets"][0] == "Org/connectors"
+    assert "repos/Org/connectors" not in row.evidence["assets"]
+    facts = gate.SignalFacts(
+        trigger_path="code_flaw",
+        lens="inside",
+        subject_kind="code",
+        subject_ref="repos/Org/connectors",
+        source_provider="aikido",
+        source_external_id="1418672846",
+        evidence=dict(row.evidence),
+    )
+    decision = gate.decide(_profile(_repo("Org/connectors")), facts, today=TODAY)
+    assert decision.record.get("reason_code") != "subject_unresolved"
+    names.clear_cache()
+    assert await repair.refresh_evidence(row, read=_Reader(api_detail)) is False
+
+
+async def test_a_recorded_api_name_is_fixed_even_when_the_id_read_fails() -> None:
+    recorded = {
+        "assets": ["repos/Org/connectors", "connectors", "1915175"],
+        "code_repo_name": "repos/Org/connectors",
+        "xtm_integration_id": "int-1",
+    }
+    row = SimpleNamespace(subject_ref="repos/Org/connectors", evidence=dict(recorded), state="to_validate")
+    assert await repair.refresh_evidence(row, read=_Reader({})) is True
+    assert row.evidence["code_repo_name"] == "Org/connectors"
+    assert row.evidence["assets"][0] == "Org/connectors"
 
 
 async def test_the_boot_repair_selects_parked_aikido_signals_only(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -227,5 +310,5 @@ async def test_the_boot_repair_selects_parked_aikido_signals_only(monkeypatch: p
 def test_the_boot_repair_runs_once_per_version_among_the_upgrade_repairs() -> None:
     from app.services import ctem_upgrade_repairs
 
-    assert repair.UPGRADE_REPAIR_VERSION == "6136"
+    assert repair.UPGRADE_REPAIR_VERSION == "6136.2"
     assert "ctem-aikido-bare-name-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

@@ -1,8 +1,8 @@
 {
   "_comment": "The sandbox images published by XTM-One-Platform/release build-push-sandbox.yml and the SHA-256 of their build inputs at that version, per family: the custom-tools images (images=custom-tools, version and inputs) and the toolchain images (images=toolchain, the toolchain object, the five stages of Dockerfile.sandbox.toolchain under one version) and the dev images of sandbox_run_command (images=dev, the dev object: sandbox-python-dev and sandbox-nodejs-dev, the stages of Dockerfile.sandbox.dev with the stores of .xtm-one/stores.py, under one version). check-published-images.py holds the inputs, the versions and the app default (_OPENSANDBOX_DEFAULT_IMAGES) together; a merge to main that changes a version publishes that family (sandbox-image-pin.yml).",
-  "version": "0.12",
+  "version": "0.13",
   "inputs": {
-    "sandbox-python": "741d4e0f581cb8a006fef459e119b04915d2358110b4b7b10376c1bfd08e4c97",
+    "sandbox-python": "040a1abaa4bd46e474c2b4aef4c4eed4b9e0d89cfef815f68b878b95134e4796",
     "sandbox-nodejs": "52c821506bb384ededf463544a2b1949f6b9309a848670cb676db85b6c0aba74"
   },
   "toolchain": {

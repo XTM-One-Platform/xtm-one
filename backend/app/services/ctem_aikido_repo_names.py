@@ -66,6 +66,36 @@ def is_bare_repository_name(name: object) -> bool:
     return isinstance(name, str) and bool(name.strip()) and "/" not in name.strip().strip("/")
 
 
+def is_api_repository_name(name: object) -> bool:
+    """#6136: whether a code repository name is a forge API path (``repos/Org/connectors``, ``api/v4/...``; pure).
+
+    Never an inventory row name: the GitHub and GitLab syncs name a row ``owner/name`` (a group path kept whole).
+    """
+    if not isinstance(name, str):
+        return False
+    first = name.strip().strip("/").split("/", 1)[0].lower()
+    return first in ("repos", "api")
+
+
+def api_repository_name(path: str) -> str:
+    """#6136: the ``owner/name`` a forge API path names (pure); empty when it names none.
+
+    ``repos/Org/connectors`` (``api.github.com``) and ``api/v3/repos/Org/connectors`` (GitHub Enterprise) give
+    ``Org/connectors``; a GitLab ``api/v4/projects/ID`` path names no repository by name and gives nothing.
+    """
+    segments = [s for s in str(path or "").strip().strip("/").split("/") if s]
+    if segments and segments[0].lower() == "api":
+        segments = segments[1:]
+        if segments and segments[0].lower().startswith("v") and segments[0][1:].isdigit():
+            segments = segments[1:]
+    if segments and segments[0].lower() == "repos":
+        segments = segments[1:]
+    if len(segments) < 2 or segments[0].lower() in ("repos", "api", "projects"):
+        return ""
+    name = "/".join(segments)
+    return name[: -len(".git")] if name.endswith(".git") else name
+
+
 def linked_code_repo_id(detail: Mapping[str, Any]) -> str:
     """#6136: the code repository id a container detail names as its link (pure); ``""`` when none."""
     value = detail.get(LINKED_CODE_REPO_KEY)
@@ -78,8 +108,10 @@ def linked_code_repo_id(detail: Mapping[str, Any]) -> str:
 def repository_name(detail: Mapping[str, Any], *, kind: str = "code_repo_id") -> str:
     """The name an inventory row carries for an Aikido repository detail (pure); ``""`` when none.
 
-    A code repository: ``owner/name`` from its forge URL (``https://github.com/Org/repo``,
-    a GitLab group path kept whole), else its ``full_name``, else its ``name``. A container
+    A code repository: ``owner/name`` from its forge web URL (``https://github.com/Org/repo``,
+    a GitLab group path kept whole), else its ``full_name``, else (#6136) the ``owner/name`` its forge
+    API URL names (``https://api.github.com/repos/Org/repo``: the ``repos/`` prefix dropped), else its
+    ``name``. A name whose first segment is ``repos`` or ``api`` is never returned. A container
     repository: its ``name`` (the image the container inventory names).
     """
 
@@ -88,14 +120,33 @@ def repository_name(detail: Mapping[str, Any], *, kind: str = "code_repo_id") ->
         return value.strip() if isinstance(value, str) else ""
 
     if kind == "code_repo_id":
-        for key in ("url", "repo_url", "html_url", "web_url"):
+        api_paths: list[str] = []
+        for key in ("html_url", "web_url", "url", "repo_url"):
             url = text(key)
-            path = urlparse(url).path.strip("/") if url else ""
+            if not url:
+                continue
+            parsed = urlparse(url)
+            path = parsed.path.strip("/")
             if path.endswith(".git"):
                 path = path[: -len(".git")]
-            if path.count("/") >= 1:
-                return path
-        return text("full_name") or text("name")
+            if path.count("/") < 1:
+                continue
+            if (parsed.hostname or "").lower().startswith("api.") or is_api_repository_name(path):
+                api_paths.append(path)
+                continue
+            return path
+        full_name = text("full_name")
+        if is_api_repository_name(full_name):
+            api_paths.append(full_name)
+            full_name = ""
+        elif "/" in full_name.strip("/"):
+            return full_name
+        for path in api_paths:
+            name = api_repository_name(path)
+            if name:
+                return name
+        name = full_name or text("name")
+        return "" if is_api_repository_name(name) else name
     return text("name") or text("full_name")
 
 
@@ -170,7 +221,7 @@ def _place(fields: dict[str, Any], assets: list[str], name: str, name_key: str, 
     evidence = fields["evidence"]
     assets.insert(0, name)
     held = str(evidence.get(name_key) or "").strip()
-    if not held or (name_key == "code_repo_name" and is_bare_repository_name(held)):
+    if not held or (name_key == "code_repo_name" and (is_bare_repository_name(held) or is_api_repository_name(held))):
         evidence[name_key] = name
     ref = str(fields.get("ref") or "")
     if ref in ("", *stands_for) or ref.startswith("aikido issue "):
@@ -208,14 +259,24 @@ async def enrich(
         # The code repository first: a container's link is read only when it left no code repository.
         code_name = _first(bodies, "code_repo_name")
         code_id = _first(bodies, "code_repo_id")
+        # #6136: a name recorded in a forge API form (``repos/Org/connectors``, written before this fix) is
+        # never an inventory name: it leaves the assets and the id is read again, its own path as the fallback.
+        api_name = code_name if is_api_repository_name(code_name) else ""
+        if api_name:
+            assets = [a for a in assets if a != api_name]
+            code_name = ""
         if code_name and not is_bare_repository_name(code_name):
             code_named = True
-        elif code_id:
-            name = await resolve(integration_id, "code_repo_id", code_id, read=read)
+        elif code_id or api_name:
+            name = await resolve(integration_id, "code_repo_id", code_id, read=read) if code_id else None
+            if api_name and (not name or is_bare_repository_name(name)):
+                name = api_repository_name(api_name) or name
             if name:
-                _place(fields, assets, name, "code_repo_name", (code_id, code_name) if code_name else (code_id,))
+                api_bare = api_repository_name(api_name).rsplit("/", 1)[-1] if api_name else ""
+                stands_for = tuple(x for x in (code_id, code_name, api_name, api_bare) if x)
+                _place(fields, assets, name, "code_repo_name", stands_for)
                 code_named = not is_bare_repository_name(name)
-            else:
+            elif code_id:
                 unresolved.append(f"code_repo_id:{code_id}")
         if code_name and is_bare_repository_name(code_name) and not code_named:
             bare.append(code_name)
@@ -235,7 +296,7 @@ async def enrich(
                     evidence["linked_code_repo_name"] = linked_name
                     code_named = True
                     bare = [b for b in bare if b.lower() != linked_name.rsplit("/", 1)[-1].lower()]
-        if assets:
+        if assets or evidence.get("assets"):
             evidence["assets"] = list(dict.fromkeys(assets))
         if unresolved:
             evidence[UNRESOLVED_IDS_EVIDENCE] = unresolved
