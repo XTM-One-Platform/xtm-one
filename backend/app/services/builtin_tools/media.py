@@ -71,9 +71,7 @@ if TYPE_CHECKING:
 # ``data:<mime>;base64,...`` URI so the real bytes embed.
 
 
-async def _inline_embedded_file_refs(
-    content: str, file_context: FileContext | None
-) -> str:
+async def _inline_embedded_file_refs(content: str, file_context: FileContext | None) -> str:
     """Rewrite ``[[FILE:id]]`` / ``file:<uuid>`` IMAGE refs to inline data: URIs.
 
     Lets an agent embed a rendered diagram it produced earlier (e.g. via
@@ -84,10 +82,7 @@ async def _inline_embedded_file_refs(
     """
     if file_context is None or not content:
         return content
-    ids = {
-        (m.group("marker") or m.group("uuid"))
-        for m in _EMBED_FILE_REF_RE.finditer(content)
-    }
+    ids = {(m.group("marker") or m.group("uuid")) for m in _EMBED_FILE_REF_RE.finditer(content)}
     if not ids:
         return content
 
@@ -96,9 +91,7 @@ async def _inline_embedded_file_refs(
         try:
             resolved = await file_context.resolve_upload(fid, outbound=False)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning(
-                "generate_file: could not resolve embedded file %s: %s", fid, format_exception_message(exc)
-            )
+            logger.warning("generate_file: could not resolve embedded file %s: %s", fid, format_exception_message(exc))
             continue
         if not resolved:
             continue
@@ -181,13 +174,58 @@ _TEXT_LIKE_MIME_TYPES = frozenset(
 #: (``application/octet-stream`` is what an unknown extension guesses to).
 _TEXT_LIKE_EXTENSIONS = frozenset(
     {
-        ".json", ".jsonl", ".ndjson", ".csv", ".tsv", ".md", ".markdown",
-        ".txt", ".text", ".rst", ".xml", ".html", ".htm", ".xhtml", ".svg",
-        ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".yaml", ".yml",
-        ".toml", ".ini", ".cfg", ".conf", ".env", ".log", ".sh", ".bash",
-        ".ps1", ".bat", ".sql", ".css", ".scss", ".less", ".yar", ".yara",
-        ".rules", ".sigma", ".stix", ".tex", ".rtf", ".srt", ".vtt", ".ics",
-        ".eml", ".mbox", ".gitignore", ".dockerfile",
+        ".json",
+        ".jsonl",
+        ".ndjson",
+        ".csv",
+        ".tsv",
+        ".md",
+        ".markdown",
+        ".txt",
+        ".text",
+        ".rst",
+        ".xml",
+        ".html",
+        ".htm",
+        ".xhtml",
+        ".svg",
+        ".py",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".ini",
+        ".cfg",
+        ".conf",
+        ".env",
+        ".log",
+        ".sh",
+        ".bash",
+        ".ps1",
+        ".bat",
+        ".sql",
+        ".css",
+        ".scss",
+        ".less",
+        ".yar",
+        ".yara",
+        ".rules",
+        ".sigma",
+        ".stix",
+        ".tex",
+        ".rtf",
+        ".srt",
+        ".vtt",
+        ".ics",
+        ".eml",
+        ".mbox",
+        ".gitignore",
+        ".dockerfile",
     }
 )
 #: What ``generate_file(source_file_id=...)`` renders: the Markdown,
@@ -326,9 +364,7 @@ def apply_text_edits(text: str, edits: object) -> tuple[str, list[str]]:
     model can act on.
     """
     if not isinstance(edits, list) or not edits:
-        raise FileEditError(
-            "edits must be a non-empty list of {find, replace} operations."
-        )
+        raise FileEditError("edits must be a non-empty list of {find, replace} operations.")
     if len(edits) > EDIT_MAX_OPERATIONS:
         raise FileEditError(
             f"Too many operations ({len(edits)}); at most {EDIT_MAX_OPERATIONS} "
@@ -339,24 +375,17 @@ def apply_text_edits(text: str, edits: object) -> tuple[str, list[str]]:
     for index, edit in enumerate(edits, start=1):
         if not isinstance(edit, dict):
             raise FileEditError(
-                f"edit {index}: each operation must be an object with "
-                "'find' and 'replace' string fields."
+                f"edit {index}: each operation must be an object with 'find' and 'replace' string fields."
             )
         find = edit.get("find")
         replace = edit.get("replace", "")
         replace_all = bool(edit.get("replace_all", False))
         if not isinstance(find, str) or not find:
-            raise FileEditError(
-                f"edit {index}: 'find' must be a non-empty string (the exact "
-                "text to replace)."
-            )
+            raise FileEditError(f"edit {index}: 'find' must be a non-empty string (the exact text to replace).")
         if replace is None:
             replace = ""
         if not isinstance(replace, str):
-            raise FileEditError(
-                f"edit {index}: 'replace' must be a string (use \"\" to delete "
-                "the found text)."
-            )
+            raise FileEditError(f"edit {index}: 'replace' must be a string (use \"\" to delete the found text).")
         occurrences = current.count(find)
         if occurrences == 0:
             raise FileEditError(
@@ -372,11 +401,7 @@ def apply_text_edits(text: str, edits: object) -> tuple[str, list[str]]:
                 "text so the snippet is unique, or set replace_all=true to "
                 "change every occurrence."
             )
-        current = (
-            current.replace(find, replace)
-            if replace_all
-            else current.replace(find, replace, 1)
-        )
+        current = current.replace(find, replace) if replace_all else current.replace(find, replace, 1)
         changed = occurrences if replace_all else 1
         delta = (len(replace) - len(find)) * changed
         verb = "deleted" if replace == "" else "replaced"
@@ -599,9 +624,7 @@ def _has_sandbox_inputs(file_context: FileContext | None) -> bool:
     return not file_context.is_empty or bool(getattr(file_context, "sandbox_inputs", None))
 
 
-def _mount_report(
-    planned: dict[str, tuple[str, str]], skipped: list[str], result: dict
-) -> tuple[list[str], list[str]]:
+def _mount_report(planned: dict[str, tuple[str, str]], skipped: list[str], result: dict) -> tuple[list[str], list[str]]:
     """What to announce: the planned lines the sandbox confirmed, the rest as not mounted.
 
     ``result["mounted"]`` lists the mount names the sandbox actually wrote; a
@@ -838,9 +861,7 @@ def build_code_interpreter_tool(
         # (``_resolve_run_file_owner_id`` returns ``None``) but still provide
         # an ``assignment_run_id`` scope, so gating on ``user_id`` alone would
         # wrongly discard the files such runs write to disk.
-        if not output_files or db is None or not (
-            user_id or conversation_id or assignment_run_id
-        ):
+        if not output_files or db is None or not (user_id or conversation_id or assignment_run_id):
             return text
 
         produced: list = []
@@ -850,11 +871,7 @@ def build_code_interpreter_tool(
                 continue
             data_b64 = item.get("data_base64")
             filename = item.get("filename")
-            if (
-                not isinstance(data_b64, str)
-                or not isinstance(filename, str)
-                or not filename.strip()
-            ):
+            if not isinstance(data_b64, str) or not isinstance(filename, str) or not filename.strip():
                 continue
             try:
                 raw = b64decode(data_b64, validate=True)
@@ -951,7 +968,9 @@ def build_code_interpreter_tool(
         description=code_interpreter_description(workspace),
         input_schema={"type": "object", "properties": properties, "required": ["code"]},
         source="builtin:code_interpreter",
-        describe_for_surface=(lambda _surface: code_interpreter_description(workspace)) if workspace is not None else None,
+        describe_for_surface=(lambda _surface: code_interpreter_description(workspace))
+        if workspace is not None
+        else None,
     )
 
     definitions = [definition]
@@ -1120,8 +1139,10 @@ async def build_image_generation_tool(
         from app.tools.base import ToolResult
         from app.tools.tool_events import current_tool_deadline
 
-        references = reference_file_ids if isinstance(reference_file_ids, list) else (
-            [reference_file_ids] if reference_file_ids else []
+        references = (
+            reference_file_ids
+            if isinstance(reference_file_ids, list)
+            else ([reference_file_ids] if reference_file_ids else [])
         )
         try:
             pictures, mask = await _image_inputs(img_provider, img_model, user_id, references, mask_file_id)
@@ -1164,9 +1185,7 @@ async def build_image_generation_tool(
                 from app.services.file_storage import file_storage
 
                 conv_id = uuid.UUID(conversation_id) if conversation_id else None
-                s3_prefix = (
-                    f"generated/{conversation_id}" if conversation_id else "generated"
-                )
+                s3_prefix = f"generated/{conversation_id}" if conversation_id else "generated"
                 filename = f"image_{uuid.uuid4().hex[:8]}{ALLOWED_IMAGE_TYPES[content_type]}"
                 s3_object_name = await file_storage.upload(
                     data=image_bytes,
@@ -1381,9 +1400,7 @@ def build_generate_file_tool(
         ref = _resolve_file_ref(file_context, file_id)
         if ref is not None or file_context is None or not isinstance(file_id, str):
             return ref
-        ref = await _load_scoped_file_ref(
-            file_id, conversation_id=conversation_id, assignment_run_id=assignment_run_id
-        )
+        ref = await _load_scoped_file_ref(file_id, conversation_id=conversation_id, assignment_run_id=assignment_run_id)
         if ref is None and agent_id:
             from app.services.work_item_files import resolve_readable_attachment
 
@@ -1418,9 +1435,7 @@ def build_generate_file_tool(
             is_error=True,
         )
 
-    async def _load_source_text(
-        source_file_id: str, file_context: FileContext | None
-    ) -> str | ToolResult:
+    async def _load_source_text(source_file_id: str, file_context: FileContext | None) -> str | ToolResult:
         """The text of the file ``generate_file`` renders instead of ``content``, or the refusal."""
         ref = await _resolve(file_context, source_file_id)
         if ref is None or file_context is None:
@@ -1541,12 +1556,7 @@ def build_generate_file_tool(
         # under a ``.pdf`` filename. Normalising here also keeps the stored
         # ``content_type`` consistent for the downstream
         # ``startswith("image/")`` inline-vs-download and chip-label logic.
-        eff_content_type = (
-            (content_type or guess_content_type(filename))
-            .split(";", 1)[0]
-            .strip()
-            .lower()
-        )
+        eff_content_type = (content_type or guess_content_type(filename)).split(";", 1)[0].strip().lower()
         # The document's size for ROI (#10544), read before an embedded image
         # turns into a data: URI; unknown for bytes handed in already rendered.
         source_chars = None if encoding == "base64" else len(content)
@@ -1664,9 +1674,7 @@ def build_generate_file_tool(
         # ``generate_file``" with finer granularity on intent.
         # ``attachment_meta_from_file_attachment`` maps these back to
         # the original ``file_tag`` shape for the API / frontend.
-        provenance_source = (
-            "agent_download" if effective_file_tag == "download_file" else "agent_working"
-        )
+        provenance_source = "agent_download" if effective_file_tag == "download_file" else "agent_working"
         file_att = await _persist_generated_file(
             db=db,
             user_id=user_id,
@@ -1740,16 +1748,14 @@ def build_generate_file_tool(
                 return ToolResult(
                     tool_call_id="",
                     content=(
-                        header
-                        + f") - already viewed at step {seen_step} this turn; the "
+                        header + f") - already viewed at step {seen_step} this turn; the "
                         "pixels are not re-sent." + notes_line
                     ),
                 )
             return ToolResult(
                 tool_call_id="",
                 content=(
-                    header
-                    + f") - Error: already viewed at step {seen_step} this turn and "
+                    header + f") - Error: already viewed at step {seen_step} this turn and "
                     "no notes were saved, so the pixels are not re-sent. Describe "
                     "it from what you saw. Next time, right after viewing an image, "
                     "save 1-3 lines of what it shows with "
@@ -1792,9 +1798,7 @@ def build_generate_file_tool(
         if ref.is_deleted:
             return _deleted(ref)
         if file_context is None:  # pragma: no cover - _resolve_file_ref guards it
-            return ToolResult(
-                tool_call_id="", content="Error: no files in context.", is_error=True
-            )
+            return ToolResult(tool_call_id="", content="Error: no files in context.", is_error=True)
         from app.tools.base import workspace_ingest_requested
 
         if workspace_ingest_requested():
@@ -1836,10 +1840,7 @@ def build_generate_file_tool(
         if requested_mode not in READ_MODES:
             return ToolResult(
                 tool_call_id="",
-                content=(
-                    f"Error: unknown mode {requested_mode!r}. Use "
-                    f"{' or '.join(repr(m) for m in READ_MODES)}."
-                ),
+                content=(f"Error: unknown mode {requested_mode!r}. Use {' or '.join(repr(m) for m in READ_MODES)}."),
                 is_error=True,
             )
         kind = attachment_kind(ref.filename, ref.content_type)
@@ -1997,16 +1998,16 @@ def build_generate_file_tool(
         if start == 0 and end == total:
             lines.append(f"Content (complete, {total} characters):")
         else:
-            lines.append(
-                f"Content (characters {start}-{end} of {total}, verbatim slice):"
-            )
+            lines.append(f"Content (characters {start}-{end} of {total}, verbatim slice):")
         lines.append(text[start:end])
         if end < total:
             lines.append("")
             left = (cap - served - 1) if cap else None
-            again = f'read_file_content(file_id="{ref.file_id}"' + (
-                ', mode="extract_structured"' if structured else ""
-            ) + f", offset={end})"
+            again = (
+                f'read_file_content(file_id="{ref.file_id}"'
+                + (', mode="extract_structured"' if structured else "")
+                + f", offset={end})"
+            )
             if left is not None and left <= 0:
                 compute = (
                     "; to compute over the whole file use code_interpreter "
@@ -2057,9 +2058,7 @@ def build_generate_file_tool(
         if ref.is_deleted:
             return _deleted(ref)
         if file_context is None:  # pragma: no cover - _resolve_file_ref guards it
-            return ToolResult(
-                tool_call_id="", content="Error: no files in context.", is_error=True
-            )
+            return ToolResult(tool_call_id="", content="Error: no files in context.", is_error=True)
         if ref.is_image and not is_text_like_file(ref.filename, ref.content_type):
             return ToolResult(
                 tool_call_id="",
@@ -2124,9 +2123,7 @@ def build_generate_file_tool(
         if ref.is_deleted:
             return _deleted(ref)
         if file_context is None:  # pragma: no cover - _resolve_file_ref guards it
-            return ToolResult(
-                tool_call_id="", content="Error: no files in context.", is_error=True
-            )
+            return ToolResult(tool_call_id="", content="Error: no files in context.", is_error=True)
         if not is_text_like_file(ref.filename, ref.content_type):
             return ToolResult(
                 tool_call_id="",
@@ -2523,12 +2520,11 @@ def build_generate_file_tool(
             "- ONCE per turn: look at it, save what it shows with annotate_file, "
             "and work from those notes (a second read returns the notes, not the "
             "pixels; the notes also survive the pruning of the image from your "
-            "context). For an HTML, JSON or CSV file pass mode=\"extract_structured\" "
+            'context). For an HTML, JSON or CSV file pass mode="extract_structured" '
             "to get the RENDERED text (styles, code and SVG geometry left out, "
             "embedded data summarised) instead of paging through the source; one "
             "JSON value is read with query_file_json. A few windows per file are "
-            "served each turn"
-            + (": to compute over a whole file use code_interpreter." if code_interpreter else ".")
+            "served each turn" + (": to compute over a whole file use code_interpreter." if code_interpreter else ".")
         )
 
     def _read_description_on(surface: tuple[ToolDefinition, ...]) -> str:
@@ -2565,8 +2561,7 @@ def build_generate_file_tool(
                     "minimum": 1,
                     "maximum": READ_WINDOW_MAX_CHARS,
                     "description": (
-                        f"Window size in characters (default "
-                        f"{READ_WINDOW_DEFAULT_CHARS}, max {READ_WINDOW_MAX_CHARS})."
+                        f"Window size in characters (default {READ_WINDOW_DEFAULT_CHARS}, max {READ_WINDOW_MAX_CHARS})."
                     ),
                 },
                 "mode": {
@@ -2657,31 +2652,22 @@ def build_generate_file_tool(
                     "type": "array",
                     "minItems": 1,
                     "maxItems": EDIT_MAX_OPERATIONS,
-                    "description": (
-                        "Ordered find/replace operations, applied sequentially."
-                    ),
+                    "description": ("Ordered find/replace operations, applied sequentially."),
                     "items": {
                         "type": "object",
                         "properties": {
                             "find": {
                                 "type": "string",
-                                "description": (
-                                    "Exact text to replace (verbatim, including "
-                                    "whitespace and markup)."
-                                ),
+                                "description": ("Exact text to replace (verbatim, including whitespace and markup)."),
                             },
                             "replace": {
                                 "type": "string",
-                                "description": (
-                                    "Replacement text; empty string deletes the "
-                                    "found text."
-                                ),
+                                "description": ("Replacement text; empty string deletes the found text."),
                             },
                             "replace_all": {
                                 "type": "boolean",
                                 "description": (
-                                    "Replace every occurrence (default false: the "
-                                    "snippet must be unique)."
+                                    "Replace every occurrence (default false: the snippet must be unique)."
                                 ),
                                 "default": False,
                             },
@@ -2691,10 +2677,7 @@ def build_generate_file_tool(
                 },
                 "filename": {
                     "type": "string",
-                    "description": (
-                        "Optional new filename for the revision (defaults to the "
-                        "original name)."
-                    ),
+                    "description": ("Optional new filename for the revision (defaults to the original name)."),
                 },
             },
             "required": ["file_id", "edits"],

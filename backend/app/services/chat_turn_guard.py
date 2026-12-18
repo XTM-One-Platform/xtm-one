@@ -231,9 +231,7 @@ def client_seen_key(conversation_id: str) -> str:
     return f"chat:approval:seen:{conversation_id}"
 
 
-async def mark_client_seen(
-    conversation_id: str, ttl: int = CLIENT_SEEN_TTL_SECONDS
-) -> None:
+async def mark_client_seen(conversation_id: str, ttl: int = CLIENT_SEEN_TTL_SECONDS) -> None:
     """Record that a client is there, for the abandonment check to find.
 
     Liveness cannot be judged from the stream alone. A reload is a *new*
@@ -386,9 +384,7 @@ async def get_pending_approvals(conversation_id: str) -> list | None:
     try:
         proposals = json.loads(raw)
     except (TypeError, ValueError):
-        logger.warning(
-            "Discarding unparseable pending approvals for %s", conversation_id
-        )
+        logger.warning("Discarding unparseable pending approvals for %s", conversation_id)
         return None
     return proposals if isinstance(proposals, list) else None
 
@@ -419,10 +415,7 @@ async def push_approval_decision(conversation_id: str, decisions: dict) -> bool:
     # waiting for an answer the API had already rejected. A recorded pause is
     # the more direct evidence anyway: it exists exactly while a turn is
     # blocked on this inbox.
-    if not (
-        await r.exists(processing_key(conversation_id))
-        or await r.exists(pending_approvals_key(conversation_id))
-    ):
+    if not (await r.exists(processing_key(conversation_id)) or await r.exists(pending_approvals_key(conversation_id))):
         return False
     inbox = approval_inbox_key(conversation_id)
     await r.rpush(inbox, json.dumps(decisions))
@@ -484,9 +477,7 @@ async def await_approval_decision(
                 continue
         await asyncio.sleep(poll_seconds)
 
-        if (client_present is None or client_present()) or await r.exists(
-            client_seen_key(conversation_id)
-        ):
+        if (client_present is None or client_present()) or await r.exists(client_seen_key(conversation_id)):
             # Someone is there — on this stream, or by having shown themselves
             # since. The second half is what makes a reload survivable: the
             # stream that carried the prompt is gone and its flag will never say
@@ -528,9 +519,7 @@ async def set_pending_page_action(conversation_id: str, action_id: str) -> None:
     """Record the action the turn is about to send, before the frame goes out."""
     r = await _redis()
     await r.delete(page_action_inbox_key(conversation_id))
-    await r.set(
-        page_action_pending_key(conversation_id), action_id, ex=PAGE_ACTION_TTL_SECONDS
-    )
+    await r.set(page_action_pending_key(conversation_id), action_id, ex=PAGE_ACTION_TTL_SECONDS)
 
 
 async def clear_pending_page_action(conversation_id: str) -> None:
@@ -865,9 +854,7 @@ async def _record_open_turn(r: Any, conversation_id: str, token: str) -> None:
             ex=OPEN_TURN_TTL_SECONDS,
         )
     except Exception:
-        logger.debug(
-            "Could not record the turn of conversation %s", conversation_id, exc_info=True
-        )
+        logger.debug("Could not record the turn of conversation %s", conversation_id, exc_info=True)
 
 
 async def _settle_open_turn(r: Any, conversation_id: str, token: str) -> None:
@@ -1587,9 +1574,7 @@ async def fold_into_inflight_turn(
     return not removed
 
 
-async def _discard_stale_inbox(
-    conversation_id: str, purged_mentions: list[SteeringPayload] | None = None
-) -> list[str]:
+async def _discard_stale_inbox(conversation_id: str, purged_mentions: list[SteeringPayload] | None = None) -> list[str]:
     """Purge inbox entries left behind by a previous turn.
 
     Runs exactly once per turn, at lock acquisition — which precedes the
@@ -1647,8 +1632,7 @@ async def _discard_stale_inbox(
         return []
     if purged:
         logger.info(
-            "Discarded %d stale steering payload(s) (%d chars) for "
-            "conversation %s already persisted in history",
+            "Discarded %d stale steering payload(s) (%d chars) for conversation %s already persisted in history",
             len(purged),
             sum(len(p.text) for p in purged),
             conversation_id,
@@ -1723,9 +1707,7 @@ async def acquire_or_fold(
         token = await acquire_turn(conversation_id)
         if token is not None:
             try:
-                purged_ids = await _discard_stale_inbox(
-                    conversation_id, purged_mentions
-                )
+                purged_ids = await _discard_stale_inbox(conversation_id, purged_mentions)
                 if purged_context_file_ids is not None:
                     purged_context_file_ids.extend(purged_ids)
             except BaseException:
@@ -1788,9 +1770,7 @@ async def drain_steering_inbox(conversation_id: str) -> list[SteeringPayload]:
     return _decode_entries(raw_items)
 
 
-async def release_turn_and_drain(
-    conversation_id: str, token: str, *, hand_over: bool = True
-) -> list[SteeringPayload]:
+async def release_turn_and_drain(conversation_id: str, token: str, *, hand_over: bool = True) -> list[SteeringPayload]:
     """Turn-exit handshake: release the lock, then catch racing folds.
 
     Any text returned here was folded at the exact moment the turn was
@@ -1827,9 +1807,7 @@ async def release_turn_and_drain(
     return await _run_shielded(_inner())
 
 
-async def requeue_stranded(
-    conversation_id: str, payloads: list[SteeringPayload]
-) -> None:
+async def requeue_stranded(conversation_id: str, payloads: list[SteeringPayload]) -> None:
     """Push stranded steering payloads back for the new lock holder.
 
     Only a turn ALREADY holding the lock consumes these live (its bridge
@@ -1860,9 +1838,7 @@ async def requeue_stranded(
     await r.expire(inbox, STEERING_INBOX_TTL_SECONDS)
 
 
-async def requeue_owed_mentions(
-    conversation_id: str, payloads: Iterable[SteeringPayload]
-) -> int:
+async def requeue_owed_mentions(conversation_id: str, payloads: Iterable[SteeringPayload]) -> int:
     """Hand back the folds whose mentioned agents a turn ended without asking.
 
     Requeued ``mentions_only``: their text is in the thread already,
@@ -1871,11 +1847,7 @@ async def requeue_owed_mentions(
     starts. Payloads naming no agent are left out. Returns how many were
     requeued.
     """
-    owed = [
-        replace(payload, mentions_only=True)
-        for payload in payloads
-        if payload.mentioned_agent_ids
-    ]
+    owed = [replace(payload, mentions_only=True) for payload in payloads if payload.mentioned_agent_ids]
     if owed:
         await requeue_stranded(conversation_id, owed)
     return len(owed)
@@ -2117,8 +2089,7 @@ async def channel_messages_owed(conversation_id: str) -> bool:
     """Whether a queued message waits, or one taken was never answered (its holder died)."""
     r = await _redis()
     return bool(
-        await r.llen(channel_queue_key(conversation_id))
-        or await r.llen(channel_queue_claim_key(conversation_id))
+        await r.llen(channel_queue_key(conversation_id)) or await r.llen(channel_queue_claim_key(conversation_id))
     )
 
 

@@ -109,7 +109,10 @@ def test_a_stutter_of_the_mix_counts_when_it_repeats_what_the_voice_said():
     loop = np.tile(burst, -(-len(voice) // len(burst)))[: len(voice)] * 0.2
     looped = voice + loop
     looped_levels = audio_qc.band_levels(looped)
-    assert all(not audio_qc.repeats_the_voice(s, looped_levels, voice_levels) for s in audio_qc.find_stutters(looped, levels=looped_levels))
+    assert all(
+        not audio_qc.repeats_the_voice(s, looped_levels, voice_levels)
+        for s in audio_qc.find_stutters(looped, levels=looped_levels)
+    )
 
 
 # ── The voice-over transcribed ────────────────────────────────────────────
@@ -141,7 +144,11 @@ def test_a_scene_heard_wrong_fails_at_its_narrations_time():
 
 def test_a_sentence_heard_twice_is_found_at_its_second_hearing():
     narrations = [audio_qc.Narration("s1", "We hunt threats every day. Then we report.", 0.0, 6.0)]
-    heard = _heard("we hunt threats every day", 0.0) + _heard("we hunt threats every day", 2.0) + _heard("then we report", 4.0)
+    heard = (
+        _heard("we hunt threats every day", 0.0)
+        + _heard("we hunt threats every day", 2.0)
+        + _heard("then we report", 4.0)
+    )
     findings = audio_qc.repeated_sentences(heard, narrations)
     assert len(findings) == 1 and findings[0].kind == REPEATED_SENTENCE
     assert findings[0].at == pytest.approx(2.0) and findings[0].data["times"] == [0.0, 2.0]
@@ -280,7 +287,9 @@ def _check(tmp_path, narrations, transcriber, known):
     )
 
 
-def test_a_narration_heard_back_already_is_read_from_its_own_words_while_the_viewer_hears_that_take(monkeypatch, tmp_path):
+def test_a_narration_heard_back_already_is_read_from_its_own_words_while_the_viewer_hears_that_take(
+    monkeypatch, tmp_path
+):
     """N transcriptions for N narrations, not 2N - but a take the encode or the stitch changed is heard again."""
     # The encode leaves the voice as it was, up to a gain and its own noise: nothing is transcribed again.
     noise = np.random.default_rng(3).standard_normal(7 * RATE).astype(np.float32) * 0.002
@@ -309,7 +318,10 @@ def test_a_narration_heard_back_already_is_read_from_its_own_words_while_the_vie
     # A take with no words kept (a record from before they were) is transcribed too.
     narrations, known = _takes(monkeypatch, tmp_path)
     check = _check(tmp_path, narrations, _Transcriber([_heard(SAID["s2"], 0.2, step=0.2)]), {"s1": known["s1"]})
-    assert check.summary["wer"] == 0.0 and (check.summary["reused_transcripts"], check.summary["transcribed_parts"]) == (1, 1)
+    assert check.summary["wer"] == 0.0 and (
+        check.summary["reused_transcripts"],
+        check.summary["transcribed_parts"],
+    ) == (1, 1)
 
 
 def test_each_narration_heard_is_the_checks_progress_and_what_it_raises_stops_the_check(monkeypatch, tmp_path):
@@ -338,6 +350,7 @@ def test_each_narration_heard_is_the_checks_progress_and_what_it_raises_stops_th
     narrations, _known = _takes(monkeypatch, tmp_path)
     done = check(narrations, _Transcriber([_heard(SAID["s1"], 0.2), _heard(SAID["s2"], 0.2)]), {})
     assert told == [(0, 2), (1, 2), (2, 2)] and done.summary["transcribed_parts"] == 2
+
     # The first read from its own words: heard at once, the second once transcribed.
     def dropped(voice):
         voice[round(4.4 * RATE) : round(4.48 * RATE)] = 0.0
@@ -407,7 +420,9 @@ def test_the_whole_check_times_its_findings_in_the_mp4(monkeypatch, tmp_path):
     monkeypatch.setattr(encoder, "decode_mono", decode)
     monkeypatch.setattr(encoder, "encode_voice_like_mix", encode)
     narrations = [audio_qc.Narration("s1", "We hunt threats every day.", 0.5, 3.5)]
-    transcriber = _Transcriber([[("we", 0.1, 0.3), ("hunt", 0.3, 0.6), ("threats", 0.6, 1.0), ("every", 1.0, 1.2), ("day", 1.2, 1.4)]])
+    transcriber = _Transcriber(
+        [[("we", 0.1, 0.3), ("hunt", 0.3, 0.6), ("threats", 0.6, 1.0), ("every", 1.0, 1.2), ("day", 1.2, 1.4)]]
+    )
     check = asyncio.run(
         audio_qc.check_audio(
             final_path="final.mp4",

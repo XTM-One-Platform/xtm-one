@@ -54,10 +54,7 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
-    op.execute(
-        f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} "
-        "JSON NOT NULL DEFAULT '[]'"
-    )
+    op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} JSON NOT NULL DEFAULT '[]'")
 
 
 def downgrade() -> None:

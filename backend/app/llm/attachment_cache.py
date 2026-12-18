@@ -89,8 +89,7 @@ class BoundedLRU:
             self._items[key] = (value, weight)
             self._bytes += weight
             while self._items and (
-                len(self._items) > self._max_entries
-                or (self._max_bytes and self._bytes > self._max_bytes)
+                len(self._items) > self._max_entries or (self._max_bytes and self._bytes > self._max_bytes)
             ):
                 _key, (_value, evicted) = self._items.popitem(last=False)
                 self._bytes -= evicted

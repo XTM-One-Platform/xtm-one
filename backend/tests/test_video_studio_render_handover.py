@@ -291,7 +291,12 @@ async def test_another_worker_takes_back_its_segments_stored_under_an_earlier_di
     earlier = render_segments.prefix_of("r1", "earlier-digest")
     for a, b in pieces:
         name = compositor.segment_name(a, b)
-        record = {"revision": 3, "attempt": "started 2026-11-01T18:00:00+00:00", "render": "r1", "window": windows.of(a, b)}
+        record = {
+            "revision": 3,
+            "attempt": "started 2026-11-01T18:00:00+00:00",
+            "render": "r1",
+            "window": windows.of(a, b),
+        }
         store.objects[earlier + Path(name).stem + compositor.DRAWN_SUFFIX] = json.dumps(record).encode()
         store.objects[earlier + name] = f"{a}-{b}".encode()
     # One drawn from other inputs (its window differs): never taken, the one of the same window is.
@@ -325,7 +330,9 @@ async def test_another_worker_takes_back_its_segments_stored_under_an_earlier_di
     assert [run["frames"] for run in tracker.taken_back] == [[0, 600]]
     # Stored again under this attempt's digest: the worker after it restores them by the strict rule.
     digest = compositor.drawing_digest(_DOCUMENT, preset, (1280, 720), (0, 600), compositor.CompositorAssets())
-    assert all(store.objects[render_segments.prefix_of("r1", digest) + compositor.segment_name(a, b)] for a, b in pieces)
+    assert all(
+        store.objects[render_segments.prefix_of("r1", digest) + compositor.segment_name(a, b)] for a, b in pieces
+    )
 
 
 async def test_nothing_is_taken_back_when_the_render_stored_nothing(store, tmp_path):
@@ -350,7 +357,9 @@ async def test_the_segments_go_once_the_render_ended_or_is_gone(store, monkeypat
 
         async def execute(self, _statement):
             # (id, status, relaunchable, the status of the render that replaced it at its quality).
-            return SimpleNamespace(all=lambda: [(render_id, status, None, None) for render_id, status in statuses.items()])
+            return SimpleNamespace(
+                all=lambda: [(render_id, status, None, None) for render_id, status in statuses.items()]
+            )
 
     monkeypatch.setattr(database, "async_session", _Session)
     assert await render_segments.sweep() == 2
@@ -379,7 +388,11 @@ async def test_a_render_no_worker_resumed_keeps_its_segments_for_its_relaunch(st
             # (id, status, relaunchable, its successor's status): two failed, only one left by a stopped worker within
             # the day; one replaced by the render of a newer revision still drawing, which takes its segments.
             return SimpleNamespace(
-                all=lambda: [(left, JOB_FAILED, True, None), (ended, JOB_FAILED, None, None), (replaced, "cancelled", None, JOB_RUNNING)]
+                all=lambda: [
+                    (left, JOB_FAILED, True, None),
+                    (ended, JOB_FAILED, None, None),
+                    (replaced, "cancelled", None, JOB_RUNNING),
+                ]
             )
 
     monkeypatch.setattr(database, "async_session", _Session)
@@ -403,7 +416,9 @@ async def test_an_encoder_flushing_says_it_still_works_until_it_exits(monkeypatc
             await asyncio.sleep(0.15)
             return 0
 
-    pipe = encoder.FramePipeEncoder(out_path="seg.mp4", fps=60, frame_format="jpeg", crf=18, preset="slow", width=3840, height=2160)
+    pipe = encoder.FramePipeEncoder(
+        out_path="seg.mp4", fps=60, frame_format="jpeg", crf=18, preset="slow", width=3840, height=2160
+    )
     pipe._process = _Process()
     waited = []
 

@@ -291,10 +291,7 @@ async def test_in_loop_llm_call_capped_to_wall_clock_budget(monkeypatch):
 
     assert llm.chat_calls >= 1
     assert "took too long" in (response.content or "")
-    assert elapsed < 15.0, (
-        f"in-loop call should have been capped to the remaining budget, "
-        f"took {elapsed:.1f}s"
-    )
+    assert elapsed < 15.0, f"in-loop call should have been capped to the remaining budget, took {elapsed:.1f}s"
 
 
 @pytest.mark.asyncio
@@ -337,10 +334,7 @@ class _SlowToolsLLM(BaseLLMProvider):
             return ChatResponse(
                 content="",
                 model=model or "stub",
-                tool_calls=[
-                    ToolCall(id=f"tc-{i}", name="slow_tool", arguments={"i": i})
-                    for i in range(self.calls)
-                ],
+                tool_calls=[ToolCall(id=f"tc-{i}", name="slow_tool", arguments={"i": i}) for i in range(self.calls)],
                 stop_reason="tool_use",
             )
         return ChatResponse(content="answered with what it had", model=model or "stub")
@@ -404,9 +398,7 @@ async def test_tool_call_capped_to_wall_clock_budget(monkeypatch, calls):
     )
     elapsed = time.monotonic() - started
 
-    timed_out = [
-        m for m in messages if m.role == "tool" and "timed out after 1s" in (m.content or "")
-    ]
+    timed_out = [m for m in messages if m.role == "tool" and "timed out after 1s" in (m.content or "")]
     assert len(timed_out) == calls
     assert response.content
     assert elapsed < 15.0, f"the 30 s tool should have been capped, took {elapsed:.1f}s"
@@ -479,12 +471,8 @@ async def test_setup_embed_timeout_falls_back_to_recency(monkeypatch):
     # String targets keep the module imported one way only (the top-level
     # ``from app.services.persistent_memory import ...``) — code-quality
     # flags mixing ``import x as y`` with ``from x import y``.
-    monkeypatch.setattr(
-        "app.services.persistent_memory.embed_text", _hung_embed
-    )
-    monkeypatch.setattr(
-        "app.services.persistent_memory._SETUP_EMBED_TIMEOUT_SECS", 0.2
-    )
+    monkeypatch.setattr("app.services.persistent_memory.embed_text", _hung_embed)
+    monkeypatch.setattr("app.services.persistent_memory._SETUP_EMBED_TIMEOUT_SECS", 0.2)
 
     recent = [_entry("Currency prefix is EUR")]
     db = _FakeDB(probe_id=uuid.uuid4(), recent=recent)

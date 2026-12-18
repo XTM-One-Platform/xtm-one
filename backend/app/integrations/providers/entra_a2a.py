@@ -154,8 +154,7 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
     if problem:
         return ProbeResult.failed(problem)
     reachable = (
-        f"Partner tenant {pins.tenant_id} is reachable "
-        f"({key_count} signing key{'' if key_count == 1 else 's'})."
+        f"Partner tenant {pins.tenant_id} is reachable ({key_count} signing key{'' if key_count == 1 else 's'})."
     )
 
     # The binding half needs the row; provider unit tests may call without it.
@@ -167,8 +166,7 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
     bound = await agents_binding(ctx.db, ctx.integration.id, PROVIDER)
     if not bound:
         return ProbeResult.degraded(
-            f"{reachable} No agent binds this configuration yet — bind it "
-            "in an agent's Tools tab."
+            f"{reachable} No agent binds this configuration yet — bind it in an agent's Tools tab."
         )
 
     exposed = (
@@ -195,9 +193,7 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
             "agents are enabled and have an owner, then re-save the binding "
             "in the agent's Tools tab to expose them."
         )
-    return ProbeResult.ok(
-        f"{reachable} {agents_part}, {len(exposed)} exposed." + _UNPROVABLE
-    )
+    return ProbeResult.ok(f"{reachable} {agents_part}, {len(exposed)} exposed." + _UNPROVABLE)
 
 
 register_connectivity(PROVIDER, check_connectivity)

@@ -69,7 +69,9 @@ async def _no_db():
     yield None
 
 
-@pytest.mark.parametrize(("state", "told"), [("open", "open"), ("locked", "locked"), ("ended", "locked"), ("broken", "unreadable")])
+@pytest.mark.parametrize(
+    ("state", "told"), [("open", "open"), ("locked", "locked"), ("ended", "locked"), ("broken", "unreadable")]
+)
 async def test_a_chat_stream_tells_a_lock_from_one_it_cannot_read(monkeypatch, lock, state, told):
     from app.services.chat_web_transport import session_lock_state
 

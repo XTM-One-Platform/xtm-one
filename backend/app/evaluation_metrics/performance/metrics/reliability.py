@@ -41,9 +41,7 @@ from app.evaluation_metrics.performance.telemetry import (
 from app.evaluation_metrics.performance.units import MetricUnit
 
 
-def _rate_metadata(
-    key: str, label: str, measure: str, direction: MetricDirection
-) -> PerformanceMetadata:
+def _rate_metadata(key: str, label: str, measure: str, direction: MetricDirection) -> PerformanceMetadata:
     return PerformanceMetadata(
         key=key,
         label=label,
@@ -88,16 +86,11 @@ def _skipped(metadata: PerformanceMetadata, reason: str) -> PerformanceResult:
 
 
 def _scored(metadata: PerformanceMetadata, value: float, **detail: object) -> PerformanceResult:
-    return PerformanceResult(
-        status=MetricStatus.scored, value=value, detail=detail, metadata=metadata
-    )
+    return PerformanceResult(status=MetricStatus.scored, value=value, detail=detail, metadata=metadata)
 
 
 def _all_unavailable(reason: str) -> dict[str, PerformanceResult]:
-    return {
-        metadata.key: _unavailable(metadata, reason)
-        for metadata in (COMPLETION_RATE_META, TOOL_ERROR_RATE_META)
-    }
+    return {metadata.key: _unavailable(metadata, reason) for metadata in (COMPLETION_RATE_META, TOOL_ERROR_RATE_META)}
 
 
 def _tool_error_rate(calls: tuple[CallRecord, ...]) -> PerformanceResult:

@@ -302,6 +302,7 @@ def test_nesting_depth_costs_linear_time():
     """Bs4 ancestor walks on insert / decompose made the
     renderer quadratic in depth (20k nested divs: 4.9 s, so 80k ~ 80 s). One
     streaming pass keeps no tree and walks no ancestors."""
+
     def nested(depth: int) -> str:
         return "<html><body>" + "<div>" * depth + "deep text" + "</div>" * depth + "</body></html>"
 
@@ -329,7 +330,10 @@ def test_long_identifier_runs_in_a_script_are_scanned_once():
     """The assignment anchor regex restarted inside every
     identifier run (80k chars: 67 s). The scanner reads an identifier as one token."""
     for script in (lambda n: "var " + "a" * n + " ; b = 1;", lambda n: "0x" + "f" * n):
-        assert _growth(ax.render_html_attachment, lambda n, s=script: f"<script>{s(n)}</script><p>x</p>", 320_000) < _LINEAR
+        assert (
+            _growth(ax.render_html_attachment, lambda n, s=script: f"<script>{s(n)}</script><p>x</p>", 320_000)
+            < _LINEAR
+        )
 
 
 def test_unbalanced_anchors_never_rescan_the_script():
@@ -673,7 +677,12 @@ async def test_the_inline_fallback_and_the_rendered_view_serve_the_same_characte
         )
         assert first.content.split(", verbatim slice):\n", 1)[1].split("\n\n[TRUNCATED", 1)[0] == inline
         nxt = await _call(
-            executor, "read_file_content", file_id=ref.file_id, mode="extract_structured", offset=len(inline), max_chars=200
+            executor,
+            "read_file_content",
+            file_id=ref.file_id,
+            mode="extract_structured",
+            offset=len(inline),
+            max_chars=200,
         )
     assert f"(characters {len(inline)}-" in nxt.content
     assert (
@@ -840,7 +849,9 @@ def test_a_query_over_a_capped_json_lines_file_says_what_it_did_not_search(monke
     raw = "\n".join(lines).encode()
     out, is_error = ax.run_json_query(raw, "events.jsonl", None, "$[*].missing", None)
     assert not is_error
-    assert "[Partial block: only the first 100 of its 200 lines were parsed - the last 100 are not in these records" in out
+    assert (
+        "[Partial block: only the first 100 of its 200 lines were parsed - the last 100 are not in these records" in out
+    )
     assert out.index("[Partial block:") < out.index("No value matches")
     out, _ = ax.run_json_query(raw, "events.jsonl", None, "$..team", None)
     assert '"late"' not in out and "[Partial block:" in out
@@ -1303,7 +1314,9 @@ def test_the_unclosed_title_recovery_rests_on_the_tokenizers_rcdata_state():
 
 def test_a_page_that_ends_inside_an_unclosed_element_says_so():
     out = ax.render_html_attachment("<p>Before.</p><svg><path d='M0 0'/><p>Swallowed text.</p>")
-    assert "the page ends inside an unclosed <svg>, so the 15 characters of text from it to the end are not shown" in out
+    assert (
+        "the page ends inside an unclosed <svg>, so the 15 characters of text from it to the end are not shown" in out
+    )
     out = ax.render_html_attachment("<p>Before.</p><script>var x = 1;<p>After.</p>")
     assert "the page ends inside an unclosed <script>" in out and "are read as script, not shown" in out
     assert "unclosed" not in ax.render_html_attachment("<p>a</p><svg><path/></svg><div hidden>h</div><p>b</p>")
@@ -1319,14 +1332,18 @@ def test_a_huge_page_is_read_in_part_and_says_so(monkeypatch):
     monkeypatch.setattr(ax, "HTML_TEXT_MAX_CHARS", 300)
     scripts = '<script type="application/json">{"early": 1}</script>'
     late = '<script type="application/json">{"late": 2}</script>'
-    page = "<html><body>" + scripts + "".join(f"<p>Paragraph {i} text.</p>" for i in range(200)) + late + "</body></html>"
+    page = (
+        "<html><body>" + scripts + "".join(f"<p>Paragraph {i} text.</p>" for i in range(200)) + late + "</body></html>"
+    )
     out = ax.render_html_attachment(page)
     assert f"only the first 2,000 chars were read - the last {len(page) - 2_000:,} (text and data alike)" in out
     assert "the page text stops after 300 chars (" in out
     body = out.split("## Page text\n\n", 1)[1]
     assert len(body) < 400 and "Paragraph 0 text." in body
     query, is_error = ax.run_json_query(page.encode(), "p.html", "text/html", "$.late", None)
-    assert not is_error and query.startswith(f"[Partial: the last {len(page) - 2_000:,} chars of the page were not read")
+    assert not is_error and query.startswith(
+        f"[Partial: the last {len(page) - 2_000:,} chars of the page were not read"
+    )
     assert "No value matches" in query
 
 
@@ -1410,9 +1427,7 @@ def test_a_query_past_its_visit_budget_says_it_searched_only_part():
         node = node["a"]
     outcome = ax.run_query(nested, "$..a..zzz", visit_budget=5_000)
     assert outcome.exhausted and outcome.matches == [] and outcome.visit_budget == 5_000
-    text = ax.format_query_result(
-        outcome.matches, path="$..a..zzz", exhausted=True, visit_budget=outcome.visit_budget
-    )
+    text = ax.format_query_result(outcome.matches, path="$..a..zzz", exhausted=True, visit_budget=outcome.visit_budget)
     assert text.startswith("[Partial search: the visit budget (5,000 values) ran out")
     assert text.endswith("No value matches '$..a..zzz' in the part searched.")
     assert not ax.run_query(nested, "$.a.v").exhausted
@@ -1551,6 +1566,7 @@ def test_a_reference_reads_the_same_whatever_digit_limit_the_process_set():
     import sys
 
     page = "<p>a &#" + "9" * 700 + "; b &#" + "0" * 598 + "65; c &#" + "0" * 700 + "66; d</p>"
+
     def run(digits: int) -> str:
         return "<p>&#" + "7" * digits + ";</p>"
 
@@ -1845,6 +1861,7 @@ def test_a_renamed_csv_column_never_takes_the_name_of_another_column():
     digest = ax.digest_csv_text(wider_rows) or ""
     assert "column_3: number x29: min 10, max 290" in digest
     assert "column_3_2: number x29: min 100, max 2,900" in digest
+
     def header(repeats: int) -> list[str]:
         return [f"a_{k}" for k in range(2, repeats + 2)] + ["a"] * repeats
 

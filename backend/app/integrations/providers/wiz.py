@@ -110,15 +110,9 @@ _AUTH_ERROR = (
     "update:automation_rules)."
 )
 
-_SEVERITIES: frozenset[str] = frozenset(
-    {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"}
-)
-_ISSUE_STATUSES: frozenset[str] = frozenset(
-    {"OPEN", "IN_PROGRESS", "RESOLVED", "REJECTED"}
-)
-_ISSUE_TYPES: frozenset[str] = frozenset(
-    {"TOXIC_COMBINATION", "THREAT_DETECTION", "CLOUD_CONFIGURATION"}
-)
+_SEVERITIES: frozenset[str] = frozenset({"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"})
+_ISSUE_STATUSES: frozenset[str] = frozenset({"OPEN", "IN_PROGRESS", "RESOLVED", "REJECTED"})
+_ISSUE_TYPES: frozenset[str] = frozenset({"TOXIC_COMBINATION", "THREAT_DETECTION", "CLOUD_CONFIGURATION"})
 # Manual resolution reasons: standard Issues take the first block
 # (reject/resolve workflow); Threat Detection Issues take the *_THREAT block.
 _RESOLUTION_REASONS: frozenset[str] = frozenset(
@@ -612,9 +606,7 @@ def resolve_api_endpoint(api_endpoint_url: str) -> str:
     return value.rstrip("/")
 
 
-async def _request_access_token(
-    client_id: str, client_secret: str
-) -> tuple[str | None, int]:
+async def _request_access_token(client_id: str, client_secret: str) -> tuple[str | None, int]:
     """Exchange service-account credentials for a short-lived bearer token.
 
     Tries the Cognito token endpoint (audience ``wiz-api``) first and falls
@@ -661,11 +653,7 @@ async def _request_access_token(
                     # token is never cached past its true lifetime; the shared
                     # cache applies its own expiry skew.
                     expires_in = data.get("expires_in")
-                    ttl = (
-                        expires_in
-                        if isinstance(expires_in, int) and expires_in > 0
-                        else 3000
-                    )
+                    ttl = expires_in if isinstance(expires_in, int) and expires_in > 0 else 3000
                     return token, ttl
                 last_error = f"{resp.status_code}: {resp.text[:200]}"
         except httpx.HTTPError as exc:
@@ -675,9 +663,7 @@ async def _request_access_token(
     return None, 0
 
 
-async def validate_connection(
-    api_endpoint_url: str, client_id: str, client_secret: str
-) -> tuple[bool, str]:
+async def validate_connection(api_endpoint_url: str, client_id: str, client_secret: str) -> tuple[bool, str]:
     """Verify Wiz credentials and the tenant API endpoint.
 
     Returns ``(ok, message)``. Performs the OAuth2 client-credentials token
@@ -737,12 +723,8 @@ async def validate_connection(
                 )
             gql_err = _graphql_errors(body)
             if gql_err:
-                return False, (
-                    f"Authenticated, but the GraphQL probe failed: {gql_err}"
-                )
-            if not isinstance(body, dict) or not isinstance(
-                body.get("data"), dict
-            ):
+                return False, (f"Authenticated, but the GraphQL probe failed: {gql_err}")
+            if not isinstance(body, dict) or not isinstance(body.get("data"), dict):
                 return False, (
                     "Authenticated, but the API endpoint did not return a "
                     "GraphQL response - check that the API endpoint URL "
@@ -779,9 +761,7 @@ class WizIntegration(BaseIntegration):
         return None
 
     async def validate_connection(self, token: str) -> bool:
-        endpoint, client_id, client_secret = parse_compound_token(
-            token, 3, greedy_last=True
-        )
+        endpoint, client_id, client_secret = parse_compound_token(token, 3, greedy_last=True)
         ok, _ = await validate_connection(endpoint, client_id, client_secret)
         return ok
 
@@ -789,9 +769,7 @@ class WizIntegration(BaseIntegration):
         # Wiz exposes no service-account whoami endpoint; a successful token
         # exchange is the identity signal. Return the (non-secret) client ID
         # so the UI can display which service account is connected.
-        _endpoint, client_id, _secret = parse_compound_token(
-            token, 3, greedy_last=True
-        )
+        _endpoint, client_id, _secret = parse_compound_token(token, 3, greedy_last=True)
         return {"client_id": client_id.strip()} if client_id.strip() else {}
 
 
@@ -831,9 +809,7 @@ def _csv_list(value: str) -> list[str]:
     return [p.strip() for p in (value or "").split(",") if p.strip()]
 
 
-def _upper_enum(
-    value: str, allowed: frozenset[str], param: str
-) -> tuple[list[str], str | None]:
+def _upper_enum(value: str, allowed: frozenset[str], param: str) -> tuple[list[str], str | None]:
     """Parse a comma-separated enum filter, validating against *allowed*.
 
     Returns ``(values, None)`` or ``([], error_message)``.
@@ -841,10 +817,7 @@ def _upper_enum(
     values = [v.upper().replace("-", "_").replace(" ", "_") for v in _csv_list(value)]
     invalid = [v for v in values if v not in allowed]
     if invalid:
-        return [], (
-            f"Error: {param} must be one of {', '.join(sorted(allowed))} "
-            f"(got: {', '.join(invalid)})."
-        )
+        return [], (f"Error: {param} must be one of {', '.join(sorted(allowed))} (got: {', '.join(invalid)}).")
     return values, None
 
 
@@ -879,10 +852,7 @@ def _entity_line(entity: dict) -> str:
         if props.get(key)
     ]
     detail = " | ".join(detail_parts) if detail_parts else "N/A"
-    return (
-        f"  {entity.get('name', 'Unnamed')} [{entity.get('type', '?')}] "
-        f"(id {entity.get('id', '?')})\n    {detail}"
-    )
+    return f"  {entity.get('name', 'Unnamed')} [{entity.get('type', '?')}] (id {entity.get('id', '?')})\n    {detail}"
 
 
 # ---------------------------------------------------------------------------
@@ -903,9 +873,7 @@ def build_tools(
     compound token so a misconfiguration surfaces as a clear call-time error
     instead of the tools silently disappearing (mirrors cybersixgill / picus).
     """
-    raw_endpoint, client_id, client_secret = (
-        part.strip() for part in parse_compound_token(token, 3, greedy_last=True)
-    )
+    raw_endpoint, client_id, client_secret = (part.strip() for part in parse_compound_token(token, 3, greedy_last=True))
     api_endpoint = resolve_api_endpoint(raw_endpoint)
     cache_key = app_token_cache_key("wiz", api_endpoint, client_id, client_secret)
 
@@ -979,10 +947,7 @@ def build_tools(
                 )
             gql_err = _graphql_errors(body)
             if gql_err:
-                return {}, (
-                    f"Error: {_PROVIDER} rejected the request to {action}: "
-                    f"{gql_err}"
-                )
+                return {}, (f"Error: {_PROVIDER} rejected the request to {action}: {gql_err}")
             data = body.get("data") if isinstance(body, dict) else None
             if not isinstance(data, dict):
                 # A JSON body without a GraphQL ``data`` envelope (and no
@@ -1060,9 +1025,7 @@ def build_tools(
         def _fmt(issue: dict) -> str:
             rule = issue.get("sourceRule") or {}
             snap = issue.get("entitySnapshot") or {}
-            projects = ", ".join(
-                p.get("name", "?") for p in (issue.get("projects") or [])[:3]
-            )
+            projects = ", ".join(p.get("name", "?") for p in (issue.get("projects") or [])[:3])
             return (
                 f"  {_sev(issue.get('severity'))} [{issue.get('severity', '?')}] "
                 f"{rule.get('name', 'Unnamed rule')} "
@@ -1087,9 +1050,7 @@ def build_tools(
         """Get a Wiz Issue's full detail: remediation, resource, notes, tickets."""
         if not issue_id:
             return "Error: issue_id is required."
-        data, err = await _gql(
-            _ISSUE_DETAIL_QUERY, {"id": issue_id}, f"get issue {issue_id}"
-        )
+        data, err = await _gql(_ISSUE_DETAIL_QUERY, {"id": issue_id}, f"get issue {issue_id}")
         if err:
             return err
         issue = data.get("issue")
@@ -1104,20 +1065,12 @@ def build_tools(
             f"Created: {_dt(issue.get('createdAt'))} | "
             f"Due: {_dt(issue.get('dueAt'))} | "
             f"Resolved: {_dt(issue.get('resolvedAt'))}"
-            + (
-                f" ({issue.get('resolutionReason')})"
-                if issue.get("resolutionReason")
-                else ""
-            ),
+            + (f" ({issue.get('resolutionReason')})" if issue.get("resolutionReason") else ""),
         ]
         projects = issue.get("projects") or []
         if projects:
             lines.append(
-                "Projects: "
-                + ", ".join(
-                    f"{p.get('name', '?')} (id {p.get('id', '?')})"
-                    for p in projects[:5]
-                )
+                "Projects: " + ", ".join(f"{p.get('name', '?')} (id {p.get('id', '?')})" for p in projects[:5])
             )
         description = (
             rule.get("controlDescription")
@@ -1127,9 +1080,7 @@ def build_tools(
         if description:
             lines.append(f"\nRule ({rule.get('__typename', '?')} {rule.get('id', '?')}):")
             lines.append(_trunc(description, 600))
-        remediation = rule.get("resolutionRecommendation") or rule.get(
-            "remediationInstructions"
-        )
+        remediation = rule.get("resolutionRecommendation") or rule.get("remediationInstructions")
         if remediation:
             lines.append(f"\nRemediation:\n{_trunc(remediation, 800)}")
         subcategories = rule.get("securitySubCategories") or []
@@ -1158,30 +1109,21 @@ def build_tools(
                 lines.append(f"  Cloud console: {snap.get('cloudProviderURL')}")
             tags = snap.get("tags")
             if isinstance(tags, dict) and tags:
-                lines.append(
-                    "  Tags: "
-                    + ", ".join(f"{k}={v}" for k, v in list(tags.items())[:10])
-                )
+                lines.append("  Tags: " + ", ".join(f"{k}={v}" for k, v in list(tags.items())[:10]))
         tickets = issue.get("serviceTickets") or []
         if tickets:
             lines.append(
                 "\nService tickets: "
-                + "; ".join(
-                    f"{t.get('name', '?')} ({t.get('externalId', '?')})"
-                    for t in tickets[:5]
-                )
+                + "; ".join(f"{t.get('name', '?')} ({t.get('externalId', '?')})" for t in tickets[:5])
             )
         notes = issue.get("notes") or []
         if notes:
             lines.append(f"\nNotes ({len(notes)}):")
             for note in notes[:10]:
-                author = (note.get("user") or {}).get("name") or (
-                    note.get("serviceAccount") or {}
-                ).get("name") or "unknown"
-                lines.append(
-                    f"  - [{_dt(note.get('createdAt'))}] {author}: "
-                    f"{_trunc(note.get('text'), 200)}"
+                author = (
+                    (note.get("user") or {}).get("name") or (note.get("serviceAccount") or {}).get("name") or "unknown"
                 )
+                lines.append(f"  - [{_dt(note.get('createdAt'))}] {author}: {_trunc(note.get('text'), 200)}")
         return "\n".join(lines)
 
     async def get_wiz_posture_summary() -> str:
@@ -1229,10 +1171,7 @@ def build_tools(
         if status:
             new_status = status.upper().replace("-", "_").replace(" ", "_")
             if new_status not in _ISSUE_STATUSES:
-                return (
-                    f"Error: status must be one of "
-                    f"{', '.join(sorted(_ISSUE_STATUSES))}."
-                )
+                return f"Error: status must be one of {', '.join(sorted(_ISSUE_STATUSES))}."
             patch["status"] = new_status
             if new_status in ("RESOLVED", "REJECTED") and not resolution_reason:
                 return (
@@ -1243,10 +1182,7 @@ def build_tools(
         if resolution_reason:
             reason = resolution_reason.upper().replace("-", "_").replace(" ", "_")
             if reason not in _RESOLUTION_REASONS:
-                return (
-                    f"Error: resolution_reason must be one of "
-                    f"{', '.join(sorted(_RESOLUTION_REASONS))}."
-                )
+                return f"Error: resolution_reason must be one of {', '.join(sorted(_RESOLUTION_REASONS))}."
             patch["resolutionReason"] = reason
         if resolution_note:
             if patch.get("status") == "REJECTED":
@@ -1277,11 +1213,7 @@ def build_tools(
             f"Updated issue {issue.get('id', issue_id)}: "
             f"status={issue.get('status', 'unchanged')}, "
             f"dueAt={issue.get('dueAt') or 'unset'}"
-            + (
-                f", resolutionReason={issue.get('resolutionReason')}"
-                if issue.get("resolutionReason")
-                else ""
-            )
+            + (f", resolutionReason={issue.get('resolutionReason')}" if issue.get("resolutionReason") else "")
             + "."
         )
 
@@ -1297,10 +1229,7 @@ def build_tools(
         if err:
             return err
         note = ((data.get("createIssueNote") or {}).get("issueNote")) or {}
-        return (
-            f"Note added to issue {issue_id} "
-            f"(note id {note.get('id', '?')}, {_dt(note.get('createdAt'))})."
-        )
+        return f"Note added to issue {issue_id} (note id {note.get('id', '?')}, {_dt(note.get('createdAt'))})."
 
     # =====================================================================
     # 2. VULNERABILITIES (read)
@@ -1324,13 +1253,9 @@ def build_tools(
         """List Wiz vulnerability findings with CVE/severity/exploit filters."""
         filter_by: dict[str, Any] = {}
         if cve:
-            filter_by["vulnerabilityExternalId"] = [
-                c.upper() for c in _csv_list(cve)
-            ]
+            filter_by["vulnerabilityExternalId"] = [c.upper() for c in _csv_list(cve)]
         if vendor_severity:
-            values, err = _upper_enum(
-                vendor_severity, _SEVERITIES, "vendor_severity"
-            )
+            values, err = _upper_enum(vendor_severity, _SEVERITIES, "vendor_severity")
             if err:
                 return err
             filter_by["vendorSeverity"] = values
@@ -1350,9 +1275,7 @@ def build_tools(
         if project_id:
             filter_by["projectId"] = _csv_list(project_id)
         if detection_method:
-            filter_by["detectionMethod"] = [
-                m.upper() for m in _csv_list(detection_method)
-            ]
+            filter_by["detectionMethod"] = [m.upper() for m in _csv_list(detection_method)]
         if first_seen_after or first_seen_before:
             window: dict[str, str] = {}
             if first_seen_after:
@@ -1366,9 +1289,7 @@ def build_tools(
         }
         if after:
             variables["after"] = after
-        data, err = await _gql(
-            _VULN_FINDINGS_QUERY, variables, "list vulnerability findings"
-        )
+        data, err = await _gql(_VULN_FINDINGS_QUERY, variables, "list vulnerability findings")
         if err:
             return err
         conn = data.get("vulnerabilityFindings") or {}
@@ -1428,17 +1349,12 @@ def build_tools(
                 "SERVICE_ACCOUNT, USER_ACCOUNT, SECRET, KUBERNETES_CLUSTER, "
                 "SUBSCRIPTION)."
             )
-        types = [
-            t.upper().replace("-", "_").replace(" ", "_")
-            for t in _csv_list(entity_type)
-        ]
+        types = [t.upper().replace("-", "_").replace(" ", "_") for t in _csv_list(entity_type)]
         where: dict[str, Any] = {}
         if cloud_platform:
             where["cloudPlatform"] = {"EQUALS": _csv_list(cloud_platform)}
         if subscription_external_id:
-            where["subscriptionExternalId"] = {
-                "EQUALS": _csv_list(subscription_external_id)
-            }
+            where["subscriptionExternalId"] = {"EQUALS": _csv_list(subscription_external_id)}
         if name_contains:
             where["name"] = {"CONTAINS": [name_contains]}
         query_input: dict[str, Any] = {"type": types, "select": True}
@@ -1451,17 +1367,13 @@ def build_tools(
         }
         if after:
             variables["after"] = after
-        data, err = await _gql(
-            _GRAPH_SEARCH_QUERY, variables, "search cloud resources"
-        )
+        data, err = await _gql(_GRAPH_SEARCH_QUERY, variables, "search cloud resources")
         if err:
             return err
         conn = data.get("graphSearch") or {}
         nodes = conn.get("nodes") or []
         entities = [
-            (node.get("entities") or [None])[0]
-            for node in nodes
-            if isinstance(node, dict) and node.get("entities")
+            (node.get("entities") or [None])[0] for node in nodes if isinstance(node, dict) and node.get("entities")
         ]
         entities = [e for e in entities if isinstance(e, dict)]
         total = conn.get("totalCount")
@@ -1499,18 +1411,14 @@ def build_tools(
         }
         if after:
             variables["after"] = after
-        data, err = await _gql(
-            _CLOUD_ACCOUNTS_QUERY, variables, "list cloud accounts"
-        )
+        data, err = await _gql(_CLOUD_ACCOUNTS_QUERY, variables, "list cloud accounts")
         if err:
             return err
         conn = data.get("cloudAccounts") or {}
         nodes = conn.get("nodes") or []
 
         def _fmt(account: dict) -> str:
-            projects = ", ".join(
-                p.get("name", "?") for p in (account.get("linkedProjects") or [])[:3]
-            )
+            projects = ", ".join(p.get("name", "?") for p in (account.get("linkedProjects") or [])[:3])
             return (
                 f"  {account.get('name', 'Unnamed')} "
                 f"({account.get('cloudProvider', '?')} "
@@ -1564,11 +1472,7 @@ def build_tools(
                 f"(id {project.get('id', '?')}, slug {project.get('slug', '?')})\n"
                 f"    Business unit: {project.get('businessUnit') or 'N/A'} | "
                 f"Business impact: {risk}"
-                + (
-                    f"\n    {_trunc(project.get('description'), 150)}"
-                    if project.get("description")
-                    else ""
-                )
+                + (f"\n    {_trunc(project.get('description'), 150)}" if project.get("description") else "")
             )
 
         out = format_entity_list(nodes, _fmt, noun="project")
@@ -1592,9 +1496,7 @@ def build_tools(
         }
         if after:
             variables["after"] = after
-        data, err = await _gql(
-            _FRAMEWORKS_QUERY, variables, "list security frameworks"
-        )
+        data, err = await _gql(_FRAMEWORKS_QUERY, variables, "list security frameworks")
         if err:
             return err
         conn = data.get("securityFrameworks") or {}
@@ -1602,17 +1504,9 @@ def build_tools(
 
         def _fmt(framework: dict) -> str:
             # GraphQL list elements are nullable - drop nulls before formatting.
-            categories = [
-                c
-                for c in (framework.get("categories") or [])
-                if isinstance(c, dict)
-            ]
-            subcategory_count = sum(
-                len(c.get("subCategories") or []) for c in categories
-            )
-            category_names = ", ".join(
-                c.get("name", "?") for c in categories[:6]
-            )
+            categories = [c for c in (framework.get("categories") or []) if isinstance(c, dict)]
+            subcategory_count = sum(len(c.get("subCategories") or []) for c in categories)
+            category_names = ", ".join(c.get("name", "?") for c in categories[:6])
             if len(categories) > 6:
                 category_names += ", ..."
             return (
@@ -1936,9 +1830,7 @@ def build_tools(
     executor.register("get_wiz_posture_summary", get_wiz_posture_summary)
     executor.register("update_wiz_issue", update_wiz_issue)
     executor.register("add_wiz_issue_note", add_wiz_issue_note)
-    executor.register(
-        "list_wiz_vulnerability_findings", list_wiz_vulnerability_findings
-    )
+    executor.register("list_wiz_vulnerability_findings", list_wiz_vulnerability_findings)
     executor.register("search_wiz_cloud_resources", search_wiz_cloud_resources)
     executor.register("list_wiz_cloud_accounts", list_wiz_cloud_accounts)
     executor.register("list_wiz_projects", list_wiz_projects)
@@ -1972,24 +1864,19 @@ def build_tools(
                 "properties": {
                     "severity": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated severities (CRITICAL, HIGH, "
-                            "MEDIUM, LOW, INFORMATIONAL)"
-                        ),
+                        "description": ("Comma-separated severities (CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL)"),
                     },
                     "status": {
                         "type": "string",
                         "default": "OPEN",
                         "description": (
-                            "Comma-separated statuses (OPEN, IN_PROGRESS, "
-                            "RESOLVED, REJECTED); empty = all"
+                            "Comma-separated statuses (OPEN, IN_PROGRESS, RESOLVED, REJECTED); empty = all"
                         ),
                     },
                     "issue_type": {
                         "type": "string",
                         "description": (
-                            "Comma-separated types (TOXIC_COMBINATION, "
-                            "THREAT_DETECTION, CLOUD_CONFIGURATION)"
+                            "Comma-separated types (TOXIC_COMBINATION, THREAT_DETECTION, CLOUD_CONFIGURATION)"
                         ),
                     },
                     "search": {
@@ -2003,15 +1890,13 @@ def build_tools(
                     "framework_category_id": {
                         "type": "string",
                         "description": (
-                            "Comma-separated security-framework category IDs "
-                            "(see list_wiz_security_frameworks)"
+                            "Comma-separated security-framework category IDs (see list_wiz_security_frameworks)"
                         ),
                     },
                     "related_entity_type": {
                         "type": "string",
                         "description": (
-                            "Comma-separated graph entity types of the "
-                            "affected resource (e.g. VIRTUAL_MACHINE, BUCKET)"
+                            "Comma-separated graph entity types of the affected resource (e.g. VIRTUAL_MACHINE, BUCKET)"
                         ),
                     },
                     "created_after": {
@@ -2096,8 +1981,7 @@ def build_tools(
                     "resolution_reason": {
                         "type": "string",
                         "description": (
-                            "Required with RESOLVED/REJECTED; see the tool "
-                            "description for valid values per issue type"
+                            "Required with RESOLVED/REJECTED; see the tool description for valid values per issue type"
                         ),
                     },
                     "resolution_note": {
@@ -2154,10 +2038,7 @@ def build_tools(
                     },
                     "vendor_severity": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated severities (CRITICAL, HIGH, "
-                            "MEDIUM, LOW, INFORMATIONAL)"
-                        ),
+                        "description": ("Comma-separated severities (CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL)"),
                     },
                     "status": {
                         "type": "string",
@@ -2185,10 +2066,7 @@ def build_tools(
                     },
                     "detection_method": {
                         "type": "string",
-                        "description": (
-                            "Comma-separated detection methods (e.g. PACKAGE, "
-                            "LIBRARY, FILE_PATH)"
-                        ),
+                        "description": ("Comma-separated detection methods (e.g. PACKAGE, LIBRARY, FILE_PATH)"),
                     },
                     "first_seen_after": {
                         "type": "string",
@@ -2229,8 +2107,7 @@ def build_tools(
                     "entity_type": {
                         "type": "string",
                         "description": (
-                            "Comma-separated Wiz graph entity types, e.g. "
-                            "VIRTUAL_MACHINE, BUCKET, DATABASE"
+                            "Comma-separated Wiz graph entity types, e.g. VIRTUAL_MACHINE, BUCKET, DATABASE"
                         ),
                     },
                     "cloud_platform": {
@@ -2240,8 +2117,7 @@ def build_tools(
                     "subscription_external_id": {
                         "type": "string",
                         "description": (
-                            "Comma-separated cloud account IDs (AWS account "
-                            "ID, Azure subscription ID, GCP project ID)"
+                            "Comma-separated cloud account IDs (AWS account ID, Azure subscription ID, GCP project ID)"
                         ),
                     },
                     "name_contains": {

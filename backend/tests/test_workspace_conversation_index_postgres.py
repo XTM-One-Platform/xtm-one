@@ -134,7 +134,9 @@ async def _documents(session, workspace_id) -> list[KnowledgeDocument]:
 
 @pytest.mark.asyncio
 async def test_an_idle_filed_conversation_is_indexed_without_its_tool_results(monkeypatch, summary):
-    monkeypatch.setattr("app.services.file_storage.file_storage.download", AsyncMock(return_value=b"Budget: 4 million."))
+    monkeypatch.setattr(
+        "app.services.file_storage.file_storage.download", AsyncMock(return_value=b"Budget: 4 million.")
+    )
     async with scratch_database("wsconv", tables=ALL_TABLES, extensions=("vector",)) as db, db.sessions() as session:
         world = await _seed(session)
         updated_before = world.conversation.updated_at
@@ -261,7 +263,9 @@ async def _members_conversation(session, world, grant: str) -> User:
     *grant*: a per-person share, a group's, or the company-managed tier."""
     from app.models.group import Group, GroupMember
 
-    member = User(id=uuid.uuid4(), email=f"m-{uuid.uuid4().hex[:6]}@test.local", full_name="Member", hashed_password="x")
+    member = User(
+        id=uuid.uuid4(), email=f"m-{uuid.uuid4().hex[:6]}@test.local", full_name="Member", hashed_password="x"
+    )
     session.add(member)
     await session.flush()
     workspace = await session.get(Workspace, world.workspace_id)
@@ -357,11 +361,10 @@ async def test_the_search_tool_filters_on_current_documents_and_escapes_titles(m
         (doc,) = await _documents(session, world.workspace_id)
 
         provider = SimpleNamespace(embed=AsyncMock(return_value=[0.1, 0.2]))
-        monkeypatch.setattr(
-            "app.llm.router.get_embedding_provider", AsyncMock(return_value=(provider, "emb", None))
-        )
+        monkeypatch.setattr("app.llm.router.get_embedding_provider", AsyncMock(return_value=(provider, "emb", None)))
         hybrid = AsyncMock(return_value=[SimpleNamespace(source_id=str(doc.id), content="We chose the blue plan.")])
         monkeypatch.setattr("app.services.hybrid_search.hybrid_search_embeddings", hybrid)
+
         def _tool(current):
             _defs, executor = build_workspace_conversation_search_tool(
                 workspace_name="Launch",

@@ -243,7 +243,13 @@ ENGAGEMENT_SPECS: dict[str, EngagementSpec] = {
         bodies=("hs_meeting_body", "hs_internal_meeting_notes"),
         join_bodies=True,
         status=("hs_meeting_outcome",),
-        extra=("hs_meeting_start_time", "hs_meeting_end_time", "hs_meeting_location", "hs_activity_type", "hs_meeting_source"),
+        extra=(
+            "hs_meeting_start_time",
+            "hs_meeting_end_time",
+            "hs_meeting_location",
+            "hs_activity_type",
+            "hs_meeting_source",
+        ),
     ),
     "tasks": EngagementSpec(
         kind="task",
@@ -398,7 +404,9 @@ def normalize_engagement(type_: str, obj: Mapping[str, Any], *, label: Labeller 
     kind = spec.kind
     sender = recipients = ""
     if type_ == "emails":
-        sender = _person(p.get("hs_email_from_firstname", ""), p.get("hs_email_from_lastname", ""), p.get("hs_email_from_email", ""))
+        sender = _person(
+            p.get("hs_email_from_firstname", ""), p.get("hs_email_from_lastname", ""), p.get("hs_email_from_email", "")
+        )
         recipients = p.get("hs_email_to_email", "")
         if p.get("hs_email_cc_email"):
             details.append(("cc", p["hs_email_cc_email"]))
@@ -411,7 +419,11 @@ def normalize_engagement(type_: str, obj: Mapping[str, Any], *, label: Labeller 
     elif type_ == "calls":
         if p.get("hs_call_duration"):
             details.append(("duration", _duration(p["hs_call_duration"])))
-        for name, shown in (("hs_call_from_number", "from number"), ("hs_call_to_number", "to number"), ("hs_call_recording_url", "recording")):
+        for name, shown in (
+            ("hs_call_from_number", "from number"),
+            ("hs_call_to_number", "to number"),
+            ("hs_call_recording_url", "recording"),
+        ):
             if p.get(name):
                 details.append((shown, p[name]))
     elif type_ == "meetings":
@@ -419,7 +431,11 @@ def normalize_engagement(type_: str, obj: Mapping[str, Any], *, label: Labeller 
             moment = parse_hubspot_time(p.get(name))
             if moment:
                 details.append((shown, iso_utc(moment)))
-        for name, shown in (("hs_meeting_location", "location"), ("hs_activity_type", "meeting type"), ("hs_meeting_source", "source")):
+        for name, shown in (
+            ("hs_meeting_location", "location"),
+            ("hs_activity_type", "meeting type"),
+            ("hs_meeting_source", "source"),
+        ):
             if p.get(name):
                 details.append((shown, label(type_, name, p[name])))
     elif type_ == "tasks":
@@ -806,7 +822,9 @@ class GroupStats:
 
 def group_key(outcome: InboundOutcome, group_by: str) -> str:
     c = outcome.contact
-    value = {"form": c.form, "region": c.region, "country": c.country, "owner": c.owner if c.owner_id else ""}.get(group_by, "")
+    value = {"form": c.form, "region": c.region, "country": c.country, "owner": c.owner if c.owner_id else ""}.get(
+        group_by, ""
+    )
     return value or "(none)"
 
 

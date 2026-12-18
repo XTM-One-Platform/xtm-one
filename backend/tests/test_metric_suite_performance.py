@@ -90,9 +90,7 @@ _CAPTURED = ExecutionTelemetry(
         CallRecord(kind=CallKind.model, scope=CallScope.agent, outcome=CallOutcome.success),
         CallRecord(kind=CallKind.tool, scope=CallScope.agent, outcome=CallOutcome.success),
     ),
-    agent_token_usage=TokenUsage(
-        input_tokens=100, output_tokens=20, convention=TokenConvention.separate
-    ),
+    agent_token_usage=TokenUsage(input_tokens=100, output_tokens=20, convention=TokenConvention.separate),
     retry_count=1,
 )
 
@@ -174,8 +172,12 @@ _SKIP = MetricStatus.skipped
 @pytest.mark.parametrize(
     ("key", "telemetry", "status", "value", "reason"),
     [
-        pytest.param(WALL_CLOCK, ExecutionTelemetry(), _OFF, None, "wall_clock_not_captured", id="wall_clock-uncaptured"),
-        pytest.param(TTFT, ExecutionTelemetry(wall_clock_ms=10.0), _OFF, None, "ttft_not_captured", id="ttft-uncaptured"),
+        pytest.param(
+            WALL_CLOCK, ExecutionTelemetry(), _OFF, None, "wall_clock_not_captured", id="wall_clock-uncaptured"
+        ),
+        pytest.param(
+            TTFT, ExecutionTelemetry(wall_clock_ms=10.0), _OFF, None, "ttft_not_captured", id="ttft-uncaptured"
+        ),
         pytest.param(MODEL_CALLS, _calls(None), _OFF, None, "calls_not_captured", id="model_calls-uncaptured"),
         pytest.param(MODEL_CALLS, _calls(()), _ON, 0.0, None, id="model_calls-observed_empty"),
         pytest.param(TOOL_CALLS, _calls(None), _OFF, None, "calls_not_captured", id="tool_calls-uncaptured"),
@@ -191,12 +193,8 @@ _SKIP = MetricStatus.skipped
         pytest.param(COMPLETION_RATE, _calls(None), _OFF, None, "calls_not_captured", id="completion_rate-uncaptured"),
         pytest.param(TOOL_ERROR_RATE, _calls(None), _OFF, None, "calls_not_captured", id="tool_error_rate-uncaptured"),
         # Zero calls leave no rate to state: skipped, never read as missing telemetry.
-        pytest.param(
-            COMPLETION_RATE, _calls(()), _SKIP, None, "no_calls", id="completion_rate-observed_empty"
-        ),
-        pytest.param(
-            TOOL_ERROR_RATE, _calls(()), _SKIP, None, "no_tool_calls", id="tool_error_rate-observed_empty"
-        ),
+        pytest.param(COMPLETION_RATE, _calls(()), _SKIP, None, "no_calls", id="completion_rate-observed_empty"),
+        pytest.param(TOOL_ERROR_RATE, _calls(()), _SKIP, None, "no_tool_calls", id="tool_error_rate-observed_empty"),
     ],
 )
 def test_uncaptured_telemetry_is_unavailable_and_observed_empty_is_a_measurement(
@@ -299,9 +297,7 @@ def test_missing_price_table_is_unavailable_not_zero() -> None:
     ],
     ids=["non_zero_bucket", "observed_zero_bucket"],
 )
-def test_a_captured_bucket_without_a_price_is_a_configuration_error(
-    usage: TokenUsage, prices: PriceTable
-) -> None:
+def test_a_captured_bucket_without_a_price_is_a_configuration_error(usage: TokenUsage, prices: PriceTable) -> None:
     with pytest.raises(ConfigurationError):
         estimated_llm_cost(_usage(usage), prices)
 
@@ -360,17 +356,13 @@ HELPER_USAGE = TokenUsage(
 
 
 def _split(*parts: tuple[str, TokenUsage]) -> ExecutionTelemetry:
-    return ExecutionTelemetry(
-        agent_token_usage_by_model=[ModelTokenUsage(model=m, usage=u) for m, u in parts]
-    )
+    return ExecutionTelemetry(agent_token_usage_by_model=[ModelTokenUsage(model=m, usage=u) for m, u in parts])
 
 
 def test_each_model_is_priced_at_its_own_table_and_the_parts_are_summed() -> None:
     telemetry = _split(("gpt-5", USAGE), ("gpt-5-mini", HELPER_USAGE))
 
-    result = estimated_llm_cost(
-        telemetry, prices_by_model={"gpt-5": FULL_PRICES, "gpt-5-mini": CHEAP_PRICES}
-    )
+    result = estimated_llm_cost(telemetry, prices_by_model={"gpt-5": FULL_PRICES, "gpt-5-mini": CHEAP_PRICES})
 
     alone = estimated_llm_cost(_usage(USAGE), FULL_PRICES).value
     helper = estimated_llm_cost(_usage(HELPER_USAGE), CHEAP_PRICES).value
@@ -402,9 +394,7 @@ def test_one_model_through_the_split_costs_exactly_what_it_did(pricing: dict[str
     ],
     ids=["a_model_has_no_price", "different_currencies", "one_table_for_several_models"],
 )
-def test_a_split_that_cannot_be_priced_whole_is_unavailable_not_partial(
-    pricing: dict[str, Any], reason: str
-) -> None:
+def test_a_split_that_cannot_be_priced_whole_is_unavailable_not_partial(pricing: dict[str, Any], reason: str) -> None:
     result = estimated_llm_cost(_split(("gpt-5", USAGE), ("gpt-5-mini", HELPER_USAGE)), **pricing)
 
     assert result.status is MetricStatus.unavailable
@@ -431,9 +421,7 @@ def _call(kind: CallKind, name: str | None = None) -> CallRecord:
     return CallRecord(kind=kind, scope=CallScope.agent, name=name, duration_ms=10.0)
 
 
-def _telemetry_counts(
-    calls: Sequence[CallRecord] | None, retries: int | None = None
-) -> ExecutionTelemetry:
+def _telemetry_counts(calls: Sequence[CallRecord] | None, retries: int | None = None) -> ExecutionTelemetry:
     return ExecutionTelemetry(calls=calls, retry_count=retries)
 
 
@@ -465,10 +453,9 @@ def test_retries_are_distinct_from_the_underlying_call_count() -> None:
 # ── latency: the authoritative wall clock and the time to first token ──
 # Both are reported as the caller supplied them, never rebuilt from per-call durations.
 
+
 def _call_latency(kind: CallKind, duration: float | None, scope: CallScope = CallScope.agent) -> CallRecord:
-    return CallRecord(
-        kind=kind, scope=scope, duration_ms=duration, outcome=CallOutcome.success
-    )
+    return CallRecord(kind=kind, scope=scope, duration_ms=duration, outcome=CallOutcome.success)
 
 
 def _telemetry_latency() -> ExecutionTelemetry:
@@ -524,9 +511,7 @@ def _telemetry_overhead(*, with_overhead: bool) -> ExecutionTelemetry:
         wall_clock_ms=1_000.0,
         ttft_ms=250.0,
         calls=_AGENT_CALLS + _OVERHEAD_CALLS if with_overhead else _AGENT_CALLS,
-        agent_token_usage=TokenUsage(
-            input_tokens=1000, output_tokens=200, convention=TokenConvention.separate
-        ),
+        agent_token_usage=TokenUsage(input_tokens=1000, output_tokens=200, convention=TokenConvention.separate),
         overhead_token_usage=(
             TokenUsage(input_tokens=400, output_tokens=100, convention=TokenConvention.separate)
             if with_overhead
@@ -587,9 +572,7 @@ def _call_reliability(
     name: str | None = None,
     error_type: str | None = None,
 ) -> CallRecord:
-    return CallRecord(
-        kind=kind, scope=CallScope.agent, outcome=outcome, name=name, error_type=error_type
-    )
+    return CallRecord(kind=kind, scope=CallScope.agent, outcome=outcome, name=name, error_type=error_type)
 
 
 # --- pooled rates, per-status counts, breakdowns --------------------------------------
@@ -652,9 +635,7 @@ def test_tool_error_rate_breakdowns_by_tool_status_and_error_type() -> None:
             error_type="rate_limited",
         ),
         _call_reliability(kind=CallKind.tool, outcome=CallOutcome.success, name="search"),
-        _call_reliability(
-            kind=CallKind.tool, outcome=CallOutcome.error, name="fetch", error_type="timeout"
-        ),
+        _call_reliability(kind=CallKind.tool, outcome=CallOutcome.error, name="fetch", error_type="timeout"),
     )
 
     result = reliability(_calls(calls))[TOOL_ERROR_KEY]
@@ -744,9 +725,7 @@ def test_both_conventions_yield_identical_normalized_totals() -> None:
     assert separate.value == inclusive.value
     # The declared convention is retained for traceability, so only the normalized
     # buckets are required to match.
-    assert {k: separate.detail[k] for k in buckets} == {
-        k: inclusive.detail[k] for k in buckets
-    }
+    assert {k: separate.detail[k] for k in buckets} == {k: inclusive.detail[k] for k in buckets}
     assert separate.detail["convention"] == "separate"
     assert inclusive.detail["convention"] == "inclusive"
 
@@ -755,6 +734,7 @@ def test_both_conventions_yield_identical_normalized_totals() -> None:
 # Callers hold telemetry as plain mappings (JSON, DB rows), so the package accepts that
 # shape without a try/except around every metric call: structural malformation becomes a
 # structured error, never an exception.
+
 
 def _raw() -> dict[str, object]:
     return {
@@ -815,9 +795,21 @@ _MALFORMED: list[tuple[str, object, tuple[str, ...]]] = [
     ("negative_call_duration", {"calls": _call_payload(duration_ms=-1.0)}, ("calls.0.duration_ms",)),
     ("non_finite_call_duration", {"calls": _call_payload(duration_ms=float("inf"))}, ("calls.0.duration_ms",)),
     ("unrecognized_outcome", {"calls": _call_payload(outcome="exploded")}, ("calls.0.outcome",)),
-    ("negative_token_count", {"agent_token_usage": _usage_payload(input_tokens=-1)}, ("agent_token_usage.input_tokens",)),
-    ("boolean_token_count", {"agent_token_usage": _usage_payload(input_tokens=True)}, ("agent_token_usage.input_tokens",)),
-    ("non_integer_token_count", {"agent_token_usage": _usage_payload(input_tokens=1.5)}, ("agent_token_usage.input_tokens",)),
+    (
+        "negative_token_count",
+        {"agent_token_usage": _usage_payload(input_tokens=-1)},
+        ("agent_token_usage.input_tokens",),
+    ),
+    (
+        "boolean_token_count",
+        {"agent_token_usage": _usage_payload(input_tokens=True)},
+        ("agent_token_usage.input_tokens",),
+    ),
+    (
+        "non_integer_token_count",
+        {"agent_token_usage": _usage_payload(input_tokens=1.5)},
+        ("agent_token_usage.input_tokens",),
+    ),
     (
         "inclusive_cache_exceeding_input",
         {
@@ -846,9 +838,7 @@ _MALFORMED: list[tuple[str, object, tuple[str, ...]]] = [
     [(raw, locations) for _id, raw, locations in _MALFORMED],
     ids=[case_id for case_id, _raw, _locations in _MALFORMED],
 )
-def test_malformed_telemetry_is_a_structured_error_naming_each_field(
-    raw: object, locations: tuple[str, ...]
-) -> None:
+def test_malformed_telemetry_is_a_structured_error_naming_each_field(raw: object, locations: tuple[str, ...]) -> None:
     """Each case breaks fields of an otherwise valid payload, so only those fields are named."""
     payload = {**_raw(), **raw} if isinstance(raw, dict) else raw
 
@@ -896,6 +886,7 @@ def test_invalid_results_carry_the_validation_error() -> None:
 
 
 # ── telemetry input contract ──
+
 
 def _call_defaults(**overrides: object) -> CallRecord:
     fields: dict[str, object] = {

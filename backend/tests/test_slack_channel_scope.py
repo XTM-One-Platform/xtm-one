@@ -107,11 +107,16 @@ def test_assignments_and_handovers_narrow_the_selection_with_the_outer_entry():
     }
     # A delegated agent scoped elsewhere is left with nothing.
     handed = {"element_scope": {SLACK_CHANNEL_SCOPE_KEY: [SUPPORT]}}
-    assert channel_scope_from_bindings(agent_run_scope({SLACK_CHANNEL_SCOPE_KEY: [ALERTS]}, None, handed).enforced) == {}
+    assert (
+        channel_scope_from_bindings(agent_run_scope({SLACK_CHANNEL_SCOPE_KEY: [ALERTS]}, None, handed).enforced) == {}
+    )
     # An unscoped one inherits it; a forged name on an allowed id keeps the
     # outer entry, so a name cannot be smuggled in either.
     forged = {"id": "C0SUPPORT", "name": "general"}
-    assert channel_scope_from_bindings(agent_run_scope({SLACK_CHANNEL_SCOPE_KEY: [forged]}, None, handed).enforced) == SCOPE
+    assert (
+        channel_scope_from_bindings(agent_run_scope({SLACK_CHANNEL_SCOPE_KEY: [forged]}, None, handed).enforced)
+        == SCOPE
+    )
     assert channel_scope_from_bindings(agent_run_scope(None, None, handed).enforced) == SCOPE
 
 

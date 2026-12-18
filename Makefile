@@ -21,7 +21,7 @@ s ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help ports up start stop down restart build pull logs ps sh psql redis-cli config compose reset test e2e migrate edition mark-ce license setup-hooks
+.PHONY: help ports up start stop down restart build pull logs ps sh psql redis-cli config compose reset test format e2e migrate edition mark-ce license setup-hooks
 
 help: ## List the targets
 	@echo "Engine: $(ENGINE)"
@@ -97,6 +97,9 @@ frontend/node_modules/.yarn-state.yml: frontend/package.json frontend/yarn.lock
 test: $(BACKEND_VENV)/.synced ## Run the backend unit tests (ARGS="tests/test_x.py -k name")
 	cd backend && SECRET_KEY="$${SECRET_KEY:-ci-test-secret-key-not-for-production}" \
 		.venv/bin/python -m pytest -m "not integration" -n auto --dist loadgroup $(ARGS)
+
+format: $(BACKEND_VENV)/.synced ## ruff format + ruff check over backend/ (ARGS="PATH..." to narrow)
+	cd backend && .venv/bin/ruff format $(or $(ARGS),.) && .venv/bin/ruff check $(or $(ARGS),.)
 
 # The dev stack's database as the host reaches it: DATABASE_URL (environment,
 # then .env), else the URL docker-compose.yml builds from DB_PASSWORD, on

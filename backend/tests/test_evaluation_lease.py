@@ -79,9 +79,7 @@ async def test_a_fired_cancel_event_stops_the_run_batch():
     # longer owns.
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(
-            _gather_runs_bounded(
-                [f"r{i}" for i in range(6)], 2, _runner, cancel_event=cancel_event
-            ),
+            _gather_runs_bounded([f"r{i}" for i in range(6)], 2, _runner, cancel_event=cancel_event),
             timeout=20,
         )
 
@@ -90,10 +88,7 @@ async def test_a_fired_cancel_event_stops_the_run_batch():
         "actually cancelled, or the cancellation was swallowed by "
         "return_exceptions=True"
     )
-    assert len(started) < 6, (
-        f"every run started ({started}); queued runs must never begin once the "
-        "event has fired"
-    )
+    assert len(started) < 6, f"every run started ({started}); queued runs must never begin once the event has fired"
     # The assertions above also hold for a batch returned from without being
     # cancelled: it keeps running in the background and nothing completes.
     assert cancelled, (
@@ -121,9 +116,7 @@ async def test_the_batch_is_unchanged_when_no_event_is_given():
     assert sorted(done) == [f"r{i}" for i in range(5)]
 
     done.clear()
-    await _gather_runs_bounded(
-        [f"r{i}" for i in range(5)], 2, _runner, cancel_event=asyncio.Event()
-    )
+    await _gather_runs_bounded([f"r{i}" for i in range(5)], 2, _runner, cancel_event=asyncio.Event())
     assert sorted(done) == [f"r{i}" for i in range(5)], (
         "an event that never fires must behave exactly as no event at all"
     )
@@ -150,9 +143,7 @@ async def test_the_emergency_stop_interrupts_a_running_evaluation(monkeypatch):
         execution_id = uuid.uuid4()
         async with sm() as s:
             admin = await _admin(s)
-            evaluation = Evaluation(
-                name="Eval-stop", family="STIX_BUNDLE", execution_mode="full_loop"
-            )
+            evaluation = Evaluation(name="Eval-stop", family="STIX_BUNDLE", execution_mode="full_loop")
             s.add(evaluation)
             await s.flush()
             agent = Agent(user_id=admin.id, name="Agent-stop")
@@ -160,12 +151,7 @@ async def test_the_emergency_stop_interrupts_a_running_evaluation(monkeypatch):
             s.add_all([agent, ds])
             await s.flush()
             await seed_provider(s, ["gpt-4.1"])
-            s.add_all(
-                [
-                    DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a")
-                    for i in range(2)
-                ]
-            )
+            s.add_all([DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a") for i in range(2)])
             s.add(EvaluationDataset(evaluation_id=evaluation.id, dataset_id=ds.id))
             s.add(
                 OrchestrationExecution(
@@ -258,20 +244,16 @@ async def test_the_emergency_stop_interrupts_a_running_evaluation(monkeypatch):
             assert after.status == "cancelled"
             assert after.error == panic.STOP_MESSAGE
             episodes = (
-                await s.execute(
-                    select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id)
-                )
-            ).scalars().all()
+                (await s.execute(select(EvaluationEpisode).where(EvaluationEpisode.run_id == run_id))).scalars().all()
+            )
             assert episodes, "the run never opened the entry it was stopped in"
             assert {e.status for e in episodes} == {"failed"}
             assert {e.error for e in episodes} == {panic.STOP_MESSAGE}
             # The interrupted entry leaves no half-written result: the
             # replacement cannot tell one from work genuinely done.
             results = (
-                await s.execute(
-                    select(EvaluationResult).where(EvaluationResult.run_id == run_id)
-                )
-            ).scalars().all()
+                (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalars().all()
+            )
             assert results == []
     finally:
         await cleanup()
@@ -289,9 +271,7 @@ async def _queued_on_a_lock(observer, pid: int) -> bool:
 
     for _ in range(150):
         waiting = (
-            await observer.execute(
-                text("SELECT count(*) FROM pg_locks WHERE pid = :pid AND NOT granted"), {"pid": pid}
-            )
+            await observer.execute(text("SELECT count(*) FROM pg_locks WHERE pid = :pid AND NOT granted"), {"pid": pid})
         ).scalar_one()
         if waiting:
             return True
@@ -628,9 +608,11 @@ async def test_the_emergency_stop_closes_every_stopped_runs_episodes_in_a_consta
             episodes = {
                 e.id: e
                 for e in (
-                    await s.execute(select(EvaluationEpisode).where(
-                        EvaluationEpisode.id.in_(one["open"] + one["kept"] + four["open"] + four["kept"])
-                    ))
+                    await s.execute(
+                        select(EvaluationEpisode).where(
+                            EvaluationEpisode.id.in_(one["open"] + one["kept"] + four["open"] + four["kept"])
+                        )
+                    )
                 ).scalars()
             }
         closed = [episodes[i] for i in one["open"] + four["open"]]
@@ -642,9 +624,7 @@ async def test_the_emergency_stop_closes_every_stopped_runs_episodes_in_a_consta
         kept = [episodes[i] for i in one["kept"] + four["kept"]]
         # Per batch: each stopped run's finished episode, and the completed
         # run's three, open one included.
-        assert sorted(e.status for e in kept) == sorted(
-            ["completed"] * 7 + ["waiting_callback", "running"] * 2
-        )
+        assert sorted(e.status for e in kept) == sorted(["completed"] * 7 + ["waiting_callback", "running"] * 2)
         assert all(e.error is None for e in kept)
     finally:
         await cleanup()
@@ -729,9 +709,7 @@ async def test_the_reclaim_will_not_commit_once_the_lease_has_moved():
 
         async with sm() as s:
             with pytest.raises(LeaseLostError):
-                await ee.execute_evaluation(
-                    s, str(eval_id), "manual", execution_id, worker_id="worker-a"
-                )
+                await ee.execute_evaluation(s, str(eval_id), "manual", execution_id, worker_id="worker-a")
 
         async with sm() as s:
             after = await s.get(EvaluationRun, run_id)
@@ -740,8 +718,7 @@ async def test_the_reclaim_will_not_commit_once_the_lease_has_moved():
                 "replacement owns — the reclaim was checked, not fenced"
             )
             assert after.error is None, (
-                f"an abandonment error was written by a worker that had already "
-                f"lost the lease: {after.error!r}"
+                f"an abandonment error was written by a worker that had already lost the lease: {after.error!r}"
             )
     finally:
         await cleanup()
@@ -796,20 +773,16 @@ async def test_an_abandoned_worker_cannot_complete_the_replacements_execution():
         from app.services import orchestration_reconciler as reconciler
         from app.services.orchestration_adapters.base import AdapterResult
 
-        await reconciler._apply_result(
-            session_a, execution_id, "worker-a", AdapterResult.completed()
-        )
+        await reconciler._apply_result(session_a, execution_id, "worker-a", AdapterResult.completed())
         await session_a.close()
 
         async with sm() as s:
             after = await s.get(OrchestrationExecution, execution_id)
             assert after.state == "running", (
-                f"the abandoned worker drove the execution to {after.state!r} — "
-                "the replacement's work is now orphaned"
+                f"the abandoned worker drove the execution to {after.state!r} — the replacement's work is now orphaned"
             )
             assert after.lease_owner == "worker-b", (
-                f"the abandoned worker cleared the replacement's lease "
-                f"(owner is now {after.lease_owner!r})"
+                f"the abandoned worker cleared the replacement's lease (owner is now {after.lease_owner!r})"
             )
     finally:
         await cleanup()
@@ -840,10 +813,7 @@ async def test_an_abandoned_run_is_failed_re_runnable_and_keeps_its_entries():
             ds = Dataset(name="ds-handover", family="STIX_BUNDLE")
             s.add_all([agent, ds])
             await s.flush()
-            entries = [
-                DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a")
-                for i in range(3)
-            ]
+            entries = [DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a") for i in range(3)]
             s.add_all(entries)
             await s.flush()
             execution_id = uuid.uuid4()
@@ -898,41 +868,33 @@ async def test_an_abandoned_run_is_failed_re_runnable_and_keeps_its_entries():
             # Goes through the fence, not around it: the fence protects the
             # reclaim this test is about.
             await ee.execute_evaluation(
-                s, str(eval_id), "manual", execution_id=execution_id,
+                s,
+                str(eval_id),
+                "manual",
+                execution_id=execution_id,
                 worker_id="worker-b",
             )
 
         async with sm() as s:
-            run_after = (
-                await s.execute(
-                    select(EvaluationRun).where(EvaluationRun.id == run_id)
-                )
-            ).scalar_one()
+            run_after = (await s.execute(select(EvaluationRun).where(EvaluationRun.id == run_id))).scalar_one()
             assert run_after.status != "running", (
                 "the run was left at 'running' with nothing able to move it — "
                 "that is the wedged state the sweep must never leave"
             )
             assert run_after.status == "failed", (
-                f"expected the abandoned run to be failed and re-runnable, got "
-                f"{run_after.status!r}"
+                f"expected the abandoned run to be failed and re-runnable, got {run_after.status!r}"
             )
             assert "re-run" in (run_after.error or ""), (
-                "the run was failed without telling the operator it can be "
-                f"re-run: {run_after.error!r}"
+                f"the run was failed without telling the operator it can be re-run: {run_after.error!r}"
             )
 
-            rows = (
-                await s.execute(
-                    select(EvaluationResult).where(EvaluationResult.run_id == run_id)
-                )
-            ).scalars().all()
+            rows = (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalars().all()
             assert len(rows) == 1, (
                 f"expected worker A's single committed entry to survive, found "
                 f"{len(rows)} — work already paid for stays valid"
             )
             assert rows[0].agent_output == "by worker A", (
-                "the committed entry was overwritten; a re-run can no longer "
-                "reuse it and will pay for it a second time"
+                "the committed entry was overwritten; a re-run can no longer reuse it and will pay for it a second time"
             )
     finally:
         await cleanup()
@@ -963,10 +925,7 @@ async def test_an_interrupted_rescore_leaves_the_existing_scores_alone(monkeypat
             ds = Dataset(name="ds-rs-cancel", family="STIX_BUNDLE")
             s.add_all([agent, ds])
             await s.flush()
-            entries = [
-                DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a")
-                for i in range(2)
-            ]
+            entries = [DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a") for i in range(2)]
             s.add_all(entries)
             await s.flush()
             finished = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -1015,11 +974,7 @@ async def test_an_interrupted_rescore_leaves_the_existing_scores_alone(monkeypat
 
         monkeypatch.setattr(ee, "score_result", _judge)
 
-        task = asyncio.create_task(
-            ee._rescore_run_with_own_session(
-                str(run_id), previous_status="completed"
-            )
-        )
+        task = asyncio.create_task(ee._rescore_run_with_own_session(str(run_id), previous_status="completed"))
         await asyncio.wait_for(in_second_entry.wait(), timeout=30)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -1028,10 +983,8 @@ async def test_an_interrupted_rescore_leaves_the_existing_scores_alone(monkeypat
         assert len(judged) == 2, "the stop did not land between two judge calls"
         async with sm() as s:
             results = (
-                await s.execute(
-                    select(EvaluationResult).where(EvaluationResult.run_id == run_id)
-                )
-            ).scalars().all()
+                (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalars().all()
+            )
             assert len(results) == 2
             for after in results:
                 assert after.score == 42, (
@@ -1041,8 +994,7 @@ async def test_an_interrupted_rescore_leaves_the_existing_scores_alone(monkeypat
                 assert after.evaluator_reasoning == "original"
             run_after = await s.get(EvaluationRun, run_id)
             assert run_after.status == "running", (
-                "nothing was committed, so the retry must still find the run "
-                "to rescore"
+                "nothing was committed, so the retry must still find the run to rescore"
             )
             assert run_after.scorer_selection == ["BEFORE"]
             assert run_after.completed_at == finished
@@ -1120,10 +1072,7 @@ async def test_the_batch_end_headline_write_is_a_repeatable_recompute():
             ds = Dataset(name="ds-idem", family="STIX_BUNDLE")
             s.add_all([agent, ds])
             await s.flush()
-            entries = [
-                DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a")
-                for i in range(3)
-            ]
+            entries = [DatasetEntry(dataset_id=ds.id, position=i, expected_answer="a") for i in range(3)]
             s.add_all(entries)
             await s.flush()
             # TWO completed runs: performance is COMPARATIVE, and with one run
@@ -1195,9 +1144,7 @@ async def test_the_batch_end_headline_write_is_a_repeatable_recompute():
 
         # Worker A's pass: the one that holds the lease.
         async with sm() as s:
-            await ee._compute_run_headlines(
-                s, eval_id, batch_run_ids=[str(r) for r in run_ids]
-            )
+            await ee._compute_run_headlines(s, eval_id, batch_run_ids=[str(r) for r in run_ids])
         first = await _snapshot()
         assert any(h[3] is not None for h in first), (
             "no performance_score was written, so this test would prove "
@@ -1208,9 +1155,7 @@ async def test_the_batch_end_headline_write_is_a_repeatable_recompute():
         # moves the numbers.
         for _ in range(2):
             async with sm() as s:
-                await ee._compute_run_headlines(
-                    s, eval_id, batch_run_ids=[str(r) for r in run_ids]
-                )
+                await ee._compute_run_headlines(s, eval_id, batch_run_ids=[str(r) for r in run_ids])
             again = await _snapshot()
             assert again == first, (
                 "the batch-end headline write is not repeatable: a second pass "
@@ -1260,9 +1205,7 @@ async def test_an_aggregate_write_never_begins_if_the_lease_is_already_gone(
     monkeypatch.setattr(ee, "_recompute_shared_performance_basis", _aggregate)
 
     with pytest.raises(asyncio.CancelledError):
-        await ee.execute_rescore_runs(
-            ["r0"], cancel_event=cancel_event, previous_statuses={"r0": "completed"}
-        )
+        await ee.execute_rescore_runs(["r0"], cancel_event=cancel_event, previous_statuses={"r0": "completed"})
 
     assert began == [], (
         "the aggregate write started even though the lease was already gone "
@@ -1350,9 +1293,7 @@ async def test_a_batch_finishing_as_the_lease_moves_still_stops(monkeypatch):
         cancel_event.set()
 
     with pytest.raises(asyncio.CancelledError):
-        await ee._gather_runs_bounded(
-            ["r0"], 2, _runner, cancel_event=cancel_event
-        )
+        await ee._gather_runs_bounded(["r0"], 2, _runner, cancel_event=cancel_event)
 
 
 @pytest.mark.asyncio
@@ -1385,9 +1326,7 @@ async def test_the_evaluation_batch_end_headline_write_is_skipped_once_the_lease
 
     sm, cleanup = await _make_db()
     try:
-        eval_id, (run_id,) = await _active_runs_fixture(
-            sm, [("pending", execution_id, {})]
-        )
+        eval_id, (run_id,) = await _active_runs_fixture(sm, [("pending", execution_id, {})])
 
         with pytest.raises(asyncio.CancelledError):
             async with sm() as s:
@@ -1401,10 +1340,7 @@ async def test_the_evaluation_batch_end_headline_write_is_skipped_once_the_lease
                 )
 
         assert gathered == [[str(run_id)]], "the batch never reached its fan-out"
-        assert headline_calls == [], (
-            "the abandoned worker began the batch-end headline write after "
-            "losing the lease"
-        )
+        assert headline_calls == [], "the abandoned worker began the batch-end headline write after losing the lease"
     finally:
         await cleanup()
 
@@ -1470,9 +1406,7 @@ async def test_a_retry_repairs_headlines_a_stopped_rescore_left_stale(monkeypatc
         monkeypatch.setattr(ee, "_compute_run_headlines", headlines)
         monkeypatch.setattr(ee, "score_result", _judge_must_not_run)
 
-        await ee._rescore_run_with_own_session(
-            str(run_id), previous_status="completed"
-        )
+        await ee._rescore_run_with_own_session(str(run_id), previous_status="completed")
         repaired = [str(c["batch_run_ids"]) for c in headlines.calls]
 
         assert repaired == [f"['{run_id}']"], (
@@ -1505,9 +1439,7 @@ async def test_a_stopped_rescore_is_never_left_scored_but_still_running(monkeypa
     try:
         async with sm() as s:
             admin = await _admin(s)
-            evaluation = Evaluation(
-                name="Eval-rs-window", family="STIX_BUNDLE", scorer_selection=["AFTER"]
-            )
+            evaluation = Evaluation(name="Eval-rs-window", family="STIX_BUNDLE", scorer_selection=["AFTER"])
             s.add(evaluation)
             await s.flush()
             agent = Agent(user_id=admin.id, name="Agent-rs-window")
@@ -1562,11 +1494,7 @@ async def test_a_stopped_rescore_is_never_left_scored_but_still_running(monkeypa
 
         monkeypatch.setattr(ee, "_compute_run_headlines", _blocking_headlines)
 
-        task = asyncio.create_task(
-            ee._rescore_run_with_own_session(
-                str(run_id), previous_status="completed"
-            )
-        )
+        task = asyncio.create_task(ee._rescore_run_with_own_session(str(run_id), previous_status="completed"))
         await asyncio.wait_for(in_window.wait(), timeout=30)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -1598,13 +1526,10 @@ async def test_a_stopped_rescore_is_never_left_scored_but_still_running(monkeypa
         # headlines, so the 1-hour sleep would hang here.
         monkeypatch.setattr(ee, "_compute_run_headlines", headlines)
         monkeypatch.setattr(ee, "rescore_run", _spy)
-        await ee._rescore_run_with_own_session(
-            str(run_id), previous_status="completed"
-        )
+        await ee._rescore_run_with_own_session(str(run_id), previous_status="completed")
         assert reached == [], "the retry re-judged a run whose scores had landed"
         assert len(headlines.calls) == 1, (
-            "the retry skipped the run without repairing the headlines the "
-            "stop left stale"
+            "the retry skipped the run without repairing the headlines the stop left stale"
         )
     finally:
         await cleanup()
@@ -1638,11 +1563,7 @@ async def test_cancellation_escapes_the_per_entry_exception_handler():
         # A handler that re-raises does not swallow the stop: it records the
         # spend of a request already billed and lets CancelledError through.
         # What is pinned is that nothing CATCHES the stop and carries on.
-        reraises = (
-            bool(node.body)
-            and isinstance(node.body[-1], ast.Raise)
-            and node.body[-1].exc is None
-        )
+        reraises = bool(node.body) and isinstance(node.body[-1], ast.Raise) and node.body[-1].exc is None
         for bad in ("BaseException", "CancelledError"):
             if bad in names and not reraises:
                 offenders.append(f"{bad} at line {node.lineno}")
@@ -1721,7 +1642,10 @@ async def test_the_real_sequential_loop_raises_rather_than_breaking(monkeypatch)
         async with sm() as s:
             with pytest.raises(asyncio.CancelledError):
                 await ee.execute_evaluation(
-                    s, str(eval_id), "manual", execution_id,
+                    s,
+                    str(eval_id),
+                    "manual",
+                    execution_id,
                     cancel_event=cancel_event,
                     # The stop under test is the event, not the lease.
                     worker_id=NO_LEASE,
@@ -1757,9 +1681,7 @@ async def test_an_already_fired_event_starts_no_run_at_all():
     cancel_event.set()  # already lost before dispatch begins
 
     with pytest.raises(asyncio.CancelledError):
-        await _gather_runs_bounded(
-            [f"r{i}" for i in range(5)], 2, _runner, cancel_event=cancel_event
-        )
+        await _gather_runs_bounded([f"r{i}" for i in range(5)], 2, _runner, cancel_event=cancel_event)
 
     assert entered == [], (
         f"{len(entered)} run(s) started despite the lease already having moved: "

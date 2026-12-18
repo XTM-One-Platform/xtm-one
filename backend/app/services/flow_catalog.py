@@ -594,9 +594,7 @@ def _cap_out(port_type: str) -> Port:
 
 # An action node's workset socket. The corpus is named by the wired node, never
 # by a field: the same reason the agent's tools take no workset id.
-_WORKSET_IN = Port(
-    id="workset", label="Workset", types=(PORT_CAP_WORKSET,), multiple=False
-)
+_WORKSET_IN = Port(id="workset", label="Workset", types=(PORT_CAP_WORKSET,), multiple=False)
 
 # A condition node's LLM socket. Singular in effect (the walker takes the first
 # wired model), but `multiple` so one LLM node can drive several conditions.
@@ -882,8 +880,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Test message",
                 FIELD_TEXTAREA,
                 help=(
-                    "Typed directly on the node — the message a builder Run "
-                    "uses. Real conversations type their own."
+                    "Typed directly on the node — the message a builder Run uses. Real conversations type their own."
                 ),
                 placeholder="Bonjour, peux-tu m'aider ?",
             ),
@@ -920,10 +917,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         side_effect=SIDE_EFFECT_NONE,
         category=CATEGORY_TRIGGERS,
         label="Work item",
-        description=(
-            "Start the flow when a work item is due for an agent — the run's "
-            "outcome completes the item."
-        ),
+        description=("Start the flow when a work item is due for an agent — the run's outcome completes the item."),
         icon="Inbox",
         requires_ai=False,
         outputs=(_OUT,),
@@ -961,9 +955,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable("payload", "Work item", "The full work item."),
             OutputVariable("work_item_id", "Work item ID", "The item's id."),
             OutputVariable("title", "Title", "The item's title."),
-            OutputVariable(
-                "description", "Description", "The item's description."
-            ),
+            OutputVariable("description", "Description", "The item's description."),
         ),
         searchable_terms=("queue", "ticket", "task", "inbox", "backlog"),
     ),
@@ -1087,8 +1079,15 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable("event_id", "Event id", "The event's id.", type=OUTPUT_TEXT),
         ),
         searchable_terms=(
-            "platform event", "video", "render", "work item", "run", "completed",
-            "failed", "background task", "subscribe",
+            "platform event",
+            "video",
+            "render",
+            "work item",
+            "run",
+            "completed",
+            "failed",
+            "background task",
+            "subscribe",
         ),
     ),
     # ── Agents ──────────────────────────────────────────────────────────────
@@ -1102,9 +1101,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         inputs=(_AGENT_IN, *_AGENT_CAP_PORTS),
         outputs=(_OUT, _AGENT_HANDOVER_OUT, _ERR),
         config_fields=(
-            ConfigField(
-                "agent_id", "Agent", FIELD_SELECT, required=True, source=SOURCE_AGENTS
-            ),
+            ConfigField("agent_id", "Agent", FIELD_SELECT, required=True, source=SOURCE_AGENTS),
             ConfigField(
                 "prompt",
                 "Prompt",
@@ -1224,8 +1221,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable(
                 "handovers",
                 "Handovers",
-                "Every handover occurrence (consult/delegate/transfer) — "
-                "loop over it with For each.",
+                "Every handover occurrence (consult/delegate/transfer) — loop over it with For each.",
                 type=OUTPUT_LIST,
             ),
             OutputVariable(
@@ -1395,10 +1391,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Guardrails",
                 FIELD_TEXTAREA,
                 required=True,
-                help=(
-                    "Safety constraints injected into the agent's system "
-                    "prompt, separate from its persona."
-                ),
+                help=("Safety constraints injected into the agent's system prompt, separate from its persona."),
             ),
         ),
         searchable_terms=("capability", "safety", "constraints", "policy"),
@@ -1478,14 +1471,17 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "instructions",
                 "Instructions",
                 FIELD_TEXTAREA,
-                help=(
-                    "Optional guidance added to the judgement, e.g. how strict "
-                    "to be or what to weigh."
-                ),
+                help=("Optional guidance added to the judgement, e.g. how strict to be or what to weigh."),
             ),
         ),
         searchable_terms=(
-            "capability", "llm", "model", "ai", "judge", "classify", "provider",
+            "capability",
+            "llm",
+            "model",
+            "ai",
+            "judge",
+            "classify",
+            "provider",
         ),
     ),
     NodeKind(
@@ -1554,8 +1550,13 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "capability", "delegate", "delegation", "event", "background",
-            "handover", "signal",
+            "capability",
+            "delegate",
+            "delegation",
+            "event",
+            "background",
+            "handover",
+            "signal",
         ),
     ),
     NodeKind(
@@ -1598,9 +1599,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 ),
             ),
         ),
-        searchable_terms=(
-            "capability", "state", "blackboard", "memory", "coordination", "share"
-        ),
+        searchable_terms=("capability", "state", "blackboard", "memory", "coordination", "share"),
     ),
     NodeKind(
         kind="capability.workspace",
@@ -1629,8 +1628,13 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "capability", "workspace", "project", "sources", "instructions",
-            "knowledge", "skills",
+            "capability",
+            "workspace",
+            "project",
+            "sources",
+            "instructions",
+            "knowledge",
+            "skills",
         ),
     ),
     NodeKind(
@@ -1650,10 +1654,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Additional peers",
                 FIELD_MULTI_SELECT,
                 source=SOURCE_AGENTS,
-                help=(
-                    "Agents wired to this node are already each other's "
-                    "peers; add agents outside the flow here."
-                ),
+                help=("Agents wired to this node are already each other's peers; add agents outside the flow here."),
             ),
             # A workspace, and NO `scope` field — deliberately unlike the
             # shared-state and workset nodes. Those namespace a KEY,
@@ -1674,7 +1675,12 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "capability", "queue", "task", "ticket", "coordination", "delegate",
+            "capability",
+            "queue",
+            "task",
+            "ticket",
+            "coordination",
+            "delegate",
             "workspace",
         ),
     ),
@@ -1755,8 +1761,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 FIELD_SELECT,
                 source=SOURCE_AGENTS,
                 help=(
-                    "Only for the processor-agent mode: the agent that claims "
-                    "items and summarises them, one at a time."
+                    "Only for the processor-agent mode: the agent that claims items and summarises them, one at a time."
                 ),
             ),
             ConfigField(
@@ -1767,10 +1772,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 max=8,
                 step=1,
                 default=1,
-                help=(
-                    "How many items are processed at once. Also the divisor in "
-                    "the ETA the agents read."
-                ),
+                help=("How many items are processed at once. Also the divisor in the ETA the agents read."),
             ),
             ConfigField(
                 "max_items",
@@ -1817,8 +1819,14 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "capability", "corpus", "workset", "reports", "summarise",
-            "synthesis", "coordination", "rag",
+            "capability",
+            "corpus",
+            "workset",
+            "reports",
+            "summarise",
+            "synthesis",
+            "coordination",
+            "rag",
         ),
     ),
     NodeKind(
@@ -1856,10 +1864,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 min=0,
                 placeholder="Inherits the platform budget",
                 inheritable=True,
-                help=(
-                    "Hard ceiling on the tokens one run may consume. Empty "
-                    "inherits the platform budget."
-                ),
+                help=("Hard ceiling on the tokens one run may consume. Empty inherits the platform budget."),
             ),
             ConfigField(
                 "max_tool_calls",
@@ -1869,8 +1874,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 placeholder="Inherits the platform budget",
                 inheritable=True,
                 help=(
-                    "Bounds parallel tool use, which Max iterations cannot: "
-                    "one iteration can fan out into many calls."
+                    "Bounds parallel tool use, which Max iterations cannot: one iteration can fan out into many calls."
                 ),
             ),
             ConfigField(
@@ -1923,8 +1927,19 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "capability", "budget", "cost", "spend", "money", "usd", "cap",
-            "ceiling", "limit", "tokens", "quota", "failsafe", "fallback",
+            "capability",
+            "budget",
+            "cost",
+            "spend",
+            "money",
+            "usd",
+            "cap",
+            "ceiling",
+            "limit",
+            "tokens",
+            "quota",
+            "failsafe",
+            "fallback",
         ),
     ),
     # ── Conditions ──────────────────────────────────────────────────────────
@@ -1982,10 +1997,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 required=True,
                 mode=MODE_LLM,
                 placeholder="Is {{node.output}} reporting a critical incident?",
-                help=(
-                    "A yes/no question the model answers about the values you "
-                    "reference. Yes takes the True branch."
-                ),
+                help=("A yes/no question the model answers about the values you reference. Yes takes the True branch."),
             ),
         ),
         output_variables=(
@@ -2004,8 +2016,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         category=CATEGORY_CONDITIONS,
         label="Switch",
         description=(
-            "Route down one of several branches — by exact match, or by having "
-            "an LLM pick the branch that fits."
+            "Route down one of several branches — by exact match, or by having an LLM pick the branch that fits."
         ),
         icon="Split",
         requires_ai=False,
@@ -2038,9 +2049,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         output_variables=(
-            OutputVariable(
-                "matched", "Matched case", "The case that matched, if any."
-            ),
+            OutputVariable("matched", "Matched case", "The case that matched, if any."),
             OutputVariable(
                 "reason",
                 "Reason",
@@ -2092,10 +2101,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 FIELD_TEXT,
                 required=True,
                 placeholder="typesafe/jev-1.13",
-                help=(
-                    "The classifier's id as the provider names it, e.g. "
-                    "typesafe/jev-1.13 on OpenRouter."
-                ),
+                help=("The classifier's id as the provider names it, e.g. typesafe/jev-1.13 on OpenRouter."),
             ),
             ConfigField(
                 "input",
@@ -2141,9 +2147,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         ),
         output_variables=(
             OutputVariable("label", "Label", "The label the model picked."),
-            OutputVariable(
-                "confidence", "Confidence", "How sure the model is, from 0 to 1."
-            ),
+            OutputVariable("confidence", "Confidence", "How sure the model is, from 0 to 1."),
             OutputVariable(
                 "probabilities",
                 "Probabilities",
@@ -2151,8 +2155,15 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "clm", "classifier", "classify", "decision model", "jev", "clef",
-            "triage", "filter", "label",
+            "clm",
+            "classifier",
+            "classify",
+            "decision model",
+            "jev",
+            "clef",
+            "triage",
+            "filter",
+            "label",
         ),
     ),
     # ── Actions ─────────────────────────────────────────────────────────────
@@ -2184,9 +2195,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ConfigField("target", "Recipient", FIELD_VARIABLE_TEXT, required=True),
             ConfigField("message", "Message", FIELD_VARIABLE_TEXTAREA, required=True),
         ),
-        output_variables=(
-            OutputVariable("result", "Result", "The delivery result."),
-        ),
+        output_variables=(OutputVariable("result", "Result", "The delivery result."),),
         searchable_terms=("notify", "slack", "email", "post"),
     ),
     NodeKind(
@@ -2194,8 +2203,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         category=CATEGORY_ACTIONS,
         label="Notify",
         description=(
-            "Send a notification to the platform's notification bell — "
-            "durable (activity feed) and pushed live."
+            "Send a notification to the platform's notification bell — durable (activity feed) and pushed live."
         ),
         icon="Bell",
         requires_ai=False,
@@ -2216,9 +2224,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 help="Optional detail line shown under the title.",
             ),
         ),
-        output_variables=(
-            OutputVariable("delivered", "Delivered", "True once the bell rang.", type=OUTPUT_BOOLEAN),
-        ),
+        output_variables=(OutputVariable("delivered", "Delivered", "True once the bell rang.", type=OUTPUT_BOOLEAN),),
         searchable_terms=("notification", "bell", "alert", "toast", "notify"),
     ),
     NodeKind(
@@ -2277,7 +2283,13 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable("responded_by", "Responded by", "Who answered the question."),
         ),
         searchable_terms=(
-            "human", "hitl", "question", "approval", "input", "answer", "ask",
+            "human",
+            "hitl",
+            "question",
+            "approval",
+            "input",
+            "answer",
+            "ask",
         ),
     ),
     NodeKind(
@@ -2285,8 +2297,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         category=CATEGORY_ACTIONS,
         label="Emit event",
         description=(
-            "Fire a declared event — every On event trigger and Wait for "
-            "event node bound to the same type hears it."
+            "Fire a declared event — every On event trigger and Wait for event node bound to the same type hears it."
         ),
         icon="RadioTower",
         requires_ai=False,
@@ -2342,9 +2353,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 default="normal",
                 options=WORK_ITEM_PRIORITY_OPTIONS,
             ),
-            ConfigField(
-                "owner_agent_id", "Owner agent", FIELD_SELECT, source=SOURCE_AGENTS
-            ),
+            ConfigField("owner_agent_id", "Owner agent", FIELD_SELECT, source=SOURCE_AGENTS),
             ConfigField(
                 "correlation_key",
                 "Correlation key",
@@ -2359,8 +2368,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Wait for completion",
                 FIELD_BOOLEAN,
                 help=(
-                    "Park the run until an agent completes the item; its "
-                    "result is then published as {{node.result}}."
+                    "Park the run until an agent completes the item; its result is then published as {{node.result}}."
                 ),
             ),
         ),
@@ -2679,9 +2687,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 required=True,
                 placeholder="{{node.output}}",
             ),
-            ConfigField(
-                "limit", "Max hits", FIELD_NUMBER, default=10, min=1, max=50
-            ),
+            ConfigField("limit", "Max hits", FIELD_NUMBER, default=10, min=1, max=50),
             ConfigField(
                 "min_priority",
                 "Minimum priority",
@@ -2695,8 +2701,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable(
                 "hits",
                 "Hits",
-                "Matching passages (item_id, title, snippet, chunk_index) — "
-                "loop over it with For each.",
+                "Matching passages (item_id, title, snippet, chunk_index) — loop over it with For each.",
                 type=OUTPUT_LIST,
             ),
             OutputVariable("count", "Count", "How many hits came back.", type=OUTPUT_NUMBER),
@@ -2726,9 +2731,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         inputs=(_IN, _WORKSET_IN),
         outputs=(_OUT, _ERR),
         config_fields=(
-            ConfigField(
-                "top_n", "How many items", FIELD_NUMBER, default=20, min=1
-            ),
+            ConfigField("top_n", "How many items", FIELD_NUMBER, default=20, min=1),
             ConfigField(
                 "max_chars",
                 "Character budget",
@@ -2760,8 +2763,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable(
                 "complete",
                 "Complete",
-                "True only when the workset is sealed and nothing is pending "
-                "or failed.",
+                "True only when the workset is sealed and nothing is pending or failed.",
                 type=OUTPUT_BOOLEAN,
             ),
         ),
@@ -2840,8 +2842,13 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "script", "code", "custom tool", "python", "javascript",
-            "sandbox", "function",
+            "script",
+            "code",
+            "custom tool",
+            "python",
+            "javascript",
+            "sandbox",
+            "function",
         ),
     ),
     NodeKind(
@@ -2849,8 +2856,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         category=CATEGORY_ACTIONS,
         label="Runner command",
         description=(
-            "Run a command on an enrolled machine — shell, screenshot, "
-            "file ops — and optionally wait for its result."
+            "Run a command on an enrolled machine — shell, screenshot, file ops — and optionally wait for its result."
         ),
         icon="MonitorSmartphone",
         requires_ai=False,
@@ -2942,18 +2948,21 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable("error", "Error", "The failure reason, if any."),
         ),
         searchable_terms=(
-            "runner", "machine", "shell", "screenshot", "os", "command",
-            "computer", "device",
+            "runner",
+            "machine",
+            "shell",
+            "screenshot",
+            "os",
+            "command",
+            "computer",
+            "device",
         ),
     ),
     NodeKind(
         kind="action.update_work_item",
         category=CATEGORY_ACTIONS,
         label="Update work item",
-        description=(
-            "Add a progress note to a work item, change its status or "
-            "complete it with a result."
-        ),
+        description=("Add a progress note to a work item, change its status or complete it with a result."),
         icon="ListChecks",
         requires_ai=False,
         inputs=(_IN,),
@@ -2986,10 +2995,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "text",
                 "Note or result",
                 FIELD_VARIABLE_TEXTAREA,
-                help=(
-                    "The note to add, or the result a completed item keeps. "
-                    "Ignored when changing the status."
-                ),
+                help=("The note to add, or the result a completed item keeps. Ignored when changing the status."),
             ),
             ConfigField(
                 "status",
@@ -2997,10 +3003,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 FIELD_SELECT,
                 default="in_progress",
                 options=WORK_ITEM_STATUS_OPTIONS,
-                help=(
-                    "The new status, or for Complete it how it ended (done or "
-                    "cancelled)."
-                ),
+                help=("The new status, or for Complete it how it ended (done or cancelled)."),
             ),
         ),
         output_variables=(
@@ -3048,8 +3051,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Correlation key",
                 FIELD_VARIABLE_TEXT,
                 help=(
-                    "An unfinished item with this key and title is reused "
-                    "instead of handing the same work over twice."
+                    "An unfinished item with this key and title is reused instead of handing the same work over twice."
                 ),
             ),
             ConfigField(
@@ -3057,8 +3059,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Wait for completion",
                 FIELD_BOOLEAN,
                 help=(
-                    "Park the run until the fleet completes the item; its "
-                    "result is then published as {{node.result}}."
+                    "Park the run until the fleet completes the item; its result is then published as {{node.result}}."
                 ),
             ),
         ),
@@ -3148,10 +3149,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 FIELD_JSON,
                 required=True,
                 placeholder='{"title": "Weekly exposure", "verdict": "..."}',
-                help=(
-                    "The report's header object (it takes a 'title'). "
-                    "{{node.field}} references render first."
-                ),
+                help=("The report's header object (it takes a 'title'). {{node.field}} references render first."),
             ),
             ConfigField(
                 "blocks",
@@ -3287,9 +3285,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         ),
         output_variables=(
             OutputVariable("render_id", "Render id", "The render.", type=OUTPUT_TEXT),
-            OutputVariable(
-                "status", "Status", "ready, failed, cancelled - or refused.", type=OUTPUT_TEXT
-            ),
+            OutputVariable("status", "Status", "ready, failed, cancelled - or refused.", type=OUTPUT_TEXT),
             OutputVariable("file_id", "File id", "The MP4, once rendered.", type=OUTPUT_TEXT),
             OutputVariable("url", "URL", "Where the video opens on the platform.", type=OUTPUT_TEXT),
             OutputVariable("error", "Error", "Why it was refused or failed.", type=OUTPUT_TEXT),
@@ -3301,8 +3297,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         category=CATEGORY_ACTIONS,
         label="Deep investigation",
         description=(
-            "Investigate a subject across its source packs and get one report "
-            "whose every statement cites its source."
+            "Investigate a subject across its source packs and get one report whose every statement cites its source."
         ),
         icon="Telescope",
         inputs=(_IN,),
@@ -3320,10 +3315,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Source packs",
                 FIELD_JSON,
                 placeholder='["web", "opencti"]',
-                help=(
-                    "The pack slugs to query, as a JSON list. Empty: the "
-                    "packs recommended for the subject's type."
-                ),
+                help=("The pack slugs to query, as a JSON list. Empty: the packs recommended for the subject's type."),
             ),
         ),
         output_variables=(
@@ -3554,8 +3546,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         category=CATEGORY_ACTIONS,
         label="Run evaluation",
         description=(
-            "Run an evaluation on its dataset (its agents, models and judge) "
-            "and optionally wait for the scores."
+            "Run an evaluation on its dataset (its agents, models and judge) and optionally wait for the scores."
         ),
         icon="ChartBar",
         # The evaluated agents and the judge are model calls.
@@ -3693,7 +3684,13 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "github", "jira", "connector", "opencti", "query", "list", "search",
+            "github",
+            "jira",
+            "connector",
+            "opencti",
+            "query",
+            "list",
+            "search",
             "create",
         ),
     ),
@@ -3748,7 +3745,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         ),
         output_variables=(
             OutputVariable("output", "Output", "What the called flow returned."),
-                    OutputVariable(
+            OutputVariable(
                 "child_run_id",
                 "Child run id",
                 "The relay run's id (always published).",
@@ -3759,7 +3756,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "True when the call did not wait for the child.",
                 type=OUTPUT_BOOLEAN,
             ),
-),
+        ),
         searchable_terms=("subflow", "sub-flow", "call", "compose", "nested"),
     ),
     # ── Utilities ───────────────────────────────────────────────────────────
@@ -3801,8 +3798,14 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "expression", "math", "formula", "compute", "string",
-            "concat", "array", "pure",
+            "expression",
+            "math",
+            "formula",
+            "compute",
+            "string",
+            "concat",
+            "array",
+            "pure",
         ),
     ),
     NodeKind(
@@ -3811,16 +3814,13 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         category=CATEGORY_UTILITIES,
         label="Reroute",
         description=(
-            "A knot: passes execution and its input straight through — "
-            "purely for untangling wires on busy graphs."
+            "A knot: passes execution and its input straight through — purely for untangling wires on busy graphs."
         ),
         icon="Waypoints",
         requires_ai=False,
         inputs=(_IN,),
         outputs=(_OUT,),
-        output_variables=(
-            OutputVariable("value", "Value", "The upstream node's primary output."),
-        ),
+        output_variables=(OutputVariable("value", "Value", "The upstream node's primary output."),),
         searchable_terms=("reroute", "knot", "elbow", "wire", "tidy"),
     ),
     NodeKind(
@@ -3841,7 +3841,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Python code",
                 FIELD_VARIABLE_TEXTAREA,
                 required=True,
-                placeholder="print(inputs[\"texte\"].upper())",
+                placeholder='print(inputs["texte"].upper())',
                 help=(
                     "Whatever the script prints becomes {{node.output}}. "
                     "Prefer the Inputs map below over inline {{refs}} — it "
@@ -3915,9 +3915,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 help="Increment coerces to a number (empty starts at 0).",
             ),
         ),
-        output_variables=(
-            OutputVariable("value", "Value", "The variable's new value."),
-        ),
+        output_variables=(OutputVariable("value", "Value", "The variable's new value."),),
         searchable_terms=("variable", "state", "set", "counter", "assign"),
     ),
     NodeKind(
@@ -3953,7 +3951,9 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             # Contextually required (validated per source) — a catalog-level
             # `required` would false-flag the mode that does not use it.
             ConfigField(
-                "name", "Variable", FIELD_TEXT,
+                "name",
+                "Variable",
+                FIELD_TEXT,
                 placeholder="compteur",
             ),
             ConfigField(
@@ -3986,8 +3986,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable(
                 "value",
                 "Value",
-                "The variable's current value — a list when reading a "
-                "collection (iterable with the Loop node).",
+                "The variable's current value — a list when reading a collection (iterable with the Loop node).",
             ),
             OutputVariable(
                 "count",
@@ -3997,8 +3996,14 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             ),
         ),
         searchable_terms=(
-            "variable", "state", "get", "read", "list", "collection",
-            "runners", "foreach",
+            "variable",
+            "state",
+            "get",
+            "read",
+            "list",
+            "collection",
+            "runners",
+            "foreach",
         ),
     ),
     NodeKind(
@@ -4019,7 +4024,10 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         ),
         config_fields=(
             ConfigField(
-                "left", "Value", FIELD_VARIABLE_TEXT, required=True,
+                "left",
+                "Value",
+                FIELD_VARIABLE_TEXT,
+                required=True,
                 placeholder="{{compteur.value}}",
             ),
             ConfigField(
@@ -4049,9 +4057,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 help="Hard cap — the loop exits through Done past it.",
             ),
         ),
-        output_variables=(
-            OutputVariable("passes", "Passes", "How many passes ran so far.", type=OUTPUT_NUMBER),
-        ),
+        output_variables=(OutputVariable("passes", "Passes", "How many passes ran so far.", type=OUTPUT_NUMBER),),
         searchable_terms=("while", "until", "loop", "repeat", "converge"),
     ),
     NodeKind(
@@ -4059,10 +4065,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         side_effect=SIDE_EFFECT_NONE,
         category=CATEGORY_UTILITIES,
         label="Do once",
-        description=(
-            "The first execution leaves through First; every later one "
-            "through Again."
-        ),
+        description=("The first execution leaves through First; every later one through Again."),
         icon="CircleDot",
         requires_ai=False,
         inputs=(_IN,),
@@ -4070,9 +4073,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             Port(id="first", label="First", types=(PORT_FLOW,), multiple=True),
             Port(id="again", label="Again", types=(PORT_FLOW,), multiple=True),
         ),
-        output_variables=(
-            OutputVariable("count", "Count", "How many times it was reached.", type=OUTPUT_NUMBER),
-        ),
+        output_variables=(OutputVariable("count", "Count", "How many times it was reached.", type=OUTPUT_NUMBER),),
         searchable_terms=("once", "first", "dedupe", "initialisation"),
     ),
     NodeKind(
@@ -4088,9 +4089,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             Port(id="a", label="A", types=(PORT_FLOW,), multiple=True),
             Port(id="b", label="B", types=(PORT_FLOW,), multiple=True),
         ),
-        output_variables=(
-            OutputVariable("is_a", "Is A", "True on A passes, false on B.", type=OUTPUT_BOOLEAN),
-        ),
+        output_variables=(OutputVariable("is_a", "Is A", "True on A passes, false on B.", type=OUTPUT_BOOLEAN),),
         searchable_terms=("flipflop", "alternate", "toggle", "ab"),
     ),
     NodeKind(
@@ -4098,10 +4097,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         side_effect=SIDE_EFFECT_NONE,
         category=CATEGORY_UTILITIES,
         label="Gate",
-        description=(
-            "Passes only while its variable is truthy — open and close it "
-            "with Set variable (true/false)."
-        ),
+        description=("Passes only while its variable is truthy — open and close it with Set variable (true/false)."),
         icon="DoorOpen",
         requires_ai=False,
         inputs=(_IN,),
@@ -4144,9 +4140,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         # No exec ports: a constant sits outside control flow (UE literal
         # pin). The single `value` pin is a data affordance — dragging it out
         # creates a node prefilled with the reference.
-        outputs=(
-            Port(id="value", label="Value", types=(PORT_PARAM,), multiple=True),
-        ),
+        outputs=(Port(id="value", label="Value", types=(PORT_PARAM,), multiple=True),),
         config_fields=(
             ConfigField(
                 "value_type",
@@ -4178,13 +4172,18 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable(
                 "value",
                 "Value",
-                "The constant — the literal, the platform variable's value, "
-                "or the typed object.",
+                "The constant — the literal, the platform variable's value, or the typed object.",
             ),
         ),
         searchable_terms=(
-            "constant", "literal", "primitive", "variable", "text",
-            "number", "boolean", "value",
+            "constant",
+            "literal",
+            "primitive",
+            "variable",
+            "text",
+            "number",
+            "boolean",
+            "value",
         ),
     ),
     NodeKind(
@@ -4192,10 +4191,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         side_effect=SIDE_EFFECT_NONE,
         category=CATEGORY_UTILITIES,
         label="Wait for event",
-        description=(
-            "Pause the run until a declared event is emitted, then continue "
-            "with its fields."
-        ),
+        description=("Pause the run until a declared event is emitted, then continue with its fields."),
         icon="Hourglass",
         requires_ai=False,
         inputs=(_IN,),
@@ -4249,9 +4245,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 help="Accepts the platform delay syntax: 30s, 15m, 2h, 1d.",
             ),
         ),
-        output_variables=(
-            OutputVariable("input", "Input", "The value passed straight through."),
-        ),
+        output_variables=(OutputVariable("input", "Input", "The value passed straight through."),),
         searchable_terms=("wait", "sleep", "pause"),
     ),
     NodeKind(
@@ -4314,9 +4308,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 ),
             ),
         ),
-        output_variables=(
-            OutputVariable("merged", "Merged", "The combined upstream results."),
-        ),
+        output_variables=(OutputVariable("merged", "Merged", "The combined upstream results."),),
         searchable_terms=("join", "combine", "collect"),
     ),
     # ── Blueprint-style data utilities ───────────────────────────────────────
@@ -4348,7 +4340,9 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         ),
         output_variables=(
             OutputVariable(
-                "fields", "Fields", "The object's fields — {{node.fields.NAME}}.",
+                "fields",
+                "Fields",
+                "The object's fields — {{node.fields.NAME}}.",
                 type=OUTPUT_OBJECT,
             ),
             OutputVariable("text", "Text", "The raw value, untouched."),
@@ -4388,9 +4382,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 ),
             ),
         ),
-        output_variables=(
-            OutputVariable("value", "Value", "The converted value (original on Fail)."),
-        ),
+        output_variables=(OutputVariable("value", "Value", "The converted value (original on Fail)."),),
         searchable_terms=("convert", "type", "coerce", "number", "boolean"),
     ),
     NodeKind(
@@ -4425,9 +4417,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 help="Used when no key matches.",
             ),
         ),
-        output_variables=(
-            OutputVariable("value", "Value", "The chosen value."),
-        ),
+        output_variables=(OutputVariable("value", "Value", "The chosen value."),),
         searchable_terms=("pick", "map", "lookup", "choose"),
     ),
     NodeKind(
@@ -4464,9 +4454,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 help="Optional closing message — it becomes the run's summary.",
             ),
         ),
-        output_variables=(
-            OutputVariable("result", "Result", "The closing message."),
-        ),
+        output_variables=(OutputVariable("result", "Result", "The closing message."),),
         searchable_terms=("break", "return", "end", "halt", "exit"),
     ),
     NodeKind(
@@ -4474,10 +4462,7 @@ NODE_KINDS: tuple[NodeKind, ...] = (
         side_effect=SIDE_EFFECT_NONE,
         category=CATEGORY_UTILITIES,
         label="Group",
-        description=(
-            "A visual container: group a selection to move and read it as "
-            "one block. Never executed."
-        ),
+        description=("A visual container: group a selection to move and read it as one block. Never executed."),
         icon="Group",
         requires_ai=False,
         is_annotation=True,
@@ -4580,10 +4565,7 @@ def _with_values_port(nk: NodeKind) -> NodeKind:
     first empty field. Not on triggers (they produce), capabilities (they
     attach to agents) or the Value node itself.
     """
-    if (
-        nk.category not in _VALUES_PORT_CATEGORIES
-        and nk.kind not in _VALUES_PORT_KINDS
-    ) or nk.is_annotation:
+    if (nk.category not in _VALUES_PORT_CATEGORIES and nk.kind not in _VALUES_PORT_KINDS) or nk.is_annotation:
         return nk
     if nk.kind == "util.primitive" or not nk.inputs:
         return nk
@@ -4677,9 +4659,7 @@ def get_node_kind(kind: str) -> NodeKind | None:
     return NODE_KINDS_BY_ID.get(kind)
 
 
-def get_port(
-    node_kind: NodeKind, port_id: str | None, *, output: bool
-) -> Port | None:
+def get_port(node_kind: NodeKind, port_id: str | None, *, output: bool) -> Port | None:
     """Return the named input or output port of *node_kind*.
 
     Ports are declared statically per kind, with one dynamic family: a Switch
@@ -4698,11 +4678,7 @@ def get_port(
     for port in ports:
         if port.id == port_id:
             return port
-    if (
-        output
-        and port_id.startswith("param:")
-        and node_kind.kind == "trigger.manual"
-    ):
+    if output and port_id.startswith("param:") and node_kind.kind == "trigger.manual":
         # Declared-parameter pins are minted from config; they all share the
         # PORT_PARAM channel, so compatibility rules apply unchanged.
         return Port(
@@ -4753,11 +4729,7 @@ def variable_field_names(kind: str) -> set[str]:
     node_kind = get_node_kind(kind)
     if node_kind is None:
         return set()
-    return {
-        f.name
-        for f in node_kind.config_fields
-        if f.type in (FIELD_VARIABLE_TEXT, FIELD_VARIABLE_TEXTAREA)
-    }
+    return {f.name for f in node_kind.config_fields if f.type in (FIELD_VARIABLE_TEXT, FIELD_VARIABLE_TEXTAREA)}
 
 
 def has_llm_socket(kind: str) -> bool:
@@ -4788,15 +4760,10 @@ def serialize_node_kind(node_kind: NodeKind) -> dict[str, Any]:
 def static_catalog() -> list[dict[str, Any]]:
     """The full static catalog, JSON-ready, in library-panel display order."""
     order = {category: i for i, category in enumerate(CATEGORY_ORDER)}
-    ordered = sorted(
-        NODE_KINDS, key=lambda nk: (order.get(nk.category, len(order)), nk.label)
-    )
+    ordered = sorted(NODE_KINDS, key=lambda nk: (order.get(nk.category, len(order)), nk.label))
     return [serialize_node_kind(nk) for nk in ordered]
 
 
 def categories() -> list[dict[str, str]]:
     """The library panel's sections, in display order."""
-    return [
-        {"id": category, "label": CATEGORY_LABELS[category]}
-        for category in CATEGORY_ORDER
-    ]
+    return [{"id": category, "label": CATEGORY_LABELS[category]} for category in CATEGORY_ORDER]

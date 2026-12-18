@@ -43,7 +43,9 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, "custom_dashboard_public_links")
     set_lock_timeout(conn)
-    op.execute("ALTER TABLE custom_dashboard_public_links ADD COLUMN IF NOT EXISTS marking_ceiling JSON NOT NULL DEFAULT '[]'")
+    op.execute(
+        "ALTER TABLE custom_dashboard_public_links ADD COLUMN IF NOT EXISTS marking_ceiling JSON NOT NULL DEFAULT '[]'"
+    )
 
 
 def downgrade() -> None:

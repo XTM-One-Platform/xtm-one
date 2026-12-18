@@ -93,9 +93,7 @@ def _file_context(attachment: FileAttachment) -> FileContext:
 async def _persisted_status(sessionmaker, run_id) -> tuple[str, str | None]:
     async with sessionmaker() as fresh:
         row = (
-            await fresh.execute(
-                select(AssignmentRun.status, AssignmentRun.error).where(AssignmentRun.id == run_id)
-            )
+            await fresh.execute(select(AssignmentRun.status, AssignmentRun.error).where(AssignmentRun.id == run_id))
         ).one()
     return row[0], row[1]
 

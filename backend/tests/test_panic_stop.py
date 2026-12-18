@@ -73,9 +73,7 @@ def test_stop_self_arms_the_barrier_commits_then_sweeps_commits_and_returns_the_
     cleared, so what the sweep selects is the complete set of live work."""
     user = _user()
     armed = panic.EmergencyStopOutcome(scope="self", assignments_paused=2)
-    outcome = panic.EmergencyStopOutcome(
-        scope="self", runs_cancelled=3, assignments_paused=2, chat_turns_cancelled=1
-    )
+    outcome = panic.EmergencyStopOutcome(scope="self", runs_cancelled=3, assignments_paused=2, chat_turns_cancelled=1)
     order: list[str] = []
     client = _client(user)
     client.fake_db.commit = AsyncMock(side_effect=lambda: order.append("commit"))
@@ -156,9 +154,7 @@ def test_platform_scope_is_forbidden_to_a_regular_user_before_any_work():
     ):
         client = _client(user)
         stopped = client.post("/api/v1/panic/stop", json={"scope": "platform"})
-        resumed = client.post(
-            "/api/v1/panic/resume", json={"scope": "platform", "reason": "over"}
-        )
+        resumed = client.post("/api/v1/panic/resume", json={"scope": "platform", "reason": "over"})
 
     assert stopped.status_code == 403
     assert resumed.status_code == 403
@@ -189,9 +185,7 @@ def test_resume_returns_its_counts_and_invalidates_after_commit():
     admin = _user(role="admin")
     outcome = panic.ResumeOutcome(scope="platform", assignments_resumed=4, ai_enabled=True)
     with (
-        patch.object(
-            panic, "resume_after_emergency_stop", AsyncMock(return_value=outcome)
-        ),
+        patch.object(panic, "resume_after_emergency_stop", AsyncMock(return_value=outcome)),
         patch.object(panic, "after_resume_commit", AsyncMock()) as after,
     ):
         client = _client(admin)
@@ -219,9 +213,7 @@ def test_self_resume_under_a_platform_stop_is_a_409():
         AsyncMock(side_effect=panic.PlatformStopActiveError("platform stop open")),
     ):
         client = _client(user)
-        resp = client.post(
-            "/api/v1/panic/resume", json={"scope": "self", "reason": "please"}
-        )
+        resp = client.post("/api/v1/panic/resume", json={"scope": "self", "reason": "please"})
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "platform_stop_active"
     client.fake_db.commit.assert_not_awaited()
@@ -233,9 +225,7 @@ def test_resume_requires_a_reason():
     with patch.object(panic, "resume_after_emergency_stop", AsyncMock()) as resume:
         client = _client(admin)
         missing = client.post("/api/v1/panic/resume", json={"scope": "platform"})
-        blank = client.post(
-            "/api/v1/panic/resume", json={"scope": "platform", "reason": "   "}
-        )
+        blank = client.post("/api/v1/panic/resume", json={"scope": "platform", "reason": "   "})
     assert missing.status_code == 422
     assert blank.status_code == 422
     resume.assert_not_awaited()
@@ -245,14 +235,10 @@ def test_resume_hands_the_reason_to_the_service():
     admin = _user(role="admin")
     outcome = panic.ResumeOutcome(scope="self", reason="done", assignments_resumed=1)
     with (
-        patch.object(
-            panic, "resume_after_emergency_stop", AsyncMock(return_value=outcome)
-        ) as resume,
+        patch.object(panic, "resume_after_emergency_stop", AsyncMock(return_value=outcome)) as resume,
         patch.object(panic, "after_resume_commit", AsyncMock()),
     ):
-        resp = _client(admin).post(
-            "/api/v1/panic/resume", json={"scope": "self", "reason": "done"}
-        )
+        resp = _client(admin).post("/api/v1/panic/resume", json={"scope": "self", "reason": "done"})
     assert resp.status_code == 200
     assert resume.await_args.kwargs["reason"] == "done"
 
@@ -260,13 +246,9 @@ def test_resume_hands_the_reason_to_the_service():
 def test_stop_reason_is_recorded_after_the_fact_and_committed():
     user = _user()
     audit_id = uuid.uuid4()
-    with patch.object(
-        panic, "record_stop_reason", AsyncMock(return_value=3)
-    ) as record:
+    with patch.object(panic, "record_stop_reason", AsyncMock(return_value=3)) as record:
         client = _client(user)
-        resp = client.post(
-            f"/api/v1/panic/stop/{audit_id}/reason", json={"reason": "Runaway agent"}
-        )
+        resp = client.post(f"/api/v1/panic/stop/{audit_id}/reason", json={"reason": "Runaway agent"})
     assert resp.status_code == 200
     assert resp.json() == {"audit_id": str(audit_id), "assignments_annotated": 3}
     assert record.await_args.kwargs["audit_id"] == audit_id
@@ -277,13 +259,9 @@ def test_stop_reason_is_recorded_after_the_fact_and_committed():
 
 def test_stop_reason_refuses_a_stop_that_is_not_the_callers():
     user = _user()
-    with patch.object(
-        panic, "record_stop_reason", AsyncMock(side_effect=LookupError("nope"))
-    ):
+    with patch.object(panic, "record_stop_reason", AsyncMock(side_effect=LookupError("nope"))):
         client = _client(user)
-        resp = client.post(
-            f"/api/v1/panic/stop/{uuid.uuid4()}/reason", json={"reason": "x"}
-        )
+        resp = client.post(f"/api/v1/panic/stop/{uuid.uuid4()}/reason", json={"reason": "x"})
     assert resp.status_code == 404
     client.fake_db.commit.assert_not_awaited()
 
@@ -291,9 +269,7 @@ def test_stop_reason_refuses_a_stop_that_is_not_the_callers():
 def test_stop_reason_must_not_be_blank():
     user = _user()
     with patch.object(panic, "record_stop_reason", AsyncMock()) as record:
-        resp = _client(user).post(
-            f"/api/v1/panic/stop/{uuid.uuid4()}/reason", json={"reason": "   "}
-        )
+        resp = _client(user).post(f"/api/v1/panic/stop/{uuid.uuid4()}/reason", json={"reason": "   "})
     # ``min_length`` counts characters, so whitespace would pass it; the
     # boundary validator refuses a blank reason before the service is reached.
     assert resp.status_code == 422
@@ -347,11 +323,7 @@ def test_after_commit_invalidates_the_ai_cache_only_when_ai_was_disabled():
 
         asyncio.run(panic.after_commit(panic.EmergencyStopOutcome(scope="self")))
         invalidate.assert_not_called()
-        asyncio.run(
-            panic.after_commit(
-                panic.EmergencyStopOutcome(scope="platform", ai_disabled=True)
-            )
-        )
+        asyncio.run(panic.after_commit(panic.EmergencyStopOutcome(scope="platform", ai_disabled=True)))
         invalidate.assert_called_once()
 
 
@@ -369,14 +341,10 @@ def test_after_commit_invalidates_the_ai_cache_only_when_ai_was_disabled():
         ("evaluation", "EvaluationAdapter"),
     ],
 )
-def test_long_running_adapters_opt_into_the_fast_cancel_poll(
-    monkeypatch, module_name, class_name
-):
+def test_long_running_adapters_opt_into_the_fast_cancel_poll(monkeypatch, module_name, class_name):
     import importlib
 
-    module = importlib.import_module(
-        f"app.services.orchestration_adapters.{module_name}"
-    )
+    module = importlib.import_module(f"app.services.orchestration_adapters.{module_name}")
     adapter = getattr(module, class_name)()
 
     monkeypatch.setattr(settings, "orchestration_cancel_poll_seconds", 3)
@@ -481,9 +449,7 @@ def test_token_generate_returns_the_raw_token_once_and_commits():
         "created_at": "2026-09-18T00:00:00+00:00",
         "created_by": admin.email,
     }
-    with patch.object(
-        panic, "generate_emergency_token", AsyncMock(return_value=created)
-    ) as gen:
+    with patch.object(panic, "generate_emergency_token", AsyncMock(return_value=created)) as gen:
         client = _admin_client(admin)
         resp = client.post("/api/v1/panic/token")
     assert resp.status_code == 200
@@ -523,14 +489,10 @@ def test_emergency_by_token_is_rate_limited_before_the_token_is_read():
 
     with (
         patch.object(panic_api, "enforce_rate_limit", _too_many),
-        patch.object(
-            panic, "carries_current_token_prefix", AsyncMock(return_value=False)
-        ),
+        patch.object(panic, "carries_current_token_prefix", AsyncMock(return_value=False)),
         patch.object(panic, "resolve_emergency_token", AsyncMock()) as resolve,
     ):
-        resp = _client(_user()).post(
-            "/api/v1/panic/emergency", headers={"Authorization": "Bearer xes-x"}
-        )
+        resp = _client(_user()).post("/api/v1/panic/emergency", headers={"Authorization": "Bearer xes-x"})
     assert resp.status_code == 429
     resolve.assert_not_awaited()
 
@@ -553,18 +515,12 @@ def test_the_current_token_gets_through_a_spent_or_unreadable_ceiling(limiter_st
 
     with (
         patch.object(panic_api, "enforce_rate_limit", _refused),
-        patch.object(
-            panic, "carries_current_token_prefix", AsyncMock(return_value=True)
-        ) as prefix,
+        patch.object(panic, "carries_current_token_prefix", AsyncMock(return_value=True)) as prefix,
         patch.object(panic, "resolve_emergency_token", AsyncMock(return_value=admin)),
-        patch.object(
-            panic, "emergency_stop_with_token", AsyncMock(return_value=outcome)
-        ),
+        patch.object(panic, "emergency_stop_with_token", AsyncMock(return_value=outcome)),
         patch.object(panic, "after_commit", AsyncMock()),
     ):
-        resp = _client(_user()).post(
-            "/api/v1/panic/emergency", headers={"Authorization": f"Bearer {token}"}
-        )
+        resp = _client(_user()).post("/api/v1/panic/emergency", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200, resp.text
     assert prefix.await_args.args[1] == token
 
@@ -579,14 +535,9 @@ def test_the_token_prefix_check_needs_the_configured_prefix():
         emergency_stop_token_hash="$2b$hash",
         emergency_stop_token_prefix=panic._display_prefix(token),
     )
-    with patch.object(
-        platform_settings_helpers, "get_platform_settings", AsyncMock(return_value=ps)
-    ):
+    with patch.object(platform_settings_helpers, "get_platform_settings", AsyncMock(return_value=ps)):
         assert asyncio.run(panic.carries_current_token_prefix(None, token)) is True
-        assert (
-            asyncio.run(panic.carries_current_token_prefix(None, "xes-" + "e" * 48))
-            is False
-        )
+        assert asyncio.run(panic.carries_current_token_prefix(None, "xes-" + "e" * 48)) is False
         assert asyncio.run(panic.carries_current_token_prefix(None, None)) is False
         ps.emergency_stop_token_hash = None
         assert asyncio.run(panic.carries_current_token_prefix(None, token)) is False
@@ -604,9 +555,7 @@ def test_emergency_by_token_refuses_a_missing_or_wrong_token_and_records_it():
     ):
         client = _client(_user())
         missing = client.post("/api/v1/panic/emergency")
-        wrong = client.post(
-            "/api/v1/panic/emergency", headers={"Authorization": "Bearer xes-nope"}
-        )
+        wrong = client.post("/api/v1/panic/emergency", headers={"Authorization": "Bearer xes-nope"})
     assert missing.status_code == 401
     assert wrong.status_code == 401
     assert resolve.await_args_list[0].args[1] is None
@@ -617,17 +566,13 @@ def test_emergency_by_token_refuses_a_missing_or_wrong_token_and_records_it():
 
 def test_emergency_by_token_runs_the_platform_stop_as_the_minting_admin():
     admin = _user(role="admin")
-    outcome = panic.EmergencyStopOutcome(
-        scope="platform", runs_cancelled=2, ai_disabled=True, audit_id=uuid.uuid4()
-    )
+    outcome = panic.EmergencyStopOutcome(scope="platform", runs_cancelled=2, ai_disabled=True, audit_id=uuid.uuid4())
     from app.api.v1 import panic as panic_api
 
     with (
         patch.object(panic_api, "enforce_rate_limit", AsyncMock()),
         patch.object(panic, "resolve_emergency_token", AsyncMock(return_value=admin)),
-        patch.object(
-            panic, "emergency_stop_with_token", AsyncMock(return_value=outcome)
-        ) as stop,
+        patch.object(panic, "emergency_stop_with_token", AsyncMock(return_value=outcome)) as stop,
         patch.object(panic, "after_commit", AsyncMock()) as after,
     ):
         client = _client(_user())  # the session dependency is irrelevant here
@@ -694,6 +639,7 @@ def test_nested_handovers_inside_an_assignment_run_get_the_cancel_event():
     src = inspect.getsource(assignment_engine.execute_assignment_run)
     consult = src.index('"type": "consult"')
     transfer = src.index('"type": "transfer"')
+
     # The kwarg sits in the same ``run_agent_chat(`` call as the marker: look
     # from the marker to that call's closing paren (the call spans many
     # commented keyword lines, so a fixed window is not enough).
@@ -878,9 +824,7 @@ def _sweep_harness(outcome, *, live_conversations, tasks=(0, 0)):
 
     with (
         patch("app.core.database.async_session", _session),
-        patch.object(
-            sub_agent, "cancel_sub_agent_tasks_for_scope", AsyncMock(return_value=tasks)
-        ) as cancel_tasks,
+        patch.object(sub_agent, "cancel_sub_agent_tasks_for_scope", AsyncMock(return_value=tasks)) as cancel_tasks,
         patch.object(
             chat_turn_guard,
             "list_processing_conversations",
@@ -961,15 +905,11 @@ def test_a_failed_phase_two_is_rolled_back_reported_and_still_swept():
     rolled back, the trail says the stop is incomplete, the response says so,
     and the after-commit sweeps still run."""
     user = _user()
-    armed = panic.EmergencyStopOutcome(
-        scope="self", assignments_paused=2, audit_id=uuid.uuid4()
-    )
+    armed = panic.EmergencyStopOutcome(scope="self", assignments_paused=2, audit_id=uuid.uuid4())
     entry = SimpleNamespace(details={"phase": "armed"})
     client = _client(user)
     client.fake_db.rollback = AsyncMock()
-    client.fake_db.execute = AsyncMock(
-        return_value=SimpleNamespace(scalar_one_or_none=lambda: entry)
-    )
+    client.fake_db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: entry))
 
     async def _stop(*_a, **kw):
         outcome = kw["outcome"]

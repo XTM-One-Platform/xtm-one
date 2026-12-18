@@ -402,9 +402,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "the sheet name to read (see the file's sheet list from a "
                 "previous full read, e.g. worksheet='Sheet1')."
             )
-        path, extracted_ws, extracted_range = _split_workbook_path_and_range(
-            item_path.strip().lstrip("/")
-        )
+        path, extracted_ws, extracted_range = _split_workbook_path_and_range(item_path.strip().lstrip("/"))
         worksheet = worksheet or extracted_ws
         cell_range = cell_range or extracted_range
         async with _client() as client:
@@ -552,18 +550,12 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 size_bytes = res.get("size", 0)
                 modified = res.get("lastModifiedDateTime", "")
                 web_url = res.get("webUrl", "")
-                lines.append(
-                    f"{name} ({size_bytes} bytes)\n"
-                    f"  Last modified: {modified}\n"
-                    f"  URL: {web_url}"
-                )
+                lines.append(f"{name} ({size_bytes} bytes)\n  Last modified: {modified}\n  URL: {web_url}")
             return f"Found {len(lines)} file(s):\n\n" + "\n---\n".join(lines)
 
     # ── File transfer tools (platform ↔ OneDrive/SharePoint/Teams) ──────
 
-    async def download_microsoft_file(
-        url: str, filename: str = ""
-    ) -> ToolResult | str:
+    async def download_microsoft_file(url: str, filename: str = "") -> ToolResult | str:
         """Download a OneDrive/SharePoint file's RAW BYTES as a platform file.
 
         Unlike ``get_microsoft_file_by_url`` (which extracts text for
@@ -617,9 +609,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 f"the {_MS_MAX_FILE_BYTES // 1024 // 1024} MB download limit."
             )
 
-        derived_name = (
-            filename.strip() or meta.get("name") or "microsoft-download"
-        )
+        derived_name = filename.strip() or meta.get("name") or "microsoft-download"
         mime = (meta.get("file") or {}).get("mimeType") or (
             mimetypes.guess_type(derived_name)[0] or "application/octet-stream"
         )
@@ -631,9 +621,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 logger.warning("Microsoft file persistence failed: %s", format_exception_message(exc))
                 file_ref = None
         if file_ref is None:
-            file_ref = FileRef.from_bytes(
-                data=content, filename=derived_name, content_type=mime
-            )
+            file_ref = FileRef.from_bytes(data=content, filename=derived_name, content_type=mime)
         answer = (
             f"Downloaded a {round(len(content) / 1024, 1)} KB file as a reusable file. "
             f"[[FILE:{file_ref.file_id}]]\n\nForward it to another tool with "
@@ -696,9 +684,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             if isinstance(download, FetchError):
                 return download
             data = download.data
-            mime = (
-                download.content_type.split(";", 1)[0].strip() or "application/octet-stream"
-            )
+            mime = download.content_type.split(";", 1)[0].strip() or "application/octet-stream"
             message_resp, _msg_err = await _throttled_request(
                 client, "get", message_url, _PROVIDER, "read the message link"
             )
@@ -757,9 +743,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         message_url, _, err = _channel_message_url(team_id, channel_id, message_id, parent_message_id, tool)
         if err:
             return err
-        return await _download_hosted_content(
-            message_url, tool, hosted_content_id, filename, file_context
-        )
+        return await _download_hosted_content(message_url, tool, hosted_content_id, filename, file_context)
 
     async def _upload_to_drive_path(
         client: AutoRefreshClient,
@@ -817,11 +801,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # Encode the folder (where "/" separates segments) and the filename
         # (a single segment — a "/" in the LLM/user-controlled name must not
         # inject extra path levels) separately.
-        path_part = (
-            f"{_encode_drive_path(folder.strip().strip('/'))}/"
-            if folder.strip()
-            else ""
-        )
+        path_part = f"{_encode_drive_path(folder.strip().strip('/'))}/" if folder.strip() else ""
         site = (site_id or "").strip()
         lib = (library or "").strip()
         if lib and not site:
@@ -833,10 +813,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 drive_base, err = await _drive_base_for(client, site)
             if err:
                 return err
-            put_url = (
-                f"{drive_base}/root:/"
-                f"{path_part}{_encode_drive_filename(upload_name)}:/content"
-            )
+            put_url = f"{drive_base}/root:/{path_part}{_encode_drive_filename(upload_name)}:/content"
             item, err = await _upload_to_drive_path(client, put_url, data, mime)
             if err:
                 return err
@@ -944,8 +921,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 return None, err
             me = me_resp.json()
             account = (
-                str(me.get("displayName") or me.get("mail") or me.get("userPrincipalName") or "").strip()
-                or "XTM One"
+                str(me.get("displayName") or me.get("mail") or me.get("userPrincipalName") or "").strip() or "XTM One"
             )
 
         # Graph answers /content with a redirect to a pre-authenticated
@@ -1063,8 +1039,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             if commented.data is None:
                 return "\n".join(
                     [
-                        "Error: none of the comments could be placed, so nothing was written to "
-                        f"'{name}':",
+                        f"Error: none of the comments could be placed, so nothing was written to '{name}':",
                         *lines,
                     ]
                 )
@@ -1308,12 +1283,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     "contentType": "reference",
                     "contentUrl": content_url,
                     "name": name,
-                }
+                },
             ],
         }
-        resp, err = await _throttled_request(
-            client, "post", post_url, _PROVIDER, action, json=payload
-        )
+        resp, err = await _throttled_request(client, "post", post_url, _PROVIDER, action, json=payload)
         if err:
             return None, err
         return resp.json(), None
@@ -1401,8 +1374,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         data, upload_name, mime = resolved
 
         put_url = (
-            f"{_BASE_URL}/me/drive/root:/Microsoft Teams Chat Files/"
-            f"{_encode_drive_filename(upload_name)}:/content"
+            f"{_BASE_URL}/me/drive/root:/Microsoft Teams Chat Files/{_encode_drive_filename(upload_name)}:/content"
         )
         async with _client() as client:
             item, err = await _upload_to_drive_path(client, put_url, data, mime)
@@ -1488,9 +1460,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         if err := _validate_teams_channel_ids(team_id, channel_id, "send_microsoft_channel_file"):
             return err
         reply_to = (reply_to_message_id or "").strip()
-        if reply_to and (
-            err := _validate_teams_message_id(reply_to, "send_microsoft_channel_file")
-        ):
+        if reply_to and (err := _validate_teams_message_id(reply_to, "send_microsoft_channel_file")):
             return err
         resolved, err = await _resolve_platform_file(file_id, file_context)
         if err:
@@ -1513,10 +1483,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             if not drive_id or not folder_id:
                 return "Error: could not resolve the channel's SharePoint folder."
 
-            put_url = (
-                f"{_BASE_URL}/drives/{drive_id}/items/{folder_id}:"
-                f"/{_encode_drive_filename(upload_name)}:/content"
-            )
+            put_url = f"{_BASE_URL}/drives/{drive_id}/items/{folder_id}:/{_encode_drive_filename(upload_name)}:/content"
             item, err = await _upload_to_drive_path(client, put_url, data, mime)
             if err:
                 return err

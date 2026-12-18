@@ -40,8 +40,7 @@ _STATUS_NAME_TO_ID = {v.lower(): k for k, v in DEFAULT_NOTABLE_STATUSES.items()}
 
 # Fields surfaced for each notable event (constrains the `| table` projection).
 _NOTABLE_FIELDS = (
-    "_time event_id rule_name search_name urgency status status_label owner "
-    "security_domain src dest signature"
+    "_time event_id rule_name search_name urgency status status_label owner security_domain src dest signature"
 )
 
 
@@ -108,13 +107,8 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             clauses.append(f'owner="{spl_quote(owner)}"')
         if search_name:
             clauses.append(f'search_name="{spl_quote(search_name)}"')
-        spl = (
-            " ".join(clauses)
-            + f" | head {limit} | table {_NOTABLE_FIELDS}"
-        )
-        results, statusmsg = await execute_search(
-            api, spl, earliest_time, DEFAULT_SEARCH_LATEST, limit
-        )
+        spl = " ".join(clauses) + f" | head {limit} | table {_NOTABLE_FIELDS}"
+        results, statusmsg = await execute_search(api, spl, earliest_time, DEFAULT_SEARCH_LATEST, limit)
         if results is None:
             return statusmsg or "Error: the notable-event search returned no results."
         return format_entity_list(results, _fmt_notable, noun="notable event")
@@ -137,10 +131,8 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             f"Urgency: {urgency_icon(r.get('urgency'))} {r.get('urgency', '?')} | "
             f"Status: {r.get('status_label') or r.get('status', '?')} | "
             f"Owner: {r.get('owner') or 'unassigned'}",
-            f"Security domain: {r.get('security_domain', '?')} | "
-            f"Time: {dt(r.get('_time'))}",
-            f"src: {r.get('src', '?')} | dest: {r.get('dest', '?')} | "
-            f"user: {r.get('user', r.get('src_user', '?'))}",
+            f"Security domain: {r.get('security_domain', '?')} | Time: {dt(r.get('_time'))}",
+            f"src: {r.get('src', '?')} | dest: {r.get('dest', '?')} | user: {r.get('user', r.get('src_user', '?'))}",
         ]
         if r.get("signature"):
             lines.append(f"Signature: {trunc(r.get('signature'), 200)}")
@@ -188,9 +180,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             body["comment"] = comment
         if disposition:
             body["disposition"] = disposition.strip()
-        data, err = await api(
-            "post", "/services/notable_update", "update notable event", data=body
-        )
+        data, err = await api("post", "/services/notable_update", "update notable event", data=body)
         if err:
             return err
         if isinstance(data, dict):
@@ -214,9 +204,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         )
         if err:
             # Fall back to the documented defaults so the agent still has a map.
-            defaults = "\n".join(
-                f"  {k} = {v}" for k, v in DEFAULT_NOTABLE_STATUSES.items()
-            )
+            defaults = "\n".join(f"  {k} = {v}" for k, v in DEFAULT_NOTABLE_STATUSES.items())
             return (
                 "Could not read the live review statuses (Enterprise Security may "
                 "not be installed or the token lacks access). Default statuses:\n"
@@ -224,9 +212,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
             )
         ents = entries(data)
         if not ents:
-            defaults = "\n".join(
-                f"  {k} = {v}" for k, v in DEFAULT_NOTABLE_STATUSES.items()
-            )
+            defaults = "\n".join(f"  {k} = {v}" for k, v in DEFAULT_NOTABLE_STATUSES.items())
             return f"No review statuses returned. Default statuses:\n{defaults}"
 
         def _fmt(e: dict) -> str:
@@ -241,9 +227,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
 
         return format_entity_list(ents, _fmt, noun="review status")
 
-    async def list_splunk_es_correlation_searches(
-        name_filter: str = "", limit: int = 25
-    ) -> str:
+    async def list_splunk_es_correlation_searches(name_filter: str = "", limit: int = 25) -> str:
         """List Enterprise Security correlation searches (the detection rules).
 
         Correlation searches are the saved searches that generate notable events.
@@ -254,9 +238,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         }
         if name_filter:
             params["search"] += f" name=*{name_filter}*"
-        data, err = await api(
-            "get", "/services/saved/searches", "list correlation searches", params=params
-        )
+        data, err = await api("get", "/services/saved/searches", "list correlation searches", params=params)
         if err:
             return err
 
@@ -277,9 +259,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
     executor.register("get_splunk_es_notable_event", get_splunk_es_notable_event)
     executor.register("update_splunk_es_notable_event", update_splunk_es_notable_event)
     executor.register("list_splunk_es_notable_statuses", list_splunk_es_notable_statuses)
-    executor.register(
-        "list_splunk_es_correlation_searches", list_splunk_es_correlation_searches
-    )
+    executor.register("list_splunk_es_correlation_searches", list_splunk_es_correlation_searches)
 
     return [
         ToolDefinition(

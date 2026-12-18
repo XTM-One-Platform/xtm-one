@@ -79,9 +79,7 @@ ALLOWED_FUNCTIONS: dict[str, Any] = {
     "slice": lambda s, start, end=None: s[int(start) : (int(end) if end is not None else None)],
     # collections / JSON
     "json": _json_parse,
-    "get": lambda obj, key, default=None: (
-        obj.get(str(key), default) if isinstance(obj, dict) else default
-    ),
+    "get": lambda obj, key, default=None: obj.get(str(key), default) if isinstance(obj, dict) else default,
     "at": lambda items, index: (
         items[int(index)] if isinstance(items, (list, str)) and -len(items) <= int(index) < len(items) else None
     ),
@@ -116,10 +114,26 @@ _ALLOWED_NODES = (
     ast.Dict,
     ast.Subscript,
     # operators
-    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
-    ast.USub, ast.UAdd, ast.Not,
-    ast.And, ast.Or,
-    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn,
+    ast.Add,
+    ast.Sub,
+    ast.Mult,
+    ast.Div,
+    ast.FloorDiv,
+    ast.Mod,
+    ast.Pow,
+    ast.USub,
+    ast.UAdd,
+    ast.Not,
+    ast.And,
+    ast.Or,
+    ast.Eq,
+    ast.NotEq,
+    ast.Lt,
+    ast.LtE,
+    ast.Gt,
+    ast.GtE,
+    ast.In,
+    ast.NotIn,
 )
 
 
@@ -138,10 +152,7 @@ def _guard_size(value: Any) -> Any:
         return value
     if isinstance(value, int) and value.bit_length() > MAX_RESULT_BITS:
         raise ExpressionError("The result is too large.")
-    if (
-        isinstance(value, (str, bytes, list, tuple, dict, set))
-        and len(value) > MAX_SEQUENCE_LENGTH
-    ):
+    if isinstance(value, (str, bytes, list, tuple, dict, set)) and len(value) > MAX_SEQUENCE_LENGTH:
         raise ExpressionError("The result is too large.")
     return value
 
@@ -152,9 +163,7 @@ def evaluate_expression(text: str) -> Any:
     if not source:
         raise ExpressionError("The expression is empty.")
     if len(source) > MAX_EXPRESSION_LENGTH:
-        raise ExpressionError(
-            f"The expression exceeds {MAX_EXPRESSION_LENGTH} characters."
-        )
+        raise ExpressionError(f"The expression exceeds {MAX_EXPRESSION_LENGTH} characters.")
     try:
         tree = ast.parse(source, mode="eval")
     except SyntaxError as exc:
@@ -162,17 +171,18 @@ def evaluate_expression(text: str) -> Any:
 
     for node in ast.walk(tree):
         if not isinstance(node, _ALLOWED_NODES):
-            raise ExpressionError(
-                f"`{type(node).__name__}` is not allowed in expressions."
-            )
-        if isinstance(node, ast.Name) and node.id not in ALLOWED_FUNCTIONS and node.id not in ("true", "false", "null", "True", "False", "None"):
+            raise ExpressionError(f"`{type(node).__name__}` is not allowed in expressions.")
+        if (
+            isinstance(node, ast.Name)
+            and node.id not in ALLOWED_FUNCTIONS
+            and node.id not in ("true", "false", "null", "True", "False", "None")
+        ):
             raise ExpressionError(
                 f"Unknown name `{node.id}` — pipe values in with "
                 "{{node.output}} references, they render before evaluation."
             )
         if isinstance(node, ast.Call) and (
-            not isinstance(node.func, ast.Name)
-            or node.func.id not in ALLOWED_FUNCTIONS
+            not isinstance(node.func, ast.Name) or node.func.id not in ALLOWED_FUNCTIONS
         ):
             raise ExpressionError("Only the documented helpers are callable.")
 
@@ -200,11 +210,7 @@ def _eval(node: ast.AST, depth: int) -> Any:
     if isinstance(node, ast.Tuple):
         return tuple(_eval(item, d) for item in node.elts)
     if isinstance(node, ast.Dict):
-        return {
-            _eval(k, d): _eval(v, d)
-            for k, v in zip(node.keys, node.values, strict=True)
-            if k is not None
-        }
+        return {_eval(k, d): _eval(v, d) for k, v in zip(node.keys, node.values, strict=True) if k is not None}
     if isinstance(node, ast.Subscript):
         target = _eval(node.value, d)
         key = _eval(node.slice, d)
@@ -247,13 +253,20 @@ def _eval(node: ast.AST, depth: int) -> Any:
             right = _eval(comparator, d)
             try:
                 ok = (
-                    left == right if isinstance(op, ast.Eq)
-                    else left != right if isinstance(op, ast.NotEq)
-                    else left < right if isinstance(op, ast.Lt)
-                    else left <= right if isinstance(op, ast.LtE)
-                    else left > right if isinstance(op, ast.Gt)
-                    else left >= right if isinstance(op, ast.GtE)
-                    else left in right if isinstance(op, ast.In)
+                    left == right
+                    if isinstance(op, ast.Eq)
+                    else left != right
+                    if isinstance(op, ast.NotEq)
+                    else left < right
+                    if isinstance(op, ast.Lt)
+                    else left <= right
+                    if isinstance(op, ast.LtE)
+                    else left > right
+                    if isinstance(op, ast.Gt)
+                    else left >= right
+                    if isinstance(op, ast.GtE)
+                    else left in right
+                    if isinstance(op, ast.In)
                     else left not in right
                 )
             except TypeError as exc:
@@ -282,7 +295,7 @@ def _eval(node: ast.AST, depth: int) -> Any:
             ):
                 raise ExpressionError("The result is too large.")
             try:
-                return _guard_size(left ** right)
+                return _guard_size(left**right)
             except (TypeError, OverflowError, ZeroDivisionError) as exc:
                 raise ExpressionError(str(exc)) from exc
         if isinstance(node.op, ast.Mult):
@@ -334,9 +347,7 @@ def _eval(node: ast.AST, depth: int) -> Any:
     if isinstance(node, ast.Call):
         func = ALLOWED_FUNCTIONS[node.func.id]  # type: ignore[union-attr]
         args = [_eval(a, d) for a in node.args]
-        kwargs = {
-            kw.arg: _eval(kw.value, d) for kw in node.keywords if kw.arg
-        }
+        kwargs = {kw.arg: _eval(kw.value, d) for kw in node.keywords if kw.arg}
         try:
             return _guard_size(func(*args, **kwargs))
         except ExpressionError:

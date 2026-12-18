@@ -55,9 +55,7 @@ def _allow_access(monkeypatch):
 
 
 async def _get(run):
-    return await assignments_mod.get_pending_approvals(
-        run_id=str(run.id), user=_USER, db=_FakeDB(run)
-    )
+    return await assignments_mod.get_pending_approvals(run_id=str(run.id), user=_USER, db=_FakeDB(run))
 
 
 _PROPOSAL = {
@@ -79,9 +77,7 @@ async def test_gated_pause_is_reported_as_an_action_proposal():
 
 async def test_free_text_pause_is_reported_as_free_text():
     """No proposals means the legacy prompt — clients must not render a form."""
-    payload = await _get(
-        _run(pending_approvals=None, human_input_question="Shall I continue?")
-    )
+    payload = await _get(_run(pending_approvals=None, human_input_question="Shall I continue?"))
 
     assert payload["kind"] == "free_text"
     assert payload["proposals"] == []
@@ -109,9 +105,7 @@ async def test_run_not_awaiting_input_is_rejected():
 
 async def test_missing_run_is_404():
     with pytest.raises(HTTPException) as exc:
-        await assignments_mod.get_pending_approvals(
-            run_id=str(uuid.uuid4()), user=_USER, db=_FakeDB(None)
-        )
+        await assignments_mod.get_pending_approvals(run_id=str(uuid.uuid4()), user=_USER, db=_FakeDB(None))
 
     assert exc.value.status_code == 404
 

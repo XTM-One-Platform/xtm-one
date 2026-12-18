@@ -22,7 +22,9 @@ def _resumes(entry: str, cause: str, graceful: str) -> float:
 
 
 def _orphans() -> float:
-    return REGISTRY.get_sample_value("xtmone_tasks_orphaned_total", {"version": rollout_counters.build_version()}) or 0.0
+    return (
+        REGISTRY.get_sample_value("xtmone_tasks_orphaned_total", {"version": rollout_counters.build_version()}) or 0.0
+    )
 
 
 def test_every_lost_cause_maps_to_its_class():
@@ -34,16 +36,20 @@ def test_every_lost_cause_maps_to_its_class():
     assert cause_class(lost_cause({})) == "unknown"
     assert cause_class(lost_cause({}, reason="Worker pod-7 (build abc) silent for 90 s")) == "engine_reason"
     assert cause_class(None) == "unknown"
-    assert cause_class(
-        "the attempt that took it over after its worker was asked to stop (SIGTERM) was lost without a word before it resumed"
-    ) == "handback_lost"
+    assert (
+        cause_class(
+            "the attempt that took it over after its worker was asked to stop (SIGTERM) was lost without a word before it resumed"
+        )
+        == "handback_lost"
+    )
 
 
 def test_the_build_label_is_the_short_sha_else_the_version():
     with patch.object(rollout_counters.settings, "git_sha", "0123456789abcdef"):
         assert rollout_counters.build_version() == "0123456789ab"
-    with patch.object(rollout_counters.settings, "git_sha", ""), patch.object(
-        rollout_counters.settings, "app_version", "1.2.3"
+    with (
+        patch.object(rollout_counters.settings, "git_sha", ""),
+        patch.object(rollout_counters.settings, "app_version", "1.2.3"),
     ):
         assert rollout_counters.build_version() == "1.2.3"
 
@@ -93,9 +99,11 @@ def test_counting_is_one_labelled_increment_and_the_class_is_pure():
     orphans.labels.return_value.inc.assert_called_once_with()
 
     counters = MagicMock()
-    with patch.object(rollout_counters, "RUN_RESUMES", counters), patch.object(
-        rollout_counters, "TASKS_ORPHANED", counters
-    ), patch.object(background_checkpoint, "logger", counters):
+    with (
+        patch.object(rollout_counters, "RUN_RESUMES", counters),
+        patch.object(rollout_counters, "TASKS_ORPHANED", counters),
+        patch.object(background_checkpoint, "logger", counters),
+    ):
         classes = {cause_class("its worker lost its lease (last heartbeat at x)") for _ in range(3)}
     assert classes == {"lease_lost"}
     assert counters.mock_calls == []

@@ -226,7 +226,9 @@ def format_window(
             f"{MAX_RESULT_CHARS:,} characters, or sandbox_grep / sandbox_read_symbol for the part you need]"
         )
     elif dropped:
-        tail.append(f"[{dropped} line(s) of the window dropped: the result is capped at {MAX_RESULT_CHARS:,} characters; ask fewer lines]")
+        tail.append(
+            f"[{dropped} line(s) of the window dropped: the result is capped at {MAX_RESULT_CHARS:,} characters; ask fewer lines]"
+        )
     if last < win.total:
         tail.append(f"[{win.total - last} more line(s): continue with offset_line={last + 1}]")
     return "\n".join([header, *body, *tail])
@@ -578,19 +580,27 @@ def format_groups(
     shown, cut = _within([[row] for row in rows], max_chars)
     body.extend(shown)
     if cut:
-        body.append(f"[{cut} group(s) not shown: the rows are capped at {max_chars:,} characters; raise max_chars or narrow the pattern]")
+        body.append(
+            f"[{cut} group(s) not shown: the rows are capped at {max_chars:,} characters; raise max_chars or narrow the pattern]"
+        )
     if result.groups_cut:
-        body.append(f"[{result.groups_cut} matched line(s) of groups past the first {MAX_GROUPS} not counted: narrow the pattern]")
+        body.append(
+            f"[{result.groups_cut} matched line(s) of groups past the first {MAX_GROUPS} not counted: narrow the pattern]"
+        )
     loose = [f"[{files.index(p) + 1}] {n}" for p, n in result.ungrouped.items()]
     if loose:
         body.append(f"[matched lines with no JSON object or no {grouping.key!r}: {', '.join(loose)}]")
     if result.files_skipped:
         body.append(f"[{result.files_skipped} binary or oversized file(s) skipped]")
     if result.unreadable:
-        body.append(f"[{len(result.unreadable)} file(s) not searched, their content missing from storage: workspace/{result.unreadable[0]}]")
+        body.append(
+            f"[{len(result.unreadable)} file(s) not searched, their content missing from storage: workspace/{result.unreadable[0]}]"
+        )
     if result.stopped:
         left = f"; {format_left(result.left)}" if result.left else ""
-        body.append(f"[search stopped early: {result.stopped}{left}. Narrow path_prefix or include_globs to search the rest]")
+        body.append(
+            f"[search stopped early: {result.stopped}{left}. Narrow path_prefix or include_globs to search the rest]"
+        )
     return "\n".join(body)
 
 
@@ -725,7 +735,9 @@ def format_grep(pattern: str, result: GrepResult, *, prefix: str, max_chars: int
                 "pass json_fields for a JSON log, or narrow the search]"
             )
     if result.more:
-        body.append(f"[{result.more} more match(es) not shown: raise max_matches or narrow path_prefix / include_globs]")
+        body.append(
+            f"[{result.more} more match(es) not shown: raise max_matches or narrow path_prefix / include_globs]"
+        )
     if result.files_skipped:
         body.append(f"[{result.files_skipped} binary or oversized file(s) skipped]")
     if result.unreadable:
@@ -737,7 +749,9 @@ def format_grep(pattern: str, result: GrepResult, *, prefix: str, max_chars: int
         )
     if result.stopped:
         left = f"; {format_left(result.left)}" if result.left else ""
-        body.append(f"[search stopped early: {result.stopped}{left}. Narrow path_prefix or include_globs to search the rest]")
+        body.append(
+            f"[search stopped early: {result.stopped}{left}. Narrow path_prefix or include_globs to search the rest]"
+        )
     return "\n".join(body)
 
 
@@ -877,6 +891,7 @@ def _python_outline(text: str) -> list[Definition]:
                         out.append(Definition(node.lineno, kind, target.id, depth))
             elif depth == 0 and isinstance(node, ast.If | ast.Try):
                 walk(getattr(node, "body", []), depth)
+
     walk(tree.body, 0)
     return out
 
@@ -926,9 +941,11 @@ def outline(path: str, text: str) -> list[Definition] | None:
         try:
             return _python_outline(text)
         except SyntaxError as exc:
-            return _scan_outline(text, [("def", re.compile(r"^\s*(?:async\s+)?def\s+(\w+)")), ("class", re.compile(r"^\s*class\s+(\w+)"))], markdown=False) or [
-                Definition(exc.lineno or 1, "syntax error", str(exc.msg))
-            ]
+            return _scan_outline(
+                text,
+                [("def", re.compile(r"^\s*(?:async\s+)?def\s+(\w+)")), ("class", re.compile(r"^\s*class\s+(\w+)"))],
+                markdown=False,
+            ) or [Definition(exc.lineno or 1, "syntax error", str(exc.msg))]
     rules = _DECLARATIONS.get(ext)
     if rules is None:
         return None
@@ -955,7 +972,11 @@ def _python_symbols(text: str) -> list[Symbol]:
     def walk(nodes, prefix: str) -> None:
         for node in nodes:
             if isinstance(node, ast.ClassDef | ast.AsyncFunctionDef | ast.FunctionDef):
-                kind = "class" if isinstance(node, ast.ClassDef) else ("async def" if isinstance(node, ast.AsyncFunctionDef) else "def")
+                kind = (
+                    "class"
+                    if isinstance(node, ast.ClassDef)
+                    else ("async def" if isinstance(node, ast.AsyncFunctionDef) else "def")
+                )
                 first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
                 qual = f"{prefix}{node.name}"
                 out.append(Symbol(qual, kind, first, node.end_lineno or node.lineno))

@@ -133,9 +133,7 @@ def fit_agent_slug(base_slug: str, suffix: str = "") -> str:
     return f"{base_slug}{suffix}"
 
 
-async def generate_unique_agent_slug(
-    db: AsyncSession, name: str, exclude_id: uuid.UUID | None = None
-) -> str:
+async def generate_unique_agent_slug(db: AsyncSession, name: str, exclude_id: uuid.UUID | None = None) -> str:
     """Generate a unique agent slug from a name, appending a counter if needed.
 
     Lives here rather than in ``agents.py`` because every agent-creation path
@@ -165,9 +163,7 @@ def parse_uuid(value: str, *, label: str = "ID") -> uuid.UUID:
     try:
         return uuid.UUID(value)
     except (ValueError, AttributeError) as exc:
-        raise HTTPException(
-            status_code=422, detail=f"Invalid {label}: {value!r}"
-        ) from exc
+        raise HTTPException(status_code=422, detail=f"Invalid {label}: {value!r}") from exc
 
 
 def parse_path_id(value: str | uuid.UUID | None, *, not_found_detail: str) -> uuid.UUID:
@@ -190,9 +186,7 @@ def parse_path_id(value: str | uuid.UUID | None, *, not_found_detail: str) -> uu
     return parsed
 
 
-def parse_conversation_id(
-    value: str | None, *, not_found_detail: str = "Conversation not found"
-) -> uuid.UUID:
+def parse_conversation_id(value: str | None, *, not_found_detail: str = "Conversation not found") -> uuid.UUID:
     """Parse a client-supplied conversation id, answering a malformed one as unknown.
 
     Conversation ids come back from storage the server does not control - a
@@ -289,9 +283,7 @@ def require_admin_for_company_managed(
         raise HTTPException(status_code=403, detail=detail)
 
 
-async def package_origin_knowledge_base_ids(
-    db: AsyncSession, knowledge_base_ids: Sequence[uuid.UUID]
-) -> set[str]:
+async def package_origin_knowledge_base_ids(db: AsyncSession, knowledge_base_ids: Sequence[uuid.UUID]) -> set[str]:
     """The ids, among *knowledge_base_ids*, of KBs a skill package materialized.
 
     One query for a whole list: what list routes serve as
@@ -307,9 +299,7 @@ async def package_origin_knowledge_base_ids(
     return {str(kb_id) for kb_id in result.scalars().all() if kb_id is not None}
 
 
-async def package_origin_custom_tool_ids(
-    db: AsyncSession, custom_tool_ids: Sequence[uuid.UUID]
-) -> set[str]:
+async def package_origin_custom_tool_ids(db: AsyncSession, custom_tool_ids: Sequence[uuid.UUID]) -> set[str]:
     """The ids, among *custom_tool_ids*, of custom tools a skill package materialized."""
     if not custom_tool_ids:
         return set()
@@ -321,32 +311,24 @@ async def package_origin_custom_tool_ids(
     return {str(tool_id) for tool_id in result.scalars().all() if tool_id is not None}
 
 
-async def is_package_origin_knowledge_base(
-    db: AsyncSession, knowledge_base_id: uuid.UUID
-) -> bool:
+async def is_package_origin_knowledge_base(db: AsyncSession, knowledge_base_id: uuid.UUID) -> bool:
     """Return True when the KB was materialized from a skill package import.
 
     Such a KB is read-only on every write surface
     (:func:`package_origin_knowledge_base_error`); responses serve the same
     answer as ``is_package_origin`` so the UI never offers those writes.
     """
-    return str(knowledge_base_id) in await package_origin_knowledge_base_ids(
-        db, [knowledge_base_id]
-    )
+    return str(knowledge_base_id) in await package_origin_knowledge_base_ids(db, [knowledge_base_id])
 
 
-async def is_package_origin_custom_tool(
-    db: AsyncSession, custom_tool_id: uuid.UUID
-) -> bool:
+async def is_package_origin_custom_tool(db: AsyncSession, custom_tool_id: uuid.UUID) -> bool:
     """Return True when the custom tool was materialized from a skill package import.
 
     Such a tool is read-only on every write surface
     (:func:`package_origin_custom_tool_error`); responses serve the same
     answer as ``is_package_origin`` so the UI never offers those writes.
     """
-    return str(custom_tool_id) in await package_origin_custom_tool_ids(
-        db, [custom_tool_id]
-    )
+    return str(custom_tool_id) in await package_origin_custom_tool_ids(db, [custom_tool_id])
 
 
 async def package_origin_custom_tool_error(
@@ -382,9 +364,7 @@ SOURCE_MANAGED_CUSTOM_TOOL_FIELDS = (
 )
 
 
-async def source_managed_custom_tool_error(
-    db: AsyncSession, tool: Any, *, action: str = "modified"
-) -> str | None:
+async def source_managed_custom_tool_error(db: AsyncSession, tool: Any, *, action: str = "modified") -> str | None:
     """Return the refusal for writing a repository-synced custom tool, else ``None``.
 
     The gate of every write surface, like :func:`package_origin_custom_tool_error`:
@@ -444,9 +424,7 @@ async def assert_knowledge_base_not_package_origin(
 
     Thin HTTPException wrapper around :func:`package_origin_knowledge_base_error`.
     """
-    err = await package_origin_knowledge_base_error(
-        db, knowledge_base_id, action=action
-    )
+    err = await package_origin_knowledge_base_error(db, knowledge_base_id, action=action)
     if err is not None:
         raise HTTPException(status_code=403, detail=err)
 
@@ -467,9 +445,7 @@ async def managing_workspace(db: AsyncSession, kb: Any) -> Workspace | None:
     return await db.get(Workspace, workspace_id) if workspace_id is not None else None
 
 
-async def can_manage_entity(
-    db: AsyncSession, user: User, entity: Any, user_group_ids: list[str] | None = None
-) -> bool:
+async def can_manage_entity(db: AsyncSession, user: User, entity: Any, user_group_ids: list[str] | None = None) -> bool:
     """:func:`can_manage`, with a workspace's own knowledge base managed by
     whoever manages the workspace - its own share columns are empty by
     design. The one answer the REST routes, the read routes' manage flag and
@@ -479,9 +455,7 @@ async def can_manage_entity(
     return can_manage(user, workspace if workspace is not None else entity, user_group_ids)
 
 
-async def workspace_managed_knowledge_base_error(
-    db: AsyncSession, kb: KnowledgeBase
-) -> str | None:
+async def workspace_managed_knowledge_base_error(db: AsyncSession, kb: KnowledgeBase) -> str | None:
     """Return the refusal for changing a workspace's own knowledge base AS A
     COLLECTION - its settings, sharing, embeddings or existence - else ``None``.
 
@@ -495,17 +469,11 @@ async def workspace_managed_knowledge_base_error(
     workspace_id = owning_workspace_id(kb)
     if workspace_id is None:
         return None
-    name = (
-        await db.execute(select(Workspace.name).where(Workspace.id == workspace_id))
-    ).scalar_one_or_none()
-    return (
-        f"Managed by workspace '{name or 'unknown'}'. Change it from the workspace."
-    )
+    name = (await db.execute(select(Workspace.name).where(Workspace.id == workspace_id))).scalar_one_or_none()
+    return f"Managed by workspace '{name or 'unknown'}'. Change it from the workspace."
 
 
-async def assert_knowledge_base_not_workspace_managed(
-    db: AsyncSession, kb: KnowledgeBase
-) -> None:
+async def assert_knowledge_base_not_workspace_managed(db: AsyncSession, kb: KnowledgeBase) -> None:
     """Raise 403 when a workspace owns the knowledge base.
 
     Thin HTTPException wrapper around :func:`workspace_managed_knowledge_base_error`,
@@ -581,9 +549,7 @@ def knowledge_base_content_lock(kb: KnowledgeBase, *, package_installed: bool) -
     return None
 
 
-async def content_locked_knowledge_base_ids(
-    db: AsyncSession, kbs: Sequence[KnowledgeBase]
-) -> dict[str, str]:
+async def content_locked_knowledge_base_ids(db: AsyncSession, kbs: Sequence[KnowledgeBase]) -> dict[str, str]:
     """``{kb_id: lock}`` for the content-locked KBs among *kbs* (loaded rows).
 
     One origin query for the whole list, never one per KB: callers strip these
@@ -594,17 +560,13 @@ async def content_locked_knowledge_base_ids(
     from_packages = await package_origin_knowledge_base_ids(db, [kb.id for kb in kbs])
     locks: dict[str, str] = {}
     for kb in kbs:
-        lock = knowledge_base_content_lock(
-            kb, package_installed=str(kb.id) in from_packages
-        )
+        lock = knowledge_base_content_lock(kb, package_installed=str(kb.id) in from_packages)
         if lock is not None:
             locks[str(kb.id)] = lock
     return locks
 
 
-def read_only_knowledge_base_error(
-    kb: KnowledgeBase, *, action: str = "modify its documents"
-) -> str | None:
+def read_only_knowledge_base_error(kb: KnowledgeBase, *, action: str = "modify its documents") -> str | None:
     """Return the refusal for mutating a read-only knowledge base's content.
 
     A read-only KB is ground truth: it stays searchable and readable, only its
@@ -678,9 +640,7 @@ async def knowledge_base_write_refusal(
     ``action`` / ``content_action`` / ``participle`` phrase the refusals
     (``"add documents to"`` / ``"add documents to it"`` / ``"modified"``).
     """
-    origin_err = await package_origin_knowledge_base_error(
-        db, kb.id, action=participle
-    )
+    origin_err = await package_origin_knowledge_base_error(db, kb.id, action=participle)
     lock = knowledge_base_content_lock(kb, package_installed=origin_err is not None)
     if origin_err is not None:
         return KnowledgeBaseWriteRefusal(KB_WRITE_PACKAGE_INSTALLED, origin_err)
@@ -706,25 +666,15 @@ async def knowledge_base_write_refusal(
             )
         return None
     if lock == KB_WRITE_BUILTIN:
-        return KnowledgeBaseWriteRefusal(
-            KB_WRITE_BUILTIN, f"Built-in knowledge bases cannot be {participle}"
-        )
+        return KnowledgeBaseWriteRefusal(KB_WRITE_BUILTIN, f"Built-in knowledge bases cannot be {participle}")
     if user is not None:
         is_admin = bool(getattr(user, "is_admin", False))
         if user_group_ids is None and not is_admin and not kb.is_company_managed:
             user_group_ids = await get_user_group_ids(db, user.id)
-        if manage_err := manage_knowledge_base_error(
-            user, kb, user_group_ids, action=action
-        ):
-            reason = (
-                KB_WRITE_COMPANY_MANAGED
-                if kb.is_company_managed and not is_admin
-                else KB_WRITE_NOT_PERMITTED
-            )
+        if manage_err := manage_knowledge_base_error(user, kb, user_group_ids, action=action):
+            reason = KB_WRITE_COMPANY_MANAGED if kb.is_company_managed and not is_admin else KB_WRITE_NOT_PERMITTED
             return KnowledgeBaseWriteRefusal(reason, manage_err)
-    if lock == KB_WRITE_READ_ONLY and (
-        read_only_err := read_only_knowledge_base_error(kb, action=content_action)
-    ):
+    if lock == KB_WRITE_READ_ONLY and (read_only_err := read_only_knowledge_base_error(kb, action=content_action)):
         return KnowledgeBaseWriteRefusal(KB_WRITE_READ_ONLY, read_only_err)
     return None
 
@@ -882,9 +832,7 @@ async def normalize_user_grants(
     for raw in shared_user_ids:
         cid = _canonical_uuid(raw)
         if cid is None:
-            raise HTTPException(
-                status_code=422, detail=f"Invalid user id in share grants: {raw!r}"
-            )
+            raise HTTPException(status_code=422, detail=f"Invalid user id in share grants: {raw!r}")
         if cid == owner:
             continue
         if cid not in canonical:  # de-duplicate, preserving caller order
@@ -900,26 +848,15 @@ async def normalize_user_grants(
         .execution_options(autoflush=False)
     )
     rows = {str(uuid.UUID(row[0])): bool(row[1]) for row in result.all()}
-    grandfathered = {
-        cid
-        for cid in (_canonical_uuid(raw) for raw in (existing_ids or []))
-        if cid is not None
-    }
+    grandfathered = {cid for cid in (_canonical_uuid(raw) for raw in (existing_ids or [])) if cid is not None}
 
     # A grant that is already stored only has to still name a real account;
     # a newly added one has to name an *active* account too.
-    rejected = [
-        cid
-        for cid in canonical
-        if cid not in grandfathered and not rows.get(cid, False)
-    ]
+    rejected = [cid for cid in canonical if cid not in grandfathered and not rows.get(cid, False)]
     if rejected:
         raise HTTPException(
             status_code=422,
-            detail=(
-                "Cannot share with unknown or inactive user(s): "
-                + ", ".join(rejected)
-            ),
+            detail=("Cannot share with unknown or inactive user(s): " + ", ".join(rejected)),
         )
     known = {cid for cid in canonical if cid in rows}
     canonical = [cid for cid in canonical if cid in known]
@@ -936,10 +873,7 @@ async def normalize_user_grants(
         if level not in SHARE_PERMISSIONS_ALL:
             raise HTTPException(
                 status_code=422,
-                detail=(
-                    f"Invalid share permission {level!r}. "
-                    f"Expected one of: {', '.join(SHARE_PERMISSIONS_ALL)}"
-                ),
+                detail=(f"Invalid share permission {level!r}. Expected one of: {', '.join(SHARE_PERMISSIONS_ALL)}"),
             )
         permissions[key] = level
 
@@ -985,9 +919,7 @@ async def normalize_group_grants(
     for raw in shared_group_ids:
         cid = _canonical_uuid(raw)
         if cid is None:
-            raise HTTPException(
-                status_code=422, detail="Invalid group id in share grants."
-            )
+            raise HTTPException(status_code=422, detail="Invalid group id in share grants.")
         if cid not in canonical:
             canonical.append(cid)
 
@@ -998,11 +930,7 @@ async def normalize_group_grants(
         .execution_options(autoflush=False)
     )
     known = {str(uuid.UUID(row[0])) for row in result.all()}
-    stored = {
-        cid
-        for cid in (_canonical_uuid(raw) for raw in (existing_ids or []))
-        if cid is not None
-    }
+    stored = {cid for cid in (_canonical_uuid(raw) for raw in (existing_ids or [])) if cid is not None}
 
     rejected = [cid for cid in canonical if cid not in known and cid not in stored]
     if rejected:
@@ -1024,10 +952,7 @@ async def normalize_group_grants(
         if level not in SHARE_PERMISSIONS_ALL:
             raise HTTPException(
                 status_code=422,
-                detail=(
-                    "Invalid share permission. "
-                    f"Expected one of: {', '.join(SHARE_PERMISSIONS_ALL)}"
-                ),
+                detail=(f"Invalid share permission. Expected one of: {', '.join(SHARE_PERMISSIONS_ALL)}"),
             )
         permissions[key] = level
 
@@ -1060,8 +985,7 @@ def share_grant_models(
             (
                 mapper.class_
                 for mapper in Base.registry.mappers
-                if column in mapper.columns
-                and mapper.class_ not in GRANT_SNAPSHOT_MODELS
+                if column in mapper.columns and mapper.class_ not in GRANT_SNAPSHOT_MODELS
             ),
             key=lambda model_cls: model_cls.__table__.name,
         )
@@ -1111,15 +1035,9 @@ async def prune_user_grants(db: AsyncSession, user_id: uuid.UUID) -> int:
     changed = 0
 
     for model_cls in share_grant_models("shared_user_ids"):
-        result = await db.execute(
-            _locked_for_pruning(model_cls, _shared_user_ids_contains(model_cls, user_id))
-        )
+        result = await db.execute(_locked_for_pruning(model_cls, _shared_user_ids_contains(model_cls, user_id)))
         for entity in result.scalars().all():
-            remaining = [
-                raw
-                for raw in (entity.shared_user_ids or [])
-                if _canonical_uuid(raw) != target
-            ]
+            remaining = [raw for raw in (entity.shared_user_ids or []) if _canonical_uuid(raw) != target]
             entity.shared_user_ids = remaining or None
             if hasattr(model_cls, "shared_user_permissions"):
                 perms = {
@@ -1181,9 +1099,7 @@ async def prune_group_grants(db: AsyncSession, group_id: uuid.UUID) -> int:
             entity.shared_group_ids = [gid for gid in ids if gid != target] or None
             perms = getattr(entity, "shared_group_permissions", None)
             if isinstance(perms, dict) and target in perms:
-                entity.shared_group_permissions = {
-                    key: value for key, value in perms.items() if key != target
-                } or None
+                entity.shared_group_permissions = {key: value for key, value in perms.items() if key != target} or None
             if isinstance(entity, Agent):
                 pruned_agents.append(entity.id)
             changed += 1
@@ -1229,15 +1145,13 @@ async def apply_group_share_fields(
             return getattr(entity, name, None)
         return getattr(body, name, None)
 
-    entity.shared_group_ids, entity.shared_group_permissions = (
-        await normalize_group_grants(
-            db,
-            _incoming("shared_group_ids"),
-            _incoming("shared_group_permissions"),
-            # Grants already stored stay unless their group was deleted; only
-            # a newly added id must name an existing group.
-            existing_ids=getattr(entity, "shared_group_ids", None),
-        )
+    entity.shared_group_ids, entity.shared_group_permissions = await normalize_group_grants(
+        db,
+        _incoming("shared_group_ids"),
+        _incoming("shared_group_permissions"),
+        # Grants already stored stay unless their group was deleted; only
+        # a newly added id must name an existing group.
+        existing_ids=getattr(entity, "shared_group_ids", None),
     )
 
 
@@ -1278,9 +1192,7 @@ async def apply_user_share_fields(
     outright — an unrelated edit must not depend on the stored grants still
     being revalidatable.
     """
-    fields_set: set[str] = (
-        getattr(body, "model_fields_set", set()) if partial else set()
-    )
+    fields_set: set[str] = getattr(body, "model_fields_set", set()) if partial else set()
 
     def _incoming(name: str, current: Any) -> Any:
         if partial and name not in fields_set:
@@ -1290,24 +1202,20 @@ async def apply_user_share_fields(
     # Skip the round-trip entirely when this request says nothing about
     # sharing. Revalidating the stored grants on every unrelated edit buys
     # nothing and costs a query per write.
-    touches_grants = (not partial) or bool(
-        {"shared_user_ids", "shared_user_permissions"} & fields_set
-    )
+    touches_grants = (not partial) or bool({"shared_user_ids", "shared_user_permissions"} & fields_set)
     if touches_grants:
         stored_ids = getattr(entity, "shared_user_ids", None)
-        entity.shared_user_ids, entity.shared_user_permissions = (
-            await normalize_user_grants(
-                db,
-                _incoming("shared_user_ids", stored_ids),
-                _incoming(
-                    "shared_user_permissions",
-                    getattr(entity, "shared_user_permissions", None),
-                ),
-                # Grants already on the entity survive their grantee being
-                # deactivated; only newly added ones must name an active user.
-                existing_ids=stored_ids,
-                owner_id=getattr(entity, "user_id", None),
-            )
+        entity.shared_user_ids, entity.shared_user_permissions = await normalize_user_grants(
+            db,
+            _incoming("shared_user_ids", stored_ids),
+            _incoming(
+                "shared_user_permissions",
+                getattr(entity, "shared_user_permissions", None),
+            ),
+            # Grants already on the entity survive their grantee being
+            # deactivated; only newly added ones must name an active user.
+            existing_ids=stored_ids,
+            owner_id=getattr(entity, "user_id", None),
         )
 
     if not entity.is_company_managed:
@@ -1324,9 +1232,7 @@ async def apply_user_share_fields(
         entity.access_restricted = False
         return
 
-    entity.access_restricted = bool(
-        _incoming("access_restricted", getattr(entity, "access_restricted", False))
-    )
+    entity.access_restricted = bool(_incoming("access_restricted", getattr(entity, "access_restricted", False)))
     if not entity.access_restricted:
         # Company-managed and unrestricted: every user can already see it, so
         # both grant lists are dead weight. Clearing keeps the sharing UI
@@ -1395,9 +1301,7 @@ def _best_permission(
     for cid in candidate_ids:
         if cid in granted:
             level = permissions.get(cid, SHARE_PERMISSION_READ_ONLY)
-            if best is None or _SHARE_PERMISSION_RANK.get(
-                level, 0
-            ) > _SHARE_PERMISSION_RANK.get(best, 0):
+            if best is None or _SHARE_PERMISSION_RANK.get(level, 0) > _SHARE_PERMISSION_RANK.get(best, 0):
                 best = level
     return best
 
@@ -1434,22 +1338,13 @@ def get_user_permission(
         return None
     granted = [
         cid
-        for cid in (
-            _canonical_uuid(raw)
-            for raw in (getattr(entity, "shared_user_ids", None) or [])
-        )
+        for cid in (_canonical_uuid(raw) for raw in (getattr(entity, "shared_user_ids", None) or []))
         if cid is not None
     ]
     # Permission keys are normalised the same way, so a non-canonical key
     # cannot silently downgrade a grant to the read_only default.
     raw_perms: dict = getattr(entity, "shared_user_permissions", None) or {}
-    perms = {
-        key: value
-        for key, value in (
-            (_canonical_uuid(k), v) for k, v in raw_perms.items()
-        )
-        if key is not None
-    }
+    perms = {key: value for key, value in ((_canonical_uuid(k), v) for k, v in raw_perms.items()) if key is not None}
     return _best_permission(granted, perms, [canonical])
 
 
@@ -1472,9 +1367,7 @@ def get_effective_permission(
     for perm in candidates:
         if perm is None:
             continue
-        if best is None or _SHARE_PERMISSION_RANK.get(
-            perm, 0
-        ) > _SHARE_PERMISSION_RANK.get(best, 0):
+        if best is None or _SHARE_PERMISSION_RANK.get(perm, 0) > _SHARE_PERMISSION_RANK.get(best, 0):
             best = perm
     return best
 
@@ -1630,10 +1523,7 @@ def can_view_agent_chats(
         return True
     if agent.is_company_managed:
         return False
-    return (
-        get_effective_permission(agent, user.id, user_group_ids)
-        == SHARE_PERMISSION_CONFIG_WITH_CHATS
-    )
+    return get_effective_permission(agent, user.id, user_group_ids) == SHARE_PERMISSION_CONFIG_WITH_CHATS
 
 
 def webhook_secret_visible(
@@ -1807,9 +1697,7 @@ async def openable_parent_runs(
     """
     if not parent_run_ids:
         return {}
-    query = select(AssignmentRun.id, AssignmentRun.agent_id).where(
-        AssignmentRun.id.in_(parent_run_ids)
-    )
+    query = select(AssignmentRun.id, AssignmentRun.agent_id).where(AssignmentRun.id.in_(parent_run_ids))
     if not is_admin:
         query = query.where(run_visible_filter(user_id))
     return {run_id: agent_id for run_id, agent_id in (await session.execute(query)).all()}
@@ -1992,17 +1880,9 @@ async def resolve_child_run_is_company_managed(
     if not parent_run_id:
         return continuing_run_is_company_managed(None, fallback=fallback, ceiling=True)
     try:
-        run_uuid = (
-            parent_run_id
-            if isinstance(parent_run_id, uuid.UUID)
-            else uuid.UUID(str(parent_run_id))
-        )
+        run_uuid = parent_run_id if isinstance(parent_run_id, uuid.UUID) else uuid.UUID(str(parent_run_id))
         flag = (
-            await session.execute(
-                select(AssignmentRun.is_company_managed).where(
-                    AssignmentRun.id == run_uuid
-                )
-            )
+            await session.execute(select(AssignmentRun.is_company_managed).where(AssignmentRun.id == run_uuid))
         ).scalar_one_or_none()
     except Exception:
         flag = None
@@ -2081,18 +1961,13 @@ async def resolve_company_managed_owner_id(
     from app.core.config import settings
 
     row = await session.execute(
-        select(User.id)
-        .where(func.lower(User.email) == settings.admin_email)
-        .order_by(User.created_at)
-        .limit(1)
+        select(User.id).where(func.lower(User.email) == settings.admin_email).order_by(User.created_at).limit(1)
     )
     owner = row.scalar_one_or_none()
     if owner:
         return owner
 
-    row = await session.execute(
-        select(User.id).where(User.role == "admin").order_by(User.created_at).limit(1)
-    )
+    row = await session.execute(select(User.id).where(User.role == "admin").order_by(User.created_at).limit(1))
     owner = row.scalar_one_or_none()
     if owner:
         return owner
@@ -2249,10 +2124,7 @@ async def apply_owner_transfer(
         entity_type=entity_type,
         entity_id=getattr(entity, "id", None),
         entity_name=entity_name,
-        summary=(
-            f"Transferred ownership of {entity_type} '{entity_name}' "
-            f"to {target.full_name or target.email}"
-        ),
+        summary=(f"Transferred ownership of {entity_type} '{entity_name}' to {target.full_name or target.email}"),
         details={
             "old_owner_id": str(old_owner_id) if old_owner_id else None,
             "new_owner_id": str(new_uuid),
@@ -2295,9 +2167,7 @@ async def get_or_create_intent(
         return intent, False
 
     insert_result = await session.execute(
-        pg_insert(Intent)
-        .values(name=name, description=description)
-        .on_conflict_do_nothing(index_elements=["name"])
+        pg_insert(Intent).values(name=name, description=description).on_conflict_do_nothing(index_elements=["name"])
     )
     # Normalize rowcount (None / -1 on drivers that can't report it) the
     # same way as the other rowcount consumers in this codebase, so an
@@ -2526,9 +2396,7 @@ def assert_writable_assignment(
 _AGENT_DELETE_LOCK_KEY = int.from_bytes(b"agtdel", "big")
 _AGENT_DELETE_MAX_RETRIES = 6
 _AGENT_DELETE_RETRY_BASE_DELAY = 0.05  # seconds (exponential backoff + jitter)
-_ACQUIRE_AGENT_DELETE_LOCK_SQL = text(
-    "SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))"
-)
+_ACQUIRE_AGENT_DELETE_LOCK_SQL = text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))")
 
 
 def is_retryable_db_error(exc: BaseException) -> bool:
@@ -2557,9 +2425,7 @@ async def acquire_agent_delete_lock(db: AsyncSession) -> None:
     the agent-builder delete path) are fine - a plain read takes no row locks.
     The lock auto-releases on COMMIT/ROLLBACK.
     """
-    await db.execute(
-        _ACQUIRE_AGENT_DELETE_LOCK_SQL, {"lock_key": _AGENT_DELETE_LOCK_KEY}
-    )
+    await db.execute(_ACQUIRE_AGENT_DELETE_LOCK_SQL, {"lock_key": _AGENT_DELETE_LOCK_KEY})
 
 
 async def run_with_deadlock_retry[T](
@@ -2588,8 +2454,7 @@ async def run_with_deadlock_retry[T](
                 0, base_delay
             )
             logger.warning(
-                "Retryable DB error during %s (attempt %d/%d), "
-                "retrying in %.3fs: %s",
+                "Retryable DB error during %s (attempt %d/%d), retrying in %.3fs: %s",
                 label,
                 attempt,
                 max_retries,
@@ -2599,9 +2464,7 @@ async def run_with_deadlock_retry[T](
             await asyncio.sleep(delay)
     # Only reachable if called with max_retries < 1 (the loop body otherwise
     # always returns or raises). Surface a clear error rather than None.
-    raise RuntimeError(
-        f"run_with_deadlock_retry({label}) exhausted without running the operation"
-    )
+    raise RuntimeError(f"run_with_deadlock_retry({label}) exhausted without running the operation")
 
 
 def _prune_ctem_agent_overrides(
@@ -2710,8 +2573,7 @@ async def purge_agent_references(db: AsyncSession, agent_id: uuid.UUID) -> None:
             continue
         access = getattr(ag, "coordination_access", None)
         if isinstance(access, dict) and any(
-            aid in {str(x) for x in (access.get(key) or [])}
-            for key in ("read_agent_ids", "write_agent_ids")
+            aid in {str(x) for x in (access.get(key) or [])} for key in ("read_agent_ids", "write_agent_ids")
         ):
             ag.coordination_access = {
                 **access,
@@ -2721,9 +2583,7 @@ async def purge_agent_references(db: AsyncSession, agent_id: uuid.UUID) -> None:
                 },
             }
         if ag.handover_agent_ids and any(str(x) == aid for x in ag.handover_agent_ids):
-            ag.handover_agent_ids = [
-                x for x in ag.handover_agent_ids if str(x) != aid
-            ]
+            ag.handover_agent_ids = [x for x in ag.handover_agent_ids if str(x) != aid]
         if ag.handover_types and aid in {str(k) for k in ag.handover_types}:
             ag.handover_types = handover_types_after_removal(
                 ag.handover_agent_ids or [],
@@ -2731,23 +2591,15 @@ async def purge_agent_references(db: AsyncSession, agent_id: uuid.UUID) -> None:
                 {k: v for k, v in ag.handover_types.items() if str(k) != aid},
             )
         if ag.handover_conditions and aid in {str(k) for k in ag.handover_conditions}:
-            ag.handover_conditions = {
-                k: v for k, v in ag.handover_conditions.items() if str(k) != aid
-            }
+            ag.handover_conditions = {k: v for k, v in ag.handover_conditions.items() if str(k) != aid}
         if ag.deprecated_handover_agent_ids and any(str(x) == aid for x in ag.deprecated_handover_agent_ids):
-            ag.deprecated_handover_agent_ids = [
-                x for x in ag.deprecated_handover_agent_ids if str(x) != aid
-            ] or None
+            ag.deprecated_handover_agent_ids = [x for x in ag.deprecated_handover_agent_ids if str(x) != aid] or None
 
     # ── General Assistant config (singleton) ──────────────────────────────
-    ga = (
-        await db.execute(select(GeneralAssistantConfig).limit(1))
-    ).scalar_one_or_none()
+    ga = (await db.execute(select(GeneralAssistantConfig).limit(1))).scalar_one_or_none()
     if ga is not None:
         if ga.handover_agent_ids and any(str(x) == aid for x in ga.handover_agent_ids):
-            ga.handover_agent_ids = [
-                x for x in ga.handover_agent_ids if str(x) != aid
-            ]
+            ga.handover_agent_ids = [x for x in ga.handover_agent_ids if str(x) != aid]
         if ga.handover_types and aid in {str(k) for k in ga.handover_types}:
             ga.handover_types = handover_types_after_removal(
                 ga.handover_agent_ids or [],
@@ -2761,14 +2613,8 @@ async def purge_agent_references(db: AsyncSession, agent_id: uuid.UUID) -> None:
 
     # ── Platform settings (singleton) ─────────────────────────────────────
     ps = (await db.execute(select(PlatformSettings).limit(1))).scalar_one_or_none()
-    if (
-        ps is not None
-        and ps.mcp_exposed_agent_ids
-        and any(str(x) == aid for x in ps.mcp_exposed_agent_ids)
-    ):
-        ps.mcp_exposed_agent_ids = [
-            x for x in ps.mcp_exposed_agent_ids if str(x) != aid
-        ]
+    if ps is not None and ps.mcp_exposed_agent_ids and any(str(x) == aid for x in ps.mcp_exposed_agent_ids):
+        ps.mcp_exposed_agent_ids = [x for x in ps.mcp_exposed_agent_ids if str(x) != aid]
     # CTEM analyst overrides (platform defaults): drop the deleted agent so the
     # stage / briefing reverts to its seeded default.
     if ps is not None:
@@ -2807,25 +2653,15 @@ async def purge_agent_references(db: AsyncSession, agent_id: uuid.UUID) -> None:
         .all()
     )
     for u in user_rows:
-        if u.mcp_exposed_agent_ids and any(
-            str(x) == aid for x in u.mcp_exposed_agent_ids
-        ):
-            u.mcp_exposed_agent_ids = [
-                x for x in u.mcp_exposed_agent_ids if str(x) != aid
-            ]
-        if u.channel_agent_config and any(
-            str(v) == aid for v in u.channel_agent_config.values()
-        ):
-            u.channel_agent_config = {
-                k: v for k, v in u.channel_agent_config.items() if str(v) != aid
-            }
+        if u.mcp_exposed_agent_ids and any(str(x) == aid for x in u.mcp_exposed_agent_ids):
+            u.mcp_exposed_agent_ids = [x for x in u.mcp_exposed_agent_ids if str(x) != aid]
+        if u.channel_agent_config and any(str(v) == aid for v in u.channel_agent_config.values()):
+            u.channel_agent_config = {k: v for k, v in u.channel_agent_config.items() if str(v) != aid}
         # Favorites: drop the starred id so the agent list stops pinning a
         # ghost row. Emptied to ``[]`` rather than NULL — both read as "no
         # favorites", and keeping the container matches the columns above.
         if u.favorite_agent_ids and any(str(x) == aid for x in u.favorite_agent_ids):
-            u.favorite_agent_ids = [
-                x for x in u.favorite_agent_ids if str(x) != aid
-            ]
+            u.favorite_agent_ids = [x for x in u.favorite_agent_ids if str(x) != aid]
         # CTEM analyst overrides (per-user): revert to the platform/seeded default.
         new_stage, new_brief, ctem_changed = _prune_ctem_agent_overrides(
             getattr(u, "ctem_stage_agent_ids", None),
@@ -2879,9 +2715,7 @@ async def get_user_assignment(
     :func:`find_user_assignment`.
     """
     assignment_uuid = parse_path_id(assignment_id, not_found_detail="Assignment not found")
-    assignment = await find_user_assignment(
-        db, user_id, assignment_uuid, user_group_ids, is_admin=is_admin
-    )
+    assignment = await find_user_assignment(db, user_id, assignment_uuid, user_group_ids, is_admin=is_admin)
     if not assignment:
         raise HTTPException(status_code=404, detail="Assignment not found")
     return assignment
@@ -2990,14 +2824,8 @@ def manual_trigger_refusal(
         return ManualTriggerRefusal(404, "Agent not found", "agent_missing")
     if not agent.enabled:
         return ManualTriggerRefusal(400, "Agent is disabled", "agent_disabled")
-    if (
-        assignment.is_company_managed
-        and not is_admin
-        and not resolve_hide_runs(agent, assignment)
-    ):
-        return ManualTriggerRefusal(
-            403, f"Only admins can {action} company-managed assignments", "admin_only"
-        )
+    if assignment.is_company_managed and not is_admin and not resolve_hide_runs(agent, assignment):
+        return ManualTriggerRefusal(403, f"Only admins can {action} company-managed assignments", "admin_only")
     return None
 
 
@@ -3014,9 +2842,7 @@ async def manual_trigger_overlap(
     whole. Shared by the same three callers as :func:`manual_trigger_refusal`.
     The refusal names the run in flight (``active_run``).
     """
-    return await active_run_refusal(
-        db, assignment.id, manual_trigger_run_scope(assignment, agent, user_id)
-    )
+    return await active_run_refusal(db, assignment.id, manual_trigger_run_scope(assignment, agent, user_id))
 
 
 async def active_run_refusal(
@@ -3035,9 +2861,7 @@ async def active_run_refusal(
     return manual_trigger_skipped(run_scope, active_run=active)
 
 
-def manual_trigger_run_scope(
-    assignment: Assignment, agent: Agent, user_id: uuid.UUID | None
-) -> uuid.UUID | None:
+def manual_trigger_run_scope(assignment: Assignment, agent: Agent, user_id: uuid.UUID | None) -> uuid.UUID | None:
     """The ``active_run_user_id`` a manual trigger hands the engine.
 
     :func:`manual_trigger_overlap` is only a check; the three callers then
@@ -3050,9 +2874,7 @@ def manual_trigger_run_scope(
     return user_id if resolve_hide_runs(agent, assignment) else None
 
 
-def manual_trigger_skipped(
-    run_scope: uuid.UUID | None, *, active_run: ActiveRun | None = None
-) -> ManualTriggerRefusal:
+def manual_trigger_skipped(run_scope: uuid.UUID | None, *, active_run: ActiveRun | None = None) -> ManualTriggerRefusal:
     """The refusal when the engine's atomic guard skipped the run: a
     concurrent trigger won the race :func:`manual_trigger_overlap` missed.
     A caller that can read the winning run passes it as *active_run*
@@ -3085,9 +2907,7 @@ async def get_user_knowledge_base(
     result = await db.execute(
         select(KnowledgeBase).where(
             KnowledgeBase.id == kb_uuid,
-            user_visible_filter(
-                KnowledgeBase, user_id, user_group_ids, is_admin=is_admin
-            ),
+            user_visible_filter(KnowledgeBase, user_id, user_group_ids, is_admin=is_admin),
         )
     )
     kb = result.scalar_one_or_none()
@@ -3207,9 +3027,7 @@ async def get_user_integration(
         user_group_ids = await get_user_group_ids(db, user_id)
     query = select(Integration).where(
         Integration.id == integration_uuid,
-        user_visible_filter(
-            Integration, user_id, user_group_ids, is_admin=is_admin
-        ),
+        user_visible_filter(Integration, user_id, user_group_ids, is_admin=is_admin),
     )
     if lock:
         query = query.with_for_update(of=Integration).execution_options(populate_existing=True)
@@ -3232,24 +3050,16 @@ async def integration_visible_filter(db: AsyncSession, user_id: Any):
     uid = user_id if isinstance(user_id, uuid.UUID) else safe_uuid(user_id)
     if uid is None:
         return caller_visible_filter(Integration, None)
-    role = (
-        await db.execute(select(User.role).where(User.id == uid))
-    ).scalar_one_or_none()
-    return user_visible_filter(
-        Integration, uid, await get_user_group_ids(db, uid), is_admin=role == "admin"
-    )
+    role = (await db.execute(select(User.role).where(User.id == uid))).scalar_one_or_none()
+    return user_visible_filter(Integration, uid, await get_user_group_ids(db, uid), is_admin=role == "admin")
 
 
-async def integration_visible_to_user(
-    db: AsyncSession, integration_id: Any, user_id: Any
-) -> bool:
+async def integration_visible_to_user(db: AsyncSession, integration_id: Any, user_id: Any) -> bool:
     """Whether *user_id* may see the integration, per :func:`integration_visible_filter`.
 
     A value that is not an integration id names none: not visible, no query.
     """
-    integration_uuid = (
-        integration_id if isinstance(integration_id, uuid.UUID) else safe_uuid(integration_id)
-    )
+    integration_uuid = integration_id if isinstance(integration_id, uuid.UUID) else safe_uuid(integration_id)
     if integration_uuid is None:
         return False
     row = (
@@ -3373,9 +3183,7 @@ async def toggle_company_managed_list_field(
     owner-restore fallback are the parts that must never drift.
     """
     if not user.is_admin:
-        raise HTTPException(
-            status_code=403, detail="Only admins can change company-managed status"
-        )
+        raise HTTPException(status_code=403, detail="Only admins can change company-managed status")
 
     entity.is_company_managed = new_value
     if new_value:
@@ -3413,9 +3221,7 @@ async def toggle_company_managed_list_field(
         for agent in agents_result.scalars().all():
             ids = getattr(agent, agent_field, None)
             if ids and entity_id_str in ids:
-                setattr(
-                    agent, agent_field, [eid for eid in ids if eid != entity_id_str]
-                )
+                setattr(agent, agent_field, [eid for eid in ids if eid != entity_id_str])
                 unbound_agents.append(agent)
 
         # Losing a skill also loses the Custom Tools / KBs its package carried:
@@ -3475,17 +3281,11 @@ async def handle_company_managed_toggle(
 
 async def get_user_group_ids(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
     """Return the list of group IDs (as strings) the user belongs to."""
-    result = await db.execute(
-        select(cast(GroupMember.group_id, SAString)).where(
-            GroupMember.user_id == user_id
-        )
-    )
+    result = await db.execute(select(cast(GroupMember.group_id, SAString)).where(GroupMember.user_id == user_id))
     return list(result.scalars().all())
 
 
-def _shared_group_ids_overlap(
-    model_cls: type[VisibilityQueryable], user_group_ids: list[str]
-):
+def _shared_group_ids_overlap(model_cls: type[VisibilityQueryable], user_group_ids: list[str]):
     """Check if ``shared_group_ids`` JSON array overlaps with the user's groups.
 
     Uses PostgreSQL JSONB ``?|`` (has-any) with a single ``text[]`` bind,
@@ -3515,9 +3315,7 @@ def _shared_group_ids_overlap(
     return when_json_parseable(model_cls.shared_group_ids, overlap)
 
 
-def _shared_user_ids_contains(
-    model_cls: type[VisibilityQueryable], user_id: uuid.UUID
-):
+def _shared_user_ids_contains(model_cls: type[VisibilityQueryable], user_id: uuid.UUID):
     """Check whether ``shared_user_ids`` names *user_id*.
 
     The per-person counterpart of :func:`_shared_group_ids_overlap`, using the
@@ -3564,9 +3362,7 @@ def hidden_rows_excluded(model_cls: Any):
     authorization. The Platform Health fleet (``health_role``) is never
     chattable while Platform Health is not available."""
     clauses = [
-        getattr(model_cls, column).is_(False)
-        for column in ("is_internal", "is_sandbox")
-        if hasattr(model_cls, column)
+        getattr(model_cls, column).is_(False) for column in ("is_internal", "is_sandbox") if hasattr(model_cls, column)
     ]
     if hasattr(model_cls, "health_role"):
         from app.services.health.availability import health_enabled
@@ -3701,9 +3497,7 @@ def visibility_parent(model_cls: Any) -> tuple[Any, Any] | None:
     return hook() if callable(hook) else None
 
 
-def parent_visible_clause(
-    model_cls: Any, user_id: uuid.UUID, user_group_ids: list[str] | None = None
-):
+def parent_visible_clause(model_cls: Any, user_id: uuid.UUID, user_group_ids: list[str] | None = None):
     """Rows of *model_cls* whose declared parent *user_id* can see.
 
     Derived, not mirrored - the ``assignment_visible_filter`` precedent: a copy
@@ -3713,9 +3507,7 @@ def parent_visible_clause(
     hence every row that follows one.
     """
     column, parent = visibility_parent(model_cls)
-    return column.in_(
-        select(parent.id).where(user_visible_filter(parent, user_id, user_group_ids))
-    )
+    return column.in_(select(parent.id).where(user_visible_filter(parent, user_id, user_group_ids)))
 
 
 def bindable_knowledge_base_clause():
@@ -3750,9 +3542,7 @@ def user_visible_query[T: VisibilityQueryable](
     """
     return (
         select(model_cls)
-        .where(
-            user_visible_filter(model_cls, user_id, user_group_ids, is_admin=is_admin)
-        )
+        .where(user_visible_filter(model_cls, user_id, user_group_ids, is_admin=is_admin))
         .order_by(model_cls.created_at.desc())
     )
 
@@ -3840,9 +3630,7 @@ _KEEPS_COMPANY_MANAGED_TIER = frozenset({COMPANY_MANAGED_RUN, MCP_GLOBAL_KEY, OW
 #: by the assignment engine), a call authenticated with the global MCP
 #: endpoint's platform key (set by that endpoint), an evaluation with no
 #: owning user (set by the evaluation engine).
-_NO_ACCOUNT_PROVENANCE: ContextVar[str | None] = ContextVar(
-    "no_account_provenance", default=None
-)
+_NO_ACCOUNT_PROVENANCE: ContextVar[str | None] = ContextVar("no_account_provenance", default=None)
 _MISSING = object()
 
 
@@ -3874,10 +3662,7 @@ def company_managed_run_scoped[**P, R](
 def mark_company_managed_run(assignment: Any, run: Any) -> bool:
     """Record whether the run in scope is a company-managed assignment run
     with no user, from the two rows the engine loaded; return it."""
-    active = (
-        getattr(assignment, "is_company_managed", None) is True
-        and getattr(run, "user_id", _MISSING) is None
-    )
+    active = getattr(assignment, "is_company_managed", None) is True and getattr(run, "user_id", _MISSING) is None
     if _NO_ACCOUNT_PROVENANCE.get() is None:
         return False
     _NO_ACCOUNT_PROVENANCE.set(COMPANY_MANAGED_RUN if active else "")
@@ -3983,9 +3768,7 @@ def assignment_visible_filter(
     if isinstance(user_id, str):
         user_id = safe_uuid(user_id)
     agent_visible = (
-        company_wide_visible_filter(Agent)
-        if user_id is None
-        else user_visible_filter(Agent, user_id, user_group_ids)
+        company_wide_visible_filter(Agent) if user_id is None else user_visible_filter(Agent, user_id, user_group_ids)
     )
     return Assignment.agent_id.in_(select(Agent.id).where(agent_visible))
 
@@ -4002,9 +3785,7 @@ async def resolve_owner_names(
     user_ids = {e.user_id for e in entities if e.user_id is not None}
     if not user_ids:
         return {}
-    result = await db.execute(
-        select(User.id, User.full_name).where(User.id.in_(user_ids))
-    )
+    result = await db.execute(select(User.id, User.full_name).where(User.id.in_(user_ids)))
     return {str(uid): name for uid, name in result.all()}
 
 
@@ -4020,9 +3801,7 @@ async def resolve_owner_emails(
     user_ids = {e.user_id for e in entities if e.user_id is not None}
     if not user_ids:
         return {}
-    result = await db.execute(
-        select(User.id, User.email).where(User.id.in_(user_ids))
-    )
+    result = await db.execute(select(User.id, User.email).where(User.id.in_(user_ids)))
     return {str(uid): email for uid, email in result.all()}
 
 
@@ -4082,7 +3861,9 @@ async def build_mcp_runtime(srv: MCPServer, credential: Any = None):
     env_dict = await _string_map("env_enc") if stdio else None
     # A per_user server never sends a stored Authorization header either: it
     # would be one shared account again.
-    headers_dict = None if stdio else await _string_map("headers_enc", ("Authorization",) if access_token or per_user else ())
+    headers_dict = (
+        None if stdio else await _string_map("headers_enc", ("Authorization",) if access_token or per_user else ())
+    )
 
     # OAuth mode: the hook sets the Bearer header on every request
     auth = (
@@ -4102,9 +3883,7 @@ async def build_mcp_runtime(srv: MCPServer, credential: Any = None):
         auth=auth,
         server_id=str(srv.id),
         is_company_managed=srv.is_company_managed,
-        relay_group_id=(
-            str(srv.relay_group_id) if getattr(srv, "relay_group_id", None) else None
-        ),
+        relay_group_id=(str(srv.relay_group_id) if getattr(srv, "relay_group_id", None) else None),
         per_user=per_user,
         # One person's missing or refused account never opens the circuit
         # (or the auth escalation) for everyone on a per_user server.
@@ -4150,16 +3929,13 @@ def assert_budget_within_ceiling(
         return dump() if callable(dump) else value
 
     parsed = parse_overrides(_raw(submitted))
-    violations = ceiling_violations(
-        parsed, previous=parse_overrides(_raw(previous)), is_admin=user.is_admin
-    )
+    violations = ceiling_violations(parsed, previous=parse_overrides(_raw(previous)), is_admin=user.is_admin)
     if violations:
         raise HTTPException(
             status_code=403,
             detail=(
                 f"Only an administrator can raise the run budget of {what} "
-                "above the platform limit. "
-                + " ".join(v.message() for v in violations)
+                "above the platform limit. " + " ".join(v.message() for v in violations)
             ),
         )
     return parsed.to_dict() or None
@@ -4207,9 +3983,7 @@ async def require_allowed_token_url(token_url: str | None) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-async def require_allowed_base_urls(
-    extra_config: dict | None, keys: list[str], *, routed: bool
-) -> None:
+async def require_allowed_base_urls(extra_config: dict | None, keys: list[str], *, routed: bool) -> None:
     """422 when a base URL being saved in *extra_config* fails the base URL policy.
 
     *keys* are the ``extra_config`` keys holding a base URL

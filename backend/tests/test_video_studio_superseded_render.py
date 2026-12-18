@@ -104,7 +104,9 @@ def test_only_the_windows_over_a_changed_scene_are_drawn_again():
 
 
 def test_a_scene_moved_in_time_or_among_the_scenes_is_drawn_again():
-    longer = _document(**{"scenes.1.end": 9.0, "scenes.2.start": 9.0, "scenes.2.end": 13.0, "duration": 13.0, "frames": 390})
+    longer = _document(
+        **{"scenes.1.end": 9.0, "scenes.2.start": 9.0, "scenes.2.end": 13.0, "duration": 13.0, "frames": 390}
+    )
     # The scenes after the longer one draw at other times; the first scene's frames are the same.
     assert _same(_document(), longer) == [(0, 60)]
     reordered = _document()
@@ -131,7 +133,10 @@ def test_a_cue_counts_over_its_scenes_unless_the_watermark_stands_on_its_edge():
     assert _same(_document(**marked), _document(**marked, **{"captions.cues.1.2": "in euros, per year"})) == []
     # On the other edge, it never moves.
     top = {"watermark": "top-right"}
-    assert _same(_document(**top), _document(**top, **{"captions.cues.1.2": "in euros, per year"})) == [(0, 60), (300, 360)]
+    assert _same(_document(**top), _document(**top, **{"captions.cues.1.2": "in euros, per year"})) == [
+        (0, 60),
+        (300, 360),
+    ]
 
 
 def test_the_fades_count_only_where_the_window_reaches_them():
@@ -233,7 +238,12 @@ def _stored_by_rev_n(store: _Store, document: dict, pieces: list[tuple[int, int]
         name = compositor.segment_name(first, end)
         stem = name[: -len(".mp4")]
         store.objects[prefix + name] = f"frames {first}-{end}".encode()
-        record = {"revision": 99, "attempt": "started 2026-10-23T10:44:00", "render": OLD, "window": windows.of(first, end)}
+        record = {
+            "revision": 99,
+            "attempt": "started 2026-10-23T10:44:00",
+            "render": OLD,
+            "window": windows.of(first, end),
+        }
         store.objects[prefix + stem + compositor.DRAWN_SUFFIX] = json.dumps(record).encode()
         if first == 0:
             audits = {"insert/s01.0": {"evidence": {"blur": {"file": "proof-0.png"}}}}
@@ -253,7 +263,10 @@ def test_the_newer_revisions_render_takes_the_frames_of_every_unchanged_scene(st
         ([0, 60], {"s01": 60}, 99, OLD),
         ([300, 360], {"s03": 60}, 99, OLD),
     ]
-    assert sorted(path.name for path in tmp_path.glob("seg-*.mp4")) == ["seg-0000000-0000060.mp4", "seg-0000300-0000360.mp4"]
+    assert sorted(path.name for path in tmp_path.glob("seg-*.mp4")) == [
+        "seg-0000000-0000060.mp4",
+        "seg-0000300-0000360.mp4",
+    ]
     # With its audits and the evidence they name, and the record of who drew it.
     assert (tmp_path / compositor.EVIDENCE_DIR / "proof-0.png").read_bytes() == b"png"
     drawn = json.loads((tmp_path / f"seg-0000000-0000060{compositor.DRAWN_SUFFIX}").read_text(encoding="utf-8"))
@@ -281,7 +294,9 @@ def test_a_segment_already_kept_or_out_of_range_or_without_a_window_is_not_taken
 
 
 def test_another_quality_draws_other_frames():
-    assert _windows(_document()).of(0, 60) != compositor.WindowDigests(_document(), QUALITY_PRESETS["high"], (1920, 1080)).of(0, 60)
+    assert _windows(_document()).of(0, 60) != compositor.WindowDigests(
+        _document(), QUALITY_PRESETS["high"], (1920, 1080)
+    ).of(0, 60)
 
 
 # ── The start ─────────────────────────────────────────────────────────────
@@ -292,7 +307,13 @@ USER = SimpleNamespace(id=uuid.uuid4(), role="user", email="maker@example.com")
 
 def _older(project, *, progress: int = 35) -> VideoRender:
     return VideoRender(
-        id=uuid.uuid4(), project_id=project.id, user_id=USER.id, revision=99, quality="ultra", status=JOB_RUNNING, progress=progress
+        id=uuid.uuid4(),
+        project_id=project.id,
+        user_id=USER.id,
+        revision=99,
+        quality="ultra",
+        status=JOB_RUNNING,
+        progress=progress,
     )
 
 
@@ -348,7 +369,9 @@ def test_a_persons_start_asks_once_before_cancelling_an_older_revisions_render(s
         "The render of revision 99 at 35% (ultra) is still in progress: cancel it and render revision 100? The frames it "
         "drew of the scenes this revision leaves unchanged are kept for the new render."
     )
-    assert asked.value.as_dict()["renders"] == [{"id": str(older.id), "revision": 99, "quality": "ultra", "progress": 35}]
+    assert asked.value.as_dict()["renders"] == [
+        {"id": str(older.id), "revision": 99, "quality": "ultra", "progress": 35}
+    ]
     assert starting.enqueued == []
     # Asked once: confirmed, the start goes on.
     started = asyncio.run(projects.start_render(_Db(), project, USER, quality="ultra"))
@@ -387,12 +410,23 @@ def test_an_agents_start_says_what_it_cancelled_and_what_is_kept():
 
 
 def test_the_frames_kept_from_the_replaced_render_are_said_by_scene_never_in_the_rate():
-    runs = [{"render": OLD, "revision": 99, "frames": [0, 60], "segments": 1, "pieces": [[0, 60]], "scenes": {"s01": 60}}]
+    runs = [
+        {"render": OLD, "revision": 99, "frames": [0, 60], "segments": 1, "pieces": [[0, 60]], "scenes": {"s01": 60}}
+    ]
     layout = SimpleNamespace(as_dict=lambda: {"pages": 4, "cpus": 8})
-    measured = render_preflight.measurement(layout, frames=240, seconds=120.0, frames_inherited=60, inherited=copy.deepcopy(runs))
+    measured = render_preflight.measurement(
+        layout, frames=240, seconds=120.0, frames_inherited=60, inherited=copy.deepcopy(runs)
+    )
     assert measured["frames_inherited"] == 60 and measured["frames_reused"] == 0
-    assert measured["inherited"] == [{"render": OLD, "revision": 99, "frames": [0, 60], "segments": 1, "scenes": {"s01": 60}}]
+    assert measured["inherited"] == [
+        {"render": OLD, "revision": 99, "frames": [0, 60], "segments": 1, "scenes": {"s01": 60}}
+    ]
     said = render_preflight.inherited_scenes(measured)
     assert said == f"revision 99, render `{OLD}`: s01 60 frames"
     # A render that took frames is no measure of its estimate's error.
-    assert render_history.estimate_error({"model": render_preflight.ESTIMATE_MODEL, "raw_seconds": 100}, {**measured, "total_seconds": 130}) is None
+    assert (
+        render_history.estimate_error(
+            {"model": render_preflight.ESTIMATE_MODEL, "raw_seconds": 100}, {**measured, "total_seconds": 130}
+        )
+        is None
+    )

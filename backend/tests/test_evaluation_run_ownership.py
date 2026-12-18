@@ -60,9 +60,7 @@ async def _stage_spy(monkeypatch, which: str) -> list:
     async def _noop_wake():
         return None
 
-    monkeypatch.setattr(
-        "app.services.orchestration_engine.notify_orchestration_wake", _noop_wake
-    )
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", _noop_wake)
     return staged
 
 
@@ -91,9 +89,7 @@ async def test_replay_stamps_the_staged_execution_as_run_owner(monkeypatch):
             s.add(original)
             await s.commit()
 
-            await evaluations_api.replay_run(
-                run_id=str(original.id), user=admin, db=s
-            )
+            await evaluations_api.replay_run(run_id=str(original.id), user=admin, db=s)
 
         assert len(staged) == 1
         async with sm() as s2:
@@ -130,9 +126,7 @@ async def test_execute_evaluation_runs_only_the_runs_it_owns(monkeypatch):
     async def _fake_execute_run(_db, run_id, **_kw):
         executed.append(run_id)
 
-    monkeypatch.setattr(
-        "app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run
-    )
+    monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run)
 
     sm, cleanup = await _make_db()
     try:
@@ -165,14 +159,16 @@ async def test_execute_evaluation_runs_only_the_runs_it_owns(monkeypatch):
             )
 
             await execute_evaluation(
-                s, str(evaluation.id), "manual", execution_a,
+                s,
+                str(evaluation.id),
+                "manual",
+                execution_a,
                 worker_id=NO_LEASE,
             )
 
         assert sorted(executed) == sorted([mine_id, legacy_id])
         assert theirs_id not in executed, (
-            "adopting another launch's pending run is what strands it when "
-            "this execution later dies"
+            "adopting another launch's pending run is what strands it when this execution later dies"
         )
     finally:
         await cleanup()
@@ -186,9 +182,7 @@ async def _rescore_fixture(sm, *, status, owner, completed_at=None):
     """One evaluation run in *status* owned by *owner*. Returns its id."""
     async with sm() as s:
         # Reusable within one database: some tests build two runs.
-        admin = (
-            await s.execute(select(User).where(User.email == "a@x.io"))
-        ).scalar_one_or_none() or await _admin(s)
+        admin = (await s.execute(select(User).where(User.email == "a@x.io"))).scalar_one_or_none() or await _admin(s)
         evaluation = Evaluation(name="Eval", family="STIX_BUNDLE")
         s.add(evaluation)
         await s.flush()
@@ -213,11 +207,17 @@ async def _rescore_fixture(sm, *, status, owner, completed_at=None):
     ("status", "owner", "expected_status", "skip_logged"),
     [
         pytest.param(
-            "completed", "later", "completed", False,
+            "completed",
+            "later",
+            "completed",
+            False,
             id="completed_by_a_later_execution",
         ),
         pytest.param(
-            "running", "later", "running", True,
+            "running",
+            "later",
+            "running",
+            True,
             id="still_running_under_a_later_execution",
         ),
         pytest.param("running", "abandoned", "failed", False, id="owned_by_the_abandoned"),
@@ -246,9 +246,7 @@ async def test_fail_rescore_runs_fails_only_what_the_abandoned_attempt_owns(
         with caplog.at_level("WARNING"):
             # The run had failed before the rescore: a status only the cleanup can
             # hand back, so a run it touched is told apart from one it left alone.
-            await _fail_rescore_runs(
-                [str(run_id)], attempt_a, "A was abandoned", {str(run_id): "failed"}
-            )
+            await _fail_rescore_runs([str(run_id)], attempt_a, "A was abandoned", {str(run_id): "failed"})
 
         async with sm() as s:
             after = await s.get(EvaluationRun, run_id)
@@ -290,9 +288,7 @@ async def test_fail_rescore_runs_never_overwrites_a_cancellation_and_is_idempote
     sm, cleanup = await _make_db()
     try:
         run_id, _ = await _rescore_fixture(sm, status="cancelled", owner=attempt_a)
-        await _fail_rescore_runs(
-            [str(run_id)], attempt_a, "abandoned", {str(run_id): "completed"}
-        )
+        await _fail_rescore_runs([str(run_id)], attempt_a, "abandoned", {str(run_id): "completed"})
         async with sm() as s:
             assert (await s.get(EvaluationRun, run_id)).status == "cancelled"
 
@@ -330,9 +326,7 @@ async def test_a_superseded_rescore_never_writes_over_the_one_that_took_its_run(
         monkeypatch.setattr("app.core.database.async_session", sm)
         monkeypatch.setattr(ee, "rescore_run", _taken_over_then_fails)
 
-        await ee._rescore_run_with_own_session(
-            str(run_id), previous_status="completed", execution_id=first
-        )
+        await ee._rescore_run_with_own_session(str(run_id), previous_status="completed", execution_id=first)
 
         async with sm() as s:
             after = await s.get(EvaluationRun, run_id)
@@ -355,9 +349,7 @@ async def test_an_abandoned_rescore_hands_its_runs_back_their_status(previous_st
     sm, cleanup = await _make_db()
     try:
         run_id, _ = await _rescore_fixture(sm, status="running", owner=attempt)
-        await _fail_rescore_runs(
-            [str(run_id)], attempt, "abandoned", {str(run_id): previous_status}
-        )
+        await _fail_rescore_runs([str(run_id)], attempt, "abandoned", {str(run_id): previous_status})
         async with sm() as s:
             after = await s.get(EvaluationRun, run_id)
             assert (after.status, after.error, after.rescore_error) == (
@@ -373,9 +365,7 @@ async def test_an_abandoned_rescore_hands_its_runs_back_their_status(previous_st
 # The twin path: an abandoned launch never fails runs a later launch owns.
 
 
-async def test_fail_active_runs_fails_only_what_the_abandoned_launch_owns(
-    monkeypatch, caplog
-):
+async def test_fail_active_runs_fails_only_what_the_abandoned_launch_owns(monkeypatch, caplog):
     """An abandoned launch's cleanup fails its own and unowned runs, never a later
     launch's pending or running ones.
 
@@ -389,17 +379,15 @@ async def test_fail_active_runs_fails_only_what_the_abandoned_launch_owns(
     launch_a, launch_b = uuid.uuid4(), uuid.uuid4()
     sm, cleanup = await _make_db()
     try:
-        eval_id, (b_pending, b_running, a_running, a_pending, legacy) = (
-            await _active_runs_fixture(
-                sm,
-                [
-                    ("pending", launch_b, {}),
-                    ("running", launch_b, {}),
-                    ("running", launch_a, {}),
-                    ("pending", launch_a, {}),
-                    ("running", None, {}),
-                ],
-            )
+        eval_id, (b_pending, b_running, a_running, a_pending, legacy) = await _active_runs_fixture(
+            sm,
+            [
+                ("pending", launch_b, {}),
+                ("running", launch_b, {}),
+                ("running", launch_a, {}),
+                ("pending", launch_a, {}),
+                ("running", None, {}),
+            ],
         )
         with caplog.at_level("WARNING"):
             await _fail_active_runs(str(eval_id), launch_a, "A was abandoned")
@@ -451,9 +439,7 @@ async def test_fail_active_runs_stamps_completion_timing_exactly_as_before(
             with_timing = await s.get(EvaluationRun, timed)
             assert with_timing.completed_at is not None
             expected = (with_timing.completed_at - started).total_seconds()
-            assert with_timing.duration_seconds == pytest.approx(
-                round(expected, 2), abs=0.01
-            )
+            assert with_timing.duration_seconds == pytest.approx(round(expected, 2), abs=0.01)
             assert with_timing.duration_seconds > (before - started).total_seconds() - 1
 
             no_timing = await s.get(EvaluationRun, untimed)
@@ -523,9 +509,7 @@ async def test_fail_active_runs_leaves_a_run_being_rescored_alone(monkeypatch):
             assert after_rescore.duration_seconds == 30.0
             assert after_rescore.completed_at is not None
 
-            assert after_fresh.status == "failed", (
-                "a run whose original execution never finished is still swept"
-            )
+            assert after_fresh.status == "failed", "a run whose original execution never finished is still swept"
             assert after_fresh.completed_at is not None
     finally:
         await cleanup()
@@ -637,13 +621,17 @@ async def test_rerun_full_stamps_the_staged_execution_on_every_new_run(monkeypat
         assert len(staged) == 1
         async with sm() as s2:
             fresh = (
-                await s2.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == evaluation.id,
-                        EvaluationRun.id != baseline.id,
+                (
+                    await s2.execute(
+                        select(EvaluationRun).where(
+                            EvaluationRun.evaluation_id == evaluation.id,
+                            EvaluationRun.id != baseline.id,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert fresh
             assert all(r.owner_execution_id == staged[0].id for r in fresh)
     finally:
@@ -665,9 +653,7 @@ async def test_scheduled_evaluation_stamps_ownership_on_every_run(monkeypatch):
     async def _noop_wake():
         return None
 
-    monkeypatch.setattr(
-        "app.services.orchestration_engine.notify_orchestration_wake", _noop_wake
-    )
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", _noop_wake)
 
     sm, cleanup = await _make_db_full()
     try:
@@ -695,19 +681,15 @@ async def test_scheduled_evaluation_stamps_ownership_on_every_run(monkeypatch):
 
         async with sm() as s2:
             execution = (
-                await s2.execute(
-                    select(OrchestrationExecution).where(
-                        OrchestrationExecution.adapter == "evaluation"
-                    )
-                )
-            ).scalars().one()
+                (await s2.execute(select(OrchestrationExecution).where(OrchestrationExecution.adapter == "evaluation")))
+                .scalars()
+                .one()
+            )
             runs = (
-                await s2.execute(
-                    select(EvaluationRun).where(
-                        EvaluationRun.evaluation_id == evaluation.id
-                    )
-                )
-            ).scalars().all()
+                (await s2.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation.id)))
+                .scalars()
+                .all()
+            )
             assert runs
             assert all(r.owner_execution_id == execution.id for r in runs)
     finally:
@@ -735,28 +717,30 @@ async def test_unowned_pending_runs_are_claimed_exclusively(monkeypatch):
         async def _fake_execute_run(_db, run_id, **_kw):
             dispatched.append((current["id"], run_id))
 
-        monkeypatch.setattr(
-            "app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run
-        )
+        monkeypatch.setattr("app.services.evaluation_engine.execute_evaluation_run", _fake_execute_run)
 
         # A runs first and claims the unowned row.
         current["id"] = execution_a
         async with sm() as s:
             await execute_evaluation(
-                s, str(eval_id), "manual", execution_a,
+                s,
+                str(eval_id),
+                "manual",
+                execution_a,
                 worker_id=NO_LEASE,
             )
         # B follows: the row is no longer NULL, so its claim matches nothing.
         current["id"] = execution_b
         async with sm() as s:
             await execute_evaluation(
-                s, str(eval_id), "manual", execution_b,
+                s,
+                str(eval_id),
+                "manual",
+                execution_b,
                 worker_id=NO_LEASE,
             )
 
-        assert dispatched == [(execution_a, str(legacy))], (
-            "a legacy run must be dispatched by exactly one execution"
-        )
+        assert dispatched == [(execution_a, str(legacy))], "a legacy run must be dispatched by exactly one execution"
         async with sm() as s:
             assert (await s.get(EvaluationRun, legacy)).owner_execution_id == execution_a
     finally:

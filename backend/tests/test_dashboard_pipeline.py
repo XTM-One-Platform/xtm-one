@@ -20,7 +20,11 @@ from app.services.dashboard_sources import answer_data
 STEPS = TypeAdapter(list[Step])
 
 ROWS = {
-    "columns": [{"key": "name", "label": "Name"}, {"key": "sev", "label": "Severity"}, {"key": "score", "label": "Score"}],
+    "columns": [
+        {"key": "name", "label": "Name"},
+        {"key": "sev", "label": "Severity"},
+        {"key": "score", "label": "Score"},
+    ],
     "rows": [
         {"name": "VPN gateway", "sev": "critical", "score": "9.8"},
         {"name": "Mail relay", "sev": "high", "score": "7.5"},
@@ -91,11 +95,13 @@ def test_top_and_stats_change_the_shape():
 
 def test_a_distribution_and_a_series_take_the_steps_that_fit_them():
     distribution = {"items": [{"label": "a", "value": 3}, {"label": "b", "value": 9}, {"label": "c", "value": 1}]}
-    assert run([{"op": "sort", "field": "value", "order": "desc"}, {"op": "head", "count": 2}], "distribution", distribution)[1] == {
-        "items": [{"label": "b", "value": 9.0}, {"label": "a", "value": 3.0}]
-    }
+    assert run(
+        [{"op": "sort", "field": "value", "order": "desc"}, {"op": "head", "count": 2}], "distribution", distribution
+    )[1] == {"items": [{"label": "b", "value": 9.0}, {"label": "a", "value": 3.0}]}
     series = {"series": [{"name": "Findings", "points": [{"x": "2026-10-01", "y": 5}, {"x": "2026-10-08", "y": 7}]}]}
-    assert run([{"op": "tail", "count": 1}], "series", series)[1]["series"][0]["points"] == [{"x": "2026-10-08", "y": 7.0}]
+    assert run([{"op": "tail", "count": 1}], "series", series)[1]["series"][0]["points"] == [
+        {"x": "2026-10-08", "y": 7.0}
+    ]
     assert run([{"op": "stats", "agg": "last"}], "series", series) == ("number", {"value": 7.0, "change": None})
 
 
@@ -146,14 +152,23 @@ def test_steps_are_closed_and_bounded():
             {"text": "Start with LockBit.\n\nThen the campaigns."},
         ),
         (" 42 ", "number", None, {"value": 42.0, "change": None}),
-        ('```json\n{"response": {"open": 37, "change": -5}}\n```', "number", "response.open", {"value": 37.0, "change": None}),
+        (
+            '```json\n{"response": {"open": 37, "change": -5}}\n```',
+            "number",
+            "response.open",
+            {"value": 37.0, "change": None},
+        ),
         ('{"value": 37, "change": -5}', "number", None, {"value": 37.0, "change": -5.0}),
         ('[{"label": "High", "value": 3}]', "distribution", None, {"items": [{"label": "High", "value": 3.0}]}),
         (
             '{"r": [{"host": "a", "cve": "CVE-1"}]}',
             "rows",
             "r",
-            {"columns": [{"key": "host", "label": "host"}, {"key": "cve", "label": "cve"}], "rows": [{"host": "a", "cve": "CVE-1"}], "total": None},
+            {
+                "columns": [{"key": "host", "label": "host"}, {"key": "cve", "label": "cve"}],
+                "rows": [{"host": "a", "cve": "CVE-1"}],
+                "total": None,
+            },
         ),
         ('{"a": {"b": ["x", "y"]}}', "text", "a.b.1", {"text": "y"}),
         ('Label line\n{"open": 37, "closed": 12}\nThanks.', "number", "open", {"value": 37.0, "change": None}),
@@ -202,11 +217,23 @@ def test_every_source_type_validates():
     definition = validate_definition(
         _definition(
             {
-                "top": {"type": "derived", "options": {"extends": "base", "steps": [{"op": "top", "field": "sev"}], "refresh": "5m"}},
+                "top": {
+                    "type": "derived",
+                    "options": {"extends": "base", "steps": [{"op": "top", "field": "sev"}], "refresh": "5m"},
+                },
                 "base": BASE,
-                "kev": {"type": "assignment", "options": {"assignment_id": AID, "shape": "number", "path": "response.kev"}},
-                "q": {"type": "ask", "options": {"agent_id": AID, "question": "How many open findings?", "shape": "number"}},
-                "var": {"type": "variable", "options": {"variable_id": AID, "refreshType": "interval", "refresh": "1h"}},
+                "kev": {
+                    "type": "assignment",
+                    "options": {"assignment_id": AID, "shape": "number", "path": "response.kev"},
+                },
+                "q": {
+                    "type": "ask",
+                    "options": {"agent_id": AID, "question": "How many open findings?", "shape": "number"},
+                },
+                "var": {
+                    "type": "variable",
+                    "options": {"variable_id": AID, "refreshType": "interval", "refresh": "1h"},
+                },
             }
         )
     )
@@ -219,7 +246,10 @@ def test_every_source_type_validates():
     [
         ({"d": {"type": "derived", "options": {"extends": "ghost"}}}, "extends names no data source 'ghost'"),
         (
-            {"a": {"type": "derived", "options": {"extends": "b"}}, "b": {"type": "derived", "options": {"extends": "a"}}},
+            {
+                "a": {"type": "derived", "options": {"extends": "b"}},
+                "b": {"type": "derived", "options": {"extends": "a"}},
+            },
             "its chain comes back",
         ),
         (

@@ -55,9 +55,7 @@ async def peek_platform_settings(db: AsyncSession) -> PlatformSettings | None:
     that has not bootstrapped the singleton yet has no acceptance either way).
     """
     result = await db.execute(
-        select(PlatformSettings)
-        .order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc())
-        .limit(1)
+        select(PlatformSettings).order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc()).limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -115,20 +113,14 @@ async def get_platform_settings(db: AsyncSession) -> PlatformSettings:
     would silently discard it.
     """
     singleton_query = (
-        select(PlatformSettings)
-        .order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc())
-        .limit(1)
+        select(PlatformSettings).order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc()).limit(1)
     )
     result = await db.execute(singleton_query)
     ps = result.scalar_one_or_none()
     if ps is None:
         forced_id = configured_platform_id()
         seed = _seed_tool_approvals()
-        ps = (
-            PlatformSettings(id=forced_id, **seed)
-            if forced_id
-            else PlatformSettings(**seed)
-        )
+        ps = PlatformSettings(id=forced_id, **seed) if forced_id else PlatformSettings(**seed)
         try:
             async with db.begin_nested():
                 db.add(ps)

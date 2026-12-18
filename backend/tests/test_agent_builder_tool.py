@@ -62,6 +62,7 @@ def version_history(monkeypatch):
     monkeypatch.setattr(versioning, "versioned_agent_values", lambda _agent: {})
     return spy
 
+
 # ---------------------------------------------------------------------------
 # Permission-gate helpers
 #
@@ -170,8 +171,8 @@ class _DedicatedToolSession:
             integration_allowed_tools=None,
             integration_element_bindings=None,
         )
-        self.agent.prune_orphaned_knowledge_base_permissions = (
-            lambda a=self.agent: Agent.prune_orphaned_knowledge_base_permissions(a)
+        self.agent.prune_orphaned_knowledge_base_permissions = lambda a=self.agent: (
+            Agent.prune_orphaned_knowledge_base_permissions(a)
         )
         # update_agent now also calls ``prune_orphaned_integration_scopes()``
         # whenever an integration binding changes (parity with REST). The real
@@ -344,9 +345,7 @@ class _CreateKBDedicatedSession:
         self.rollbacks += 1
 
 
-def _assert_kb_lookup_filters_by_user_and_name(
-    statement, *, expected_user_id: uuid.UUID, expected_name: str
-) -> None:
+def _assert_kb_lookup_filters_by_user_and_name(statement, *, expected_user_id: uuid.UUID, expected_name: str) -> None:
     """Assert a recorded `_CreateKBDedicatedSession.execute` statement
     filters the KB lookup by *both* ``user_id`` and ``name``.
 
@@ -357,12 +356,10 @@ def _assert_kb_lookup_filters_by_user_and_name(
     """
     bind_values = _extract_bind_values(statement)
     assert expected_user_id in bind_values, (
-        f"KB lookup statement is missing the user_id={expected_user_id} "
-        f"predicate; observed bind values: {bind_values}"
+        f"KB lookup statement is missing the user_id={expected_user_id} predicate; observed bind values: {bind_values}"
     )
     assert expected_name in bind_values, (
-        f"KB lookup statement is missing the name={expected_name!r} "
-        f"predicate; observed bind values: {bind_values}"
+        f"KB lookup statement is missing the name={expected_name!r} predicate; observed bind values: {bind_values}"
     )
 
 
@@ -386,22 +383,16 @@ def _assert_kb_lookup_is_deterministic(statement) -> None:
     lower_sql = compiled_sql.lower()
 
     assert "limit 1" in lower_sql, (
-        f"KB lookup statement must apply LIMIT 1 to avoid scanning all "
-        f"duplicate rows; compiled SQL: {compiled_sql}"
+        f"KB lookup statement must apply LIMIT 1 to avoid scanning all duplicate rows; compiled SQL: {compiled_sql}"
     )
 
-    assert "order by" in lower_sql, (
-        f"KB lookup statement is missing an ORDER BY clause; "
-        f"compiled SQL: {compiled_sql}"
-    )
+    assert "order by" in lower_sql, f"KB lookup statement is missing an ORDER BY clause; compiled SQL: {compiled_sql}"
     order_by_section = lower_sql.split("order by", 1)[1].split("limit", 1)[0]
     assert "knowledge_bases.created_at" in order_by_section, (
-        f"KB lookup statement is missing the ``created_at`` ORDER BY clause; "
-        f"compiled SQL: {compiled_sql}"
+        f"KB lookup statement is missing the ``created_at`` ORDER BY clause; compiled SQL: {compiled_sql}"
     )
     assert "knowledge_bases.id" in order_by_section, (
-        f"KB lookup statement is missing the ``id`` ORDER BY tie-breaker; "
-        f"compiled SQL: {compiled_sql}"
+        f"KB lookup statement is missing the ``id`` ORDER BY tie-breaker; compiled SQL: {compiled_sql}"
     )
 
 
@@ -479,15 +470,11 @@ async def test_update_agent_uses_dedicated_session_for_parallel_calls(monkeypatc
 
     assert len(results) == 4
     assert all(not result.is_error for result in results)
-    assert {result.content for result in results} == {
-        f"Agent **Agent {i}** updated: name." for i in range(4)
-    }
+    assert {result.content for result in results} == {f"Agent **Agent {i}** updated: name." for i in range(4)}
     assert len(created_sessions) == 4
     assert sum(session.commits for session in created_sessions) == 4
     assert all(session.closed for session in created_sessions)
-    assert {session.agent.name for session in created_sessions} == {
-        f"Agent {i}" for i in range(4)
-    }
+    assert {session.agent.name for session in created_sessions} == {f"Agent {i}" for i in range(4)}
     # Verify the permission gate was consulted exactly once per call with the
     # caller's user_id and the targeted agent_id. The security check moved
     # from a ``WHERE Agent.user_id = ?`` clause into the dedicated helper
@@ -501,9 +488,7 @@ async def test_update_agent_uses_dedicated_session_for_parallel_calls(monkeypatc
     observed_actions = set()
     for session in created_sessions:
         gate_calls = session.writable_agent_calls
-        assert len(gate_calls) == 1, (
-            "the update tool must check the write gate exactly once per call"
-        )
+        assert len(gate_calls) == 1, "the update tool must check the write gate exactly once per call"
         observed_agent_ids.add(gate_calls[0]["agent_uuid"])
         observed_user_ids.add(gate_calls[0]["uid"])
         observed_actions.add(gate_calls[0]["action"])
@@ -543,9 +528,7 @@ async def test_update_agent_returns_friendly_error_when_commit_fails(monkeypatch
     )
 
     assert result.is_error
-    assert (
-        result.content == f"Failed to update agent `{agent_id}`. Please try again."
-    )
+    assert result.content == f"Failed to update agent `{agent_id}`. Please try again."
     assert len(created_sessions) == 1
     assert created_sessions[0].commits == 0
     assert created_sessions[0].rollbacks == 1
@@ -696,9 +679,7 @@ async def test_update_agent_clears_bindings_with_sentinel(monkeypatch):
         ),
     ],
 )
-async def test_update_agent_reports_skill_package_resource_changes(
-    monkeypatch, changes_kwargs, expected, unexpected
-):
+async def test_update_agent_reports_skill_package_resource_changes(monkeypatch, changes_kwargs, expected, unexpected):
     """The tool result must tell the caller what the skill bindings dragged along."""
     from app.services import skill_package_bindings as skill_package_bindings_module
     from app.services.skill_package_bindings import SkillPackageBindingChanges
@@ -735,9 +716,7 @@ async def test_update_agent_reports_skill_package_resource_changes(
     async def _skip_visibility_gate(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(
-        agent_bindings, "validate_personal_agent_bindings", _skip_visibility_gate
-    )
+    monkeypatch.setattr(agent_bindings, "validate_personal_agent_bindings", _skip_visibility_gate)
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
     result = await executor.execute_tool(
@@ -868,9 +847,7 @@ async def test_update_agent_canonicalises_integration_binding_provider_key(monke
     async def _ok_personal_bindings(*_a, **_k):
         return None
 
-    monkeypatch.setattr(
-        _agent_bindings_module, "validate_personal_agent_bindings", _ok_personal_bindings
-    )
+    monkeypatch.setattr(_agent_bindings_module, "validate_personal_agent_bindings", _ok_personal_bindings)
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
     result = await executor.execute_tool(
@@ -1239,12 +1216,8 @@ async def test_update_agent_rejects_model_not_in_available_models(monkeypatch):
     assert "not in any configured provider's available models" in result.content
     # The valid catalog is surfaced so the LLM can self-correct.
     assert "claude-sonnet-4-6" in result.content
-    assert created_sessions[0].agent.llm_model is None, (
-        "a rejected model id must never be persisted on the agent"
-    )
-    assert created_sessions[0].commits == 0, (
-        "a rejected update must not commit"
-    )
+    assert created_sessions[0].agent.llm_model is None, "a rejected model id must never be persisted on the agent"
+    assert created_sessions[0].commits == 0, "a rejected update must not commit"
 
 
 @pytest.mark.asyncio
@@ -1262,9 +1235,7 @@ async def test_update_agent_none_sentinel_bypasses_model_gate(monkeypatch):
         return session
 
     async def _exploding_gate(_db, model, **_kwargs):
-        raise AssertionError(
-            f"model gate must not be invoked for the 'none' sentinel, got {model!r}"
-        )
+        raise AssertionError(f"model gate must not be invoked for the 'none' sentinel, got {model!r}")
 
     monkeypatch.setattr(database, "async_session", _session_factory)
     monkeypatch.setattr(
@@ -1522,9 +1493,7 @@ async def test_add_assignment_invalid_cron_returns_single_prefixed_error(monkeyp
             None,
         )
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_writable_agent_for_builder", _fake_gate
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _fake_gate)
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
     result = await executor.execute_tool(
@@ -1812,8 +1781,7 @@ async def test_get_assignment_surfaces_all_settings(monkeypatch):
     [
         (
             {"cron": "0 7 * * *", "timezone": "Europe/Paris"},
-            "Next run: 2026-10-31T07:00:00+01:00 (Europe/Paris), "
-            "2026-10-31T06:00:00+00:00 UTC",
+            "Next run: 2026-10-31T07:00:00+01:00 (Europe/Paris), 2026-10-31T06:00:00+00:00 UTC",
             None,
         ),
         (
@@ -1823,9 +1791,7 @@ async def test_get_assignment_surfaces_all_settings(monkeypatch):
         ),
     ],
 )
-async def test_get_assignment_shows_the_next_run_in_the_zone_and_utc(
-    monkeypatch, config, expected, warning
-):
+async def test_get_assignment_shows_the_next_run_in_the_zone_and_utc(monkeypatch, config, expected, warning):
     """A schedule's next fire is shown in ``trigger_config.timezone`` and UTC,
     and an unknown zone says it was read as UTC."""
     shared_db = _SharedSession()
@@ -2089,15 +2055,11 @@ async def test_update_assignment_uses_dedicated_session_for_parallel_calls(monke
 
     assert len(results) == 4
     assert all(not result.is_error for result in results)
-    assert {result.content for result in results} == {
-        f"Assignment **Assignment {i}** updated: name." for i in range(4)
-    }
+    assert {result.content for result in results} == {f"Assignment **Assignment {i}** updated: name." for i in range(4)}
     assert len(created_sessions) == 4
     assert sum(session.commits for session in created_sessions) == 4
     assert all(session.closed for session in created_sessions)
-    assert {assignment.name for assignment in assignments.values()} == {
-        f"Assignment {i}" for i in range(4)
-    }
+    assert {assignment.name for assignment in assignments.values()} == {f"Assignment {i}" for i in range(4)}
 
 
 @pytest.mark.asyncio
@@ -2173,9 +2135,7 @@ def _make_update_assignment_env(monkeypatch, assignment: SimpleNamespace):
     "raw,expected",
     [("true", True), ("false", False), ("inherit", None), ("INHERIT", None)],
 )
-async def test_update_assignment_sets_human_in_the_loop_toggle(
-    monkeypatch, raw, expected
-):
+async def test_update_assignment_sets_human_in_the_loop_toggle(monkeypatch, raw, expected):
     """``update_assignment`` exposes the human-in-the-loop ON/OFF boolean (not
     just its prompt override). 'inherit' (any case) clears it back to NULL so
     it inherits from the parent agent. Previously the toggle was unsettable through
@@ -2191,9 +2151,7 @@ async def test_update_assignment_sets_human_in_the_loop_toggle(
         human_in_the_loop=True,
         user_id=uuid.uuid4(),
     )
-    executor, _user_id, created_sessions = _make_update_assignment_env(
-        monkeypatch, assignment
-    )
+    executor, _user_id, created_sessions = _make_update_assignment_env(monkeypatch, assignment)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -2237,9 +2195,7 @@ async def test_update_assignment_sets_all_behavioural_settings(monkeypatch):
         timeout_seconds=300,
         user_id=uuid.uuid4(),
     )
-    executor, _user_id, created_sessions = _make_update_assignment_env(
-        monkeypatch, assignment
-    )
+    executor, _user_id, created_sessions = _make_update_assignment_env(monkeypatch, assignment)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -2291,9 +2247,7 @@ async def test_update_assignment_accepts_native_bool_and_int(monkeypatch):
         max_iterations=15,
         user_id=uuid.uuid4(),
     )
-    executor, _user_id, created_sessions = _make_update_assignment_env(
-        monkeypatch, assignment
-    )
+    executor, _user_id, created_sessions = _make_update_assignment_env(monkeypatch, assignment)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -2336,9 +2290,7 @@ async def test_update_assignment_max_iterations_inherit_clears(monkeypatch, sent
         max_iterations=40,  # an existing explicit override
         user_id=uuid.uuid4(),
     )
-    executor, _user_id, created_sessions = _make_update_assignment_env(
-        monkeypatch, assignment
-    )
+    executor, _user_id, created_sessions = _make_update_assignment_env(monkeypatch, assignment)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -2369,9 +2321,7 @@ async def test_update_assignment_max_iterations_inherit_clears(monkeypatch, sent
         ({"max_retries": "abc"}, "max_retries"),
     ],
 )
-async def test_update_assignment_rejects_invalid_setting(
-    monkeypatch, arguments, needle
-):
+async def test_update_assignment_rejects_invalid_setting(monkeypatch, arguments, needle):
     """Invalid booleans/integers return an actionable error and never commit."""
     assignment = SimpleNamespace(
         id=uuid.uuid4(),
@@ -2388,9 +2338,7 @@ async def test_update_assignment_rejects_invalid_setting(
         timeout_seconds=300,
         user_id=uuid.uuid4(),
     )
-    executor, _user_id, created_sessions = _make_update_assignment_env(
-        monkeypatch, assignment
-    )
+    executor, _user_id, created_sessions = _make_update_assignment_env(monkeypatch, assignment)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -2415,9 +2363,7 @@ async def test_update_assignment_rejects_invalid_setting(
         ({"name": 1}, "name"),
     ],
 )
-async def test_update_assignment_rejects_non_string_field(
-    monkeypatch, arguments, needle
-):
+async def test_update_assignment_rejects_non_string_field(monkeypatch, arguments, needle):
     """update_assignment type-guards its string fields before any .strip()/.lower():
     a native non-string (tool kwargs forwarded verbatim) returns an actionable
     '... must be a string.' instead of crashing with AttributeError, and never
@@ -2432,9 +2378,7 @@ async def test_update_assignment_rejects_non_string_field(
         enabled=True,
         user_id=uuid.uuid4(),
     )
-    executor, _user_id, created_sessions = _make_update_assignment_env(
-        monkeypatch, assignment
-    )
+    executor, _user_id, created_sessions = _make_update_assignment_env(monkeypatch, assignment)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -2463,9 +2407,7 @@ async def test_update_assignment_normalizes_delay(monkeypatch):
         enabled=True,
         user_id=uuid.uuid4(),
     )
-    executor, _user_id, _created_sessions = _make_update_assignment_env(
-        monkeypatch, assignment
-    )
+    executor, _user_id, _created_sessions = _make_update_assignment_env(monkeypatch, assignment)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -2490,9 +2432,7 @@ async def test_update_assignment_normalizes_delay(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("raw", ["null", "[]", "3", '"manual"'])
-async def test_update_assignment_refuses_a_trigger_config_that_is_not_an_object(
-    monkeypatch, raw
-):
+async def test_update_assignment_refuses_a_trigger_config_that_is_not_an_object(monkeypatch, raw):
     """``trigger_config`` is a NOT NULL object column. ``"null"`` is valid
     JSON for ``None``, which SQLAlchemy writes as the JSON literal ``null``: the
     commit succeeds and every later read of the assignment fails to serialize.
@@ -2507,9 +2447,7 @@ async def test_update_assignment_refuses_a_trigger_config_that_is_not_an_object(
         enabled=True,
         user_id=uuid.uuid4(),
     )
-    executor, _user_id, created_sessions = _make_update_assignment_env(
-        monkeypatch, assignment
-    )
+    executor, _user_id, created_sessions = _make_update_assignment_env(monkeypatch, assignment)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -2559,20 +2497,35 @@ def _stored_assignment(trigger_type: str, trigger_config: dict) -> SimpleNamespa
     ("stored_type", "stored_config", "arguments", "expected"),
     [
         # A new cron on a stored schedule.
-        ("schedule", {"cron": "0 9 * * 1"}, {"trigger_config": '{"cron": "*/15 * * 1"}'},
-         "Invalid cron expression '*/15 * * 1'"),
-        ("schedule", {"cron": "0 9 * * 1"}, {"trigger_config": '{"cron": ""}'},
-         "non-empty 'cron' expression in trigger_config, got ''"),
+        (
+            "schedule",
+            {"cron": "0 9 * * 1"},
+            {"trigger_config": '{"cron": "*/15 * * 1"}'},
+            "Invalid cron expression '*/15 * * 1'",
+        ),
+        (
+            "schedule",
+            {"cron": "0 9 * * 1"},
+            {"trigger_config": '{"cron": ""}'},
+            "non-empty 'cron' expression in trigger_config, got ''",
+        ),
         ("schedule", {"cron": "0 9 * * 1"}, {"trigger_config": '{"cron": 42}'}, "got 42"),
         # A new config without a cron: the scheduler would never run it.
-        ("schedule", {"cron": "0 9 * * 1"}, {"trigger_config": '{"timezone": "UTC"}'},
-         "non-empty 'cron' expression in trigger_config."),
+        (
+            "schedule",
+            {"cron": "0 9 * * 1"},
+            {"trigger_config": '{"timezone": "UTC"}'},
+            "non-empty 'cron' expression in trigger_config.",
+        ),
         # Switching to schedule with a bad config in the same call.
-        ("manual", {}, {"trigger_type": "schedule", "trigger_config": '{"cron": "nope"}'},
-         "Invalid cron expression 'nope'"),
+        (
+            "manual",
+            {},
+            {"trigger_type": "schedule", "trigger_config": '{"cron": "nope"}'},
+            "Invalid cron expression 'nope'",
+        ),
         # Switching to schedule keeps the stored config, which is checked too.
-        ("manual", {"cron": "*/15 * * 1"}, {"trigger_type": "schedule"},
-         "Invalid cron expression '*/15 * * 1'"),
+        ("manual", {"cron": "*/15 * * 1"}, {"trigger_type": "schedule"}, "Invalid cron expression '*/15 * * 1'"),
         ("manual", {}, {"trigger_type": "schedule"}, "non-empty 'cron' expression"),
     ],
 )
@@ -2625,10 +2578,14 @@ async def test_update_assignment_refusal_never_echoes_a_stored_webhook_secret(mo
 @pytest.mark.parametrize(
     ("stored_type", "stored_config", "arguments", "saved_type", "saved_cron"),
     [
-        ("manual", {}, {"trigger_type": "schedule", "trigger_config": '{"cron": "0 9 * * 1-5"}'},
-         "schedule", "0 9 * * 1-5"),
-        ("schedule", {"cron": "0 9 * * 1"}, {"trigger_config": '{"cron": "30 6 * * *"}'},
-         "schedule", "30 6 * * *"),
+        (
+            "manual",
+            {},
+            {"trigger_type": "schedule", "trigger_config": '{"cron": "0 9 * * 1-5"}'},
+            "schedule",
+            "0 9 * * 1-5",
+        ),
+        ("schedule", {"cron": "0 9 * * 1"}, {"trigger_config": '{"cron": "30 6 * * *"}'}, "schedule", "30 6 * * *"),
         # Switching to schedule alone is fine when the stored cron is valid.
         ("manual", {"cron": "0 9 * * 1"}, {"trigger_type": "schedule"}, "schedule", "0 9 * * 1"),
     ],
@@ -2744,9 +2701,7 @@ def test_optional_arg_parsers_accept_native_json_types():
     assert prov2 is True and float_err and "integer" in float_err
 
     # An out-of-range native int is reported, not silently skipped.
-    _v3, range_err, prov3 = _parse_optional_int_arg(
-        0, "max_iterations", minimum=1, maximum=100
-    )
+    _v3, range_err, prov3 = _parse_optional_int_arg(0, "max_iterations", minimum=1, maximum=100)
     assert prov3 is True and range_err and "at least 1" in range_err
 
 
@@ -2755,9 +2710,7 @@ def test_update_assignment_schema_documents_native_types():
     now accepts (boolean for the toggles, integer for the limits) alongside the
     string forms, so strict clients / validators don't reject valid inputs."""
     tools, _executor = build_agent_builder_tool(_SharedSession(), str(uuid.uuid4()))
-    props = next(t for t in tools if t.name == "update_assignment").input_schema[
-        "properties"
-    ]
+    props = next(t for t in tools if t.name == "update_assignment").input_schema["properties"]
 
     for field in (
         "enabled",
@@ -2770,15 +2723,11 @@ def test_update_assignment_schema_documents_native_types():
         "retry_on_failure",
     ):
         types = props[field]["type"]
-        assert "string" in types and "boolean" in types, (
-            f"{field} must accept string + boolean: {types!r}"
-        )
+        assert "string" in types and "boolean" in types, f"{field} must accept string + boolean: {types!r}"
 
     for field in ("max_retries", "max_iterations", "timeout_seconds"):
         types = props[field]["type"]
-        assert "string" in types and "integer" in types, (
-            f"{field} must accept string + integer: {types!r}"
-        )
+        assert "string" in types and "integer" in types, f"{field} must accept string + integer: {types!r}"
 
 
 def test_update_assignment_schema_documents_the_inherit_value():
@@ -2788,9 +2737,7 @@ def test_update_assignment_schema_documents_the_inherit_value():
 
     tools, _executor = build_agent_builder_tool(_SharedSession(), str(uuid.uuid4()))
     update_tool = next(t for t in tools if t.name == "update_assignment")
-    hitl_desc = update_tool.input_schema["properties"]["human_in_the_loop"][
-        "description"
-    ]
+    hitl_desc = update_tool.input_schema["properties"]["human_in_the_loop"]["description"]
     assert f"'{INHERIT_VALUE}'" in hitl_desc, hitl_desc
 
 
@@ -2885,10 +2832,7 @@ async def test_update_assignment_commit_failure_returns_friendly_error(monkeypat
     )
 
     assert result.is_error
-    assert (
-        result.content
-        == f"Failed to update assignment `{assignment_id}`. Please try again."
-    )
+    assert result.content == f"Failed to update assignment `{assignment_id}`. Please try again."
     assert len(created_sessions) == 1
     assert created_sessions[0].commits == 0
     assert created_sessions[0].rollbacks == 1
@@ -2942,10 +2886,7 @@ async def test_delete_assignment_commit_failure_returns_friendly_error(monkeypat
     )
 
     assert result.is_error
-    assert (
-        result.content
-        == f"Failed to delete assignment `{assignment_id}`. Please try again."
-    )
+    assert result.content == f"Failed to delete assignment `{assignment_id}`. Please try again."
     assert len(created_sessions) == 1
     session = created_sessions[0]
     assert session.commits == 0
@@ -2953,9 +2894,7 @@ async def test_delete_assignment_commit_failure_returns_friendly_error(monkeypat
     assert session.closed
     # The DELETE was issued via ``await _db.delete(...)`` before commit
     # failed — verify by inspecting the recorded operations.
-    assert any(
-        op[0] == "delete" for op in session.executed_statements if isinstance(op, tuple)
-    )
+    assert any(op[0] == "delete" for op in session.executed_statements if isinstance(op, tuple))
 
 
 def _deletable_agent(agent_id: uuid.UUID, name: str, uid: uuid.UUID) -> SimpleNamespace:
@@ -3036,10 +2975,7 @@ async def test_delete_agent_commit_failure_returns_friendly_error(monkeypatch):
     )
 
     assert result.is_error
-    assert (
-        result.content
-        == f"Failed to delete agent `{agent_id}`. Please try again."
-    )
+    assert result.content == f"Failed to delete agent `{agent_id}`. Please try again."
     assert len(created_sessions) == 1
     session = created_sessions[0]
     assert session.commits == 0
@@ -3048,9 +2984,7 @@ async def test_delete_agent_commit_failure_returns_friendly_error(monkeypatch):
     # Both the bulk Assignment DELETE (via ``execute(sa_delete(...))``)
     # and the ``await _db.delete(agent)`` should have been recorded
     # before the commit raised.
-    assert any(
-        op[0] == "delete" for op in session.executed_statements if isinstance(op, tuple)
-    )
+    assert any(op[0] == "delete" for op in session.executed_statements if isinstance(op, tuple))
 
 
 class _FakeOrig:
@@ -3097,14 +3031,9 @@ def _assert_lock_before_dml(executed_statements) -> None:
         None,
     )
     assert lock_idx is not None, "advisory lock was never acquired"
-    dml_idx = next(
-        (i for i, s in enumerate(executed_statements) if _is_dml_stmt(s)), None
-    )
+    dml_idx = next((i for i, s in enumerate(executed_statements) if _is_dml_stmt(s)), None)
     assert dml_idx is not None, "expected at least one DELETE/DML statement"
-    assert lock_idx < dml_idx, (
-        f"advisory lock (idx {lock_idx}) must be acquired before the first DML "
-        f"(idx {dml_idx})"
-    )
+    assert lock_idx < dml_idx, f"advisory lock (idx {lock_idx}) must be acquired before the first DML (idx {dml_idx})"
 
 
 async def _instant_sleep(_delay):
@@ -3163,9 +3092,7 @@ async def test_delete_agent_retries_on_deadlock_then_succeeds(monkeypatch):
     )
 
     assert not result.is_error
-    assert result.content == (
-        "Agent **Resilient Agent** and all its assignments have been deleted."
-    )
+    assert result.content == ("Agent **Resilient Agent** and all its assignments have been deleted.")
     # Two sessions: the deadlocked attempt + the successful retry.
     assert len(created_sessions) == 2
     assert created_sessions[0].rollbacks == 1
@@ -3189,9 +3116,7 @@ async def test_delete_agent_acquires_serialization_lock(monkeypatch):
     _stub_deletion(monkeypatch, uid)
 
     def _session_factory():
-        return _DedicatedAssignmentSession(
-            created_sessions, assignments_by_id={}, agents_by_id=agents
-        )
+        return _DedicatedAssignmentSession(created_sessions, assignments_by_id={}, agents_by_id=agents)
 
     monkeypatch.setattr(database, "async_session", _session_factory)
 
@@ -3245,9 +3170,7 @@ async def test_delete_agent_locks_its_a2a_tasks_before_any_write(monkeypatch):
     _stub_deletion(monkeypatch, uid)
 
     def _session_factory():
-        return _DedicatedAssignmentSession(
-            created_sessions, assignments_by_id={}, agents_by_id=agents
-        )
+        return _DedicatedAssignmentSession(created_sessions, assignments_by_id={}, agents_by_id=agents)
 
     monkeypatch.setattr(database, "async_session", _session_factory)
 
@@ -3278,9 +3201,7 @@ async def test_delete_agent_locks_its_a2a_tasks_before_any_write(monkeypatch):
     assert serialized < tasks < written
     # And again in the statement before the cascading DELETE of the agent, so a
     # task created since the first lock is held first too.
-    agent_deleted = next(
-        i for i, s in enumerate(statements) if isinstance(s, tuple) and s[0] == "delete"
-    )
+    agent_deleted = next(i for i, s in enumerate(statements) if isinstance(s, tuple) and s[0] == "delete")
     assert _is_a2a_task_lock_stmt(statements[agent_deleted - 1]), statements
 
 
@@ -3312,9 +3233,7 @@ async def test_run_with_deadlock_retry_retries_then_succeeds():
             raise _deadlock_error()
         return "ok"
 
-    result = await api_helpers.run_with_deadlock_retry(
-        _op, max_retries=5, base_delay=0.0
-    )
+    result = await api_helpers.run_with_deadlock_retry(_op, max_retries=5, base_delay=0.0)
     assert result == "ok"
     assert calls["n"] == 3
 
@@ -3431,9 +3350,7 @@ async def test_trigger_assignment_returns_generic_error_on_engine_failure(
     async def _no_active_run(_db, _assignment_id, **_kwargs):
         return None
 
-    monkeypatch.setattr(
-        assignment_engine_module, "find_active_run", _no_active_run
-    )
+    monkeypatch.setattr(assignment_engine_module, "find_active_run", _no_active_run)
 
     # The actual leak source — replace the real engine call with one
     # that raises a sensitive-looking exception.  The message
@@ -3441,16 +3358,13 @@ async def test_trigger_assignment_returns_generic_error_on_engine_failure(
     # connection-string fragment to prove the new contract truly
     # redacts it before returning to the caller.
     sensitive_exc_msg = (
-        "constraint 'assignments_agent_id_fkey' violated; "
-        "host=internal-pg.internal.example.com user=copilot_app"
+        "constraint 'assignments_agent_id_fkey' violated; host=internal-pg.internal.example.com user=copilot_app"
     )
 
     async def _exploding_trigger(*_args, **_kwargs):
         raise RuntimeError(sensitive_exc_msg)
 
-    monkeypatch.setattr(
-        assignment_engine_module, "trigger_assignment", _exploding_trigger
-    )
+    monkeypatch.setattr(assignment_engine_module, "trigger_assignment", _exploding_trigger)
     # Some import sites grab the symbol lazily inside the handler;
     # patching both the source module AND any cached re-export in
     # ``builtin_tools`` would belt-and-braces this — we only need
@@ -3468,8 +3382,7 @@ async def test_trigger_assignment_returns_generic_error_on_engine_failure(
     )
 
     assert result.is_error, (
-        "the tool should return cleanly with the error string as the "
-        "tool result body, not raise into the executor"
+        "the tool should return cleanly with the error string as the tool result body, not raise into the executor"
     )
 
     body = result.content if isinstance(result.content, str) else str(result.content)
@@ -3480,19 +3393,15 @@ async def test_trigger_assignment_returns_generic_error_on_engine_failure(
     assert "Failed to trigger assignment **Doomed Assignment**" in body, (
         f"expected the structured friendly error; got {body!r}"
     )
-    assert "retry" in body.lower(), (
-        f"the friendly error should suggest retrying; got {body!r}"
-    )
+    assert "retry" in body.lower(), f"the friendly error should suggest retrying; got {body!r}"
     # CRITICAL: the raw exception string MUST NOT be in the body.
     # If a regression accidentally re-introduces ``f\"... {e!s}\"``,
     # the sensitive constraint name AND the fake host would surface.
     assert "assignments_agent_id_fkey" not in body, (
-        "the raw exception repr leaked DB constraint names back to "
-        f"the caller; body was {body!r}"
+        f"the raw exception repr leaked DB constraint names back to the caller; body was {body!r}"
     )
     assert "internal-pg.internal.example.com" not in body, (
-        "the raw exception repr leaked a connection-string fragment "
-        f"back to the caller; body was {body!r}"
+        f"the raw exception repr leaked a connection-string fragment back to the caller; body was {body!r}"
     )
 
     # CRITICAL: the dedicated session MUST have been rolled back
@@ -3506,8 +3415,7 @@ async def test_trigger_assignment_returns_generic_error_on_engine_failure(
     assert len(created_sessions) == 1
     session = created_sessions[0]
     assert session.rollbacks == 1, (
-        "the dedicated session must be rolled back on engine failure "
-        "to avoid poisoning the pooled connection"
+        "the dedicated session must be rolled back on engine failure to avoid poisoning the pooled connection"
     )
     assert session.closed
 
@@ -3571,20 +3479,14 @@ async def test_trigger_assignment_refuses_when_active_run_exists(monkeypatch):
     active_id = uuid.uuid4()
 
     async def _active_run(_db, _assignment_id, **_kwargs):
-        return SimpleNamespace(
-            id=active_id, status="running", created_at=None, started_at=None
-        )
+        return SimpleNamespace(id=active_id, status="running", created_at=None, started_at=None)
 
     monkeypatch.setattr(assignment_engine_module, "find_active_run", _active_run)
 
     async def _must_not_trigger(*_args, **_kwargs):
-        raise AssertionError(
-            "trigger_assignment must not be called when an active run exists"
-        )
+        raise AssertionError("trigger_assignment must not be called when an active run exists")
 
-    monkeypatch.setattr(
-        assignment_engine_module, "trigger_assignment", _must_not_trigger
-    )
+    monkeypatch.setattr(assignment_engine_module, "trigger_assignment", _must_not_trigger)
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
     result = await executor.execute_tool(
@@ -3765,9 +3667,7 @@ async def test_create_knowledge_base_happy_path_commits_once(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_create_knowledge_base_rolls_back_on_generic_commit_error(
-    monkeypatch, caplog
-):
+async def test_create_knowledge_base_rolls_back_on_generic_commit_error(monkeypatch, caplog):
     shared_db = _SharedSession()
     user_id = str(uuid.uuid4())
     user_uuid = uuid.UUID(user_id)
@@ -3811,9 +3711,7 @@ async def test_create_knowledge_base_rolls_back_on_generic_commit_error(
 
 
 @pytest.mark.asyncio
-async def test_create_knowledge_base_returns_friendly_error_when_pre_check_raises(
-    monkeypatch, caplog
-):
+async def test_create_knowledge_base_returns_friendly_error_when_pre_check_raises(monkeypatch, caplog):
     """Regression: a transient DB error during the *pre-check* must
     still surface the friendly tool message instead of leaking the raw
     exception string back to the LLM (the pre-check used to sit outside
@@ -3889,9 +3787,7 @@ async def test_create_knowledge_base_tolerates_pre_existing_duplicate_rows(
         """
 
         def scalar_one_or_none(self):
-            raise MultipleResultsFound(
-                "Multiple rows were found for one() — fix must not call this"
-            )
+            raise MultipleResultsFound("Multiple rows were found for one() — fix must not call this")
 
         def scalars(self):
             return _ScalarsIterator(existing_kb)
@@ -3935,9 +3831,7 @@ async def test_create_knowledge_base_tolerates_pre_existing_duplicate_rows(
 
 
 @pytest.mark.asyncio
-async def test_create_knowledge_base_returns_friendly_error_on_session_acquisition_failure(
-    monkeypatch, caplog
-):
+async def test_create_knowledge_base_returns_friendly_error_on_session_acquisition_failure(monkeypatch, caplog):
     """Regression: a failure during session acquisition itself
     (``async with _builder_session().__aenter__`` raising — pool
     exhaustion, connection refused, driver bug) must surface the
@@ -3960,9 +3854,7 @@ async def test_create_knowledge_base_returns_friendly_error_on_session_acquisiti
         # itself raises *before* we can enter the ``async with`` block.
         # SQLAlchemy can raise here under pool exhaustion or when the
         # underlying engine has been disposed.
-        raise _SessionAcquisitionError(
-            "simulated pool exhaustion during session acquisition"
-        )
+        raise _SessionAcquisitionError("simulated pool exhaustion during session acquisition")
 
     monkeypatch.setattr(database, "async_session", _session_factory)
 
@@ -3983,23 +3875,15 @@ async def test_create_knowledge_base_returns_friendly_error_on_session_acquisiti
     assert "simulated pool exhaustion" not in result.content
     # The dedicated outer log message helps operators tell session
     # acquisition failures apart from in-session DB errors.
-    assert (
-        "Agent builder create_knowledge_base failed to acquire session"
-        in caplog.text
-    )
+    assert "Agent builder create_knowledge_base failed to acquire session" in caplog.text
     # And critically, the teardown-specific log line must NOT fire on the
     # acquisition path — it would otherwise mislead on-call into looking
     # at the wrong layer (close-on-exit instead of pool / connectivity).
-    assert (
-        "Agent builder create_knowledge_base session teardown failed"
-        not in caplog.text
-    )
+    assert "Agent builder create_knowledge_base session teardown failed" not in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_create_knowledge_base_returns_friendly_error_on_session_teardown_failure(
-    monkeypatch, caplog
-):
+async def test_create_knowledge_base_returns_friendly_error_on_session_teardown_failure(monkeypatch, caplog):
     """Regression: a failure during session **teardown**
     (``async with _builder_session().__aexit__`` raising — close-on-exit
     errors, driver-level disconnects after the in-session work ran) must
@@ -4068,14 +3952,8 @@ async def test_create_knowledge_base_returns_friendly_error_on_session_teardown_
         expected_name="Ops KB",
     )
     # Teardown-specific log line must fire — not the acquisition line.
-    assert (
-        "Agent builder create_knowledge_base session teardown failed"
-        in caplog.text
-    )
-    assert (
-        "Agent builder create_knowledge_base failed to acquire session"
-        not in caplog.text
-    )
+    assert "Agent builder create_knowledge_base session teardown failed" in caplog.text
+    assert "Agent builder create_knowledge_base failed to acquire session" not in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -4093,9 +3971,7 @@ def _patch_writable_gate_with_error(monkeypatch, *, error_message: str):
     async def _fake(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return None, error_message
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_writable_agent_for_builder", _fake
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _fake)
 
 
 def _patch_writable_assignment_gate_with_error(monkeypatch, *, error_message: str):
@@ -4230,11 +4106,7 @@ async def test_delete_agent_rejects_when_gate_returns_error(monkeypatch):
     assert len(created_sessions) == 1
     # No DELETE statements should have been issued — the gate refusal
     # must short-circuit before any cascade query runs.
-    delete_ops = [
-        op
-        for op in created_sessions[0].executed_statements
-        if isinstance(op, tuple) and op[0] == "delete"
-    ]
+    delete_ops = [op for op in created_sessions[0].executed_statements if isinstance(op, tuple) and op[0] == "delete"]
     assert delete_ops == []
     assert created_sessions[0].commits == 0
 
@@ -4337,9 +4209,7 @@ async def test_delete_assignment_refuses_while_a_run_is_in_flight(monkeypatch):
     assert "and more" in result.content
     assert "after_run=true" in result.content
     session = created_sessions[0]
-    assert not [
-        op for op in session.executed_statements if isinstance(op, tuple) and op[0] == "delete"
-    ]
+    assert not [op for op in session.executed_statements if isinstance(op, tuple) and op[0] == "delete"]
     assert session.commits == 0
     assert session.rollbacks == 1
 
@@ -4399,11 +4269,7 @@ async def test_delete_assignment_after_run_pauses_it_for_retirement(monkeypatch)
     user_id = str(uuid.uuid4())
     assignment_id = uuid.uuid4()
     created_sessions: list[_DedicatedAssignmentSession] = []
-    assignments = {
-        assignment_id: SimpleNamespace(
-            id=assignment_id, name="One-off", user_id=None, enabled=True
-        )
-    }
+    assignments = {assignment_id: SimpleNamespace(id=assignment_id, name="One-off", user_id=None, enabled=True)}
     own_run = uuid.uuid4()
 
     async def _live(_db, _aid):
@@ -4435,9 +4301,7 @@ async def test_delete_assignment_after_run_pauses_it_for_retirement(monkeypatch)
     assert stored.enabled is False
     assert stored.paused_reason == RETIRE_AFTER_RUN_REASON
     session = created_sessions[0]
-    assert not [
-        op for op in session.executed_statements if isinstance(op, tuple) and op[0] == "delete"
-    ]
+    assert not [op for op in session.executed_statements if isinstance(op, tuple) and op[0] == "delete"]
     assert session.commits == 1
 
 
@@ -4478,9 +4342,9 @@ async def test_delete_assignment_after_run_deletes_now_when_nothing_runs(monkeyp
     )
 
     assert "has been deleted" in result.content
-    assert [
-        op for op in created_sessions[0].executed_statements if isinstance(op, tuple)
-    ] == [("delete", assignments[assignment_id])]
+    assert [op for op in created_sessions[0].executed_statements if isinstance(op, tuple)] == [
+        ("delete", assignments[assignment_id])
+    ]
 
 
 @pytest.mark.asyncio
@@ -4518,9 +4382,7 @@ async def test_active_runs_blocking_delete_reads_the_active_statuses_of_that_ass
     binds = _extract_bind_values(seen[0])
     assert assignment_id in binds
     for status in ACTIVE_RUN_STATUSES:
-        assert status in binds or any(
-            isinstance(v, (list, tuple)) and status in v for v in binds
-        )
+        assert status in binds or any(isinstance(v, (list, tuple)) and status in v for v in binds)
 
 
 @pytest.mark.asyncio
@@ -4543,9 +4405,7 @@ async def test_delete_assignment_rejects_when_gate_returns_error(monkeypatch):
     monkeypatch.setattr(database, "async_session", _session_factory)
     _patch_writable_assignment_gate_with_error(
         monkeypatch,
-        error_message=(
-            "Cannot delete assignments on built-in agents."
-        ),
+        error_message=("Cannot delete assignments on built-in agents."),
     )
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
@@ -4561,11 +4421,7 @@ async def test_delete_assignment_rejects_when_gate_returns_error(monkeypatch):
     assert "Cannot delete assignments on built-in agents" in result.content
     assert len(created_sessions) == 1
     # The gate refusal must short-circuit before any DELETE is issued.
-    delete_ops = [
-        op
-        for op in created_sessions[0].executed_statements
-        if isinstance(op, tuple) and op[0] == "delete"
-    ]
+    delete_ops = [op for op in created_sessions[0].executed_statements if isinstance(op, tuple) and op[0] == "delete"]
     assert delete_ops == []
     assert created_sessions[0].commits == 0
 
@@ -4703,18 +4559,14 @@ async def test_trigger_assignment_allows_company_managed_for_admin(monkeypatch):
     async def _no_active_run(_db, _assignment_id, **_kwargs):
         return None
 
-    monkeypatch.setattr(
-        assignment_engine_module, "find_active_run", _no_active_run
-    )
+    monkeypatch.setattr(assignment_engine_module, "find_active_run", _no_active_run)
 
     triggered_run_id = uuid.uuid4()
 
     async def _ok_trigger(*_args, **_kwargs):
         return triggered_run_id
 
-    monkeypatch.setattr(
-        assignment_engine_module, "trigger_assignment", _ok_trigger
-    )
+    monkeypatch.setattr(assignment_engine_module, "trigger_assignment", _ok_trigger)
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
     result = await executor.execute_tool(
@@ -4828,9 +4680,7 @@ async def test_writable_assignment_error_company_managed_non_admin():
         shared_group_ids=None,
         shared_group_permissions=None,
     )
-    err = writable_assignment_error(
-        cm_assignment, cm_agent, non_admin, [], action="edit"
-    )
+    err = writable_assignment_error(cm_assignment, cm_agent, non_admin, [], action="edit")
     assert err is not None
     assert "Only admins" in err
     assert "company-managed assignments" in err
@@ -4905,8 +4755,7 @@ async def test_writable_agent_loader_hides_invisible_agent_as_not_found(
         f"got {err!r}"
     )
     assert "permission" not in err.lower(), (
-        "Permission-denied responses leak the existence of invisible "
-        f"agents — must be hidden as not-found; got {err!r}"
+        f"Permission-denied responses leak the existence of invisible agents — must be hidden as not-found; got {err!r}"
     )
 
     # And the SELECT statement must carry the visibility predicate — a
@@ -4916,9 +4765,7 @@ async def test_writable_agent_loader_hides_invisible_agent_as_not_found(
     # compiled SQL for the visibility-filter shape (own / company-managed
     # / OR-merged conditions).
     assert sess.executed_statements, "loader must have issued a SELECT"
-    compiled_sql = str(
-        sess.executed_statements[0].compile(compile_kwargs={"literal_binds": True})
-    ).lower()
+    compiled_sql = str(sess.executed_statements[0].compile(compile_kwargs={"literal_binds": True})).lower()
     # ``user_visible_filter`` for non-admin produces an OR clause covering
     # ``user_id = <uid>`` and ``is_company_managed IS true`` at minimum.
     assert "is_company_managed" in compiled_sql, (
@@ -4990,9 +4837,7 @@ async def test_writable_assignment_loader_hides_invisible_assignment_as_not_foun
     # And the SELECT must carry the assignment visibility predicate
     # (matching ``get_user_assignment``: the parent agent's visibility).
     assert sess.executed_statements, "loader must have issued a SELECT"
-    compiled_sql = str(
-        sess.executed_statements[0].compile(compile_kwargs={"literal_binds": True})
-    ).lower()
+    compiled_sql = str(sess.executed_statements[0].compile(compile_kwargs={"literal_binds": True})).lower()
     # If a regression drops the visibility predicate the WHERE clause
     # collapses to just ``assignments.id = ?``.
     assert "from agents" in compiled_sql and "access_restricted" in compiled_sql, (
@@ -5049,9 +4894,7 @@ async def test_writable_agent_loader_admin_bypasses_visibility_filter(
         action="edit",
     )
 
-    assert err is None, (
-        f"Admin must be allowed to edit any visible agent; got err={err!r}"
-    )
+    assert err is None, f"Admin must be allowed to edit any visible agent; got err={err!r}"
     assert agent_row is not None
     assert agent_row.id == agent_id
 
@@ -5133,9 +4976,7 @@ async def test_add_assignment_owner_tracks_parent_agent_owner_not_caller(monkeyp
     async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return fake_agent, None
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_writable_agent_for_builder", _fake_gate
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _fake_gate)
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
     result = await executor.execute_tool(
@@ -5155,9 +4996,7 @@ async def test_add_assignment_owner_tracks_parent_agent_owner_not_caller(monkeyp
     assert len(created_sessions) == 1
     session = created_sessions[0]
     assert session.commits == 1, "successful create must commit exactly once"
-    assert len(session.added) == 1, (
-        f"exactly one Assignment must be added; got {session.added}"
-    )
+    assert len(session.added) == 1, f"exactly one Assignment must be added; got {session.added}"
     persisted = session.added[0]
     assert persisted.agent_id == agent_id
     assert persisted.user_id == agent_owner_id, (
@@ -5187,9 +5026,7 @@ def _add_assignment_gate_setup(monkeypatch, created_sessions):
         return fake_agent, None
 
     monkeypatch.setattr(database, "async_session", _session_factory)
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_writable_agent_for_builder", _fake_gate
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _fake_gate)
     _, executor = build_agent_builder_tool(_SharedSession(), str(uuid.uuid4()))
     return executor, agent_id
 
@@ -5415,9 +5252,7 @@ async def test_add_assignment_rejects_out_of_range_limit(monkeypatch):
         ({"human_in_the_loop": "false"}, "human_in_the_loop"),
     ],
 )
-async def test_add_assignment_rejects_non_boolean_setting(
-    monkeypatch, arguments, needle
-):
+async def test_add_assignment_rejects_non_boolean_setting(monkeypatch, arguments, needle):
     """create_assignment validates the boolean execution settings: a stringified
     "true"/"false" (truthy in Python) or other non-bool is rejected with an
     actionable error and never persisted, instead of writing a wrong value."""
@@ -5520,9 +5355,7 @@ async def test_add_assignment_normalizes_delay(monkeypatch, delay_value, expecte
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gate_value", ["", "   ", "none", "  NONE  "])
-async def test_add_assignment_blank_or_none_activation_gate_is_no_gate(
-    monkeypatch, gate_value
-):
+async def test_add_assignment_blank_or_none_activation_gate_is_no_gate(monkeypatch, gate_value):
     """An empty/whitespace gate, or the literal ``"none"``, means no gate (the
     activation prompt is persisted as NULL so the assignment always runs)."""
     created_sessions: list[_AddAssignmentSession] = []
@@ -5574,9 +5407,7 @@ async def test_add_assignment_company_managed_keeps_null_user_id(monkeypatch):
     async def _fake_gate(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return fake_agent, None
 
-    monkeypatch.setattr(
-        builtin_tools_module, "_load_writable_agent_for_builder", _fake_gate
-    )
+    monkeypatch.setattr(builtin_tools_module, "_load_writable_agent_for_builder", _fake_gate)
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
     result = await executor.execute_tool(
@@ -5755,9 +5586,7 @@ async def test_add_kb_document_refuses_built_in_kb(monkeypatch):
     )
 
     assert not result.is_error
-    assert "built-in knowledge bases" in result.content.lower(), (
-        f"expected built-in refusal, got: {result.content}"
-    )
+    assert "built-in knowledge bases" in result.content.lower(), f"expected built-in refusal, got: {result.content}"
     # No document inserted, no commit, no enqueue — and the KB's
     # existing document_count must NOT be bumped.
     assert session.added == []
@@ -5828,21 +5657,14 @@ async def test_add_kb_document_hides_invisible_kb_as_not_found(monkeypatch):
     assert not result.is_error
     lowered = result.content.lower()
     assert "not found" in lowered, (
-        f"expected the generic not-found response that hides existence, "
-        f"got: {result.content}"
+        f"expected the generic not-found response that hides existence, got: {result.content}"
     )
     # The response must NOT distinguish "exists but you can't see it"
     # from "does not exist" — i.e. no leak of built-in / company-managed
     # / permission-denied vocabulary specific to the invisible KB.
-    assert "built-in" not in lowered, (
-        "must not leak that the KB exists and is built-in"
-    )
-    assert "company-managed" not in lowered, (
-        "must not leak that the KB exists and is company-managed"
-    )
-    assert "permission" not in lowered, (
-        "must not leak that the KB exists with a permission-specific error"
-    )
+    assert "built-in" not in lowered, "must not leak that the KB exists and is built-in"
+    assert "company-managed" not in lowered, "must not leak that the KB exists and is company-managed"
+    assert "permission" not in lowered, "must not leak that the KB exists with a permission-specific error"
     assert session.added == []
     assert session.commits == 0
     assert enqueued == []
@@ -5929,18 +5751,14 @@ def test_validate_id_arg_bounds_huge_value_display():
     _, err = builtin_tools_module._validate_id_arg(list(range(10_000)), "agent_id")
     assert "<list>" in err
     assert len(err) < 300
-    _, err = builtin_tools_module._validate_id_arg(
-        {str(i): i for i in range(5_000)}, "agent_id"
-    )
+    _, err = builtin_tools_module._validate_id_arg({str(i): i for i in range(5_000)}, "agent_id")
     assert "<dict>" in err
     assert len(err) < 300
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name, arguments, arg_label", _ID_TOOL_CASES)
-async def test_agent_builder_id_tools_reject_invalid_uuid(
-    monkeypatch, tool_name, arguments, arg_label
-):
+async def test_agent_builder_id_tools_reject_invalid_uuid(monkeypatch, tool_name, arguments, arg_label):
     shared_db = _SharedSession()
     user_id = str(uuid.uuid4())
     created_sessions: list = []
@@ -5951,17 +5769,13 @@ async def test_agent_builder_id_tools_reject_invalid_uuid(
     monkeypatch.setattr(database, "async_session", _session_factory)
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool_name, arguments=arguments))
 
     assert not result.is_error
     assert f"{arg_label} must be a valid UUID" in result.content
     assert "550e8400-e29b-41d4-a716-446655440000" in result.content
     assert repr(_INVALID_ID) in result.content
-    assert created_sessions == [], (
-        f"{tool_name} must reject an invalid {arg_label} before opening a DB session"
-    )
+    assert created_sessions == [], f"{tool_name} must reject an invalid {arg_label} before opening a DB session"
 
 
 @pytest.mark.asyncio
@@ -5994,9 +5808,7 @@ async def test_list_assignments_allows_empty_agent_id(monkeypatch):
     monkeypatch.setattr(database, "async_session", lambda: _EmptyRowsSession())
 
     _, executor = build_agent_builder_tool(shared_db, user_id)
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name="list_assignments", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name="list_assignments", arguments={}))
 
     assert not result.is_error
     assert "must be a valid UUID" not in result.content

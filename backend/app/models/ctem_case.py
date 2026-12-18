@@ -226,9 +226,7 @@ class CtemCase(Base):
 
 class CtemCaseIssue(Base):
     __tablename__ = "ctem_case_issues"
-    __table_args__ = (
-        UniqueConstraint("case_id", "source", "external_id", name="uq_ctem_case_issues_member"),
-    )
+    __table_args__ = (UniqueConstraint("case_id", "source", "external_id", name="uq_ctem_case_issues_member"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     case_id: Mapped[uuid.UUID] = mapped_column(

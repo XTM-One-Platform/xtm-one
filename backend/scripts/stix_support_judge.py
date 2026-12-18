@@ -9,6 +9,7 @@ confidence band); SAMPLE=implied every implied one (confidence below 85), each w
 (``x_xtm_origin``: precision by origin); ORIGIN=<origin> keeps, in either, the triples of that origin only.
 Answer folders as scripts/stix_score_variants.py reads them (<run dir>/<zip stem>/<position>.json, {"answer"}).
 usage (backend/, OPENAI_API_KEY): uv run --no-sync python scripts/stix_support_judge.py <run dir> <out dir> <dataset zip> [...]"""
+
 import asyncio
 import json
 import os
@@ -72,9 +73,18 @@ async def main() -> None:
             return
         f = Path(run) / zp.stem / f"{e['position']}.json"
         answer = json.loads(f.read_text()).get("answer") or "" if f.exists() else ""
-        res = quality_with_extraction(extractor=None, family="STIX_BUNDLE", reference=e["expected_answer"],
-                                      agent_output=answer, execution_details=None, output_schema=None,
-                                      config=cfg).metric_results.get("stix.relationship_prf.aligned") or {}
+        res = (
+            quality_with_extraction(
+                extractor=None,
+                family="STIX_BUNDLE",
+                reference=e["expected_answer"],
+                agent_output=answer,
+                execution_details=None,
+                output_schema=None,
+                config=cfg,
+            ).metric_results.get("stix.relationship_prf.aligned")
+            or {}
+        )
         spurious = list((res.get("detail") or {}).get("spurious") or [])
         confidence: dict[str, object] = {}
         origin: dict[str, object] = {}
@@ -114,13 +124,27 @@ async def main() -> None:
         text = (await ctx.read_text(ref.file_id) or "")[:MAX_TEXT]
         lines = "\n".join(f"T{i + 1}: {t}" for i, (_, t) in enumerate(listed))
         async with gate:
-            response = await client.responses.create(model=model, reasoning={"effort": effort}, instructions=SYSTEM,
-                                                     input=f"REPORT:\n{text}\n\nTRIPLES:\n{lines}")
+            response = await client.responses.create(
+                model=model,
+                reasoning={"effort": effort},
+                instructions=SYSTEM,
+                input=f"REPORT:\n{text}\n\nTRIPLES:\n{lines}",
+            )
         raw = response.output_text or "{}"
-        verdicts = {v.get("triple"): v.get("verdict") for v in json.loads(raw[raw.find("{"):raw.rfind("}") + 1]).get("verdicts", [])}
-        rows = [{"who": w, "triple": t, "verdict": verdicts.get(f"T{i + 1}"), "confidence": confidence.get(t),
-                 "origin": origin.get(t)}
-                for i, (w, t) in enumerate(listed)]
+        verdicts = {
+            v.get("triple"): v.get("verdict")
+            for v in json.loads(raw[raw.find("{") : raw.rfind("}") + 1]).get("verdicts", [])
+        }
+        rows = [
+            {
+                "who": w,
+                "triple": t,
+                "verdict": verdicts.get(f"T{i + 1}"),
+                "confidence": confidence.get(t),
+                "origin": origin.get(t),
+            }
+            for i, (w, t) in enumerate(listed)
+        ]
         path.write_text(json.dumps({"rows": rows}))
         print(zp.stem, e["position"], len(rows), flush=True)
 
@@ -141,5 +165,6 @@ async def main() -> None:
     for who, c in sorted(tally.items()):
         n = sum(c.values())
         print(f"{who:9s} n={n:4d} " + " ".join(f"{k} {100 * v / n:5.1f}%" for k, v in sorted(c.items())))
+
 
 asyncio.run(main())

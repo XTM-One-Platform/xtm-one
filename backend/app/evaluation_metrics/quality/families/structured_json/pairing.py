@@ -60,9 +60,7 @@ def entry_product_exceeded(reference_count: int, prediction_count: int) -> bool:
     return reference_count * prediction_count > MAX_ENTRY_PRODUCT
 
 
-def pair_entries(
-    credit: Sequence[Sequence[float]], reference_count: int, prediction_count: int
-) -> EntryPairing:
+def pair_entries(credit: Sequence[Sequence[float]], reference_count: int, prediction_count: int) -> EntryPairing:
     """Pair reference entries to predicted ones for the most credit in total.
 
     Args:
@@ -84,10 +82,6 @@ def pair_entries(
     paired_prediction = {prediction for _, prediction in pairs}
     return EntryPairing(
         pairs=pairs,
-        unmatched_reference=tuple(
-            i for i in range(reference_count) if i not in paired_reference
-        ),
-        unmatched_prediction=tuple(
-            j for j in range(prediction_count) if j not in paired_prediction
-        ),
+        unmatched_reference=tuple(i for i in range(reference_count) if i not in paired_reference),
+        unmatched_prediction=tuple(j for j in range(prediction_count) if j not in paired_prediction),
     )

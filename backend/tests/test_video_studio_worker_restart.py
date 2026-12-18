@@ -155,7 +155,13 @@ async def test_a_render_handed_back_goes_first_and_wakes_the_workers(monkeypatch
     alone = _held()
     monkeypatch.setattr(engine, "_locked_get", AsyncMock(return_value=alone))
     await engine.defer(
-        _Earliest(None), execution_id=alone.id, worker_id="old:1", reason="r", delay_seconds=5, adapter_state="s", place="head"
+        _Earliest(None),
+        execution_id=alone.id,
+        worker_id="old:1",
+        reason="r",
+        delay_seconds=5,
+        adapter_state="s",
+        place="head",
     )
     assert before <= alone.run_at <= datetime.now(UTC)
     # Applied by the reconciler, the workers are woken at once.
@@ -233,7 +239,9 @@ def test_a_render_process_the_out_of_memory_killer_killed_says_so_with_the_memor
     assert "was killed by the kernel's out-of-memory killer (signal 9" in said
     assert "the container used 3.9 GiB of its 4.0 GiB limit (97%) then" in said
     # The same signal sent by hand is not the out-of-memory killer's.
-    assert "out-of-memory" not in RenderExit(kind="crashed", returncode=-9, progress=34).describe(ceiling=None, stall_seconds=1)
+    assert "out-of-memory" not in RenderExit(kind="crashed", returncode=-9, progress=34).describe(
+        ceiling=None, stall_seconds=1
+    )
 
 
 async def test_get_video_jobs_says_a_resuming_render_waits_first_in_the_queue(monkeypatch):
@@ -336,10 +344,15 @@ def test_a_resumed_render_waits_while_a_job_holds_a_slot_of_its_lane():
     held = jobs.resume_of(execution, render, lane_running=1)
     assert held.grace_seconds(now) is None and held.as_dict(now)["fails_in_seconds"] is None
     said = held.deadline_clause(now)
-    assert "it waits while 1 job holds a slot of its lane" in said and "fails if no worker resumes it within 10 min" in said
+    assert (
+        "it waits while 1 job holds a slot of its lane" in said
+        and "fails if no worker resumes it within 10 min" in said
+    )
     # Its lane free and its wait over: the next check fails it.
     stale = jobs.resume_of(execution, render)
-    assert stale.grace_seconds(now) == 0 and "it fails at the next check unless a worker resumes it" in stale.deadline_clause(now)
+    assert stale.grace_seconds(
+        now
+    ) == 0 and "it fails at the next check unless a worker resumes it" in stale.deadline_clause(now)
     # Its progress after the hand-over moves its clock.
     moved = jobs.resume_of(execution, SimpleNamespace(progress_at=now - timedelta(seconds=30)))
     assert 569 <= moved.grace_seconds(now) <= 571

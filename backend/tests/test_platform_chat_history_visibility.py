@@ -35,9 +35,7 @@ async def test_create_platform_chat_session_uses_api_channel(monkeypatch):
         # rather than with whichever agent is selected.
         return SimpleNamespace(id=uuid.uuid4(), name="Agent")
 
-    monkeypatch.setattr(
-        platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent
-    )
+    monkeypatch.setattr(platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent)
 
     db = FakeDatabaseSession()
     user = SimpleNamespace(id=uuid.uuid4(), email="user@example.com")
@@ -61,9 +59,7 @@ async def test_send_platform_chat_message_creates_api_channel_conversation(
 
     store_calls = []
 
-    async def _fake_store_message(
-        _db, _conversation_id, role, content, channel, metadata_json=None
-    ):
+    async def _fake_store_message(_db, _conversation_id, role, content, channel, metadata_json=None):
         store_calls.append(
             {
                 "role": role,
@@ -93,13 +89,9 @@ async def test_send_platform_chat_message_creates_api_channel_conversation(
         assert conversation_id is not None, "Expected conversation_id to be provided"
         return ("programmatic response", None)
 
-    monkeypatch.setattr(
-        platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent
-    )
+    monkeypatch.setattr(platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent)
     monkeypatch.setattr("app.channels.router.store_message", _fake_store_message)
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", _fake_get_history
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", _fake_get_history)
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _fake_check_quota)
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", _fake_run_agent_chat)
 
@@ -217,13 +209,10 @@ def test_chat_route_still_filters_by_channel_web():
 
     source = inspect.getsource(chat_api.list_conversations)
     assert source.count("web_listable_clause()") == 2, (
-        "both scopes of list_conversations must gate the sidebar on "
-        "web_listable_clause(); current source:\n\n" + source
+        "both scopes of list_conversations must gate the sidebar on web_listable_clause(); current source:\n\n" + source
     )
     rendered = str(
-        web_listable_clause().compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
+        web_listable_clause().compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
     ).lower()
     assert "conversations.channel = 'web'" in rendered
     assert "'api'" not in rendered and "web_embed" not in rendered, rendered
@@ -263,9 +252,7 @@ async def test_send_platform_chat_message_migrates_legacy_platform_chat_title(
     async def _fake_resolve_platform_agent(_db, _agent_slug):
         return SimpleNamespace(id=uuid.uuid4())
 
-    async def _fake_store_message(
-        _db, _conversation_id, role, content, channel, metadata_json=None
-    ):
+    async def _fake_store_message(_db, _conversation_id, role, content, channel, metadata_json=None):
         return SimpleNamespace(id=uuid.uuid4())
 
     async def _fake_get_history(_db, _conversation_id):
@@ -316,6 +303,7 @@ async def test_send_platform_chat_message_migrates_legacy_platform_chat_title(
             # the ``self._conv`` reference.
             conv = self._conv
             if self.execute_calls == 1:
+
                 class _R:
                     def scalar_one_or_none(self):
                         return conv
@@ -328,17 +316,11 @@ async def test_send_platform_chat_message_migrates_legacy_platform_chat_title(
 
             return _R2()
 
-    monkeypatch.setattr(
-        platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent
-    )
+    monkeypatch.setattr(platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent)
     monkeypatch.setattr("app.channels.router.store_message", _fake_store_message)
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", _fake_get_history
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", _fake_get_history)
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _fake_check_quota)
-    monkeypatch.setattr(
-        "app.services.agent_chat.run_agent_chat", _fake_run_agent_chat
-    )
+    monkeypatch.setattr("app.services.agent_chat.run_agent_chat", _fake_run_agent_chat)
 
     db = _LegacyConvSession(legacy_conv)
     user = SimpleNamespace(id=user_id, email="legacy@example.com")
@@ -413,9 +395,7 @@ async def test_send_platform_chat_message_does_not_migrate_genuine_web_conv(
     async def _fake_resolve_platform_agent(_db, _agent_slug):
         return SimpleNamespace(id=uuid.uuid4())
 
-    async def _fake_store_message(
-        _db, _conversation_id, role, content, channel, metadata_json=None
-    ):
+    async def _fake_store_message(_db, _conversation_id, role, content, channel, metadata_json=None):
         return SimpleNamespace(id=uuid.uuid4())
 
     async def _fake_get_history(_db, _conversation_id):
@@ -458,6 +438,7 @@ async def test_send_platform_chat_message_does_not_migrate_genuine_web_conv(
             # test above — see that comment for the rationale.
             conv = self._conv
             if self.execute_calls == 1:
+
                 class _R:
                     def scalar_one_or_none(self):
                         return conv
@@ -470,17 +451,11 @@ async def test_send_platform_chat_message_does_not_migrate_genuine_web_conv(
 
             return _R2()
 
-    monkeypatch.setattr(
-        platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent
-    )
+    monkeypatch.setattr(platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent)
     monkeypatch.setattr("app.channels.router.store_message", _fake_store_message)
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", _fake_get_history
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", _fake_get_history)
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _fake_check_quota)
-    monkeypatch.setattr(
-        "app.services.agent_chat.run_agent_chat", _fake_run_agent_chat
-    )
+    monkeypatch.setattr("app.services.agent_chat.run_agent_chat", _fake_run_agent_chat)
 
     db = _WebConvSession(web_conv)
     user = SimpleNamespace(id=user_id, email="legitimate@example.com")
@@ -549,9 +524,7 @@ async def test_send_platform_chat_message_stays_off_what_a_channel_turn_reaches(
     async def _fake_resolve_platform_agent(_db, _agent_slug):
         return SimpleNamespace(id=uuid.uuid4())
 
-    async def _fake_store_message(
-        _db, _conversation_id, role, content, channel, metadata_json=None
-    ):
+    async def _fake_store_message(_db, _conversation_id, role, content, channel, metadata_json=None):
         stored.append(role)
         return SimpleNamespace(id=uuid.uuid4())
 
@@ -580,13 +553,9 @@ async def test_send_platform_chat_message_stays_off_what_a_channel_turn_reaches(
                 found = None
             return SimpleNamespace(scalar_one_or_none=lambda: found)
 
-    monkeypatch.setattr(
-        platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent
-    )
+    monkeypatch.setattr(platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent)
     monkeypatch.setattr("app.channels.router.store_message", _fake_store_message)
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", _fake_get_history
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", _fake_get_history)
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _fake_check_quota)
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", _fake_run_agent_chat)
 

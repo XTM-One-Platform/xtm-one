@@ -76,12 +76,8 @@ def test_shared_only_excludes_company_managed_rows():
 
 
 def test_a_resource_without_a_company_flag_has_an_empty_company():
-    company = ownership_clause(
-        "company", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=()
-    )
-    shared = ownership_clause(
-        "shared_only", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=()
-    )
+    company = ownership_clause("company", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=())
+    shared = ownership_clause("shared_only", user_uuid=uuid.uuid4(), user_column=WorkItem.user_id, agent_columns=())
     assert "false" in _sql(WorkItem, company)
     assert "is_company_managed" not in _sql(WorkItem, shared)
 

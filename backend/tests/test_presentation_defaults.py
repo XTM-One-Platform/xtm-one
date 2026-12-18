@@ -1099,9 +1099,7 @@ def test_a_chat_call_whose_request_names_the_template_creates_the_deck(monkeypat
         "Presentación sobre el roadmap sin plantilla",
     ],
 )
-def test_a_chat_call_opting_out_when_the_request_asks_for_no_template_creates_a_free_deck(
-    monkeypatch, request_text
-):
+def test_a_chat_call_opting_out_when_the_request_asks_for_no_template_creates_a_free_deck(monkeypatch, request_text):
     import app.core.database as database
 
     session = _FakeSession()
@@ -1341,9 +1339,7 @@ def test_a_chat_turn_delegated_from_an_assignment_run_is_an_automation(monkeypat
     monkeypatch.setattr(database, "async_session", _session_factory(session))
     calls = _offer(monkeypatch, [_option("A"), _option("B")])
 
-    _defs, executor = _build_tools(
-        conversation_id=str(uuid.uuid4()), assignment_run_id=str(uuid.uuid4())
-    )
+    _defs, executor = _build_tools(conversation_id=str(uuid.uuid4()), assignment_run_id=str(uuid.uuid4()))
     result = _run_tool(executor, "generate_presentation", {"title": "D", "slides": _slides(1)})
 
     assert not result.is_error, result.content

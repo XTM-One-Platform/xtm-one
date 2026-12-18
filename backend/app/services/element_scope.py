@@ -114,11 +114,7 @@ def narrow_element_scope(outer: Any, inner: Any) -> ElementScope:
         if key not in merged:
             merged[key] = items
             continue
-        allowed = {
-            item["id"]: item
-            for item in merged[key]
-            if isinstance(item.get("id"), (str, int))
-        }
+        allowed = {item["id"]: item for item in merged[key] if isinstance(item.get("id"), (str, int))}
         kept: list[dict] = []
         for item in items:
             element_id = item.get("id")
@@ -181,9 +177,7 @@ def parse_scope_enforcement(value: Any) -> list[str] | None:
         )
     for key in value:
         if not isinstance(key, str) or key not in labels:
-            raise ScopeEnforcementError(
-                f"{key!r} cannot be enforced as a boundary: only {allowed} can be."
-            )
+            raise ScopeEnforcementError(f"{key!r} cannot be enforced as a boundary: only {allowed} can be.")
     return sorted(set(value))
 
 
@@ -208,9 +202,7 @@ def enforced_scope_keys(bindings: Any, enforcement: Any) -> frozenset[str]:
     return frozenset(normalize_scope_enforcement(enforcement, bindings) or ())
 
 
-def guidance_only_scope_keys(
-    bindings: Any, enforcement: Any, *, enforced_elsewhere: Iterable[str] = ()
-) -> list[str]:
+def guidance_only_scope_keys(bindings: Any, enforcement: Any, *, enforced_elsewhere: Iterable[str] = ()) -> list[str]:
     """The enforceable types *bindings* selects that nothing enforces - neither
     *enforcement* nor *enforced_elsewhere* (an assignment's agent)."""
     enforced = enforced_scope_keys(bindings, enforcement) | frozenset(enforced_elsewhere)

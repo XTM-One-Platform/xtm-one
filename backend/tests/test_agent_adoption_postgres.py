@@ -131,19 +131,58 @@ async def test_agent_adoption_figures_and_access():
             direct_answer = next(m for m in rows if m.conversation_id == direct_web.id and m.role == "assistant")
             db.add_all(
                 [
-                    MessageFeedback(message_id=answer.id, user_id=people["member"].id, rating="positive", comment="Great"),
-                    MessageFeedback(message_id=direct_answer.id, user_id=people["direct"].id, rating="negative", comment=" "),
+                    MessageFeedback(
+                        message_id=answer.id, user_id=people["member"].id, rating="positive", comment="Great"
+                    ),
+                    MessageFeedback(
+                        message_id=direct_answer.id, user_id=people["direct"].id, rating="negative", comment=" "
+                    ),
                 ]
             )
             this_month = now.strftime("%Y-%m")
             db.add_all(
                 [
-                    QuotaUsage(user_id=people["member"].id, usage_type="agentic", model=None, period=this_month, agent_id=agent.id, count=8),
-                    QuotaUsage(user_id=people["direct"].id, usage_type="agentic", model=None, period=this_month, agent_id=agent.id, count=2),
+                    QuotaUsage(
+                        user_id=people["member"].id,
+                        usage_type="agentic",
+                        model=None,
+                        period=this_month,
+                        agent_id=agent.id,
+                        count=8,
+                    ),
+                    QuotaUsage(
+                        user_id=people["direct"].id,
+                        usage_type="agentic",
+                        model=None,
+                        period=this_month,
+                        agent_id=agent.id,
+                        count=2,
+                    ),
                     # The per-user aggregate (no agent) and another agent: not this agent's.
-                    QuotaUsage(user_id=people["member"].id, usage_type="agentic", model=None, period=this_month, agent_id=None, count=50),
-                    QuotaUsage(user_id=people["idle"].id, usage_type="agentic", model=None, period=this_month, agent_id=other.id, count=9),
-                    QuotaUsage(user_id=people["lapsed"].id, usage_type="agentic", model=None, period="2020-01", agent_id=agent.id, count=6),
+                    QuotaUsage(
+                        user_id=people["member"].id,
+                        usage_type="agentic",
+                        model=None,
+                        period=this_month,
+                        agent_id=None,
+                        count=50,
+                    ),
+                    QuotaUsage(
+                        user_id=people["idle"].id,
+                        usage_type="agentic",
+                        model=None,
+                        period=this_month,
+                        agent_id=other.id,
+                        count=9,
+                    ),
+                    QuotaUsage(
+                        user_id=people["lapsed"].id,
+                        usage_type="agentic",
+                        model=None,
+                        period="2020-01",
+                        agent_id=agent.id,
+                        count=6,
+                    ),
                 ]
             )
             await db.commit()
@@ -167,7 +206,12 @@ async def test_agent_adoption_figures_and_access():
         # member and direct of the six with access; the sender has no grant.
         assert body["adoption_rate"] == pytest.approx(2 / 6)
         assert body["inactive_users_count"] == 4
-        assert {row["user_id"] for row in body["inactive_users"]} == {ids["owner"], ids["idle"], ids["lapsed"], ids["reader"]}
+        assert {row["user_id"] for row in body["inactive_users"]} == {
+            ids["owner"],
+            ids["idle"],
+            ids["lapsed"],
+            ids["reader"],
+        }
         lapsed_row = next(row for row in body["inactive_users"] if row["user_id"] == ids["lapsed"])
         assert lapsed_row["last_active_at"] is not None
 

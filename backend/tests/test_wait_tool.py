@@ -179,12 +179,12 @@ async def test_sleep_or_wake_returns_immediately_on_a_set_event():
 
 # ── execute_wait ──────────────────────────────────────────────────────────
 
+
 def _spent_budget() -> wp.WaitBudget:
     """A budget with nothing left, so the next wait is refused outright."""
     budget = wp.WaitBudget(wp.WaitPolicy(total_seconds=60))
     budget.charge(60)
     return budget
-
 
 
 async def test_execute_wait_rejects_an_unparseable_duration():
@@ -250,9 +250,7 @@ async def test_execute_wait_does_not_pause_when_until_is_already_satisfied():
     task_id = "11111111-2222-3333-4444-555555555555"
     budget = wp.WaitBudget()
     started = time.monotonic()
-    result = await wp.execute_wait(
-        {"duration": "5m", "until": task_id}, budget=budget, condition=_condition
-    )
+    result = await wp.execute_wait({"duration": "5m", "until": task_id}, budget=budget, condition=_condition)
     assert result.reason == wp.WAIT_REASON_ALREADY_DONE
     assert "No wait needed" in result.message
     assert "get_task_result" in result.message
@@ -299,9 +297,7 @@ async def test_execute_wait_skip_ends_one_pause_only():
     in the run into a no-op."""
     skip = asyncio.Event()
     budget = wp.WaitBudget(wp.WaitPolicy(per_call_seconds=30, total_seconds=600))
-    task = asyncio.create_task(
-        wp.execute_wait({"duration": "5m"}, budget=budget, skip_event=skip)
-    )
+    task = asyncio.create_task(wp.execute_wait({"duration": "5m"}, budget=budget, skip_event=skip))
     await asyncio.sleep(0.05)
     skip.set()  # the user pressed "continue now" mid-pause
     result = await task
@@ -336,17 +332,13 @@ async def test_execute_wait_skip_ends_one_pause_only():
         ),
     ],
 )
-async def test_execute_wait_drops_a_skip_with_no_pause_in_flight(
-    arguments, budget_factory, expected_reason
-):
+async def test_execute_wait_drops_a_skip_with_no_pause_in_flight(arguments, budget_factory, expected_reason):
     """A skip pressed while nothing was pausing must not auto-skip the NEXT
     wait: these paths return before the pause, so the event has to be cleared
     on the way in, not only on the way out."""
     skip = asyncio.Event()
     skip.set()
-    result = await wp.execute_wait(
-        arguments, budget=budget_factory(), skip_event=skip
-    )
+    result = await wp.execute_wait(arguments, budget=budget_factory(), skip_event=skip)
     assert result.reason == expected_reason
     assert not skip.is_set(), (
         "a stale skip left set here is consumed by the next legitimate wait, "
@@ -422,9 +414,7 @@ async def test_execute_wait_charges_the_budget_even_when_cancelled():
 def test_definition_states_the_resolved_caps():
     """A model that knows the ceiling asks for a legal duration instead of
     discovering it from a clamp notice."""
-    definition = wp.build_wait_tool_definition(
-        wp.WaitPolicy(per_call_seconds=120, total_seconds=600)
-    )
+    definition = wp.build_wait_tool_definition(wp.WaitPolicy(per_call_seconds=120, total_seconds=600))
     assert definition.name == wp.WAIT_TOOL_NAME
     assert "2m" in definition.description
     assert "10m" in definition.description
@@ -442,9 +432,7 @@ def test_system_prompt_states_the_call_forms_and_the_caps():
     """``wait`` is a default primitive of every agent, never a bindable built-in
     an owner can forget to enable — so the prompt block is the only thing that
     tells the model it exists, and it must carry the resolved limits."""
-    prompt = wp.build_wait_system_prompt(
-        wp.WaitPolicy(per_call_seconds=120, total_seconds=600)
-    )
+    prompt = wp.build_wait_system_prompt(wp.WaitPolicy(per_call_seconds=120, total_seconds=600))
     assert "wait(duration=" in prompt
     assert "until=" in prompt
     assert "2m per wait" in prompt
@@ -466,9 +454,7 @@ def test_examples_are_legal_and_parseable_under_the_resolved_cap(per_call):
     """
     policy = wp.WaitPolicy(per_call_seconds=per_call, total_seconds=1800)
     definition = wp.build_wait_tool_definition(policy)
-    examples = re.findall(
-        r'duration="([^"]+)"', wp.build_wait_system_prompt(policy)
-    )
+    examples = re.findall(r'duration="([^"]+)"', wp.build_wait_system_prompt(policy))
     examples += re.findall(
         r"'(\d+\s*[a-z]*)'",
         definition.input_schema["properties"]["duration"]["description"],
@@ -578,9 +564,7 @@ def test_wait_only_round_detection_handles_sanitised_names():
     assert not al._is_wait_only_round([call], {})
     assert not al._is_wait_only_round([], {})
     # ``check_task_status`` also only waits, so a polling round is refundable.
-    assert al._is_wait_only_round(
-        [ToolCall(id="2", name="check_task_status", arguments={})], {}
-    )
+    assert al._is_wait_only_round([ToolCall(id="2", name="check_task_status", arguments={})], {})
     # A mixed round acted, so it is charged.
     assert not al._is_wait_only_round(
         [
@@ -667,9 +651,7 @@ def _quiet_langfuse(monkeypatch):
     monkeypatch.setattr(al, "_lf_start_tool_span", lambda **kw: None)
 
 
-async def test_loop_offers_the_wait_tool_and_does_not_charge_a_wait_round(
-    monkeypatch, _quiet_langfuse
-):
+async def test_loop_offers_the_wait_tool_and_does_not_charge_a_wait_round(monkeypatch, _quiet_langfuse):
     """The mechanic that motivated the feature: two pauses on a 2-iteration
     budget still leave room for the real work, because a round that only waited
     is refunded.  Without the waiver the second wait would exhaust the budget
@@ -705,11 +687,7 @@ async def test_loop_offers_the_wait_tool_and_does_not_charge_a_wait_round(
     # The timer is offered by the loop itself — no call site has to add it.
     assert "wait" in llm.offered_tools[0]
     # ...and every agent is told how to use it, exactly once per run.
-    wait_prompts = [
-        m
-        for m in messages
-        if m.role == "system" and "[Waiting]" in (m.content or "")
-    ]
+    wait_prompts = [m for m in messages if m.role == "system" and "[Waiting]" in (m.content or "")]
     assert len(wait_prompts) == 1
     # Three LLM calls on a 2-iteration budget: both wait rounds were refunded.
     assert llm.call_count == 3
@@ -774,9 +752,7 @@ async def test_a_run_that_owns_a_tool_named_wait_keeps_it(_quiet_langfuse):
                 content="",
                 model="stub",
                 stop_reason="tool_calls",
-                tool_calls=[
-                    ToolCall(id="t1", name="wait", arguments={"reason": "theirs"})
-                ],
+                tool_calls=[ToolCall(id="t1", name="wait", arguments={"reason": "theirs"})],
             ),
             ChatResponse(content="Done.", model="stub", stop_reason="stop"),
         ]
@@ -792,8 +768,7 @@ async def test_a_run_that_owns_a_tool_named_wait_keeps_it(_quiet_langfuse):
     )
 
     assert executed == [{"reason": "theirs"}], (
-        "the run's own 'wait' tool must execute — the built-in primitive stands "
-        "aside when the name is already taken"
+        "the run's own 'wait' tool must execute — the built-in primitive stands aside when the name is already taken"
     )
     assert llm.offered_tools[0] == ["wait"], "no second 'wait' is offered"
     assert not any("[Waiting]" in (m.content or "") for m in messages)
@@ -810,9 +785,10 @@ def test_parse_until_task_ids_keeps_valid_uuids_in_order():
     assert wp.parse_until_task_ids(None) == []
     assert wp.parse_until_task_ids("not-a-uuid") == []
     assert wp.parse_until_task_ids(_PENDING_TASK_ID) == [_PENDING_TASK_ID]
-    assert wp.parse_until_task_ids(
-        f"{_PENDING_TASK_ID}, not-a-uuid, 22222222-2222-4222-8222-222222222222"
-    ) == [_PENDING_TASK_ID, "22222222-2222-4222-8222-222222222222"]
+    assert wp.parse_until_task_ids(f"{_PENDING_TASK_ID}, not-a-uuid, 22222222-2222-4222-8222-222222222222") == [
+        _PENDING_TASK_ID,
+        "22222222-2222-4222-8222-222222222222",
+    ]
     assert wp.parse_until_task_ids([_PENDING_TASK_ID, "nope"]) == [_PENDING_TASK_ID]
 
 
@@ -843,9 +819,7 @@ def _wait_call_until(call_id: str, until: str) -> ChatResponse:
     )
 
 
-async def test_loop_exits_waiting_on_tasks_instead_of_digesting_wait(
-    monkeypatch, _quiet_langfuse
-):
+async def test_loop_exits_waiting_on_tasks_instead_of_digesting_wait(monkeypatch, _quiet_langfuse):
     """The production failure: last useful pause spent, child still running.
 
     The loop must return ``waiting_on_tasks`` after the one wait round, with
@@ -862,9 +836,7 @@ async def test_loop_exits_waiting_on_tasks_instead_of_digesting_wait(
     llm = _ScriptedLLM(
         [
             _wait_call_until("wait-1", _PENDING_TASK_ID),
-            ChatResponse(
-                content="should not run", model="stub", stop_reason="stop"
-            ),
+            ChatResponse(content="should not run", model="stub", stop_reason="stop"),
         ]
     )
     messages = [ChatMessage(role="user", content="wait for the child")]
@@ -897,9 +869,7 @@ async def test_loop_exits_waiting_on_tasks_instead_of_digesting_wait(
     assert llm.call_count == 1
 
 
-async def test_loop_answers_user_instead_of_reparking_on_prior_turn_tasks(
-    monkeypatch, _quiet_langfuse
-):
+async def test_loop_answers_user_instead_of_reparking_on_prior_turn_tasks(monkeypatch, _quiet_langfuse):
     """A fresh interactive user turn that re-waits on PRE-EXISTING
     background tasks must answer the user when the wait budget dies — not
     swallow the turn with another canned "Background work is still running"
@@ -929,10 +899,7 @@ async def test_loop_answers_user_instead_of_reparking_on_prior_turn_tasks(
         ChatMessage(
             role="tool",
             name="spawn_background_task",
-            content=(
-                "Background task spawned successfully.\n"
-                f"Task ID: {_PENDING_TASK_ID}\n"
-            ),
+            content=(f"Background task spawned successfully.\nTask ID: {_PENDING_TASK_ID}\n"),
         ),
         ChatMessage(
             role="assistant",
@@ -954,10 +921,7 @@ async def test_loop_answers_user_instead_of_reparking_on_prior_turn_tasks(
     )
 
     assert response.stop_reason != "waiting_on_tasks"
-    assert (
-        response.content
-        == "Answering you now; the background task is still running."
-    )
+    assert response.content == "Answering you now; the background task is still running."
     # One wait round + one forced final-answer round.
     assert llm.call_count == 2
     # The final round ran tool-free, so the model could not re-wait.
@@ -967,16 +931,12 @@ async def test_loop_answers_user_instead_of_reparking_on_prior_turn_tasks(
     nudges = [
         m
         for m in messages
-        if m.role == "system"
-        and _PENDING_TASK_ID in (m.content or "")
-        and "answer" in (m.content or "")
+        if m.role == "system" and _PENDING_TASK_ID in (m.content or "") and "answer" in (m.content or "")
     ]
     assert nudges, "the answer-after-park nudge must be injected"
 
 
-async def test_loop_still_parks_when_the_turn_spawned_its_own_tasks(
-    monkeypatch, _quiet_langfuse
-):
+async def test_loop_still_parks_when_the_turn_spawned_its_own_tasks(monkeypatch, _quiet_langfuse):
     """The guard must not touch the intended park: a turn that spawned
     its OWN background work and hit the wait-budget cliff still parks with the
     canned notice, even in an interactive chat."""
@@ -990,9 +950,7 @@ async def test_loop_still_parks_when_the_turn_spawned_its_own_tasks(
     llm = _ScriptedLLM(
         [
             _wait_call_until("wait-1", _PENDING_TASK_ID),
-            ChatResponse(
-                content="should not run", model="stub", stop_reason="stop"
-            ),
+            ChatResponse(content="should not run", model="stub", stop_reason="stop"),
         ]
     )
     # The spawn happened THIS turn (after the last user message).
@@ -1175,9 +1133,7 @@ def test_collect_spawned_task_ids_parses_spawn_tool_results():
     assert al.collect_spawned_task_ids(messages) == [_PENDING_TASK_ID]
 
 
-async def test_loop_parks_on_tool_free_exit_while_spawned_tasks_run(
-    monkeypatch, _quiet_langfuse
-):
+async def test_loop_parks_on_tool_free_exit_while_spawned_tasks_run(monkeypatch, _quiet_langfuse):
     """A tool-free 'I launched work, waiting' must not end the turn.
 
     The first condition poll (implicit-wait live-id check) reports running;
@@ -1241,20 +1197,14 @@ async def test_loop_parks_on_tool_free_exit_while_spawned_tasks_run(
     )
     assert response.content == "All done."
     assert llm.call_count == 2
-    wait_tools = [
-        m for m in messages if m.role == "tool" and m.name == "wait"
-    ]
+    wait_tools = [m for m in messages if m.role == "tool" and m.name == "wait"]
     assert wait_tools, "implicit wait must be injected before a tool-free exit"
     assert "get_task_result" in (wait_tools[0].content or "")
     assert "I launched the work" not in (response.content or "")
     # The model's narration is preserved on the injected assistant message
     # (transcript continuity — the next round sees what it said).
     implicit_assistant = [
-        m
-        for m in messages
-        if m.role == "assistant"
-        and m.tool_calls
-        and any(tc.name == "wait" for tc in m.tool_calls)
+        m for m in messages if m.role == "assistant" and m.tool_calls and any(tc.name == "wait" for tc in m.tool_calls)
     ]
     assert implicit_assistant
     assert "I launched the work" in (implicit_assistant[0].content or "")
@@ -1534,9 +1484,7 @@ def test_implicit_park_wall_clock_keeps_the_closing_reserve_and_a_turn() -> None
     assert al.implicit_park_room(now + 200, now=now) == pytest.approx(grant.granted)
 
 
-async def test_implicit_park_announces_wait_start_to_the_ui(
-    monkeypatch, _quiet_langfuse
-):
+async def test_implicit_park_announces_wait_start_to_the_ui(monkeypatch, _quiet_langfuse):
     """The implicit spawned-task park must emit ``wait_start``.
 
     The explicit ``wait`` tool announces its settled grant so the chat shows
@@ -1779,9 +1727,7 @@ async def test_execute_wait_calls_refuse_the_pause_when_input_is_pending():
     assert "the user sent a new message" in (messages[0].content or "")
 
 
-async def test_loop_implicit_wait_yields_to_pending_steering(
-    monkeypatch, _quiet_langfuse
-):
+async def test_loop_implicit_wait_yields_to_pending_steering(monkeypatch, _quiet_langfuse):
     """Steering during a spawned-task park must be answered, not slept on.
 
     The agent spawned a background task and gave a tool-free
@@ -1864,11 +1810,7 @@ async def test_loop_implicit_wait_yields_to_pending_steering(
     assert wait_tools
     assert "the user sent a new message" in (wait_tools[0].content or "")
     # The steered message reached the model on the second call.
-    steered_seen = [
-        m
-        for m in llm.seen_messages[1]
-        if m.role == "user" and m.content == "What are you waiting for?"
-    ]
+    steered_seen = [m for m in llm.seen_messages[1] if m.role == "user" and m.content == "What are you waiting for?"]
     assert steered_seen, "the steered message must be injected before the reply"
 
 
@@ -1904,9 +1846,7 @@ def test_collect_spawned_task_ids_ignores_prior_turns():
 _OTHER_TASK_ID = "33333333-3333-4333-8333-333333333333"
 
 
-def _spawn_exchange(
-    call_id: str, task_id: str, *, agent: str, task: str
-) -> list[ChatMessage]:
+def _spawn_exchange(call_id: str, task_id: str, *, agent: str, task: str) -> list[ChatMessage]:
     """An assistant spawn call paired with its tool result."""
     return [
         ChatMessage(
@@ -1949,9 +1889,7 @@ def test_collect_task_labels_pairs_spawn_call_with_result_across_turns():
         ),
         ChatMessage(role="assistant", content="Launched."),
         ChatMessage(role="user", content="and the PDFs?"),
-        *_spawn_exchange(
-            "s2", _OTHER_TASK_ID, agent="yourself (parallel copy)", task="Build the PDFs"
-        ),
+        *_spawn_exchange("s2", _OTHER_TASK_ID, agent="yourself (parallel copy)", task="Build the PDFs"),
     ]
     labels = al.collect_task_labels(messages)
     assert labels[_PENDING_TASK_ID] == al.TaskLabel(
@@ -1976,10 +1914,7 @@ def test_collect_task_labels_survives_a_pruned_call_or_result():
             role="tool",
             name="spawn_background_task",
             tool_call_id="gone",
-            content=(
-                "Background task spawned successfully.\n"
-                f"Task ID: {_PENDING_TASK_ID}\nTarget agent: Helper\n"
-            ),
+            content=(f"Background task spawned successfully.\nTask ID: {_PENDING_TASK_ID}\nTarget agent: Helper\n"),
         ),
         ChatMessage(
             role="tool",
@@ -1989,9 +1924,7 @@ def test_collect_task_labels_survives_a_pruned_call_or_result():
         ),
     ]
     labels = al.collect_task_labels(messages)
-    assert labels == {
-        _PENDING_TASK_ID: al.TaskLabel(agent_name="Helper", task_description=None)
-    }
+    assert labels == {_PENDING_TASK_ID: al.TaskLabel(agent_name="Helper", task_description=None)}
     # Known enough to render, but NOT complete: the description is still owed.
     assert labels[_PENDING_TASK_ID].known
     assert not labels[_PENDING_TASK_ID].complete
@@ -2003,13 +1936,9 @@ def test_collect_task_labels_reads_a_multi_line_agent_name_whole():
     name holding a newline is captured whole (and flattened on render), not
     cut at the first line - which, with the description present, would have
     passed for a COMPLETE label the fallback never repairs."""
-    messages = _spawn_exchange(
-        "s1", _PENDING_TASK_ID, agent="Research\nAnalyst", task="Leak analysis"
-    )
+    messages = _spawn_exchange("s1", _PENDING_TASK_ID, agent="Research\nAnalyst", task="Leak analysis")
     labels = al.collect_task_labels(messages)
-    assert labels[_PENDING_TASK_ID] == al.TaskLabel(
-        agent_name="Research\nAnalyst", task_description="Leak analysis"
-    )
+    assert labels[_PENDING_TASK_ID] == al.TaskLabel(agent_name="Research\nAnalyst", task_description="Leak analysis")
     assert labels[_PENDING_TASK_ID].complete
     text = al.waiting_on_tasks_message([_PENDING_TASK_ID], labels)
     assert '**Research Analyst** - "Leak analysis"' in text
@@ -2022,10 +1951,7 @@ def test_collect_task_labels_reads_a_multi_line_agent_name_whole():
                 role="tool",
                 name="spawn_background_task",
                 tool_call_id="s1",
-                content=(
-                    "Background task spawned successfully.\n"
-                    f"Task ID: {_PENDING_TASK_ID}\nTarget agent: \n{tail}"
-                ),
+                content=(f"Background task spawned successfully.\nTask ID: {_PENDING_TASK_ID}\nTarget agent: \n{tail}"),
             ),
         ]
         label = al.collect_task_labels(blank)[_PENDING_TASK_ID]
@@ -2033,9 +1959,7 @@ def test_collect_task_labels_reads_a_multi_line_agent_name_whole():
         assert not label.complete
 
     # The self-copy sentinel is still recognised through the wider capture.
-    self_copy = _spawn_exchange(
-        "s2", _OTHER_TASK_ID, agent="yourself (parallel copy)", task="PDFs"
-    )
+    self_copy = _spawn_exchange("s2", _OTHER_TASK_ID, agent="yourself (parallel copy)", task="PDFs")
     label = al.collect_task_labels(self_copy)[_OTHER_TASK_ID]
     assert label.agent_name is None and label.agent_omitted and label.complete
 
@@ -2051,9 +1975,7 @@ def test_collect_task_labels_reads_a_name_whose_line_starts_like_a_field_label()
     comes first, one result carries one task (first match wins), and the id
     regex is anchored to line starts."""
     tricky = "Research\nStatus: Analyst"
-    labels = al.collect_task_labels(
-        _spawn_exchange("s1", _PENDING_TASK_ID, agent=tricky, task="Leak analysis")
-    )
+    labels = al.collect_task_labels(_spawn_exchange("s1", _PENDING_TASK_ID, agent=tricky, task="Leak analysis"))
     assert labels[_PENDING_TASK_ID].agent_name == tricky
     assert labels[_PENDING_TASK_ID].complete
     text = al.waiting_on_tasks_message([_PENDING_TASK_ID], labels)
@@ -2068,16 +1990,19 @@ def test_collect_task_labels_reads_a_name_whose_line_starts_like_a_field_label()
     # inside the name is not a second spawned task.
     assert al.collect_spawned_task_ids(messages) == [_PENDING_TASK_ID]
     # ...and an id merely mentioned mid-line is not one either.
-    assert al.collect_spawned_task_ids(
-        [
-            ChatMessage(
-                role="tool",
-                name="spawn_background_task",
-                tool_call_id="s1",
-                content=f"Background task spawned successfully. Task ID: {_OTHER_TASK_ID}",
-            )
-        ]
-    ) == []
+    assert (
+        al.collect_spawned_task_ids(
+            [
+                ChatMessage(
+                    role="tool",
+                    name="spawn_background_task",
+                    tool_call_id="s1",
+                    content=f"Background task spawned successfully. Task ID: {_OTHER_TASK_ID}",
+                )
+            ]
+        )
+        == []
+    )
 
     # A legacy block whose LAST line is the look-alike (no real ``Status:``
     # after it) is ambiguous by construction; the accepted reading is the
@@ -2156,9 +2081,7 @@ async def test_spawn_result_block_is_one_field_per_line_by_construction():
                     )
                 ],
             ),
-            ChatMessage(
-                role="tool", name="spawn_background_task", tool_call_id="s1", content=out
-            ),
+            ChatMessage(role="tool", name="spawn_background_task", tool_call_id="s1", content=out),
         ]
     )
     assert labels[_PENDING_TASK_ID] == al.TaskLabel(
@@ -2179,24 +2102,16 @@ def test_collect_task_labels_pairs_repeated_tool_call_ids_in_transcript_order():
     description. Calls and results must pair in transcript order."""
     messages = [
         ChatMessage(role="user", content="analyse the leak"),
-        *_spawn_exchange(
-            _GEMINI_SPAWN_ID, _PENDING_TASK_ID, agent="Research Analyst", task="Leak analysis"
-        ),
+        *_spawn_exchange(_GEMINI_SPAWN_ID, _PENDING_TASK_ID, agent="Research Analyst", task="Leak analysis"),
         ChatMessage(role="assistant", content="Launched the analysis."),
         ChatMessage(role="user", content="and the PDFs"),
-        *_spawn_exchange(
-            _GEMINI_SPAWN_ID, _OTHER_TASK_ID, agent="Report Writer", task="Build the PDFs"
-        ),
+        *_spawn_exchange(_GEMINI_SPAWN_ID, _OTHER_TASK_ID, agent="Report Writer", task="Build the PDFs"),
     ]
 
     labels = al.collect_task_labels(messages)
 
-    assert labels[_PENDING_TASK_ID] == al.TaskLabel(
-        agent_name="Research Analyst", task_description="Leak analysis"
-    )
-    assert labels[_OTHER_TASK_ID] == al.TaskLabel(
-        agent_name="Report Writer", task_description="Build the PDFs"
-    )
+    assert labels[_PENDING_TASK_ID] == al.TaskLabel(agent_name="Research Analyst", task_description="Leak analysis")
+    assert labels[_OTHER_TASK_ID] == al.TaskLabel(agent_name="Report Writer", task_description="Build the PDFs")
     # The older task, parked on its own, is rendered with ITS description.
     text = al.waiting_on_tasks_message([_PENDING_TASK_ID], labels)
     assert 'Background work is still running: **Research Analyst** - "Leak analysis". ' in text
@@ -2290,8 +2205,7 @@ def test_waiting_on_tasks_message_names_the_task_instead_of_its_id():
     )
     assert _PENDING_TASK_ID not in text
     assert text.startswith(
-        "Background work is still running: **Research Analyst** - "
-        '"Run the external leak analysis for Fidelity". '
+        'Background work is still running: **Research Analyst** - "Run the external leak analysis for Fidelity". '
     )
     assert "as soon as it finishes" in text
     assert "automatically" in text
@@ -2304,10 +2218,7 @@ def test_waiting_on_tasks_message_pluralises_and_counts_unlabelled_tasks():
     }
     text = al.waiting_on_tasks_message([_PENDING_TASK_ID, _OTHER_TASK_ID], labels)
     assert _PENDING_TASK_ID not in text and _OTHER_TASK_ID not in text
-    assert (
-        "Background work is still running: **Research Analyst** and 1 other "
-        "background task." in text
-    )
+    assert "Background work is still running: **Research Analyst** and 1 other background task." in text
     assert "as soon as they finish" in text
 
     # Nothing resolvable at all: a count, still never an id.
@@ -2379,12 +2290,9 @@ async def test_build_waiting_on_tasks_message_is_the_shared_entry_point():
         return {_OTHER_TASK_ID: {"agent_name": "Report Writer", "task_description": None}}
 
     _condition.labels = _labels
-    text = await al.build_waiting_on_tasks_message(
-        messages, [_PENDING_TASK_ID, _OTHER_TASK_ID], _condition
-    )
+    text = await al.build_waiting_on_tasks_message(messages, [_PENDING_TASK_ID, _OTHER_TASK_ID], _condition)
     assert text.startswith(
-        'Background work is still running: **Research Analyst** - "Leak analysis"; '
-        "**Report Writer**. "
+        'Background work is still running: **Research Analyst** - "Leak analysis"; **Report Writer**. '
     )
     assert _PENDING_TASK_ID not in text and _OTHER_TASK_ID not in text
     assert "as soon as they finish" in text
@@ -2421,15 +2329,11 @@ async def test_resolve_task_labels_falls_back_to_the_condition_lookup():
         }
 
     _condition.labels = _labels
-    labels = await al.resolve_task_labels(
-        messages, [_PENDING_TASK_ID, _OTHER_TASK_ID], _condition
-    )
+    labels = await al.resolve_task_labels(messages, [_PENDING_TASK_ID, _OTHER_TASK_ID], _condition)
     # Only the unlabelled id hits the database.
     assert asked == [[_OTHER_TASK_ID]]
     assert labels[_PENDING_TASK_ID].agent_name == "Research Analyst"
-    assert labels[_OTHER_TASK_ID] == al.TaskLabel(
-        agent_name="Report Writer", task_description="Build the PDFs"
-    )
+    assert labels[_OTHER_TASK_ID] == al.TaskLabel(agent_name="Report Writer", task_description="Build the PDFs")
 
     async def _broken(ids):
         raise RuntimeError("db down")
@@ -2474,10 +2378,7 @@ async def test_resolve_task_labels_completes_a_half_known_transcript_label():
             role="tool",
             name="spawn_background_task",
             tool_call_id="pruned-away",
-            content=(
-                "Background task spawned successfully.\n"
-                f"Task ID: {_PENDING_TASK_ID}\nTarget agent: Helper\n"
-            ),
+            content=(f"Background task spawned successfully.\nTask ID: {_PENDING_TASK_ID}\nTarget agent: Helper\n"),
         ),
     ]
     asked: list[list[str]] = []
@@ -2496,10 +2397,7 @@ async def test_resolve_task_labels_completes_a_half_known_transcript_label():
     assert asked == [[_PENDING_TASK_ID]]
     # The database supplied the missing description; the agent name the
     # transcript already had is kept, not overridden by the row.
-    assert (
-        'Background work is still running: **Helper** - '
-        '"Run the external leak analysis for Fidelity". ' in text
-    )
+    assert 'Background work is still running: **Helper** - "Run the external leak analysis for Fidelity". ' in text
     assert "renamed since" not in text
     assert _PENDING_TASK_ID not in text
 
@@ -2510,18 +2408,14 @@ async def test_resolve_task_labels_never_queries_for_a_complete_label():
     a query re-discovering the calling agent's own name."""
     messages = [
         *_spawn_exchange("s1", _PENDING_TASK_ID, agent="Research Analyst", task="Leak analysis"),
-        *_spawn_exchange(
-            "s2", _OTHER_TASK_ID, agent="yourself (parallel copy)", task="Build the PDFs"
-        ),
+        *_spawn_exchange("s2", _OTHER_TASK_ID, agent="yourself (parallel copy)", task="Build the PDFs"),
     ]
     asked: list[list[str]] = []
     condition = _recording_condition(
         {_OTHER_TASK_ID: {"agent_name": "Research Analyst", "task_description": "x"}}, asked
     )
 
-    text = await al.build_waiting_on_tasks_message(
-        messages, [_PENDING_TASK_ID, _OTHER_TASK_ID], condition
-    )
+    text = await al.build_waiting_on_tasks_message(messages, [_PENDING_TASK_ID, _OTHER_TASK_ID], condition)
 
     assert asked == []
     assert '**Research Analyst** - "Leak analysis"; "Build the PDFs".' in text
@@ -2536,17 +2430,12 @@ async def test_resolve_task_labels_keeps_the_transcript_half_when_the_row_is_gon
             role="tool",
             name="spawn_background_task",
             tool_call_id="pruned-away",
-            content=(
-                "Background task spawned successfully.\n"
-                f"Task ID: {_PENDING_TASK_ID}\nTarget agent: Helper\n"
-            ),
+            content=(f"Background task spawned successfully.\nTask ID: {_PENDING_TASK_ID}\nTarget agent: Helper\n"),
         ),
     ]
     asked: list[list[str]] = []
 
-    text = await al.build_waiting_on_tasks_message(
-        messages, [_PENDING_TASK_ID], _recording_condition({}, asked)
-    )
+    text = await al.build_waiting_on_tasks_message(messages, [_PENDING_TASK_ID], _recording_condition({}, asked))
     assert asked == [[_PENDING_TASK_ID]]
     assert text.startswith("Background work is still running: **Helper**. ")
     assert '""' not in text and "****" not in text and " - ." not in text
@@ -2597,10 +2486,7 @@ async def test_resolve_task_labels_bounds_the_database_lookup():
             role="tool",
             name="spawn_background_task",
             tool_call_id="pruned-away",
-            content=(
-                "Background task spawned successfully.\n"
-                f"Task ID: {_PENDING_TASK_ID}\nTarget agent: Helper\n"
-            ),
+            content=(f"Background task spawned successfully.\nTask ID: {_PENDING_TASK_ID}\nTarget agent: Helper\n"),
         ),
     ]
     entered = asyncio.Event()
@@ -2625,15 +2511,11 @@ async def test_resolve_task_labels_bounds_the_database_lookup():
     assert time.monotonic() - started < 1
     assert entered.is_set(), "the lookup was attempted"
     # Transcript-only outcome: the agent half survives, the rest is counted.
-    assert text.startswith(
-        "Background work is still running: **Helper** and 1 other background task. "
-    )
+    assert text.startswith("Background work is still running: **Helper** and 1 other background task. ")
     assert _PENDING_TASK_ID not in text and _OTHER_TASK_ID not in text
 
     asked.clear()
-    text = await al.build_waiting_on_tasks_message(
-        messages, [_PENDING_TASK_ID], _condition, lookup_timeout=0
-    )
+    text = await al.build_waiting_on_tasks_message(messages, [_PENDING_TASK_ID], _condition, lookup_timeout=0)
     assert asked == [], "a zero budget means no database read at all"
     assert text.startswith("Background work is still running: **Helper**. ")
 
@@ -2677,9 +2559,7 @@ async def test_make_task_condition_exposes_a_labels_lookup(monkeypatch):
     assert await cond.labels([_PENDING_TASK_ID]) == {}
 
 
-async def test_loop_park_message_uses_database_label_when_transcript_has_none(
-    monkeypatch, _quiet_langfuse
-):
+async def test_loop_park_message_uses_database_label_when_transcript_has_none(monkeypatch, _quiet_langfuse):
     """End to end: the model waits on a task it never spawned in this
     transcript; the park names it through the condition's label hook."""
     monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
@@ -2720,10 +2600,7 @@ async def test_loop_park_message_uses_database_label_when_transcript_has_none(
     assert response.stop_reason == "waiting_on_tasks"
     assert response.pending_task_ids == [_PENDING_TASK_ID]
     assert _PENDING_TASK_ID not in (response.content or "")
-    assert (
-        '**Research Analyst** - "Run the external leak analysis for Fidelity"'
-        in (response.content or "")
-    )
+    assert '**Research Analyst** - "Run the external leak analysis for Fidelity"' in (response.content or "")
     assert llm.call_count == 1
 
 
@@ -2832,6 +2709,7 @@ async def test_execute_wait_spent_budget_with_running_until_still_handoffs():
     )
     assert result.reason == wp.WAIT_REASON_HANDOFF
     assert _PENDING_TASK_ID in result.message
+
 
 # ── Partial wake: one of several watched tasks finished ────────────
 
@@ -2962,9 +2840,7 @@ async def test_execute_wait_single_watched_task_never_partial_wakes(monkeypatch)
     assert result.reason == wp.WAIT_REASON_ELAPSED
 
 
-async def test_loop_gives_the_model_a_round_after_a_partial_wake(
-    monkeypatch, _quiet_langfuse
-):
+async def test_loop_gives_the_model_a_round_after_a_partial_wake(monkeypatch, _quiet_langfuse):
     """After a partial wake the model must get a fresh iteration to report the
     finished task and relaunch it — not park, not exit waiting_on_tasks."""
     monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
@@ -2979,9 +2855,7 @@ async def test_loop_gives_the_model_a_round_after_a_partial_wake(
     definitions, executor = _dummy_executor()
     llm = _ScriptedLLM(
         [
-            _wait_call_until(
-                "wait-1", f"{_PENDING_TASK_ID},{_SECOND_TASK_ID}"
-            ),
+            _wait_call_until("wait-1", f"{_PENDING_TASK_ID},{_SECOND_TASK_ID}"),
             ChatResponse(
                 content="Interim: the report task failed, relaunching it.",
                 model="stub",
@@ -3009,9 +2883,7 @@ async def test_loop_gives_the_model_a_round_after_a_partial_wake(
     assert "spawn_background_task" in (wait_results[0].content or "")
 
 
-async def test_mixed_wait_round_runs_sibling_tools_before_pause(
-    monkeypatch, _quiet_langfuse
-):
+async def test_mixed_wait_round_runs_sibling_tools_before_pause(monkeypatch, _quiet_langfuse):
     """wait + another tool in the same round must do the work first.
 
     Parking before independent work is what made keep-working-after-spawn
@@ -3184,7 +3056,6 @@ def test_the_wait_tool_says_it_can_wait_on_a_run():
     assert "task or run IDs" in wp.build_wait_system_prompt()
 
 
-
 # ── What a wait tells, and what its card shows ────────────────────
 
 _CONVERSATION = "44444444-4444-4444-8444-444444444444"
@@ -3349,7 +3220,11 @@ async def test_the_wait_card_shows_what_it_watches_and_follows_its_state(monkeyp
 
     assert events[0]["status"] == "wait_start"
     assert events[0]["items"][0] == {
-        "id": _RUN_ID, "kind": "run", "label": "Eng recap", "status": "pending", "started_at": None,
+        "id": _RUN_ID,
+        "kind": "run",
+        "label": "Eng recap",
+        "status": "pending",
+        "started_at": None,
     }
     assert [(e["status"], e["items"][0]["status"]) for e in events[1:]] == [("wait_status", "running")]
 
@@ -3387,9 +3262,7 @@ async def test_the_card_is_refreshed_only_when_a_watched_state_changes():
 
     state.update(readable=True, status="completed")
     await card.report({_PENDING_TASK_ID: "completed"})
-    assert [(e["status"], e["tool"], e["items"][0]["status"]) for e in events] == [
-        ("wait_status", "wait", "completed")
-    ]
+    assert [(e["status"], e["tool"], e["items"][0]["status"]) for e in events] == [("wait_status", "wait", "completed")]
 
 
 async def test_a_run_keeps_its_name_when_the_task_labels_cannot_be_read(monkeypatch):
@@ -3417,9 +3290,7 @@ async def test_the_card_keeps_a_task_s_state_when_its_label_cannot_be_read(monke
 
     items = await make_task_condition(_USER_ID).details([_PENDING_TASK_ID])
 
-    assert items == [
-        {"id": _PENDING_TASK_ID, "kind": "task", "label": "dig", "status": "running", "started_at": "t0"}
-    ]
+    assert items == [{"id": _PENDING_TASK_ID, "kind": "task", "label": "dig", "status": "running", "started_at": "t0"}]
 
 
 # ── Waiting on a Video Studio job the agent queued ─────────────────
@@ -3532,15 +3403,29 @@ def test_the_wait_tool_says_it_can_wait_on_a_video_studio_job():
 
 def _job_row(status, **extra):
     fields = {
-        "id": uuid.uuid4(), "status": status, "progress": 40, "progress_at": None, "stage": None, "error": None,
-        "provider_state": None, "provider_eta_at": None, "params": {}, "scene_id": None,
+        "id": uuid.uuid4(),
+        "status": status,
+        "progress": 40,
+        "progress_at": None,
+        "stage": None,
+        "error": None,
+        "provider_state": None,
+        "provider_eta_at": None,
+        "params": {},
+        "scene_id": None,
     }
     return SimpleNamespace(**{**fields, **extra})
 
 
 @pytest.mark.parametrize(
     ("status", "wait_status"),
-    [("pending", "queued"), ("running", "running"), ("ready", "completed"), ("failed", "failed"), ("cancelled", "cancelled")],
+    [
+        ("pending", "queued"),
+        ("running", "running"),
+        ("ready", "completed"),
+        ("failed", "failed"),
+        ("cancelled", "cancelled"),
+    ],
 )
 async def test_a_job_s_state_reads_in_the_wait_s_words(monkeypatch, status, wait_status):
     from app.services.video_studio import jobs

@@ -138,7 +138,7 @@ async def test_outlook_sends_a_draft_signed_once(graph):
         "content": '<html><body><p>Draft</p><div id="Signature"><p>Already</p></div></body></html>',
     }
     assert "added before it was sent" in await _run(executor, "send_microsoft_draft", draft_id=new_id)
-    new, = _patches(graph)
+    (new,) = _patches(graph)
     # The sign-off right above the signature keeps no bottom margin (#8522).
     assert new.index('<p style="margin-bottom:0">Draft</p>') < new.index(
         '<div id="Signature"><style>.n{color:#f60}</style><p>Sam - new email</p></div>'
@@ -146,7 +146,7 @@ async def test_outlook_sends_a_draft_signed_once(graph):
 
     graph.calls.clear()
     await _run(executor, "send_microsoft_draft", draft_id=reply_id)
-    reply, = _patches(graph)
+    (reply,) = _patches(graph)
     assert reply.index("Thanks") < reply.index("Sam - reply") < reply.index('<hr style="display:inline-block">')
 
     graph.calls.clear()
@@ -179,9 +179,7 @@ def _raw(payload: dict) -> bytes:
 def _parts(raw: bytes) -> dict[str, str]:
     message = message_from_bytes(raw, policy=email_policy.default)
     return {
-        part.get_content_type(): part.get_content().rstrip("\r\n")
-        for part in message.walk()
-        if not part.is_multipart()
+        part.get_content_type(): part.get_content().rstrip("\r\n") for part in message.walk() if not part.is_multipart()
     }
 
 
@@ -258,7 +256,9 @@ async def test_gmail_without_a_signature_integration_sends_as_before(gmail):
 
 async def test_gmail_signs_a_draft_once_before_sending_it(gmail):
     executor, tools = _gmail(_signature_of, SIGNED)
-    unsigned = message_from_bytes(b"To: a@example.com\r\nSubject: S\r\n\r\nPlain draft\r\n", policy=email_policy.default)
+    unsigned = message_from_bytes(
+        b"To: a@example.com\r\nSubject: S\r\n\r\nPlain draft\r\n", policy=email_policy.default
+    )
     gmail.draft = base64.urlsafe_b64encode(unsigned.as_bytes()).decode()
     assert "added before it was sent" in await _run(executor, "send_gmail_draft", draft_id="d1")
     (put,) = [kwargs for method, url, kwargs in gmail.calls if method == "put"]
@@ -303,16 +303,19 @@ def ses_api(monkeypatch):
 
 def _ses(signature_fn=None, plan=None):
     executor = CallableToolExecutor()
-    definitions = ses.build_tools(
-        "us-east-1||AKIA||secret||", executor, signature_fn=signature_fn, signature_plan=plan
-    )
+    definitions = ses.build_tools("us-east-1||AKIA||secret||", executor, signature_fn=signature_fn, signature_plan=plan)
     return executor, {d.name: d for d in definitions}
 
 
 async def test_ses_signs_the_html_and_text_bodies_of_the_from_address(ses_api):
     executor, tools = _ses(_signature_of, SIGNED)
     await _run(
-        executor, "send_ses_email", from_address="Sam <Sam@Example.com>", to="a@example.com", subject="Hi", text_body="Hello"
+        executor,
+        "send_ses_email",
+        from_address="Sam <Sam@Example.com>",
+        to="a@example.com",
+        subject="Hi",
+        text_body="Hello",
     )
     body = ses_api[0]["Content"]["Simple"]["Body"]
     assert body["Text"]["Data"] == "Hello\n\nSam - new email"
@@ -326,7 +329,14 @@ async def test_ses_signs_the_html_and_text_bodies_of_the_from_address(ses_api):
 
 async def test_ses_without_a_signature_integration_sends_as_before(ses_api):
     executor, tools = _ses(None, NONE_AVAILABLE)
-    await _run(executor, "send_ses_email", from_address="sam@example.com", to="a@example.com", subject="Hi", html_body="<p>Hi</p>")
+    await _run(
+        executor,
+        "send_ses_email",
+        from_address="sam@example.com",
+        to="a@example.com",
+        subject="Hi",
+        html_body="<p>Hi</p>",
+    )
     assert ses_api[0]["Content"]["Simple"]["Body"] == {"Html": {"Data": "<p>Hi</p>", "Charset": "UTF-8"}}
     assert "signature" not in tools["send_ses_email"].description.lower()
     assert "no signature integration is available" in await _run(
@@ -344,9 +354,16 @@ async def test_each_sender_gets_its_own_plan_through_the_same_kwargs(monkeypatch
 
     def _row(provider: str, name: str) -> SimpleNamespace:
         return SimpleNamespace(
-            id=uuid.uuid4(), provider=provider, name=name, description=None, auth_type="oauth",
-            credential_mode="shared", relay_group_id=None, user_id=uuid.uuid4(),
-            signature_enabled=True, signature_integration_id=None,
+            id=uuid.uuid4(),
+            provider=provider,
+            name=name,
+            description=None,
+            auth_type="oauth",
+            credential_mode="shared",
+            relay_group_id=None,
+            user_id=uuid.uuid4(),
+            signature_enabled=True,
+            signature_integration_id=None,
         )
 
     first, second = _row("google", "First"), _row("google", "Second")
@@ -385,11 +402,15 @@ async def test_each_sender_gets_its_own_plan_through_the_same_kwargs(monkeypatch
 
     await it.build_integration_tools(
         _Db(),
-        ToolBindings({
-            "google": [str(first.id), str(second.id)],
-            "fake_signatures": [str(signatures.id)],
-            "slack": [str(chat.id)],
-        }, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        ToolBindings(
+            {
+                "google": [str(first.id), str(second.id)],
+                "fake_signatures": [str(signatures.id)],
+                "slack": [str(chat.id)],
+            },
+            basis=BindingBasis.CALLER_CHECKED,
+            reason="test",
+        ),
         context={SIGNATURE_CONTEXT_KEY: {str(second.id): {"signature_mode": "off"}}},
     )
     google_plans = [kwargs["signature_plan"] for kwargs in by_provider["google"]]

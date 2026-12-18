@@ -142,11 +142,7 @@ def test_build_search_params_filter_only_has_no_consistency_header():
 
 
 def test_next_skiptoken_extracts_token_from_nextlink():
-    data = {
-        "@odata.nextLink": (
-            "https://graph.microsoft.com/v1.0/users?$top=25&$skiptoken=ABC123"
-        )
-    }
+    data = {"@odata.nextLink": ("https://graph.microsoft.com/v1.0/users?$top=25&$skiptoken=ABC123")}
     assert next_skiptoken(data) == "ABC123"
     assert next_skiptoken({}) == ""
 
@@ -204,10 +200,7 @@ async def test_add_group_member_builds_directory_object_ref(monkeypatch):
 
     assert calls[0]["method"] == "post"
     assert calls[0]["path"] == "/groups/grp-1/members/$ref"
-    assert (
-        calls[0]["json"]["@odata.id"]
-        == "https://graph.microsoft.com/v1.0/directoryObjects/usr-1"
-    )
+    assert calls[0]["json"]["@odata.id"] == "https://graph.microsoft.com/v1.0/directoryObjects/usr-1"
 
 
 @pytest.mark.asyncio
@@ -280,9 +273,7 @@ async def test_list_users_passes_search_and_returns_formatted_list(monkeypatch):
                         "accountEnabled": True,
                     }
                 ],
-                "@odata.nextLink": (
-                    "https://graph.microsoft.com/v1.0/users?$skiptoken=NEXT"
-                ),
+                "@odata.nextLink": ("https://graph.microsoft.com/v1.0/users?$skiptoken=NEXT"),
             },
         ),
     )
@@ -376,10 +367,7 @@ async def test_risky_user_history_url_encodes_user_id(monkeypatch):
     handler = _handlers()["get_entra_risky_user_history"]
     await handler(user_id="jane@contoso.com")
     # A UPN with reserved characters must be percent-encoded into the path.
-    assert (
-        calls[0]["path"]
-        == "/identityProtection/riskyUsers/jane%40contoso.com/history"
-    )
+    assert calls[0]["path"] == "/identityProtection/riskyUsers/jane%40contoso.com/history"
 
 
 # ---------------------------------------------------------------------------
@@ -461,18 +449,14 @@ async def test_signin_logs_filter_keeps_created_datetime(monkeypatch):
     handler = _handlers()["list_entra_signin_logs"]
     await handler(start_date="2026-10-01T00:00:00Z", end_date="2026-10-02T00:00:00Z")
     flt = calls[0]["params"]["$filter"]
-    assert flt == (
-        "createdDateTime ge 2026-10-01T00:00:00Z"
-        " and createdDateTime le 2026-10-02T00:00:00Z"
-    )
+    assert flt == ("createdDateTime ge 2026-10-01T00:00:00Z and createdDateTime le 2026-10-02T00:00:00Z")
     assert "activityDateTime" not in flt
 
 
 @pytest.mark.asyncio
 async def test_audit_logs_pass_graph_error_through_unchanged(monkeypatch):
     graph_err = (
-        "Error: Microsoft Entra returned HTTP 400 while trying to list directory "
-        "audit logs: Invalid filter clause"
+        "Error: Microsoft Entra returned HTTP 400 while trying to list directory audit logs: Invalid filter clause"
     )
     _patch_request(monkeypatch, resp=_FakeResp(400, {}), err=graph_err)
     handler = _handlers()["list_entra_audit_logs"]
@@ -566,9 +550,7 @@ async def test_reset_password_never_echoes_caller_supplied_password(monkeypatch)
     # auto-generated password is eligible to be revealed.
     _patch_request(monkeypatch, resp=_FakeResp(200, {"newPassword": "Caller-Secret-1"}))
     handler = _handlers()["reset_entra_user_password"]
-    result = await handler(
-        user_id="usr-1", new_password="Caller-Secret-1", reveal_password=True
-    )
+    result = await handler(user_id="usr-1", new_password="Caller-Secret-1", reveal_password=True)
     assert "Caller-Secret-1" not in result
 
 
@@ -807,9 +789,7 @@ async def test_get_app_token_handles_non_json_success_body(monkeypatch):
 
     monkeypatch.setattr(entra._common.httpx, "AsyncClient", _FakeAsyncClient)
     # Unique credentials avoid hitting the in-process token cache.
-    token = await entra._common.get_app_token(
-        "tenant-nonjson", "client-nonjson", "secret-nonjson"
-    )
+    token = await entra._common.get_app_token("tenant-nonjson", "client-nonjson", "secret-nonjson")
     assert token is None
 
 
@@ -830,9 +810,7 @@ async def test_get_json_non_json_body_is_error(monkeypatch):
         return _BadResp(), None
 
     monkeypatch.setattr(EntraClient, "request", _fake_request)
-    data, err = await EntraClient(_DELEGATED_TOKEN).get_json(
-        "/organization", "validate connection"
-    )
+    data, err = await EntraClient(_DELEGATED_TOKEN).get_json("/organization", "validate connection")
     assert data is None
     assert err is not None and "non-JSON" in err
 
@@ -1005,10 +983,7 @@ async def test_password_protection_falls_back_to_beta_template(monkeypatch):
     # Some tenants only return the Password Rule Settings template from the beta
     # directorySettingTemplates surface; the tool must try beta after v1.0 404s.
     calls: list[dict[str, Any]] = []
-    beta_url = (
-        "https://graph.microsoft.com/beta/directorySettingTemplates/"
-        f"{PASSWORD_RULE_TEMPLATE_ID}"
-    )
+    beta_url = f"https://graph.microsoft.com/beta/directorySettingTemplates/{PASSWORD_RULE_TEMPLATE_ID}"
 
     async def _fake_request(self, method, path, action, **kwargs):
         calls.append({"path": path})

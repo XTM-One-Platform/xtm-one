@@ -49,9 +49,7 @@ async def test_startup_marks_ready_before_optional_warmups(monkeypatch):
     monkeypatch.setattr("app.core.ann_index_builder.build_ann_indexes", _noop_async)
     monkeypatch.setattr("app.services.tracing.dispatcher.init_tracing_dispatcher", _noop_async)
     monkeypatch.setattr("app.services.file_storage.file_storage", _DummyFileStorage())
-    monkeypatch.setattr(
-        "app.services.custom_tool_executor.warn_sandbox_mode_at_startup", _noop_async
-    )
+    monkeypatch.setattr("app.services.custom_tool_executor.warn_sandbox_mode_at_startup", _noop_async)
     monkeypatch.setattr(main_module, "_autonomous_loop", _noop_async)
 
     # Optional post-ready warmups
@@ -64,9 +62,7 @@ async def test_startup_marks_ready_before_optional_warmups(monkeypatch):
         observed["telemetry"] = main_module._startup_done.is_set()
 
     monkeypatch.setattr("app.channels.discord.start_discord_gateway", _start_discord_gateway)
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _noop_async
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _noop_async)
     monkeypatch.setattr("app.services.branding.refresh_branding_cache", _noop_async)
     monkeypatch.setattr("app.services.telemetry.init_telemetry", _init_telemetry)
     monkeypatch.setattr("app.core.database.async_session", _dummy_async_session)

@@ -63,9 +63,7 @@ class TestReusedAuthority:
         # does the same.
         from app.api.deps import require_chat_enabled
 
-        assert any(
-            d.dependency is require_chat_enabled for d in a2a_client.router.dependencies
-        )
+        assert any(d.dependency is require_chat_enabled for d in a2a_client.router.dependencies)
 
 
 class TestSurfaceScope:
@@ -85,9 +83,7 @@ class TestSurfaceScope:
         # there is no expose/revoke pair beside the binding hook. Direction
         # is set through the ordinary integration update, for that reason.
         paths = {r.path for r in a2a_client.router.routes}
-        assert not any(
-            word in p for p in paths for word in ("expose", "revoke", "direction")
-        )
+        assert not any(word in p for p in paths for word in ("expose", "revoke", "direction"))
 
     def test_the_surface_stays_small(self):
         # Read the state, re-verify, accept a change, list what was sent.

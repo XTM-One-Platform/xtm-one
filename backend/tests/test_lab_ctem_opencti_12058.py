@@ -46,8 +46,9 @@ def test_the_lab_is_the_screens_lab_on_an_opencti_of_its_own_under_opencti():
 
 
 def test_the_seeded_vulnerabilities_give_every_figure_a_distinct_nonzero_count():
-    ns = _lab_namespace("CTEM_OPENCTI_VULNERABILITIES", "CTEM_OPENCTI_SOFTWARE", "LAB_ORG_TECH_STACK",
-                        "ctem_opencti_expected")
+    ns = _lab_namespace(
+        "CTEM_OPENCTI_VULNERABILITIES", "CTEM_OPENCTI_SOFTWARE", "LAB_ORG_TECH_STACK", "ctem_opencti_expected"
+    )
     expected = ns["ctem_opencti_expected"]()
     assert expected == {"known": 10, "critical": 4, "kev": 3, "relevant": 5, "exploitable": 3}
     # Each funnel layer narrows: a link that dropped its filter would show a different count.
@@ -63,8 +64,11 @@ def test_the_seed_writes_through_opencti_then_checks_the_live_funnel():
 
     def gql(query, variables):
         calls.append((query, variables))
-        key = "stixCyberObservableAdd" if "stixCyberObservableAdd" in query else (
-            "vulnerabilityAdd" if "vulnerabilityAdd" in query else "stixCoreRelationshipAdd")
+        key = (
+            "stixCyberObservableAdd"
+            if "stixCyberObservableAdd" in query
+            else ("vulnerabilityAdd" if "vulnerabilityAdd" in query else "stixCoreRelationshipAdd")
+        )
         return {key: {"id": f"id-{len(calls)}"}}
 
     ns = _lab_namespace(
@@ -141,8 +145,13 @@ def test_the_vite_proxy_is_declared_only_with_the_lab_opencti():
 def _lab_asgi(monkeypatch):
     async def backend(scope, receive, send):
         body = json.dumps({"products": {"opencti": {"present": True, "url": "http://localhost:4000/opencti"}}})
-        await send({"type": "http.response.start", "status": 200,
-                    "headers": [(b"content-type", b"application/json"), (b"content-length", b"1")]})
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-type", b"application/json"), (b"content-length", b"1")],
+            }
+        )
         await send({"type": "http.response.body", "body": body.encode()})
 
     import importlib.util
@@ -158,8 +167,12 @@ def _lab_asgi(monkeypatch):
 
 def test_the_posture_answers_opencti_on_the_preview_origin(monkeypatch):
     module = _lab_asgi(monkeypatch)
-    scope = {"type": "http", "method": "GET", "path": "/api/v1/ctem-metrics/posture",
-             "headers": [(b"referer", b"https://preview.example/ctem/prioritization")]}
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/v1/ctem-metrics/posture",
+        "headers": [(b"referer", b"https://preview.example/ctem/prioritization")],
+    }
     assert module.asks_ctem_posture_on_preview(scope, {}) is False
     assert module.asks_ctem_posture_on_preview(scope, {"LAB_CTEM_OPENCTI": "on"}) is True
     sent: list[dict] = []
@@ -175,7 +188,10 @@ def test_the_posture_answers_opencti_on_the_preview_origin(monkeypatch):
     assert body["products"]["opencti"]["url"] == "https://preview.example/opencti"
     assert dict(sent[0]["headers"])[b"content-length"] == str(len(sent[1]["body"])).encode()
     # No Referer: the registered address is kept as is.
-    assert module.with_preview_opencti_url({"products": {"opencti": {"url": "x"}}}, None)["products"]["opencti"]["url"] == "x"
+    assert (
+        module.with_preview_opencti_url({"products": {"opencti": {"url": "x"}}}, None)["products"]["opencti"]["url"]
+        == "x"
+    )
 
 
 def test_the_lab_is_documented():

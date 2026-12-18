@@ -269,8 +269,7 @@ def read_provision_spec(trigger_config: Any) -> dict[str, Any] | None:
     organizations = _organizations_scope(raw.get("organizations"))
     if organizations != PRIMARY_SCOPE and context_fields:
         raise ProvisionSpecError(
-            "provision.organization_context reads the primary profile: "
-            "it is not combined with tracked organizations"
+            "provision.organization_context reads the primary profile: it is not combined with tracked organizations"
         )
     if (
         organizations == PRIMARY_SCOPE
@@ -624,8 +623,7 @@ async def _resolve_label_ids(gql: Gql, labels: list[str]) -> tuple[list[str], li
     missing: list[str] = []
     for label in labels:
         data, err = await gql(
-            "query XtmLabels($search: String) { labels(first: 50, search: $search) "
-            "{ edges { node { id value } } } }",
+            "query XtmLabels($search: String) { labels(first: 50, search: $search) { edges { node { id value } } } }",
             {"search": label},
         )
         if err:
@@ -689,8 +687,7 @@ async def _resolve_sector_ids(gql: Gql, sectors: list[str]) -> tuple[list[str], 
             (
                 n
                 for n in nodes
-                if wanted
-                in {str(v).strip().lower() for v in [n.get("name"), *(n.get("x_opencti_aliases") or [])] if v}
+                if wanted in {str(v).strip().lower() for v in [n.get("name"), *(n.get("x_opencti_aliases") or [])] if v}
             ),
             None,
         )
@@ -760,9 +757,7 @@ async def _standard_ids(gql: Gql, internal_ids: list[str]) -> dict[str, str]:
     return found
 
 
-async def _organization_scope(
-    gql: Gql, spec: dict[str, Any]
-) -> tuple[list[str], list[dict[str, Any]], list[str]]:
+async def _organization_scope(gql: Gql, spec: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]], list[str]]:
     """``(filter ids, organizations for the receiver, unresolved sectors)`` of a tracked scope.
 
     Each organization of ``spec["organization_refs"]`` keeps its identity and
@@ -1784,7 +1779,9 @@ async def provision_one(
             assignment.trigger_config = _with_state(config, new_state)
             return new_state
         error = await remove(conn[0], state)
-        new_state = None if error is None else {**state, "status": "error", "error": error, "checked_at": now.isoformat()}
+        new_state = (
+            None if error is None else {**state, "status": "error", "error": error, "checked_at": now.isoformat()}
+        )
         if retired and error is None:
             # A tombstone, so the next pass never provisions the holder again while its source delivers.
             new_state = {
@@ -1906,9 +1903,9 @@ async def maintain(db: Any, *, now: datetime | None = None) -> int:
             continue
         before = config.get(STATE_KEY)
         after = await provision_one(db, assignment, agent, now=now, retired=retired)
-        if (before or {}).get("fingerprint") != (after or {}).get("fingerprint") or (before or {}).get(
-            "status"
-        ) != (after or {}).get("status"):
+        if (before or {}).get("fingerprint") != (after or {}).get("fingerprint") or (before or {}).get("status") != (
+            after or {}
+        ).get("status"):
             changed += 1
     await db.commit()
     return changed

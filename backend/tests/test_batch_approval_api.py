@@ -18,9 +18,7 @@ import pytest
 from app.api.v1 import assignments as api
 from app.api.v1.schemas.assignment import BatchApprovalDecision, BatchApprovalRequest
 
-USER = SimpleNamespace(
-    id=uuid.uuid4(), role="user", email="r@example.com", full_name="Reviewer"
-)
+USER = SimpleNamespace(id=uuid.uuid4(), role="user", email="r@example.com", full_name="Reviewer")
 
 #: The real applier, captured before the autouse fixture stubs it.
 _real_applier = api._apply_decisions_to_run
@@ -39,9 +37,7 @@ def _run(run_id, *, status="awaiting_human", calls=("toolu_1",)):
         # The real applier writes the durable resolution trail.
         human_input_history=None,
         approval_decisions=None,
-        pending_approvals=[
-            {"tool_call_id": c, "tool_name": "generate_file"} for c in calls
-        ],
+        pending_approvals=[{"tool_call_id": c, "tool_name": "generate_file"} for c in calls],
     )
 
 
@@ -87,9 +83,7 @@ def _stub_pipeline(monkeypatch):
 
 
 def _decide(run_id, call_id="toolu_1", decision="approve"):
-    return BatchApprovalDecision(
-        run_id=str(run_id), tool_call_id=call_id, decision=decision
-    )
+    return BatchApprovalDecision(run_id=str(run_id), tool_call_id=call_id, decision=decision)
 
 
 @pytest.mark.asyncio
@@ -202,17 +196,14 @@ async def test_approve_always_grants_through_the_one_shared_helper(_stub_pipelin
     db = _DB([_run(a)])
 
     out = await api.batch_respond_to_approvals(
-        body=BatchApprovalRequest(
-            decisions=[_decide(a, decision="approve_always")]
-        ),
+        body=BatchApprovalRequest(decisions=[_decide(a, decision="approve_always")]),
         user=USER,
         db=db,
     )
 
     assert out.results[0].status == "applied"
     assert _stub_pipeline["granted"] == [str(a)], (
-        "the standing approval must come from the shared helper, not a "
-        "batch-local copy"
+        "the standing approval must come from the shared helper, not a batch-local copy"
     )
 
 
@@ -223,9 +214,7 @@ async def test_a_batch_still_records_one_decision_per_member(_stub_pipeline):
     a, b = uuid.uuid4(), uuid.uuid4()
     db = _DB([_run(a), _run(b)])
     out = await api.batch_respond_to_approvals(
-        body=BatchApprovalRequest(
-            decisions=[_decide(a, decision="approve_always"), _decide(b)]
-        ),
+        body=BatchApprovalRequest(decisions=[_decide(a, decision="approve_always"), _decide(b)]),
         user=USER,
         db=db,
     )
@@ -240,9 +229,7 @@ async def test_the_batch_composes_the_single_run_path(_stub_pipeline):
     rather than a parallel one that can drift."""
     a = uuid.uuid4()
     db = _DB([_run(a)])
-    await api.batch_respond_to_approvals(
-        body=BatchApprovalRequest(decisions=[_decide(a)]), user=USER, db=db
-    )
+    await api.batch_respond_to_approvals(body=BatchApprovalRequest(decisions=[_decide(a)]), user=USER, db=db)
     assert _stub_pipeline["granted"] == [str(a)]
 
 
@@ -304,9 +291,7 @@ async def test_a_stale_client_sending_an_unknown_call_id_is_reported(monkeypatch
     monkeypatch.setattr(api, "_apply_decisions_to_run", _real_applier)
 
     out = await api.batch_respond_to_approvals(
-        body=BatchApprovalRequest(
-            decisions=[_decide(run_id, "toolu_1"), _decide(run_id, "toolu_stale")]
-        ),
+        body=BatchApprovalRequest(decisions=[_decide(run_id, "toolu_1"), _decide(run_id, "toolu_stale")]),
         user=USER,
         db=db,
     )
@@ -381,4 +366,3 @@ async def test_approve_always_on_two_runs_of_the_same_tool_grants_once(monkeypat
         "the second grant created a second row for the same (user, tool) — "
         "that collides with uq_tool_approval_preferences_active at commit"
     )
-

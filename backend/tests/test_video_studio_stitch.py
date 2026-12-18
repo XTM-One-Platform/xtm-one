@@ -60,7 +60,9 @@ def test_two_narrations_across_a_scene_boundary_join_without_a_jump_or_a_repeat(
     # Scene 1's narration from 0.30 s; scene 2 starts where it ends, its narration on the next sample.
     boundary = 0.30 + len(first) / RATE
     stem = stitch.stitch(
-        [stitch.Segment("s1", a, 0.30), stitch.Segment("s2", b, boundary)], duration=4.0, out_path=str(tmp_path / "stem.wav")
+        [stitch.Segment("s1", a, 0.30), stitch.Segment("s2", b, boundary)],
+        duration=4.0,
+        out_path=str(tmp_path / "stem.wav"),
     )
     samples, rate = read_wav(stem.path)
     assert rate == RATE and len(samples) == stem.length == round(4.0 * RATE)

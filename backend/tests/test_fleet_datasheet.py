@@ -90,7 +90,9 @@ def test_a_one_value_quota_reads_about_n():
 
 
 def test_member_cards_cap_the_tools_with_a_count():
-    live = [{"member": "Hunter", "integrations": ["opencti", "openaev", "opencrq"], "tool_groups": ["web", "a_b", "c_d"]}]
+    live = [
+        {"member": "Hunter", "integrations": ["opencti", "openaev", "opencrq"], "tool_groups": ["web", "a_b", "c_d"]}
+    ]
     page = _doc(tool_uses=live)
     cards = page.split("Member cards</h2>")[1].split("</section>")[0]
     assert cards.count('class="card"') == 1

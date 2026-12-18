@@ -41,9 +41,7 @@ def _is_successful(trace: dict[str, Any]) -> bool:
     return isinstance(outcome, str) and outcome.strip().lower() in _SUCCESS_OUTCOMES
 
 
-def last_successful_call(
-    traces: object, tool_name: str
-) -> dict[str, Any] | None:
+def last_successful_call(traces: object, tool_name: str) -> dict[str, Any] | None:
     """The last successful call to ``tool_name``, or ``None``."""
     if not isinstance(traces, list):
         return None
@@ -80,26 +78,17 @@ def resolve_source(
     if kind not in (TOOL_OUTPUT, TOOL_INPUT):
         return None, ExtractionFailure(
             reason=TYPE_MISMATCH,
-            message=(
-                f"unknown source kind {kind!r}; expected one of "
-                f"{[AGENT_OUTPUT, TOOL_OUTPUT, TOOL_INPUT]}"
-            ),
+            message=(f"unknown source kind {kind!r}; expected one of {[AGENT_OUTPUT, TOOL_OUTPUT, TOOL_INPUT]}"),
             configuration=True,
         )
 
     tool_name = str(source.get("tool_name") or "")
-    traces = (
-        execution_details.get("traces")
-        if isinstance(execution_details, dict)
-        else execution_details
-    )
+    traces = execution_details.get("traces") if isinstance(execution_details, dict) else execution_details
     call = last_successful_call(traces, tool_name)
     if call is None:
         return None, ExtractionFailure(
             reason=SOURCE_NOT_PRESENT,
-            message=(
-                f"no successful call to '{tool_name}' was recorded for this entry"
-            ),
+            message=(f"no successful call to '{tool_name}' was recorded for this entry"),
         )
 
     field = "tool_output" if kind == TOOL_OUTPUT else "tool_input"
@@ -107,9 +96,7 @@ def resolve_source(
     if not isinstance(payload, str) or not payload.strip():
         return None, ExtractionFailure(
             reason=SOURCE_NOT_PRESENT,
-            message=(
-                f"the last successful call to '{tool_name}' recorded no {field}"
-            ),
+            message=(f"the last successful call to '{tool_name}' recorded no {field}"),
         )
     return payload, None
 

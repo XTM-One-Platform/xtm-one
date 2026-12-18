@@ -25,10 +25,7 @@ import re
 import pytest
 
 REVISION = (
-    pathlib.Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "x5762ocqtool01_align_opencrq_tool_names.py"
+    pathlib.Path(__file__).resolve().parents[1] / "alembic" / "versions" / "x5762ocqtool01_align_opencrq_tool_names.py"
 )
 
 RENAMES = {
@@ -81,14 +78,20 @@ COVERED = (
 #: whose name mentions a tool is neither here nor in COVERED until someone
 #: decides, which is the point of ``test_every_tool_named_column_is_decided``.
 REVIEWED_ELSEWHERE = {
-    ("agent_frictions", "tool"): "a run's friction ledger: the tool met at the time, history, never resolved to a provider tool",
+    (
+        "agent_frictions",
+        "tool",
+    ): "a run's friction ledger: the tool met at the time, history, never resolved to a provider tool",
     ("agent_skill_package_origins", "custom_tool_id"): "an id",
     ("agents", "custom_tool_ids"): "ids",
     ("custom_tool_versions", "tool_id"): "an id",
     ("agents", "builtin_tool_ids"): "built-in tool ids, not provider tool names",
     ("agents", "builtin_allowed_tools"): "built-in group ids to built-in function names, not provider tool names",
     ("assignments", "builtin_allowed_tools"): "built-in group ids to built-in function names, not provider tool names",
-    ("platform_builds", "builtin_tools"): "the built-in group ids and function names a build ships (#12192), not provider tool names",
+    (
+        "platform_builds",
+        "builtin_tools",
+    ): "the built-in group ids and function names a build ships (#12192), not provider tool names",
     ("integrations", "tool_slug"): "the suffix of an instance's tool names, not a tool name",
     ("agents", "allow_self_fanout"): "a flag",
     ("agents", "approve_tool_calls"): "a flag",
@@ -119,8 +122,14 @@ REVIEWED_ELSEWHERE = {
     ("users", "ga_builtin_tool_ids"): "built-in tool ids",
     ("users", "ga_custom_tool_ids"): "ids",
     ("users", "approve_all_tools"): "a flag",
-    ("dataset_trajectories", "tools"): "a recorded agent run kept as training data: the tools it was offered at the time, history",
-    ("dataset_trajectories", "tool_names"): "a recorded agent run kept as training data: the tools it called at the time, history",
+    (
+        "dataset_trajectories",
+        "tools",
+    ): "a recorded agent run kept as training data: the tools it was offered at the time, history",
+    (
+        "dataset_trajectories",
+        "tool_names",
+    ): "a recorded agent run kept as training data: the tools it called at the time, history",
     ("dataset_trajectories", "tool_calls"): "a count",
 }
 
@@ -251,7 +260,7 @@ class TestItIsSafeToRunTwice:
         assert '{column} ~ :pattern"' in source
 
     def test_writes_are_batched(self, source):
-        assert '"ORDER BY id LIMIT :batch"' in source
+        assert "ORDER BY id LIMIT :batch" in source
         assert '"batch": _BATCH' in source
 
     def test_it_never_casts_to_jsonb(self, source):
@@ -290,9 +299,7 @@ class TestRewritingAList:
         assert revision._rewrite_list(names, RENAMES, REMOVED) is None
 
     def test_a_target_already_listed_is_not_duplicated(self, revision):
-        out = revision._rewrite_list(
-            ["get_opencrq_control_capability", "get_opencrq_control"], RENAMES, REMOVED
-        )
+        out = revision._rewrite_list(["get_opencrq_control_capability", "get_opencrq_control"], RENAMES, REMOVED)
         assert out == ["get_opencrq_control_capability"]
 
     def test_two_stale_names_never_leave_a_duplicate(self, revision):
@@ -405,7 +412,7 @@ class TestTheJsonColumnRewrite:
 
     def test_a_stale_list_is_written_back_as_json(self, revision):
         conn = self._run(revision, '["get_opencrq_control", "keep"]')
-        (sql, params), = conn.writes
+        ((sql, params),) = conn.writes
         assert sql == "UPDATE agents SET tool_deny_list = CAST(:value AS json)"
         assert json.loads(params["value"]) == ["get_opencrq_control_capability", "keep"]
         assert params["id"] == "row-1"
@@ -477,9 +484,7 @@ class TestTheKeyRewrites:
 
     def test_an_override_whose_target_exists_is_kept_on_downgrade(self, revision):
         conn = _Conn([("1", "get_opencrq_control_capability", "add")], target=("remove", "9"))
-        revision._rekey_overrides(
-            conn, {n: o for o, n in RENAMES.items()}, (), drop_on_collision=False
-        )
+        revision._rekey_overrides(conn, {n: o for o, n in RENAMES.items()}, (), drop_on_collision=False)
         assert conn.writes == []
 
     def test_an_active_preference_colliding_with_the_new_name_is_deleted(self, revision, capsys):
@@ -539,7 +544,12 @@ class TestThePipelineRefs:
     def test_only_an_opencrq_ref_is_read(self, revision):
         for name in ("list_opencrq_controls", "list_opencrq_attack_surfaces"):
             assert revision._rewrite_tool_ref(self._ref(name, provider="github"), RENAMES, REMOVED) is None
-        assert revision._rewrite_tool_ref({"source": "custom_tool", "tool_name": "list_opencrq_controls"}, RENAMES, REMOVED) is None
+        assert (
+            revision._rewrite_tool_ref(
+                {"source": "custom_tool", "tool_name": "list_opencrq_controls"}, RENAMES, REMOVED
+            )
+            is None
+        )
 
     def test_a_current_or_malformed_ref_is_left_alone(self, revision):
         assert revision._rewrite_tool_ref(self._ref("list_opencrq_tenants"), RENAMES, REMOVED) is None
@@ -576,7 +586,7 @@ class TestThePipelineRefs:
 
     def test_a_renamed_ref_is_written_back(self, revision):
         conn = self._run(revision, json.dumps(self._ref("get_opencrq_control")), "finalize_tool_ref")
-        (sql, params), = conn.writes
+        ((sql, params),) = conn.writes
         assert sql == "UPDATE agents SET finalize_tool_ref = CAST(:value AS json)"
         assert json.loads(params["value"])["tool_name"] == "get_opencrq_control_capability"
 

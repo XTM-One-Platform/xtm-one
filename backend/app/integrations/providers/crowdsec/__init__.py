@@ -148,9 +148,7 @@ class CrowdSecIntegration(BaseIntegration):
         return {"name": "CrowdSec", "cti_api": CTI_API}
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build CrowdSec tools from the ``cti_api_key||service_api_key`` token."""
     cti_key, service_key = parse_crowdsec_token(token)
     if not cti_key and not service_key:

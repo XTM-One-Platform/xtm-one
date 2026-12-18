@@ -336,9 +336,7 @@ def normalize_spl(query: str) -> str:
     return f"search {q}"
 
 
-async def fetch_job_results(
-    api: ApiFn, sid: str, limit: int
-) -> tuple[list[dict] | None, str | None]:
+async def fetch_job_results(api: ApiFn, sid: str, limit: int) -> tuple[list[dict] | None, str | None]:
     """Fetch the result rows of a finished search job (v2 results endpoint)."""
     data, err = await api(
         "get",
@@ -353,9 +351,7 @@ async def fetch_job_results(
     return ([r for r in (results or []) if isinstance(r, dict)], None)
 
 
-async def wait_for_job(
-    api: ApiFn, sid: str, limit: int
-) -> tuple[list[dict] | None, str | None]:
+async def wait_for_job(api: ApiFn, sid: str, limit: int) -> tuple[list[dict] | None, str | None]:
     """Poll a dispatched search job until done, then return its result rows.
 
     Returns ``(results, None)`` on completion, or ``(None, message)`` when the

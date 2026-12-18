@@ -201,9 +201,7 @@ class HeartbeatRequest(BaseModel):
 # ── Lookups ─────────────────────────────────────────────────────────────────
 
 
-async def _get_visible_group(
-    group_id: str, user: User, db: AsyncSession
-) -> tuple[RelayGroup, list[str]]:
+async def _get_visible_group(group_id: str, user: User, db: AsyncSession) -> tuple[RelayGroup, list[str]]:
     """A group by id as the caller sees it, else the unknown-id 404.
 
     Keeps the admin bypass, like every other by-id route: only the library
@@ -213,9 +211,7 @@ async def _get_visible_group(
     group_ids = await get_user_group_ids(db, user.id)
     group = (
         await db.execute(
-            user_visible_query(RelayGroup, user.id, group_ids, is_admin=user.is_admin).where(
-                RelayGroup.id == gid
-            )
+            user_visible_query(RelayGroup, user.id, group_ids, is_admin=user.is_admin).where(RelayGroup.id == gid)
         )
     ).scalar_one_or_none()
     if group is None:
@@ -223,18 +219,14 @@ async def _get_visible_group(
     return group, group_ids
 
 
-async def _get_manageable_group(
-    group_id: str, user: User, db: AsyncSession
-) -> tuple[RelayGroup, list[str]]:
+async def _get_manageable_group(group_id: str, user: User, db: AsyncSession) -> tuple[RelayGroup, list[str]]:
     group, group_ids = await _get_visible_group(group_id, user, db)
     if not can_manage(user, group, group_ids):
         raise HTTPException(status_code=403, detail=_CANNOT_MANAGE)
     return group, group_ids
 
 
-async def _get_visible_relay(
-    relay_id: str, user: User, db: AsyncSession
-) -> tuple[Relay, RelayGroup, list[str]]:
+async def _get_visible_relay(relay_id: str, user: User, db: AsyncSession) -> tuple[Relay, RelayGroup, list[str]]:
     """A relay as the caller sees it: through its group's visibility."""
     rid = parse_path_id(relay_id, not_found_detail=_RELAY_NOT_FOUND)
     relay = await db.get(Relay, rid)
@@ -256,9 +248,7 @@ def _patterns_or_422(values: list[str] | None) -> list[str] | None:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-async def _visible_routed(
-    db: AsyncSession, user: User, group_ids: list[str], routed: RoutedResources
-) -> dict:
+async def _visible_routed(db: AsyncSession, user: User, group_ids: list[str], routed: RoutedResources) -> dict:
     """The routed resources the reader may see by name, the rest as a count."""
     from app.models.flow import Flow
     from app.models.integration import Integration
@@ -280,11 +270,7 @@ async def _visible_routed(
                 )
             )
             visible = {str(v) for v in result.scalars().all()}
-        out[key] = [
-            {k: v for k, v in row.items() if k != "user_id"}
-            for row in rows
-            if row["id"] in visible
-        ]
+        out[key] = [{k: v for k, v in row.items() if k != "user_id"} for row in rows if row["id"] in visible]
         out["hidden"] += len(rows) - len(out[key])
     out["total"] = routed.total
     return out
@@ -444,9 +430,7 @@ async def update_relay_group(
         keep_grants=wants_access_restriction(body, group),
     )
     if not group.is_company_managed:
-        await apply_group_share_fields(
-            db, group, body, partial=True, null_keeps_stored=True
-        )
+        await apply_group_share_fields(db, group, body, partial=True, null_keeps_stored=True)
     await apply_user_share_fields(db, group, body, partial=True)
     await log_audit(
         db,
@@ -492,9 +476,7 @@ async def delete_relay_group(
                 "routed": await _visible_routed(db, user, group_ids, routed),
             },
         )
-    relay_ids = list(
-        (await db.execute(select(Relay.id).where(Relay.group_id == group.id))).scalars().all()
-    )
+    relay_ids = list((await db.execute(select(Relay.id).where(Relay.group_id == group.id))).scalars().all())
     await log_audit(
         db,
         user=user,
@@ -561,9 +543,7 @@ async def list_relay_requests(
         rids = [parse_path_id(value, not_found_detail=_RELAY_NOT_FOUND) for value in relay_id]
         clauses.append(RelayRequestLog.relay_id.in_(rids))
     if outcome == "error":
-        clauses.append(
-            or_(RelayRequestLog.error_code.is_not(None), RelayRequestLog.status_code >= 500)
-        )
+        clauses.append(or_(RelayRequestLog.error_code.is_not(None), RelayRequestLog.status_code >= 500))
     elif outcome == "ok":
         clauses.append(
             and_(
@@ -577,16 +557,12 @@ async def list_relay_requests(
         if source_type not in RELAY_SOURCE_TYPES:
             raise HTTPException(status_code=422, detail="Unknown source_type")
         clauses.append(RelayRequestLog.source_type == source_type)
-    total = int(
-        await db.scalar(select(func.count(RelayRequestLog.id)).where(*clauses)) or 0
-    )
+    total = int(await db.scalar(select(func.count(RelayRequestLog.id)).where(*clauses)) or 0)
     rows = await db.execute(
         select(RelayRequestLog)
         .where(*clauses)
         .order_by(
-            RelayRequestLog.created_at.asc()
-            if direction == "asc"
-            else RelayRequestLog.created_at.desc(),
+            RelayRequestLog.created_at.asc() if direction == "asc" else RelayRequestLog.created_at.desc(),
             RelayRequestLog.id.asc() if direction == "asc" else RelayRequestLog.id.desc(),
         )
         .limit(limit)
@@ -705,9 +681,7 @@ async def list_relay_enrollment_keys(
     return [serialize_enrollment_key(k) for k in rows.scalars().all()]
 
 
-@router.delete(
-    "/enrollment-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/enrollment-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_relay_enrollment_key(
     key_id: str,
     request: Request,
@@ -756,10 +730,7 @@ async def list_group_relays(
         stmt = stmt.where(Relay.is_active.is_(True))
     relays = (await db.execute(stmt.order_by(Relay.name))).scalars().all()
     now = datetime.now(UTC)
-    return [
-        serialize_relay(r, now=now, inflight=await relay_transport.relay_inflight_count(r.id))
-        for r in relays
-    ]
+    return [serialize_relay(r, now=now, inflight=await relay_transport.relay_inflight_count(r.id)) for r in relays]
 
 
 # ── Enrollment (relay daemon, ``rlenr-`` credential) ────────────────────────
@@ -783,9 +754,7 @@ async def enroll_relay(body: EnrollRequest, db: AsyncSession = Depends(get_db)):
     # holds: the machine match and the relay cap below read the whole group.
     # Then the key row, re-checked, so a single-use key passes once. Group
     # before key: the order deleting a group takes (its keys cascade).
-    await db.execute(
-        select(RelayGroup.id).where(RelayGroup.id == key.group_id).with_for_update()
-    )
+    await db.execute(select(RelayGroup.id).where(RelayGroup.id == key.group_id).with_for_update())
     await db.refresh(key, with_for_update=True)
     if not enrollment_key_usable(key):
         raise HTTPException(status_code=401, detail=_INVALID_ENROLLMENT_KEY)
@@ -817,9 +786,7 @@ async def enroll_relay(body: EnrollRequest, db: AsyncSession = Depends(get_db)):
 
     if existing is None and settings.relay_max_per_group:
         active = await db.scalar(
-            select(func.count(Relay.id)).where(
-                Relay.group_id == key.group_id, Relay.is_active.is_(True)
-            )
+            select(func.count(Relay.id)).where(Relay.group_id == key.group_id, Relay.is_active.is_(True))
         )
         if active is not None and active >= settings.relay_max_per_group:
             raise HTTPException(
@@ -974,9 +941,7 @@ async def relay_hello(
         raise HTTPException(status_code=400, detail=refusal)
     if not await relay_transport.touch_relay(relay.id, transport="long_poll", hello=body):
         raise HTTPException(status_code=401, detail="Invalid or revoked relay credential")
-    await relay_transport.touch_presence(
-        relay.group_id, relay_transport.poll_presence_member(relay.id)
-    )
+    await relay_transport.touch_presence(relay.group_id, relay_transport.poll_presence_member(relay.id))
     return relay_transport.hello_ack(relay)
 
 
@@ -1048,9 +1013,7 @@ async def relay_heartbeat(
     _require_enabled()
     if not await relay_transport.touch_relay(relay.id, transport="long_poll"):
         raise HTTPException(status_code=401, detail="Invalid or revoked relay credential")
-    await relay_transport.touch_presence(
-        relay.group_id, relay_transport.poll_presence_member(relay.id)
-    )
+    await relay_transport.touch_presence(relay.group_id, relay_transport.poll_presence_member(relay.id))
     update = _update_required(body.agent_version)
     if update is not None:
         return {"ok": True, "update_required": True, "min_version": update["min_version"]}
@@ -1143,8 +1106,7 @@ def _artifacts_table(base: str) -> dict[str, dict[str, dict]]:
 
 def _scripts_table(base: str) -> dict[str, str | None]:
     return {
-        key: (_dist_url(base, name) if _dist_file(name) is not None else None)
-        for key, name in _RELAY_INSTALL_SCRIPTS
+        key: (_dist_url(base, name) if _dist_file(name) is not None else None) for key, name in _RELAY_INSTALL_SCRIPTS
     }
 
 
@@ -1189,9 +1151,7 @@ async def relay_update_manifest(
                 and dist_version
                 and relay_version_below(current_version, dist_version)
             ),
-            "needs_update": relay_version_below(
-                current_version, settings.relay_min_supported_version
-            ),
+            "needs_update": relay_version_below(current_version, settings.relay_min_supported_version),
         }
     return out
 

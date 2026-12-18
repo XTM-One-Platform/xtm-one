@@ -80,7 +80,9 @@ async def _client(session_factory, user_id: uuid.UUID) -> AsyncIterator[httpx.As
 
 @asynccontextmanager
 async def _world(*, second_cti: bool = False):
-    async with scratch_database("dashboards_create", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "dashboards_create", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         async with scratch.sessions() as db:
             owner = User(email="owner@example.com", hashed_password="x", full_name="Owner", role="user")
             db.add(owner)
@@ -105,14 +107,21 @@ async def _count(db: AsyncSession, model) -> int:
 async def test_an_empty_dashboard_is_made_by_hand_kept_as_a_version_and_audited(dashboard_studio_enabled) -> None:
     async with _world() as (scratch, ids):
         async with _client(scratch.sessions, ids["owner"]) as client:
-            made = await client.post("/api/v1/custom-dashboards", json={"title": "  Weekly board  ", "description": "For the **SOC**"})
+            made = await client.post(
+                "/api/v1/custom-dashboards", json={"title": "  Weekly board  ", "description": "For the **SOC**"}
+            )
             listed = await client.get("/api/v1/custom-dashboards")
         async with scratch.sessions() as db:
             versions = await _count(db, CustomDashboardVersion)
             audit = (await db.execute(select(AuditLog.action, AuditLog.entity_type, AuditLog.entity_name))).all()
     assert made.status_code == 201, made.text
     body = made.json()
-    assert (body["title"], body["spec"]["description"], body["widget_count"], body["revision"]) == ("Weekly board", "For the **SOC**", 0, 1)
+    assert (body["title"], body["spec"]["description"], body["widget_count"], body["revision"]) == (
+        "Weekly board",
+        "For the **SOC**",
+        0,
+        1,
+    )
     assert (body["permission"], body["can_manage"], body["user_id"]) == ("owner", True, str(ids["owner"]))
     assert body["spec"]["layout"]["tabs"]["options"]["showTabBar"] is False
     assert [d["id"] for d in listed.json()] == [body["id"]]
@@ -122,7 +131,15 @@ async def test_an_empty_dashboard_is_made_by_hand_kept_as_a_version_and_audited(
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"title": ""}, {"title": "   "}, {"title": "x" * 500}, {"title": "Board", "description": "x" * 5000}, {"title": "Board", "owner": "me"}, {"title": None}],
+    [
+        {},
+        {"title": ""},
+        {"title": "   "},
+        {"title": "x" * 500},
+        {"title": "Board", "description": "x" * 5000},
+        {"title": "Board", "owner": "me"},
+        {"title": None},
+    ],
     ids=["missing", "empty", "blank", "long-title", "long-description", "extra", "null"],
 )
 async def test_an_invalid_new_dashboard_is_a_422(dashboard_studio_enabled, body) -> None:
@@ -134,7 +151,9 @@ async def test_an_invalid_new_dashboard_is_a_422(dashboard_studio_enabled, body)
     assert (answer.status_code, kept) == (422, 0)
 
 
-async def test_a_file_becomes_a_dashboard_its_platform_widgets_on_the_only_integration(dashboard_studio_enabled) -> None:
+async def test_a_file_becomes_a_dashboard_its_platform_widgets_on_the_only_integration(
+    dashboard_studio_enabled,
+) -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids["owner"]) as client:
         imported = await client.post("/api/v1/custom-dashboards/import", **_upload(_PACK))
         titled = await client.post("/api/v1/custom-dashboards/import", **_upload(_PACK, title="Mine"))
@@ -151,15 +170,26 @@ async def test_an_import_with_several_integrations_names_one_or_keeps_nothing(da
     async with _world(second_cti=True) as (scratch, ids):
         async with _client(scratch.sessions, ids["owner"]) as client:
             ambiguous = await client.post("/api/v1/custom-dashboards/import", **_upload(_PACK))
-            foreign = await client.post("/api/v1/custom-dashboards/import", **_upload(_PACK, bindings=json.dumps({"opencti": str(uuid.uuid4())})))
+            foreign = await client.post(
+                "/api/v1/custom-dashboards/import",
+                **_upload(_PACK, bindings=json.dumps({"opencti": str(uuid.uuid4())})),
+            )
             malformed = await client.post("/api/v1/custom-dashboards/import", **_upload(_PACK, bindings="[1]"))
-            named = await client.post("/api/v1/custom-dashboards/import", **_upload(_PACK, bindings=json.dumps({"opencti": str(ids["cti"])})))
+            named = await client.post(
+                "/api/v1/custom-dashboards/import", **_upload(_PACK, bindings=json.dumps({"opencti": str(ids["cti"])}))
+            )
         async with scratch.sessions() as db:
             kept = await _count(db, CustomDashboard)
     assert ambiguous.status_code == 422
     assert ambiguous.json()["detail"].startswith("Choose the opencti integration these widgets read: ")
-    assert (foreign.status_code, foreign.json()["detail"]) == (422, "The opencti integration named is not one you can use.")
-    assert (malformed.status_code, malformed.json()["detail"]) == (422, "bindings must map each platform to an integration id.")
+    assert (foreign.status_code, foreign.json()["detail"]) == (
+        422,
+        "The opencti integration named is not one you can use.",
+    )
+    assert (malformed.status_code, malformed.json()["detail"]) == (
+        422,
+        "bindings must map each platform to an integration id.",
+    )
     assert named.status_code == 201, named.text
     # Only the named import was kept: a refused one leaves no empty dashboard behind.
     assert kept == 1
@@ -173,7 +203,9 @@ async def test_an_import_with_several_integrations_names_one_or_keeps_nothing(da
 async def test_a_file_that_is_no_dashboard_is_refused(dashboard_studio_enabled, content, status) -> None:
     async with _world() as (scratch, ids):
         async with _client(scratch.sessions, ids["owner"]) as client:
-            answer = await client.post("/api/v1/custom-dashboards/import", files={"file": ("x.json", content, "application/json")})
+            answer = await client.post(
+                "/api/v1/custom-dashboards/import", files={"file": ("x.json", content, "application/json")}
+            )
         async with scratch.sessions() as db:
             kept = await _count(db, CustomDashboard)
     assert (answer.status_code, kept) == (status, 0)

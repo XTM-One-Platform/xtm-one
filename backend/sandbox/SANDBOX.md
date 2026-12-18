@@ -212,6 +212,7 @@ The frame at a moment, as a PNG:
 
 ```python
 import av
+
 with av.open("attachments/render.mp4") as video:
     stream = video.streams.video[0]
     video.seek(int(2.5 / stream.time_base), stream=stream, backward=True)
@@ -232,6 +233,7 @@ backend's own pins; PyMuPDF is left out on purpose (AGPL).
 
 ```python
 import pypdf, pypdfium2
+
 reader = pypdf.PdfReader("attachments/contract.pdf")
 for name, field in (reader.get_fields() or {}).items():
     if field.get("/FT") == "/Sig":

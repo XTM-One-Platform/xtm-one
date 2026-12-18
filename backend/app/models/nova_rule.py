@@ -45,9 +45,7 @@ class NovaRule(Base):
         Index("ix_nova_rules_enabled", "enabled"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -63,9 +61,7 @@ class NovaRule(Base):
     category: Mapped[str] = mapped_column(String(100), nullable=False, default="")
 
     # Per-rule policy: block refuses the prompt, log only flags it.
-    action: Mapped[str] = mapped_column(
-        String(20), nullable=False, default=NOVA_ACTION_LOG
-    )
+    action: Mapped[str] = mapped_column(String(20), nullable=False, default=NOVA_ACTION_LOG)
 
     # The `.nov` rule source. Validated by the Nova-compatible parser on write.
     rule_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -76,12 +72,8 @@ class NovaRule(Base):
 
     # Company-managed rules apply platform-wide; only admins edit them.
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
@@ -91,19 +83,11 @@ class NovaRule(Base):
     # shared entity without them raises ``AttributeError`` at query-build time
     # on the non-admin branch — which is how every flow endpoint 500ed for
     # non-admin users once the builder shipped unflagged.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

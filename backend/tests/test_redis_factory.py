@@ -119,9 +119,7 @@ def test_sentinel_mode_builds_sentinel_client():
     assert kwargs["password"] == "data-pw"
     assert kwargs["decode_responses"] is True
     assert kwargs["max_connections"] == s.redis_max_connections
-    instance.master_for.assert_called_once_with(
-        "copilot-master", redis_class=redis_module.redis_asyncio.Redis
-    )
+    instance.master_for.assert_called_once_with("copilot-master", redis_class=redis_module.redis_asyncio.Redis)
     assert redis_module._sentinel is instance
 
 
@@ -155,7 +153,6 @@ def test_sentinel_mode_requires_hosts():
     # validation by mutating settings directly, the factory must also fail.
     with pytest.raises(RuntimeError):
         _load_redis_module()
-
 
 
 def test_config_validator_rejects_unknown_mode():
@@ -217,7 +214,6 @@ def test_sentinel_client_accessor_returns_sentinel_instance_in_sentinel_mode():
     assert redis_module.sentinel_client() is instance
 
 
-
 @pytest.mark.asyncio
 async def test_redis_pubsub_client_sentinel_resolves_fresh_master():
     s = _settings()
@@ -236,7 +232,6 @@ async def test_redis_pubsub_client_sentinel_resolves_fresh_master():
         assert instance.master_for.call_count == 2
 
 
-
 @pytest.mark.asyncio
 async def test_close_pool_standalone():
     """close_pool() must aclose() the shared client and disconnect the pool."""
@@ -249,8 +244,9 @@ async def test_close_pool_standalone():
     mock_client = MagicMock()
     mock_client.aclose = AsyncMock()
 
-    with patch("redis.asyncio.ConnectionPool.from_url", return_value=mock_pool), patch(
-        "redis.asyncio.Redis", return_value=mock_client
+    with (
+        patch("redis.asyncio.ConnectionPool.from_url", return_value=mock_pool),
+        patch("redis.asyncio.Redis", return_value=mock_client),
     ):
         redis_module = _load_redis_module()
 

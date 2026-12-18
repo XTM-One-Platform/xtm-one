@@ -122,7 +122,12 @@ async def test_a_message_of_the_same_sender_mid_run_is_injected_and_claimed_by_t
     try:
         async with chat_turn_steering.session(_message("m1"), {}, leftovers) as queue:
             assert queue is not None
-            assert await chat_turn_steering.offer(ASSIGNMENT, KEY, _message("m2", text="also this"), {"type": "integration_event"}) == RUN
+            assert (
+                await chat_turn_steering.offer(
+                    ASSIGNMENT, KEY, _message("m2", text="also this"), {"type": "integration_event"}
+                )
+                == RUN
+            )
             for _ in range(100):
                 if not queue.empty():
                     break

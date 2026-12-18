@@ -144,7 +144,9 @@ def test_names_without_operation_id_come_from_method_and_path():
                 },
                 "/users/{userId}": {
                     "get": {
-                        "parameters": [{"name": "userId", "in": "path", "required": True, "schema": {"type": "string"}}],
+                        "parameters": [
+                            {"name": "userId", "in": "path", "required": True, "schema": {"type": "string"}}
+                        ],
                         "responses": {"200": {"description": "ok"}},
                     }
                 },
@@ -159,10 +161,7 @@ def test_names_without_operation_id_come_from_method_and_path():
 
 def test_duplicate_names_are_disambiguated_and_capped():
     long_id = "a" * 80
-    ops = {
-        f"/p{i}": {"get": {"operationId": long_id, "responses": {"200": {"description": "ok"}}}}
-        for i in range(3)
-    }
+    ops = {f"/p{i}": {"get": {"operationId": long_id, "responses": {"200": {"description": "ok"}}}} for i in range(3)}
     analysis = _analyze(_v3(ops), tool_prefix="")
     names = [op.tool_name for op in analysis.operations]
     assert len(set(names)) == 3
@@ -170,10 +169,7 @@ def test_duplicate_names_are_disambiguated_and_capped():
 
 
 def test_many_duplicate_names_stay_unique():
-    ops = {
-        f"/p{i}": {"get": {"operationId": "list", "responses": {"200": {"description": "ok"}}}}
-        for i in range(300)
-    }
+    ops = {f"/p{i}": {"get": {"operationId": "list", "responses": {"200": {"description": "ok"}}}} for i in range(300)}
     names = [op.tool_name for op in _analyze(_v3(ops), tool_prefix="").operations]
     assert len(set(names)) == 300
     assert names[:3] == ["list", "list_2", "list_3"] and names[-1] == "list_300"
@@ -183,11 +179,7 @@ def test_the_name_budget_leaves_room_for_the_instance_suffix():
     """Two OpenAPI integrations on one agent: ``<tool>__<slug>`` within 64 characters."""
     from app.services import integration_tools
 
-    room = (
-        integration_tools._MAX_TOOL_NAME_LEN
-        - MAX_TOOL_NAME_CHARS
-        - len(integration_tools._INSTANCE_SUFFIX_SEP)
-    )
+    room = integration_tools._MAX_TOOL_NAME_LEN - MAX_TOOL_NAME_CHARS - len(integration_tools._INSTANCE_SUFFIX_SEP)
     assert room >= integration_tools._MIN_INSTANCE_SLUG_LEN
     slug = integration_tools._instance_tool_slug(
         "openapi", "A rather long integration display name", "0" * 32, {}, max_len=room
@@ -330,7 +322,10 @@ def test_argument_name_collisions_between_locations():
                         "requestBody": {
                             "content": {
                                 "application/json": {
-                                    "schema": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}}}
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {"id": {"type": "string"}, "name": {"type": "string"}},
+                                    }
                                 }
                             }
                         },
@@ -387,7 +382,9 @@ def test_one_of_bodies_become_one_argument_with_any_of():
 
 def test_recursive_models_are_cut_into_typed_stubs():
     tool = _op(_analyze_file("inventory_v31.yaml"), "POST /items").tool
-    children = tool["input_schema"]["properties"]["body"]["anyOf"][0]["properties"]["category"]["properties"]["children"]
+    children = tool["input_schema"]["properties"]["body"]["anyOf"][0]["properties"]["category"]["properties"][
+        "children"
+    ]
     assert children["items"]["type"] == "object"
     assert "recursive" in children["items"]["description"]
 
@@ -445,7 +442,10 @@ def test_xml_body_is_sent_as_a_file():
             {
                 "/x": {
                     "post": {
-                        "requestBody": {"required": True, "content": {"application/xml": {"schema": {"type": "object"}}}},
+                        "requestBody": {
+                            "required": True,
+                            "content": {"application/xml": {"schema": {"type": "object"}}},
+                        },
                         "responses": {"200": {"description": "ok"}},
                     }
                 }
@@ -495,7 +495,10 @@ def test_multipart_part_media_type_and_file_lists():
                     },
                     "required": ["data"],
                 },
-                "encoding": {"data": {"contentType": "text/csv"}, "attachments": {"contentType": "image/png, image/jpeg"}},
+                "encoding": {
+                    "data": {"contentType": "text/csv"},
+                    "attachments": {"contentType": "image/png, image/jpeg"},
+                },
             }
         }
     )
@@ -534,7 +537,12 @@ def test_swagger2_binary_body_parameter():
                     "put": {
                         "consumes": ["application/octet-stream"],
                         "parameters": [
-                            {"name": "blob", "in": "body", "required": True, "schema": {"type": "string", "format": "binary"}}
+                            {
+                                "name": "blob",
+                                "in": "body",
+                                "required": True,
+                                "schema": {"type": "string", "format": "binary"},
+                            }
                         ],
                         "responses": {"200": {"description": "ok"}},
                     }
@@ -592,7 +600,15 @@ def test_text_body_and_operation_server():
 def test_an_operation_server_elsewhere_is_flagged(server, security, warned):
     """Only when the call would need the credential it will not get."""
     spec = _v3(
-        {"/up": {"post": {"servers": [{"url": server}], "security": security, "responses": {"200": {"description": "ok"}}}}},
+        {
+            "/up": {
+                "post": {
+                    "servers": [{"url": server}],
+                    "security": security,
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
         components={"securitySchemes": {"key": {"type": "apiKey", "in": "header", "name": "X-Key"}}},
     )
     entry = _op(_analyze(spec), "POST /up")
@@ -745,7 +761,12 @@ def test_huge_enums_become_a_description_sample():
 
 
 def test_depth_limit_stubs_nested_objects():
-    deep = {"type": "object", "properties": {"a": {"type": "object", "properties": {"b": {"type": "object", "properties": {"c": {"type": "string"}}}}}}}
+    deep = {
+        "type": "object",
+        "properties": {
+            "a": {"type": "object", "properties": {"b": {"type": "object", "properties": {"c": {"type": "string"}}}}}
+        },
+    }
     out = _convert(deep, max_depth=1)
     assert out["properties"]["a"]["type"] == "object"
     assert "properties" not in out["properties"]["a"]
@@ -761,9 +782,27 @@ def test_unresolvable_refs_are_reported_and_permissive():
 
 def test_oversized_schemas_are_reduced_by_depth(monkeypatch):
     monkeypatch.setattr(operations_mod, "MAX_TOOL_SCHEMA_CHARS", 400)
-    nested = {"type": "object", "properties": {f"f{i}": {"type": "object", "properties": {f"g{j}": {"type": "string", "description": "x" * 40} for j in range(5)}} for i in range(4)}}
+    nested = {
+        "type": "object",
+        "properties": {
+            f"f{i}": {
+                "type": "object",
+                "properties": {f"g{j}": {"type": "string", "description": "x" * 40} for j in range(5)},
+            }
+            for i in range(4)
+        },
+    }
     analysis = _analyze(
-        _v3({"/big": {"post": {"requestBody": {"content": {"application/json": {"schema": nested}}}, "responses": {"200": {"description": "ok"}}}}})
+        _v3(
+            {
+                "/big": {
+                    "post": {
+                        "requestBody": {"content": {"application/json": {"schema": nested}}},
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            }
+        )
     )
     tool = _op(analysis, "POST /big").tool
     assert tool is not None

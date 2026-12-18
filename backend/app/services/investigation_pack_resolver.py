@@ -106,14 +106,9 @@ def _kb_pack(rows: list[tuple[str, str]]) -> SourcePack | None:
         )
         for kb_id, name in chosen
     )
-    description = (
-        "Search the knowledge bases you can access. Citations name the "
-        "document a passage came from."
-    )
+    description = "Search the knowledge bases you can access. Citations name the document a passage came from."
     if capped:
-        description += (
-            f" Showing the first {MAX_DYNAMIC_SOURCES} of {len(rows)} by name."
-        )
+        description += f" Showing the first {MAX_DYNAMIC_SOURCES} of {len(rows)} by name."
     return SourcePack(
         slug=KB_PACK_SLUG,
         label="Knowledge bases",
@@ -153,9 +148,7 @@ def _mcp_pack(rows: list[tuple[str, str, str, str | None]]) -> SourcePack | None
         "Only a tool named by its server's owner is ever called."
     )
     if capped:
-        description += (
-            f" Showing the first {MAX_DYNAMIC_SOURCES} of {len(rows)} by name."
-        )
+        description += f" Showing the first {MAX_DYNAMIC_SOURCES} of {len(rows)} by name."
     return SourcePack(
         slug=MCP_PACK_SLUG,
         label="MCP tools",
@@ -185,11 +178,7 @@ async def _visible_knowledge_base_rows(
     # never decides anything. The plan would then follow creation time, and
     # two installs holding the same corpora would order their steps
     # differently — the opposite of the stability this sort is here for.
-    query = (
-        user_visible_query(KnowledgeBase, user.id, group_ids)
-        .order_by(None)
-        .order_by(KnowledgeBase.name)
-    )
+    query = user_visible_query(KnowledgeBase, user.id, group_ids).order_by(None).order_by(KnowledgeBase.name)
     result = await db.execute(query)
     return [(str(kb.id), kb.name, list(kb.tags or [])) for kb in result.scalars().all()]
 
@@ -435,9 +424,7 @@ async def _visible_built_packs(
     return packs
 
 
-async def resolve_selected(
-    db: AsyncSession, user: User | None, slugs: list[str]
-) -> list[SourcePack]:
+async def resolve_selected(db: AsyncSession, user: User | None, slugs: list[str]) -> list[SourcePack]:
     """The caller's chosen packs, in the caller's order.
 
     Order is preserved because ``plan_for`` attributes a shared source to the
@@ -451,7 +438,5 @@ async def resolve_selected(
     available = await resolve_packs(db, user)
     missing = [s for s in slugs if s not in available]
     if missing:
-        raise UnknownSourcePackError(
-            f"unknown source pack(s) {sorted(missing)}; available: {sorted(available)}"
-        )
+        raise UnknownSourcePackError(f"unknown source pack(s) {sorted(missing)}; available: {sorted(available)}")
     return [available[s] for s in slugs]

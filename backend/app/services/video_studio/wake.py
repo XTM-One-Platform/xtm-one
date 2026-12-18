@@ -182,7 +182,9 @@ async def sweep_lost_wakes(now: datetime | None = None) -> int:
     return resumed
 
 
-async def _tell_safely(conversation_id: uuid.UUID, user_id: str, claimed: dict[str, list[tuple[str, datetime]]]) -> None:
+async def _tell_safely(
+    conversation_id: uuid.UUID, user_id: str, claimed: dict[str, list[tuple[str, datetime]]]
+) -> None:
     try:
         await _tell(conversation_id, user_id, claimed)
     except Exception as exc:

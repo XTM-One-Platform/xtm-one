@@ -407,9 +407,7 @@ def normalize_template_chrome(raw: object) -> tuple[dict[str, Any] | None, list[
     for key in _FURNITURE_KEYS:
         value = raw.get(key)
         if value is not None and not isinstance(value, bool):
-            problems.append(
-                f"extra_metadata.{CHROME_KEY}.{key} must be true or false, got {type(value).__name__}."
-            )
+            problems.append(f"extra_metadata.{CHROME_KEY}.{key} must be true or false, got {type(value).__name__}.")
         if value is True:
             furniture[key] = True
 
@@ -434,13 +432,10 @@ def normalize_template_chrome(raw: object) -> tuple[dict[str, Any] | None, list[
             )
         if text.count("{{") != text.count("}}"):
             problems.append(
-                f"extra_metadata.{CHROME_KEY}.{slot} has an unbalanced placeholder: every "
-                "{{ needs its }}."
+                f"extra_metadata.{CHROME_KEY}.{slot} has an unbalanced placeholder: every {{{{ needs its }}}}."
             )
         malformed = [
-            f"{{{{{inner}}}}}"
-            for inner in _BRACES_RE.findall(text)
-            if not PLACEHOLDER_RE.fullmatch(f"{{{{{inner}}}}}")
+            f"{{{{{inner}}}}}" for inner in _BRACES_RE.findall(text) if not PLACEHOLDER_RE.fullmatch(f"{{{{{inner}}}}}")
         ]
         if malformed:
             problems.append(
@@ -542,8 +537,7 @@ def normalize_template_chrome(raw: object) -> tuple[dict[str, Any] | None, list[
         # furniture alone.
         if variables:
             problems.append(
-                f"extra_metadata.{CHROME_KEY} declares variables but no footer or header "
-                "pattern to fill them into."
+                f"extra_metadata.{CHROME_KEY} declares variables but no footer or header pattern to fill them into."
             )
         if problems or not furniture:
             return None, problems
@@ -560,9 +554,7 @@ def normalize_template_chrome(raw: object) -> tuple[dict[str, Any] | None, list[
         if name not in BUILTIN_PLACEHOLDERS and name not in SLIDE_PLACEHOLDERS and name not in declared
     ]
     if unknown:
-        allowed = ", ".join(
-            f"{{{{{name}}}}}" for name in (*BUILTIN_PLACEHOLDERS, *declared, *SLIDE_PLACEHOLDERS)
-        )
+        allowed = ", ".join(f"{{{{{name}}}}}" for name in (*BUILTIN_PLACEHOLDERS, *declared, *SLIDE_PLACEHOLDERS))
         problems.append(
             f"extra_metadata.{CHROME_KEY} uses placeholders no variable declares: "
             + ", ".join(f"{{{{{name}}}}}" for name in unknown)
@@ -824,9 +816,7 @@ def describe_template_chrome(chrome: TemplateChrome | None, *, indent: str = "  
         default = f', default "{variable.default}"' if variable.default else ", empty unless set"
         filled.append(f"{{{{{variable.key}}}}} = chrome.fields.{variable.key} ({variable.label}{default})")
     if filled:
-        lines.append(
-            f"{indent}filled once per deck from its settings, never from slide text: " + "; ".join(filled)
-        )
+        lines.append(f"{indent}filled once per deck from its settings, never from slide text: " + "; ".join(filled))
     return lines
 
 
@@ -897,23 +887,18 @@ def footer_status_line(spec: Mapping[str, Any], chrome: TemplateChrome | None) -
         parts: list[str] = []
         if chrome.footer:
             reads = f'"{rendered.footer}"' if rendered.footer else "nothing (every placeholder is empty)"
-            parts.append(f"Footer: reads {reads} - template pattern \"{chrome.footer}\"")
+            parts.append(f'Footer: reads {reads} - template pattern "{chrome.footer}"')
         if chrome.header:
             reads = f'"{rendered.header}"' if rendered.header else "nothing (every placeholder is empty)"
-            parts.append(f"Header: reads {reads} - template pattern \"{chrome.header}\"")
+            parts.append(f'Header: reads {reads} - template pattern "{chrome.header}"')
         slots = [
             f"{{{{{name}}}}}=" + (f'"{values.get(name, "")}"' if values.get(name) else "empty")
             for name in chrome.placeholders
         ]
-        fields = [
-            f"chrome.fields.{variable.key} ({variable.label})" for variable in chrome.variables
-        ]
+        fields = [f"chrome.fields.{variable.key} ({variable.label})" for variable in chrome.variables]
         line = "; ".join(parts) + (f". Values: {', '.join(slots)}" if slots else "")
         if fields:
-            line += (
-                f". Set once for the whole deck with chrome.fields: {', '.join(fields)} "
-                "- never by editing slides."
-            )
+            line += f". Set once for the whole deck with chrome.fields: {', '.join(fields)} - never by editing slides."
         else:
             line += ". Filled from the deck title, the opening slide's subtitle and chrome.event_label."
         ignored = undeclared_fields(spec, chrome)
@@ -929,7 +914,4 @@ def footer_status_line(spec: Mapping[str, Any], chrome: TemplateChrome | None) -
             f'Footer: reads "{" · ".join(shown)}" - from chrome.event_label and chrome.footer_text '
             "(no template pattern; a template can define the footer for every deck it dresses)."
         )
-    return (
-        "Footer: empty - set chrome.event_label / chrome.footer_text, or link a template that "
-        "defines the footer."
-    )
+    return "Footer: empty - set chrome.event_label / chrome.footer_text, or link a template that defines the footer."

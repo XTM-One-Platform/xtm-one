@@ -51,18 +51,11 @@ class _Child(_Base):
 
     __tablename__ = "pr3117_children"
     id: Mapped[int] = mapped_column(primary_key=True)
-    parent_id: Mapped[int] = mapped_column(
-        ForeignKey("pr3117_parents.id", deferrable=True, initially="DEFERRED")
-    )
+    parent_id: Mapped[int] = mapped_column(ForeignKey("pr3117_parents.id", deferrable=True, initially="DEFERRED"))
 
 
 def _count(reason: str) -> float:
-    return (
-        REGISTRY.get_sample_value(
-            "a2a_exposure_changes_total", {"action": "expose", "reason": reason}
-        )
-        or 0.0
-    )
+    return REGISTRY.get_sample_value("a2a_exposure_changes_total", {"action": "expose", "reason": reason}) or 0.0
 
 
 @contextmanager
@@ -162,9 +155,7 @@ def test_a_released_savepoint_is_counted_at_the_outer_commit(session, reason):
     assert _count(reason) == 1
 
 
-def test_a_flush_that_fails_inside_a_savepoint_block_is_never_counted(
-    session, reason
-):
+def test_a_flush_that_fails_inside_a_savepoint_block_is_never_counted(session, reason):
     """The ``with session.begin_nested():`` idiom that absorbs an
     IntegrityError. The failing flush rolls the SAVEPOINT back, but the only
     ``after_soft_rollback`` it fires names the flush's own subtransaction, and
@@ -198,9 +189,7 @@ def test_a_commit_that_fails_is_never_counted(session, reason):
     assert _count(reason) == 0
 
 
-def test_nested_savepoints_hand_their_changes_up_one_level_at_a_time(
-    session, reason
-):
+def test_nested_savepoints_hand_their_changes_up_one_level_at_a_time(session, reason):
     session.connection()
     outer = session.begin_nested()
     inner = session.begin_nested()
@@ -240,9 +229,7 @@ def test_sessions_never_share_a_queue(session, reason):
         assert _count(reason) == 1
 
 
-def test_a_failing_counter_never_fails_the_commit(
-    session, reason, monkeypatch, caplog
-):
+def test_a_failing_counter_never_fails_the_commit(session, reason, monkeypatch, caplog):
     """``after_commit`` runs once the COMMIT is durable: raising there would
     report a failure for data that did commit. The problem is logged, never
     swallowed silently."""
@@ -274,9 +261,7 @@ def test_expose_treats_an_unset_enabled_as_enabled(monkeypatch):
             added.append(obj)
 
     monkeypatch.setattr(hooks, "_run_as_or_none", lambda _agent: uuid.uuid4())
-    monkeypatch.setattr(
-        hooks, "_queue_exposure_metric", lambda _s, action, reason: queued.append(action)
-    )
+    monkeypatch.setattr(hooks, "_queue_exposure_metric", lambda _s, action, reason: queued.append(action))
     agent = Agent(id=uuid.uuid4(), name="a", user_id=uuid.uuid4())
     agent.enabled = None
 

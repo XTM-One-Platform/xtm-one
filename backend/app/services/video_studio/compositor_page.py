@@ -75,7 +75,9 @@ def caption_extent(height: int, *, style: str, position: str) -> float:
     """How far from its edge of the frame the tallest subtitle the page draws reaches, in pixels: its pill's
     top for subtitles at the bottom - two lines at the full font size, the style's padding, the edge's offset."""
     edge = "top" if position == "top" else "bottom"
-    box = CAPTION_MAX_LINES * CAPTION_FONT_PX * CAPTION_LINE_HEIGHT + CAPTION_PADDING_PX.get(style, CAPTION_PADDING_PX["pill"])
+    box = CAPTION_MAX_LINES * CAPTION_FONT_PX * CAPTION_LINE_HEIGHT + CAPTION_PADDING_PX.get(
+        style, CAPTION_PADDING_PX["pill"]
+    )
     return round(height * CAPTION_EDGE_OFFSET[edge] + box, 1)
 
 
@@ -90,6 +92,7 @@ def caption_reserve(height: int, *, style: str, position: str) -> dict[str, floa
     edge = "top" if position == "top" else "bottom"
     band = round(caption_extent(height, style=style, position=position) + height * CAPTION_GAP, 1)
     return {"top": band if edge == "top" else 0.0, "bottom": band if edge == "bottom" else 0.0}
+
 
 PAGE_CSS = r"""
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -249,7 +252,8 @@ body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; 
 #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 """
 
-PAGE_JS = r"""
+PAGE_JS = (
+    r"""
 (() => {
 const ORIGIN = 'https://studio.render';
 // ``media`` is set only by the editor's live preview (``doc.preview_media``):
@@ -3555,10 +3559,12 @@ window.__xtm = {
   },
 };
 })();
-""".replace("__ACCENT_PATTERN__", ACCENT_PATTERN).replace("__DEFAULT_MOTION__", json.dumps(resolve_motion(None))).replace(
-    "__FIGURE_STANDS__", json.dumps(page_stands())
-).replace("__INSERT_FADE__", repr(float(INSERT_FADE_SECONDS))).replace("__HELD_END_SLACK__", repr(float(HELD_END_SLACK))).replace(
-    "__STILL_HOST_ZOOM__", repr(float(STILL_HOST_ZOOM))
+""".replace("__ACCENT_PATTERN__", ACCENT_PATTERN)
+    .replace("__DEFAULT_MOTION__", json.dumps(resolve_motion(None)))
+    .replace("__FIGURE_STANDS__", json.dumps(page_stands()))
+    .replace("__INSERT_FADE__", repr(float(INSERT_FADE_SECONDS)))
+    .replace("__HELD_END_SLACK__", repr(float(HELD_END_SLACK)))
+    .replace("__STILL_HOST_ZOOM__", repr(float(STILL_HOST_ZOOM)))
 )
 # screens.key_matte's constants, which the preview's key test (keyMatte) reads.
 PAGE_JS = PAGE_JS.replace("__KEY_MATTE__", json.dumps(key_matte_constants()))

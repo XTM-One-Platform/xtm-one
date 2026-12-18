@@ -233,9 +233,7 @@ def provider_conversation_types(capabilities: ProviderCapabilities | None) -> tu
     return tuple(kind for kind in CONVERSATION_TYPES if getattr(capabilities, kind, False))
 
 
-def _check_capabilities(
-    rule: dict[str, Any], capabilities: ProviderCapabilities | None, where: str
-) -> None:
+def _check_capabilities(rule: dict[str, Any], capabilities: ProviderCapabilities | None, where: str) -> None:
     """Refuse what the provider cannot serve: a rule naming it would be stored and never match."""
     if capabilities is None:
         return
@@ -255,9 +253,7 @@ def _check_capabilities(
             raise RuleError(f"{where}: this platform has no {kind} conversations.")
 
 
-def normalize_rule(
-    raw: Any, index: int = 0, *, capabilities: ProviderCapabilities | None = None
-) -> dict[str, Any]:
+def normalize_rule(raw: Any, index: int = 0, *, capabilities: ProviderCapabilities | None = None) -> dict[str, Any]:
     """One rule as stored, every field present and checked; raises :class:`RuleError`.
 
     With the *capabilities* of the account's provider, a conversation type or
@@ -295,9 +291,7 @@ def normalize_rule(
         ),
         "senders": _targets(raw.get("senders"), f"{where}: people", keys=("name", "email")),
         "groups": _targets(raw.get("groups"), f"{where}: groups", keys=("name",)),
-        "exclude_senders": _targets(
-            raw.get("exclude_senders"), f"{where}: excluded people", keys=("name", "email")
-        ),
+        "exclude_senders": _targets(raw.get("exclude_senders"), f"{where}: excluded people", keys=("name", "email")),
         "trigger": _choice(raw.get("trigger"), TRIGGERS, f"{where}: the trigger", "mention"),
         "owner_instruction_destination": _choice(
             raw.get("owner_instruction_destination"),
@@ -371,8 +365,10 @@ def normalize_active_hours(raw: Any) -> dict[str, Any] | None:
         if not isinstance(window, dict):
             raise RuleError(f"Window {i + 1} must be an object.")
         days = window.get("days")
-        if not isinstance(days, list) or not days or not all(
-            isinstance(d, int) and not isinstance(d, bool) and 1 <= d <= 7 for d in days
+        if (
+            not isinstance(days, list)
+            or not days
+            or not all(isinstance(d, int) and not isinstance(d, bool) and 1 <= d <= 7 for d in days)
         ):
             raise RuleError(f"Window {i + 1}: days are ISO weekdays, 1 (Monday) to 7 (Sunday).")
         start = _hhmm(window.get("start"), f"Window {i + 1}: the start")
@@ -782,9 +778,7 @@ def evaluate(settings: AccountSettings, event: AccountEvent, state: EventState |
             # (``_own_message``): anyone else is heard, never answered.
             listening = True
             continue
-        continuation = (
-            not addressed and state.thread_active and bool(rule.get("continue_threads", True))
-        )
+        continuation = not addressed and state.thread_active and bool(rule.get("continue_threads", True))
         if rule.get("trigger", "mention") == "mention" and not (addressed or continuation):
             unaddressed_in_scope = True
             continue
@@ -984,8 +978,7 @@ def listening_plan(settings: AccountSettings) -> ListeningPlan:
     return ListeningPlan(
         chats=chats,
         channels=tuple(
-            ChannelTarget(cid, entry["team_id"], entry["mentions_only"], entry["name"])
-            for cid, entry in named.items()
+            ChannelTarget(cid, entry["team_id"], entry["mentions_only"], entry["name"]) for cid, entry in named.items()
         ),
         all_channels=all_channels,
         all_channels_mentions_only=all_mentions_only,
@@ -1020,10 +1013,14 @@ def follows_channel_threads(settings: AccountSettings, channel_id: str) -> bool:
         if rule.get("trigger") == "owner_instruction":
             # Its answers follow the owner's instructions, never a thread.
             continue
-        if not rule.get("continue_threads", True) or "channel" not in (rule.get("conversation_types") or CONVERSATION_TYPES):
+        if not rule.get("continue_threads", True) or "channel" not in (
+            rule.get("conversation_types") or CONVERSATION_TYPES
+        ):
             continue
         conversations = rule.get("conversations") or []
-        if not conversations or any(c.get("id") == channel_id for c in conversations if c.get("type") in (None, "channel")):
+        if not conversations or any(
+            c.get("id") == channel_id for c in conversations if c.get("type") in (None, "channel")
+        ):
             return True
     return False
 

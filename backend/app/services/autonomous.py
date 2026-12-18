@@ -238,9 +238,7 @@ def _warn_scheduled_launch_refused(evaluation_id: object, name: str, detail: str
     if _scheduled_launch_refusals.get(evaluation_id) == detail:
         return
     _scheduled_launch_refusals[evaluation_id] = detail
-    logger.warning(
-        "Scheduled evaluation %s ('%s') creates no run: %s", evaluation_id, name, detail
-    )
+    logger.warning("Scheduled evaluation %s ('%s') creates no run: %s", evaluation_id, name, detail)
 
 
 async def _record_skipped_fire(
@@ -478,10 +476,7 @@ async def _flag_assignment_cron_misconfiguration(
     pause_assignment(
         assignment,
         reason="invalid_schedule",
-        details=(
-            f"Auto-paused by the scheduler: {error_message}. "
-            "Fix the schedule, then re-enable this assignment."
-        ),
+        details=(f"Auto-paused by the scheduler: {error_message}. Fix the schedule, then re-enable this assignment."),
         actor_user_id=None,
         actor_label="XTM One — scheduler",
         now=now,
@@ -533,9 +528,7 @@ __all__ = [
 # is deliberately excluded — a HITL pause is an intentional indefinite wait, not
 # a stuck run, and must never be force-failed by the stale sweep.
 STALE_ASSIGNMENT_ACTIVE_STATUSES = ("running", "pending", "delayed")
-STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX = (
-    "Run marked as failed by stale-assignment-run cleanup."
-)
+STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX = "Run marked as failed by stale-assignment-run cleanup."
 # Result placeholder for a desync run reconciled to ``completed``: the
 # execution row records no result payload (only ``last_error``), and the
 # run's own finalize write — the one that would have persisted
@@ -614,12 +607,10 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
         .where(
             OrchestrationExecution.state.in_(("pending", "running")),
             or_(
-                OrchestrationExecution.dedup_key
-                == func.concat("assignment_run:", cast(AssignmentRun.id, String)),
+                OrchestrationExecution.dedup_key == func.concat("assignment_run:", cast(AssignmentRun.id, String)),
                 and_(
                     OrchestrationExecution.adapter == "sub_agent",
-                    OrchestrationExecution.payload["assignment_run_id"].astext
-                    == cast(AssignmentRun.id, String),
+                    OrchestrationExecution.payload["assignment_run_id"].astext == cast(AssignmentRun.id, String),
                 ),
             ),
         )
@@ -671,23 +662,15 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
     # it. Dead sub-agent executions need no handling here —
     # ``recover_orphaned_sub_agent_tasks`` (step 5c-1, which runs before this
     # sweep on the same tick) already reconciles those onto their linked runs.
-    probeless_run_ids = [
-        str(run.id)
-        for run in candidates
-        if execution_dedup_key(run.id) not in exec_state_by_key
-    ]
+    probeless_run_ids = [str(run.id) for run in candidates if execution_dedup_key(run.id) not in exec_state_by_key]
     live_delegation_run_ids: set[str] = set()
     if probeless_run_ids:
         delegation_rows = (
             await db.execute(
-                select(
-                    OrchestrationExecution.payload["assignment_run_id"].astext
-                ).where(
+                select(OrchestrationExecution.payload["assignment_run_id"].astext).where(
                     OrchestrationExecution.adapter == "sub_agent",
                     OrchestrationExecution.state.in_(("pending", "running")),
-                    OrchestrationExecution.payload["assignment_run_id"].astext.in_(
-                        probeless_run_ids
-                    ),
+                    OrchestrationExecution.payload["assignment_run_id"].astext.in_(probeless_run_ids),
                 )
             )
         ).all()
@@ -715,12 +698,7 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
     live_chat_turn_run_ids: set[str] = set()
     probeless_ids = set(probeless_run_ids)
     still_probeless = [
-        run
-        for run in candidates
-        if (
-            str(run.id) in probeless_ids
-            and str(run.id) not in live_delegation_run_ids
-        )
+        run for run in candidates if (str(run.id) in probeless_ids and str(run.id) not in live_delegation_run_ids)
     ]
     if still_probeless:
         conv_id_to_run_ids: dict[str, list[str]] = {}
@@ -735,9 +713,7 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
 
                 _r = await _redis_client()
                 conv_ids = list(conv_id_to_run_ids)
-                chat_values = await _r.mget(
-                    *(chat_processing_key(cid) for cid in conv_ids)
-                )
+                chat_values = await _r.mget(*(chat_processing_key(cid) for cid in conv_ids))
                 for cid, val in zip(conv_ids, chat_values, strict=True):
                     if val is not None:
                         live_chat_turn_run_ids.update(conv_id_to_run_ids[cid])
@@ -801,11 +777,7 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
     timeout_by_assignment: dict = {}
     if assignment_ids:
         timeout_rows = (
-            await db.execute(
-                select(Assignment.id, Assignment.timeout_seconds).where(
-                    Assignment.id.in_(assignment_ids)
-                )
-            )
+            await db.execute(select(Assignment.id, Assignment.timeout_seconds).where(Assignment.id.in_(assignment_ids)))
         ).all()
         timeout_by_assignment = {row[0]: row[1] for row in timeout_rows}
 
@@ -817,21 +789,13 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
     # so a shorter threshold is safe and reduces the warning-flood window.
     # Falls back to the global fallback when the setting is 0 or unset.
     _in_process_seconds_raw = settings.stale_in_process_run_seconds
-    in_process_fallback = (
-        max(60, _in_process_seconds_raw)
-        if _in_process_seconds_raw > 0
-        else fallback_seconds
-    )
+    in_process_fallback = max(60, _in_process_seconds_raw) if _in_process_seconds_raw > 0 else fallback_seconds
 
     # Chat-handover parents a platform stop kept for the automatic resume of
     # their cut turn: left while the cut record is queued (or Redis
     # cannot say), and for a short grace once it left the queue, the time the
     # resumed turn takes to adopt them.
-    awaiting = {
-        str(run.id): conv
-        for run in candidates
-        if (conv := _awaiting_auto_resume(run)) is not None
-    }
+    awaiting = {str(run.id): conv for run in candidates if (conv := _awaiting_auto_resume(run)) is not None}
     queued_awaiting: set[str] | None = set()
     if awaiting:
         from app.services.cut_turn_resume import queued_conversations
@@ -852,10 +816,9 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
                 continue
             prior_status = run.status
             run.status = "failed"
-            run.error = (
-                f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in "
-                f"'{prior_status}' because {missed}."
-            )[:2000]
+            run.error = (f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in '{prior_status}' because {missed}.")[
+                :2000
+            ]
             run.completed_at = now
             cleaned += 1
             _STALE_RUNS_FINALIZED.labels(outcome="failed", orphan_class="missed_auto_resume").inc()
@@ -976,8 +939,7 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
         _STALE_RUNS_FINALIZED.labels(outcome=terminal_run_status, orphan_class=orphan_class).inc()
         if terminal_run_status == "completed":
             logger.info(
-                "Stale assignment run %s (agent=%s, assignment=%s) reconciled "
-                "to completed after ~%ds: %s",
+                "Stale assignment run %s (agent=%s, assignment=%s) reconciled to completed after ~%ds: %s",
                 run.id,
                 run.agent_id,
                 run.assignment_id,
@@ -986,8 +948,7 @@ async def _cleanup_stale_assignment_runs(db: AsyncSession) -> int:
             )
         else:
             logger.warning(
-                "Stale assignment run %s (agent=%s, assignment=%s) failed after "
-                "~%ds: %s",
+                "Stale assignment run %s (agent=%s, assignment=%s) failed after ~%ds: %s",
                 run.id,
                 run.agent_id,
                 run.assignment_id,
@@ -1020,9 +981,7 @@ def _awaiting_auto_resume(run: AssignmentRun) -> str | None:
     return str(conv) if conv else None
 
 
-def _missed_auto_resume(
-    run: AssignmentRun, conversation_id: str, queued: set[str] | None, now: datetime
-) -> str | None:
+def _missed_auto_resume(run: AssignmentRun, conversation_id: str, queued: set[str] | None, now: datetime) -> str | None:
     """Why a parent run kept for a resume is failed now; ``None`` while it still waits.
 
     It waits while its cut record is queued, while Redis cannot say (``queued``
@@ -1049,9 +1008,7 @@ def _missed_auto_resume(
     )
 
 
-async def fail_orphaned_in_process_runs(
-    db: AsyncSession, run_ids: set[str] | None = None
-) -> int:
+async def fail_orphaned_in_process_runs(db: AsyncSession, run_ids: set[str] | None = None) -> int:
     """Immediately finalize THIS process's interrupted in-process tracing runs.
 
     In-process tracing runs (``assignment_id IS NULL``) are created by
@@ -1150,11 +1107,7 @@ async def fail_orphaned_in_process_runs(
     # Chat-handover parents whose cut turn the drain queued for its automatic
     # resume: kept for the resumed turn. Redis unreadable: failed as
     # before, the one-click Resume stays.
-    handover_convs = {
-        str(run.id): conv
-        for run in candidates
-        if (conv := _chat_handover_conversation(run)) is not None
-    }
+    handover_convs = {str(run.id): conv for run in candidates if (conv := _chat_handover_conversation(run)) is not None}
     queued_convs: set[str] = set()
     if handover_convs:
         from app.services.cut_turn_resume import queued_conversations
@@ -1181,8 +1134,7 @@ async def fail_orphaned_in_process_runs(
             }
             kept += 1
             logger.info(
-                "Chat handover parent run %s (agent=%s) kept for the automatic resume "
-                "of conversation %s",
+                "Chat handover parent run %s (agent=%s) kept for the automatic resume of conversation %s",
                 run.id,
                 run.agent_id,
                 conv,
@@ -1200,10 +1152,7 @@ async def fail_orphaned_in_process_runs(
                 "process shutdown)"
             )
         else:
-            reason = (
-                "it was interrupted by a platform shutdown or pod restart "
-                "before it reached a terminal state"
-            )
+            reason = "it was interrupted by a platform shutdown or pod restart before it reached a terminal state"
 
         started = run.started_at or run.created_at
         age = int((now - started).total_seconds()) if started else 0
@@ -1220,14 +1169,12 @@ async def fail_orphaned_in_process_runs(
                 run.result_summary = RECONCILED_COMPLETED_RESULT_SUMMARY
         else:
             run.error = (
-                f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} "
-                f"The run sat in '{prior_status}' for ~{age}s because {reason}."
+                f"{STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX} The run sat in '{prior_status}' for ~{age}s because {reason}."
             )[:2000]
         run.completed_at = now
         finalized += 1
         logger.info(
-            "Orphaned in-process tracing run %s (agent=%s) finalized to "
-            "'%s' after ~%ds: %s",
+            "Orphaned in-process tracing run %s (agent=%s) finalized to '%s' after ~%ds: %s",
             run.id,
             run.agent_id,
             terminal_run_status,
@@ -1271,9 +1218,7 @@ async def _recover_stale_orchestration_executions() -> int:
     dead_lettered: list = []
     async with async_session() as db:
         dead_lettered.extend(await engine.sweep_deadlines(db, limit=batch))
-        dead_lettered.extend(
-            await engine.reclaim_expired_leases(db, limit=batch, head_adapters=resumable_adapters())
-        )
+        dead_lettered.extend(await engine.reclaim_expired_leases(db, limit=batch, head_adapters=resumable_adapters()))
         await db.commit()
     # Drive each dead-letter cleanup through the reconciler's resilient helper
     # (own session per execution, logs+swallows failures) so one corrupt payload
@@ -1912,8 +1857,7 @@ async def _run_autonomous_tick_inner() -> int:
                 _dispatch_refusal_logged = _refusal
             else:
                 logger.debug(
-                    "Agentic AI unavailable (%s): skipping AI scheduler "
-                    "dispatch this tick",
+                    "Agentic AI unavailable (%s): skipping AI scheduler dispatch this tick",
                     _refusal,
                 )
         else:
@@ -2289,9 +2233,7 @@ async def _run_autonomous_tick_inner() -> int:
 
             triggered += await dispatch_due_scheduled_work_items(db)
         except Exception as e:
-            logger.error(
-                "Scheduled work items error: %s", format_exception_message(e), exc_info=True
-            )
+            logger.error("Scheduled work items error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
         _tick_clock.mark("4")
@@ -2325,9 +2267,7 @@ async def _run_autonomous_tick_inner() -> int:
 
             polled = await poll_integration_events(db) if _ai_on else 0
             if polled:
-                logger.info(
-                    "Integration event poller triggered %d assignment(s)", polled
-                )
+                logger.info("Integration event poller triggered %d assignment(s)", polled)
         except Exception as e:
             logger.error("Event poller error: %s", format_exception_message(e), exc_info=True)
 
@@ -2381,9 +2321,7 @@ async def _run_autonomous_tick_inner() -> int:
                     reclaimed,
                 )
         except Exception as e:
-            logger.error(
-                "Workspace conversation index error: %s", format_exception_message(e), exc_info=True
-            )
+            logger.error("Workspace conversation index error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
         _tick_clock.mark("rule-syncs")
@@ -2395,9 +2333,7 @@ async def _run_autonomous_tick_inner() -> int:
             if nova_synced:
                 logger.info("Nova rule sync triggered %d sync(s)", nova_synced)
         except Exception as e:
-            logger.error(
-                "Nova rule sync error: %s", format_exception_message(e), exc_info=True
-            )
+            logger.error("Nova rule sync error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
         _tick_clock.mark("custom-tool-syncs")
@@ -2411,9 +2347,7 @@ async def _run_autonomous_tick_inner() -> int:
             if tool_syncs:
                 logger.info("Custom tool source sync ran %d source(s)", tool_syncs)
         except Exception as e:
-            logger.error(
-                "Custom tool source sync error: %s", format_exception_message(e), exc_info=True
-            )
+            logger.error("Custom tool source sync error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
         _tick_clock.mark("5b-0")
@@ -2510,8 +2444,7 @@ async def _run_autonomous_tick_inner() -> int:
                 recovered = await recover_stuck_documents(db, embedding_ready=True) if _ai_on else 0
                 if recovered:
                     logger.info(
-                        "Recovered %d stuck KB document(s) "
-                        "(re-enqueued for embedding)",
+                        "Recovered %d stuck KB document(s) (re-enqueued for embedding)",
                         recovered,
                     )
             except Exception as e:
@@ -2533,8 +2466,7 @@ async def _run_autonomous_tick_inner() -> int:
                 retried = await recover_failed_documents(db, embedding_ready=True) if _ai_on else 0
                 if retried:
                     logger.info(
-                        "Auto-retried %d failed KB document(s) "
-                        "(re-enqueued for embedding)",
+                        "Auto-retried %d failed KB document(s) (re-enqueued for embedding)",
                         retried,
                     )
             except Exception as e:
@@ -2553,8 +2485,7 @@ async def _run_autonomous_tick_inner() -> int:
                 remediated = await recover_stale_documents(db, embedding_ready=True) if _ai_on else 0
                 if remediated:
                     logger.info(
-                        "Re-embedding %d stale KB document(s) "
-                        "(embedding target changed)",
+                        "Re-embedding %d stale KB document(s) (embedding target changed)",
                         remediated,
                     )
             except Exception as e:
@@ -2597,8 +2528,7 @@ async def _run_autonomous_tick_inner() -> int:
             recovered = await _recover_stale_orchestration_executions()
             if recovered:
                 logger.info(
-                    "Orchestration backstop: dead-lettered %d stale execution(s) "
-                    "(worker-down safety net)",
+                    "Orchestration backstop: dead-lettered %d stale execution(s) (worker-down safety net)",
                     recovered,
                 )
         except Exception as e:
@@ -2698,9 +2628,7 @@ async def _run_autonomous_tick_inner() -> int:
                         released,
                     )
         except Exception as e:
-            logger.error(
-                "Orphaned background task recovery error: %s", format_exception_message(e), exc_info=True
-            )
+            logger.error("Orphaned background task recovery error: %s", format_exception_message(e), exc_info=True)
 
         _tick_clock.mark("5c-2")
         # --- 5c-2. Runner presence sweep ---
@@ -2715,9 +2643,7 @@ async def _run_autonomous_tick_inner() -> int:
                 if gone:
                     logger.info("Marked %d runner(s) offline (heartbeat stale)", gone)
             except Exception as e:
-                logger.error(
-                    "Runner presence sweep error: %s", format_exception_message(e), exc_info=True
-                )
+                logger.error("Runner presence sweep error: %s", format_exception_message(e), exc_info=True)
             # Commands whose waiter gave up while a runner held them are never
             # redelivered; once their lease runs out with no result they are
             # finished here.
@@ -2762,9 +2688,7 @@ async def _run_autonomous_tick_inner() -> int:
                     if scored:
                         logger.info("Raised training_job.scored for %d training job(s)", scored)
                 except Exception as e:
-                    logger.error(
-                        "Training sweep error: %s", format_exception_message(e), exc_info=True
-                    )
+                    logger.error("Training sweep error: %s", format_exception_message(e), exc_info=True)
 
         _tick_clock.mark("5c")
         # --- 5c. Recover stale/orphaned assignment runs ---
@@ -2781,8 +2705,7 @@ async def _run_autonomous_tick_inner() -> int:
             stale_runs = await _cleanup_stale_assignment_runs(db)
             if stale_runs:
                 logger.info(
-                    "Finalized %d stale/orphaned assignment run(s) with no "
-                    "live orchestration execution",
+                    "Finalized %d stale/orphaned assignment run(s) with no live orchestration execution",
                     stale_runs,
                 )
                 # Their work item claims are released in the same pass.
@@ -2902,21 +2825,11 @@ async def _run_autonomous_tick_inner() -> int:
                 # ``TypeError`` into the block's ``except``, logging a
                 # traceback and rolling back once an hour on every AI-disabled
                 # platform. Every other gated call in this tick returns a zero.
-                maint = (
-                    await run_memory_maintenance(db)
-                    if _ai_on
-                    else {"pruned": 0, "evicted": 0, "consolidated": 0}
-                )
-                total = (
-                    maint["pruned"]
-                    + maint["evicted"]
-                    + maint["consolidated"]
-                    + maint.get("reembedded", 0)
-                )
+                maint = await run_memory_maintenance(db) if _ai_on else {"pruned": 0, "evicted": 0, "consolidated": 0}
+                total = maint["pruned"] + maint["evicted"] + maint["consolidated"] + maint.get("reembedded", 0)
                 if total:
                     logger.info(
-                        "Memory maintenance: %d pruned, %d evicted, "
-                        "%d consolidated, %d re-embedded",
+                        "Memory maintenance: %d pruned, %d evicted, %d consolidated, %d re-embedded",
                         maint["pruned"],
                         maint["evicted"],
                         maint["consolidated"],
@@ -2933,9 +2846,7 @@ async def _run_autonomous_tick_inner() -> int:
                 purged = await purge_expired_consolidations(db)
                 await db.commit()
                 if purged["rows"]:
-                    logger.info(
-                        "Memory consolidation purge: %d rows, %d entries", purged["rows"], purged["entries"]
-                    )
+                    logger.info("Memory consolidation purge: %d rows, %d entries", purged["rows"], purged["entries"])
             except Exception as e:
                 logger.error("Memory consolidation purge error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
@@ -2972,9 +2883,7 @@ async def _run_autonomous_tick_inner() -> int:
                 if any(hygiene.values()):
                     logger.info("Shared-state hygiene: %s", hygiene)
             except Exception as e:
-                logger.error(
-                    "Shared-state retention cleanup error: %s", format_exception_message(e), exc_info=True
-                )
+                logger.error("Shared-state retention cleanup error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
 
             # --- 6d. Reap the work-item queue (once per hour) ---
@@ -2985,15 +2894,12 @@ async def _run_autonomous_tick_inner() -> int:
                 reaped = await _cleanup_work_items(db)
                 if reaped["cancelled"] or reaped["purged"]:
                     logger.info(
-                        "Work-item retention sweep: auto-cancelled %d abandoned, "
-                        "purged %d terminal",
+                        "Work-item retention sweep: auto-cancelled %d abandoned, purged %d terminal",
                         reaped["cancelled"],
                         reaped["purged"],
                     )
             except Exception as e:
-                logger.error(
-                    "Work-item retention cleanup error: %s", format_exception_message(e), exc_info=True
-                )
+                logger.error("Work-item retention cleanup error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
 
             # --- 6e. Purge worksets past their retention (once per hour) ---
@@ -3006,9 +2912,7 @@ async def _run_autonomous_tick_inner() -> int:
                         swept["expired"],
                     )
             except Exception as e:
-                logger.error(
-                    "Workset retention cleanup error: %s", format_exception_message(e), exc_info=True
-                )
+                logger.error("Workset retention cleanup error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
 
             # --- 6f. Purge flow events past retention (once per hour) ---
@@ -3021,9 +2925,7 @@ async def _run_autonomous_tick_inner() -> int:
                         "" if purged_events == 1 else "s",
                     )
             except Exception as e:
-                logger.error(
-                    "Flow-event retention cleanup error: %s", format_exception_message(e), exc_info=True
-                )
+                logger.error("Flow-event retention cleanup error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
 
             # --- 6f2. Delete Video Studio media past retention (once per hour) ---
@@ -3037,7 +2939,9 @@ async def _run_autonomous_tick_inner() -> int:
                         "" if swept_media["expired"] == 1 else "s",
                     )
                 if swept_media["purged"]:
-                    logger.info("Video Studio retention: deleted %d failed recordings and AI shots", swept_media["purged"])
+                    logger.info(
+                        "Video Studio retention: deleted %d failed recordings and AI shots", swept_media["purged"]
+                    )
                 if swept_media.get("unplaced"):
                     logger.info(
                         "Video Studio retention: deleted %d recordings no video places", swept_media["unplaced"]
@@ -3065,7 +2969,9 @@ async def _run_autonomous_tick_inner() -> int:
                         "" if swept_stills == 1 else "s",
                     )
             except Exception as e:
-                logger.error("Video Studio figure still retention error: %s", format_exception_message(e), exc_info=True)
+                logger.error(
+                    "Video Studio figure still retention error: %s", format_exception_message(e), exc_info=True
+                )
             try:
                 swept_figure_sources = await _cleanup_kb_figure_sources(db)
                 if swept_figure_sources:
@@ -3075,7 +2981,9 @@ async def _run_autonomous_tick_inner() -> int:
                         "" if swept_figure_sources == 1 else "s",
                     )
             except Exception as e:
-                logger.error("Knowledge base figure source retention error: %s", format_exception_message(e), exc_info=True)
+                logger.error(
+                    "Knowledge base figure source retention error: %s", format_exception_message(e), exc_info=True
+                )
                 await db.rollback()
             await _run_retention_pass(db)
             try:
@@ -3107,9 +3015,7 @@ async def _run_autonomous_tick_inner() -> int:
                         "" if purged_annotations == 1 else "s",
                     )
             except Exception as e:
-                logger.error(
-                    "Orphan annotation cleanup error: %s", format_exception_message(e), exc_info=True
-                )
+                logger.error("Orphan annotation cleanup error: %s", format_exception_message(e), exc_info=True)
                 await db.rollback()
             # Every step above caught its own failure: the pass is complete.
             await wall_clock_schedule.complete(_maintenance_claim)
@@ -3166,9 +3072,7 @@ async def _run_autonomous_tick_inner() -> int:
         try:
             eval_triggered = await _run_scheduled_evaluations(db, ai_on=_ai_on)
             if eval_triggered:
-                logger.info(
-                    "Evaluation scheduler triggered %d evaluation(s)", eval_triggered
-                )
+                logger.info("Evaluation scheduler triggered %d evaluation(s)", eval_triggered)
         except Exception as e:
             logger.error("Evaluation scheduler error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
@@ -3601,9 +3505,7 @@ async def _run_trace_storage_maintenance(db: AsyncSession) -> None:
             retention_days = int(ps.trace_retention_days or 90)
             inserted = await run_daily_stats_backfill(db, retention_days=retention_days)
             if inserted:
-                logger.info(
-                    "Daily trace stats backfill aggregated %d row(s)", inserted
-                )
+                logger.info("Daily trace stats backfill aggregated %d row(s)", inserted)
         except Exception as e:
             logger.error("Daily trace stats aggregation error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
@@ -3699,11 +3601,7 @@ async def _process_scheduled_evaluations(db: AsyncSession) -> int:
     # Ordered so dispatch is deterministic across ticks: an unordered
     # scan's row order shifts once a row is UPDATEd, e.g. by this loop's own
     # last_triggered_at write.
-    result = await db.execute(
-        select(Evaluation)
-        .where(Evaluation.enabled.is_(True))
-        .order_by(Evaluation.created_at)
-    )
+    result = await db.execute(select(Evaluation).where(Evaluation.enabled.is_(True)).order_by(Evaluation.created_at))
     evaluation_ids = [e.id for e in result.scalars().all()]
 
     refused_this_tick: set[object] = set()
@@ -3741,10 +3639,7 @@ async def _process_scheduled_evaluations(db: AsyncSession) -> int:
             # ``except Exception`` and re-introducing per-tick tracebacks.
             try:
                 if not isinstance(cron_expr, str):
-                    raise ValueError(
-                        f"cron expression must be a string, "
-                        f"got {type(cron_expr).__name__}"
-                    )
+                    raise ValueError(f"cron expression must be a string, got {type(cron_expr).__name__}")
                 last_run = evaluation.last_triggered_at
                 if last_run:
                     cron = croniter(cron_expr, last_run)
@@ -3812,9 +3707,7 @@ async def _process_scheduled_evaluations(db: AsyncSession) -> int:
             from app.services.evaluation_engine import stage_evaluation_execution
             from app.services.orchestration_engine import notify_orchestration_wake
 
-            execution = await stage_evaluation_execution(
-                db, str(evaluation.id), trigger_reason="schedule"
-            )
+            execution = await stage_evaluation_execution(db, str(evaluation.id), trigger_reason="schedule")
             await add_launch_runs(
                 db,
                 evaluation,
@@ -4000,9 +3893,7 @@ async def _reload_expired(db: AsyncSession, *instances) -> None:
             # The identity key survives the expiry; reading ``.id`` would not.
             ids.setdefault(type(instance), []).append(sa_inspect(instance).identity[0])
     for model, model_ids in ids.items():
-        await db.execute(
-            select(model).where(model.id.in_(model_ids)).execution_options(populate_existing=True)
-        )
+        await db.execute(select(model).where(model.id.in_(model_ids)).execution_options(populate_existing=True))
 
 
 async def _still_due(db: AsyncSession, assignment, cron_expr: str, now: datetime) -> bool:
@@ -4079,11 +3970,7 @@ async def _fanout_assignment_to_users(
     # Load each user's active CTEM vertical so the run is tagged with it (the
     # per-stage analysts compute for that vertical; the dashboard matches runs
     # to the user's current vertical).
-    rows = (
-        await db.execute(
-            select(User.id, User.ctem_vertical).where(User.is_active.is_(True))
-        )
-    ).all()
+    rows = (await db.execute(select(User.id, User.ctem_vertical).where(User.is_active.is_(True)))).all()
     # A fan-out that concerns CTEM users only makes no run for a user who
     # never opened the command center: N active users with one CTEM user
     # is one run, not N heavy runs queued behind every other fleet.
@@ -4123,11 +4010,7 @@ async def _fanout_assignment_to_users(
         .all()
     )
 
-    eligible = [
-        (user_id, ctem_vertical)
-        for user_id, ctem_vertical in rows
-        if user_id not in recent_user_ids
-    ]
+    eligible = [(user_id, ctem_vertical) for user_id, ctem_vertical in rows if user_id not in recent_user_ids]
 
     triggered = 0
     for index, (user_id, ctem_vertical) in enumerate(eligible):
@@ -4163,9 +4046,7 @@ async def _fanout_assignment_to_users(
                 # from ``run_at`` — runs queued behind the reconciler's
                 # concurrency cap burn their timeout budget while waiting and
                 # get dead-lettered as timeouts without ever executing.
-                extra_delay_seconds=_fanout_spread_delay_seconds(
-                    index, len(eligible)
-                ),
+                extra_delay_seconds=_fanout_spread_delay_seconds(index, len(eligible)),
             )
             triggered += 1
         except Exception as exc:
@@ -4193,8 +4074,7 @@ async def _fanout_assignment_to_users(
                 # left would be refused too. Stop, and leave the window open -
                 # the users already served are deduplicated when it reruns.
                 logger.info(
-                    "Fan-out of '%s' stopped after %d run(s) - agentic AI "
-                    "unavailable (%s)",
+                    "Fan-out of '%s' stopped after %d run(s) - agentic AI unavailable (%s)",
                     assignment.name,
                     triggered,
                     refusal,
@@ -4244,9 +4124,7 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
         try:
             if _is_expired(assignment):
                 # A rollback expired them all: reload the rest of the tick at once.
-                await _reload_expired(
-                    db, *(a for _, a in pending[index:]), *agents_map.values()
-                )
+                await _reload_expired(db, *(a for _, a in pending[index:]), *agents_map.values())
                 if _is_expired(assignment):
                     continue  # deleted meanwhile: no row to reload
             cron_expr = (assignment.trigger_config or {}).get("cron")
@@ -4300,10 +4178,7 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
             # flow, mirroring ``core.utils.validate_cron_expression``.
             try:
                 if not isinstance(cron_expr, str):
-                    raise ValueError(
-                        f"cron expression must be a string, "
-                        f"got {type(cron_expr).__name__}"
-                    )
+                    raise ValueError(f"cron expression must be a string, got {type(cron_expr).__name__}")
                 # The later of the last fire and the last time it was enabled
                 # again: enabling never makes a schedule due at once (#8899).
                 last_run = schedule_base(assignment)
@@ -4324,9 +4199,7 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
                         # guard above already rejected. Route any residual case
                         # through the same misconfiguration handler below
                         # (disable + failed run) instead of silently skipping.
-                        raise ValueError(
-                            f"cron expression {cron_expr!r} is not parseable"
-                        )
+                        raise ValueError(f"cron expression {cron_expr!r} is not parseable")
                     if now < next_run:
                         continue  # not yet due
                 else:
@@ -4398,9 +4271,7 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
             # assignment with the flag set falls through to the normal single-run
             # path below (runs as its owner).
             if assignment.run_as_all_users and assignment.is_company_managed:
-                structlog.contextvars.bind_contextvars(
-                    agent=agent.name, assignment=assignment.name
-                )
+                structlog.contextvars.bind_contextvars(agent=agent.name, assignment=assignment.name)
                 try:
                     # Dedup sees only committed runs, so a tick overlapping one
                     # still fanning out would serve its remaining users twice. The
@@ -4415,9 +4286,7 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
                             continue
                         if not await _still_due(db, assignment, cron_expr, now):
                             continue
-                        fanned = await _fanout_assignment_to_users(
-                            db, assignment, agent, now, cron_expr, claim
-                        )
+                        fanned = await _fanout_assignment_to_users(db, assignment, agent, now, cron_expr, claim)
                         if fanned is None:
                             # Agentic AI unavailable or claim lost: the window stays open.
                             continue
@@ -4550,8 +4419,7 @@ async def _process_scheduled_assignments(db: AsyncSession) -> int:
                 await db.commit()
                 structlog.contextvars.unbind_contextvars("agent", "assignment")
                 logger.info(
-                    "Scheduled assignment '%s' not triggered - agentic AI "
-                    "unavailable (%s); its window stays open",
+                    "Scheduled assignment '%s' not triggered - agentic AI unavailable (%s); its window stays open",
                     assignment.name,
                     refusal,
                 )
@@ -5034,8 +4902,7 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
                     skill=skill,
                     url=skill.url,
                     config_error=(
-                        "the skill URL is not a GitHub repository file URL, so "
-                        "the bound credential cannot be used"
+                        "the skill URL is not a GitHub repository file URL, so the bound credential cannot be used"
                     ),
                 )
             )
@@ -5070,9 +4937,7 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
     return plans
 
 
-def _record_skill_auth_failure(
-    plan: _SkillFetchPlan, now: datetime, detail: str, redacted_url: str | None
-) -> None:
+def _record_skill_auth_failure(plan: _SkillFetchPlan, now: datetime, detail: str, redacted_url: str | None) -> None:
     """Handle an authentication failure on an authenticated skill refresh.
 
     An expired / revoked / under-scoped credential is a recoverable
@@ -5148,11 +5013,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
             (AgentSkill.fetched_at.is_(None)) | (AgentSkill.fetched_at < stale_cutoff),
             # Skip skills whose URL has permanently failed too many times.
             # When threshold is 0 the feature is disabled (no filter added).
-            *(
-                [AgentSkill.refresh_failure_count < quarantine_threshold]
-                if quarantine_threshold > 0
-                else []
-            ),
+            *([AgentSkill.refresh_failure_count < quarantine_threshold] if quarantine_threshold > 0 else []),
         )
     )
     skills = result.scalars().all()
@@ -5191,9 +5052,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                 # a credential/configuration problem, so it takes the auth path
                 # (no quarantine) rather than being counted as a broken URL.
                 _record_skill_auth_failure(plan, now, plan.config_error, redacted_url)
-                _SKILL_REFRESH_OUTCOMES.labels(
-                    outcome="auth", auth=plan.auth_label
-                ).inc()
+                _SKILL_REFRESH_OUTCOMES.labels(outcome="auth", auth=plan.auth_label).inc()
                 failed += 1
                 auth_failed += 1
                 continue
@@ -5235,9 +5094,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
 
                 refreshed += 1
                 fetched.append(skill)
-                _SKILL_REFRESH_OUTCOMES.labels(
-                    outcome="success", auth=plan.auth_label
-                ).inc()
+                _SKILL_REFRESH_OUTCOMES.labels(outcome="success", auth=plan.auth_label).inc()
                 logger.debug(
                     "Auto-refreshed skill '%s' from %s (%s fetch)",
                     skill.name,
@@ -5254,9 +5111,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                     kind = classify_github_failure(status, e.response.headers)
                     if kind == "not_found" and plan.source is not None:
                         with egress_route(plan.route):
-                            kind = await diagnose_not_found(
-                                client, plan.source, plan.headers or {}
-                            )
+                            kind = await diagnose_not_found(client, plan.source, plan.headers or {})
                 else:
                     # Unauthenticated URLs are classified by status alone:
                     # everything under 500 that is not 408/429 is a
@@ -5264,15 +5119,10 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                     if status == 404:
                         kind = "not_found"
                     else:
-                        kind = (
-                            "client" if status < 500 and status not in (408, 429)
-                            else "transient"
-                        )
+                        kind = "client" if status < 500 and status not in (408, 429) else "transient"
 
                 failed += 1
-                _SKILL_REFRESH_OUTCOMES.labels(
-                    outcome=kind, auth=plan.auth_label
-                ).inc()
+                _SKILL_REFRESH_OUTCOMES.labels(outcome=kind, auth=plan.auth_label).inc()
 
                 if kind == "auth":
                     auth_failed += 1
@@ -5328,9 +5178,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                     redacted_url,
                     _redact_urls_in_text(str(e)),
                 )
-                _SKILL_REFRESH_OUTCOMES.labels(
-                    outcome="transient", auth=plan.auth_label
-                ).inc()
+                _SKILL_REFRESH_OUTCOMES.labels(outcome="transient", auth=plan.auth_label).inc()
                 # Network/timeout error (transient): short ~1 h back-off so
                 # the skill is retried soon after connectivity is restored.
                 # Transient errors do not count toward the quarantine threshold.
@@ -5342,17 +5190,14 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
     from app.services.skill_versioning import version_skill_if_changed
 
     for skill in fetched:
-        await version_skill_if_changed(
-            db, skill, author_id=None, commit_message="Refreshed from URL"
-        )
+        await version_skill_if_changed(db, skill, author_id=None, commit_message="Refreshed from URL")
 
     if refreshed or failed:
         await db.commit()
 
     if auth_failed:
         logger.info(
-            "Skill auto-refresh: %d refreshed, %d failed (%d authentication "
-            "failures needing credential attention)",
+            "Skill auto-refresh: %d refreshed, %d failed (%d authentication failures needing credential attention)",
             refreshed,
             failed,
             auth_failed,

@@ -127,9 +127,7 @@ def resolve_base_url(base_url: str) -> str:
     return value.rstrip("/")
 
 
-async def _request_access_token(
-    base_url: str, refresh_token: str
-) -> tuple[str | None, int]:
+async def _request_access_token(base_url: str, refresh_token: str) -> tuple[str | None, int]:
     """Exchange a Picus refresh token for a short-lived access token.
 
     Returns ``(access_token, expires_in_seconds)`` on success, or ``(None, 0)``
@@ -206,9 +204,7 @@ async def _request_access_token(
     return None, 0
 
 
-async def validate_connection(
-    base_url: str, refresh_token: str
-) -> tuple[bool, str]:
+async def validate_connection(base_url: str, refresh_token: str) -> tuple[bool, str]:
     """Verify Picus credentials by performing a token exchange.
 
     Returns ``(ok, message)``. A successful refresh->access token exchange
@@ -223,8 +219,7 @@ async def validate_connection(
     if token:
         return True, "Picus Security is connected and authenticated."
     return False, (
-        "Authentication failed - check the manager base URL and confirm the "
-        "refresh token is valid and not expired."
+        "Authentication failed - check the manager base URL and confirm the refresh token is valid and not expired."
     )
 
 
@@ -342,9 +337,7 @@ def build_tools(
     # stored with surrounding whitespace (pasted with a trailing newline)
     # would otherwise be sent verbatim to the token endpoint and fail auth
     # with a misleading "token expired" message (matches infoblox / rapid7).
-    raw_base_url, refresh_token = (
-        part.strip() for part in parse_compound_token(token, 2)
-    )
+    raw_base_url, refresh_token = (part.strip() for part in parse_compound_token(token, 2))
     base_url = resolve_base_url(raw_base_url)
     # Cache key derived from credentials (never stores the secret) so a rotated
     # refresh token transparently invalidates the cached access token.
@@ -446,9 +439,7 @@ def build_tools(
         if prevention_result_gte >= 0:
             params["prevention_result_gte"] = prevention_result_gte
 
-        data, err = await _api(
-            "get", "/v1/simulations", "list simulations", params=params
-        )
+        data, err = await _api("get", "/v1/simulations", "list simulations", params=params)
         if err:
             return err
         sims = _list_from(data, "simulations")
@@ -466,9 +457,7 @@ def build_tools(
                 f"Detection: {det if det is not None else 'N/A'}"
             )
 
-        out = format_entity_list(
-            sims, _fmt, noun="simulation", total=_total(data) or len(sims)
-        )
+        out = format_entity_list(sims, _fmt, noun="simulation", total=_total(data) or len(sims))
         nxt = _next_offset(data, params["offset"], len(sims))
         if nxt is not None:
             out += f"\n[More results available - pass offset={nxt}]"
@@ -476,9 +465,7 @@ def build_tools(
 
     async def get_picus_simulation(simulation_id: int) -> str:
         """Get a Picus simulation's detail and run history (run IDs + status)."""
-        data, err = await _api(
-            "get", f"/v1/simulations/{simulation_id}", f"get simulation {simulation_id}"
-        )
+        data, err = await _api("get", f"/v1/simulations/{simulation_id}", f"get simulation {simulation_id}")
         if err:
             return err
         s = data.get("Simulations") if isinstance(data, dict) else None
@@ -490,8 +477,7 @@ def build_tools(
         lines = [
             f"Simulation #{s.get('simulation_id')}: {s.get('simulation_name', 'Unnamed')}",
             f"Status: {s.get('status', '?')} | Completion: {s.get('completion_ratio', '?')}%",
-            f"Agent: {agent.get('name', 'N/A')} ({agent.get('type', '?')}, "
-            f"{agent.get('status', '?')})",
+            f"Agent: {agent.get('name', 'N/A')} ({agent.get('type', '?')}, {agent.get('status', '?')})",
             f"Template: {s.get('template_name', 'N/A')} (id {s.get('template_id', '?')})",
             f"Last prevention score: {s.get('last_prevention_security_score', 'N/A')} | "
             f"Last detection score: {s.get('last_detection_security_score', 'N/A')}",
@@ -504,17 +490,11 @@ def build_tools(
                 lines.append(
                     f"  - run {r.get('id', '?')} [{r.get('status', '?')}] "
                     f"started {_ts(r.get('started_at'))}"
-                    + (
-                        f", completed {_ts(r.get('completed_at'))}"
-                        if r.get("completed_at")
-                        else ""
-                    )
+                    + (f", completed {_ts(r.get('completed_at'))}" if r.get("completed_at") else "")
                 )
         return "\n".join(lines)
 
-    async def get_picus_simulation_result(
-        simulation_id: int, run_id: int = 0
-    ) -> str:
+    async def get_picus_simulation_result(simulation_id: int, run_id: int = 0) -> str:
         """Get prevention + detection analytics for a simulation run.
 
         Omit ``run_id`` (or pass 0) for the latest run.
@@ -530,10 +510,8 @@ def build_tools(
             return f"No result available for simulation {simulation_id}."
         lines = [
             f"Simulation #{data.get('simulation_id')} run {data.get('simulation_run_id', '?')}",
-            f"Status: {data.get('status', '?')} | "
-            f"Completion: {data.get('completion_ratio', '?')}%",
-            f"Started: {_ts(data.get('started_at'))} | "
-            f"Completed: {_ts(data.get('completed_at'))}",
+            f"Status: {data.get('status', '?')} | Completion: {data.get('completion_ratio', '?')}%",
+            f"Started: {_ts(data.get('started_at'))} | Completed: {_ts(data.get('completed_at'))}",
         ]
         results = (data.get("results") or {}) if isinstance(data, dict) else {}
         prevention = results.get("prevention") or {}
@@ -552,9 +530,7 @@ def build_tools(
             det = results.get("detection_analysis") or {}
             log = det.get("log") or {}
             alert = det.get("alert") or {}
-            integrations = ", ".join(
-                i.get("product_name", "?") for i in det.get("integrations", []) or []
-            )
+            integrations = ", ".join(i.get("product_name", "?") for i in det.get("integrations", []) or [])
             lines.append(
                 f"\nDetection score: {det.get('security_score', 'N/A')}\n"
                 f"  Logged: {log.get('logged_threat_count', 0)} / "
@@ -582,9 +558,7 @@ def build_tools(
             path = f"/v1/simulations/{simulation_id}/run/{run_id}/threats"
         else:
             path = f"/v1/simulations/{simulation_id}/run/latest/threats"
-        data, err = await _api(
-            "get", path, f"list simulation {simulation_id} threats", params=params
-        )
+        data, err = await _api("get", path, f"list simulation {simulation_id} threats", params=params)
         if err:
             return err
         threats = _list_from(data, "threats")
@@ -593,10 +567,7 @@ def build_tools(
             det = t.get("detection_analysis") or {}
             det_str = ""
             if t.get("has_detection_analysis"):
-                det_str = (
-                    f" | Logged: {det.get('log_result', 'N/A')} | "
-                    f"Alerted: {det.get('alert_result', 'N/A')}"
-                )
+                det_str = f" | Logged: {det.get('log_result', 'N/A')} | Alerted: {det.get('alert_result', 'N/A')}"
             return (
                 f"  Threat {t.get('threat_id', '?')} {t.get('threat_name', 'Unnamed')} "
                 f"- Prevention: {t.get('prevention', 'N/A')}{det_str}\n"
@@ -604,17 +575,13 @@ def build_tools(
                 f"Started: {_ts(t.get('started_at'))}"
             )
 
-        out = format_entity_list(
-            threats, _fmt, noun="threat result", total=_total(data) or len(threats)
-        )
+        out = format_entity_list(threats, _fmt, noun="threat result", total=_total(data) or len(threats))
         nxt = _next_offset(data, params["offset"], len(threats))
         if nxt is not None:
             out += f"\n[More results available - pass offset={nxt}]"
         return out
 
-    async def get_picus_summary(
-        period_type: str = "MONTH", simulation_ids: str = ""
-    ) -> str:
+    async def get_picus_summary(period_type: str = "MONTH", simulation_ids: str = "") -> str:
         """Get the account-wide prevention/detection posture summary.
 
         ``period_type`` is one of WEEK, MONTH, QUARTER. Optionally scope to
@@ -627,9 +594,7 @@ def build_tools(
         ids = _int_ids(simulation_ids)
         if ids:
             body["simulationIds"] = ids
-        data, err = await _api(
-            "post", "/v1/summary/overall", "get summary", json=body
-        )
+        data, err = await _api("post", "/v1/summary/overall", "get summary", json=body)
         if err:
             return err
         summary = data.get("summary") if isinstance(data, dict) else None
@@ -648,8 +613,7 @@ def build_tools(
             f"  Objectives: {(objectives.get('achieved') or {}).get('count', 0)} achieved / "
             f"{(objectives.get('notAchieved') or {}).get('count', 0)} not achieved "
             f"(total {objectives.get('count', 0)})",
-            f"\nDetection score: {det.get('score', 'N/A')} "
-            f"(threats {det.get('threatCount', 0)})",
+            f"\nDetection score: {det.get('score', 'N/A')} (threats {det.get('threatCount', 0)})",
             f"  Logged: {(det.get('loggedThreat') or {}).get('count', 0)} / "
             f"not logged: {(det.get('notLoggedThreat') or {}).get('count', 0)}",
             f"  Alerted: {(det.get('alertedThreat') or {}).get('count', 0)} / "
@@ -702,9 +666,7 @@ def build_tools(
                 "day_of_week": [],
                 "day_of_month": [],
             }
-        data, err = await _api(
-            "post", "/v1/simulations", "create simulation", json=body
-        )
+        data, err = await _api("post", "/v1/simulations", "create simulation", json=body)
         if err:
             return err
         env_err = _envelope_error(data)
@@ -732,8 +694,7 @@ def build_tools(
             return f"Error running simulation {simulation_id}: {env_err}"
         run = (data.get("run_info") or {}) if isinstance(data, dict) else {}
         return (
-            f"Simulation {simulation_id} re-run started: run {run.get('id', '?')} "
-            f"(status {run.get('status', 'N/A')})."
+            f"Simulation {simulation_id} re-run started: run {run.get('id', '?')} (status {run.get('status', 'N/A')})."
         )
 
     async def manage_picus_simulation(
@@ -754,10 +715,7 @@ def build_tools(
         """
         act = (action or "").lower().strip()
         if act not in _SIMULATION_ACTIONS:
-            return (
-                f"Error: invalid action '{action}'. Use one of: "
-                f"{', '.join(sorted(_SIMULATION_ACTIONS))}."
-            )
+            return f"Error: invalid action '{action}'. Use one of: {', '.join(sorted(_SIMULATION_ACTIONS))}."
         if act == "update":
             body: dict[str, Any] = {}
             if is_active is not None:
@@ -767,10 +725,7 @@ def build_tools(
             if description:
                 body["description"] = description
             if not body:
-                return (
-                    "Error: provide at least one of name, description, or "
-                    "is_active for action='update'."
-                )
+                return "Error: provide at least one of name, description, or is_active for action='update'."
             data, err = await _api(
                 "put",
                 f"/v1/simulations/{simulation_id}",
@@ -839,17 +794,13 @@ def build_tools(
             params["threat_actors"] = _csv(threat_actors)
         if affected_os:
             params["affected_os"] = _csv(affected_os)
-        data, err = await _api(
-            "get", "/v1/threat-library/threats", "list threats", params=params
-        )
+        data, err = await _api("get", "/v1/threat-library/threats", "list threats", params=params)
         if err:
             return err
         threats = _list_from(data, "threats")
 
         def _fmt(t: dict) -> str:
-            mitres = ", ".join(
-                m.get("tactic", "") for m in t.get("mitre_attack", []) or []
-            )
+            mitres = ", ".join(m.get("tactic", "") for m in t.get("mitre_attack", []) or [])
             return (
                 f"  {_sev(t.get('severity'))} [{t.get('severity', '?')}] "
                 f"{t.get('name', 'Unnamed')} (id {t.get('id', '?')}, "
@@ -858,9 +809,7 @@ def build_tools(
                 f"MITRE: {mitres or 'N/A'} | Released: {_ts(t.get('release_date'))}"
             )
 
-        out = format_entity_list(
-            threats, _fmt, noun="threat", total=_total(data) or len(threats)
-        )
+        out = format_entity_list(threats, _fmt, noun="threat", total=_total(data) or len(threats))
         nxt = _next_offset(data, params["offset"], len(threats))
         if nxt is not None:
             out += f"\n[More results available - pass offset={nxt}]"
@@ -882,18 +831,15 @@ def build_tools(
             return f"Threat {threat_id} not found."
         mitres = ", ".join(m.get("tactic", "") for m in t.get("mitre_attack", []) or [])
         actors = ", ".join(
-            a.get("name", a) if isinstance(a, dict) else str(a)
-            for a in t.get("threat_actors", []) or []
+            a.get("name", a) if isinstance(a, dict) else str(a) for a in t.get("threat_actors", []) or []
         )
         lines = [
-            f"Threat {t.get('id')}: {t.get('name', 'Unnamed')} "
-            f"(display {t.get('display_id', '?')})",
+            f"Threat {t.get('id')}: {t.get('name', 'Unnamed')} (display {t.get('display_id', '?')})",
             f"Severity: {_sev(t.get('severity'))} {t.get('severity', '?')}",
             f"Affected OS: {', '.join(t.get('affected_os', []) or []) or 'N/A'}",
             f"MITRE tactics: {mitres or 'N/A'}",
             f"Threat actors: {actors or 'N/A'}",
-            f"Predefined: {t.get('is_predefined', '?')} | "
-            f"Released: {_ts(t.get('release_date'))}",
+            f"Predefined: {t.get('is_predefined', '?')} | Released: {_ts(t.get('release_date'))}",
         ]
         if t.get("description"):
             lines.append(f"\nDescription:\n{_trunc(t.get('description'), 600)}")
@@ -901,10 +847,7 @@ def build_tools(
         if flows:
             lines.append(f"\nObjective flows ({len(flows)}):")
             for f in flows[:15]:
-                lines.append(
-                    f"  - {f.get('name', 'Objective')} "
-                    f"({len(f.get('actions', []) or [])} actions)"
-                )
+                lines.append(f"  - {f.get('name', 'Objective')} ({len(f.get('actions', []) or [])} actions)")
         return "\n".join(lines)
 
     async def list_picus_threat_actions(
@@ -919,9 +862,7 @@ def build_tools(
             params["updated_at_gte"] = updated_at_gte
         if updated_at_lte:
             params["updated_at_lte"] = updated_at_lte
-        data, err = await _api(
-            "get", "/v2/threat-library/actions", "list actions", params=params
-        )
+        data, err = await _api("get", "/v2/threat-library/actions", "list actions", params=params)
         if err:
             return err
         actions = _list_from(data, "actions")
@@ -934,9 +875,7 @@ def build_tools(
                 f"Updated: {_ts(a.get('updated_at'))}"
             )
 
-        out = format_entity_list(
-            actions, _fmt, noun="action", total=_total(data) or len(actions)
-        )
+        out = format_entity_list(actions, _fmt, noun="action", total=_total(data) or len(actions))
         nxt = _next_offset(data, params["offset"], len(actions))
         if nxt is not None:
             out += f"\n[More results available - pass offset={nxt}]"
@@ -956,12 +895,9 @@ def build_tools(
             a = data["action"]
         if not (a.get("action_id") or a.get("id")):
             return f"Action {action_id} not found."
-        mitres = ", ".join(
-            m.get("tactic", "") for m in a.get("mitres", []) or []
-        )
+        mitres = ", ".join(m.get("tactic", "") for m in a.get("mitres", []) or [])
         lines = [
-            f"Action {a.get('action_id') or a.get('id')}: "
-            f"{a.get('action_name') or a.get('name', 'Unnamed')}",
+            f"Action {a.get('action_id') or a.get('id')}: {a.get('action_name') or a.get('name', 'Unnamed')}",
             f"Category: {a.get('action_category') or a.get('category', 'N/A')} | "
             f"Attack module: {a.get('attack_module', 'N/A')}",
             f"MITRE: {mitres or 'N/A'}",
@@ -977,7 +913,9 @@ def build_tools(
         """List threat actors tracked in the Picus Threat Library."""
         params = {"limit": min(limit, 100), "offset": max(offset, 0)}
         data, err = await _api(
-            "get", "/v1/threat-library/threat-actors", "list threat actors",
+            "get",
+            "/v1/threat-library/threat-actors",
+            "list threat actors",
             params=params,
         )
         if err:
@@ -989,9 +927,7 @@ def build_tools(
                 return f"  {a.get('name', a.get('id', '?'))}"
             return f"  {a}"
 
-        out = format_entity_list(
-            actors, _fmt, noun="threat actor", total=_total(data) or len(actors)
-        )
+        out = format_entity_list(actors, _fmt, noun="threat actor", total=_total(data) or len(actors))
         nxt = _next_offset(data, params["offset"], len(actors))
         if nxt is not None:
             out += f"\n[More results available - pass offset={nxt}]"
@@ -1013,9 +949,7 @@ def build_tools(
             params["category_name"] = category_name
         if content_type:
             params["content_type"] = content_type
-        data, err = await _api(
-            "get", "/v1/templates", "list templates", params=params
-        )
+        data, err = await _api("get", "/v1/templates", "list templates", params=params)
         if err:
             return err
         templates = _list_from(data, "templates")
@@ -1028,9 +962,7 @@ def build_tools(
                 f"Category: {t.get('category_name', 'N/A')}"
             )
 
-        out = format_entity_list(
-            templates, _fmt, noun="template", total=_total(data) or len(templates)
-        )
+        out = format_entity_list(templates, _fmt, noun="template", total=_total(data) or len(templates))
         nxt = _next_offset(data, params["offset"], len(templates))
         if nxt is not None:
             out += f"\n[More results available - pass offset={nxt}]"
@@ -1038,9 +970,7 @@ def build_tools(
 
     async def get_picus_template(template_id: int) -> str:
         """Get a Picus template's detail: threats, applicable agent types, rules."""
-        data, err = await _api(
-            "get", f"/v1/templates/{template_id}", f"get template {template_id}"
-        )
+        data, err = await _api("get", f"/v1/templates/{template_id}", f"get template {template_id}")
         if err:
             return err
         t = data if isinstance(data, dict) else {}
@@ -1054,8 +984,7 @@ def build_tools(
             f"Type: {t.get('content_type', 'N/A')} | "
             f"Category: {t.get('category_name', 'N/A')} / "
             f"{t.get('subcategory_name', 'N/A')}",
-            f"Applicable agent types: "
-            f"{', '.join(t.get('applicable_agent_types', []) or []) or 'N/A'}",
+            f"Applicable agent types: {', '.join(t.get('applicable_agent_types', []) or []) or 'N/A'}",
             f"Threats: {len(threats)}",
         ]
         if t.get("description"):
@@ -1082,9 +1011,7 @@ def build_tools(
                 f"Created: {_ts(a.get('created_at'))}"
             )
 
-        out = format_entity_list(
-            agents, _fmt, noun="agent", total=_total(data) or len(agents)
-        )
+        out = format_entity_list(agents, _fmt, noun="agent", total=_total(data) or len(agents))
         nxt = _next_offset(data, params["offset"], len(agents))
         if nxt is not None:
             out += f"\n[More results available - pass offset={nxt}]"
@@ -1092,9 +1019,7 @@ def build_tools(
 
     async def get_picus_agent(agent_id: int) -> str:
         """Get a Picus agent's detail: status, platform, mitigation devices, modules."""
-        data, err = await _api(
-            "get", f"/v1/agents/{agent_id}", f"get agent {agent_id}"
-        )
+        data, err = await _api("get", f"/v1/agents/{agent_id}", f"get agent {agent_id}")
         if err:
             return err
         a = data if isinstance(data, dict) else {}
@@ -1106,8 +1031,7 @@ def build_tools(
         modules = a.get("attack_modules") or []
         lines = [
             f"Agent {a.get('id', agent_id)}: {a.get('name', 'Unnamed')}",
-            f"Status: {a.get('status', '?')} | Type: {a.get('type', '?')} | "
-            f"Platform: {a.get('platform', 'N/A')}",
+            f"Status: {a.get('status', '?')} | Type: {a.get('type', '?')} | Platform: {a.get('platform', 'N/A')}",
             f"Created: {_ts(a.get('created_at'))}",
             f"Mitigation devices: {len(devices)} | Attack modules: {len(modules)}",
         ]
@@ -1140,9 +1064,7 @@ def build_tools(
 
     async def list_picus_mitigation_devices() -> str:
         """List Picus mitigation (prevention) devices with block scores."""
-        data, err = await _api(
-            "get", "/v2/mitigation/devices", "list mitigation devices"
-        )
+        data, err = await _api("get", "/v2/mitigation/devices", "list mitigation devices")
         if err:
             return err
         devices = _list_from(data, "devices")
@@ -1186,8 +1108,7 @@ def build_tools(
             return "Error: action_ids is required (up to 10 comma-separated IDs)."
         if len(ids) > 10:
             return (
-                f"Error: action_ids accepts at most 10 IDs ({len(ids)} provided). "
-                "Split the request into batches of 10."
+                f"Error: action_ids accepts at most 10 IDs ({len(ids)} provided). Split the request into batches of 10."
             )
         data, err = await _api(
             "get",
@@ -1312,9 +1233,7 @@ def build_tools(
                 f"Alerted: {r.get('alerted', 'N/A')}"
             )
 
-        out = format_entity_list(
-            rules, _fmt, noun="detection rule", total=_total(data) or len(rules)
-        )
+        out = format_entity_list(rules, _fmt, noun="detection rule", total=_total(data) or len(rules))
         nxt = _next_offset(data, params["offset"], len(rules))
         if nxt is not None:
             out += f"\n[More results available - pass offset={nxt}]"
@@ -1348,16 +1267,11 @@ def build_tools(
         """
         act = (action or "").lower().strip()
         if act not in _ADMIN_ACTIONS:
-            return (
-                f"Error: invalid action '{action}'. Use one of: "
-                f"{', '.join(sorted(_ADMIN_ACTIONS))}."
-            )
+            return f"Error: invalid action '{action}'. Use one of: {', '.join(sorted(_ADMIN_ACTIONS))}."
         page = {"limit": min(limit, 100), "offset": max(offset, 0)}
 
         if act == "list_integration_agents":
-            data, err = await _api(
-                "get", "/v1/integrations/agents", "list integration agents"
-            )
+            data, err = await _api("get", "/v1/integrations/agents", "list integration agents")
             if err:
                 return err
             items = _list_from(data, "integration_agents", "agents")
@@ -1406,8 +1320,7 @@ def build_tools(
                 return "Error: both source and rule_id are required."
             data, err = await _api(
                 "get",
-                f"/v1/mitigation/detection-content/{quote(source, safe='')}/rules/"
-                f"{quote(rule_id, safe='')}",
+                f"/v1/mitigation/detection-content/{quote(source, safe='')}/rules/{quote(rule_id, safe='')}",
                 f"get detection rule {rule_id}",
             )
             if err:
@@ -1418,8 +1331,7 @@ def build_tools(
             lines = [
                 f"Detection rule {r.get('id', r.get('rule_id', rule_id))}: "
                 f"{r.get('name', r.get('rule_name', 'Unnamed'))}",
-                f"Severity: {r.get('severity', r.get('rule_severity', 'N/A'))} | "
-                f"Source: {source}",
+                f"Severity: {r.get('severity', r.get('rule_severity', 'N/A'))} | Source: {source}",
             ]
             if r.get("description"):
                 lines.append(f"\n{_trunc(r.get('description'), 600)}")
@@ -1432,9 +1344,7 @@ def build_tools(
                 params["date_start"] = date_start
             if date_end:
                 params["date_end"] = date_end
-            data, err = await _api(
-                "get", "/v1/activity-logs", "list activity logs", params=params
-            )
+            data, err = await _api("get", "/v1/activity-logs", "list activity logs", params=params)
             if err:
                 return err
             items = _list_from(data, "activity_logs", "logs")
@@ -1453,9 +1363,7 @@ def build_tools(
                 out += f"\n[More results available - pass offset={nxt}]"
             return out
         if act == "list_tags":
-            data, err = await _api(
-                "get", "/v1/threat-library/tags", "list tags"
-            )
+            data, err = await _api("get", "/v1/threat-library/tags", "list tags")
             if err:
                 return err
             items = _list_from(data, "tags")
@@ -1468,9 +1376,7 @@ def build_tools(
             params = dict(page)
             if role:
                 params["role"] = role
-            data, err = await _api(
-                "get", "/v1/users", "list users", params=params
-            )
+            data, err = await _api("get", "/v1/users", "list users", params=params)
             if err:
                 return err
             items = _list_from(data, "users")
@@ -1496,10 +1402,7 @@ def build_tools(
         items = _list_from(data, "roles")
         return format_entity_list(
             items,
-            lambda r: (
-                f"  {r.get('name', r.get('role_name', 'Unnamed'))} "
-                f"(id {r.get('id', r.get('role_id', '?'))})"
-            ),
+            lambda r: f"  {r.get('name', r.get('role_name', 'Unnamed'))} (id {r.get('id', r.get('role_id', '?'))})",
             noun="role",
         )
 
@@ -1916,8 +1819,7 @@ def build_tools(
         ToolDefinition(
             name="get_picus_mitigation_device",
             description=(
-                "Get a mitigation device's prevention stats: blocked count, "
-                "not-blocked count, total, and block score."
+                "Get a mitigation device's prevention stats: blocked count, not-blocked count, total, and block score."
             ),
             input_schema={
                 "type": "object",

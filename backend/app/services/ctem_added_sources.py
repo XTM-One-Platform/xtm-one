@@ -298,7 +298,18 @@ async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[Sou
 #: The states a row of the Sources tab shows, in the order they sort.
 SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
 #: The columns :func:`list_sources` sorts on.
-SORT_KEYS = ("name", "kinds", "paths", "signals", "last_signal", "findings", "last_seen", "last_read", "state", "created")
+SORT_KEYS = (
+    "name",
+    "kinds",
+    "paths",
+    "signals",
+    "last_signal",
+    "findings",
+    "last_seen",
+    "last_read",
+    "state",
+    "created",
+)
 
 
 def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bool = True) -> str:

@@ -41,8 +41,7 @@ def test_column_signature_query_filters_invalid_indexes():
     the filter in the boot reconciler so the guard cannot silently regress."""
     src = inspect.getsource(index_maintenance._existing_column_signatures)
     assert "ix.indisvalid" in src, (
-        "reconciler coverage query must exclude INVALID indexes via "
-        "ix.indisvalid; got:\n" + src
+        "reconciler coverage query must exclude INVALID indexes via ix.indisvalid; got:\n" + src
     )
 
 
@@ -162,10 +161,7 @@ def test_reconcile_drops_invalid_canonical_but_skips_create_when_valid_legacy_co
     drops = [s for s in conn.ddl if "DROP INDEX IF EXISTS" in s]
     creates = [s for s in conn.ddl if "CREATE INDEX IF NOT EXISTS" in s]
     assert drops, f"expected the INVALID canonical index to be dropped; got {conn.ddl}"
-    assert not creates, (
-        f"must NOT recreate when a valid legacy index covers the column set; "
-        f"got {conn.ddl}"
-    )
+    assert not creates, f"must NOT recreate when a valid legacy index covers the column set; got {conn.ddl}"
     assert not any("CONCURRENTLY" in s for s in conn.ddl)
 
 
@@ -249,9 +245,7 @@ async def test_ensure_model_indexes_uses_autocommit_and_disables_timeout(monkeyp
 async def test_ensure_model_indexes_raises_on_failure(monkeypatch, caplog):
     """A reconciliation failure MUST halt startup loudly rather than boot a
     deployment that silently seq-scans under load."""
-    fake_engine, _, _ = _build_fake_engine(
-        run_sync_raises=RuntimeError("index build blew up")
-    )
+    fake_engine, _, _ = _build_fake_engine(run_sync_raises=RuntimeError("index build blew up"))
     monkeypatch.setattr(migrations, "engine", fake_engine)
 
     with caplog.at_level("ERROR"), pytest.raises(RuntimeError) as exc:

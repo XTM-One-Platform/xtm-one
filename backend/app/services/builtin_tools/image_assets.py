@@ -543,8 +543,7 @@ def build_fetch_image_asset_tool(
             return ToolResult(
                 tool_call_id="",
                 content=(
-                    "Error: fetch_image_asset needs a conversation or run to store the "
-                    "file in, and this run has none."
+                    "Error: fetch_image_asset needs a conversation or run to store the file in, and this run has none."
                 ),
                 is_error=True,
             )

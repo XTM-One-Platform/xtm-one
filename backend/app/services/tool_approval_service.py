@@ -106,22 +106,16 @@ async def list_active_exceptions(
         rows = result.all()
     except Exception as exc:
         logger.error("tool_approval_preferences_lookup_failed", exc_info=exc)
-        raise ApprovalPreferencesUnavailableError(
-            "Could not read standing approvals"
-        ) from exc
+        raise ApprovalPreferencesUnavailableError("Could not read standing approvals") from exc
 
     if sources is not None:
         sources.update({tool_key: source for tool_key, _fp, source, _id in rows})
     if entity_ids is not None:
-        entity_ids.update(
-            {tool_key: str(eid) for tool_key, _fp, _src, eid in rows if eid}
-        )
+        entity_ids.update({tool_key: str(eid) for tool_key, _fp, _src, eid in rows if eid})
     return {tool_key: fp for tool_key, fp, _source, _id in rows}
 
 
-async def list_preferences(
-    db: AsyncSession, user_id: uuid.UUID
-) -> list[ToolApprovalPreference]:
+async def list_preferences(db: AsyncSession, user_id: uuid.UUID) -> list[ToolApprovalPreference]:
     """Every active standing approval belonging to one user."""
     result = await db.execute(
         select(ToolApprovalPreference)
@@ -244,10 +238,7 @@ async def invalidate_stale_approvals(
             db,
             preference,
             action="update",
-            summary=(
-                f"Standing approval for '{preference.tool_key}' invalidated "
-                "because the tool changed"
-            ),
+            summary=(f"Standing approval for '{preference.tool_key}' invalidated because the tool changed"),
             reason=reason,
         )
 
@@ -315,11 +306,9 @@ async def grant_exception(
                 existing,
                 action="update",
                 summary=(
-                    f"Re-granted standing approval for '{tool_key}' after the "
-                    "tool changed"
+                    f"Re-granted standing approval for '{tool_key}' after the tool changed"
                     if _reshaped
-                    else f"Re-granted standing approval for '{tool_key}' on "
-                    "another connection"
+                    else f"Re-granted standing approval for '{tool_key}' on another connection"
                 ),
                 actor_admin_id=granted_by_admin_id,
             )
@@ -429,9 +418,7 @@ async def _audit_preference_change(
             actor_admin_id = getattr(preference, "granted_by_admin_id", None)
         user = await db.scalar(select(User).where(User.id == preference.user_id))
         if user is None:
-            logger.warning(
-                "No user for standing approval %s; audit record skipped", tool_key
-            )
+            logger.warning("No user for standing approval %s; audit record skipped", tool_key)
             return
         details = {
             "tool_key": tool_key,

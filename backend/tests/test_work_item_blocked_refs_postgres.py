@@ -140,9 +140,7 @@ async def test_an_issue_closed_as_duplicate_releases_the_item():
         user = await _member(sessions)
         item = await _blocked(user, "Waits on the issue", kind="issue", number=220)
 
-        out = await handle_pull_request_event(
-            PullRequestEvent(kind="issue_closed", repo=REPO, pr_numbers=(220,))
-        )
+        out = await handle_pull_request_event(PullRequestEvent(kind="issue_closed", repo=REPO, pr_numbers=(220,)))
         assert out["released"] == {"released": 1, "noted": 0}
         now = await _get(user, item)
         assert now["status"] == "open"
@@ -199,9 +197,7 @@ async def test_a_blocked_status_needs_a_why_and_leaving_blocked_clears_it():
     async with _database() as sessions:
         user = await _member(sessions)
         with pytest.raises(ValueError, match="blocked_on_refs"):
-            await wi_service.create_work_item(
-                user_id=str(user.id), title="No why", status="blocked", writer=WRITER
-            )
+            await wi_service.create_work_item(user_id=str(user.id), title="No why", status="blocked", writer=WRITER)
         item = await wi_service.create_work_item(
             user_id=str(user.id), title="Plain", owner_agent_id=owner_of(user.id), writer=WRITER
         )

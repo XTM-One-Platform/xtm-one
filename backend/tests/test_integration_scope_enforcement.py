@@ -189,9 +189,7 @@ def test_a_delegated_run_is_narrowed_only_by_an_enforced_scope_it_inherited():
     assert guided.prompt == {**slack, REPO: [API]}
     assert agent_run_scope(slack, [SLACK], handed).enforced == {REPO: [API], **slack}
     # A delegating run that enforces nothing narrows nothing.
-    assert agent_run_scope({REPO: [WEB]}, None, {"element_scope": {}}) == RunScope(
-        prompt={REPO: [WEB]}, enforced={}
-    )
+    assert agent_run_scope({REPO: [WEB]}, None, {"element_scope": {}}) == RunScope(prompt={REPO: [WEB]}, enforced={})
     # A type no provider enforces never narrows a delegated run, whoever wrote it.
     written_before = {"element_scope": {ORG: [{"id": "acme"}]}}
     assert agent_run_scope(None, None, written_before) == RunScope(prompt={}, enforced={})
@@ -706,7 +704,9 @@ class _AuditDb:
 
 
 def _agent_row(name, bindings, enforcement=None):
-    return SimpleNamespace(name=name, integration_element_bindings=bindings, integration_element_enforcement=enforcement)
+    return SimpleNamespace(
+        name=name, integration_element_bindings=bindings, integration_element_enforcement=enforcement
+    )
 
 
 def _assignment_row(name, bindings, enforcement, agent_name, agent_bindings, agent_enforcement):

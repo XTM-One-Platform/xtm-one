@@ -240,9 +240,19 @@ def extract_json_text(raw: str) -> str:
 
 # Bare words damaged JSON legitimately carries as values: JSON and Python
 # literals, which json-repair maps to JSON ones.
-_LITERAL_WORDS = frozenset({
-    "true", "false", "null", "True", "False", "None", "NaN", "Infinity", "undefined",
-})
+_LITERAL_WORDS = frozenset(
+    {
+        "true",
+        "false",
+        "null",
+        "True",
+        "False",
+        "None",
+        "NaN",
+        "Infinity",
+        "undefined",
+    }
+)
 _NUMBER_RE = re.compile(r"[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
 # Characters that end a bare word.
 _WORD_STOP = frozenset("{}[],:\"'") | frozenset(" \t\r\n\f\v")
@@ -297,11 +307,7 @@ def _skip_string(text: str, i: int) -> int:
 
 
 def _is_prose_word(word: str) -> bool:
-    return (
-        word not in _LITERAL_WORDS
-        and not _NUMBER_RE.fullmatch(word)
-        and any(ch.isalpha() for ch in word)
-    )
+    return word not in _LITERAL_WORDS and not _NUMBER_RE.fullmatch(word) and any(ch.isalpha() for ch in word)
 
 
 def reads_as_prose(span: str) -> bool:
@@ -397,8 +403,7 @@ def _prose_fragment(extracted: str, *, log_context: str) -> bool:
     if _strictly_parses(extracted) or not reads_as_prose(extracted):
         return False
     logger.warning(
-        "JSON-format output for %s is prose, not damaged JSON "
-        "(content left unchanged)",
+        "JSON-format output for %s is prose, not damaged JSON (content left unchanged)",
         log_context,
     )
     return True
@@ -715,11 +720,7 @@ def validate_and_parse(
         items_schema = schema.get("items", {})
         if items_schema:
             data = [
-                (
-                    coerce_types(item, items_schema)
-                    if isinstance(item, dict)
-                    else _coerce_value(item, items_schema)
-                )
+                (coerce_types(item, items_schema) if isinstance(item, dict) else _coerce_value(item, items_schema))
                 for item in data
             ]
 
@@ -821,9 +822,7 @@ def emit_repaired_json_checked(
     would only parse after repair (``reads_as_prose``): repaired,
     ``"Use options [a] or [b]"`` is ``["b"]``, which an array schema accepts.
     """
-    if raw_output and _prose_fragment(
-        extract_json_text(raw_output), log_context=log_context
-    ):
+    if raw_output and _prose_fragment(extract_json_text(raw_output), log_context=log_context):
         return None, []
     parsed_data, sap_errors = validate_and_parse(raw_output, schema)
     if parsed_data is None:
@@ -833,16 +832,14 @@ def emit_repaired_json_checked(
             return "null", []
         if sap_errors:
             logger.warning(
-                "SAP yielded no emittable payload for %s "
-                "(content left unchanged at this stage): %s",
+                "SAP yielded no emittable payload for %s (content left unchanged at this stage): %s",
                 log_context,
                 sap_errors,
             )
         return None, []
     if not _matches_schema_root(parsed_data, schema):
         logger.warning(
-            "SAP parsed root type %s does not match schema root for %s "
-            "(content left unchanged at this stage): %s",
+            "SAP parsed root type %s does not match schema root for %s (content left unchanged at this stage): %s",
             type(parsed_data).__name__,
             log_context,
             sap_errors,
@@ -850,8 +847,7 @@ def emit_repaired_json_checked(
         return None, []
     if sap_errors:
         logger.warning(
-            "SAP schema validation errors for %s "
-            "(emitting repaired JSON at this stage): %s",
+            "SAP schema validation errors for %s (emitting repaired JSON at this stage): %s",
             log_context,
             sap_errors,
         )
@@ -899,8 +895,7 @@ def emit_bare_json(raw_output: str, *, log_context: str) -> str | None:
             return None
         return json.dumps(parsed, indent=2, ensure_ascii=False)
     logger.warning(
-        "Could not coerce JSON-format output to bare JSON for %s "
-        "(content left unchanged)",
+        "Could not coerce JSON-format output to bare JSON for %s (content left unchanged)",
         log_context,
     )
     return None
@@ -1389,25 +1384,27 @@ async def deliver_json_answer_in_thread(
 # exclusiveMinimum, exclusiveMaximum, multipleOf ARE supported
 # for non-fine-tuned models — do NOT strip them.
 # Ref: https://developers.openai.com/api/docs/guides/structured-outputs
-_STRICT_UNSUPPORTED_KEYWORDS = frozenset({
-    "default",
-    # Composition keywords unsupported for all models
-    "not",
-    "dependentRequired",
-    "dependentSchemas",
-    "if",
-    "then",
-    "else",
-    "patternProperties",
-    # Misc unsupported
-    "contentEncoding",
-    "contentMediaType",
-    "uniqueItems",
-    "minProperties",
-    "maxProperties",
-    "minLength",
-    "maxLength",
-})
+_STRICT_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "default",
+        # Composition keywords unsupported for all models
+        "not",
+        "dependentRequired",
+        "dependentSchemas",
+        "if",
+        "then",
+        "else",
+        "patternProperties",
+        # Misc unsupported
+        "contentEncoding",
+        "contentMediaType",
+        "uniqueItems",
+        "minProperties",
+        "maxProperties",
+        "minLength",
+        "maxLength",
+    }
+)
 
 
 def _normalize_for_strict(schema: dict) -> dict:
@@ -1474,9 +1471,7 @@ def _normalize_for_strict(schema: dict) -> dict:
             # OpenAI strict mode requires ALL properties in required
             schema["required"] = list(props.keys())
             # Recurse into property schemas
-            schema["properties"] = {
-                k: _normalize_for_strict(v) for k, v in props.items()
-            }
+            schema["properties"] = {k: _normalize_for_strict(v) for k, v in props.items()}
 
     if stype == "array" and "items" in schema:
         schema["items"] = _normalize_for_strict(schema["items"])
@@ -1488,9 +1483,7 @@ def _normalize_for_strict(schema: dict) -> dict:
     # Recurse into $defs / definitions (Pydantic-generated referenced schemas)
     for defs_key in ("$defs", "definitions"):
         if defs_key in schema:
-            schema[defs_key] = {
-                k: _normalize_for_strict(v) for k, v in schema[defs_key].items()
-            }
+            schema[defs_key] = {k: _normalize_for_strict(v) for k, v in schema[defs_key].items()}
 
     return schema
 
@@ -1519,16 +1512,18 @@ def build_openai_response_format(schema: dict, name: str = "response") -> dict:
 # it here loses nothing: :func:`validate_and_parse` checks the answer against
 # the caller's full schema.
 # Ref: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
-_ANTHROPIC_UNSUPPORTED_KEYWORDS = frozenset({
-    "minimum",
-    "maximum",
-    "exclusiveMinimum",
-    "exclusiveMaximum",
-    "multipleOf",
-    "minLength",
-    "maxLength",
-    "maxItems",
-})
+_ANTHROPIC_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+        "minLength",
+        "maxLength",
+        "maxItems",
+    }
+)
 
 #: The ``minItems`` values Anthropic accepts; any other is stripped (#4779).
 _ANTHROPIC_SUPPORTED_MIN_ITEMS = (0, 1)
@@ -1557,9 +1552,7 @@ def _normalize_for_anthropic(schema: dict) -> dict:
         schema.setdefault("additionalProperties", False)
         props = schema.get("properties", {})
         if props:
-            schema["properties"] = {
-                k: _normalize_for_anthropic(v) for k, v in props.items()
-            }
+            schema["properties"] = {k: _normalize_for_anthropic(v) for k, v in props.items()}
 
     if stype == "array" and "items" in schema:
         schema["items"] = _normalize_for_anthropic(schema["items"])
@@ -1571,9 +1564,7 @@ def _normalize_for_anthropic(schema: dict) -> dict:
     # Recurse into $defs / definitions (Pydantic-generated referenced schemas)
     for defs_key in ("$defs", "definitions"):
         if defs_key in schema:
-            schema[defs_key] = {
-                k: _normalize_for_anthropic(v) for k, v in schema[defs_key].items()
-            }
+            schema[defs_key] = {k: _normalize_for_anthropic(v) for k, v in schema[defs_key].items()}
 
     return schema
 
@@ -1663,9 +1654,7 @@ def build_native_structured_output(
     provider = getattr(target, "provider_name", "") or getattr(llm, "provider_name", "")
     if provider in ("openai", "azure_openai"):
         return build_openai_response_format(schema)
-    if isinstance(target, OpenAICompatibleProvider) or isinstance(
-        llm, OpenAICompatibleProvider
-    ):
+    if isinstance(target, OpenAICompatibleProvider) or isinstance(llm, OpenAICompatibleProvider):
         return build_openai_response_format(schema)
     if provider == "gemini":
         return build_gemini_response_schema(schema)

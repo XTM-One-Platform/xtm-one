@@ -208,8 +208,7 @@ def build_registry(quality_root: ModuleType, performance_root: ModuleType) -> Re
     for (half, key), seen in sorted(rollups_seen.items()):
         if len(seen) > 1:
             logger.warning(
-                "evaluation_metrics declares the %s metric %s with conflicting roll-ups %s; "
-                "it composes no headline",
+                "evaluation_metrics declares the %s metric %s with conflicting roll-ups %s; it composes no headline",
                 half,
                 key,
                 sorted(str(r) for r in seen),

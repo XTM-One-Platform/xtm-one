@@ -172,7 +172,9 @@ def test_relaunches_over_fewer_builds_say_so():
     twice = [*one_per_build, {"progress": 25, "version": "b2"}]
     assert render_process.relaunch_line(twice).startswith("Relaunched on another worker 3 times (over 2 builds): ")
     # Older rows name no build: said as before.
-    assert render_process.relaunch_line([{"progress": 5}, {"progress": 6}]).startswith("Relaunched on another worker 2 times: ")
+    assert render_process.relaunch_line([{"progress": 5}, {"progress": 6}]).startswith(
+        "Relaunched on another worker 2 times: "
+    )
 
 
 async def test_the_supervisor_hands_an_attempt_on_and_stops_one_whose_slot_is_asked_back():

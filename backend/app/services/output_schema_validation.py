@@ -104,9 +104,7 @@ def _search(pattern: Any, text: str) -> bool | None:
     # each further search of a pattern that backtracks would spend it uncharged.
     allowance = OUTPUT_SCHEMA_SEARCH_ALLOWANCE_SECONDS
     try:
-        return schema_guard.bounded_search(
-            pattern, text, remaining=min(budget, OUTPUT_SCHEMA_PATTERN_TIMEOUT_SECONDS)
-        )
+        return schema_guard.bounded_search(pattern, text, remaining=min(budget, OUTPUT_SCHEMA_PATTERN_TIMEOUT_SECONDS))
     except schema_guard.PatternUnjudgedError as exc:
         if exc.why == schema_guard.TIMED_OUT:
             allowance = 0.0
@@ -170,7 +168,9 @@ def _output_class(base: type, holds_pattern_properties: bool) -> type:
                 keywords[name] = _unless_retrieval_refused(base.VALIDATORS[name])
         for name in _REEVALUATING_KEYWORDS:
             if name in base.VALIDATORS:
-                keywords[name] = _unjudged_as_a_whole(_unless_retrieval_refused(keywords.get(name, base.VALIDATORS[name])))
+                keywords[name] = _unjudged_as_a_whole(
+                    _unless_retrieval_refused(keywords.get(name, base.VALIDATORS[name]))
+                )
         for name in _NON_MONOTONE_KEYWORDS:
             if name in base.VALIDATORS:
                 keywords[name] = _unjudged_as_a_whole(base.VALIDATORS[name])

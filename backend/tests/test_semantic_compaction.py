@@ -60,26 +60,20 @@ async def test_semantic_compaction_keeps_task_and_recent_and_summarises_middle()
     messages.append(_big("assistant", 3_000, tag="recent-B-"))
 
     before = sum(len(m.content or "") for m in messages)
-    did = await al._semantic_compact_session_context(
-        llm, messages, model=None, reason="test"
-    )
+    did = await al._semantic_compact_session_context(llm, messages, model=None, reason="test")
     after = sum(len(m.content or "") for m in messages)
 
     assert did is True
     assert llm.calls == 1
     assert after < before
     # Original task preserved verbatim.
-    assert any(
-        m.role == "user" and "ORIGINAL TASK" in (m.content or "") for m in messages
-    )
+    assert any(m.role == "user" and "ORIGINAL TASK" in (m.content or "") for m in messages)
     # System persona preserved.
     assert messages[0].role == "system" and messages[0].content == "persona"
     # Most recent turns preserved verbatim.
     assert any("recent-B-" in (m.content or "") for m in messages)
     # A summary marker block was inserted.
-    summary_msgs = [
-        m for m in messages if al._SEMANTIC_COMPACTION_MARKER in (m.content or "")
-    ]
+    summary_msgs = [m for m in messages if al._SEMANTIC_COMPACTION_MARKER in (m.content or "")]
     assert len(summary_msgs) == 1
     # The summary is a USER-role context turn — never ``system`` (providers fold
     # all system messages into the single system instruction, and eviction skips
@@ -124,9 +118,7 @@ async def test_semantic_compaction_preserves_tool_call_coupling():
             )
         )
 
-    did = await al._semantic_compact_session_context(
-        llm, messages, model=None, reason="test"
-    )
+    did = await al._semantic_compact_session_context(llm, messages, model=None, reason="test")
     assert did is True
 
     # Every surviving tool result must have its parent assistant tool_call id
@@ -136,9 +128,7 @@ async def test_semantic_compaction_preserves_tool_call_coupling():
         if m.role == "assistant" and m.tool_calls:
             pending_ids = {tc.id for tc in m.tool_calls if tc.id}
         elif m.role == "tool":
-            assert m.tool_call_id in pending_ids, (
-                f"orphaned tool result {m.tool_call_id!r} after compaction"
-            )
+            assert m.tool_call_id in pending_ids, f"orphaned tool result {m.tool_call_id!r} after compaction"
 
 
 @pytest.mark.asyncio
@@ -152,9 +142,7 @@ async def test_semantic_compaction_noop_on_single_large_prompt():
     ]
     snapshot = [m.content for m in messages]
 
-    did = await al._semantic_compact_session_context(
-        llm, messages, model=None, reason="test"
-    )
+    did = await al._semantic_compact_session_context(llm, messages, model=None, reason="test")
 
     assert did is False
     assert llm.calls == 0
@@ -180,9 +168,7 @@ async def test_semantic_compaction_noop_when_history_not_user_led():
         messages.append(_big("assistant", 3_000, tag=tag))
 
     snapshot = [m.content for m in messages]
-    did = await al._semantic_compact_session_context(
-        llm, messages, model=None, reason="test"
-    )
+    did = await al._semantic_compact_session_context(llm, messages, model=None, reason="test")
 
     assert did is False
     assert llm.calls == 0
@@ -205,9 +191,7 @@ async def test_semantic_compaction_returns_false_when_summary_empty():
         messages.append(_big("assistant", 3_000, tag=tag))
 
     snapshot_len = len(messages)
-    did = await al._semantic_compact_session_context(
-        llm, messages, model=None, reason="test"
-    )
+    did = await al._semantic_compact_session_context(llm, messages, model=None, reason="test")
 
     assert did is False
     # Nothing dropped — the caller is responsible for the fallback.
@@ -222,9 +206,7 @@ def test_inloop_transcript_keeps_tail_identifiers():
     tail_id = "INCIDENT_ID=abc-123-TAIL-MARKER"
     # A tool output far larger than the cap, with the identifier at the very end.
     content = ("x" * (cap * 2)) + tail_id
-    transcript = al._build_inloop_transcript(
-        [ChatMessage(role="tool", content=content, name="search")]
-    )
+    transcript = al._build_inloop_transcript([ChatMessage(role="tool", content=content, name="search")])
 
     # Tail identifier survived (prefix-only truncation would have dropped it).
     assert tail_id in transcript
@@ -239,9 +221,7 @@ def test_inloop_transcript_caps_tool_call_names():
     summariser prompt stays bounded no matter how many tools fired in one turn."""
     cap = al._SEMANTIC_COMPACTION_MAX_TOOL_NAMES
     n_calls = cap + 7
-    tool_calls = [
-        ToolCall(id=f"call-{i}", name=f"tool_{i}", arguments={}) for i in range(n_calls)
-    ]
+    tool_calls = [ToolCall(id=f"call-{i}", name=f"tool_{i}", arguments={}) for i in range(n_calls)]
     transcript = al._build_inloop_transcript(
         [ChatMessage(role="assistant", content="working on it", tool_calls=tool_calls)]
     )

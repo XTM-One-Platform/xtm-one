@@ -66,7 +66,15 @@ def test_f72_a_take_whose_screen_stays_clear_says_no_occlusion(shot, monkeypatch
 
 
 def test_a_measure_kept_by_an_earlier_release_reads_back_without_an_occlusion():
-    earlier = {"frames": 12, "key": "green", "max_share": 0.04, "frame": 6, "at": 0.25, "confidence": 0.9, "frames_in_front": 6}
+    earlier = {
+        "frames": 12,
+        "key": "green",
+        "max_share": 0.04,
+        "frame": 6,
+        "at": 0.25,
+        "confidence": 0.9,
+        "frames_in_front": 6,
+    }
     overlap = insert_keep_out.Overlap.from_dict(earlier)
     assert overlap is not None and overlap.first_frame is None
     assert overlap.occlusion() is None and overlap.trim_end() is None
@@ -79,7 +87,17 @@ def test_a_measure_kept_by_an_earlier_release_reads_back_without_an_occlusion():
 def _occluded(first_frame: int = 6, *, frames: int = 12, max_share: float = 0.04) -> dict:
     first_at = round(first_frame / 24.0, 2)
     overlap = insert_keep_out.Overlap(
-        frames, "green", max_share, first_frame, first_at, 0.9, frames - first_frame, first_frame, first_at, (0.42, 0.56, 0.58, 0.6), 24.0
+        frames,
+        "green",
+        max_share,
+        first_frame,
+        first_at,
+        0.9,
+        frames - first_frame,
+        first_frame,
+        first_at,
+        (0.42, 0.56, 0.58, 0.6),
+        24.0,
     )
     return overlap.as_dict()
 
@@ -89,12 +107,16 @@ def _findings(occlusion: dict | None, *, trim_end: float | None = None, insert: 
     if trim_end is not None:
         scene["trim_end"] = trim_end
     if insert:
-        scene["overlays"] = [{"type": "screen_insert", "quad": INSERT_QUAD, "source": {"file_id": SOURCE}, "duration": 4}]
+        scene["overlays"] = [
+            {"type": "screen_insert", "quad": INSERT_QUAD, "source": {"file_id": SOURCE}, "duration": 4}
+        ]
     raw = {"title": "Synthetic", "freestyle": True, "scenes": [scene]}
     spec = parse_video_spec(raw)
     shots = {"demo": timeline.ClipMedia(duration=4.0, width=1920, height=1080, fps=24.0, frame_count=96)}
     document = timeline.estimate_plan(spec, {}, shots).document
-    booth = ShotFacts("Booth", "ready", width=1920, height=1080, camera="unspecified", motion_ssim=0.9, occlusion=occlusion)
+    booth = ShotFacts(
+        "Booth", "ready", width=1920, height=1080, camera="unspecified", motion_ssim=0.9, occlusion=occlusion
+    )
     facts = ContentFacts(shots={SHOT: booth}, output=(1920, 1080))
     return [f for f in content_findings(spec, document, facts, authored_spec(raw)) if f.kind == "insert_occluded"]
 
@@ -103,9 +125,16 @@ def test_f73_a_scene_carrying_a_screen_insert_over_an_occluded_take_gets_an_advi
     [finding] = _findings(_occluded())
     assert finding.scene_id == "demo" and finding.severity == "advisory" and finding.group == "content"
     assert finding.severity not in BLOCKING_SEVERITIES and finding.clip_id == SHOT
-    assert 'its AI shot "Booth": something stands in front of the screen its screen insert is drawn on' in finding.message
-    assert "on 50% of the take's frames, first at 0.25 s (frame 6), over x 0.42-0.58, y 0.56-0.60 of the frame" in finding.message
-    assert finding.message.endswith("set trim_end: 0.21 on the scene to end it one frame before, or generate the shot again in place")
+    assert (
+        'its AI shot "Booth": something stands in front of the screen its screen insert is drawn on' in finding.message
+    )
+    assert (
+        "on 50% of the take's frames, first at 0.25 s (frame 6), over x 0.42-0.58, y 0.56-0.60 of the frame"
+        in finding.message
+    )
+    assert finding.message.endswith(
+        "set trim_end: 0.21 on the scene to end it one frame before, or generate the shot again in place"
+    )
     assert finding.data == {
         "first_frame": 6,
         "first_at": 0.25,
@@ -127,7 +156,9 @@ def test_f74_a_screen_occluded_from_the_first_frame_suggests_generating_the_shot
     occluded = _occluded(0, max_share=0.3)
     overlap = insert_keep_out.Overlap.from_dict(occluded)
     assert overlap is not None and overlap.trim_end() is None and overlap.occluded_share == 1.0
-    assert "it stands there from the first frame, so no trim keeps the screen clear: regenerate the take" in (overlap.occlusion() or "")
+    assert "it stands there from the first frame, so no trim keeps the screen clear: regenerate the take" in (
+        overlap.occlusion() or ""
+    )
     [finding] = _findings(occluded)
     assert finding.data["trim_end"] is None and "first at 0.00 s (frame 0)" in finding.message
     assert finding.message.endswith("no trim keeps the screen clear: generate the shot again in place")

@@ -165,9 +165,7 @@ async def microsoft_graph_notification(request: Request):
     # Process actual notifications
     body = _parse_json_body(await _read_bounded_body(request))
     notifications = body.get("value", [])
-    if not isinstance(notifications, list) or not all(
-        isinstance(notif, dict) for notif in notifications
-    ):
+    if not isinstance(notifications, list) or not all(isinstance(notif, dict) for notif in notifications):
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
     if not notifications:
         return {"status": "ok", "processed": 0}
@@ -225,9 +223,7 @@ async def microsoft_graph_notification(request: Request):
             if not wf:
                 continue
 
-            agent_result = await db.execute(
-                select(Agent).where(Agent.id == wf.agent_id)
-            )
+            agent_result = await db.execute(select(Agent).where(Agent.id == wf.agent_id))
             agent = agent_result.scalar_one_or_none()
             if not agent or not agent.enabled:
                 continue
@@ -269,9 +265,7 @@ async def microsoft_graph_notification(request: Request):
                 # and said so, whether or not its token may be used to
                 # read the resource below.
                 acting_user_id = assignment_acting_user_id(wf, agent)
-                if acting_user_id is not None and await visibility.hides(
-                    db, acting_user_id, integration_id
-                ):
+                if acting_user_id is not None and await visibility.hides(db, acting_user_id, integration_id):
                     log_unseen_trigger_integration(
                         "assignment",
                         wf.id,
@@ -313,9 +307,7 @@ async def microsoft_graph_notification(request: Request):
                             integration_id=integration_id,
                         )
                     except Exception as e:
-                        logger.warning(
-                            "Failed to enrich Graph notification: %s", format_exception_message(e)
-                        )
+                        logger.warning("Failed to enrich Graph notification: %s", format_exception_message(e))
                         event_payload = {}
                 if event_payload is None:
                     # Not an event of this trigger (a reply to a root-message
@@ -333,9 +325,7 @@ async def microsoft_graph_notification(request: Request):
                 mailbox: set[str] = set()
                 if access is not None and needs_mailbox(filter_config):
                     with egress_route(access[1]):
-                        mailbox = await mailbox_addresses(
-                            redis, http, "microsoft", access[0], str(integration_id)
-                        )
+                        mailbox = await mailbox_addresses(redis, http, "microsoft", access[0], str(integration_id))
                 reason = event_filter_reason(event_type, payload, filter_config, mailbox=mailbox)
                 if reason:
                     filtered[str(wf.id)] = filtered.get(str(wf.id), 0) + 1
@@ -383,8 +373,7 @@ async def microsoft_graph_notification(request: Request):
                 refusal = refusal_code(exc)
                 if refusal is not None:
                     logger.info(
-                        "Agentic AI unavailable (%s): not dispatching "
-                        "assignment '%s' for this delivery",
+                        "Agentic AI unavailable (%s): not dispatching assignment '%s' for this delivery",
                         refusal,
                         wf.name,
                     )
@@ -527,9 +516,7 @@ async def linkedin_webhook_validation(request: Request):
         return {"status": "ok", "message": "No challenge code provided"}
 
     async with async_session() as db:
-        od_result = await db.execute(
-            select(OAuthDefault).where(OAuthDefault.provider == "linkedin")
-        )
+        od_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == "linkedin"))
         oauth_default = od_result.scalar_one_or_none()
 
         if not oauth_default or not oauth_default.client_secret_enc:
@@ -547,8 +534,7 @@ async def linkedin_webhook_validation(request: Request):
             # The POST's refusal: the challenge cannot be answered, and
             # LinkedIn re-validates on its own schedule once the key is back.
             logger.error(
-                "LinkedIn challenge refused: the LinkedIn client secret "
-                "(OAuth default %s) cannot be read: %s",
+                "LinkedIn challenge refused: the LinkedIn client secret (OAuth default %s) cannot be read: %s",
                 oauth_default.id,
                 format_exception_message(exc.__cause__ or exc),
             )
@@ -558,9 +544,7 @@ async def linkedin_webhook_validation(request: Request):
             ) from exc
         challenge_response = compute_linkedin_challenge(challenge_code, client_secret)
 
-        logger.info(
-            "LinkedIn webhook challenge validated (integration notification endpoint)"
-        )
+        logger.info("LinkedIn webhook challenge validated (integration notification endpoint)")
         return {
             "challengeCode": challenge_code,
             "challengeResponse": challenge_response,
@@ -596,9 +580,7 @@ async def linkedin_social_action_notification(request: Request):
     # Required whenever a client secret is configured: a missing signature is
     # refused like a wrong one, and the body is not parsed before the check.
     async with async_session() as db:
-        od_result = await db.execute(
-            select(OAuthDefault).where(OAuthDefault.provider == "linkedin")
-        )
+        od_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == "linkedin"))
         oauth_default = od_result.scalar_one_or_none()
     client_secret_enc = oauth_default.client_secret_enc if oauth_default else None
     if client_secret_enc:
@@ -610,8 +592,7 @@ async def linkedin_social_action_notification(request: Request):
             # A secret is configured but unreadable (SECRET_KEY changed, its vault
             # unreachable): the delivery cannot be verified, so it is refused.
             logger.error(
-                "LinkedIn notification refused: the LinkedIn client secret "
-                "(OAuth default %s) cannot be read: %s",
+                "LinkedIn notification refused: the LinkedIn client secret (OAuth default %s) cannot be read: %s",
                 oauth_default.id,
                 format_exception_message(exc.__cause__ or exc),
             )
@@ -620,9 +601,7 @@ async def linkedin_social_action_notification(request: Request):
                 detail="LinkedIn signature cannot be verified right now",
             ) from exc
         linkedin_sig = request.headers.get("X-LI-Signature", "")
-        if not linkedin_sig or not verify_linkedin_signature(
-            body_bytes, client_secret, linkedin_sig
-        ):
+        if not linkedin_sig or not verify_linkedin_signature(body_bytes, client_secret, linkedin_sig):
             raise HTTPException(status_code=401, detail="Invalid LinkedIn signature")
 
     try:
@@ -637,9 +616,7 @@ async def linkedin_social_action_notification(request: Request):
     notifications = body.get("notifications")
     if notifications is None:
         notifications = []
-    if not isinstance(notifications, list) or not all(
-        isinstance(notif, dict) for notif in notifications
-    ):
+    if not isinstance(notifications, list) or not all(isinstance(notif, dict) for notif in notifications):
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
     if not notifications:
         return {"status": "ok", "triggered": 0}
@@ -663,9 +640,7 @@ async def linkedin_social_action_notification(request: Request):
             )
         )
         linkedin_assignments = [
-            wf
-            for wf in wf_result.scalars().all()
-            if (wf.trigger_config or {}).get("provider") == "linkedin"
+            wf for wf in wf_result.scalars().all() if (wf.trigger_config or {}).get("provider") == "linkedin"
         ]
         agent_ids = {wf.agent_id for wf in linkedin_assignments if wf.agent_id}
         agents = {}
@@ -684,9 +659,7 @@ async def linkedin_social_action_notification(request: Request):
         # rule would leave out are reported.
         reachable: dict = {}
         if candidates and client_secret_enc:
-            reachable = await _admin_app_integrations_or_report(
-                db, "linkedin", oauth_default, candidates
-            )
+            reachable = await _admin_app_integrations_or_report(db, "linkedin", oauth_default, candidates)
         if strict:
             receivers = [(wf, agent) for wf, agent in candidates if reachable.get(str(wf.id))]
         else:
@@ -713,11 +686,7 @@ async def linkedin_social_action_notification(request: Request):
 
                 # Match against specific event or the catch-all social_action
                 wf_event = config.get("event", "")
-                if (
-                    wf_event
-                    and wf_event != mapped_event
-                    and wf_event != "linkedin_social_action"
-                ):
+                if wf_event and wf_event != mapped_event and wf_event != "linkedin_social_action":
                     continue
 
                 # Build a rich payload with notification data
@@ -794,8 +763,7 @@ async def linkedin_social_action_notification(request: Request):
                     refusal = refusal_code(exc)
                     if refusal is not None:
                         logger.info(
-                            "Agentic AI unavailable (%s): not dispatching "
-                            "assignment '%s' for this delivery",
+                            "Agentic AI unavailable (%s): not dispatching assignment '%s' for this delivery",
                             refusal,
                             wf.name,
                         )

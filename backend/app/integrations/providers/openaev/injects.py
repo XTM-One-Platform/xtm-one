@@ -1100,9 +1100,7 @@ async def replace_inject(
     return "\n".join(lines)
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_openaev_inject(
         action: str = "",
         scope: str = "scenario",
@@ -1134,18 +1132,13 @@ def register(
         scope = (scope or "scenario").strip().lower()
 
         if action in ("status", "target_traces") and scope != "global":
-            return (
-                f"action '{action}' is only available with scope='global' "
-                "(provide inject_id)."
-            )
+            return f"action '{action}' is only available with scope='global' (provide inject_id)."
 
         if scope == "global":
             if action == "get":
                 if not inject_id:
                     return "inject_id is required."
-                resp, err = await _api(
-                    base_url, headers, "get", f"/api/injects/{inject_id}", "get inject"
-                )
+                resp, err = await _api(base_url, headers, "get", f"/api/injects/{inject_id}", "get inject")
                 if err:
                     return err
                 return inject_read_answer(resp.json(), offset=offset)
@@ -1153,8 +1146,12 @@ def register(
                 if not inject_id:
                     return "inject_id is required."
                 resp, err = await _api(
-                    base_url, headers, "get", "/api/injects/status",
-                    "inject status", params={"injectId": inject_id},
+                    base_url,
+                    headers,
+                    "get",
+                    "/api/injects/status",
+                    "inject status",
+                    params={"injectId": inject_id},
                 )
                 if err:
                     return err
@@ -1195,9 +1192,7 @@ def register(
                         "dependency_relationship": {"inject_parent_id": parent_inject_id},
                         "dependency_condition": {
                             "mode": "and",
-                            "conditions": [
-                                {"key": "Execution", "operator": "eq", "value": cond_value}
-                            ],
+                            "conditions": [{"key": "Execution", "operator": "eq", "value": cond_value}],
                         },
                     }
                 ]
@@ -1256,9 +1251,7 @@ def register(
         if action == "get":
             if not inject_id:
                 return "inject_id is required for action 'get'."
-            resp, err = await _api(
-                base_url, headers, "get", f"{base}/injects/{inject_id}", "get inject"
-            )
+            resp, err = await _api(base_url, headers, "get", f"{base}/injects/{inject_id}", "get inject")
             if err:
                 return err
             read = resp.json() if resp is not None else None
@@ -1297,7 +1290,11 @@ def register(
                 )
             if action == "create":
                 resp, err = await _api(
-                    base_url, headers, "post", f"{base}/injects", "create inject",
+                    base_url,
+                    headers,
+                    "post",
+                    f"{base}/injects",
+                    "create inject",
                     json=body,
                 )
             else:
@@ -1322,8 +1319,12 @@ def register(
                 if refusal:
                     return refusal
                 resp, err = await _api(
-                    base_url, headers, "put", f"{base}/injects/{inject_id}",
-                    "update inject", json=body,
+                    base_url,
+                    headers,
+                    "put",
+                    f"{base}/injects/{inject_id}",
+                    "update inject",
+                    json=body,
                 )
             if err:
                 return err
@@ -1376,7 +1377,10 @@ def register(
             if not inject_id:
                 return "inject_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"{base}/injects/{inject_id}",
+                base_url,
+                headers,
+                "delete",
+                f"{base}/injects/{inject_id}",
                 "delete inject",
             )
             if err:
@@ -1387,7 +1391,10 @@ def register(
             if not inject_id:
                 return "inject_id is required for action 'duplicate'."
             resp, err = await _api(
-                base_url, headers, "post", f"{base}/injects/{inject_id}",
+                base_url,
+                headers,
+                "post",
+                f"{base}/injects/{inject_id}",
                 "duplicate inject",
             )
             if err:
@@ -1449,8 +1456,12 @@ def register(
                         f"Inject {inject_id} was not changed."
                     )
             _, err = await _api(
-                base_url, headers, "put", f"{base}/injects/{inject_id}/activation",
-                "set inject activation", json={"inject_enabled": enabled},
+                base_url,
+                headers,
+                "put",
+                f"{base}/injects/{inject_id}/activation",
+                "set inject activation",
+                json={"inject_enabled": enabled},
             )
             if err:
                 return err
@@ -1460,7 +1471,10 @@ def register(
             if scope != "simulation" or not inject_id:
                 return "scope='simulation' and inject_id are required for 'trigger'."
             _, err = await _api(
-                base_url, headers, "put", f"{base}/injects/{inject_id}/trigger",
+                base_url,
+                headers,
+                "put",
+                f"{base}/injects/{inject_id}/trigger",
                 "trigger inject",
             )
             if err:
@@ -1471,8 +1485,12 @@ def register(
             if scope != "simulation" or not inject_id or not status:
                 return "scope='simulation', inject_id and status are required for 'set_status'."
             _, err = await _api(
-                base_url, headers, "post", f"{base}/injects/{inject_id}/status",
-                "set inject status", json={"status": status, "message": message or None},
+                base_url,
+                headers,
+                "post",
+                f"{base}/injects/{inject_id}/status",
+                "set inject status",
+                json={"status": status, "message": message or None},
             )
             if err:
                 return err
@@ -1481,9 +1499,7 @@ def register(
         if action == "results":
             if scope != "simulation":
                 return "scope='simulation' is required for 'results'."
-            resp, err = await _api(
-                base_url, headers, "get", f"{base}/injects/results", "inject results"
-            )
+            resp, err = await _api(base_url, headers, "get", f"{base}/injects/results", "inject results")
             if err:
                 return err
             rows = resp.json() or []
@@ -1569,7 +1585,10 @@ def register(
                         ],
                     },
                     "scope": {"type": "string", "enum": ["scenario", "simulation", "global"], "default": "scenario"},
-                    "parent_id": {"type": "string", "description": "scenario_id (scope=scenario) or exercise_id (scope=simulation)."},
+                    "parent_id": {
+                        "type": "string",
+                        "description": "scenario_id (scope=scenario) or exercise_id (scope=simulation).",
+                    },
                     "inject_id": {"type": "string"},
                     "title": {"type": "string"},
                     "description": {"type": "string"},
@@ -1585,20 +1604,37 @@ def register(
                         ),
                     },
                     "depends_duration": {"type": "integer", "description": "Delay in seconds from simulation start."},
-                    "parent_inject_id": {"type": "string", "description": "Chain this inject AFTER the given parent inject to build an attack path (the dependency graph renders as the live attack-path map). On create the child is bound automatically."},
-                    "parent_condition": {"type": "string", "enum": ["success", "failure"], "default": "success", "description": "Gate the chain on the parent having executed ('success', default) or not ('failure')."},
-                    "depends_on": {"type": "string", "description": "Advanced: raw JSON array of inject_depends_on entries ({dependency_relationship:{inject_parent_id}, dependency_condition:{mode,conditions:[{key:'Execution',operator:'eq',value:true}]}}) for branching or multi-parent chains."},
+                    "parent_inject_id": {
+                        "type": "string",
+                        "description": "Chain this inject AFTER the given parent inject to build an attack path (the dependency graph renders as the live attack-path map). On create the child is bound automatically.",
+                    },
+                    "parent_condition": {
+                        "type": "string",
+                        "enum": ["success", "failure"],
+                        "default": "success",
+                        "description": "Gate the chain on the parent having executed ('success', default) or not ('failure').",
+                    },
+                    "depends_on": {
+                        "type": "string",
+                        "description": "Advanced: raw JSON array of inject_depends_on entries ({dependency_relationship:{inject_parent_id}, dependency_condition:{mode,conditions:[{key:'Execution',operator:'eq',value:true}]}}) for branching or multi-parent chains.",
+                    },
                     "team_ids": {"type": "array", "items": {"type": "string"}},
                     "asset_ids": {"type": "array", "items": {"type": "string"}},
                     "asset_group_ids": {"type": "array", "items": {"type": "string"}},
-                    "all_teams": {"type": "boolean", "description": "Target all teams (create default false). Omit on update to leave unchanged."},
+                    "all_teams": {
+                        "type": "boolean",
+                        "description": "Target all teams (create default false). Omit on update to leave unchanged.",
+                    },
                     "tag_ids": {"type": "array", "items": {"type": "string"}},
                     "keep_tag_rule_targets": {
                         "type": "boolean",
                         "description": "create/replace: keep the asset groups OpenAEV's tag rules add beyond the asked targets",
                         "default": False,
                     },
-                    "enabled": {"type": "boolean", "description": "Enabled state for create (default true), update, replace and activation (required). Omit on update or replace to keep the stored state."},
+                    "enabled": {
+                        "type": "boolean",
+                        "description": "Enabled state for create (default true), update, replace and activation (required). Omit on update or replace to keep the stored state.",
+                    },
                     "status": {"type": "string", "description": "Inject status (set_status)."},
                     "message": {"type": "string", "description": "Status message (set_status)."},
                     "search": {"type": "string"},

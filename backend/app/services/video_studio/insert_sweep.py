@@ -196,14 +196,24 @@ def plan(report: dict, *, rate: float, step: float) -> InsertSweep | None:
         for n in sorted(frames)
     ]
     return InsertSweep(
-        str(report.get("key") or ""), str(report.get("label") or report.get("key") or ""), box, step, tiles, widened, read or None
+        str(report.get("key") or ""),
+        str(report.get("label") or report.get("key") or ""),
+        box,
+        step,
+        tiles,
+        widened,
+        read or None,
     )
 
 
 def _marked(sweep: InsertSweep, scene_id: str, findings: Iterable[dict], rate: float) -> InsertSweep:
     """*sweep* with each render finding of :data:`SCENE_FINDINGS` on its scene named on the tile nearest its time."""
     for finding in findings:
-        if not isinstance(finding, dict) or finding.get("kind") not in SCENE_FINDINGS or str(finding.get("scene_id") or "") != scene_id:
+        if (
+            not isinstance(finding, dict)
+            or finding.get("kind") not in SCENE_FINDINGS
+            or str(finding.get("scene_id") or "") != scene_id
+        ):
             continue
         if not sweep.tiles or finding.get("at") is None:
             continue
@@ -244,7 +254,9 @@ def draw(sweeps: list[InsertSweep], pictures: dict[int, str], out_path: str) -> 
     pen = ImageDraw.Draw(sheet)
     top = 0
     for (sweep, cut), height in zip(blocks, heights, strict=True):
-        pen.text((GAP_PX, top + 4), f"{sweep.label} - every {sweep.step:g} s, 100% of the frame's pixels", fill=LABEL_COLOUR)
+        pen.text(
+            (GAP_PX, top + 4), f"{sweep.label} - every {sweep.step:g} s, 100% of the frame's pixels", fill=LABEL_COLOUR
+        )
         tile_w, tile_h = max(i.width for _t, i in cut), max(i.height for _t, i in cut)
         for index, (tile, picture) in enumerate(cut):
             x = GAP_PX + (index % COLUMNS) * (tile_w + GAP_PX)
@@ -283,7 +295,9 @@ async def sheets(
             continue
         sweep = plan(report, rate=rate, step=step)
         if sweep is None:
-            skipped.append(f"{report.get('label') or report.get('key')}: no region box kept for it in this render's checks")
+            skipped.append(
+                f"{report.get('label') or report.get('key')}: no region box kept for it in this render's checks"
+            )
             continue
         by_scene.setdefault(scene_id, []).append(_marked(sweep, scene_id, findings, rate))
     wanted = sorted({tile.frame for sweeps in by_scene.values() for sweep in sweeps for tile in sweep.tiles})

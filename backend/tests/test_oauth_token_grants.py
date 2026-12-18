@@ -131,7 +131,10 @@ async def test_concurrent_callers_share_one_request(monkeypatch):
     [
         (httpx.Response(200, json={"token_type": "bearer"}), "no access_token"),
         (httpx.Response(200, json={"access_token": "x", "token_type": "mac"}), "only Bearer"),
-        (httpx.Response(400, json={"error": "invalid_scope", "error_description": "bad scope"}), r"HTTP 400 \(invalid_scope: bad scope\)"),
+        (
+            httpx.Response(400, json={"error": "invalid_scope", "error_description": "bad scope"}),
+            r"HTTP 400 \(invalid_scope: bad scope\)",
+        ),
     ],
 )
 async def test_unusable_answers(monkeypatch, response, match):
@@ -235,9 +238,10 @@ async def test_the_client_certificate_reaches_the_transport(monkeypatch):
     assert isinstance(transport, web_fetch.GuardedTransport)
     assert transport._pool._ssl_context is context
     # A certificate change is a different client: its token is not reused.
-    assert config.cache_key != TokenGrantConfig.client_credentials(
-        "https://auth.example.test/oauth/token", "a", "b"
-    ).cache_key
+    assert (
+        config.cache_key
+        != TokenGrantConfig.client_credentials("https://auth.example.test/oauth/token", "a", "b").cache_key
+    )
 
 
 async def test_a_tls_failure_says_so(monkeypatch):

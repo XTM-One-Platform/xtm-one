@@ -41,9 +41,7 @@ logger = logging.getLogger(__name__)
 SYNC_LOOKBACK_DAYS = 30
 
 
-async def _rollback_session(
-    db: AsyncSession, *, context: str, force: bool = False
-) -> bool:
+async def _rollback_session(db: AsyncSession, *, context: str, force: bool = False) -> bool:
     """Best-effort rollback after a handled error, only when actually needed.
 
     The catch-and-continue blocks in this module also trap non-DB failures
@@ -134,9 +132,7 @@ async def _upsert_metric(
         row_id = existing.scalar_one_or_none()
         if row_id:
             await db.execute(
-                sa_update(AiAdoptionMetric)
-                .where(AiAdoptionMetric.id == row_id)
-                .values(data=data, created_at=now)
+                sa_update(AiAdoptionMetric).where(AiAdoptionMetric.id == row_id).values(data=data, created_at=now)
             )
         else:
             await db.execute(
@@ -207,9 +203,7 @@ async def collect_platform_metrics(db: AsyncSession) -> int:
     users_result = await db.execute(select(User).where(User.is_active.is_(True)))
     for u in users_result.scalars().all():
         key_q = await db.execute(
-            select(func.coalesce(func.sum(UserApiKey.request_count), 0)).where(
-                UserApiKey.user_id == u.id
-            )
+            select(func.coalesce(func.sum(UserApiKey.request_count), 0)).where(UserApiKey.user_id == u.id)
         )
         api_requests = key_q.scalar() or 0
         if api_requests:

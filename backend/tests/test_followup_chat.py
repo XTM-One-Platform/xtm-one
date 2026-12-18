@@ -172,9 +172,7 @@ def test_build_execution_trace_truncates_long_results():
 async def test_followup_chat_creates_seeded_conversation(monkeypatch):
     user = _make_user()
     agent = SimpleNamespace(id=uuid.uuid4(), enabled=True, name="Issue Validator")
-    assignment = SimpleNamespace(
-        id=uuid.uuid4(), name="Validate new issues", prompt="cfg prompt"
-    )
+    assignment = SimpleNamespace(id=uuid.uuid4(), name="Validate new issues", prompt="cfg prompt")
     parent_run = SimpleNamespace(
         id=uuid.uuid4(),
         status="completed",
@@ -369,12 +367,8 @@ async def test_followup_run_not_blocked_by_active_runs(monkeypatch):
 
     sentinel = object()
 
-    monkeypatch.setattr(
-        "app.services.assignment_engine.trigger_assignment", _fake_trigger
-    )
-    monkeypatch.setattr(
-        assignments_module, "_run_to_response", lambda r, **_k: sentinel
-    )
+    monkeypatch.setattr("app.services.assignment_engine.trigger_assignment", _fake_trigger)
+    monkeypatch.setattr(assignments_module, "_run_to_response", lambda r, **_k: sentinel)
 
     async def _fake_audit(*_a, **_k):
         return None

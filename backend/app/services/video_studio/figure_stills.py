@@ -303,7 +303,9 @@ async def keep(digest: str, stat: dict, *, now: datetime | None = None) -> bool:
         steps = await figures.read_steps(digest)
         # The steps first, as a still is stored: a still that is kept has its steps beside it.
         if steps is not None:
-            await file_storage.upload_to(json.dumps(steps).encode("utf-8"), figures.steps_object(digest), "application/json")
+            await file_storage.upload_to(
+                json.dumps(steps).encode("utf-8"), figures.steps_object(digest), "application/json"
+            )
         await file_storage.upload_to(data, name, "image/jpeg")
     except Exception as exc:  # the sweep may take it: the next preview has it drawn again
         logger.info("Figure still %s not kept: %s", digest, format_exception_message(exc))

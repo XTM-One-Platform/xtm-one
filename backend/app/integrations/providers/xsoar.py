@@ -122,9 +122,7 @@ def xsoar_api_base(base_url: str, api_key_id: str) -> str:
     return f"{base}{XSOAR_PUBLIC_PREFIX}" if api_key_id else base
 
 
-def build_xsoar_headers(
-    api_key: str, api_key_id: str, auth_mode: str = "standard"
-) -> dict[str, str]:
+def build_xsoar_headers(api_key: str, api_key_id: str, auth_mode: str = "standard") -> dict[str, str]:
     """Build request headers for the right Cortex XSOAR generation / key type.
 
     * XSOAR 6 (no ``api_key_id``): single ``Authorization`` header.
@@ -144,13 +142,9 @@ def build_xsoar_headers(
 
     headers["x-xdr-auth-id"] = api_key_id
     if (auth_mode or "standard").lower() == "advanced":
-        nonce = "".join(
-            secrets.choice(string.ascii_letters + string.digits) for _ in range(64)
-        )
+        nonce = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(64))
         timestamp = str(int(datetime.now(UTC).timestamp()) * 1000)
-        api_key_hash = hashlib.sha256(
-            f"{api_key}{nonce}{timestamp}".encode()
-        ).hexdigest()
+        api_key_hash = hashlib.sha256(f"{api_key}{nonce}{timestamp}".encode()).hexdigest()
         headers["x-xdr-nonce"] = nonce
         headers["x-xdr-timestamp"] = timestamp
         headers["Authorization"] = api_key_hash
@@ -262,10 +256,7 @@ def build_tools(
             body = resp.json()
             total = body.get("total", "?")
             mode = "XSOAR 8 (Cortex platform)" if api_key_id else "XSOAR 6 (on-prem)"
-            return (
-                f"Connected to Cortex XSOAR at {base_url} [{mode}].\n"
-                f"  Accessible incidents: {total}"
-            )
+            return f"Connected to Cortex XSOAR at {base_url} [{mode}].\n  Accessible incidents: {total}"
 
     # ══════════════════════════════════════════════════════════════════════
     # 1. INCIDENTS (gathering incidents)
@@ -341,9 +332,7 @@ def build_tools(
                 return err
             inc = resp.json() or {}
             labels = inc.get("labels") or []
-            label_str = ", ".join(
-                f"{lb.get('type')}={lb.get('value')}" for lb in labels[:15]
-            )
+            label_str = ", ".join(f"{lb.get('type')}={lb.get('value')}" for lb in labels[:15])
             lines = [
                 f"Incident #{inc.get('id', incident_id)}: {inc.get('name', 'Untitled')}",
                 f"Severity: {_sev_icon(inc.get('severity'))} "
@@ -352,8 +341,7 @@ def build_tools(
                 f"Type: {inc.get('type', 'N/A')} | Owner: {inc.get('owner') or 'Unassigned'}",
                 f"Playbook: {inc.get('playbookId') or 'None'}",
                 f"Created: {_dt(inc.get('created'))} | Modified: {_dt(inc.get('modified'))}",
-                f"Closed: {_dt(inc.get('closed'))} | "
-                f"Close reason: {inc.get('closeReason') or 'N/A'}",
+                f"Closed: {_dt(inc.get('closed'))} | Close reason: {inc.get('closeReason') or 'N/A'}",
             ]
             if label_str:
                 lines.append(f"Labels: {label_str}")
@@ -402,10 +390,7 @@ def build_tools(
                 return err
             inc = resp.json() or {}
             ran = " (investigation started)" if create_investigation else ""
-            return (
-                f"Incident created (id: {inc.get('id', '?')}): "
-                f"{inc.get('name', name)}{ran}"
-            )
+            return f"Incident created (id: {inc.get('id', '?')}): {inc.get('name', name)}{ran}"
 
     async def update_xsoar_incident(
         incident_id: str,
@@ -455,9 +440,7 @@ def build_tools(
                 return err
             return f"Incident {incident_id} updated."
 
-    async def close_xsoar_incident(
-        incident_id: str, close_reason: str = "Resolved", close_notes: str = ""
-    ) -> str:
+    async def close_xsoar_incident(incident_id: str, close_reason: str = "Resolved", close_notes: str = "") -> str:
         """Close a Cortex XSOAR incident with a reason and optional notes."""
         payload: dict[str, Any] = {
             "id": incident_id,
@@ -522,10 +505,7 @@ def build_tools(
             for e in entries[:count]:
                 user = e.get("user") or "system"
                 cat = e.get("category") or e.get("type") or "entry"
-                lines.append(
-                    f"\n  [{_dt(e.get('created'))}] {user} ({cat}):\n"
-                    f"  {_stringify(e.get('contents'), 600)}"
-                )
+                lines.append(f"\n  [{_dt(e.get('created'))}] {user} ({cat}):\n  {_stringify(e.get('contents'), 600)}")
             return "\n".join(lines)
 
     async def run_xsoar_command(command: str, investigation_id: str = "") -> str:
@@ -652,8 +632,7 @@ def build_tools(
                 f"Type: {ind.get('indicator_type', ind.get('indicatorType', '?'))}",
                 f"Verdict: {_SCORE_TO_VERDICT.get(ind.get('score', 0), '⚪ Unknown')}",
                 f"Sources: {', '.join(str(b) for b in (ind.get('sourceBrands') or [])) or 'N/A'}",
-                f"First seen: {_dt(ind.get('firstSeen'))} | "
-                f"Last seen: {_dt(ind.get('lastSeen'))}",
+                f"First seen: {_dt(ind.get('firstSeen'))} | Last seen: {_dt(ind.get('lastSeen'))}",
                 f"Expiration: {ind.get('expirationStatus', 'N/A')}",
             ]
             if ind.get("comment"):
@@ -695,14 +674,9 @@ def build_tools(
             if err:
                 return err
             created = resp.json() or {}
-            return (
-                f"Indicator created (id: {created.get('id', '?')}): "
-                f"{indicator_type}={value}"
-            )
+            return f"Indicator created (id: {created.get('id', '?')}): {indicator_type}={value}"
 
-    async def exclude_xsoar_indicator(
-        value: str, action: str = "whitelist", reason: str = ""
-    ) -> str:
+    async def exclude_xsoar_indicator(value: str, action: str = "whitelist", reason: str = "") -> str:
         """Whitelist (exclude) or delete a Cortex XSOAR indicator by value."""
         delete = action.lower() == "delete"
         payload: dict[str, Any] = {"value": value, "doNotWhitelist": delete}
@@ -744,10 +718,7 @@ def build_tools(
             lists = data if isinstance(data, list) else (data.get("data") or [])
 
             def _fmt(lst: dict) -> str:
-                return (
-                    f"  {lst.get('name', lst.get('id', '?'))} "
-                    f"(type: {lst.get('type', '?')})"
-                )
+                return f"  {lst.get('name', lst.get('id', '?'))} (type: {lst.get('type', '?')})"
 
             return format_entity_list(lists, _fmt, noun="list")
 
@@ -769,11 +740,7 @@ def build_tools(
 
             def _fmt(u: dict) -> str:
                 roles = u.get("roles") or {}
-                role_names = (
-                    roles.get("roles")
-                    if isinstance(roles, dict)
-                    else roles if isinstance(roles, list) else []
-                )
+                role_names = roles.get("roles") if isinstance(roles, dict) else roles if isinstance(roles, list) else []
                 return (
                     f"  {u.get('username', u.get('id', '?'))} "
                     f"({u.get('name', '')}) — "

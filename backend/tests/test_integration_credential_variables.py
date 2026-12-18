@@ -74,7 +74,9 @@ def _variable(plain: str, *, is_secret: bool = True) -> SimpleNamespace:
 
 
 def test_placeholders_are_found_in_order_once_each_and_only_in_strings():
-    text = f"users API-Key {{{{var_id.{_VAULTED_VAR.upper()}}}}} {{{{var_id.{_VAULTED_VAR}}}}} {{{{var_id.{_PLAIN_VAR}}}}}"
+    text = (
+        f"users API-Key {{{{var_id.{_VAULTED_VAR.upper()}}}}} {{{{var_id.{_VAULTED_VAR}}}}} {{{{var_id.{_PLAIN_VAR}}}}}"
+    )
     assert variable_refs.variable_ids_in(text) == [_VAULTED_VAR, _PLAIN_VAR]
     assert variable_refs.variable_ids_in("plain-key") == []
     assert variable_refs.variable_ids_in(None) == []

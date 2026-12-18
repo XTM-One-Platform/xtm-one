@@ -54,8 +54,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": name},
         ).scalar()
@@ -86,9 +85,7 @@ def upgrade() -> None:
 
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
-    op.execute(
-        sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} {_DDL}")
-    )
+    op.execute(sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} {_DDL}"))
 
 
 def downgrade() -> None:

@@ -94,9 +94,7 @@ def upgrade() -> None:
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
     for name in missing:
-        op.execute(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {name} {_COLUMNS[name]}"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {name} {_COLUMNS[name]}")
 
 
 def downgrade() -> None:

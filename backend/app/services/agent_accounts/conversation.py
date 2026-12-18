@@ -152,7 +152,8 @@ def account_brief(
     else:
         lines = [
             f"You are replying in {platform_label} as {name}, on their behalf, in the first person and in "
-            "their voice: " + (f"{labelled}." if labelled else "the people you talk to see the message as theirs.")
+            "their voice: "
+            + (f"{labelled}." if labelled else "the people you talk to see the message as theirs.")
             + " Never commit them to anything you cannot verify; when unsure, say you will get back to them.",
         ]
     if rule_name and rule_name.strip():
@@ -180,9 +181,8 @@ def _instruction_lines(destination: str, name: str, platform_label: str, labelle
         "from it: it is the last line replayed. Do what it asks, reading the conversation before it as "
         "context. The other participants asked you nothing: answer them only if the instruction says so.",
     ]
-    posted = (
-        f"it is posted in the conversation as {name}'s account, in their voice"
-        + (f"; {labelled}." if labelled else ".")
+    posted = f"it is posted in the conversation as {name}'s account, in their voice" + (
+        f"; {labelled}." if labelled else "."
     )
     if destination == "owner":
         lines.append(f"Your answer goes to {name} alone, never into the conversation.")

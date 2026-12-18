@@ -145,7 +145,9 @@ def _move(old: str, new: str) -> None:
             if renamed is None:
                 continue
             conn.execute(
-                sa.text("UPDATE organization_context_proposals SET proposals = CAST(:proposals AS jsonb) WHERE id = :id"),
+                sa.text(
+                    "UPDATE organization_context_proposals SET proposals = CAST(:proposals AS jsonb) WHERE id = :id"
+                ),
                 {"proposals": json.dumps(renamed), "id": row_id},
             )
 

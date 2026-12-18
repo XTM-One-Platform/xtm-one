@@ -378,7 +378,9 @@ async def test_an_agent_restricted_key_reaches_the_conversations_of_its_agents_o
     await access.enforce_rest_scope(principal, _request("POST", route, params), _ConversationLookup(agent))
     for owner_agent in (uuid.uuid4(), None):
         with pytest.raises(HTTPException):
-            await access.enforce_rest_scope(principal, _request("POST", route, params), _ConversationLookup(owner_agent))
+            await access.enforce_rest_scope(
+                principal, _request("POST", route, params), _ConversationLookup(owner_agent)
+            )
     with pytest.raises(HTTPException):
         await access.enforce_rest_scope(
             principal, _request("GET", route, {"conversation_id": "nope"}), _ConversationLookup(agent)
@@ -560,9 +562,11 @@ class _FakeRedis:
 
         class _Pipe:
             def hincrby(self, key, field, amount):
-                calls.append(lambda: redis.hashes.setdefault(key, {}).update(
-                    {field: redis.hashes.get(key, {}).get(field, 0) + amount}
-                ))
+                calls.append(
+                    lambda: redis.hashes.setdefault(key, {}).update(
+                        {field: redis.hashes.get(key, {}).get(field, 0) + amount}
+                    )
+                )
 
             def hset(self, key, field, value):
                 calls.append(lambda: redis.hashes.setdefault(key, {}).update({field: value}))
@@ -806,9 +810,7 @@ async def test_a_read_only_key_runs_no_agent_on_the_user_endpoint(monkeypatch):
         return []
 
     class _CallRequest:
-        headers = Headers(
-            {"mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "any-agent"}
-        )
+        headers = Headers({"mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "any-agent"})
 
         async def json(self):
             return {

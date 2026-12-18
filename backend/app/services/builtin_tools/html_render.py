@@ -650,8 +650,7 @@ def wrap_html(html: str, *, width: int, height: int, font_css: str) -> str:
     """
     font_block = f"<style>{font_css}</style>" if font_css else ""
     canvas_css = (
-        f"<style>html,body{{margin:0;padding:0;}}body{{width:{width}px;height:{height}px;"
-        "overflow:hidden;}}</style>"
+        f"<style>html,body{{margin:0;padding:0;}}body{{width:{width}px;height:{height}px;overflow:hidden;}}}}</style>"
     )
     stripped = html.lstrip()
     if re.match(r"<(!doctype|html)\b", stripped, flags=re.IGNORECASE):
@@ -662,10 +661,7 @@ def wrap_html(html: str, *, width: int, height: int, font_css: str) -> str:
         html_match = re.search(r"<html\b[^>]*>", stripped, flags=re.IGNORECASE)
         at = html_match.end() if html_match else 0
         return stripped[:at] + f"<head>{font_block}{canvas_css}</head>" + stripped[at:]
-    return (
-        "<!doctype html><html><head><meta charset=\"utf-8\">"
-        f"{font_block}{canvas_css}</head><body>{html}</body></html>"
-    )
+    return f'<!doctype html><html><head><meta charset="utf-8">{font_block}{canvas_css}</head><body>{html}</body></html>'
 
 
 def format_probe(findings: dict, *, width: int, height: int) -> tuple[str, int]:
@@ -798,9 +794,7 @@ async def _capture_viewport(page: Page) -> bytes:
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-async def render_html(
-    html: str, *, width: int, height: int, scale: int, font_css: str
-) -> tuple[bytes, dict]:
+async def render_html(html: str, *, width: int, height: int, scale: int, font_css: str) -> tuple[bytes, dict]:
     """Render *html* on a ``width`` x ``height`` canvas; return ``(png, probe)``.
 
     Locked down like the PDF renderer: JavaScript is OFF for the document
@@ -969,16 +963,20 @@ async def inline_template_asset_refs(html: str, user_id: str | None) -> tuple[st
     async with _own_session() as session:
         group_ids = await get_user_group_ids(session, user_uuid) if user_uuid is not None else []
         rows = (
-            await session.execute(
-                select(FileAttachment)
-                .join(TemplateContainer, TemplateContainer.id == FileAttachment.template_container_id)
-                .where(
-                    FileAttachment.id.in_(list(wanted)),
-                    FileAttachment.source == TEMPLATE_ASSET_SOURCE,
-                    caller_visible_filter(TemplateContainer, user_uuid, group_ids),
+            (
+                await session.execute(
+                    select(FileAttachment)
+                    .join(TemplateContainer, TemplateContainer.id == FileAttachment.template_container_id)
+                    .where(
+                        FileAttachment.id.in_(list(wanted)),
+                        FileAttachment.source == TEMPLATE_ASSET_SOURCE,
+                        caller_visible_filter(TemplateContainer, user_uuid, group_ids),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     too_big: list[str] = []
     data_uris: dict[str, str] = {}
     for row in rows:
@@ -991,7 +989,9 @@ async def inline_template_asset_refs(html: str, user_id: str | None) -> tuple[st
         try:
             data = await file_storage.download(row.s3_object_name)
         except Exception as exc:
-            logger.warning("render_html_to_image: template asset %s unreadable: %s", row.id, format_exception_message(exc))
+            logger.warning(
+                "render_html_to_image: template asset %s unreadable: %s", row.id, format_exception_message(exc)
+            )
             continue
         data_uris[str(row.id).lower()] = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
     if too_big or not data_uris:
@@ -1084,7 +1084,9 @@ def build_render_html_tool(
                 raw = await file_context.read_bytes(source_ref.file_id)
             except Exception as exc:
                 raw = None
-                logger.warning("render_html_to_image: reading %s failed: %s", source_ref.file_id, format_exception_message(exc))
+                logger.warning(
+                    "render_html_to_image: reading %s failed: %s", source_ref.file_id, format_exception_message(exc)
+                )
             text = decode_file_text(raw) if raw is not None else None
             if text is None:
                 return ToolResult(
@@ -1227,7 +1229,7 @@ def build_render_html_tool(
                 "result - look at it now and save what it shows with annotate_file, then place it by its "
                 f"file_id (an image block, an upload). HTML source: {source_saved.filename} (file_id "
                 f"{source_saved.file_id}) - change it with edit_file_content and re-render with "
-                f"render_html_to_image(source_file_id=\"{source_saved.file_id}\"), never from memory"
+                f'render_html_to_image(source_file_id="{source_saved.file_id}"), never from memory'
                 + (
                     "; the workspace file stays the master copy: change it with sandbox_edit_file and "
                     "re-render with the same workspace_path.\n"

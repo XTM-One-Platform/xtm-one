@@ -70,15 +70,36 @@ class _PrGitHub:
             return httpx.Response(200, json=self.pr), None
         if url.endswith("/reviews"):
             return httpx.Response(
-                200, json=[{"user": {"login": "aikido"}, "state": "COMMENTED", "submitted_at": "t", "body": "R" * 2_000}]
+                200,
+                json=[{"user": {"login": "aikido"}, "state": "COMMENTED", "submitted_at": "t", "body": "R" * 2_000}],
             ), None
         if url.endswith("/files"):
-            return httpx.Response(200, json=[{"filename": "a.py", "status": "modified", "additions": 3, "deletions": 1}]), None
+            return httpx.Response(
+                200, json=[{"filename": "a.py", "status": "modified", "additions": 3, "deletions": 1}]
+            ), None
         if url.endswith("/check-runs"):
             runs = [
-                {"id": 1, "name": "Lint", "status": "completed", "conclusion": "success", "app": {"slug": "github-actions"}},
-                {"id": 2, "name": "Backend 1/4", "status": "completed", "conclusion": "failure", "app": {"slug": "github-actions"}},
-                {"id": 3, "name": "E2E core 1/6", "status": "in_progress", "conclusion": None, "app": {"slug": "github-actions"}},
+                {
+                    "id": 1,
+                    "name": "Lint",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "app": {"slug": "github-actions"},
+                },
+                {
+                    "id": 2,
+                    "name": "Backend 1/4",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "app": {"slug": "github-actions"},
+                },
+                {
+                    "id": 3,
+                    "name": "E2E core 1/6",
+                    "status": "in_progress",
+                    "conclusion": None,
+                    "app": {"slug": "github-actions"},
+                },
             ]
             return httpx.Response(200, json={"total_count": 3, "check_runs": runs}), None
         if url.endswith("/status"):
@@ -88,9 +109,20 @@ class _PrGitHub:
 
 async def _threads(client, headers, query, variables=None, **kwargs):
     assert "reviewThreads" in query and "mutation" not in query
-    return {"repository": {"pullRequest": {"reviewThreads": {"totalCount": 3, "nodes": [
-        {"isResolved": True}, {"isResolved": False}, {"isResolved": False},
-    ]}}}}, None
+    return {
+        "repository": {
+            "pullRequest": {
+                "reviewThreads": {
+                    "totalCount": 3,
+                    "nodes": [
+                        {"isResolved": True},
+                        {"isResolved": False},
+                        {"isResolved": False},
+                    ],
+                }
+            }
+        }
+    }, None
 
 
 @pytest.mark.asyncio
@@ -179,10 +211,17 @@ async def test_a_bad_window_is_refused_before_any_read(kwargs):
 @pytest.mark.asyncio
 async def test_an_issue_shows_its_body_head_and_the_latest_comments_on_one_line():
     issue = {
-        "title": "t", "state": "open", "user": {"login": "u"}, "created_at": "c", "updated_at": "u",
-        "html_url": "h", "body": _LONG_BODY,
+        "title": "t",
+        "state": "open",
+        "user": {"login": "u"},
+        "created_at": "c",
+        "updated_at": "u",
+        "html_url": "h",
+        "body": _LONG_BODY,
     }
-    comments = [{"user": {"login": f"p{i}"}, "created_at": f"d{i}", "body": f"comment {i} " + "x" * 600} for i in range(14)]
+    comments = [
+        {"user": {"login": f"p{i}"}, "created_at": f"d{i}", "body": f"comment {i} " + "x" * 600} for i in range(14)
+    ]
 
     async def github(client, method, url, provider, action, **kwargs):
         if url.endswith("/comments"):
@@ -204,11 +243,15 @@ async def test_an_issue_shows_its_body_head_and_the_latest_comments_on_one_line(
 def _log(failure: bool) -> str:
     body = "".join(f"2026-11-01T22:00:00.0Z tests/test_x.py::test_{i} PASSED\n" for i in range(3_000))
     report = (
-        "=========================== short test summary info ============================\n"
-        "FAILED tests/test_d.py::test_dedup - AttributeError\n"
-        "================== 1 failed, 3000 passed in 60.00s ==================\n"
-        "##[error]Process completed with exit code 1.\n"
-    ) if failure else "ok\n"
+        (
+            "=========================== short test summary info ============================\n"
+            "FAILED tests/test_d.py::test_dedup - AttributeError\n"
+            "================== 1 failed, 3000 passed in 60.00s ==================\n"
+            "##[error]Process completed with exit code 1.\n"
+        )
+        if failure
+        else "ok\n"
+    )
     return "##[group]Run pytest\n##[endgroup]\n" + body + report + "Post job cleanup.\nCleaning up orphan processes\n"
 
 
@@ -322,7 +365,9 @@ async def test_the_thread_count_reads_every_page():
             info = {"hasNextPage": True, "endCursor": "c1"}
         else:
             nodes, info = [{"isResolved": False}] * 5, {"hasNextPage": False, "endCursor": "c2"}
-        return {"repository": {"pullRequest": {"reviewThreads": {"totalCount": 105, "pageInfo": info, "nodes": nodes}}}}, None
+        return {
+            "repository": {"pullRequest": {"reviewThreads": {"totalCount": 105, "pageInfo": info, "nodes": nodes}}}
+        }, None
 
     with patch(_SAFE_REQUEST, new=_PrGitHub(_pr())), patch(_GH_GRAPHQL, new=paged):
         out = await _tool("get_github_pr")(repo="o/r", number=7)
@@ -333,8 +378,14 @@ async def test_the_thread_count_reads_every_page():
 @pytest.mark.asyncio
 async def test_the_default_issue_read_lists_the_newest_comments_from_the_last_page():
     issue = {
-        "title": "t", "state": "open", "user": {"login": "u"}, "created_at": "c", "updated_at": "u",
-        "html_url": "h", "body": "b", "comments": 204,
+        "title": "t",
+        "state": "open",
+        "user": {"login": "u"},
+        "created_at": "c",
+        "updated_at": "u",
+        "html_url": "h",
+        "body": "b",
+        "comments": 204,
     }
     pages_read: list[int] = []
 
@@ -345,7 +396,11 @@ async def test_the_default_issue_read_lists_the_newest_comments_from_the_last_pa
             first = (page - 1) * 100
             count = min(100, 204 - first)
             return httpx.Response(
-                200, json=[{"user": {"login": "p"}, "created_at": f"d{first + i}", "body": f"n{first + i}"} for i in range(count)]
+                200,
+                json=[
+                    {"user": {"login": "p"}, "created_at": f"d{first + i}", "body": f"n{first + i}"}
+                    for i in range(count)
+                ],
             ), None
         return httpx.Response(200, json=issue), None
 

@@ -66,10 +66,7 @@ def test_build_tools_registers_all_twenty_tools() -> None:
     # Reads sort before the triage/write tools.
     priorities = {d.name: d.priority for d in definitions}
     assert priorities["list_guardduty_findings"] < priorities["archive_guardduty_findings"]
-    assert (
-        priorities["get_securityhub_findings"]
-        < priorities["update_securityhub_findings_workflow"]
-    )
+    assert priorities["get_securityhub_findings"] < priorities["update_securityhub_findings_workflow"]
 
 
 @pytest.mark.asyncio
@@ -215,11 +212,7 @@ async def test_fractional_min_severity_refines_statistics(monkeypatch):
     _capture(
         monkeypatch,
         [
-            {
-                "findingStatistics": {
-                    "countBySeverity": {"7.0": 4, "8.0": 2, "9.0": 1}
-                }
-            },
+            {"findingStatistics": {"countBySeverity": {"7.0": 4, "8.0": 2, "9.0": 1}}},
         ],
     )
     handler = _handlers()["get_guardduty_statistics"]
@@ -274,11 +267,7 @@ async def test_statistics_survive_unparseable_severity_buckets(monkeypatch):
     _capture(
         monkeypatch,
         [
-            {
-                "findingStatistics": {
-                    "countBySeverity": {"8.0": 2, "weird-bucket": 1}
-                }
-            },
+            {"findingStatistics": {"countBySeverity": {"8.0": 2, "weird-bucket": 1}}},
         ],
     )
     handler = _handlers()["get_guardduty_statistics"]
@@ -417,9 +406,7 @@ async def test_lookup_events_uses_json11_target_and_epoch_times(monkeypatch):
     assert call["extra_headers"]["X-Amz-Target"].endswith(".LookupEvents")
     assert call["content_type"] == "application/x-amz-json-1.1"
     body = call["body"]
-    assert body["LookupAttributes"] == [
-        {"AttributeKey": "EventName", "AttributeValue": "ConsoleLogin"}
-    ]
+    assert body["LookupAttributes"] == [{"AttributeKey": "EventName", "AttributeValue": "ConsoleLogin"}]
     assert body["StartTime"] == 1782864000  # 2026-07-01T00:00:00Z as epoch seconds
     assert body["MaxResults"] == 5
 
@@ -470,9 +457,7 @@ async def test_validate_connection_reports_account_and_principal(monkeypatch):
         )
 
     monkeypatch.setattr(aws_security, "_signed_request", _fake_signed_request)
-    ok, message = await aws_security.validate_connection(
-        "eu-west-1", "AKIA_TEST", "secret_test"
-    )
+    ok, message = await aws_security.validate_connection("eu-west-1", "AKIA_TEST", "secret_test")
 
     assert ok is True
     assert "123456789012" in message
@@ -498,9 +483,7 @@ async def test_validate_connection_fails_closed_on_unparseable_200(monkeypatch):
         return _FakeResp(200, {}), None
 
     monkeypatch.setattr(aws_security, "_signed_request", _fake_signed_request)
-    ok, message = await aws_security.validate_connection(
-        "us-east-1", "AKIA_TEST", "secret_test"
-    )
+    ok, message = await aws_security.validate_connection("us-east-1", "AKIA_TEST", "secret_test")
     assert ok is False
     assert "unexpected response" in message
 

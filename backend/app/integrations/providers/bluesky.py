@@ -172,9 +172,7 @@ def _record_blobs(embed: dict) -> list[dict]:
         return _record_blobs(embed.get("media") or {})
     if kind == "app.bsky.embed.images":
         return [
-            i["image"]
-            for i in embed.get("images") or []
-            if isinstance(i, dict) and isinstance(i.get("image"), dict)
+            i["image"] for i in embed.get("images") or [] if isinstance(i, dict) and isinstance(i.get("image"), dict)
         ]
     if kind == "app.bsky.embed.video" and isinstance(embed.get("video"), dict):
         return [embed["video"]]
@@ -210,9 +208,7 @@ def _format_bsky_post(post: dict) -> str:
     like_count = post.get("likeCount", 0)
     repost_count = post.get("repostCount", 0)
     reply_count = post.get("replyCount", 0)
-    lines.append(
-        f"  [likes: {like_count} · reposts: {repost_count} · replies: {reply_count}]"
-    )
+    lines.append(f"  [likes: {like_count} · reposts: {repost_count} · replies: {reply_count}]")
     lines.extend(_embed_media_lines(post.get("embed") or {}))
     lines.append(f"  URI: {uri}")
     if post.get("cid"):
@@ -246,16 +242,12 @@ def _format_notification(n: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Bluesky integration tools.
 
     ``token`` is ``handle||app_password`` or ``handle||app_password||pds_url``.
     """
-    handle, app_password, pds_url = parse_compound_token(
-        token, 3, defaults=("", "", _BASE_URL)
-    )
+    handle, app_password, pds_url = parse_compound_token(token, 3, defaults=("", "", _BASE_URL))
     pds_url = pds_url.rstrip("/") if pds_url else _BASE_URL
     if not handle or not app_password:
         return []
@@ -290,9 +282,7 @@ def build_tools(
             _session["handle"] = data.get("handle", handle)
             return _session, None
 
-    async def _get(
-        endpoint: str, params: dict | None = None
-    ) -> tuple[dict, str | None]:
+    async def _get(endpoint: str, params: dict | None = None) -> tuple[dict, str | None]:
         """Perform an authenticated GET. Returns ``(data, None)`` or ``({}, error)``."""
         session, sess_err = await _ensure_session()
         if sess_err:
@@ -402,9 +392,7 @@ def build_tools(
                 f"Error: {did} is not a DID Bluesky resolves (did:plc, or a did:web naming "
                 "a hostname - no IP address, no path)."
             )
-        fetched = await fetch_public_media(
-            doc_url, source="Bluesky", max_bytes=256 * 1024, what="DID document"
-        )
+        fetched = await fetch_public_media(doc_url, source="Bluesky", max_bytes=256 * 1024, what="DID document")
         if isinstance(fetched, FetchError):
             return "", fetched
         try:
@@ -474,9 +462,7 @@ def build_tools(
         """
         media: list[PostMedia] = []
         if media_file_ids:
-            checked = await read_post_media(
-                file_context, media_file_ids, _POST_MEDIA, alt_text=media_alt_texts
-            )
+            checked = await read_post_media(file_context, media_file_ids, _POST_MEDIA, alt_text=media_alt_texts)
             if isinstance(checked, str):
                 return ToolResult(tool_call_id="", content=checked, is_error=True)
             media = checked
@@ -495,9 +481,7 @@ def build_tools(
             }
         embeds: list[dict[str, Any]] = []
         for item in media:
-            uploaded, err = await _post(
-                "com.atproto.repo.uploadBlob", raw=(item.data, item.content_type)
-            )
+            uploaded, err = await _post("com.atproto.repo.uploadBlob", raw=(item.data, item.content_type))
             if err or not isinstance(uploaded.get("blob"), dict):
                 problem = err or f"Error: Bluesky returned no blob for {item.label}."
                 return with_summaries(f"{problem}\nNothing has been published.", media)
@@ -562,9 +546,7 @@ def build_tools(
 
     async def get_bluesky_post_thread(post_uri: str, depth: int = 6) -> str:
         """Get a full post thread (parent + replies) by AT URI."""
-        data, err = await _get(
-            "app.bsky.feed.getPostThread", {"uri": post_uri, "depth": str(depth)}
-        )
+        data, err = await _get("app.bsky.feed.getPostThread", {"uri": post_uri, "depth": str(depth)})
         if err:
             return err
         thread = data.get("thread", {})
@@ -584,9 +566,7 @@ def build_tools(
 
     async def list_bluesky_timeline(limit: int = 20) -> str:
         """Get the authenticated user's home timeline."""
-        data, err = await _get(
-            "app.bsky.feed.getTimeline", {"limit": str(min(limit, 100))}
-        )
+        data, err = await _get("app.bsky.feed.getTimeline", {"limit": str(min(limit, 100))})
         if err:
             return err
         feed = data.get("feed", [])
@@ -621,20 +601,14 @@ def build_tools(
 
     async def search_bluesky_posts(query: str, limit: int = 20) -> str:
         """Search Bluesky posts by keyword."""
-        data, err = await _get(
-            "app.bsky.feed.searchPosts", {"q": query, "limit": str(min(limit, 100))}
-        )
+        data, err = await _get("app.bsky.feed.searchPosts", {"q": query, "limit": str(min(limit, 100))})
         if err:
             return err
         posts = data.get("posts", [])
         if not posts:
             return f"No posts found for '{query}'."
         results = [_format_bsky_post(p) for p in posts]
-        return (
-            f"Search results for '{query}' ({len(posts)}):\n\n"
-            + "\n\n".join(results)
-            + _media_tip(posts)
-        )
+        return f"Search results for '{query}' ({len(posts)}):\n\n" + "\n\n".join(results) + _media_tip(posts)
 
     # ── Download a post's media ───────────────────────────────────────────
 
@@ -673,9 +647,7 @@ def build_tools(
         pds, err = await _author_pds(did)
         if err:
             return err
-        url = (
-            f"{pds}/xrpc/com.atproto.sync.getBlob?did={quote(did, safe=':')}&cid={quote(cid, safe='')}"
-        )
+        url = f"{pds}/xrpc/com.atproto.sync.getBlob?did={quote(did, safe=':')}&cid={quote(cid, safe='')}"
         # Only the configured PDS the session itself lives on is trusted: a DID
         # document naming that origin grants nothing.
         own = did == _session.get("did")
@@ -712,9 +684,7 @@ def build_tools(
         lines = []
         for a in actors:
             followers = a.get("followersCount", 0)
-            lines.append(
-                f"• **{a.get('displayName', '?')}** (@{a.get('handle', '?')}) — {followers} followers"
-            )
+            lines.append(f"• **{a.get('displayName', '?')}** (@{a.get('handle', '?')}) — {followers} followers")
             if a.get("description"):
                 lines.append(f"    {a['description'][:150]}")
         return f"Users matching '{query}' ({len(actors)}):\n\n" + "\n".join(lines)
@@ -841,10 +811,7 @@ def build_tools(
         followers = data.get("followers", [])
         if not followers:
             return f"No followers for {target}."
-        lines = [
-            f"• **{f.get('displayName', '?')}** (@{f.get('handle', '?')})"
-            for f in followers
-        ]
+        lines = [f"• **{f.get('displayName', '?')}** (@{f.get('handle', '?')})" for f in followers]
         return f"Followers of {target} ({len(followers)}):\n\n" + "\n".join(lines)
 
     async def get_bluesky_following(actor: str = "", limit: int = 50) -> str:
@@ -862,10 +829,7 @@ def build_tools(
         follows = data.get("follows", [])
         if not follows:
             return f"{target} is not following anyone."
-        lines = [
-            f"• **{f.get('displayName', '?')}** (@{f.get('handle', '?')})"
-            for f in follows
-        ]
+        lines = [f"• **{f.get('displayName', '?')}** (@{f.get('handle', '?')})" for f in follows]
         return f"Following ({len(follows)}):\n\n" + "\n".join(lines)
 
     # ── Get notifications ─────────────────────────────────────────────────

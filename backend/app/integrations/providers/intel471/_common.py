@@ -221,10 +221,7 @@ def ms_to_dt(value: Any) -> str:
     if millis <= 0:
         return ""
     try:
-        return (
-            _dt.datetime.fromtimestamp(millis / 1000, tz=_dt.UTC)
-            .strftime("%Y-%m-%d %H:%M")
-        )
+        return _dt.datetime.fromtimestamp(millis / 1000, tz=_dt.UTC).strftime("%Y-%m-%d %H:%M")
     except (ValueError, OverflowError, OSError):
         return ""
 
@@ -322,16 +319,12 @@ TIME_FILTER_PROPS: dict[str, Any] = {
     "from_time": {
         "type": "string",
         "description": (
-            "Creation-time lower bound (inclusive). Unix millis or a relative "
-            "string like '2days', '1hour', '1week'."
+            "Creation-time lower bound (inclusive). Unix millis or a relative string like '2days', '1hour', '1week'."
         ),
     },
     "until_time": {
         "type": "string",
-        "description": (
-            "Creation-time upper bound (exclusive). Unix millis or a relative "
-            "string like '1day'."
-        ),
+        "description": ("Creation-time upper bound (exclusive). Unix millis or a relative string like '1day'."),
     },
     "last_updated_from": {
         "type": "string",
@@ -361,8 +354,7 @@ SORT_PROP: dict[str, Any] = {
         "type": "string",
         "enum": list(SORT_VALUES),
         "description": (
-            "Sort order: 'relevance' (free-text search), 'latest' (newest "
-            "first), or 'earliest' (oldest first)."
+            "Sort order: 'relevance' (free-text search), 'latest' (newest first), or 'earliest' (oldest first)."
         ),
     },
 }

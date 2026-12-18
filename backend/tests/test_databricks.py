@@ -34,9 +34,7 @@ _OAUTH_TOKEN = f"{_HOST}||sp-client-id||wh-abc123||oauth-secret"
 
 
 class _StubResponse:
-    def __init__(
-        self, payload: Any, *, content: bytes | None = None, status_code: int = 200
-    ):
+    def __init__(self, payload: Any, *, content: bytes | None = None, status_code: int = 200):
         self._payload = payload
         self.status_code = status_code
         self.content = b"{}" if content is None else content
@@ -74,9 +72,7 @@ class _Recorder:
         return _StubResponse(payload), None
 
 
-def _build(
-    monkeypatch, router, token: str = _PAT_TOKEN
-) -> tuple[CallableToolExecutor, _Recorder]:
+def _build(monkeypatch, router, token: str = _PAT_TOKEN) -> tuple[CallableToolExecutor, _Recorder]:
     recorder = _Recorder(router)
     monkeypatch.setattr(databricks_mod, "safe_request", recorder)
     executor = CallableToolExecutor()
@@ -99,9 +95,7 @@ async def _call(executor: CallableToolExecutor, tool: str, /, **args) -> str:
 
 def test_build_tools_returns_definitions_with_dummy_token():
     executor = CallableToolExecutor()
-    tools = build_tools(
-        token="https://dummy.example.com||__dummy__", executor=executor
-    )
+    tools = build_tools(token="https://dummy.example.com||__dummy__", executor=executor)
     names = {t.name for t in tools}
     assert "query_databricks_sql" in names
     assert "execute_databricks_sql" in names
@@ -158,9 +152,7 @@ def test_resolve_workspace_url_normalises_every_pasted_form(raw, expected):
 
 def test_resolve_workspace_url_upgrades_http_to_https():
     # The bearer token must never travel in cleartext.
-    assert resolve_workspace_url("http://dbc-x.cloud.databricks.com") == (
-        "https://dbc-x.cloud.databricks.com"
-    )
+    assert resolve_workspace_url("http://dbc-x.cloud.databricks.com") == ("https://dbc-x.cloud.databricks.com")
 
 
 # ---------------------------------------------------------------------------
@@ -254,9 +246,7 @@ def _succeeded_payload(rows, *, total=None, truncated=False):
 
 
 def test_format_statement_result_renders_a_bounded_table():
-    out = format_statement_result(
-        _succeeded_payload([["1", "alice"], ["2", "bob"]]), 100
-    )
+    out = format_statement_result(_succeeded_payload([["1", "alice"], ["2", "bob"]]), 100)
     assert "succeeded - 2 row(s), 2 column(s)" in out
     assert "id (BIGINT) | name (STRING)" in out
     assert "1 | alice" in out
@@ -276,9 +266,7 @@ def test_format_statement_result_renders_null_cells():
 
 
 def test_format_statement_result_flags_server_side_truncation():
-    out = format_statement_result(
-        _succeeded_payload([["1", "a"]], total=99999, truncated=True), 100
-    )
+    out = format_statement_result(_succeeded_payload([["1", "a"]], total=99999, truncated=True), 100)
     assert "Databricks truncated the result set" in out
 
 
@@ -302,9 +290,7 @@ def test_format_statement_result_reports_a_statement_that_failed():
 
 
 def test_format_statement_result_handles_a_dml_statement_with_no_result_set():
-    out = format_statement_result(
-        {"statement_id": "stmt-3", "status": {"state": "SUCCEEDED"}}, 100
-    )
+    out = format_statement_result({"statement_id": "stmt-3", "status": {"state": "SUCCEEDED"}}, 100)
     assert "succeeded (no rows returned)" in out
 
 
@@ -362,9 +348,7 @@ async def test_oauth_failure_surfaces_service_principal_guidance(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_missing_workspace_url_is_an_actionable_configuration_error(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"warehouses": []}, token="||||||dapi-secret"
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"warehouses": []}, token="||||||dapi-secret")
     out = await _call(executor, "list_databricks_warehouses")
     assert "workspace URL is not configured" in out
     assert recorder.calls == []
@@ -372,9 +356,7 @@ async def test_missing_workspace_url_is_an_actionable_configuration_error(monkey
 
 @pytest.mark.asyncio
 async def test_missing_credential_is_an_actionable_configuration_error(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"warehouses": []}, token=f"{_HOST}||||wh||"
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"warehouses": []}, token=f"{_HOST}||||wh||")
     out = await _call(executor, "list_databricks_warehouses")
     assert "credential is not configured" in out
     assert recorder.calls == []
@@ -401,9 +383,7 @@ async def test_query_sql_posts_the_statement_and_renders_rows(monkeypatch):
         return _succeeded_payload([["1", "alice"]])
 
     executor, recorder = _build(monkeypatch, _router)
-    out = await _call(
-        executor, "query_databricks_sql", statement="SELECT id, name FROM t"
-    )
+    out = await _call(executor, "query_databricks_sql", statement="SELECT id, name FROM t")
     assert "1 | alice" in out
     body = recorder.calls[0]["json"]
     assert body["warehouse_id"] == "wh-abc123"  # the configured default
@@ -479,9 +459,7 @@ async def test_sql_parameters_are_converted_to_statement_api_objects(monkeypatch
 @pytest.mark.asyncio
 async def test_sql_rejects_malformed_parameters_json(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: _succeeded_payload([]))
-    out = await _call(
-        executor, "query_databricks_sql", statement="SELECT 1", parameters="{oops"
-    )
+    out = await _call(executor, "query_databricks_sql", statement="SELECT 1", parameters="{oops")
     assert "parameters must be valid JSON" in out
     assert recorder.calls == []
 
@@ -489,9 +467,7 @@ async def test_sql_rejects_malformed_parameters_json(monkeypatch):
 @pytest.mark.asyncio
 async def test_sql_rejects_a_non_object_parameters_payload(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: _succeeded_payload([]))
-    out = await _call(
-        executor, "query_databricks_sql", statement="SELECT 1", parameters="[1, 2]"
-    )
+    out = await _call(executor, "query_databricks_sql", statement="SELECT 1", parameters="[1, 2]")
     assert "must be a JSON object" in out
 
 
@@ -518,9 +494,7 @@ async def test_a_pending_statement_is_polled_until_it_finishes(monkeypatch):
 async def test_a_statement_that_outlives_the_poll_budget_hands_back_its_id(monkeypatch):
     monkeypatch.setattr(databricks_mod, "_SQL_POLL_INTERVAL", 0)
     monkeypatch.setattr(databricks_mod, "_SQL_MAX_POLL_SECONDS", 0)
-    executor, _ = _build(
-        monkeypatch, lambda m, u: {"statement_id": "slow-1", "status": {"state": "RUNNING"}}
-    )
+    executor, _ = _build(monkeypatch, lambda m, u: {"statement_id": "slow-1", "status": {"state": "RUNNING"}})
     out = await _call(executor, "query_databricks_sql", statement="SELECT 1")
     assert "get_databricks_statement" in out
     assert "slow-1" in out
@@ -528,9 +502,7 @@ async def test_a_statement_that_outlives_the_poll_budget_hands_back_its_id(monke
 
 @pytest.mark.asyncio
 async def test_get_statement_reports_a_still_running_statement(monkeypatch):
-    executor, _ = _build(
-        monkeypatch, lambda m, u: {"statement_id": "s5", "status": {"state": "RUNNING"}}
-    )
+    executor, _ = _build(monkeypatch, lambda m, u: {"statement_id": "s5", "status": {"state": "RUNNING"}})
     out = await _call(executor, "get_databricks_statement", statement_id="s5")
     assert "still RUNNING" in out
 
@@ -557,9 +529,7 @@ async def test_mutations_opt_out_of_the_transient_status_retry(monkeypatch):
     # A plain read does opt in.
     await _call(executor, "list_databricks_catalogs")
     gets = [c for c in recorder.calls if c["method"] == "get"]
-    assert gets and all(
-        c["retry_statuses"] == databricks_mod.TRANSIENT_RETRY_STATUSES for c in gets
-    )
+    assert gets and all(c["retry_statuses"] == databricks_mod.TRANSIENT_RETRY_STATUSES for c in gets)
 
 
 # ---------------------------------------------------------------------------
@@ -572,9 +542,7 @@ async def test_list_catalogs_formats_and_paginates(monkeypatch):
     executor, _ = _build(
         monkeypatch,
         lambda m, u: {
-            "catalogs": [
-                {"name": "main", "catalog_type": "MANAGED_CATALOG", "owner": "ops"}
-            ],
+            "catalogs": [{"name": "main", "catalog_type": "MANAGED_CATALOG", "owner": "ops"}],
             "next_page_token": "tok-2",
         },
     )
@@ -593,12 +561,8 @@ async def test_list_schemas_requires_a_catalog(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_tables_requires_both_levels_and_omits_columns(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"tables": []})
-    assert "both required" in await _call(
-        executor, "list_databricks_tables", catalog_name="main"
-    )
-    await _call(
-        executor, "list_databricks_tables", catalog_name="main", schema_name="default"
-    )
+    assert "both required" in await _call(executor, "list_databricks_tables", catalog_name="main")
+    await _call(executor, "list_databricks_tables", catalog_name="main", schema_name="default")
     assert recorder.calls[0]["params"]["omit_columns"] == "true"
 
 
@@ -625,16 +589,12 @@ async def test_describe_table_renders_the_column_schema(monkeypatch):
             ],
         },
     )
-    out = await _call(
-        executor, "describe_databricks_table", full_name="main.default.events"
-    )
+    out = await _call(executor, "describe_databricks_table", full_name="main.default.events")
     assert "id: BIGINT NOT NULL" in out
     assert "note: STRING - free text" in out
     assert "Columns (2)" in out
     # The three-level name keeps its dots through percent-encoding.
-    assert recorder.calls[0]["url"].endswith(
-        "/api/2.1/unity-catalog/tables/main.default.events"
-    )
+    assert recorder.calls[0]["url"].endswith("/api/2.1/unity-catalog/tables/main.default.events")
 
 
 # ---------------------------------------------------------------------------
@@ -707,9 +667,7 @@ async def test_run_job_rejects_malformed_parameter_json(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_job_runs_rejects_contradictory_filters(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"runs": []})
-    out = await _call(
-        executor, "list_databricks_job_runs", active_only=True, completed_only=True
-    )
+    out = await _call(executor, "list_databricks_job_runs", active_only=True, completed_only=True)
     assert "mutually exclusive" in out
     assert recorder.calls == []
 
@@ -814,9 +772,7 @@ async def test_query_serving_endpoint_unwraps_a_chat_completion(monkeypatch):
             "usage": {"prompt_tokens": 8, "completion_tokens": 3},
         },
     )
-    out = await _call(
-        executor, "query_databricks_serving_endpoint", name="llama-ep", prompt="Hi"
-    )
+    out = await _call(executor, "query_databricks_serving_endpoint", name="llama-ep", prompt="Hi")
     assert out.startswith("Hello there")
     assert "tokens: 8 in / 3 out" in out
     assert recorder.calls[0]["url"].endswith("/serving-endpoints/llama-ep/invocations")
@@ -867,9 +823,7 @@ async def test_query_vector_index_pairs_columns_with_values(monkeypatch):
     body = recorder.calls[0]["json"]
     assert body["columns"] == ["id", "text"]
     assert body["filters_json"] == '{"year >=": 2024}'
-    assert recorder.calls[0]["url"].endswith(
-        "/api/2.0/vector-search/indexes/main.rag.docs_index/query"
-    )
+    assert recorder.calls[0]["url"].endswith("/api/2.0/vector-search/indexes/main.rag.docs_index/query")
 
 
 @pytest.mark.asyncio
@@ -893,17 +847,11 @@ async def test_query_vector_index_reports_an_empty_result_set(monkeypatch):
 async def test_list_files_uses_the_files_api_for_a_volume_path(monkeypatch):
     executor, recorder = _build(
         monkeypatch,
-        lambda m, u: {
-            "contents": [
-                {"path": "/Volumes/main/raw/vol/a.csv", "is_directory": False, "file_size": 12}
-            ]
-        },
+        lambda m, u: {"contents": [{"path": "/Volumes/main/raw/vol/a.csv", "is_directory": False, "file_size": 12}]},
     )
     out = await _call(executor, "list_databricks_files", path="/Volumes/main/raw/vol")
     assert "[file] /Volumes/main/raw/vol/a.csv (12 bytes)" in out
-    assert recorder.calls[0]["url"].endswith(
-        "/api/2.0/fs/directories/Volumes/main/raw/vol"
-    )
+    assert recorder.calls[0]["url"].endswith("/api/2.0/fs/directories/Volumes/main/raw/vol")
 
 
 @pytest.mark.asyncio
@@ -921,9 +869,7 @@ async def test_list_files_switches_to_dbfs_for_a_dbfs_path(monkeypatch):
 @pytest.mark.asyncio
 async def test_read_file_returns_a_bounded_text_preview(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: b"id,name\n1,alice\n")
-    out = await _call(
-        executor, "read_databricks_file", path="/Volumes/main/raw/vol/a.csv"
-    )
+    out = await _call(executor, "read_databricks_file", path="/Volumes/main/raw/vol/a.csv")
     assert "id,name" in out
     assert "1,alice" in out
 
@@ -931,9 +877,7 @@ async def test_read_file_returns_a_bounded_text_preview(monkeypatch):
 @pytest.mark.asyncio
 async def test_read_file_truncates_at_max_bytes(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: b"x" * 1000)
-    out = await _call(
-        executor, "read_databricks_file", path="/Volumes/a/b/c/big.log", max_bytes=10
-    )
+    out = await _call(executor, "read_databricks_file", path="/Volumes/a/b/c/big.log", max_bytes=10)
     assert "truncated" in out
     assert out.split("\n", 1)[1] == "x" * 10
 
@@ -1026,9 +970,7 @@ async def test_validate_connection_round_trips_a_secret_containing_the_delimiter
         return True, "ok"
 
     monkeypatch.setattr(databricks_mod, "validate_connection", _fake_validate)
-    await DatabricksIntegration().validate_connection(
-        f"{_HOST}||cid||wh||secret||with||pipes"
-    )
+    await DatabricksIntegration().validate_connection(f"{_HOST}||cid||wh||secret||with||pipes")
     # greedy_last keeps the whole tail as the secret.
     assert seen[0][2] == "secret||with||pipes"
 
@@ -1076,7 +1018,7 @@ async def test_every_pagination_hint_names_an_argument_the_tool_accepts(monkeypa
     }
     for name in [n for n in tools if n.startswith("list_databricks_")]:
         out = await _call(executor, name, **args.get(name, {}))
-        if 'pass page_token=' not in out:
+        if "pass page_token=" not in out:
             continue
         props = tools[name].input_schema.get("properties", {})
         assert "page_token" in props, f"{name} hints page_token but does not accept it"
@@ -1090,9 +1032,7 @@ async def test_every_pagination_hint_names_an_argument_the_tool_accepts(monkeypa
 @pytest.mark.asyncio
 async def test_volume_read_requests_only_the_capped_byte_range(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: b"hello")
-    await _call(
-        executor, "read_databricks_file", path="/Volumes/a/b/c/f.csv", max_bytes=50
-    )
+    await _call(executor, "read_databricks_file", path="/Volumes/a/b/c/f.csv", max_bytes=50)
     # bytes=0-50 is inclusive → 51 bytes, one over the cap, so the "is there
     # more?" test below stays exact without pulling the whole file.
     assert recorder.calls[0]["headers"]["Range"] == "bytes=0-50"
@@ -1102,9 +1042,7 @@ async def test_volume_read_requests_only_the_capped_byte_range(monkeypatch):
 async def test_a_range_bounded_read_still_detects_truncation(monkeypatch):
     # The server honours the range and returns exactly cap+1 bytes.
     executor, _ = _build(monkeypatch, lambda m, u: b"y" * 11)
-    out = await _call(
-        executor, "read_databricks_file", path="/Volumes/a/b/c/f.log", max_bytes=10
-    )
+    out = await _call(executor, "read_databricks_file", path="/Volumes/a/b/c/f.log", max_bytes=10)
     assert "truncated" in out
     assert out.split("\n", 1)[1] == "y" * 10
 
@@ -1112,9 +1050,7 @@ async def test_a_range_bounded_read_still_detects_truncation(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_read_exactly_at_the_cap_is_not_reported_as_truncated(monkeypatch):
     executor, _ = _build(monkeypatch, lambda m, u: b"y" * 10)
-    out = await _call(
-        executor, "read_databricks_file", path="/Volumes/a/b/c/f.log", max_bytes=10
-    )
+    out = await _call(executor, "read_databricks_file", path="/Volumes/a/b/c/f.log", max_bytes=10)
     assert "truncated" not in out
     assert out.split("\n", 1)[1] == "y" * 10
 
@@ -1176,9 +1112,7 @@ async def test_sql_bounds_the_result_set_on_the_server(monkeypatch):
 async def test_sql_row_limit_matches_the_rendered_limit(monkeypatch):
     rows = [[str(i), f"n{i}"] for i in range(40)]
     executor, recorder = _build(monkeypatch, lambda m, u: _succeeded_payload(rows))
-    out = await _call(
-        executor, "query_databricks_sql", statement="SELECT * FROM t", limit=25
-    )
+    out = await _call(executor, "query_databricks_sql", statement="SELECT * FROM t", limit=25)
     # One number drives both the wire limit and the render limit, so they
     # cannot drift apart.
     assert recorder.calls[0]["json"]["row_limit"] == 25
@@ -1208,9 +1142,7 @@ async def test_execute_sql_is_bounded_too(monkeypatch):
 async def test_a_cap_splitting_a_multibyte_char_still_renders_as_text(monkeypatch):
     # 120 bytes of 2-byte characters, cut at an odd offset → mid-character.
     executor, _ = _build(monkeypatch, lambda m, u: ("é" * 60).encode())
-    out = await _call(
-        executor, "read_databricks_file", path="/Volumes/a/b/c/accents.csv", max_bytes=101
-    )
+    out = await _call(executor, "read_databricks_file", path="/Volumes/a/b/c/accents.csv", max_bytes=101)
     assert "not valid UTF-8" not in out
     assert "truncated" in out
     assert out.split("\n", 1)[1] == "é" * 50
@@ -1256,9 +1188,7 @@ def test_render_file_still_reports_binary_content():
 async def test_dbfs_read_asks_for_one_byte_past_the_cap(monkeypatch):
     encoded = base64.b64encode(b"z" * 11).decode()
     executor, recorder = _build(monkeypatch, lambda m, u: {"data": encoded})
-    out = await _call(
-        executor, "read_databricks_file", path="dbfs:/logs/big.log", max_bytes=10
-    )
+    out = await _call(executor, "read_databricks_file", path="dbfs:/logs/big.log", max_bytes=10)
     # Asking for exactly `cap` makes a cut file indistinguishable from a whole
     # one, so the agent would reason over a silent truncation.
     assert recorder.calls[0]["params"]["length"] == 11
@@ -1270,9 +1200,7 @@ async def test_dbfs_read_asks_for_one_byte_past_the_cap(monkeypatch):
 async def test_dbfs_read_of_a_complete_file_is_not_flagged_truncated(monkeypatch):
     encoded = base64.b64encode(b"z" * 8).decode()
     executor, _ = _build(monkeypatch, lambda m, u: {"data": encoded})
-    out = await _call(
-        executor, "read_databricks_file", path="dbfs:/logs/small.log", max_bytes=10
-    )
+    out = await _call(executor, "read_databricks_file", path="dbfs:/logs/small.log", max_bytes=10)
     assert "truncated" not in out
 
 
@@ -1280,9 +1208,7 @@ async def test_dbfs_read_of_a_complete_file_is_not_flagged_truncated(monkeypatch
 async def test_dbfs_read_length_stays_inside_the_1mib_single_read_limit(monkeypatch):
     encoded = base64.b64encode(b"z").decode()
     executor, recorder = _build(monkeypatch, lambda m, u: {"data": encoded})
-    await _call(
-        executor, "read_databricks_file", path="dbfs:/logs/x.log", max_bytes=10**9
-    )
+    await _call(executor, "read_databricks_file", path="dbfs:/logs/x.log", max_bytes=10**9)
     assert recorder.calls[0]["params"]["length"] <= 1_048_576
 
 
@@ -1322,19 +1248,14 @@ async def test_job_runs_default_limit_is_inside_the_ceiling(monkeypatch):
 def test_job_runs_schema_default_matches_the_clamped_default():
     executor = CallableToolExecutor()
     tools = {t.name: t for t in build_tools(token=_PAT_TOKEN, executor=executor)}
-    assert (
-        tools["list_databricks_job_runs"].input_schema["properties"]["limit"]["default"]
-        < 25
-    )
+    assert tools["list_databricks_job_runs"].input_schema["properties"]["limit"]["default"] < 25
 
 
 @pytest.mark.asyncio
 async def test_an_empty_page_with_a_next_token_does_not_read_as_end_of_results(
     monkeypatch,
 ):
-    executor, _ = _build(
-        monkeypatch, lambda m, u: {"catalogs": [], "next_page_token": "tok-2"}
-    )
+    executor, _ = _build(monkeypatch, lambda m, u: {"catalogs": [], "next_page_token": "tok-2"})
     out = await _call(executor, "list_databricks_catalogs")
     # Unity Catalog documents that a page may be empty while more pages follow,
     # and that only a missing token means the end. "No catalogs found." next to
@@ -1355,9 +1276,16 @@ async def test_a_genuinely_final_empty_page_still_says_nothing_was_found(monkeyp
 @pytest.mark.asyncio
 async def test_empty_page_wording_applies_to_every_paginated_listing(monkeypatch):
     payload = {
-        "catalogs": [], "schemas": [], "tables": [], "volumes": [], "clusters": [],
-        "jobs": [], "runs": [], "contents": [],
-        "has_more": True, "next_page_token": "tok-2",
+        "catalogs": [],
+        "schemas": [],
+        "tables": [],
+        "volumes": [],
+        "clusters": [],
+        "jobs": [],
+        "runs": [],
+        "contents": [],
+        "has_more": True,
+        "next_page_token": "tok-2",
     }
     executor, _ = _build(monkeypatch, lambda m, u: payload)
     cases = {

@@ -119,7 +119,9 @@ async def test_a_red_head_lists_only_the_failed_and_pending_checks_with_the_fail
         _run(4, "Title", "failure", app="some-app"),
         _run(5, "Bootstrap", "skipped"),
     ]
-    jobs = {2: {"steps": [{"name": "Checkout", "conclusion": "success"}, {"name": "Run pytest", "conclusion": "failure"}]}}
+    jobs = {
+        2: {"steps": [{"name": "Checkout", "conclusion": "success"}, {"name": "Run pytest", "conclusion": "failure"}]}
+    }
     github = _GitHub(runs, jobs=jobs)
 
     result = await _call(github, repo="o/r", ref="abc123")
@@ -332,9 +334,7 @@ async def test_a_red_or_pending_head_never_reads_the_workflow_runs():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("mergeable", "merge_state"), [(False, "dirty"), (False, "blocked"), (None, "dirty")]
-)
+@pytest.mark.parametrize(("mergeable", "merge_state"), [(False, "dirty"), (False, "blocked"), (None, "dirty")])
 async def test_a_conflicting_pr_with_green_checks_answers_conflict(mergeable, merge_state):
     pull = {**_PULL, "mergeable": mergeable, "mergeable_state": merge_state}
     github = _GitHub([_run(1, "Lint")], pull=pull, workflows=[])
@@ -369,9 +369,12 @@ def test_the_three_tools_share_one_verdict():
 
 
 def test_format_caps_the_pending_names():
-    buckets = {"failed": [], "passed": [], "skipped": [], "pending": [
-        {"name": f"p{i:02d}", "state": "queued", "url": "", "app": "", "id": i} for i in range(45)
-    ]}
+    buckets = {
+        "failed": [],
+        "passed": [],
+        "skipped": [],
+        "pending": [{"name": f"p{i:02d}", "state": "queued", "url": "", "app": "", "id": i} for i in range(45)],
+    }
 
     text = format_ci_status("o/r@x", buckets)
 

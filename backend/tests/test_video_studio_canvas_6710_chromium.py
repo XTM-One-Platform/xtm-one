@@ -103,18 +103,30 @@ def site(monkeypatch) -> Iterator[str]:
         thread.join(5)
 
 
-STEPS = [{"action": "wait", "seconds": 0.3}, {"action": "click", "selector": "#relayout"}, {"action": "wait", "seconds": 1.6}]
+STEPS = [
+    {"action": "wait", "seconds": 0.3},
+    {"action": "click", "selector": "#relayout"},
+    {"action": "wait", "seconds": 1.6},
+]
 
 
 async def _recorded(start_url: str, workdir: str) -> tuple[capture.CaptureResult, dict]:
     """The take of :data:`STEPS` and its capture as the runner measures it, canvases included."""
     script = spec.parse_take_script(
         spec.validate_take_script(
-            {"viewport": {"width": 1600, "height": 900}, "pixel_ratio": 1, "settle_ms": 0, "end_hold_ms": 300, "steps": STEPS}
+            {
+                "viewport": {"width": 1600, "height": 900},
+                "pixel_ratio": 1,
+                "settle_ms": 0,
+                "end_hold_ms": 300,
+                "steps": STEPS,
+            }
         )
     )
     try:
-        result = await capture.record_take(script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60)
+        result = await capture.record_take(
+            script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60
+        )
     except Exception as exc:
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc).lower():
             if os.environ.get("REQUIRE_CHROMIUM") == "1":

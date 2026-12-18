@@ -78,12 +78,8 @@ def test_key_canonicalizes_integration_id():
     two sides spelled the id differently.
     """
     canonical = str(uuid.uuid4())
-    assert _key(canonical, "owner/repo", 5) == _key(
-        canonical.upper(), "owner/repo", 5
-    )
-    assert _key(canonical, "owner/repo", 5) == _key(
-        canonical.replace("-", ""), "owner/repo", 5
-    )
+    assert _key(canonical, "owner/repo", 5) == _key(canonical.upper(), "owner/repo", 5)
+    assert _key(canonical, "owner/repo", 5) == _key(canonical.replace("-", ""), "owner/repo", 5)
 
 
 def test_key_normalizes_repo_and_non_uuid_id():

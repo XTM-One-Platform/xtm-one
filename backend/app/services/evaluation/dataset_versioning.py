@@ -55,9 +55,7 @@ def compute_version_hash(entries: list[DatasetEntry]) -> str:
         ],
         key=lambda r: (r["input_prompt"], r["expected_answer"], r["evaluation_prompt"]),
     )
-    return hashlib.sha256(
-        json.dumps(rows, sort_keys=True, ensure_ascii=True).encode()
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
 
 
 def version_shape(source: Dataset | DatasetVersion) -> tuple:
@@ -78,9 +76,7 @@ def version_shape(source: Dataset | DatasetVersion) -> tuple:
 
 async def _load_entries(db: AsyncSession, dataset_id: uuid.UUID) -> list[DatasetEntry]:
     result = await db.execute(
-        select(DatasetEntry)
-        .where(DatasetEntry.dataset_id == dataset_id)
-        .order_by(DatasetEntry.position)
+        select(DatasetEntry).where(DatasetEntry.dataset_id == dataset_id).order_by(DatasetEntry.position)
     )
     return list(result.scalars().all())
 
@@ -189,9 +185,7 @@ def _frozen(entries: list[DatasetEntry] | list[DatasetVersionEntry]) -> list[tup
     return sorted(rows, key=repr)
 
 
-async def pin_evaluation_versions(
-    db: AsyncSession, evaluation_id: uuid.UUID
-) -> dict[str, int]:
+async def pin_evaluation_versions(db: AsyncSession, evaluation_id: uuid.UUID) -> dict[str, int]:
     """Pin (and, if needed, create) dataset versions for an evaluation trigger.
 
     For every dataset linked to the evaluation, ensure it has at least one
@@ -217,9 +211,7 @@ async def pin_evaluation_versions(
     return pinned
 
 
-async def get_version(
-    db: AsyncSession, dataset_id: uuid.UUID, version_number: int
-) -> DatasetVersion | None:
+async def get_version(db: AsyncSession, dataset_id: uuid.UUID, version_number: int) -> DatasetVersion | None:
     result = await db.execute(
         select(DatasetVersion).where(
             DatasetVersion.dataset_id == dataset_id,
@@ -229,9 +221,7 @@ async def get_version(
     return result.scalar_one_or_none()
 
 
-async def load_version_entries(
-    db: AsyncSession, version_id: uuid.UUID
-) -> list[DatasetVersionEntry]:
+async def load_version_entries(db: AsyncSession, version_id: uuid.UUID) -> list[DatasetVersionEntry]:
     result = await db.execute(
         select(DatasetVersionEntry)
         .where(DatasetVersionEntry.version_id == version_id)
@@ -240,9 +230,7 @@ async def load_version_entries(
     return list(result.scalars().all())
 
 
-async def count_pinned_entries(
-    db: AsyncSession, evaluation_id: uuid.UUID, pinned: dict[str, int]
-) -> int:
+async def count_pinned_entries(db: AsyncSession, evaluation_id: uuid.UUID, pinned: dict[str, int]) -> int:
     """Count the frozen entries a pinned run will actually score against.
 
     A pinned run's ``total_entries`` MUST come from this, not from a live
@@ -263,12 +251,10 @@ async def count_pinned_entries(
         return 0
 
     linked_dataset_ids = (
-        await db.execute(
-            select(EvaluationDataset.dataset_id).where(
-                EvaluationDataset.evaluation_id == evaluation_id
-            )
-        )
-    ).scalars().all()
+        (await db.execute(select(EvaluationDataset.dataset_id).where(EvaluationDataset.evaluation_id == evaluation_id)))
+        .scalars()
+        .all()
+    )
 
     total = 0
     for dataset_id in linked_dataset_ids:

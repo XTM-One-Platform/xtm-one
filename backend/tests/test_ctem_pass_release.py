@@ -36,8 +36,13 @@ class _FakeRedis:
 
 
 def _release(**over) -> dict:
-    return {"version": "1.261211.0-dev.abc1234", "git_sha": "abc1234def", "rollout_complete": True,
-            "follow_up": False, **over}
+    return {
+        "version": "1.261211.0-dev.abc1234",
+        "git_sha": "abc1234def",
+        "rollout_complete": True,
+        "follow_up": False,
+        **over,
+    }
 
 
 @pytest.fixture
@@ -199,12 +204,14 @@ async def test_the_real_slot_release_deletes_only_the_slot(monkeypatch):
     from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
 
     redis = _FakeRedis()
-    redis.store.update({
-        "ctem:attack-surface:pass": "1",
-        "ctem:evidence-health:pass": "1",
-        "ctem:inventory-staleness:pass": "1",
-        "ctem:inventory-staleness:cursor": "{}",
-    })
+    redis.store.update(
+        {
+            "ctem:attack-surface:pass": "1",
+            "ctem:evidence-health:pass": "1",
+            "ctem:inventory-staleness:pass": "1",
+            "ctem:inventory-staleness:cursor": "{}",
+        }
+    )
 
     async def redis_client():
         return redis

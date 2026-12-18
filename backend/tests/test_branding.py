@@ -61,6 +61,7 @@ class _DBStub:
 
 # ── logo: the stored value (base64 or absolute URL), else None ────────
 
+
 @pytest.mark.parametrize(
     ("platform_logo", "expected"),
     [
@@ -78,6 +79,7 @@ def test_from_row_logo_priority(platform_logo, expected, env_branding):
 
 # ── name: DB value wins; None/blank row falls back to mode default ────────────
 
+
 @pytest.mark.parametrize(
     "row",
     [None, _PSStub(platform_name=None), _PSStub(platform_name="")],
@@ -92,6 +94,7 @@ def test_from_row_name_uses_db_value():
 
 
 # ── full field mapping ────────────────────────────────────────────────────────
+
 
 def test_from_row_maps_all_fields():
     ps = _PSStub(
@@ -116,6 +119,7 @@ def test_from_row_maps_all_fields():
 # regression here is immediately user-visible. ``_from_row`` carries the raw
 # row value (``None`` when unset / on a stub that predates the column), and
 # ``resolved_branding_payload`` is where the mode-aware default is applied.
+
 
 def test_from_row_maps_login_message():
     ps = _PSStub(platform_login_message="See our [policy](https://x/p)")
@@ -159,6 +163,7 @@ def test_resolved_payload_falls_back_to_mode_default(is_xtm, login_message):
 # of base64 image data on every page load. Uploaded images must now resolve
 # to the binary asset endpoint path plus a short content hash, never a raw
 # ``data:...;base64,...`` value.
+
 
 def test_resolved_payload_never_inlines_base64_images():
     payload = resolved_branding_payload(
@@ -258,7 +263,8 @@ def test_resolved_payload_keeps_the_bundled_emblem_beside_the_bundled_logo():
     # An uploaded favicon alone does not rebrand the rail: the expanded rail
     # still shows the bundled wordmark, so the collapsed one shows its mark.
     payload = resolved_branding_payload(
-        Branding(name="Acme", favicon="data:image/png;base64,QkJC"), is_xtm=True,
+        Branding(name="Acme", favicon="data:image/png;base64,QkJC"),
+        is_xtm=True,
     )
     assert payload["platform_emblem"] == "/xtm-one-emblem.svg"
 
@@ -270,7 +276,8 @@ def test_resolved_payload_keeps_the_bundled_emblem_beside_the_bundled_logo():
 )
 def test_resolved_payload_serves_the_uploaded_favicon_as_an_operators_emblem(logo):
     payload = resolved_branding_payload(
-        Branding(name="Acme", logo=logo, favicon="data:image/png;base64,QkJC"), is_xtm=True,
+        Branding(name="Acme", logo=logo, favicon="data:image/png;base64,QkJC"),
+        is_xtm=True,
     )
     assert payload["platform_emblem"] == "/api/v1/platform/branding/asset/favicon"
     assert payload["platform_emblem_hash"] == payload["platform_favicon_hash"]
@@ -281,9 +288,14 @@ def test_resolved_payload_has_no_emblem_for_an_operators_logo_without_a_favicon(
     # Never another product's mark beside an operator's logo: with no square
     # mark of theirs, the client crops their logo to the rail instead.
     payload = resolved_branding_payload(
-        Branding(name="Acme", logo="data:image/png;base64,QUFB"), is_xtm=False,
+        Branding(name="Acme", logo="data:image/png;base64,QUFB"),
+        is_xtm=False,
     )
-    assert (payload["platform_emblem"], payload["platform_emblem_hash"], payload["platform_emblem_light"]) == (None, None, None)
+    assert (payload["platform_emblem"], payload["platform_emblem_hash"], payload["platform_emblem_light"]) == (
+        None,
+        None,
+        None,
+    )
 
 
 def test_resolved_payload_logo_falls_back_to_legacy_url():
@@ -295,6 +307,7 @@ def test_resolved_payload_logo_falls_back_to_legacy_url():
 
 
 # ── mode_default_name per platform mode ──────────────────────────────────────
+
 
 @pytest.mark.parametrize(
     ("platform_mode", "expected"),
@@ -439,12 +452,8 @@ def test_build_web_manifest_icon_src_changes_with_content():
     ``Cache-Control: max-age=86400`` only for a URL whose ``v`` names the bytes
     it serves, so the versioned src is what lets browsers cache the PWA
     icons without keeping a replaced one."""
-    manifest_a = build_web_manifest(
-        Branding(name="Acme", favicon="data:image/png;base64,QUFB"), is_xtm=False
-    )
-    manifest_b = build_web_manifest(
-        Branding(name="Acme", favicon="data:image/png;base64,QkJC"), is_xtm=False
-    )
+    manifest_a = build_web_manifest(Branding(name="Acme", favicon="data:image/png;base64,QUFB"), is_xtm=False)
+    manifest_b = build_web_manifest(Branding(name="Acme", favicon="data:image/png;base64,QkJC"), is_xtm=False)
     assert manifest_a["icons"][0]["src"] != manifest_b["icons"][0]["src"]
 
 
@@ -509,6 +518,7 @@ def test_the_default_manifest_is_installable_on_a_phone(is_xtm):
 # browsers keep serving a cached manifest (and stale PWA icons) until
 # max-age expiry.
 
+
 @pytest.mark.parametrize(
     ("field", "value_a", "value_b"),
     [
@@ -536,8 +546,7 @@ def test_render_branded_index_html_versions_uploaded_og_image():
         is_xtm=False,
     )
     expected = (
-        '<meta property="og:image" content='
-        f'"/api/v1/platform/branding/asset/og-image?v={_data_url_hash(og_image)}">'
+        f'<meta property="og:image" content="/api/v1/platform/branding/asset/og-image?v={_data_url_hash(og_image)}">'
     )
     assert expected in rendered
 
@@ -545,7 +554,7 @@ def test_render_branded_index_html_versions_uploaded_og_image():
 def test_render_branded_index_html_patches_metadata_and_escapes_values():
     favicon = "data:image/png;base64,AAAA"
     html = (
-        '<html><head><title>Old</title>'
+        "<html><head><title>Old</title>"
         '<meta property="og:title" content="Old">'
         '<meta name="description" content="Old">'
         '<meta property="og:description" content="Old">'
@@ -589,6 +598,7 @@ def test_render_branded_index_html_patches_metadata_and_escapes_values():
 
 
 # ── Lifespan bootstrap: ensure platform_settings row + cache are coherent ──
+
 
 class _BootstrapDBStub:
     """Fake AsyncSession that mimics SELECT-or-INSERT semantics.
@@ -661,4 +671,3 @@ async def test_lifespan_bootstrap_creates_row_and_primes_instance_id(env_brandin
     assert cached.instance_id is not None
     # UUID string form: 32 hex digits + 4 dashes.
     assert len(cached.instance_id) == 36
-

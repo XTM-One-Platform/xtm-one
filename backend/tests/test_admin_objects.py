@@ -159,8 +159,16 @@ def test_every_arm_selects_the_unified_columns_in_one_order():
     """The arms whose tables name a column otherwise (a run named after its
     assignment, a conversation without a company-managed flag, a file without
     ``updated_at``) still select the same positions, typed alike."""
-    expected = ["id", "name", "object_type", "user_id", "is_company_managed", "created_at", "updated_at",
-                *admin_objects.DETAIL_COLUMNS]
+    expected = [
+        "id",
+        "name",
+        "object_type",
+        "user_id",
+        "is_company_managed",
+        "created_at",
+        "updated_at",
+        *admin_objects.DETAIL_COLUMNS,
+    ]
     for key, arm in admin_objects.ENTITY_MAP.items():
         select = admin_objects._entity_select(arm, now=datetime(2026, 10, 21, tzinfo=UTC))
         assert [column.name for column in select.selected_columns] == expected, key
@@ -297,7 +305,9 @@ def test_runner_rows_say_what_a_machine_is_at_a_glance():
     online_since = now - timedelta(seconds=settings.runner_offline_after_seconds)
     assert re.search(
         r"CASE WHEN \(runners\.is_active IS false\) THEN 'revoked' "
-        r"WHEN \(runners\.last_seen_at >= '" + re.escape(online_since.strftime("%Y-%m-%d %H:%M:%S")) + r"[^']*'\) THEN 'online' "
+        r"WHEN \(runners\.last_seen_at >= '"
+        + re.escape(online_since.strftime("%Y-%m-%d %H:%M:%S"))
+        + r"[^']*'\) THEN 'online' "
         r"ELSE 'offline' END AS status",
         sql,
     ), sql
@@ -312,9 +322,7 @@ def test_runner_status_expression_is_the_sql_twin_of_runner_status():
     window = timedelta(seconds=settings.runner_offline_after_seconds)
 
     def python(is_active: bool, last_seen_at: datetime | None) -> str:
-        return runner_service.runner_status(
-            SimpleNamespace(is_active=is_active, last_seen_at=last_seen_at), now
-        )
+        return runner_service.runner_status(SimpleNamespace(is_active=is_active, last_seen_at=last_seen_at), now)
 
     # is_active decides first, whatever the recency says.
     assert python(False, now) == runner_service.RUNNER_STATUS_REVOKED
@@ -335,9 +343,7 @@ def test_the_online_window_is_a_bound_timezone_aware_parameter():
     never a string spliced into the SQL - so the database compares instants,
     not renderings, and the same statement is safe to cache and re-bind."""
     now = datetime(2026, 9, 25, 12, 0, 0, tzinfo=UTC)
-    compiled = runner_service.runner_status_expression(now).compile(
-        dialect=postgresql.dialect()
-    )
+    compiled = runner_service.runner_status_expression(now).compile(dialect=postgresql.dialect())
     sql = str(compiled)
     assert "2026-09-25" not in sql, sql
     bound = [v for v in compiled.params.values() if isinstance(v, datetime)]
@@ -559,9 +565,7 @@ def test_frontend_mirrors_every_entity_type():
 
     routes = re.findall(r'route: "(/[^"]+)"', config_block)
     assert len(routes) == len(admin_objects.ENTITY_MAP) - len(WITHOUT_ADMIN_PAGE), "every other type opens a page"
-    pages_source = "\n".join(
-        path.read_text(encoding="utf-8") for path in (FRONTEND_ROOT / "src/pages").rglob("*.tsx")
-    )
+    pages_source = "\n".join(path.read_text(encoding="utf-8") for path in (FRONTEND_ROOT / "src/pages").rglob("*.tsx"))
     for route in routes:
         path, _, query = route.partition("?")
         assert ":id" in route, f"{route} does not name the object it opens"

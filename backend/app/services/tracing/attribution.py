@@ -131,7 +131,9 @@ async def _people(
         ).all()
         stamped = {row.id: row.attributed_user_id for row in rows if row.attribution in PERSON_ATTRIBUTIONS}
         unstamped = {
-            row.id: TraceRefs(row.user_id, row.agent_id, row.assignment_run_id, row.parent_trace_id, row.conversation_id)
+            row.id: TraceRefs(
+                row.user_id, row.agent_id, row.assignment_run_id, row.parent_trace_id, row.conversation_id
+            )
             for row in rows
             if row.id not in stamped
         }
@@ -144,7 +146,9 @@ async def _people(
     conversations: dict[uuid.UUID, uuid.UUID | None] = {}
     conversation_ids = _ids(r.conversation_id for key, r in refs.items() if r.user_id is None and key not in parents)
     if conversation_ids:
-        rows = await db.execute(select(Conversation.id, Conversation.user_id).where(Conversation.id.in_(conversation_ids)))
+        rows = await db.execute(
+            select(Conversation.id, Conversation.user_id).where(Conversation.id.in_(conversation_ids))
+        )
         conversations = {row.id: row.user_id for row in rows.all()}
 
     owners: dict[uuid.UUID, uuid.UUID | None] = {}
@@ -203,7 +207,10 @@ async def stamp_traces(
     agent_ids = _ids(r.agent_id for r in refs.values())
     names: dict[uuid.UUID, str] = {}
     if agent_ids:
-        names = {row.id: row.name for row in (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()}
+        names = {
+            row.id: row.name
+            for row in (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all()
+        }
     return {
         key: TraceStamp(
             attributed_user_id=people[key][0],

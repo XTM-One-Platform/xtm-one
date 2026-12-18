@@ -62,18 +62,14 @@ def _refuse_impersonation(user: User) -> None:
 
 def _live_identity(user: User, profile: ArcadeProfile | None) -> tuple[str, bool]:
     """The callsign and opt-out the player has right now."""
-    callsign = (profile.callsign if profile else None) or arcade.default_callsign(
-        user.full_name, user.email
-    )
+    callsign = (profile.callsign if profile else None) or arcade.default_callsign(user.full_name, user.email)
     return callsign, bool(profile.hidden) if profile else False
 
 
 @router.get("/leaderboard", response_model=ArcadeLeaderboardResponse)
 async def get_leaderboard(
     period: str = Query(arcade.DEFAULT_PERIOD, description="day, week or all"),
-    limit: int = Query(
-        arcade.LEADERBOARD_DEFAULT_LIMIT, ge=1, le=arcade.LEADERBOARD_MAX_LIMIT
-    ),
+    limit: int = Query(arcade.LEADERBOARD_DEFAULT_LIMIT, ge=1, le=arcade.LEADERBOARD_MAX_LIMIT),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -182,9 +178,7 @@ async def arcade_heartbeat(
     )
     callsign, hidden = _live_identity(user, await arcade.get_profile(db, user.id))
     score, wave = arcade.plausible_progress(session, body.score, body.wave)
-    live = await arcade.heartbeat_live(
-        user.id, callsign=callsign, score=score, wave=wave, hidden=hidden
-    )
+    live = await arcade.heartbeat_live(user.id, callsign=callsign, score=score, wave=wave, hidden=hidden)
     return {"live": live, "heartbeat_seconds": arcade.HEARTBEAT_SECONDS}
 
 

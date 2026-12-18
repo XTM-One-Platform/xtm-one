@@ -334,7 +334,6 @@ def render_page(
     return "\n".join([head + ".", wrap_untrusted(json.dumps(page, ensure_ascii=False), "organization profile"), tail])
 
 
-
 def render_categories(counts: dict[str, int]) -> str:
     """What ``get_organization(category="*")`` answers: every category with its size."""
     lines = [

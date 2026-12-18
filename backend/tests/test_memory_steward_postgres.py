@@ -30,7 +30,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 async def _undo(world, row_id):
     async with world.sessions() as session:
-        await history.undo_consolidation(session, row_id, actor=await session.get(User, world.owner), user_id=world.owner)
+        await history.undo_consolidation(
+            session, row_id, actor=await session.get(User, world.owner), user_id=world.owner
+        )
         await session.commit()
 
 

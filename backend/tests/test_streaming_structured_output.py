@@ -84,9 +84,7 @@ class _RecordingStreamLLM(BaseLLMProvider):
         supports_streaming_structured_output: bool = False,
         streamed_text: str = '{"answer": "42"}',
     ):
-        self.supports_streaming_structured_output = (
-            supports_streaming_structured_output
-        )
+        self.supports_streaming_structured_output = supports_streaming_structured_output
         self._streamed_text = streamed_text
         self.chat_stream_kwargs: list[dict] = []
         self.chat_stream_with_tools_kwargs: list[dict] = []
@@ -102,8 +100,15 @@ class _RecordingStreamLLM(BaseLLMProvider):
         self.last_stop_reason = "end_turn"
 
     async def chat_stream_with_tools(
-        self, messages, tools=None, *, on_token=None, model=None,
-        temperature=0.7, max_tokens=4096, **kwargs,
+        self,
+        messages,
+        tools=None,
+        *,
+        on_token=None,
+        model=None,
+        temperature=0.7,
+        max_tokens=4096,
+        **kwargs,
     ):
         self.chat_stream_with_tools_kwargs.append(dict(kwargs))
         return ChatResponse(
@@ -156,9 +161,7 @@ async def test_openai_compat_chat_stream_forwards_response_format():
 async def test_openai_compat_chat_stream_omits_response_format_when_absent():
     provider = _openai_compat_with_mock_client()
 
-    async for _ in provider.chat_stream(
-        [ChatMessage(role="user", content="hi")], model="gpt-4o"
-    ):
+    async for _ in provider.chat_stream([ChatMessage(role="user", content="hi")], model="gpt-4o"):
         pass
 
     sent = provider.client.chat.completions.create.call_args.kwargs
@@ -233,9 +236,7 @@ async def test_gemini_chat_stream_wires_response_schema_into_config():
     ]
 
     assert "".join(chunks) == '{"answer": "42"}'
-    sent_config = provider.client.aio.models.generate_content_stream.call_args.kwargs[
-        "config"
-    ]
+    sent_config = provider.client.aio.models.generate_content_stream.call_args.kwargs["config"]
     assert sent_config.response_mime_type == "application/json"
     assert sent_config.response_schema == _SCHEMA
 

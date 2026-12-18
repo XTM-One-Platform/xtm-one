@@ -160,9 +160,7 @@ async def test_create_skill_version_snapshots_current_state():
         compatibility="needs github",
     )
     author_id = uuid.uuid4()
-    version = await svc.create_skill_version(
-        db, skill, author_id=author_id, commit_message="  initial  "
-    )
+    version = await svc.create_skill_version(db, skill, author_id=author_id, commit_message="  initial  ")
 
     # The version row materialised with the expected shape:
     assert version.skill_id == skill.id
@@ -258,9 +256,7 @@ async def test_rollback_restores_content_and_records_new_forward_version():
         compatibility=None,
     )
 
-    restoration = await svc.rollback_skill_to_version(
-        db, skill, target_version_number=1, author_id=None
-    )
+    restoration = await svc.rollback_skill_to_version(db, skill, target_version_number=1, author_id=None)
 
     # Parent skill content restored from v1.
     assert skill.content == "v1 body"
@@ -282,9 +278,7 @@ async def test_rollback_raises_when_target_version_missing():
     db.next_execute_values = [[]]  # get_skill_version → None
     skill = _make_skill()
     with pytest.raises(ValueError, match=r"no version 99"):
-        await svc.rollback_skill_to_version(
-            db, skill, target_version_number=99, author_id=None
-        )
+        await svc.rollback_skill_to_version(db, skill, target_version_number=99, author_id=None)
     # Nothing was staged for insert before the raise.
     assert db.added == []
 
@@ -346,10 +340,7 @@ async def test_enforce_retention_is_noop_when_cap_is_zero(monkeypatch):
 
     db = _FakeDb()
     await svc._enforce_retention(db, skill_id=uuid.uuid4())
-    assert db.executed == [], (
-        "cap=0 must NOT issue any SELECT; got "
-        f"{len(db.executed)} executions"
-    )
+    assert db.executed == [], f"cap=0 must NOT issue any SELECT; got {len(db.executed)} executions"
 
 
 @pytest.mark.asyncio
@@ -375,8 +366,7 @@ async def test_enforce_retention_deletes_unlocked_rows_past_the_cap(monkeypatch)
     await svc._enforce_retention(db, skill_id=uuid.uuid4())
 
     assert len(db.executed) == 3, (
-        "Expected 3 executes (pinned SELECT + SELECT candidates + DELETE); "
-        f"got {len(db.executed)}"
+        f"Expected 3 executes (pinned SELECT + SELECT candidates + DELETE); got {len(db.executed)}"
     )
     assert isinstance(db.executed[-1], Delete)
 
@@ -400,9 +390,7 @@ async def test_enforce_retention_does_not_delete_when_candidate_set_empty(monkey
     await svc._enforce_retention(db, skill_id=uuid.uuid4())
 
     # Pinned SELECT + candidate SELECT, and no DELETE.
-    assert len(db.executed) == 2, (
-        f"Expected 2 executes (pinned + candidate SELECT); got {len(db.executed)}"
-    )
+    assert len(db.executed) == 2, f"Expected 2 executes (pinned + candidate SELECT); got {len(db.executed)}"
     assert not any(isinstance(stmt, Delete) for stmt in db.executed)
 
 
@@ -486,13 +474,9 @@ async def test_rollback_skill_to_version_invokes_retention(monkeypatch):
     db.next_execute_values = [[target], [], [3]]  # get + lock + max=3 -> next=4
     skill = _make_skill(content="v3", description=None, compatibility=None)
 
-    await svc.rollback_skill_to_version(
-        db, skill, target_version_number=1, author_id=None
-    )
+    await svc.rollback_skill_to_version(db, skill, target_version_number=1, author_id=None)
 
-    assert len(calls) == 1, (
-        "_enforce_retention must be called exactly once on the rollback path"
-    )
+    assert len(calls) == 1, "_enforce_retention must be called exactly once on the rollback path"
     assert calls[0]["skill_id"] == skill.id
 
 
@@ -514,6 +498,5 @@ async def test_enforce_retention_excludes_locked_rows_from_candidate_query():
     stmt = _sel(SkillVersion.id).where(SkillVersion.is_locked.is_(False))
     compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
     assert "is_locked IS false" in compiled or "is_locked = false" in compiled, (
-        "Retention SELECT must filter out locked versions; compiled: "
-        + compiled
+        "Retention SELECT must filter out locked versions; compiled: " + compiled
     )

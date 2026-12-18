@@ -52,14 +52,23 @@ def test_every_platform_has_a_valid_description_and_the_frontend_reads_this_one(
 @pytest.mark.parametrize("lang", ["en", "fr", "es", "ja"])
 def test_every_label_a_description_uses_is_translated(lang):
     catalog = json.loads((FRONTEND / f"src/i18n/lang/{lang}.json").read_text(encoding="utf-8"))
-    missing = {source: sorted(label for label in form_labels(form) if label not in catalog) for source, form in _forms().items()}
+    missing = {
+        source: sorted(label for label in form_labels(form) if label not in catalog)
+        for source, form in _forms().items()
+    }
     assert missing == {source: [] for source in PLATFORM_SOURCES}
 
 
 def test_the_labels_are_found_where_the_frontend_translates_them():
     labels = form_labels(_forms()["opencti"])
     # A type, a perspective named from a table, a list's title, a hint, a filter pair.
-    assert {"Donut", "Knowledge graph", "Data selection {n}", "Count the source of the relationships instead of their target.", "Entities"} <= labels
+    assert {
+        "Donut",
+        "Knowledge graph",
+        "Data selection {n}",
+        "Count the source of the relationships instead of their target.",
+        "Entities",
+    } <= labels
     # A field's mode or a value shown as it is is not a label.
     assert not labels & {"remove", "keep", "null", "created_at", "entity_type"}
 
@@ -81,7 +90,11 @@ def test_both_module_editors_pick_their_widget_type_on_tiles_with_icons():
     for source, form in _forms().items():
         if source == "opencrq":
             continue
-        picker = next(item for item in form["fields"][0]["fields"] if item.get("id") == "type") if form["fields"][0].get("kind") == "row" else None
+        picker = (
+            next(item for item in form["fields"][0]["fields"] if item.get("id") == "type")
+            if form["fields"][0].get("kind") == "row"
+            else None
+        )
         picker = picker or next(item for item in form["fields"] if item.get("id") == "type")
         assert picker["display"] == "tiles", source
         assert all(isinstance(option, dict) and option.get("icon") for option in picker["options"]), source
@@ -149,8 +162,14 @@ def _broken(change) -> dict:
         (lambda f: f["fields"][0]["fields"].append({"kind": "slider", "path": "x"}), "kind"),
         (lambda f: f["fields"][0]["fields"][1].update(when={"truthy": {"$eval": "x"}}), "unknown expression"),
         (lambda f: f["fields"][0]["fields"][1].update(when={"truthy": {"$source": "nowhere"}}), "unknown source"),
-        (lambda f: f["fields"][0]["fields"][1].update(default={"$template": "nowhere", "with": {}}), "unknown template"),
-        (lambda f: f["fields"][0]["fields"][0]["onChange"].append({"change": "nowhere", "value": 1}), "no top-level field"),
+        (
+            lambda f: f["fields"][0]["fields"][1].update(default={"$template": "nowhere", "with": {}}),
+            "unknown template",
+        ),
+        (
+            lambda f: f["fields"][0]["fields"][0]["onChange"].append({"change": "nowhere", "value": 1}),
+            "no top-level field",
+        ),
         (lambda f: f["fields"][0]["fields"][1].update(path="window days"), "dotted path"),
         (lambda f: f["fields"][0]["fields"][1].update(label=["Days"]), "label"),
         (lambda f: f["fields"][0]["fields"][1].update(when={"matches": [1, 2]}), "unknown condition"),

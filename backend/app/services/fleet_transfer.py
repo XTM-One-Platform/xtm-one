@@ -90,11 +90,7 @@ async def transfer_fleet(
 
     former_owner_id = fleet.user_id
     target_id = safe_uuid(new_owner_id)
-    if (
-        target_id is not None
-        and target_id != former_owner_id
-        and may_transfer_owner(actor, fleet, allow_owner=True)
-    ):
+    if target_id is not None and target_id != former_owner_id and may_transfer_owner(actor, fleet, allow_owner=True):
         # Before the owner moves: the slug is unique among the new owner's fleets.
         fleet.slug = await unique_fleet_slug(db, target_id, fleet.slug)
     moved = await apply_owner_transfer(
@@ -113,14 +109,18 @@ async def transfer_fleet(
     result = FleetTransferResult(transferred=True)
 
     members = (
-        await db.execute(
-            select(Agent)
-            .join(FleetMember, FleetMember.agent_id == Agent.id)
-            .where(FleetMember.fleet_id == fleet.id, FleetMember.role == FLEET_ROLE_MEMBER)
-            .order_by(Agent.name, Agent.id)
-            .with_for_update(of=Agent)
+        (
+            await db.execute(
+                select(Agent)
+                .join(FleetMember, FleetMember.agent_id == Agent.id)
+                .where(FleetMember.fleet_id == fleet.id, FleetMember.role == FLEET_ROLE_MEMBER)
+                .order_by(Agent.name, Agent.id)
+                .with_for_update(of=Agent)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     moved: list[Agent] = []
     for agent in members:
         movable = (

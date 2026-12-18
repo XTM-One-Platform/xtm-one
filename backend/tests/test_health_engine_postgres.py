@@ -66,7 +66,9 @@ async def test_a_failure_is_one_row_resolved_after_two_passes_and_reopened_on_re
 
 
 @pytest.mark.asyncio
-async def test_a_pending_failure_is_neither_scored_nor_open_and_a_pass_drops_it(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_pending_failure_is_neither_scored_nor_open_and_a_pass_drops_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """#958: one failing read is a pending row the score and the open counts never see."""
     monkeypatch.setattr(engine, "OPEN_AFTER_FAILS", 2)
     async with _temp_database("he_pending") as sessions, sessions() as db:

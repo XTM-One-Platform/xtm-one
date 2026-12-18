@@ -56,9 +56,13 @@ def _tools():
 @pytest.mark.asyncio
 async def test_a_range_spanning_two_commits_answers_two_clipped_lines():
     handlers, _ = _tools()
-    fake = FakeGraphQL([_range(1, 10, "aaaaaaaa11"), _range(11, 30, "bbbbbbbb22", login=None), _range(31, 40, "cccccccc33")])
+    fake = FakeGraphQL(
+        [_range(1, 10, "aaaaaaaa11"), _range(11, 30, "bbbbbbbb22", login=None), _range(31, 40, "cccccccc33")]
+    )
     with patch(_GH_GRAPHQL, new=fake):
-        result = await handlers["get_github_blame"](repo="acme/app", path="/src/a.py", ref="main", start_line=5, end_line=20)
+        result = await handlers["get_github_blame"](
+            repo="acme/app", path="/src/a.py", ref="main", start_line=5, end_line=20
+        )
 
     assert result.splitlines() == [
         "Blame of acme/app:src/a.py at c0ffee12, lines 5-20 of 40:",
@@ -101,7 +105,11 @@ async def test_a_window_beyond_the_cap_names_the_next_start_line():
     [
         (FakeGraphQL(oid=None), {"ref": "nope"}, "Error: ref 'nope' is not a commit of acme/app."),
         (FakeGraphQL([]), {}, "Error: no file 'a.py' at c0ffee12 in acme/app (or it is empty or binary)."),
-        (FakeGraphQL([_range(1, 3, "aaaaaaaa11")]), {"start_line": 9}, "Error: a.py has 3 lines at c0ffee12; line 9 is past its end."),
+        (
+            FakeGraphQL([_range(1, 3, "aaaaaaaa11")]),
+            {"start_line": 9},
+            "Error: a.py has 3 lines at c0ffee12; line 9 is past its end.",
+        ),
     ],
 )
 async def test_a_missing_ref_or_file_or_a_line_past_the_end_answers_one_error(fake, kwargs, expected):

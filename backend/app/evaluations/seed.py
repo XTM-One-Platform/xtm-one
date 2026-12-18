@@ -344,9 +344,7 @@ async def _sync_dataset(db: AsyncSession, seed: dict, owner_id: uuid.UUID | None
         # results are deleted explicitly, for this built-in dataset only.
         await db.execute(
             delete(EvaluationResult).where(
-                EvaluationResult.entry_id.in_(
-                    select(DatasetEntry.id).where(DatasetEntry.dataset_id == dataset.id)
-                )
+                EvaluationResult.entry_id.in_(select(DatasetEntry.id).where(DatasetEntry.dataset_id == dataset.id))
             )
         )
         await db.execute(delete(DatasetEntry).where(DatasetEntry.dataset_id == dataset.id))
@@ -368,9 +366,7 @@ async def _sync_dataset_documents(db: AsyncSession, dataset: Dataset, seed: dict
     """
     from app.services.file_storage import file_storage
 
-    declared = {
-        entry["position"]: entry["document"] for entry in seed.get("entries", []) if entry.get("document")
-    }
+    declared = {entry["position"]: entry["document"] for entry in seed.get("entries", []) if entry.get("document")}
     rendered = {position: await asyncio.to_thread(render_document, document) for position, document in declared.items()}
     entries = (await db.execute(select(DatasetEntry).where(DatasetEntry.dataset_id == dataset.id))).scalars().all()
     if rewritten:

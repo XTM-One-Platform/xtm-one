@@ -50,11 +50,7 @@ def _format_comment(obj: dict[str, Any]) -> str:
     attrs = attributes_of(obj)
     date = ts(attrs.get("date"))
     tags = attrs.get("tags")
-    tag_str = (
-        f" [{trunc(', '.join(str(t) for t in tags[:5]), 200)}]"
-        if isinstance(tags, list) and tags
-        else ""
-    )
+    tag_str = f" [{trunc(', '.join(str(t) for t in tags[:5]), 200)}]" if isinstance(tags, list) and tags else ""
     votes = attrs.get("votes")
     vote_str = ""
     if isinstance(votes, dict) and any(votes.values()):
@@ -65,9 +61,7 @@ def _format_comment(obj: dict[str, Any]) -> str:
     )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register comment + vote tools and return their definitions."""
 
     async def get_vt_comments(

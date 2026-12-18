@@ -47,8 +47,15 @@ _KINDS = {
     "software": "ENTITY_SOFTWARE",
     "indicator": "ENTITY_TYPE_INDICATOR",
 }
-_OBSERVABLES = {"ENTITY_IPV4_ADDR", "ENTITY_IPV6_ADDR", "ENTITY_DOMAIN_NAME", "ENTITY_URL",
-                "ENTITY_HASHED_OBSERVABLE_STIX_FILE", "ENTITY_EMAIL_ADDR", "ENTITY_SOFTWARE"}
+_OBSERVABLES = {
+    "ENTITY_IPV4_ADDR",
+    "ENTITY_IPV6_ADDR",
+    "ENTITY_DOMAIN_NAME",
+    "ENTITY_URL",
+    "ENTITY_HASHED_OBSERVABLE_STIX_FILE",
+    "ENTITY_EMAIL_ADDR",
+    "ENTITY_SOFTWARE",
+}
 #: Entity modules that declare relationships of their own, and their entity type.
 _MODULES = {
     "organization/organization.ts": "ENTITY_TYPE_IDENTITY_ORGANIZATION",
@@ -59,12 +66,18 @@ _MODULES = {
 
 def schema_pairs(src: Path) -> dict[tuple[str, str], set[str]]:
     text = (src / "database/stix.ts").read_text()
-    body = text[text.index("export const stixCoreRelationshipsMapping"):text.index("export const checkStixCoreRelationshipMapping")]
+    body = text[
+        text.index("export const stixCoreRelationshipsMapping") : text.index(
+            "export const checkStixCoreRelationshipMapping"
+        )
+    ]
     pairs: dict[tuple[str, str], set[str]] = {}
     for left, right, block in re.findall(r"\[`\$\{(\w+)\}_\$\{(\w+)\}`\]:\s*\[(.*?)\]", body, re.S):
         pairs.setdefault((left, right), set()).update(re.findall(r"name: RELATION_(\w+)", block))
     for module, left in _MODULES.items():
-        for verb, block in re.findall(r"name: RELATION_(\w+),\s*targets: \[(.*?)\]", (src / "modules" / module).read_text(), re.S):
+        for verb, block in re.findall(
+            r"name: RELATION_(\w+),\s*targets: \[(.*?)\]", (src / "modules" / module).read_text(), re.S
+        ):
             for right in re.findall(r"name: (\w+), type", block):
                 pairs.setdefault((left, right), set()).add(verb)
     return pairs
@@ -83,15 +96,19 @@ def main() -> None:
             if left in _OBSERVABLES:
                 verbs |= pairs.get(("ABSTRACT_STIX_CYBER_OBSERVABLE", right), set())
             allowed += [[left_kind, verb.lower().replace("_", "-"), right_kind] for verb in verbs]
-    commit = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    source = (f"OpenCTI-Platform/opencti@{commit}: opencti-platform/opencti-graphql/src/database/stix.ts "
-              "(stixCoreRelationshipsMapping) and the organization, channel and threatActorIndividual modules; "
-              "regenerate with backend/scripts/stix_opencti_relationship_schema.py")
+    commit = subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
+    source = (
+        f"OpenCTI-Platform/opencti@{commit}: opencti-platform/opencti-graphql/src/database/stix.ts "
+        "(stixCoreRelationshipsMapping) and the organization, channel and threatActorIndividual modules; "
+        "regenerate with backend/scripts/stix_opencti_relationship_schema.py"
+    )
     kinds = "threat-actor is Threat-Actor-Individual; file is StixFile; related-to and revoked-by are allowed between any two"
     lines = ",\n".join("  " + json.dumps(triple) for triple in sorted(allowed))
     out = Path(__file__).resolve().parents[1] / "tests/fixtures/extraction/opencti_relationship_schema.json"
     out.write_text(
-        "{\n" f' "source": {json.dumps(source)},\n "kinds": {json.dumps(kinds)},\n "allowed": [\n{lines}\n ]\n' "}\n"
+        f'{{\n "source": {json.dumps(source)},\n "kinds": {json.dumps(kinds)},\n "allowed": [\n{lines}\n ]\n}}\n'
     )
     print(f"{len(allowed)} relationships written to {out}")
 

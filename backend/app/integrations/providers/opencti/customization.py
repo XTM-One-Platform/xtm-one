@@ -169,9 +169,7 @@ def _flag(value: bool | None) -> object:
     return None if value is None else str(bool(value)).lower()
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
@@ -292,9 +290,7 @@ def register(
             if enforce_reference is not None:
                 edits.append({"key": "enforce_reference", "value": [enforce_reference]})
             if platform_entity_files_ref is not None:
-                edits.append(
-                    {"key": "platform_entity_files_ref", "value": [platform_entity_files_ref]}
-                )
+                edits.append({"key": "platform_entity_files_ref", "value": [platform_entity_files_ref]})
             if sync_workflow_status_by_name is not None:
                 # OpenCTI stores this setting from a string, as its own settings screen sends it.
                 edits.append(
@@ -308,9 +304,7 @@ def register(
                     json.loads(attributes_configuration)
                 except ValueError as exc:
                     return f"attributes_configuration must be valid JSON: {exc}"
-                edits.append(
-                    {"key": "attributes_configuration", "value": [attributes_configuration]}
-                )
+                edits.append({"key": "attributes_configuration", "value": [attributes_configuration]})
             if not edits:
                 return (
                     "Provide at least one of platform_hidden_type, enforce_reference, "
@@ -475,10 +469,7 @@ def register(
             for n in nodes:
                 cat = (n.get("category") or {}).get("key", "?")
                 bi = " [built-in]" if n.get("builtIn") else ""
-                lines.append(
-                    f"- {n.get('name')} ({cat}) usages={n.get('usages', 0)}{bi} "
-                    f"(id: {n.get('id')})"
-                )
+                lines.append(f"- {n.get('name')} ({cat}) usages={n.get('usages', 0)}{bi} (id: {n.get('id')})")
             return "\n".join(lines)
 
         if action == "get":
@@ -515,10 +506,7 @@ def register(
                 inp["aliases"] = aliases
             if order is not None:
                 inp["order"] = order
-            query = (
-                "mutation VocabAdd($input: VocabularyAddInput!) {"
-                "  vocabularyAdd(input: $input) { id name } }"
-            )
+            query = "mutation VocabAdd($input: VocabularyAddInput!) {  vocabularyAdd(input: $input) { id name } }"
             data, err = await _gql(query, {"input": inp})
             if err:
                 return err
@@ -557,9 +545,7 @@ def register(
                 return err
             return f"Deleted vocabulary {vocabulary_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
 
     # ── Status templates ───────────────────────────────────────────────
     async def manage_opencti_status_template(
@@ -595,9 +581,7 @@ def register(
                 "  statusTemplates(first: $first, search: $search, orderBy: name,"
                 "    orderMode: asc) { edges { node { id name color usages } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 500), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 500), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "statusTemplates")
@@ -605,37 +589,25 @@ def register(
                 return "No status templates found."
             lines = [f"Status templates ({len(nodes)}):"]
             for n in nodes:
-                lines.append(
-                    f"- {n.get('name')} ({n.get('color')}) usages={n.get('usages', 0)} "
-                    f"(id: {n.get('id')})"
-                )
+                lines.append(f"- {n.get('name')} ({n.get('color')}) usages={n.get('usages', 0)} (id: {n.get('id')})")
             return "\n".join(lines)
 
         if action == "get":
             if not template_id:
                 return "template_id is required for action 'get'."
-            query = (
-                "query StatusTemplate($id: String!) {"
-                "  statusTemplate(id: $id) { id name color usages } }"
-            )
+            query = "query StatusTemplate($id: String!) {  statusTemplate(id: $id) { id name color usages } }"
             data, err = await _gql(query, {"id": template_id})
             if err:
                 return err
             t = data.get("statusTemplate")
             if not t:
                 return f"Status template {template_id} not found."
-            return (
-                f"{t.get('name')} ({t.get('color')}) usages={t.get('usages', 0)} "
-                f"(id: {t.get('id')})"
-            )
+            return f"{t.get('name')} ({t.get('color')}) usages={t.get('usages', 0)} (id: {t.get('id')})"
 
         if action == "create":
             if not name or not color:
                 return "name and color (hex, e.g. #00b1ff) are required for 'create'."
-            query = (
-                "mutation StAdd($input: StatusTemplateAddInput!) {"
-                "  statusTemplateAdd(input: $input) { id name } }"
-            )
+            query = "mutation StAdd($input: StatusTemplateAddInput!) {  statusTemplateAdd(input: $input) { id name } }"
             data, err = await _gql(query, {"input": {"name": name, "color": color}})
             if err:
                 return err
@@ -670,14 +642,10 @@ def register(
                 return err
             return f"Deleted status template {template_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
 
     async def list_opencti_subtypes(search: str = "", limit: int = 200, type: str = "") -> str:
-        nodes, err = await fetch_type_workflows(
-            _gql, type_id=(type or "").strip(), search=search, limit=limit
-        )
+        nodes, err = await fetch_type_workflows(_gql, type_id=(type or "").strip(), search=search, limit=limit)
         if err:
             return err
         if not nodes:
@@ -739,9 +707,7 @@ def register(
                 "    decay_lifetime decay_revoke_score appliedIndicatorsCount"
                 "    built_in } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "decayRules")
@@ -802,15 +768,10 @@ def register(
                 "decay_lifetime": decay_lifetime if decay_lifetime is not None else 30,
                 "decay_pound": decay_pound if decay_pound is not None else 1.0,
                 "decay_points": decay_points,
-                "decay_revoke_score": (
-                    decay_revoke_score if decay_revoke_score is not None else 0
-                ),
+                "decay_revoke_score": (decay_revoke_score if decay_revoke_score is not None else 0),
                 "decay_filters": decay_filters or None,
             }
-            query = (
-                "mutation DecayAdd($input: DecayRuleAddInput!) {"
-                "  decayRuleAdd(input: $input) { id name } }"
-            )
+            query = "mutation DecayAdd($input: DecayRuleAddInput!) {  decayRuleAdd(input: $input) { id name } }"
             data, err = await _gql(query, {"input": inp})
             if err:
                 return err
@@ -842,9 +803,7 @@ def register(
             if decay_pound is not None:
                 edits.append({"key": "decay_pound", "value": [decay_pound]})
             if decay_revoke_score is not None:
-                edits.append(
-                    {"key": "decay_revoke_score", "value": [decay_revoke_score]}
-                )
+                edits.append({"key": "decay_revoke_score", "value": [decay_revoke_score]})
             if decay_points is not None:
                 edits.append({"key": "decay_points", "value": decay_points})
             if decay_filters:
@@ -873,9 +832,7 @@ def register(
                 return err
             return f"Deleted decay rule {decay_rule_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
 
     # ── Retention rules ────────────────────────────────────────────────
     async def manage_opencti_retention_rule(
@@ -918,9 +875,7 @@ def register(
                 "    orderMode: asc) { edges { node { id name scope max_retention"
                 "    retention_unit remaining_count last_execution_date } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "retentionRules")
@@ -984,10 +939,7 @@ def register(
                 "filters": filters or None,
             }
             if action == "check":
-                query = (
-                    "mutation RetentionCheck($input: RetentionRuleAddInput) {"
-                    "  retentionRuleCheck(input: $input) }"
-                )
+                query = "mutation RetentionCheck($input: RetentionRuleAddInput) {  retentionRuleCheck(input: $input) }"
                 data, err = await _gql(query, {"input": inp})
                 if err:
                     return err
@@ -996,8 +948,7 @@ def register(
                     "currently match (would eventually be deleted)."
                 )
             query = (
-                "mutation RetentionAdd($input: RetentionRuleAddInput!) {"
-                "  retentionRuleAdd(input: $input) { id name } }"
+                "mutation RetentionAdd($input: RetentionRuleAddInput!) {  retentionRuleAdd(input: $input) { id name } }"
             )
             data, err = await _gql(query, {"input": inp})
             if err:
@@ -1031,10 +982,7 @@ def register(
             if filters:
                 edits.append({"key": "filters", "value": [filters]})
             if not edits:
-                return (
-                    "Provide at least one field to update (name, max_retention, "
-                    "retention_unit, or filters)."
-                )
+                return "Provide at least one field to update (name, max_retention, retention_unit, or filters)."
             query = (
                 "mutation RetentionEdit($id: ID!, $input: [EditInput]!) {"
                 "  retentionRuleEdit(id: $id) { fieldPatch(input: $input) { id name } } }"
@@ -1047,19 +995,13 @@ def register(
         if action == "delete":
             if not retention_rule_id:
                 return "retention_rule_id is required for action 'delete'."
-            query = (
-                "mutation RetentionDelete($id: ID!) {"
-                "  retentionRuleEdit(id: $id) { delete } }"
-            )
+            query = "mutation RetentionDelete($id: ID!) {  retentionRuleEdit(id: $id) { delete } }"
             _, err = await _gql(query, {"id": retention_rule_id})
             if err:
                 return err
             return f"Deleted retention rule {retention_rule_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, check, "
-            "update, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, check, update, delete."
 
     # ── Exclusion lists ────────────────────────────────────────────────
     async def manage_opencti_exclusion_list(
@@ -1102,9 +1044,7 @@ def register(
                 "    orderMode: asc) { edges { node { id name enabled"
                 "    exclusion_list_entity_types exclusion_list_values_count } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "exclusionLists")
@@ -1147,10 +1087,7 @@ def register(
 
         if action == "create":
             if not name or not entity_types or not content:
-                return (
-                    "name, entity_types and content (one value per line) are required "
-                    "for action 'create'."
-                )
+                return "name, entity_types and content (one value per line) are required for action 'create'."
             query = (
                 "mutation ExclAdd($name: String!, $description: String,"
                 " $types: [String!]!, $file: Upload!) {"
@@ -1209,9 +1146,7 @@ def register(
                 return err
             return f"Deleted exclusion list {exclusion_list_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
 
     async def list_opencti_vocabulary(category: str = "", search: str = "", limit: int = 50) -> str:
         """Read open vocabulary entries, no write: the read path of an agent denied the CRUD tool."""
@@ -1246,14 +1181,23 @@ def register(
                         "enum": ["list", "get_by_type", "patch", *_STATUS_ACTIONS],
                     },
                     "target_type": {"type": "string", "description": "Entity type, e.g. Report, Malware, Incident."},
-                    "platform_hidden_type": {"type": "boolean", "description": "Hide this type from the platform (patch)."},
-                    "enforce_reference": {"type": "boolean", "description": "Require external references on update (patch)."},
+                    "platform_hidden_type": {
+                        "type": "boolean",
+                        "description": "Hide this type from the platform (patch).",
+                    },
+                    "enforce_reference": {
+                        "type": "boolean",
+                        "description": "Require external references on update (patch).",
+                    },
                     "platform_entity_files_ref": {"type": "boolean", "description": "Enable file references (patch)."},
                     "sync_workflow_status_by_name": {
                         "type": "boolean",
                         "description": "Stream sync name-matches incoming workflow statuses (patch).",
                     },
-                    "attributes_configuration": {"type": "string", "description": "Attributes configuration as a JSON string (patch)."},
+                    "attributes_configuration": {
+                        "type": "string",
+                        "description": "Attributes configuration as a JSON string (patch).",
+                    },
                     "limit": {"type": "integer", "default": 100},
                     "template_id": {"type": "string", "description": "Status template id (add_status, update_status)."},
                     "status_id": {"type": "string", "description": "Per-type Status id from get_by_type."},
@@ -1278,7 +1222,10 @@ def register(
                 "properties": {
                     "action": {"type": "string", "enum": ["list", "get", "create", "update", "delete"]},
                     "vocabulary_id": {"type": "string"},
-                    "category": {"type": "string", "description": "Vocabulary category, e.g. report_types_ov, incident_type_ov."},
+                    "category": {
+                        "type": "string",
+                        "description": "Vocabulary category, e.g. report_types_ov, incident_type_ov.",
+                    },
                     "name": {"type": "string"},
                     "description": {"type": "string"},
                     "aliases": {"type": "array", "items": {"type": "string"}},
@@ -1375,8 +1322,15 @@ def register(
                     "active": {"type": "boolean", "description": "Whether the rule is active (create default true)."},
                     "decay_lifetime": {"type": "integer", "description": "Lifetime in days (create default 30)."},
                     "decay_pound": {"type": "number", "description": "Decay curve factor (create default 1.0)."},
-                    "decay_points": {"type": "array", "items": {"type": "integer"}, "description": "Reaction score points."},
-                    "decay_revoke_score": {"type": "integer", "description": "Score at which indicators are revoked (create default 0)."},
+                    "decay_points": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Reaction score points.",
+                    },
+                    "decay_revoke_score": {
+                        "type": "integer",
+                        "description": "Score at which indicators are revoked (create default 0).",
+                    },
                     "decay_filters": {"type": "string", "description": "Scope filters as a JSON string."},
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 50},
@@ -1405,9 +1359,20 @@ def register(
                     "action": {"type": "string", "enum": ["list", "get", "create", "check", "update", "delete"]},
                     "retention_rule_id": {"type": "string"},
                     "name": {"type": "string"},
-                    "max_retention": {"type": "integer", "description": "Keep elements for this many units, min 1 (create default 1)."},
-                    "retention_unit": {"type": "string", "enum": ["minutes", "hours", "days"], "description": "Retention time unit (create default days)."},
-                    "scope": {"type": "string", "enum": ["knowledge", "file", "workbench", "history", "activity"], "default": "knowledge"},
+                    "max_retention": {
+                        "type": "integer",
+                        "description": "Keep elements for this many units, min 1 (create default 1).",
+                    },
+                    "retention_unit": {
+                        "type": "string",
+                        "enum": ["minutes", "hours", "days"],
+                        "description": "Retention time unit (create default days).",
+                    },
+                    "scope": {
+                        "type": "string",
+                        "enum": ["knowledge", "file", "workbench", "history", "activity"],
+                        "default": "knowledge",
+                    },
                     "filters": {"type": "string", "description": "JSON string of a FilterGroup."},
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 50},
@@ -1433,7 +1398,11 @@ def register(
                     "exclusion_list_id": {"type": "string"},
                     "name": {"type": "string"},
                     "description": {"type": "string"},
-                    "entity_types": {"type": "array", "items": {"type": "string"}, "description": "STIX types the list applies to (create)."},
+                    "entity_types": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "STIX types the list applies to (create).",
+                    },
                     "content": {"type": "string", "description": "List values, one per line (create)."},
                     "enabled": {"type": "boolean", "description": "Enable/disable the list (update)."},
                     "search": {"type": "string"},

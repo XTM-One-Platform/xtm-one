@@ -201,8 +201,6 @@ class TrainingComponent(Base):
     last_install_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     running_job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # Off: this runner is updated only on a click.
-    auto_update: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=sa.true()
-    )
+    auto_update: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa.true())
     reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

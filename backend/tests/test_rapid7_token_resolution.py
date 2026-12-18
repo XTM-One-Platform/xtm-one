@@ -81,9 +81,7 @@ def _resolve(monkeypatch):
         if extra is None:
             integ = _FakeIntegration(extra_config_enc=None)
         else:
-            monkeypatch.setattr(
-                integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e)
-            )
+            monkeypatch.setattr(integration_tools, "decrypt_json", lambda _blob, _e=extra: dict(_e))
             # extra_config is read through the vault resolver (#6080), which decrypts in app.core.security.
             monkeypatch.setattr("app.core.security.decrypt_json", integration_tools.decrypt_json)
             integ = _FakeIntegration(extra_config_enc=b"blob")
@@ -118,9 +116,7 @@ async def test_base_url_whitespace_is_normalized(_resolve):
 
 
 @pytest.mark.asyncio
-async def test_missing_extra_config_preserves_delimiter_without_warning(
-    _resolve, caplog
-):
+async def test_missing_extra_config_preserves_delimiter_without_warning(_resolve, caplog):
     with caplog.at_level(logging.WARNING, logger="app.services.integration_tools"):
         token = await _resolve(None)
     assert token == f"||{_API_KEY}"

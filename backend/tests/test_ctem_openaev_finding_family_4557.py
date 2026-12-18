@@ -156,7 +156,10 @@ def test_real_tls_pqc_values_of_two_hosts_and_two_certificates_share_one_family(
 @pytest.mark.parametrize(
     ("value", "family"),
     [
-        ("a.example.com:443: classical key exchange only [TLS-PQC-CLASSICAL-KEY-EXCHANGE]", "TLS-PQC-CLASSICAL-KEY-EXCHANGE"),
+        (
+            "a.example.com:443: classical key exchange only [TLS-PQC-CLASSICAL-KEY-EXCHANGE]",
+            "TLS-PQC-CLASSICAL-KEY-EXCHANGE",
+        ),
         ("b.example.com:443: tls-pqc-classical-key-exchange on X25519", "TLS-PQC-CLASSICAL-KEY-EXCHANGE"),
         ("[key below transition floor]", "[key below transition floor]"),
         ("weak cipher suite offered", "weak cipher suite offered"),

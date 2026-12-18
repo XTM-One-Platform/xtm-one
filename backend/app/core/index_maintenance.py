@@ -93,12 +93,7 @@ def deferred_model_indexes() -> list[Index]:
     """Every model-declared index whose build is deferred to post-startup."""
     from app.core.database import Base
 
-    return [
-        index
-        for table in Base.metadata.sorted_tables
-        for index in table.indexes
-        if is_deferred_index(index)
-    ]
+    return [index for table in Base.metadata.sorted_tables for index in table.indexes if is_deferred_index(index)]
 
 
 def is_duplicate_index_error(exc: BaseException) -> bool:
@@ -143,9 +138,7 @@ def is_duplicate_index_error(exc: BaseException) -> bool:
             code = getattr(obj, attr, None)
             if code == "42P07":
                 return True
-            if code == "23505" and (
-                "pg_class" in str(obj).lower() or "pg_class" in text_blob
-            ):
+            if code == "23505" and ("pg_class" in str(obj).lower() or "pg_class" in text_blob):
                 return True
     return "pg_class_relname_nsp_index" in text_blob or "42p07" in text_blob
 
@@ -365,9 +358,6 @@ def reconcile_model_indexes(conn: Connection) -> list[str]:
     from app.core.database import Base
 
     all_indexes: list[Index] = [
-        index
-        for table in Base.metadata.sorted_tables
-        for index in table.indexes
-        if not is_deferred_index(index)
+        index for table in Base.metadata.sorted_tables for index in table.indexes if not is_deferred_index(index)
     ]
     return reconcile_indexes(conn, all_indexes)

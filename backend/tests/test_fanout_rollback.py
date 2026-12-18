@@ -98,9 +98,7 @@ async def test_fanout_rolls_back_and_continues_on_per_user_failure(monkeypatch):
     assignment = SimpleNamespace(id=uuid.uuid4(), name="exposure-briefing")
     agent = SimpleNamespace(name="ctem-agent")
 
-    triggered = await autonomous._fanout_assignment_to_users(
-        db, assignment, agent, datetime.now(UTC), "0 9 1 * *"
-    )
+    triggered = await autonomous._fanout_assignment_to_users(db, assignment, agent, datetime.now(UTC), "0 9 1 * *")
 
     # The failed user is rolled back so the poisoned txn can't cascade...
     assert db.rollbacks == 1
@@ -123,9 +121,7 @@ async def test_fanout_no_rollback_when_all_users_succeed(monkeypatch):
     assignment = SimpleNamespace(id=uuid.uuid4(), name="exposure-briefing")
     agent = SimpleNamespace(name="ctem-agent")
 
-    triggered = await autonomous._fanout_assignment_to_users(
-        db, assignment, agent, datetime.now(UTC), "0 9 1 * *"
-    )
+    triggered = await autonomous._fanout_assignment_to_users(db, assignment, agent, datetime.now(UTC), "0 9 1 * *")
 
     assert db.rollbacks == 0
     assert triggered == 2

@@ -79,4 +79,7 @@ def test_the_capture_line_says_the_layers_kept_and_the_page_drawing():
 
 def test_a_take_kept_before_slice_9_says_neither_part():
     cost = {"page": 46.0, "copied": 20.0, "encoded": 16.0, "encoding": 640.0, "bytes": 16 * 200 * 1024}
-    assert canvas_alone.cost_words(cost) == "copies cost the page 2.3 ms, the encoders 40 ms, 200 KB each (20 drawn, 16 encoded)"
+    assert (
+        canvas_alone.cost_words(cost)
+        == "copies cost the page 2.3 ms, the encoders 40 ms, 200 KB each (20 drawn, 16 encoded)"
+    )

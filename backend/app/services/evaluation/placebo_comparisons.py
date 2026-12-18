@@ -147,7 +147,9 @@ def _key(run: EvaluationRun) -> str:
 
 
 def _placebo_names(run: EvaluationRun) -> frozenset[str]:
-    return frozenset(str(element.get("name", "")).casefold() for element in (run.placebo_snapshot or {}).get("elements") or [])
+    return frozenset(
+        str(element.get("name", "")).casefold() for element in (run.placebo_snapshot or {}).get("elements") or []
+    )
 
 
 async def comparison_cells(
@@ -155,11 +157,7 @@ async def comparison_cells(
 ) -> list[Cell]:
     """One cell per agent x model x target, each arm's counted results by entry."""
     runs = list(
-        (
-            await db.execute(
-                select(EvaluationRun).where(EvaluationRun.placebo_comparison_id == comparison.id)
-            )
-        ).scalars()
+        (await db.execute(select(EvaluationRun).where(EvaluationRun.placebo_comparison_id == comparison.id))).scalars()
     )
     if not runs:
         return []
@@ -260,9 +258,7 @@ async def comparison_cells(
         loads = (agent_id, model_id, target_key)
         real_opens = (lambda _run, names=skill_loads.get(loads): names) if loads in skill_loads else None
         warnings = {
-            str(warning)
-            for run in placebo_runs
-            for warning in (run.placebo_snapshot or {}).get("warnings") or ()
+            str(warning) for run in placebo_runs for warning in (run.placebo_snapshot or {}).get("warnings") or ()
         }
         cells.append(
             Cell(
@@ -282,9 +278,7 @@ async def comparison_cells(
     return cells
 
 
-async def comparison_results(
-    db: AsyncSession, comparison: EvaluationPlaceboComparison, evaluation: Evaluation
-) -> dict:
+async def comparison_results(db: AsyncSession, comparison: EvaluationPlaceboComparison, evaluation: Evaluation) -> dict:
     """The comparison's statistics (FR-23 to FR-27), the bootstrap run off the event loop."""
     from app.services.evaluation.metric_package.catalog import DEFAULT_QUALITY_KEYS
 
@@ -310,9 +304,7 @@ async def settle_placebo_comparisons(db: AsyncSession, comparison_ids: Iterable[
         if comparison is None or comparison.status in SETTLED_STATUSES:
             continue
         statuses = (
-            await db.execute(
-                select(EvaluationRun.status).where(EvaluationRun.placebo_comparison_id == comparison_id)
-            )
+            await db.execute(select(EvaluationRun.status).where(EvaluationRun.placebo_comparison_id == comparison_id))
         ).scalars()
         settled = settled_status(statuses)
         if settled is None:
@@ -345,13 +337,17 @@ async def settle_placebo_comparisons(db: AsyncSession, comparison_ids: Iterable[
 async def settle_finished_comparisons(db: AsyncSession, evaluation_id: uuid.UUID) -> None:
     """Settle the evaluation's running comparisons whose runs have all finished."""
     running = (
-        await db.execute(
-            select(EvaluationPlaceboComparison.id).where(
-                EvaluationPlaceboComparison.evaluation_id == evaluation_id,
-                EvaluationPlaceboComparison.status.notin_(SETTLED_STATUSES),
+        (
+            await db.execute(
+                select(EvaluationPlaceboComparison.id).where(
+                    EvaluationPlaceboComparison.evaluation_id == evaluation_id,
+                    EvaluationPlaceboComparison.status.notin_(SETTLED_STATUSES),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if running:
         await settle_placebo_comparisons(db, running)
 
@@ -362,12 +358,16 @@ async def settle_comparisons_of_runs(db: AsyncSession, run_ids: Iterable[str | u
     if not ids:
         return
     comparison_ids = (
-        await db.execute(
-            select(EvaluationRun.placebo_comparison_id)
-            .where(EvaluationRun.id.in_(ids), EvaluationRun.placebo_comparison_id.isnot(None))
-            .distinct()
+        (
+            await db.execute(
+                select(EvaluationRun.placebo_comparison_id)
+                .where(EvaluationRun.id.in_(ids), EvaluationRun.placebo_comparison_id.isnot(None))
+                .distinct()
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if comparison_ids:
         await settle_placebo_comparisons(db, comparison_ids)
 
@@ -430,8 +430,6 @@ async def comparison_responses(
                     "rows": [row for row in response["results"]["rows"] if row["agent_id"] in shown],
                 }
             response["warnings"] = [
-                warning
-                for warning in response["warnings"]
-                if "agent_id" not in warning or warning["agent_id"] in shown
+                warning for warning in response["warnings"] if "agent_id" not in warning or warning["agent_id"] in shown
             ]
     return responses

@@ -165,6 +165,7 @@ def resumed_after(execution: OrchestrationExecution) -> str | None:
     why = expiry["why"]
     return f"{worker_presence.resumed_after(record.get('version'))}: {why[:1].lower()}{why[1:]}"
 
+
 #: A rate-limited job the provider named no wait for is asked again after this long, doubling ...
 RATE_LIMIT_FIRST_WAIT_SECONDS = 10.0
 #: ... up to this: the limits that refuse a generation are counted per minute.
@@ -599,7 +600,9 @@ UNCLAIMED_REQUEUES_KEY = "unclaimed_requeues"
 #: past it, it fails saying it never started and whether a worker served the lane.
 MAX_UNCLAIMED_REQUEUES = 3
 #: What a take back in the lane after its deadline caught it unclaimed says while it waits.
-TAKE_UNCLAIMED_REQUEUED_STAGE = "No worker took it before its deadline: first in the lane again with a whole take's time"
+TAKE_UNCLAIMED_REQUEUED_STAGE = (
+    "No worker took it before its deadline: first in the lane again with a whole take's time"
+)
 
 
 def never_claimed(execution: OrchestrationExecution) -> bool:
@@ -640,7 +643,9 @@ async def requeue_unclaimed_after_deadline(execution: OrchestrationExecution) ->
     unserved = None
     with contextlib.suppress(Exception):
         unserved = await recording_lane.unserved_words()
-    served = f"no worker took recordings: {unserved}" if unserved else "a recording worker was present but did not take it"
+    served = (
+        f"no worker took recordings: {unserved}" if unserved else "a recording worker was present but did not take it"
+    )
     if count >= MAX_UNCLAIMED_REQUEUES:
         execution.last_error = (
             f"Deadline exceeded before it started: no worker took it in the recording lane, back in the lane "
@@ -648,7 +653,12 @@ async def requeue_unclaimed_after_deadline(execution: OrchestrationExecution) ->
         )[:2000]
         return False
     if not await jobs.mark_if_open(
-        "take", str(take_id), status=JOB_PENDING, started_at=None, progress_at=None, progress=0,
+        "take",
+        str(take_id),
+        status=JOB_PENDING,
+        started_at=None,
+        progress_at=None,
+        progress=0,
         stage=TAKE_UNCLAIMED_REQUEUED_STAGE,
     ):
         return False
@@ -754,7 +764,9 @@ class VideoRenderAdapter(_VideoStudioAdapter):
             await ctx.db.commit()
             payload = execution.payload or {}
             row = await render_ranges.find(
-                str(payload.get("render_id")), str(payload.get(render_ranges.DIGEST_KEY)), int(payload[render_ranges.RANGE_KEY])
+                str(payload.get("render_id")),
+                str(payload.get(render_ranges.DIGEST_KEY)),
+                int(payload[render_ranges.RANGE_KEY]),
             )
             if row is not None:
                 await render_ranges.fail_open(row.id, execution.last_error or "Its execution was given up on.")
@@ -1031,7 +1043,9 @@ class VideoPreviewAdapter(VideoRenderAdapter):
         waited, since = memory_waited(execution)
         earlier_why = payload.get(MEMORY_WHY_KEY) if waited > 0 else None
         route = preview_routing.route_of(payload, ctx.worker_id)
-        note = preview_routing.admission_note(route, worker=ctx.worker_id, waited=waited, why=earlier_why, pages=size.pages)
+        note = preview_routing.admission_note(
+            route, worker=ctx.worker_id, waited=waited, why=earlier_why, pages=size.pages
+        )
         why = render_process.admit_preview(job_id, size, note=note)
         if why is not None:
             await ctx.db.commit()
@@ -1047,7 +1061,12 @@ class VideoPreviewAdapter(VideoRenderAdapter):
                     delay_seconds=0.0,
                     adapter_state=preview_routing.ROUTED_STATE,
                     payload_update={
-                        preview_routing.ROUTE_KEY: {"from": ctx.worker_id, "to": there.worker, "why": why, "tried": tried}
+                        preview_routing.ROUTE_KEY: {
+                            "from": ctx.worker_id,
+                            "to": there.worker,
+                            "why": why,
+                            "tried": tried,
+                        }
                     },
                     place="keep",
                     claim_for=(there.worker, preview_routing.ROUTE_HOLD_SECONDS),
@@ -1069,14 +1088,18 @@ class VideoPreviewAdapter(VideoRenderAdapter):
             try:
                 await render_preflight.record_preview_infra(ctx.db, job_id, advice)
             except Exception as exc:  # advice: never what decides the preview
-                logger.warning("Video preview %s: its sizing advice was not recorded: %s", job_id, format_exception_message(exc))
+                logger.warning(
+                    "Video preview %s: its sizing advice was not recorded: %s", job_id, format_exception_message(exc)
+                )
         try:
             # It waited behind other videos' previews on a lane of one worker: what a second preview worker gives.
             lane = await preview_lane.lane_advice(ctx.db, execution, await preview_routing.lane_workers())
             if lane is not None:
                 await render_preflight.record_preview_infra(ctx.db, job_id, lane)
         except Exception as exc:  # advice: never what decides the preview
-            logger.warning("Video preview %s: its lane advice was not recorded: %s", job_id, format_exception_message(exc))
+            logger.warning(
+                "Video preview %s: its lane advice was not recorded: %s", job_id, format_exception_message(exc)
+            )
         await preview_routing.publish(ctx.worker_id, force=True)
         try:
             return await super().execute(ctx, execution)
@@ -1094,7 +1117,9 @@ async def _hand_back(execution_id, worker_id: str) -> None:
 
     hand = await incoming_hand(worker_id)
     # No worker of the incoming release yet: kept from this release's workers, which the same rollout stops next.
-    held_from = (str(settings.app_version), HANDBACK_OUTGOING_HOLD_SECONDS) if hand is None and settings.app_version else None
+    held_from = (
+        (str(settings.app_version), HANDBACK_OUTGOING_HOLD_SECONDS) if hand is None and settings.app_version else None
+    )
     try:
         async with async_session() as db:
             await defer(
@@ -1166,9 +1191,7 @@ class VideoStudioWakeSweepAdapter(OrchestrationAdapter):
         try:
             await wake.sweep_lost_wakes()
         except Exception as exc:
-            logger.warning(
-                "The Video Studio wake sweep failed: %s", format_exception_message(exc), exc_info=True
-            )
+            logger.warning("The Video Studio wake sweep failed: %s", format_exception_message(exc), exc_info=True)
 
 
 class VideoFigureStillsAdapter(OrchestrationAdapter):

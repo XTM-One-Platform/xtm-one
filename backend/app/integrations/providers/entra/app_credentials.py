@@ -131,7 +131,9 @@ async def add_secret(
         "post",
         f"/applications/{app.object_id}/addPassword",
         "add a client secret",
-        json={"passwordCredential": {"displayName": display_name, "endDateTime": end.isoformat().replace("+00:00", "Z")}},
+        json={
+            "passwordCredential": {"displayName": display_name, "endDateTime": end.isoformat().replace("+00:00", "Z")}
+        },
         expected_statuses={403, 404},
     )
     if err or resp is None:

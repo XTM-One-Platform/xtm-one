@@ -115,9 +115,15 @@ def _gt_spans(document: dict) -> tuple[list[dict], list[tuple]]:
         rel_count[relation["from_id"]] += 1
         rel_count[relation["to_id"]] += 1
     spans = [
-        {"start": e["start_offset"], "end": e["end_offset"], "label": _class(label_kind(e["label"])),
-         "relations": rel_count[e["id"]], "id": e["id"]}
-        for e in document["entities"] if label_kind(e["label"])
+        {
+            "start": e["start_offset"],
+            "end": e["end_offset"],
+            "label": _class(label_kind(e["label"])),
+            "relations": rel_count[e["id"]],
+            "id": e["id"],
+        }
+        for e in document["entities"]
+        if label_kind(e["label"])
     ]
     kept = {s["id"] for s in _resolve_overlaps(spans)}
     relations = []
@@ -125,9 +131,13 @@ def _gt_spans(document: dict) -> tuple[list[dict], list[tuple]]:
         s, t = entities.get(relation["from_id"]), entities.get(relation["to_id"])
         if not s or not t or s["id"] not in kept or t["id"] not in kept:
             continue
-        relations.append(((s["start_offset"], s["end_offset"], _class(label_kind(s["label"]))),
-                          relation["type"].lower(),
-                          (t["start_offset"], t["end_offset"], _class(label_kind(t["label"])))))
+        relations.append(
+            (
+                (s["start_offset"], s["end_offset"], _class(label_kind(s["label"]))),
+                relation["type"].lower(),
+                (t["start_offset"], t["end_offset"], _class(label_kind(t["label"]))),
+            )
+        )
     return [s for s in spans if s["id"] in kept], relations
 
 
@@ -138,7 +148,8 @@ def _pred_spans(result) -> tuple[list[dict], list[tuple]]:
         rel_count[relation.target] += 1
     spans = [
         {"start": s, "end": e, "label": _class(obj.kind), "relations": rel_count[obj.ref], "ref": obj.ref}
-        for obj in result.objects for s, e in obj.spans
+        for obj in result.objects
+        for s, e in obj.spans
     ]
     kept = _resolve_overlaps(spans)
     kept_by_ref: dict = defaultdict(list)
@@ -150,8 +161,10 @@ def _pred_spans(result) -> tuple[list[dict], list[tuple]]:
         if not sources or not targets:
             continue
         # A span metric needs one mention pair: the closest, as the research pipeline chose.
-        s, t = min(((s, t) for s in sources for t in targets),
-                   key=lambda p: min(abs(p[0]["end"] - p[1]["start"]), abs(p[0]["start"] - p[1]["end"])))
+        s, t = min(
+            ((s, t) for s in sources for t in targets),
+            key=lambda p: min(abs(p[0]["end"] - p[1]["start"]), abs(p[0]["start"] - p[1]["end"])),
+        )
         relations.append(((s["start"], s["end"], s["label"]), relation.type, (t["start"], t["end"], t["label"])))
     return kept, relations
 
@@ -184,12 +197,16 @@ def span_metrics(document: dict, result) -> dict:
     return {
         "ner_strict": _prf(strict, len(pred_set) - strict, len(gt_set) - strict),
         "ner_type": _prf(type_tp, len(pred) - type_tp, len(gt) - type_tp),
-        "ner_within_exact": {"precision": within_p / len(pred) if pred else 0.0,
-                             "recall": within / len(gt) if gt else 0.0},
-        "re_strict_strict": _prf(len(gt_rel_set & pred_rel_set), len(pred_rel_set - gt_rel_set),
-                                 len(gt_rel_set - pred_rel_set)),
-        "re_set_strict_strict": _prf(len(gt_surface & pred_surface), len(pred_surface - gt_surface),
-                                     len(gt_surface - pred_surface)),
+        "ner_within_exact": {
+            "precision": within_p / len(pred) if pred else 0.0,
+            "recall": within / len(gt) if gt else 0.0,
+        },
+        "re_strict_strict": _prf(
+            len(gt_rel_set & pred_rel_set), len(pred_rel_set - gt_rel_set), len(gt_rel_set - pred_rel_set)
+        ),
+        "re_set_strict_strict": _prf(
+            len(gt_surface & pred_surface), len(pred_surface - gt_surface), len(gt_surface - pred_surface)
+        ),
     }
 
 
@@ -241,8 +258,11 @@ def stage_metrics(reference: dict, result, args: argparse.Namespace | None = Non
         # Under the run's own profile, so each stage reads like the headline numbers.
         scored_reference, scored_bundle = scored(reference, bundle, args) if args is not None else (reference, bundle)
         scores = stix_metrics(scored_reference, scored_bundle)
-        keep = ("stix.entity_prf.aligned",) if not relations else (
-            "stix.entity_prf.aligned", "stix.relationship_prf.aligned")
+        keep = (
+            ("stix.entity_prf.aligned",)
+            if not relations
+            else ("stix.entity_prf.aligned", "stix.relationship_prf.aligned")
+        )
         out[stage] = {
             key: {k: scores[key].get(k) for k in ("precision", "recall", "f1", "tp", "fp", "fn")} for key in keep
         }
@@ -281,7 +301,8 @@ def summarize(docs: list[dict]) -> dict:
             # out of the averages and counted.
             f1s = [
                 d[section][key]["f1"] if section == "span" else d[section][key]["f1"] / 100.0
-                for d in docs if d[section][key].get("f1") is not None
+                for d in docs
+                if d[section][key].get("f1") is not None
             ]
             if section == "stix":
                 micro = _micro([{"stix": {key: d["stix"][key]}} for d in docs], "stix", key)
@@ -335,7 +356,9 @@ def split_aliases(bundle: dict) -> dict:
         for i, source in enumerate(sources):
             for j, target in enumerate(targets):
                 if i or j:
-                    extra.append({**rel, "id": f"{rel['id']}-alias-{i}-{j}", "source_ref": source, "target_ref": target})
+                    extra.append(
+                        {**rel, "id": f"{rel['id']}-alias-{i}-{j}", "source_ref": source, "target_ref": target}
+                    )
     return {**bundle, "objects": objects + extra}
 
 
@@ -345,10 +368,14 @@ def without_sectors(bundle: dict) -> dict:
     sectors = {
         o["id"] for o in bundle.get("objects", []) if o.get("type") == "identity" and o.get("identity_class") == "class"
     }
-    return {**bundle, "objects": [
-        o for o in bundle.get("objects", [])
-        if o.get("id") not in sectors and o.get("source_ref") not in sectors and o.get("target_ref") not in sectors
-    ]}
+    return {
+        **bundle,
+        "objects": [
+            o
+            for o in bundle.get("objects", [])
+            if o.get("id") not in sectors and o.get("source_ref") not in sectors and o.get("target_ref") not in sectors
+        ],
+    }
 
 
 def _signature(objects: dict[str, dict], relationship: dict) -> tuple[str, str, str]:
@@ -396,10 +423,14 @@ def profiled(reference: dict, prediction: dict, args: argparse.Namespace) -> tup
     prediction = {**prediction, "objects": [o for o in prediction.get("objects", []) if isinstance(o, dict)]}
     floor = getattr(args, "min_confidence", 0)
     if floor:
-        prediction = {**prediction, "objects": [
-            o for o in prediction.get("objects", [])
-            if o.get("type") != "relationship" or int(o.get("confidence", 100)) >= floor
-        ]}
+        prediction = {
+            **prediction,
+            "objects": [
+                o
+                for o in prediction.get("objects", [])
+                if o.get("type") != "relationship" or int(o.get("confidence", 100)) >= floor
+            ],
+        }
     if args.no_sectors:
         reference, prediction = without_sectors(reference), without_sectors(prediction)
     if getattr(args, "alias_split", False):
@@ -437,7 +468,8 @@ def coarse(bundle: dict, relations: frozenset[str] = _CORE_RELATIONS) -> dict:
 
     # An indicator based on an observable of the bundle is scored as that observable.
     based_on = {
-        o.get("source_ref") for o in bundle.get("objects", [])
+        o.get("source_ref")
+        for o in bundle.get("objects", [])
         if o.get("type") == "relationship" and o.get("relationship_type") == "based-on"
     }
     objects = []
@@ -446,8 +478,12 @@ def coarse(bundle: dict, relations: frozenset[str] = _CORE_RELATIONS) -> dict:
         kind = obj.get("type")
         if kind in ("report", "course-of-action", "marking-definition", "note", "grouping"):
             continue
-        if kind == "relationship" and str(obj.get("relationship_type", "")).lower() not in relations and not (
-            obj.get("relationship_type") == "based-on" and str(obj.get("source_ref", "")).startswith("indicator--")
+        if (
+            kind == "relationship"
+            and str(obj.get("relationship_type", "")).lower() not in relations
+            and not (
+                obj.get("relationship_type") == "based-on" and str(obj.get("source_ref", "")).startswith("indicator--")
+            )
         ):
             # An indicator's based-on is kept whatever is scored: the metric reads it to fold
             # the indicator into its observable and never scores it as a relationship.
@@ -465,9 +501,16 @@ def coarse(bundle: dict, relations: frozenset[str] = _CORE_RELATIONS) -> dict:
             if not found:
                 continue
             match = found[0]
-            obj = {"type": "file", "id": obj["id"], "hashes": {"SHA-256": match.value}} if match.kind == "sha256" else (
-                {"type": match.kind if match.kind != "file-name" else "file", "id": obj["id"],
-                 **({"name": match.value} if match.kind == "file-name" else {"value": match.value})}
+            obj = (
+                {"type": "file", "id": obj["id"], "hashes": {"SHA-256": match.value}}
+                if match.kind == "sha256"
+                else (
+                    {
+                        "type": match.kind if match.kind != "file-name" else "file",
+                        "id": obj["id"],
+                        **({"name": match.value} if match.kind == "file-name" else {"value": match.value}),
+                    }
+                )
             )
         objects.append(obj)
     return {**bundle, "objects": objects}
@@ -497,8 +540,16 @@ async def run_pipeline(document: dict, llm: object, args: argparse.Namespace, op
     embed = None
     if getattr(args, "technique_retrieval_k", 0):
         embed = _openai_embed(args.embedding_model)
-    result = await extract_stix(document["text"], call, usage=usage, document_name=f"doc {document.get('id')}",
-                                options=options, knowledge=knowledge, techniques=techniques, embed=embed)
+    result = await extract_stix(
+        document["text"],
+        call,
+        usage=usage,
+        document_name=f"doc {document.get('id')}",
+        options=options,
+        knowledge=knowledge,
+        techniques=techniques,
+        embed=embed,
+    )
     return result.bundle, usage.as_dict(), result
 
 
@@ -516,7 +567,9 @@ def _openai_embed(model: str):
         async def embed(texts: list[str]) -> list[list[float]] | None:
             vectors: list[list[float]] = []
             for start in range(0, len(texts), 256):
-                answer = await client.embeddings.create(model=model, input=[t[:8000] or " " for t in texts[start:start + 256]])
+                answer = await client.embeddings.create(
+                    model=model, input=[t[:8000] or " " for t in texts[start : start + 256]]
+                )
                 vectors += [d.embedding for d in answer.data]
             return vectors
 
@@ -591,22 +644,32 @@ async def run_harvester(document: dict, llm: object, args: argparse.Namespace):
     if not document["text"].strip():  # a passage with no text (a source that could not be fetched): nothing to send
         return {"type": "bundle", "objects": []}, {"calls": 0, "input_tokens": 0, "output_tokens": 0}, None
     seed = Path(__file__).resolve().parents[1] / "app" / "agents" / "seed_data"
-    system = (seed / "agent_persona" / "cti-stix-harvester.md").read_text() + "\n\n" + (
-        seed / "skill_content" / "opencti-stix-bundle-construction.md").read_text()
+    system = (
+        (seed / "agent_persona" / "cti-stix-harvester.md").read_text()
+        + "\n\n"
+        + (seed / "skill_content" / "opencti-stix-bundle-construction.md").read_text()
+    )
     # JSON mode is OpenAI's; other providers answer JSON from the skill's instructions and
     # the answer is parsed the same way.
     hints = {"structured_output": {"type": "json_object"}} if args.provider == "openai" else {}
     response = await llm.chat(
         [ChatMessage(role="system", content=system), ChatMessage(role="user", content=document["text"])],
-        model=args.model, temperature=0.0, max_tokens=32_000, **hints,
+        model=args.model,
+        temperature=0.0,
+        max_tokens=32_000,
+        **hints,
     )
     bundle, _ = validate_and_parse(response.content or "", {"type": "object"})
     usage = response.usage or {}
-    return (bundle if isinstance(bundle, dict) else {"type": "bundle", "objects": []}), {
-        "calls": 1,
-        "input_tokens": int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
-        "output_tokens": int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
-    }, None
+    return (
+        (bundle if isinstance(bundle, dict) else {"type": "bundle", "objects": []}),
+        {
+            "calls": 1,
+            "input_tokens": int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
+            "output_tokens": int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
+        },
+        None,
+    )
 
 
 def rescore(args: argparse.Namespace) -> None:
@@ -633,19 +696,26 @@ def rescore(args: argparse.Namespace) -> None:
         reference = reference_of(doc_id)
         prediction = json.loads((folder / f"doc-{doc_id}.prediction.json").read_text())
         scored_reference, scored_prediction = scored(reference, prediction, args)
-        per_doc.append({**{k: record[k] for k in ("id", "characters", "seconds", "usage")},
-                        "stix": stix_metrics(scored_reference, scored_prediction)})
-    report = {**{k: previous.get(k) for k in ("system", "model", "provider", "options")},
-              "profile": args.profile, "no_sectors": args.no_sectors, "closed_world": args.closed_world,
-              "summary": summarize(per_doc),
-              "documents": per_doc}
+        per_doc.append(
+            {
+                **{k: record[k] for k in ("id", "characters", "seconds", "usage")},
+                "stix": stix_metrics(scored_reference, scored_prediction),
+            }
+        )
+    report = {
+        **{k: previous.get(k) for k in ("system", "model", "provider", "options")},
+        "profile": args.profile,
+        "no_sectors": args.no_sectors,
+        "closed_world": args.closed_world,
+        "summary": summarize(per_doc),
+        "documents": per_doc,
+    }
     suffix = (
         f"{args.profile}{'-nosectors' if args.no_sectors else ''}{'-closed' if args.closed_world else ''}"
         f"{f'-min{args.min_confidence}' if args.min_confidence else ''}{'-aliassplit' if args.alias_split else ''}"
         f"{'-allrel' if args.relations == 'all' else ''}{f'-{Path(args.ground_truth).stem}' if others else ''}"
     )
-    (folder / f"rescored-{suffix}.json").write_text(
-        json.dumps(report, indent=1, default=str))
+    (folder / f"rescored-{suffix}.json").write_text(json.dumps(report, indent=1, default=str))
     print(json.dumps(report["summary"], default=str))
 
 
@@ -656,21 +726,31 @@ async def run(args: argparse.Namespace) -> None:
     documents = documents[: args.limit] if args.limit else documents
     prepare_world([d["reference"] if "reference" in d else doccano_to_stix(d) for d in documents], args)
     llm = _provider(args.provider)
-    options = ExtractionOptions(chunk_chars=args.chunk_chars, relation_chunk_chars=args.relation_chunk_chars,
-                                include_implied=not args.stated_only, verify_relations=args.verify,
-                                verify_score_only=args.verify_score_only, relation_gleaning=args.glean,
-                                relation_pairs=not args.no_pairs, relatedness=args.relatedness,
-                                cross_chunk_relations=args.cross_chunk_relations,
-                                behaviour_techniques=args.techniques, technique_threshold=args.technique_threshold,
-                                knowledge_focus=args.knowledge_focus, technique_mode=args.technique_mode,
-                                stated_links=args.stated_links, relevance_review=args.relevance,
-                                relevance_web_addresses=args.relevance_web_addresses,
-                                activity_hub=args.activity_hub, technique_linking=args.technique_linking,
-                                technique_retrieval_k=args.technique_retrieval_k,
-                                technique_choice=args.technique_choice,
-                                technique_check_views=tuple(args.technique_check_views),
-                                structural_techniques=args.structural_techniques,
-                                detection_samples=args.detection_samples)
+    options = ExtractionOptions(
+        chunk_chars=args.chunk_chars,
+        relation_chunk_chars=args.relation_chunk_chars,
+        include_implied=not args.stated_only,
+        verify_relations=args.verify,
+        verify_score_only=args.verify_score_only,
+        relation_gleaning=args.glean,
+        relation_pairs=not args.no_pairs,
+        relatedness=args.relatedness,
+        cross_chunk_relations=args.cross_chunk_relations,
+        behaviour_techniques=args.techniques,
+        technique_threshold=args.technique_threshold,
+        knowledge_focus=args.knowledge_focus,
+        technique_mode=args.technique_mode,
+        stated_links=args.stated_links,
+        relevance_review=args.relevance,
+        relevance_web_addresses=args.relevance_web_addresses,
+        activity_hub=args.activity_hub,
+        technique_linking=args.technique_linking,
+        technique_retrieval_k=args.technique_retrieval_k,
+        technique_choice=args.technique_choice,
+        technique_check_views=tuple(args.technique_check_views),
+        structural_techniques=args.structural_techniques,
+        detection_samples=args.detection_samples,
+    )
     gate = asyncio.Semaphore(args.documents_in_parallel)
 
     async def one(document: dict) -> dict:
@@ -682,9 +762,14 @@ async def run(args: argparse.Namespace) -> None:
         if predicted.exists():  # a run interrupted before records were saved: score its bundle
             reference = document["reference"] if "reference" in document else doccano_to_stix(document)
             scored_reference, scored_bundle = scored(reference, json.loads(predicted.read_text()), args)
-            record = {"id": document.get("id"), "characters": len(document["text"]), "seconds": 0, "resumed": True,
-                      "usage": {"calls": 0, "failed_calls": 0, "input_tokens": 0, "output_tokens": 0},
-                      "stix": stix_metrics(scored_reference, scored_bundle)}
+            record = {
+                "id": document.get("id"),
+                "characters": len(document["text"]),
+                "seconds": 0,
+                "resumed": True,
+                "usage": {"calls": 0, "failed_calls": 0, "input_tokens": 0, "output_tokens": 0},
+                "stix": stix_metrics(scored_reference, scored_bundle),
+            }
             saved.write_text(json.dumps(record, default=str))
             return record
         async with gate:
@@ -694,9 +779,13 @@ async def run(args: argparse.Namespace) -> None:
                     # A provider connection can hang without a timeout (a machine that slept):
                     # a passage that takes this long is run again, once.
                     if args.system == "harvester":
-                        bundle, usage, result = await asyncio.wait_for(run_harvester(document, llm, args), args.document_timeout)
+                        bundle, usage, result = await asyncio.wait_for(
+                            run_harvester(document, llm, args), args.document_timeout
+                        )
                     else:
-                        bundle, usage, result = await asyncio.wait_for(run_pipeline(document, llm, args, options), args.document_timeout)
+                        bundle, usage, result = await asyncio.wait_for(
+                            run_pipeline(document, llm, args, options), args.document_timeout
+                        )
                     break
                 except TimeoutError:
                     if attempt:
@@ -718,32 +807,52 @@ async def run(args: argparse.Namespace) -> None:
             # the model proposed, and the final bundle (each stage's bundle is saved).
             traced: dict = {}
             record["stages"] = stage_metrics(reference, result, args, traced)
-            (out / f"doc-{document.get('id')}.stages.json").write_text(json.dumps(
-                {"bundles": traced, "off_ontology": result.stages.get("relations_off_ontology", []),
-                 "technique_scores": result.stages.get("technique_scores", [])}, default=str))
+            (out / f"doc-{document.get('id')}.stages.json").write_text(
+                json.dumps(
+                    {
+                        "bundles": traced,
+                        "off_ontology": result.stages.get("relations_off_ontology", []),
+                        "technique_scores": result.stages.get("technique_scores", []),
+                    },
+                    default=str,
+                )
+            )
         if "entities" in document and result is not None:
             record["span"] = span_metrics(document, result)
         (out / f"doc-{document.get('id')}.prediction.json").write_text(json.dumps(bundle, indent=1))
         (out / f"doc-{document.get('id')}.reference.json").write_text(json.dumps(reference, indent=1))
         saved.write_text(json.dumps(record, default=str))
+
         def f1(key: str) -> str:  # undefined (no reference and no prediction of that kind): "n/a"
             value = record["stix"][key]["f1"]
             return "n/a" if value is None else f"{value:.1f}"
 
-        print(f"doc {document.get('id')}: {seconds:.0f}s, {usage['calls']} calls, "
-              f"entity aligned F1 {f1('stix.entity_prf.aligned')}, "
-              f"relationship aligned F1 {f1('stix.relationship_prf.aligned')}", flush=True)
+        print(
+            f"doc {document.get('id')}: {seconds:.0f}s, {usage['calls']} calls, "
+            f"entity aligned F1 {f1('stix.entity_prf.aligned')}, "
+            f"relationship aligned F1 {f1('stix.relationship_prf.aligned')}",
+            flush=True,
+        )
         for stage, scores in record.get("stages", {}).items():
             line = "  ".join(
                 f"{key.split('.')[1]} P {v['precision']:.0f} R {v['recall']:.0f} F1 {v['f1']:.0f}"
-                for key, v in scores.items() if v.get("f1") is not None
+                for key, v in scores.items()
+                if v.get("f1") is not None
             )
             print(f"    {stage:14s} {line}", flush=True)
         return record
 
     per_doc = list(await asyncio.gather(*(one(document) for document in documents)))
-    report = {"system": args.system, "model": args.model, "step_model": args.step_model, "provider": args.provider, "profile": args.profile,
-              "options": dataclasses.asdict(options), "summary": summarize(per_doc), "documents": per_doc}
+    report = {
+        "system": args.system,
+        "model": args.model,
+        "step_model": args.step_model,
+        "provider": args.provider,
+        "profile": args.profile,
+        "options": dataclasses.asdict(options),
+        "summary": summarize(per_doc),
+        "documents": per_doc,
+    }
     (out / "results.json").write_text(json.dumps(report, indent=1, default=str))
     print(json.dumps(report["summary"], indent=1, default=str))
 
@@ -756,12 +865,19 @@ def main() -> None:
     parser.add_argument("--out", default="")
     parser.add_argument("--rescore", default="", help="Score a finished run folder again, no model call.")
     parser.add_argument("--no-sectors", action="store_true", help="The dataset annotates no sectors.")
-    parser.add_argument("--closed-world", action="store_true",
-                        help="Score predictions only within the object types and relationship signatures the dataset annotates.")
+    parser.add_argument(
+        "--closed-world",
+        action="store_true",
+        help="Score predictions only within the object types and relationship signatures the dataset annotates.",
+    )
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--chunk-chars", type=int, default=2_000)
-    parser.add_argument("--detection-samples", type=int, default=1,
-                        help="Detection calls per chunk, their entities united before resolution.")
+    parser.add_argument(
+        "--detection-samples",
+        type=int,
+        default=1,
+        help="Detection calls per chunk, their entities united before resolution.",
+    )
     parser.add_argument("--relation-chunk-chars", type=int, default=3_000)
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--documents-in-parallel", type=int, default=1)
@@ -769,53 +885,123 @@ def main() -> None:
     parser.add_argument("--profile", default="full", choices=("full", "coarse"))
     parser.add_argument("--pairs", action="store_true", help="Kept for older commands: the pair pass is on by default.")
     parser.add_argument("--no-pairs", action="store_true", help="Leave out the candidate-pair recall pass.")
-    parser.add_argument("--relatedness", action="store_true", help="The relatedness-oriented pair pass (relatedness option).")
-    parser.add_argument("--cross-chunk-relations", action="store_true",
-                        help="Relationships between entities named in different relationship chunks (cross_chunk_relations option).")
-    parser.add_argument("--structural-techniques", action="store_true",
-                        help="Tie the techniques of a mapping table or list to its group or software (layout).")
-    parser.add_argument("--techniques", action="store_true",
-                        help="ATT&CK techniques from described behaviour (behaviour_techniques option).")
+    parser.add_argument(
+        "--relatedness", action="store_true", help="The relatedness-oriented pair pass (relatedness option)."
+    )
+    parser.add_argument(
+        "--cross-chunk-relations",
+        action="store_true",
+        help="Relationships between entities named in different relationship chunks (cross_chunk_relations option).",
+    )
+    parser.add_argument(
+        "--structural-techniques",
+        action="store_true",
+        help="Tie the techniques of a mapping table or list to its group or software (layout).",
+    )
+    parser.add_argument(
+        "--techniques",
+        action="store_true",
+        help="ATT&CK techniques from described behaviour (behaviour_techniques option).",
+    )
     parser.add_argument("--technique-threshold", type=float, default=0.7)
-    parser.add_argument("--technique-mode", default="recall", choices=("recall", "balanced", "precision"),
-                        help="Which of the technique stage's techniques to keep (section 8.8).")
-    parser.add_argument("--technique-check-views", type=int, nargs="+", default=[700],
-                        help="The technique check's readings, each a definition length (technique_check_views).")
-    parser.add_argument("--technique-choice", default="each", choices=("each", "family", "best"),
-                        help="Which of one behaviour's checked techniques to keep (technique_choice).")
-    parser.add_argument("--knowledge-focus", action="store_true",
-                        help="Leave out objects no relationship touches, IOCs excepted (section 8.8).")
-    parser.add_argument("--relevance", action="store_true",
-                        help="Review each object's role in the report and leave out the names that only frame it (section 8.8).")
-    parser.add_argument("--technique-linking", action="store_true",
-                        help="Link techniques named in words ATT&CK does not use to their ATT&CK id (technique_linking option).")
-    parser.add_argument("--activity-hub", action="store_true",
-                        help="The report's unnamed main activity as an incident or a campaign (activity_hub option).")
-    parser.add_argument("--stated-links", action="store_true",
-                        help="Keep quoted links no verb expresses as related-to, and merge aliases the report declares (section 8.8).")
-    parser.add_argument("--document-timeout", type=float, default=900,
-                        help="Seconds one document may take before it is run again (reasoning models are slower).")
-    parser.add_argument("--relations", default="core", choices=("core", "all"),
-                        help="coarse profile: the relationship types scored (core: the first six).")
+    parser.add_argument(
+        "--technique-mode",
+        default="recall",
+        choices=("recall", "balanced", "precision"),
+        help="Which of the technique stage's techniques to keep (section 8.8).",
+    )
+    parser.add_argument(
+        "--technique-check-views",
+        type=int,
+        nargs="+",
+        default=[700],
+        help="The technique check's readings, each a definition length (technique_check_views).",
+    )
+    parser.add_argument(
+        "--technique-choice",
+        default="each",
+        choices=("each", "family", "best"),
+        help="Which of one behaviour's checked techniques to keep (technique_choice).",
+    )
+    parser.add_argument(
+        "--knowledge-focus",
+        action="store_true",
+        help="Leave out objects no relationship touches, IOCs excepted (section 8.8).",
+    )
+    parser.add_argument(
+        "--relevance",
+        action="store_true",
+        help="Review each object's role in the report and leave out the names that only frame it (section 8.8).",
+    )
+    parser.add_argument(
+        "--technique-linking",
+        action="store_true",
+        help="Link techniques named in words ATT&CK does not use to their ATT&CK id (technique_linking option).",
+    )
+    parser.add_argument(
+        "--activity-hub",
+        action="store_true",
+        help="The report's unnamed main activity as an incident or a campaign (activity_hub option).",
+    )
+    parser.add_argument(
+        "--stated-links",
+        action="store_true",
+        help="Keep quoted links no verb expresses as related-to, and merge aliases the report declares (section 8.8).",
+    )
+    parser.add_argument(
+        "--document-timeout",
+        type=float,
+        default=900,
+        help="Seconds one document may take before it is run again (reasoning models are slower).",
+    )
+    parser.add_argument(
+        "--relations",
+        default="core",
+        choices=("core", "all"),
+        help="coarse profile: the relationship types scored (core: the first six).",
+    )
     parser.add_argument("--stated-only", action="store_true", help="Leave implied relationships out.")
     parser.add_argument("--knowledge", action="store_true", help="Link names to ATT&CK, as the tool does.")
     parser.add_argument("--verify", action="store_true", help="Verify relationships against their evidence.")
-    parser.add_argument("--verify-score-only", action="store_true",
-                        help="Verify without dropping: thresholds are then swept with --min-confidence.")
+    parser.add_argument(
+        "--verify-score-only",
+        action="store_true",
+        help="Verify without dropping: thresholds are then swept with --min-confidence.",
+    )
     parser.add_argument("--glean", action="store_true", help="A relationship recall pass per chunk.")
-    parser.add_argument("--alias-split", action="store_true",
-                        help="Read each predicted alias as its own entity (datasets annotating aliases apart).")
-    parser.add_argument("--call-cache", default="",
-                        help="Record each model answer in this folder and replay it when the same call comes again.")
-    parser.add_argument("--relevance-web-addresses", action="store_true",
-                        help="The relevance review also reads the domains and URLs the patterns found.")
-    parser.add_argument("--technique-retrieval-k", type=int, default=0,
-                        help="Techniques from behaviour also take the k ATT&CK techniques nearest each quote by embedding.")
+    parser.add_argument(
+        "--alias-split",
+        action="store_true",
+        help="Read each predicted alias as its own entity (datasets annotating aliases apart).",
+    )
+    parser.add_argument(
+        "--call-cache",
+        default="",
+        help="Record each model answer in this folder and replay it when the same call comes again.",
+    )
+    parser.add_argument(
+        "--relevance-web-addresses",
+        action="store_true",
+        help="The relevance review also reads the domains and URLs the patterns found.",
+    )
+    parser.add_argument(
+        "--technique-retrieval-k",
+        type=int,
+        default=0,
+        help="Techniques from behaviour also take the k ATT&CK techniques nearest each quote by embedding.",
+    )
     parser.add_argument("--embedding-model", default="text-embedding-3-large")
-    parser.add_argument("--step-model", default="",
-                        help="step=model,... : those steps on another model of the provider (e.g. relevance=claude-opus-5-5).")
-    parser.add_argument("--min-confidence", type=int, default=0,
-                        help="Rescore: leave out predicted relationships whose STIX confidence is below this.")
+    parser.add_argument(
+        "--step-model",
+        default="",
+        help="step=model,... : those steps on another model of the provider (e.g. relevance=claude-opus-5-5).",
+    )
+    parser.add_argument(
+        "--min-confidence",
+        type=int,
+        default=0,
+        help="Rescore: leave out predicted relationships whose STIX confidence is below this.",
+    )
     args = parser.parse_args()
     if args.rescore:
         rescore(args)

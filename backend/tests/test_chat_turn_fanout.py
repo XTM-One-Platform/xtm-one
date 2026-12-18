@@ -121,9 +121,7 @@ class _FakePubSub:
         for ch in channels:
             self.channels.add(ch)
             self._redis.subscribers.setdefault(ch, set()).add(self)
-            self.deliver(
-                {"type": "subscribe", "pattern": None, "channel": ch, "data": len(self.channels)}
-            )
+            self.deliver({"type": "subscribe", "pattern": None, "channel": ch, "data": len(self.channels)})
 
     async def unsubscribe(self, *channels: str) -> None:
         for ch in channels:
@@ -213,9 +211,7 @@ class _FakeStreamRedis(_FakeRedisKV):
         return removed
 
     async def exists(self, *keys):
-        return sum(
-            1 for k in keys if k in self.kv or k in self.lists or k in self.hashes
-        )
+        return sum(1 for k in keys if k in self.kv or k in self.lists or k in self.hashes)
 
     async def expire(self, key, ttl):
         return 1 if key in self.kv or key in self.lists or key in self.hashes else 0
@@ -231,9 +227,7 @@ class _FakeStreamRedis(_FakeRedisKV):
         return dict(self.hashes.get(key, {}))
 
     async def hset(self, key, mapping=None, **_kw):
-        self.hashes.setdefault(key, {}).update(
-            {str(k): str(v) for k, v in (mapping or {}).items()}
-        )
+        self.hashes.setdefault(key, {}).update({str(k): str(v) for k, v in (mapping or {}).items()})
         return len(mapping or {})
 
     async def append(self, key, value):
@@ -260,9 +254,7 @@ class _FakeStreamRedis(_FakeRedisKV):
         if self.timeline is not None:
             self.timeline.append(("publish", channel, payload))
         for sub in list(self.subscribers.get(channel, ())):
-            sub.deliver(
-                {"type": "message", "pattern": None, "channel": channel, "data": payload}
-            )
+            sub.deliver({"type": "message", "pattern": None, "channel": channel, "data": payload})
         await self.notify_write()
         return len(self.subscribers.get(channel, ()))
 
@@ -468,9 +460,7 @@ def ws_env(monkeypatch, fake_rl, fanout_redis):
         return session
 
     monkeypatch.setattr(chat_module, "recheck_session", _session_holds)
-    monkeypatch.setattr(
-        database_module, "async_session", lambda: _FakeSession(conv, timeline)
-    )
+    monkeypatch.setattr(database_module, "async_session", lambda: _FakeSession(conv, timeline))
 
     monkeypatch.setattr(chat_module, "_spawn_cancel_cascade", lambda _cid, *_a: None)
     monkeypatch.setattr(chat_turn_guard, "BRIDGE_POLL_SECONDS", 0.02)
@@ -707,9 +697,7 @@ async def test_publisher_journals_the_turn_and_publishes_stamped_batches(fanout_
             "tool_output": "x" * 1000,
         }
     )
-    await pub.on_event(
-        {"status": "consult_progress", "agent_name": "Peer", "inner": {"status": "thinking_text"}}
-    )
+    await pub.on_event({"status": "consult_progress", "agent_name": "Peer", "inner": {"status": "thinking_text"}})
     # The reasoning of a peer the consulted agent consulted in turn.
     await pub.on_event(
         {
@@ -718,9 +706,7 @@ async def test_publisher_journals_the_turn_and_publishes_stamped_batches(fanout_
             "inner": {"status": "consult_progress", "agent_name": "Analyst", "inner": {"status": "thinking_text"}},
         }
     )
-    await pub.on_event(
-        {"status": "consult_progress", "agent_name": "Peer", "inner": {"status": "tool_start"}}
-    )
+    await pub.on_event({"status": "consult_progress", "agent_name": "Peer", "inner": {"status": "tool_start"}})
     pub.offer({"type": "stream", "content": "Hel"})
     pub.offer({"type": "stream", "content": "lo"})
     await fanout_redis.wait_for_write(lambda: fanout_redis.published)
@@ -740,9 +726,7 @@ async def test_publisher_journals_the_turn_and_publishes_stamped_batches(fanout_
     assert statuses[3]["inner"] == {"status": "tool_start"}
     assert "origin" not in statuses[0] and "seq" not in statuses[0]
     assert fanout_redis.hashes[state_key]["seq"] == str(pub.seq)
-    assert float(fanout_redis.hashes[state_key]["started_at"]) == pytest.approx(
-        pub.started_at, abs=0.01
-    )
+    assert float(fanout_redis.hashes[state_key]["started_at"]) == pytest.approx(pub.started_at, abs=0.01)
 
     frames = fanout_redis.frames(turn_channel(CONV))
     assert frames[0]["type"] == "thinking"
@@ -772,9 +756,7 @@ async def test_publisher_resets_mirror_the_clients_own_state_transitions(fanout_
     await fanout_redis.wait_for_write(lambda: fanout_redis.kv.get(answer_key) == "retracted")
     await pub.on_event({"status": "stream_retract"})
     await fanout_redis.wait_for_write(lambda: answer_key not in fanout_redis.kv)
-    assert not any(
-        json.loads(s)["status"] == "stream_retract" for s in fanout_redis.lists[status_key]
-    )
+    assert not any(json.loads(s)["status"] == "stream_retract" for s in fanout_redis.lists[status_key])
 
     await pub.on_event({"status": "thinking_text", "content": "reasoning"})
     await fanout_redis.wait_for_write(lambda: fanout_redis.kv.get(reasoning_key) == "reasoning")
@@ -805,10 +787,7 @@ async def test_publisher_publishes_the_terminal_frame_then_drops_the_journal(fan
     assert pub.closed
     assert fanout_redis.frames()[-1]["type"] == "done"
     state_key, *content_keys = journal_keys(CONV, "tok")
-    assert not any(
-        k in fanout_redis.kv or k in fanout_redis.lists or k in fanout_redis.hashes
-        for k in content_keys
-    )
+    assert not any(k in fanout_redis.kv or k in fanout_redis.lists or k in fanout_redis.hashes for k in content_keys)
     # What stays is the ``ended`` tombstone, on a bounded TTL.
     assert fanout_redis.hashes[state_key]["ended"] == "1"
     # Closed: later offers are ignored, closing again is a no-op.
@@ -838,10 +817,7 @@ async def test_the_terminal_frame_does_not_wait_out_the_drain_window(fanout_redi
     assert elapsed < 1.0
     assert [f["type"] for f in fanout_redis.frames()][-1] == "done"
     state_key, *content_keys = journal_keys(CONV, "tok")
-    assert not any(
-        k in fanout_redis.kv or k in fanout_redis.lists or k in fanout_redis.hashes
-        for k in content_keys
-    )
+    assert not any(k in fanout_redis.kv or k in fanout_redis.lists or k in fanout_redis.hashes for k in content_keys)
     assert fanout_redis.hashes[state_key]["ended"] == "1"
 
 
@@ -912,9 +888,7 @@ async def _resynced_viewer(monkeypatch, resyncs: int, origin: str = "tab-after-r
     return sent
 
 
-async def test_a_stream_that_attaches_after_a_restart_cut_the_turn_hears_how_it_ended(
-    fanout_redis, monkeypatch
-):
+async def test_a_stream_that_attaches_after_a_restart_cut_the_turn_hears_how_it_ended(fanout_redis, monkeypatch):
     """A restart cuts the turn while the client's streams are down: its
     interrupted terminal goes out to nobody. The stream the client reopens
     once the backend is back finds no turn in flight, and is told how the cut
@@ -936,9 +910,7 @@ async def test_a_stream_that_attaches_after_a_restart_cut_the_turn_hears_how_it_
     assert not {"origin", "turn", "seq"} & sent[0].keys()
 
 
-async def test_a_stream_that_attaches_after_a_turn_reached_its_own_end_hears_nothing(
-    fanout_redis, monkeypatch
-):
+async def test_a_stream_that_attaches_after_a_turn_reached_its_own_end_hears_nothing(fanout_redis, monkeypatch):
     """Only a turn the shutdown cut is reported: one that reached its own end
     is over on every client already."""
     token = await chat_turn_guard.acquire_turn(CONV)
@@ -980,10 +952,7 @@ async def test_aclose_synthesizes_the_interrupted_terminal_only_when_none_was_of
     assert frames[-1]["turn"] == "tok-torn" and frames[-1]["seq"] == len(frames)
     # Closed like any other turn: content keys gone, the ``ended`` tombstone left.
     state_key, *content_keys = journal_keys(CONV, "tok-torn")
-    assert not any(
-        k in fanout_redis.kv or k in fanout_redis.lists or k in fanout_redis.hashes
-        for k in content_keys
-    )
+    assert not any(k in fanout_redis.kv or k in fanout_redis.lists or k in fanout_redis.hashes for k in content_keys)
     assert fanout_redis.hashes[state_key]["ended"] == "1"
 
     # A plain ``aclose()`` still synthesizes nothing.
@@ -1099,10 +1068,7 @@ async def test_the_turns_agentic_charges_survive_the_status_trim(fanout_redis, m
     statuses = [json.loads(s) for s in fanout_redis.lists[status_key]]
     assert [s["iteration"] for s in statuses] == [4, 5, 6]
     # Viewers attached now receive every charge live, one frame each.
-    live = [
-        f for f in fanout_redis.frames(turn_channel(CONV))
-        if f.get("type") == AGENTIC_ACTION_FRAME
-    ]
+    live = [f for f in fanout_redis.frames(turn_channel(CONV)) if f.get("type") == AGENTIC_ACTION_FRAME]
     assert [f["actions"] for f in live] == [1, 1, 2, 1]
 
     snapshot = await read_snapshot(CONV)
@@ -1192,9 +1158,7 @@ async def test_the_client_running_a_turn_not_resumed_hears_nothing_on_attach(fan
 
 
 def test_a_turn_that_was_not_resumed_replays_no_resuming_frame():
-    assert all(
-        f.get("type") != "turn_resuming" for f in resume_frames(TurnSnapshot(token="tok"))
-    )
+    assert all(f.get("type") != "turn_resuming" for f in resume_frames(TurnSnapshot(token="tok")))
 
 
 @pytest.mark.parametrize("raw", [None, "", "not json", "[]", '{"type": "status"}'])
@@ -1360,15 +1324,11 @@ async def test_relay_resumes_into_the_turn_then_forwards_live_frames(fanout_redi
             json.dumps([{"type": "stream", "content": "dup", "origin": "owner", "turn": token, "seq": 1}]),
         )
         # The viewer's own frames never come back to it.
-        chat_turn_stream.publish_live(
-            CONV, {"type": "user_message", "message": {"id": "mine"}}, origin="viewer"
-        )
+        chat_turn_stream.publish_live(CONV, {"type": "user_message", "message": {"id": "mine"}}, origin="viewer")
         await asyncio.sleep(0.05)
         assert len(sent) == seen
         # Another socket's user message does.
-        chat_turn_stream.publish_live(
-            CONV, {"type": "user_message", "message": {"id": "theirs"}}, origin="owner"
-        )
+        chat_turn_stream.publish_live(CONV, {"type": "user_message", "message": {"id": "theirs"}}, origin="owner")
         await sink.wait_until(lambda: len(sent) > seen)
         assert sent[-1] == {
             "type": "user_message",
@@ -1582,9 +1542,7 @@ async def test_relay_follows_nothing_after_an_empty_resync_so_a_newer_terminal_l
     )
     queue.put_nowait(RESYNC)
     queue.put_nowait(
-        _batch(
-            {"type": "done", "content": "second answer", "message_id": "m-2", "origin": "b", "turn": t2, "seq": 7}
-        )
+        _batch({"type": "done", "content": "second answer", "message_id": "m-2", "origin": "b", "turn": t2, "seq": 7})
     )
     sink = _FrameSink()
     sent = sink.frames
@@ -1651,9 +1609,7 @@ async def test_relay_follows_nothing_after_forwarding_the_followed_turns_termina
             {"type": "done", "content": "first answer", "origin": "a", "turn": "t1", "seq": 2},
         )
     )
-    queue.put_nowait(
-        _batch({"type": "done", "content": "second answer", "origin": "b", "turn": "t2", "seq": 9})
-    )
+    queue.put_nowait(_batch({"type": "done", "content": "second answer", "origin": "b", "turn": "t2", "seq": 9}))
     sink = _FrameSink()
     sent = sink.frames
 
@@ -1745,9 +1701,11 @@ async def test_relay_hub_reconnects_when_a_live_subscribe_fails(
         try:
             # Reconnected: both channels are on the new connection.
             await _wait_until(
-                lambda: turn_channel(other) in fanout_redis.subscribers
-                and fanout_redis.subscribers[turn_channel(other)]
-                and fanout_redis.subscribers[turn_channel(CONV)],
+                lambda: (
+                    turn_channel(other) in fanout_redis.subscribers
+                    and fanout_redis.subscribers[turn_channel(other)]
+                    and fanout_redis.subscribers[turn_channel(CONV)]
+                ),
                 timeout=6.0,
             )
             (sub_other,) = fanout_redis.subscribers[turn_channel(other)]
@@ -1856,9 +1814,7 @@ async def test_relay_hub_applies_the_desired_subscription_whatever_the_order(fan
     await hub.detach(other, keep)
 
 
-async def test_relay_hub_unsubscribes_a_channel_whose_listeners_left_mid_connect(
-    fanout_redis, monkeypatch
-):
+async def test_relay_hub_unsubscribes_a_channel_whose_listeners_left_mid_connect(fanout_redis, monkeypatch):
     """``detach`` only applies a change once the connection is ready; a
     channel whose last listener leaves while the connect loop is subscribing
     it must not stay subscribed with nobody to read it until the next
@@ -1915,9 +1871,7 @@ async def test_relay_listener_that_falls_behind_is_resynced(fanout_redis, monkey
 # ── Send connection ───────────────────────────────────────────────────────
 
 
-async def test_turn_frames_are_fanned_out_and_done_precedes_the_release(
-    monkeypatch, ws_env
-):
+async def test_turn_frames_are_fanned_out_and_done_precedes_the_release(monkeypatch, ws_env):
     conv_id = str(ws_env.conv.id)
 
     async def _run(_db, _uid, _history, _content, **kwargs):
@@ -1961,10 +1915,7 @@ async def test_turn_frames_are_fanned_out_and_done_precedes_the_release(
     # The journal is gone with the turn; only the ``ended`` tombstone stays.
     token = turn_frames[0]["turn"]
     state_key, *content_keys = journal_keys(conv_id, token)
-    assert not any(
-        k in ws_env.redis.kv or k in ws_env.redis.lists or k in ws_env.redis.hashes
-        for k in content_keys
-    )
+    assert not any(k in ws_env.redis.kv or k in ws_env.redis.lists or k in ws_env.redis.hashes for k in content_keys)
     assert ws_env.redis.hashes[state_key]["ended"] == "1"
     # The sender's stream got every frame exactly once (never its own echo).
     assert [f["type"] for f in conn.sent].count("thinking") == 1
@@ -1994,9 +1945,7 @@ async def test_pause_and_its_end_go_out_on_the_channel(monkeypatch, ws_env):
     _patch_general_chat(monkeypatch, _run)
     answer = asyncio.create_task(_answer_from_elsewhere())
     # Bounded: unpublished, the prompt is never answered and the turn waits on.
-    await asyncio.wait_for(
-        _send(ws_env, {"content": "remember this", "supports_tool_approval": True}), timeout=10
-    )
+    await asyncio.wait_for(_send(ws_env, {"content": "remember this", "supports_tool_approval": True}), timeout=10)
     await answer
 
     kinds = _published()
@@ -2093,11 +2042,7 @@ async def test_the_charge_reaches_every_tab_as_a_frame_of_its_own(monkeypatch, w
         await _wait_until(lambda: any(f["type"] == "done" for f in seen), timeout=4.0)
 
         def _charges(frames):
-            return [
-                (f["actions"], f["period"], f.get("relayed"))
-                for f in frames
-                if f["type"] == AGENTIC_ACTION_FRAME
-            ]
+            return [(f["actions"], f["period"], f.get("relayed")) for f in frames if f["type"] == AGENTIC_ACTION_FRAME]
 
         assert _charges(conn.sent) == [(1, "2026-09", None)]
         assert _charges(seen) == [(1, "2026-09", True)]
@@ -2148,7 +2093,7 @@ async def test_a_tab_attaching_mid_turn_is_resumed_into_it(monkeypatch, ws_env):
         await kwargs["on_token"]("Partial ")
         await kwargs["on_token"]("answer")
         await gate.wait()
-        await kwargs["on_token"] (" - complete")
+        await kwargs["on_token"](" - complete")
         return ("Partial answer - complete", None)
 
     _patch_general_chat(monkeypatch, _run)
@@ -2275,9 +2220,7 @@ async def test_a_non_owner_can_neither_send_follow_nor_stop_the_turn(monkeypatch
     assert not ws_env.redis.subscribers.get(turn_channel(conv_id))
 
 
-async def test_the_owners_stop_without_a_turn_here_requests_the_cross_process_stop(
-    monkeypatch, ws_env
-):
+async def test_the_owners_stop_without_a_turn_here_requests_the_cross_process_stop(monkeypatch, ws_env):
     conv_id = str(ws_env.conv.id)
     cancel_requests, cascades = _stop_requests(monkeypatch)
     answer = await chat_web_stream.cancel_web_chat_turn(
@@ -2345,7 +2288,7 @@ def test_rest_and_parent_wake_turns_publish_their_progress():
     phase = rest_src[rest_src.index("assistant_msg = await store_message(") :]
     offer_at = phase.index("_rest_publisher.offer(_rest_done_payload)")
     assert phase.index("await db.commit()") < offer_at
-    assert offer_at < phase.index("await _rest_end_turn(\n            follow_up=")
+    assert offer_at < phase.index("await _rest_end_turn(follow_up=")
     # The pre-loop failure (history load, compaction) closes the same way.
     assert rest_src.count("terminal=chat_turn_stream.interrupted_frame()") == 2
 
@@ -2368,9 +2311,7 @@ def test_rest_and_parent_wake_turns_publish_their_progress():
     assert "terminal=chat_turn_stream.interrupted_frame()" in wake_src
 
 
-async def test_parent_wake_done_frame_carries_the_attachments_the_web_chat_path_would(
-    fanout_redis, monkeypatch
-):
+async def test_parent_wake_done_frame_carries_the_attachments_the_web_chat_path_would(fanout_redis, monkeypatch):
     """A parent-wake reply may carry the finished task's files
     (``attach_rows_to_message`` binds the rows and writes the ``attachments``
     block). The relayed ``done`` used to carry the text alone, so a viewer
@@ -2390,18 +2331,14 @@ async def test_parent_wake_done_frame_carries_the_attachments_the_web_chat_path_
     conv = _conv()
     user_id = str(conv.user_id)
     task_id = str(uuid.uuid4())
-    wake_text = format_parent_wake_prompt(
-        task_id=task_id, agent_name="Researcher", terminal_status="completed"
-    )
+    wake_text = format_parent_wake_prompt(task_id=task_id, agent_name="Researcher", terminal_status="completed")
     file_id = uuid.uuid4()
     result_ref = SimpleNamespace(file_id=str(file_id), filename="report.csv")
     row = SimpleNamespace(id=file_id, filename="report.csv", content_type="text/csv", size=12)
     stored: dict[str, SimpleNamespace] = {}
 
     async def _store(_db, _conv_id, role, content, **kwargs):
-        msg = SimpleNamespace(
-            id=uuid.uuid4(), role=role, content=content, metadata_json=kwargs.get("metadata_json")
-        )
+        msg = SimpleNamespace(id=uuid.uuid4(), role=role, content=content, metadata_json=kwargs.get("metadata_json"))
         stored[role] = msg
         return msg
 
@@ -2426,20 +2363,14 @@ async def test_parent_wake_done_frame_carries_the_attachments_the_web_chat_path_
     monkeypatch.setattr("app.channels.router.store_message", AsyncMock(side_effect=_store))
     monkeypatch.setattr(parent_wake, "load_attachment_rows", AsyncMock(return_value=[row]))
     monkeypatch.setattr(parent_wake, "attach_rows_to_message", AsyncMock(side_effect=_attach))
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.acquire_or_fold", AsyncMock(return_value=("token-1", False))
-    )
-    monkeypatch.setattr(
-        "app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.services.chat_turn_guard.acquire_or_fold", AsyncMock(return_value=("token-1", False)))
+    monkeypatch.setattr("app.services.chat_turn_guard.release_turn_and_drain", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
     monkeypatch.setattr(
         "app.channels.router.get_conversation_history",
         AsyncMock(return_value=[SimpleNamespace(role="user", content=wake_text, files=None)]),
     )
-    monkeypatch.setattr(
-        "app.services.agent_chat.run_agent_chat", AsyncMock(return_value=("Here is the report.", None))
-    )
+    monkeypatch.setattr("app.services.agent_chat.run_agent_chat", AsyncMock(return_value=("Here is the report.", None)))
     monkeypatch.setattr("app.services.sub_agent.publish_task_event", AsyncMock())
     agent = SimpleNamespace(id=conv.agent_id, enabled=True, name="Parent")
     session = _FakeSession([_FakeResult(agent)])

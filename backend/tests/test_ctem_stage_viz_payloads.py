@@ -94,10 +94,12 @@ def test_outcome_matrix_keeps_a_phase_the_phase_list_missed():
 async def test_domain_coverage_breakdown_lists_every_core_domain(monkeypatch):
     async def fake_api(base_url, headers, method, path, action, *, json=None, params=None, client=None):
         if path == "/api/domains":
-            return _FakeResp([
-                {"domain_id": "u-end", "domain_name": "Endpoint"},
-                {"domain_id": "u-cloud", "domain_name": "Cloud"},
-            ]), None
+            return _FakeResp(
+                [
+                    {"domain_id": "u-end", "domain_name": "Endpoint"},
+                    {"domain_id": "u-cloud", "domain_name": "Cloud"},
+                ]
+            ), None
         if path == "/api/injector_contracts/domain-counts":
             return _FakeResp([{"domain": "u-end", "count": 12}, {"domain": "u-cloud", "count": 0}]), None
         raise AssertionError(path)
@@ -140,7 +142,10 @@ def test_scores_identical_with_or_without_the_viz_payloads():
     }
     extra = {
         "scoping": {**base["scoping"], "attack_domains": [{"name": "Endpoint", "covered": True, "contracts": 1}]},
-        "validation": {**base["validation"], "outcome_matrix": collector._outcome_matrix([_row("t1", ["d-plan"], ps=1, pt=1)], _PHASES)},
+        "validation": {
+            **base["validation"],
+            "outcome_matrix": collector._outcome_matrix([_row("t1", ["d-plan"], ps=1, pt=1)], _PHASES),
+        },
     }
     present = {"opencti", "openaev"}
     before = compute_posture(base, present, "cyber")

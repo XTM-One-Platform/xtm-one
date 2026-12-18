@@ -246,9 +246,7 @@ _BULK_INTERNET_FACING_UNSUPPORTED = (
 )
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_openaev_asset(
         action: str = "",
         asset_id: str = "",
@@ -337,8 +335,12 @@ def register(
             body = _endpoint_input(current)
             body.update(changes)
             _, err = await _api(
-                base_url, headers, "put", f"/api/endpoints/{asset_id}",
-                "update endpoint", json=body,
+                base_url,
+                headers,
+                "put",
+                f"/api/endpoints/{asset_id}",
+                "update endpoint",
+                json=body,
             )
             fallback = ""
             requested = str(changes.get("asset_category") or "")
@@ -369,7 +371,10 @@ def register(
 
         if action == "delete":
             _, err = await _api(
-                base_url, headers, "delete", f"/api/endpoints/{asset_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/endpoints/{asset_id}",
                 "delete endpoint",
             )
             if err:
@@ -403,7 +408,10 @@ def register(
             if sort_err:
                 return sort_err
             resp, err = await _api(
-                base_url, headers, "post", "/api/asset_groups/search",
+                base_url,
+                headers,
+                "post",
+                "/api/asset_groups/search",
                 "search asset groups",
                 json=_search_body(page=page_index, size=size, text_search=search, sorts=sorts),
             )
@@ -418,9 +426,7 @@ def register(
                 return "No asset groups found."
             lines = [f"Asset groups ({len(items)}):"]
             for g in items:
-                lines.append(
-                    f"- {g.get('asset_group_name', '?')} (id: {g.get('asset_group_id')})"
-                )
+                lines.append(f"- {g.get('asset_group_name', '?')} (id: {g.get('asset_group_id')})")
             if paging:
                 lines.append(_page_line(page_index, size, total, len(items)))
             return "\n".join(lines)
@@ -429,7 +435,10 @@ def register(
             if not asset_group_id:
                 return "asset_group_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/asset_groups/{asset_group_id}",
+                base_url,
+                headers,
+                "get",
+                f"/api/asset_groups/{asset_group_id}",
                 "get asset group",
             )
             if err:
@@ -461,14 +470,15 @@ def register(
                     return f"dynamic_filter is invalid. {filter_err}"
                 body["asset_group_dynamic_filter"] = parsed_filter
             if action == "update" and not body:
-                return (
-                    "Provide at least one field to update (name, description, tags, "
-                    "or dynamic_filter)."
-                )
+                return "Provide at least one field to update (name, description, tags, or dynamic_filter)."
             if action == "create":
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/asset_groups",
-                    "create asset group", json=body,
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/asset_groups",
+                    "create asset group",
+                    json=body,
                 )
             else:
                 # OpenAEV's PUT replaces the whole group (AssetGroupInput): a
@@ -488,8 +498,12 @@ def register(
                     return f"Asset group '{asset_group_id}' not found: nothing updated."
                 body = {**_asset_group_input(current), **body}
                 resp, err = await _api(
-                    base_url, headers, "put", f"/api/asset_groups/{asset_group_id}",
-                    "update asset group", json=body,
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/asset_groups/{asset_group_id}",
+                    "update asset group",
+                    json=body,
                 )
             if err:
                 return err
@@ -501,9 +515,12 @@ def register(
             if not asset_group_id or asset_ids is None:
                 return "asset_group_id and asset_ids are required for 'set_assets'."
             _, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/asset_groups/{asset_group_id}/assets",
-                "set asset group assets", json={"asset_group_assets": asset_ids},
+                "set asset group assets",
+                json={"asset_group_assets": asset_ids},
             )
             if err:
                 return err
@@ -513,17 +530,17 @@ def register(
             if not asset_group_id:
                 return "asset_group_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/asset_groups/{asset_group_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/asset_groups/{asset_group_id}",
                 "delete asset group",
             )
             if err:
                 return err
             return f"Deleted asset group {asset_group_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "set_assets, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, set_assets, delete."
 
     async def manage_openaev_security_platform(
         action: str = "",
@@ -548,7 +565,10 @@ def register(
             if sort_err:
                 return sort_err
             resp, err = await _api(
-                base_url, headers, "post", "/api/security_platforms/search",
+                base_url,
+                headers,
+                "post",
+                "/api/security_platforms/search",
                 "search security platforms",
                 json=_search_body(page=page_index, size=size, text_search=search, sorts=sorts),
             )
@@ -576,7 +596,9 @@ def register(
             if not security_platform_id:
                 return "security_platform_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"/api/security_platforms/{security_platform_id}",
                 "get security platform",
             )
@@ -609,19 +631,30 @@ def register(
                 )
             if action == "create":
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/security_platforms",
-                    "create security platform", json=body,
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/security_platforms",
+                    "create security platform",
+                    json=body,
                 )
             elif action == "upsert":
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/security_platforms/upsert",
-                    "upsert security platform", json=body,
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/security_platforms/upsert",
+                    "upsert security platform",
+                    json=body,
                 )
             else:
                 resp, err = await _api(
-                    base_url, headers, "put",
+                    base_url,
+                    headers,
+                    "put",
                     f"/api/security_platforms/{security_platform_id}",
-                    "update security platform", json=body,
+                    "update security platform",
+                    json=body,
                 )
             if err:
                 return err
@@ -634,7 +667,9 @@ def register(
             if not security_platform_id:
                 return "security_platform_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete",
+                base_url,
+                headers,
+                "delete",
                 f"/api/security_platforms/{security_platform_id}",
                 "delete security platform",
             )
@@ -642,16 +677,11 @@ def register(
                 return err
             return f"Deleted security platform {security_platform_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "upsert, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, upsert, delete."
 
     executor.register("manage_openaev_asset", manage_openaev_asset)
     executor.register("manage_openaev_asset_group", manage_openaev_asset_group)
-    executor.register(
-        "manage_openaev_security_platform", manage_openaev_security_platform
-    )
+    executor.register("manage_openaev_security_platform", manage_openaev_security_platform)
 
     return [
         ToolDefinition(

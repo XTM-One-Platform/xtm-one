@@ -73,9 +73,7 @@ revision = _load_revision()
 
 
 def _scratch(prefix: str):
-    return scratch_database(
-        prefix, tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    )
+    return scratch_database(prefix, tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True)
 
 
 async def _user(session, name: str, *, admin: bool = False) -> User:
@@ -109,9 +107,7 @@ async def _client(sessions: async_sessionmaker, user: User) -> AsyncIterator[htt
             await session.commit()
 
     api.dependency_overrides[get_db] = _get_db
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=api), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
         yield client
 
 
@@ -147,9 +143,7 @@ async def _flags(sessions: async_sessionmaker, workspace_id: uuid.UUID) -> tuple
     async with sessions() as session:
         row = (
             await session.execute(
-                select(Workspace.is_default, Workspace.is_company_managed).where(
-                    Workspace.id == workspace_id
-                )
+                select(Workspace.is_default, Workspace.is_company_managed).where(Workspace.id == workspace_id)
             )
         ).one()
     return row[0], row[1]
@@ -180,9 +174,7 @@ async def test_the_database_refuses_a_default_that_is_company_managed() -> None:
             await session.commit()
             with pytest.raises(IntegrityError) as raised:
                 await session.execute(
-                    update(Workspace)
-                    .where(Workspace.id == default.id)
-                    .values(is_company_managed=True)
+                    update(Workspace).where(Workspace.id == default.id).values(is_company_managed=True)
                 )
             assert _CHECK in str(raised.value)
 
@@ -203,9 +195,7 @@ async def test_making_it_company_managed_while_its_owner_makes_it_the_default(
         reached, release = _pause_the_first_audit(monkeypatch)
         url = f"/api/v1/workspaces/{workspace.id}"
 
-        async with _client(scratch.sessions, alice) as owner, _client(
-            scratch.sessions, admin
-        ) as admins:
+        async with _client(scratch.sessions, alice) as owner, _client(scratch.sessions, admin) as admins:
             made_default = asyncio.create_task(owner.post(f"{url}/default"))
             await asyncio.wait_for(reached.wait(), timeout=10)
             published = asyncio.create_task(admins.put(url, json={"is_company_managed": True}))
@@ -213,9 +203,7 @@ async def test_making_it_company_managed_while_its_owner_makes_it_the_default(
                 waiting = await _until_a_lock_is_waited_on(scratch.engine)
             finally:
                 release.set()
-            made_default, published = await asyncio.wait_for(
-                asyncio.gather(made_default, published), timeout=30
-            )
+            made_default, published = await asyncio.wait_for(asyncio.gather(made_default, published), timeout=30)
 
         assert waiting == 1, "the admin's update never waited on the owner's request"
         assert made_default.status_code == 200, made_default.text
@@ -250,9 +238,7 @@ async def test_making_it_the_default_while_an_admin_makes_it_company_managed(
         reached, release = _pause_the_first_audit(monkeypatch)
         url = f"/api/v1/workspaces/{workspace.id}"
 
-        async with _client(scratch.sessions, admin) as admins, _client(
-            scratch.sessions, owner_user
-        ) as owner:
+        async with _client(scratch.sessions, admin) as admins, _client(scratch.sessions, owner_user) as owner:
             published = asyncio.create_task(admins.put(url, json={"is_company_managed": True}))
             await asyncio.wait_for(reached.wait(), timeout=10)
             made_default = asyncio.create_task(owner.post(f"{url}/default"))
@@ -260,9 +246,7 @@ async def test_making_it_the_default_while_an_admin_makes_it_company_managed(
                 waiting = await _until_a_lock_is_waited_on(scratch.engine)
             finally:
                 release.set()
-            published, made_default = await asyncio.wait_for(
-                asyncio.gather(published, made_default), timeout=30
-            )
+            published, made_default = await asyncio.wait_for(asyncio.gather(published, made_default), timeout=30)
 
         assert waiting == 1, "the owner's request never waited on the admin's update"
         assert published.status_code == 200, published.text
@@ -305,9 +289,7 @@ async def test_the_agent_builder_tool_waits_for_the_admin_too(monkeypatch) -> No
                 waiting = await _until_a_lock_is_waited_on(scratch.engine)
             finally:
                 release.set()
-            published, answered = await asyncio.wait_for(
-                asyncio.gather(published, answered), timeout=30
-            )
+            published, answered = await asyncio.wait_for(asyncio.gather(published, answered), timeout=30)
 
         assert waiting == 1, "the tool never waited on the admin's update"
         assert published.status_code == 200, published.text
@@ -334,8 +316,7 @@ async def _check_state(engine: AsyncEngine) -> bool | None:
         return (
             await conn.execute(
                 text(
-                    "SELECT convalidated FROM pg_constraint "
-                    "WHERE conname = :name AND conrelid = 'workspaces'::regclass"
+                    "SELECT convalidated FROM pg_constraint WHERE conname = :name AND conrelid = 'workspaces'::regclass"
                 ),
                 {"name": _CHECK},
             )

@@ -418,7 +418,12 @@ async def test_only_what_the_agent_lends_offers_to_withhold_it(db):
     """An integration its owner holds through someone else's share is not
     lent: the confirmation offers no switch for it."""
     integ = await _add(db, _integration(user_id=DAVE, name="Dave GitHub", shared_user_ids=[str(ALICE)]))
-    agent = await _add(db, _agent(integration_bindings={"github": [str(integ.id)]}, **_team(shared_group_permissions={str(TEAM): "config"})))
+    agent = await _add(
+        db,
+        _agent(
+            integration_bindings={"github": [str(integ.id)]}, **_team(shared_group_permissions={str(TEAM): "config"})
+        ),
+    )
     items = (await _preview(db, "agent", agent, {"shared_user_ids": [str(CAROL)]}))["items"]
     for item in items:
         assert "withhold_through_agent" not in item["opt_outs"]
@@ -1054,9 +1059,7 @@ async def test_an_agent_lends_a_bound_integration_to_its_whole_audience(db, assi
     shared with the team (Bob, Carol) and Dave, who cannot see it. The
     agent's direct binding is used as bound by every run that reaches it,
     whoever it acts for: Dave included, whatever its assignments."""
-    integ = await _add(
-        db, _integration(user_id=CAROL, name="Carol GitHub", shared_user_ids=[str(ALICE), str(BOB)])
-    )
+    integ = await _add(db, _integration(user_id=CAROL, name="Carol GitHub", shared_user_ids=[str(ALICE), str(BOB)]))
     agent = await _add(
         db, _agent(integration_bindings={"github": [str(integ.id)]}, shared_user_ids=[str(DAVE)], **_team())
     )

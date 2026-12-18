@@ -69,9 +69,7 @@ async def list_integration_elements(
     This proxies to the provider's API using the integration's stored credentials
     and returns a flat list of elements the user can bind to a assignment.
     """
-    row = await get_user_integration(
-        db, user.id, integration_id, is_admin=user.is_admin
-    )
+    row = await get_user_integration(db, user.id, integration_id, is_admin=user.is_admin)
     # The caller's credential: the integration's, or their own on one whose
     # people each connect their own account.
     integration = await usable_credential_holder(db, row, user.id, is_admin=user.is_admin)
@@ -117,8 +115,7 @@ async def list_integration_elements(
             except Exception as exc:
                 # Treat any decrypt/parse failure as a missing cloud_id.
                 logger.warning(
-                    "Failed to read cloud_id from extra_config for Jira integration "
-                    "'%s': %s",
+                    "Failed to read cloud_id from extra_config for Jira integration '%s': %s",
                     integration.name,
                     format_exception_message(exc),
                 )
@@ -190,8 +187,7 @@ async def _list_provider_elements(
                     max_pages=50,
                     logger=logger,
                     error_prefix=(
-                        f"Failed to list channels for team {team_name}. "
-                        "Ensure Channel.ReadBasic.All scope is granted."
+                        f"Failed to list channels for team {team_name}. Ensure Channel.ReadBasic.All scope is granted."
                     ),
                     truncate_prefix=f"Teams channel listing for team {team_name}",
                 )
@@ -239,10 +235,7 @@ async def _list_provider_elements(
                 data = resp.json()
                 if not data.get("ok"):
                     # Fallback: if groups:read scope is missing, retry with public channels only
-                    if (
-                        data.get("error") == "missing_scope"
-                        and "private_channel" in channel_types
-                    ):
+                    if data.get("error") == "missing_scope" and "private_channel" in channel_types:
                         logger.info(
                             "Slack missing groups:read scope, falling back to public channels only",
                         )
@@ -292,18 +285,14 @@ async def _list_provider_elements(
             # LocalProtocolError → HTTP 500). A missing cloud_id or access token
             # means the integration needs re-authorizing; degrade gracefully to
             # an empty list so the scope picker renders instead of crashing.
-            logger.warning(
-                "Jira integration missing cloud_id or access token — cannot list projects"
-            )
+            logger.warning("Jira integration missing cloud_id or access token — cannot list projects")
             return []
         base_url = f"https://api.atlassian.com/ex/jira/{cloud_id}"
         # Build through the shared guard too (jira_token is already non-blank
         # past the check above) so this path carries no hand-rolled Bearer
         # header - keeping the guard inseparable from header construction
         # everywhere, which is the whole point of this change.
-        jira_headers = bearer_auth_headers(
-            jira_token, extra={"Accept": "application/json"}
-        )
+        jira_headers = bearer_auth_headers(jira_token, extra={"Accept": "application/json"})
         elements = []
         start_at = 0
         async with egress_client(timeout=20) as client:
@@ -506,16 +495,13 @@ async def _list_provider_elements(
                                     "group": "Custom objects",
                                     "metadata": {
                                         "object_type": type_id,
-                                        "fully_qualified_name": schema.get(
-                                            "fullyQualifiedName", ""
-                                        ),
+                                        "fully_qualified_name": schema.get("fullyQualifiedName", ""),
                                     },
                                 }
                             )
                 else:
                     logger.info(
-                        "HubSpot crm/v3/schemas returned HTTP %s; "
-                        "returning standard object types only",
+                        "HubSpot crm/v3/schemas returned HTTP %s; returning standard object types only",
                         resp.status_code,
                     )
         except Exception as exc:

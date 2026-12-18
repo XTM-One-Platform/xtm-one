@@ -103,9 +103,7 @@ async def test_an_upload_names_the_file_by_its_id_and_fences_its_name(hostile, a
     name = HOSTILE_FILE_NAMES[hostile]
     executor = _executor_with_file(b"%PDF-1.4 fake", name, "application/pdf")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-1", "status": "pending", "upload_url": "https://files.notion.so/upload/fu-1/send"}),
             _ok({"id": "fu-1", "status": "uploaded"}),
@@ -133,9 +131,7 @@ async def test_an_upload_names_the_file_by_its_id_and_fences_its_name(hostile, a
 async def test_single_part_upload_attaches_pdf_block():
     executor = _executor_with_file(b"%PDF-1.4 fake", "report.pdf", "application/pdf")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok(
                 {
@@ -188,9 +184,7 @@ async def test_single_part_upload_attaches_pdf_block():
 async def test_single_part_image_block_with_caption_and_no_name():
     executor = _executor_with_file(b"\x89PNG fake", "diagram.png", "image/png")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-2", "status": "pending"}),
             _ok({"id": "fu-2", "status": "uploaded"}),
@@ -222,9 +216,7 @@ async def test_single_part_image_block_with_caption_and_no_name():
 async def test_generic_file_block_carries_display_name():
     executor = _executor_with_file(b"a,b,c\n1,2,3", "data.csv", "text/csv")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-7", "status": "pending"}),
             _ok({"id": "fu-7", "status": "uploaded"}),
@@ -255,9 +247,7 @@ async def test_multi_part_upload_splits_completes_and_attaches(monkeypatch):
     monkeypatch.setattr(notion.files, "_NOTION_MULTI_PART_CHUNK", 2)
     executor = _executor_with_file(b"ABCDE", "big.pdf", "application/pdf")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-m", "status": "pending"}),  # create
             _ok({"id": "fu-m", "status": "pending"}),  # send part 1
@@ -296,9 +286,7 @@ async def test_external_url_immediate_upload_attaches_to_files_property():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-ext", "status": "uploaded"}),  # create (already done)
             _ok({"id": "page-2"}),  # attach to property
@@ -342,9 +330,7 @@ async def test_external_url_without_filename_falls_back_to_upload():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-nofn", "status": "uploaded"}),  # create (already done)
             _ok({"results": []}),  # attach block
@@ -379,9 +365,7 @@ async def test_external_url_polls_until_uploaded(monkeypatch):
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-p", "status": "pending"}),  # create
             _ok({"id": "fu-p", "status": "pending"}),  # poll 1
@@ -412,9 +396,7 @@ async def test_external_url_import_failure_is_reported(monkeypatch):
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-f", "status": "pending"}),
             _ok(
@@ -453,9 +435,7 @@ async def test_external_url_import_failure_is_reported(monkeypatch):
 async def test_send_failure_skips_attach():
     executor = _executor_with_file(b"data", "x.pdf", "application/pdf")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-x", "status": "pending"}),
             (None, "Notion API error (400): validation_error"),
@@ -480,9 +460,7 @@ async def test_send_failure_skips_attach():
 @pytest.mark.asyncio
 async def test_missing_page_id_is_rejected():
     executor = _executor_with_file(b"data", "x.pdf", "application/pdf")
-    result = await executor.execute_tool(
-        ToolCall(id="v1", name="upload_notion_file", arguments={"file_id": "file-1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="v1", name="upload_notion_file", arguments={"file_id": "file-1"}))
     assert result.is_error
     assert "page_id is required" in result.content
 
@@ -509,9 +487,7 @@ async def test_both_sources_rejected():
 async def test_no_source_rejected():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
-    result = await executor.execute_tool(
-        ToolCall(id="v3", name="upload_notion_file", arguments={"page_id": "p"})
-    )
+    result = await executor.execute_tool(ToolCall(id="v3", name="upload_notion_file", arguments={"page_id": "p"}))
     assert result.is_error
     assert "provide file_id" in result.content
 
@@ -549,9 +525,7 @@ async def test_file_id_not_in_context_rejected():
 async def test_oversize_file_rejected(monkeypatch):
     monkeypatch.setattr(notion.files, "_NOTION_MAX_UPLOAD_BYTES", 3)
     executor = _executor_with_file(b"ABCDE", "big.pdf", "application/pdf")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="v6",
@@ -587,9 +561,7 @@ async def test_block_type_file_forces_compact_download_row_for_pdf():
     """block_type='file' must attach a PDF as a compact `file` block (with a
     display name) instead of the default inline `pdf` reader block."""
     executor = _executor_with_file(b"%PDF-1.4 x", "report.pdf", "application/pdf")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-1", "status": "pending"}),
             _ok({"id": "fu-1", "status": "uploaded"}),
@@ -617,9 +589,7 @@ async def test_block_type_file_forces_compact_download_row_for_pdf():
 @pytest.mark.asyncio
 async def test_block_type_pdf_explicit_keeps_inline_reader():
     executor = _executor_with_file(b"%PDF", "doc.pdf", "application/pdf")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-2", "status": "pending"}),
             _ok({"id": "fu-2", "status": "uploaded"}),
@@ -646,9 +616,7 @@ async def test_block_type_pdf_explicit_keeps_inline_reader():
 @pytest.mark.asyncio
 async def test_attach_as_page_icon():
     executor = _executor_with_file(b"\x89PNG", "icon.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-i", "status": "pending"}),
             _ok({"id": "fu-i", "status": "uploaded"}),
@@ -677,9 +645,7 @@ async def test_attach_as_page_icon():
 @pytest.mark.asyncio
 async def test_attach_as_page_cover():
     executor = _executor_with_file(b"\x89PNG", "cover.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-c", "status": "pending"}),
             _ok({"id": "fu-c", "status": "uploaded"}),
@@ -735,9 +701,7 @@ async def test_after_block_id_inserts_after_and_returns_new_block_id():
     under that block, not at the page end) and the result must surface the new
     block id so the agent can chain the next file after it."""
     executor = _executor_with_file(b"%PDF", "plan.pdf", "application/pdf")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-1", "status": "pending"}),
             _ok({"id": "fu-1", "status": "uploaded"}),
@@ -802,9 +766,7 @@ async def test_after_block_id_rejected_with_property_name():
     assert "after_block_id only positions" in result.content
 
 
-def _bytes_resp(
-    data: bytes, content_type: str = "application/pdf"
-) -> tuple[httpx.Response, None]:
+def _bytes_resp(data: bytes, content_type: str = "application/pdf") -> tuple[httpx.Response, None]:
     return (httpx.Response(200, content=data, headers={"content-type": content_type}), None)
 
 
@@ -825,9 +787,7 @@ async def test_download_notion_file_schema():
 async def test_download_notion_file_via_block_id_returns_file_id():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok(
                 {
@@ -864,9 +824,7 @@ async def test_download_notion_file_via_block_id_returns_file_id():
 async def test_download_notion_file_via_file_url():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _bytes_resp(b"PNGDATA", "image/png")
         result = await executor.execute_tool(
             ToolCall(
@@ -887,9 +845,7 @@ async def test_download_notion_file_via_file_url():
 async def test_download_notion_file_rejects_foreign_host():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="dl3",
@@ -906,12 +862,8 @@ async def test_download_notion_file_rejects_foreign_host():
 async def test_download_notion_file_rejects_non_file_block():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
-        mock_request.return_value = _ok(
-            {"type": "paragraph", "paragraph": {"rich_text": []}}
-        )
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
+        mock_request.return_value = _ok({"type": "paragraph", "paragraph": {"rich_text": []}})
         result = await executor.execute_tool(
             ToolCall(
                 id="dl4",
@@ -927,9 +879,7 @@ async def test_download_notion_file_rejects_non_file_block():
 async def test_download_notion_file_requires_a_source():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
-    result = await executor.execute_tool(
-        ToolCall(id="dl5", name="download_notion_file", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="dl5", name="download_notion_file", arguments={}))
     assert result.is_error
     assert "block_id" in result.content and "file_url" in result.content
 
@@ -1025,9 +975,7 @@ def test_upload_schema_declares_the_colour_gate():
 @pytest.mark.asyncio
 async def test_a_forbidden_colour_refuses_the_upload_before_any_http_call():
     executor = _executor_with_file(_diagram_png(), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs1",
@@ -1053,9 +1001,7 @@ async def test_a_forbidden_colour_refuses_the_upload_before_any_http_call():
 @pytest.mark.asyncio
 async def test_a_missing_expected_colour_refuses_the_upload():
     executor = _executor_with_file(_diagram_png(mark=None), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs2",
@@ -1076,9 +1022,7 @@ async def test_a_missing_expected_colour_refuses_the_upload():
 @pytest.mark.asyncio
 async def test_a_passing_colour_check_uploads_and_says_what_was_checked():
     executor = _executor_with_file(_diagram_png(mark=None), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = list(_UPLOAD_OK)
         result = await executor.execute_tool(
             ToolCall(
@@ -1098,18 +1042,13 @@ async def test_a_passing_colour_check_uploads_and_says_what_was_checked():
     assert "Uploaded file file-1" in result.content
     assert "Visual summary: 1600x900 px; dominant #FFFFFF" in result.content
     assert "#0015A8 5.6%" in result.content
-    assert (
-        "Colour check passed: expected #0015A8 present; forbidden #0FBCFF absent."
-        in result.content
-    )
+    assert "Colour check passed: expected #0015A8 present; forbidden #0FBCFF absent." in result.content
 
 
 @pytest.mark.asyncio
 async def test_an_image_upload_carries_the_visual_summary_without_a_gate():
     executor = _executor_with_file(_diagram_png(), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = list(_UPLOAD_OK)
         result = await executor.execute_tool(
             ToolCall(
@@ -1128,9 +1067,7 @@ async def test_an_image_upload_carries_the_visual_summary_without_a_gate():
 @pytest.mark.asyncio
 async def test_a_non_image_upload_has_no_visual_summary():
     executor = _executor_with_file(b"%PDF-1.4 fake", "report.pdf", "application/pdf")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = list(_UPLOAD_OK)
         result = await executor.execute_tool(
             ToolCall(
@@ -1146,9 +1083,7 @@ async def test_a_non_image_upload_has_no_visual_summary():
 @pytest.mark.asyncio
 async def test_the_colour_gate_is_refused_for_a_non_image_file():
     executor = _executor_with_file(b"%PDF-1.4 fake", "report.pdf", "application/pdf")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs6",
@@ -1171,9 +1106,7 @@ async def test_the_colour_gate_is_refused_for_a_non_image_file():
 async def test_the_colour_gate_is_refused_with_an_external_url():
     executor = _SafeIntegrationExecutor()
     notion.build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs7",
@@ -1213,9 +1146,7 @@ async def test_a_grey_gate_colour_is_refused_before_the_bytes_are_read():
     """The check measures saturated colours only; a grey it could never see
     is refused up front, never silently passed."""
     executor = _executor_with_file(_diagram_png(), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs10",
@@ -1237,9 +1168,7 @@ async def test_an_attach_failure_still_carries_the_visual_summary():
     """The file reached Notion but not the page: the agent's next move is
     about this image, so the result says what the image contains."""
     executor = _executor_with_file(_diagram_png(), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"id": "fu-v", "status": "pending"}),
             _ok({"id": "fu-v", "status": "uploaded"}),
@@ -1285,9 +1214,7 @@ async def test_an_expected_and_a_forbidden_colour_too_close_to_tell_apart_are_re
     blue card the agent asked for. Refused up front, naming both, before the
     bytes are read."""
     executor = _executor_with_file(_diagram_png(), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs12",
@@ -1326,9 +1253,7 @@ async def test_a_forbid_check_on_an_animation_is_refused_not_passed_on_frame_one
     """The forbidden cyan lives in frame two; a first-frame read cannot rule it
     out, so the upload is refused rather than let through on the frame it saw."""
     executor = _executor_with_file(_animated_gif_png_clean_then_cyan(), "anim.gif", "image/gif")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs13",
@@ -1355,9 +1280,7 @@ async def test_a_forbid_check_on_a_sampled_image_is_refused_not_passed(monkeypat
 
     monkeypatch.setattr(image_summary, "_MAX_EXACT_COLORS", 1)
     executor = _executor_with_file(_diagram_png(mark=None), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs15",
@@ -1383,9 +1306,7 @@ async def test_gate_colours_with_overlapping_match_regions_are_refused(monkeypat
     colour present and the forbidden one present on the same pixels. The pair
     is refused before the bytes are read, on twice the radius."""
     executor = _executor_with_file(_diagram_png(mark=None), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs16",
@@ -1424,9 +1345,7 @@ async def test_a_forbid_check_on_a_cut_palette_is_refused_not_passed(monkeypatch
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     executor = _executor_with_file(buffer.getvalue(), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs17",
@@ -1451,9 +1370,7 @@ async def test_a_blank_gate_entry_is_refused_instead_of_becoming_no_gate():
     """`forbid_colors=[""]` used to tokenise to nothing and let the upload
     through as if no check had been asked for. A supplied blank is malformed."""
     executor = _executor_with_file(_diagram_png(), "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs18",
@@ -1472,9 +1389,7 @@ async def test_a_raster_that_cannot_be_analysed_refuses_the_gate_by_its_real_cau
     send the agent to re-render 'a non-image' - it names the decode failure."""
     truncated = _diagram_png()[:200]
     executor = _executor_with_file(truncated, "diagram.png", "image/png")
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         result = await executor.execute_tool(
             ToolCall(
                 id="vs14",

@@ -39,16 +39,12 @@ class _ScriptedLLM(BaseLLMProvider):
         self._script = script
         self.calls = 0
 
-    async def chat(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs
-    ):
+    async def chat(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
         idx = self.calls
         self.calls += 1
         return self._script(idx, model)
 
-    async def chat_stream(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs
-    ):
+    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
         yield "x"
 
     async def embed(self, text, model=None):
@@ -141,23 +137,18 @@ async def test_a_leak_that_was_the_whole_answer_is_an_empty_answer():
                 stop_reason="tool_use",
             )
         if idx == 1:
-            return ChatResponse(
-                content="", model=model or "stub", leaked_tool_markup_unrecovered=True
-            )
+            return ChatResponse(content="", model=model or "stub", leaked_tool_markup_unrecovered=True)
         return ChatResponse(content="Scenario created.", model=model or "stub")
 
     llm = _ScriptedLLM(script)
     tools, executor = _work_tools()
     messages = [ChatMessage(role="user", content="Build a scenario")]
 
-    response = await run_agent_loop(
-        llm=llm, messages=messages, tools=tools, executor=executor, max_iterations=6
-    )
+    response = await run_agent_loop(llm=llm, messages=messages, tools=tools, executor=executor, max_iterations=6)
 
     assert response.content == "Scenario created."
     assert llm.calls == 3
-    assert not any(m.role == "assistant" and m.content == "" and not m.tool_calls
-                   for m in messages)
+    assert not any(m.role == "assistant" and m.content == "" and not m.tool_calls for m in messages)
 
 
 @pytest.mark.asyncio
@@ -209,9 +200,7 @@ async def test_a_runaway_cut_by_the_repetition_guard_is_not_re_prompted():
                 tool_calls=[ToolCall(id="t1", name="do_work", arguments={})],
                 stop_reason="tool_use",
             )
-        return ChatResponse(
-            content=looped, model=model or "stub", leaked_tool_markup_unrecovered=True
-        )
+        return ChatResponse(content=looped, model=model or "stub", leaked_tool_markup_unrecovered=True)
 
     llm = _ScriptedLLM(script)
     tools, executor = _work_tools()

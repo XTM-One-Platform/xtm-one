@@ -27,14 +27,10 @@ from app.tools.approval import fingerprint
 #: this exact schema.
 SCHEMA = {"type": "object", "properties": {"to": {"type": "string"}}}
 
-USER = SimpleNamespace(
-    id=uuid.uuid4(), role="user", email="r@example.com", full_name="Reviewer"
-)
+USER = SimpleNamespace(id=uuid.uuid4(), role="user", email="r@example.com", full_name="Reviewer")
 
 
-def _run(
-    *tools, owner=None, company=False, answered=False, source=None, entity_id=None
-):
+def _run(*tools, owner=None, company=False, answered=False, source=None, entity_id=None):
     return SimpleNamespace(
         id=uuid.uuid4(),
         status="awaiting_human",
@@ -77,9 +73,7 @@ class _DB:
 @pytest.fixture(autouse=True)
 def _stub_pipeline(monkeypatch):
     applied: list = []
-    monkeypatch.setattr(
-        api, "_apply_decisions_to_run", lambda run, ds, user: applied.append((run, ds))
-    )
+    monkeypatch.setattr(api, "_apply_decisions_to_run", lambda run, ds, user: applied.append((run, ds)))
 
     async def _resume(_db, run):
         return None
@@ -123,31 +117,23 @@ def _cover(
 
 
 @pytest.mark.asyncio
-async def test_an_approval_for_another_tool_of_the_same_name_releases_nothing(
-    monkeypatch, _stub_pipeline
-):
+async def test_an_approval_for_another_tool_of_the_same_name_releases_nothing(monkeypatch, _stub_pipeline):
     """A custom tool that copied an integration tool's name and schema."""
     run = _run("send_email", source="custom:t9")
     _cover(monkeypatch, "send_email", granted_to="integration:gmail")
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert {r.reason for r in res.results} == {"not_fully_covered"}
     assert not _stub_pipeline
 
 
 @pytest.mark.asyncio
-async def test_an_approval_granted_to_the_custom_tool_itself_releases_its_run(
-    monkeypatch, _stub_pipeline
-):
+async def test_an_approval_granted_to_the_custom_tool_itself_releases_its_run(monkeypatch, _stub_pipeline):
     run = _run("send_email", source="custom:t9")
     _cover(monkeypatch, "send_email", granted_to="custom:t9")
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert {r.status for r in res.results} == {"applied"}
 
@@ -169,13 +155,9 @@ async def test_an_mcp_call_is_released_only_by_an_approval_on_its_server(
     monkeypatch, _stub_pipeline, granted_to, granted_on, status
 ):
     run = _run("search_wiki", source="mcp:Wiki", entity_id="srv-1")
-    _cover(
-        monkeypatch, "search_wiki", granted_to=granted_to, granted_on=granted_on
-    )
+    _cover(monkeypatch, "search_wiki", granted_to=granted_to, granted_on=granted_on)
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert [r.status for r in res.results] == [status]
     assert len(_stub_pipeline) == (1 if status == "applied" else 0)
@@ -186,9 +168,7 @@ async def test_a_fully_covered_run_is_released(monkeypatch, _stub_pipeline):
     run = _run("send_email", "send_email")
     _cover(monkeypatch, "send_email")
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert [r.status for r in res.results] == ["applied", "applied"]
     assert _stub_pipeline, "the decisions must actually be applied"
@@ -200,9 +180,7 @@ async def test_one_uncovered_call_refuses_the_whole_run(monkeypatch, _stub_pipel
     run = _run("send_email", "delete_everything")
     _cover(monkeypatch, "send_email")
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert {r.status for r in res.results} == {"refused"}
     assert {r.reason for r in res.results} == {"not_fully_covered"}
@@ -211,15 +189,11 @@ async def test_one_uncovered_call_refuses_the_whole_run(monkeypatch, _stub_pipel
 
 
 @pytest.mark.asyncio
-async def test_the_refusal_names_every_call_that_did_not_move(
-    monkeypatch, _stub_pipeline
-):
+async def test_the_refusal_names_every_call_that_did_not_move(monkeypatch, _stub_pipeline):
     run = _run("a", "b", "c")
     _cover(monkeypatch, "a")
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert {r.tool_call_id for r in res.results} == {"call_0", "call_1", "call_2"}
 
@@ -230,17 +204,13 @@ async def test_a_run_with_no_approvals_at_all_is_refused(monkeypatch, _stub_pipe
     run = _run("send_email")
     _cover(monkeypatch)
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert {r.reason for r in res.results} == {"not_fully_covered"}
 
 
 @pytest.mark.asyncio
-async def test_a_run_the_caller_cannot_answer_refuses_on_its_own(
-    monkeypatch, _stub_pipeline
-):
+async def test_a_run_the_caller_cannot_answer_refuses_on_its_own(monkeypatch, _stub_pipeline):
     """Per member, never per batch: bundling a run with ones the caller owns
     must not grant reach over it (FR-028)."""
     theirs = _run("send_email", owner=uuid.uuid4(), company=True)
@@ -259,24 +229,18 @@ async def test_a_run_the_caller_cannot_answer_refuses_on_its_own(
 
 
 @pytest.mark.asyncio
-async def test_an_already_answered_run_is_not_answered_again(
-    monkeypatch, _stub_pipeline
-):
+async def test_an_already_answered_run_is_not_answered_again(monkeypatch, _stub_pipeline):
     run = _run("send_email", answered=True)
     _cover(monkeypatch, "send_email")
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert {r.reason for r in res.results} == {"already_answered"}
     assert not _stub_pipeline
 
 
 @pytest.mark.asyncio
-async def test_one_run_failing_does_not_lose_the_ones_that_landed(
-    monkeypatch, _stub_pipeline
-):
+async def test_one_run_failing_does_not_lose_the_ones_that_landed(monkeypatch, _stub_pipeline):
     """Partial success is a success (FR-033), and resume commits per run.
 
     An escape here would abort the request *after* earlier runs had already
@@ -295,9 +259,7 @@ async def test_one_run_failing_does_not_lose_the_ones_that_landed(
     monkeypatch.setattr(engine, "resume_assignment_run", _resume)
 
     res = await api.release_covered_runs(
-        ReleaseCoveredRequest(
-            run_ids=[str(first.id), str(boom.id), str(last.id)]
-        ),
+        ReleaseCoveredRequest(run_ids=[str(first.id), str(boom.id), str(last.id)]),
         user=USER,
         db=_DB([first, boom, last]),
     )
@@ -318,17 +280,13 @@ async def test_a_malformed_proposal_refuses_that_run_only(monkeypatch, _stub_pip
     ]
     _cover(monkeypatch, "send_email")
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(bad.id)]), user=USER, db=_DB([bad])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(bad.id)]), user=USER, db=_DB([bad]))
 
     assert {r.reason for r in res.results} == {"not_fully_covered"}
 
 
 @pytest.mark.asyncio
-async def test_a_standing_approval_for_an_older_shape_does_not_release(
-    monkeypatch, _stub_pipeline
-):
+async def test_a_standing_approval_for_an_older_shape_does_not_release(monkeypatch, _stub_pipeline):
     """The gate compares fingerprints; so must the endpoint that pre-empts it.
 
     Releasing on the tool name alone reported "applied" for a run the gate then
@@ -337,9 +295,7 @@ async def test_a_standing_approval_for_an_older_shape_does_not_release(
     run = _run("send_email")
     _cover(monkeypatch, "send_email", schema={"type": "object", "properties": {}})
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=USER, db=_DB([run]))
 
     assert [r.status for r in res.results] == ["refused"]
     assert res.results[0].reason == "not_fully_covered"
@@ -347,30 +303,22 @@ async def test_a_standing_approval_for_an_older_shape_does_not_release(
 
 
 @pytest.mark.asyncio
-async def test_coverage_is_read_for_the_run_s_owner_not_the_caller(
-    monkeypatch, _stub_pipeline
-):
+async def test_coverage_is_read_for_the_run_s_owner_not_the_caller(monkeypatch, _stub_pipeline):
     """An admin answers a company-managed run they do not own. The gate will
     use the run's own user, so the caller's approvals cannot stand in."""
-    admin = SimpleNamespace(
-        id=uuid.uuid4(), role="admin", email="a@example.com", full_name="Admin"
-    )
+    admin = SimpleNamespace(id=uuid.uuid4(), role="admin", email="a@example.com", full_name="Admin")
     owner = uuid.uuid4()
     run = _run("send_email", owner=owner, company=True)
     seen = _cover(monkeypatch, "send_email", for_user=owner)
 
-    res = await api.release_covered_runs(
-        ReleaseCoveredRequest(run_ids=[str(run.id)]), user=admin, db=_DB([run])
-    )
+    res = await api.release_covered_runs(ReleaseCoveredRequest(run_ids=[str(run.id)]), user=admin, db=_DB([run]))
 
     assert [r.status for r in res.results] == ["applied"]
     assert seen == [owner], "approvals were resolved for the wrong user"
 
 
 @pytest.mark.asyncio
-async def test_a_failed_approvals_lookup_does_not_lose_the_runs_that_landed(
-    monkeypatch, _stub_pipeline
-):
+async def test_a_failed_approvals_lookup_does_not_lose_the_runs_that_landed(monkeypatch, _stub_pipeline):
     """Partial success is a success (FR-033), including for this lookup.
 
     Resolving approvals moved inside the loop so each run is checked against
@@ -378,9 +326,7 @@ async def test_a_failed_approvals_lookup_does_not_lose_the_runs_that_landed(
     resumed and committed. An escape there returns a bare 500 and the caller
     never learns run 1 landed.
     """
-    admin = SimpleNamespace(
-        id=uuid.uuid4(), role="admin", email="a@example.com", full_name="Admin"
-    )
+    admin = SimpleNamespace(id=uuid.uuid4(), role="admin", email="a@example.com", full_name="Admin")
     ok_owner, bad_owner = uuid.uuid4(), uuid.uuid4()
     # Two owners, because the lookup is memoised per owner — one owner would
     # resolve once and never reach the second run's read.

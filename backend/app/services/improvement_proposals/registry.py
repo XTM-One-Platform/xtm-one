@@ -95,9 +95,7 @@ class ProposalHandler(Protocol):
 
     def describe(self, target: Any) -> TargetInfo: ...
 
-    def manage_error(
-        self, target: Any, user: User, user_group_ids: list[str] | None, *, action: str
-    ) -> str | None:
+    def manage_error(self, target: Any, user: User, user_group_ids: list[str] | None, *, action: str) -> str | None:
         """The gate of a manual edit of the target (built-in, company-managed, config grant)."""
         ...
 
@@ -109,17 +107,13 @@ class ProposalHandler(Protocol):
         """Why the change no longer applies to the target as it is now, or ``None``."""
         ...
 
-    async def apply(
-        self, db: AsyncSession, proposal: ImprovementProposal, target: Any, approver: User
-    ) -> Applied:
+    async def apply(self, db: AsyncSession, proposal: ImprovementProposal, target: Any, approver: User) -> Applied:
         """Write the change as a new version, audited; raise ``ProposalError`` before any write."""
         ...
 
     async def is_still_applied(self, db: AsyncSession, proposal: ImprovementProposal, target: Any) -> bool: ...
 
-    async def rollback(
-        self, db: AsyncSession, proposal: ImprovementProposal, target: Any, reason: str
-    ) -> int | None:
+    async def rollback(self, db: AsyncSession, proposal: ImprovementProposal, target: Any, reason: str) -> int | None:
         """Put the target back as a new version, system-audited; its version number."""
         ...
 

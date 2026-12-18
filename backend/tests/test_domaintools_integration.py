@@ -319,9 +319,7 @@ async def test_manage_detect_update_can_disable_substring_variations(monkeypatch
     """False must be sent (tri-state), not silently dropped like an omission."""
     holder = _patch_client(monkeypatch, {"monitor": {"id": "m1"}})
     handler = _handlers()["manage_domaintools_detect"]
-    result = await handler(
-        action="update_monitor", monitor_id="m1", match_substring_variations=False
-    )
+    result = await handler(action="update_monitor", monitor_id="m1", match_substring_variations=False)
 
     assert "updated" in result
     method, url, kwargs = holder["client"].requests[0]

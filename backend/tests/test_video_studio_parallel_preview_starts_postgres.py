@@ -79,20 +79,26 @@ async def _start(scratch, made: dict, scene: str) -> VideoRender:
 
 
 async def test_ten_parallel_preview_starts_of_one_video_all_answer_a_render(stand_ins) -> None:
-    async with scratch_database("video_parallel_previews", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "video_parallel_previews", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         made = await _setup(scratch)
         renders = await asyncio.wait_for(
             asyncio.gather(*(_start(scratch, made, scene["id"]) for scene in SCENES)), timeout=20
         )
         assert sorted(render.scene_id for render in renders) == sorted(scene["id"] for scene in SCENES)
         async with scratch.sessions() as db:
-            rows = (await db.execute(select(VideoRender).where(VideoRender.project_id == made["project"]))).scalars().all()
+            rows = (
+                (await db.execute(select(VideoRender).where(VideoRender.project_id == made["project"]))).scalars().all()
+            )
             assert len(rows) == 10
             assert all(row.status == JOB_PENDING and row.execution_id is not None for row in rows)
 
 
 async def test_a_preview_start_never_waits_on_another_scene_nor_on_a_whole_render_start(stand_ins) -> None:
-    async with scratch_database("video_preview_lock_scope", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "video_preview_lock_scope", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         made = await _setup(scratch)
         async with scratch.sessions() as holder:
             project = await holder.get(VideoProject, made["project"])
@@ -106,7 +112,9 @@ async def test_a_preview_start_never_waits_on_another_scene_nor_on_a_whole_rende
 
 
 async def test_a_lock_wait_that_runs_out_is_said_plainly_and_queues_nothing(stand_ins) -> None:
-    async with scratch_database("video_preview_lock_busy", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "video_preview_lock_busy", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         made = await _setup(scratch)
         async with scratch.sessions() as holder:
             project = await holder.get(VideoProject, made["project"])

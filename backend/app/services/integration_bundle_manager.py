@@ -137,9 +137,7 @@ def _normalize_slug_value(value: str) -> str:
 
 def _safe_zip_names(raw: bytes) -> list[str]:
     if len(raw) > _MAX_PACKAGE_BYTES:
-        raise ValueError(
-            f"Bundle exceeds maximum size of {_MAX_PACKAGE_BYTES // (1024 * 1024)} MB."
-        )
+        raise ValueError(f"Bundle exceeds maximum size of {_MAX_PACKAGE_BYTES // (1024 * 1024)} MB.")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             infos = [i for i in zf.infolist() if not i.filename.endswith("/")]
@@ -154,8 +152,7 @@ def _safe_zip_names(raw: bytes) -> list[str]:
     total_uncompressed = sum(info.file_size for info in infos)
     if total_uncompressed > _MAX_TOTAL_UNCOMPRESSED_BYTES:
         raise ValueError(
-            "Bundle decompressed size exceeds maximum of "
-            f"{_MAX_TOTAL_UNCOMPRESSED_BYTES // (1024 * 1024)} MB."
+            f"Bundle decompressed size exceeds maximum of {_MAX_TOTAL_UNCOMPRESSED_BYTES // (1024 * 1024)} MB."
         )
 
     names = [info.filename for info in infos]
@@ -214,9 +211,7 @@ def _parse_settings(payload: dict[str, Any]) -> list[IntegrationBundleSetting]:
         label = _require_non_empty_str(row, "label")
         setting_type = _require_non_empty_str(row, "type").lower()
         if setting_type not in _SETTING_TYPES:
-            raise ValueError(
-                f"settings[{idx}].type must be one of {sorted(_SETTING_TYPES)}"
-            )
+            raise ValueError(f"settings[{idx}].type must be one of {sorted(_SETTING_TYPES)}")
 
         required = row.get("required")
         if not isinstance(required, bool):
@@ -230,15 +225,11 @@ def _parse_settings(payload: dict[str, Any]) -> list[IntegrationBundleSetting]:
         parsed_options: list[dict[str, str]] | None = None
         if setting_type == "select":
             if not isinstance(options, list) or not options:
-                raise ValueError(
-                    f"settings[{idx}].options must be a non-empty array for select fields."
-                )
+                raise ValueError(f"settings[{idx}].options must be a non-empty array for select fields.")
             parsed_options = []
             for opt_idx, option in enumerate(options):
                 if not isinstance(option, dict):
-                    raise ValueError(
-                        f"settings[{idx}].options[{opt_idx}] must be an object."
-                    )
+                    raise ValueError(f"settings[{idx}].options[{opt_idx}] must be an object.")
                 opt_value = _require_non_empty_str(option, "value")
                 opt_label = _require_non_empty_str(option, "label")
                 parsed_options.append({"value": opt_value, "label": opt_label})
@@ -320,9 +311,7 @@ def _parse_integration_instance(
     else:
         auth_type = auth_type_value.strip().lower()
     if auth_type not in _AUTH_TYPES:
-        raise ValueError(
-            f"integration_instance.auth_type must be one of {sorted(_AUTH_TYPES)}"
-        )
+        raise ValueError(f"integration_instance.auth_type must be one of {sorted(_AUTH_TYPES)}")
 
     extra_config_value = raw.get("extra_config")
     if extra_config_value is not None and not isinstance(extra_config_value, dict):
@@ -336,9 +325,7 @@ def _parse_integration_instance(
         tags = []
         for idx, tag in enumerate(tags_value):
             if not isinstance(tag, str) or not tag.strip():
-                raise ValueError(
-                    f"integration_instance.tags[{idx}] must be a non-empty string."
-                )
+                raise ValueError(f"integration_instance.tags[{idx}] must be a non-empty string.")
             tags.append(tag.strip())
 
     is_company_managed = raw.get("is_company_managed", False)
@@ -367,9 +354,7 @@ def parse_metadata(metadata_raw: dict[str, Any]) -> IntegrationBundleMetadata:
 
     fmt = _require_non_empty_str(metadata_raw, "format")
     if fmt != INTEGRATION_BUNDLE_FORMAT:
-        raise ValueError(
-            f"Unsupported metadata format '{fmt}'. Expected '{INTEGRATION_BUNDLE_FORMAT}'."
-        )
+        raise ValueError(f"Unsupported metadata format '{fmt}'. Expected '{INTEGRATION_BUNDLE_FORMAT}'.")
 
     version = _require_non_empty_str(metadata_raw, "version")
     if not _SEMVER_RE.match(version):
@@ -379,23 +364,17 @@ def parse_metadata(metadata_raw: dict[str, Any]) -> IntegrationBundleMetadata:
     slug_raw = _require_non_empty_str(metadata_raw, "slug")
     slug = _normalize_slug_value(slug_raw) or _normalize_slug_value(name)
     if not slug or not _SLUG_RE.match(slug):
-        raise ValueError(
-            "metadata.json field 'slug' could not be normalized to a valid slug."
-        )
+        raise ValueError("metadata.json field 'slug' could not be normalized to a valid slug.")
 
     description = _require_non_empty_str(metadata_raw, "description")
     author = _require_non_empty_str(metadata_raw, "author")
     provider_raw = _require_non_empty_str(metadata_raw, "provider")
     provider = _normalize_slug_value(provider_raw) or slug
     if not provider or not _SLUG_RE.match(provider):
-        raise ValueError(
-            "metadata.json field 'provider' could not be normalized to a valid slug."
-        )
+        raise ValueError("metadata.json field 'provider' could not be normalized to a valid slug.")
     auth_type = _require_non_empty_str(metadata_raw, "auth_type").lower()
     if auth_type not in _AUTH_TYPES:
-        raise ValueError(
-            f"metadata.json field 'auth_type' must be one of {sorted(_AUTH_TYPES)}"
-        )
+        raise ValueError(f"metadata.json field 'auth_type' must be one of {sorted(_AUTH_TYPES)}")
 
     icon = metadata_raw.get("icon")
     if icon is not None and (not isinstance(icon, str) or not icon.strip()):
@@ -408,9 +387,7 @@ def parse_metadata(metadata_raw: dict[str, Any]) -> IntegrationBundleMetadata:
     supports_polling = metadata_raw.get("supports_polling", True)
     supports_webhook = metadata_raw.get("supports_webhook", False)
     if not isinstance(supports_polling, bool) or not isinstance(supports_webhook, bool):
-        raise ValueError(
-            "metadata.json fields 'supports_polling' and 'supports_webhook' must be booleans."
-        )
+        raise ValueError("metadata.json fields 'supports_polling' and 'supports_webhook' must be booleans.")
 
     return IntegrationBundleMetadata(
         format=fmt,

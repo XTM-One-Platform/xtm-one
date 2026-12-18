@@ -1,5 +1,4 @@
-"""Rescoring stored predictions: the background run and the rescore-from-runs endpoint.
-"""
+"""Rescoring stored predictions: the background run and the rescore-from-runs endpoint."""
 
 import asyncio
 import logging
@@ -112,14 +111,14 @@ class _FakeSession:
 @pytest.mark.parametrize(
     ("error", "expected_error"),
     [
-        pytest.param(RuntimeError("judge provider exploded mid-batch"), "judge provider exploded", id="unexpected_error"),
+        pytest.param(
+            RuntimeError("judge provider exploded mid-batch"), "judge provider exploded", id="unexpected_error"
+        ),
         # A ValueError carries the code the run reports as it is.
         pytest.param(ValueError("no_predictions"), "no_predictions", id="value_error_code"),
     ],
 )
-async def test_a_rescore_that_raises_rolls_back_before_handing_the_run_back(
-    monkeypatch, error, expected_error
-):
+async def test_a_rescore_that_raises_rolls_back_before_handing_the_run_back(monkeypatch, error, expected_error):
     """The partial work is rolled back before the run gets back its previous status,
     the failure kept in ``rescore_error``."""
     run = _FakeRun()
@@ -136,9 +135,7 @@ async def test_a_rescore_that_raises_rolls_back_before_handing_the_run_back(
     # ``_rescore_run_with_own_session`` imports ``async_session`` lazily, so
     # the source module's attribute is the one to patch.
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
-    monkeypatch.setattr(
-        evaluation_engine, "rescore_run", _rescore_run_partial_then_raise
-    )
+    monkeypatch.setattr(evaluation_engine, "rescore_run", _rescore_run_partial_then_raise)
 
     await evaluation_engine._rescore_run_with_own_session(
         "11111111-1111-1111-1111-111111111111", previous_status="completed"
@@ -193,9 +190,7 @@ async def test_a_failed_rescore_hands_the_run_back_its_status(monkeypatch, previ
         pytest.param(0, id="the_rescore_stopped_on_the_cancel"),
     ],
 )
-async def test_cancelled_run_is_never_overwritten_by_a_late_scoring_outcome(
-    monkeypatch, rescored
-):
+async def test_cancelled_run_is_never_overwritten_by_a_late_scoring_outcome(monkeypatch, rescored):
     """A concurrent cancel committed while the rescore is in flight wins: the
     background job's terminal status never overwrites it, and the run
     is not reported as landed ``completed``.
@@ -266,9 +261,7 @@ async def test_finalize_commit_failure_is_caught_and_recovered(monkeypatch):
 
     recovery_session = _RecoverySession(row_as_persisted)
     sessions = iter([primary_session, recovery_session])
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: next(sessions)
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: next(sessions))
 
     async def _rescore_run_success(_session, _run_id, **_kwargs):
         return 1
@@ -297,9 +290,7 @@ async def test_finalize_commit_failure_is_caught_and_recovered(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("terminal_status", ["completed", "failed", "cancelled"])
-async def test_rescore_skips_a_run_that_is_no_longer_running(
-    monkeypatch, terminal_status
-):
+async def test_rescore_skips_a_run_that_is_no_longer_running(monkeypatch, terminal_status):
     """A retried batch skips the runs that already finished, without calling
     ``rescore_run``: rescoring them would re-charge the judge and could change
     the score."""
@@ -322,9 +313,7 @@ async def test_rescore_skips_a_run_that_is_no_longer_running(
     await evaluation_engine._rescore_run_with_own_session(
         "55555555-5555-5555-5555-555555555555", previous_status="completed"
     )
-    repairs = [
-        (c["evaluation_id"], c["batch_run_ids"], c["require_completed"]) for c in headlines.calls
-    ]
+    repairs = [(c["evaluation_id"], c["batch_run_ids"], c["require_completed"]) for c in headlines.calls]
 
     assert calls == [], (
         "a run that is no longer 'running' must never be rescored again — "
@@ -333,9 +322,7 @@ async def test_rescore_skips_a_run_that_is_no_longer_running(
         "still calling the judge"
     )
     assert run.status == terminal_status, "the terminal status must be left alone"
-    assert session.execute_calls == 0, (
-        "a skipped run must not even issue the finalize UPDATE"
-    )
+    assert session.execute_calls == 0, "a skipped run must not even issue the finalize UPDATE"
     if terminal_status == "completed":
         # A completed run only gets its headlines repaired, committed once.
         assert repairs == [(run.evaluation_id, [str(run.id)], False)]
@@ -373,9 +360,7 @@ async def test_a_failed_headline_repair_leaves_the_completed_run_alone(monkeypat
     )
 
     with caplog.at_level(logging.WARNING, logger=evaluation_engine.logger.name):
-        await evaluation_engine._rescore_run_with_own_session(
-            run_id, previous_status="completed"
-        )
+        await evaluation_engine._rescore_run_with_own_session(run_id, previous_status="completed")
 
     assert calls == []
     assert run.status == "completed"
@@ -394,9 +379,7 @@ async def test_a_failed_headline_repair_leaves_the_completed_run_alone(monkeypat
 @pytest.mark.asyncio
 async def test_a_cancelled_headline_repair_still_propagates(monkeypatch):
     """Cancellation is not a repair failure: it escapes, so the task stops."""
-    run, session, _calls = _completed_run_whose_headline_repair_raises(
-        monkeypatch, asyncio.CancelledError()
-    )
+    run, session, _calls = _completed_run_whose_headline_repair_raises(monkeypatch, asyncio.CancelledError())
 
     with pytest.raises(asyncio.CancelledError):
         await evaluation_engine._rescore_run_with_own_session(
@@ -431,9 +414,7 @@ async def test_execute_rescore_runs_recomputes_the_performance_basis_once_and_on
     DB. It is stubbed here because the run IDs are fake.
     """
     run_ids = [f"run-{i}" for i in range(run_count)]
-    previous_statuses = {
-        rid: ("completed" if i % 2 else "failed") for i, rid in enumerate(run_ids)
-    }
+    previous_statuses = {rid: ("completed" if i % 2 else "failed") for i, rid in enumerate(run_ids)}
     per_run_calls = []
 
     async def _rescore_one(run_id, **kwargs):
@@ -441,19 +422,11 @@ async def test_execute_rescore_runs_recomputes_the_performance_basis_once_and_on
 
     shared_pass = AsyncMock()
 
-    monkeypatch.setattr(
-        evaluation_engine, "_rescore_run_with_own_session", _rescore_one
-    )
-    monkeypatch.setattr(
-        evaluation_engine, "_batch_has_a_completed_run", AsyncMock(return_value=a_run_completed)
-    )
-    monkeypatch.setattr(
-        evaluation_engine, "_recompute_shared_performance_basis", shared_pass
-    )
+    monkeypatch.setattr(evaluation_engine, "_rescore_run_with_own_session", _rescore_one)
+    monkeypatch.setattr(evaluation_engine, "_batch_has_a_completed_run", AsyncMock(return_value=a_run_completed))
+    monkeypatch.setattr(evaluation_engine, "_recompute_shared_performance_basis", shared_pass)
 
-    await evaluation_engine.execute_rescore_runs(
-        run_ids, previous_statuses=previous_statuses
-    )
+    await evaluation_engine.execute_rescore_runs(run_ids, previous_statuses=previous_statuses)
 
     assert sorted(rid for rid, _status in per_run_calls) == sorted(run_ids)
     assert dict(per_run_calls) == previous_statuses, (
@@ -519,9 +492,7 @@ class _FakeDb:
                 target_ids = [target_ids]
             excluded_status = params.get("status_1")
             excluded_statuses = (
-                excluded_status
-                if isinstance(excluded_status, (list, tuple, set))
-                else {excluded_status}
+                excluded_status if isinstance(excluded_status, (list, tuple, set)) else {excluded_status}
             )
             affected = 0
             for run_id in target_ids:
@@ -618,9 +589,7 @@ def _patch_stage_rescore_execution(monkeypatch):
     session, recording every invocation."""
     calls = []
 
-    async def _stage_rescore_execution(
-        db, evaluation_id, run_ids, *, previous_statuses
-    ):
+    async def _stage_rescore_execution(db, evaluation_id, run_ids, *, previous_statuses):
         calls.append(
             {
                 "evaluation_id": evaluation_id,
@@ -640,9 +609,7 @@ def _patch_stage_rescore_execution(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_rescore_from_runs_success_for_multiple_runs(
-    monkeypatch, evaluations_client
-):
+async def test_rescore_from_runs_success_for_multiple_runs(monkeypatch, evaluations_client):
     """Runs with stored predictions are each flipped to ``status: "running"`` and
     scheduled as one background batch."""
     evaluation_id = uuid.uuid4()
@@ -683,9 +650,7 @@ async def test_rescore_from_runs_success_for_multiple_runs(
 
 
 @pytest.mark.asyncio
-async def test_rescore_from_runs_partial_failure_no_predictions(
-    monkeypatch, evaluations_client
-):
+async def test_rescore_from_runs_partial_failure_no_predictions(monkeypatch, evaluations_client):
     """A run with no stored predictions fails synchronously as ``no_predictions``
     while the rest of the batch is still scheduled."""
     evaluation_id = uuid.uuid4()
@@ -713,8 +678,7 @@ async def test_rescore_from_runs_partial_failure_no_predictions(
         )
 
     assert resp.status_code == 200, (
-        f"a per-run failure must not abort the batch with a non-200; got "
-        f"{resp.status_code}: {resp.json()!r}"
+        f"a per-run failure must not abort the batch with a non-200; got {resp.status_code}: {resp.json()!r}"
     )
     results = resp.json()["results"]
     by_run = {r["run_id"]: r for r in results}
@@ -728,9 +692,7 @@ async def test_rescore_from_runs_partial_failure_no_predictions(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("in_progress_status", ["pending", "running"])
-async def test_rescore_from_runs_skips_run_already_in_progress(
-    monkeypatch, evaluations_client, in_progress_status
-):
+async def test_rescore_from_runs_skips_run_already_in_progress(monkeypatch, evaluations_client, in_progress_status):
     """A run already ``pending``/``running`` fails as ``run_in_progress`` and is
     never re-queued, while the rest of the batch proceeds."""
     evaluation_id = uuid.uuid4()
@@ -769,9 +731,7 @@ async def test_rescore_from_runs_skips_run_already_in_progress(
 
 
 @pytest.mark.asyncio
-async def test_rescore_from_runs_reports_unknown_run_id_per_entry(
-    monkeypatch, evaluations_client
-):
+async def test_rescore_from_runs_reports_unknown_run_id_per_entry(monkeypatch, evaluations_client):
     """An unknown or foreign run ID fails per entry as ``run_not_found``, not as a
     batch-wide 404 (unlike ``trigger_evaluation_from_runs``, on purpose)."""
     evaluation_id = uuid.uuid4()
@@ -877,9 +837,7 @@ async def test_rescore_from_runs_requires_admin_and_ai_gate(evaluations_client):
 
 
 @pytest.mark.asyncio
-async def test_rescore_from_runs_dedupes_duplicate_run_ids(
-    monkeypatch, evaluations_client
-):
+async def test_rescore_from_runs_dedupes_duplicate_run_ids(monkeypatch, evaluations_client):
     """A run ID listed twice, even differing only in case, yields one result entry
     and one scheduled run ID."""
     evaluation_id = uuid.uuid4()
@@ -906,8 +864,7 @@ async def test_rescore_from_runs_dedupes_duplicate_run_ids(
     assert resp.status_code == 200
     results = resp.json()["results"]
     assert len(results) == 1, (
-        f"a case-only duplicate run ID must dedup to a single result; got "
-        f"{len(results)} entries: {results!r}"
+        f"a case-only duplicate run ID must dedup to a single result; got {len(results)} entries: {results!r}"
     )
     assert enqueue_calls[0]["run_ids"] == [str(run_id)]
 
@@ -939,9 +896,7 @@ def _patch_stage_rescore_execution_failure(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_rescore_from_runs_staging_failure_leaves_every_run_untouched(
-    monkeypatch, evaluations_client
-):
+async def test_rescore_from_runs_staging_failure_leaves_every_run_untouched(monkeypatch, evaluations_client):
     """A staging failure leaves every run as it was and returns a 500: staging
     happens before the ``"running"`` flip, in one transaction."""
     evaluation_id = uuid.uuid4()
@@ -976,8 +931,7 @@ async def test_rescore_from_runs_staging_failure_leaves_every_run_untouched(
     assert run_a.error is None
     assert run_b.error is None
     assert fake_db.commits == 0, (
-        "staging failure must be caught before any commit — there is no "
-        "'running' flip to revert any more"
+        "staging failure must be caught before any commit — there is no 'running' flip to revert any more"
     )
     assert fake_db.rollbacks == 1, (
         "the SELECT ... FOR UPDATE lock must be released via an explicit "
@@ -986,9 +940,7 @@ async def test_rescore_from_runs_staging_failure_leaves_every_run_untouched(
 
 
 @pytest.mark.asyncio
-async def test_single_run_rescore_staging_failure_leaves_the_run_untouched(
-    monkeypatch, evaluations_client
-):
+async def test_single_run_rescore_staging_failure_leaves_the_run_untouched(monkeypatch, evaluations_client):
     """Same recovery on the single-run endpoint, which shares the contract."""
     evaluation_id = uuid.uuid4()
     run_id = uuid.uuid4()
@@ -1126,9 +1078,7 @@ async def test_a_rescore_of_a_run_without_a_snapshot_reads_the_live_entries(monk
     """A run without a snapshot (a legacy or imported run) is rescored against the live
     entries, as a resumed callback is: once the only entry expecting `spam` expects
     `ransomware`, the rescore no longer knows the label."""
-    _fresh, rescored = await _rescore_a_cancelled_classification_run(
-        monkeypatch, pinned=False, live_edit="ransomware"
-    )
+    _fresh, rescored = await _rescore_a_cancelled_classification_run(monkeypatch, pinned=False, live_edit="ransomware")
 
     validity = rescored["classification.vocabulary_validity"]
     assert (validity["value"], validity["detail"]["offending_labels"]) == (0.0, ["spam"])

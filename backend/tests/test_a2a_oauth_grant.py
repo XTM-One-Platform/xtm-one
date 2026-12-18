@@ -50,9 +50,7 @@ def grant(monkeypatch):
     from app.a2a import exposure as expo_mod
 
     monkeypatch.setattr(oauth_mod, "authenticate_client", _auth)
-    monkeypatch.setattr(
-        expo_mod, "resolvable_exposures_for_integration", _reachable
-    )
+    monkeypatch.setattr(expo_mod, "resolvable_exposures_for_integration", _reachable)
     from app.a2a import refusals
 
     monkeypatch.setattr(refusals, "note_refusal", _no_refusal_log)
@@ -61,9 +59,7 @@ def grant(monkeypatch):
 
 
 async def _exchange():
-    return await grants.handle_client_credentials(
-        {"client_id": "a2a-test", "client_secret": "s"}, None
-    )
+    return await grants.handle_client_credentials({"client_id": "a2a-test", "client_secret": "s"}, None)
 
 
 def _claims(resp):
@@ -99,9 +95,7 @@ class TestIntegrationScopedCredential:
         # Execution runs as each exposure's OWN run-as user, never this.
         assert claims["sub"] == str(owner)
 
-    async def test_company_managed_integration_falls_back_to_a_run_as_user(
-        self, grant
-    ):
+    async def test_company_managed_integration_falls_back_to_a_run_as_user(self, grant):
         """A company-managed integration has no owner, and ``sub`` must still
         be a real user rather than an empty claim."""
         exposure = _Exposure()

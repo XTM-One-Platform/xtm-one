@@ -114,7 +114,9 @@ def test_the_web_apps_upload_limit_is_the_stored_file_limit():
     the attached files; the route checks each file)."""
     from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES
 
-    match = re.search(r"^export const MAX_CHAT_UPLOAD_SIZE_MB = (\d+);", _frontend("src/lib/constants.ts"), re.MULTILINE)
+    match = re.search(
+        r"^export const MAX_CHAT_UPLOAD_SIZE_MB = (\d+);", _frontend("src/lib/constants.ts"), re.MULTILINE
+    )
     assert match
     assert int(match.group(1)) * 1024 * 1024 == MAX_UPLOAD_SIZE_BYTES
 

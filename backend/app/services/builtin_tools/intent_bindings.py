@@ -145,8 +145,10 @@ async def agent_winner_lines(
 
     if intent_id is None:
         ids = (
-            await db.execute(select(IntentBinding.intent_id).where(IntentBinding.agent_id == agent.id).distinct())
-        ).scalars().all()
+            (await db.execute(select(IntentBinding.intent_id).where(IntentBinding.agent_id == agent.id).distinct()))
+            .scalars()
+            .all()
+        )
     else:
         ids = [intent_id]
     lines: list[str] = []

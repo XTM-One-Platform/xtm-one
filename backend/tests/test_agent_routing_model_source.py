@@ -55,9 +55,7 @@ async def test_an_agent_without_a_source_asks_for_its_own_model(monkeypatch):
     _patch_routing(monkeypatch, "small-model", _ROUTING_PID)
     agent = _agent()
 
-    assert await agent_model_selection(None, agent) == AgentModelSelection(
-        "openai", "gpt-5", agent.llm_provider_id
-    )
+    assert await agent_model_selection(None, agent) == AgentModelSelection("openai", "gpt-5", agent.llm_provider_id)
 
 
 @pytest.mark.asyncio
@@ -86,9 +84,7 @@ async def test_a_routing_agent_with_no_routing_model_overrides_nothing(monkeypat
 async def test_an_agent_with_empty_fields_selects_nothing(monkeypatch):
     _patch_routing(monkeypatch, "small-model", _ROUTING_PID)
 
-    selection = await agent_model_selection(
-        None, _agent(llm_provider="", llm_provider_id=None, llm_model="")
-    )
+    selection = await agent_model_selection(None, _agent(llm_provider="", llm_provider_id=None, llm_model=""))
 
     assert selection == AgentModelSelection(None, None, None)
 
@@ -227,9 +223,7 @@ def test_no_router_call_reads_an_agent_model_column_directly():
                 for sub in ast.walk(keyword.value):
                     column = _column_read(sub)
                     if column:
-                        offenders.append(
-                            f"{path.relative_to(app_dir)}:{node.lineno} {keyword.arg}=...{column}"
-                        )
+                        offenders.append(f"{path.relative_to(app_dir)}:{node.lineno} {keyword.arg}=...{column}")
     assert offenders == []
 
 
@@ -259,9 +253,7 @@ async def _builder_update(monkeypatch, agent, **arguments):
 async def test_the_builder_puts_an_agent_on_the_routing_model(monkeypatch):
     from app.models.agent import Agent
 
-    agent = Agent(
-        id=uuid.uuid4(), name="Judge", llm_provider="openai", llm_model="gpt-5"
-    )
+    agent = Agent(id=uuid.uuid4(), name="Judge", llm_provider="openai", llm_model="gpt-5")
 
     result, commits = await _builder_update(monkeypatch, agent, llm_model_source="routing")
 
@@ -291,9 +283,7 @@ async def test_the_builder_refuses_an_unknown_model_source(monkeypatch, value):
 
     agent = Agent(id=uuid.uuid4(), name="Judge", llm_model="gpt-5")
 
-    result, commits = await _builder_update(
-        monkeypatch, agent, llm_model_source=value, name="Renamed"
-    )
+    result, commits = await _builder_update(monkeypatch, agent, llm_model_source=value, name="Renamed")
 
     assert result.content.startswith("Invalid llm_model_source")
     assert agent.llm_model_source is None
@@ -311,17 +301,13 @@ async def test_the_builder_refuses_an_unknown_model_source(monkeypatch, value):
         {"llm_model": "gpt-5", "llm_provider": "openai"},
     ],
 )
-async def test_the_builder_refuses_the_routing_model_with_a_model_of_its_own(
-    monkeypatch, own
-):
+async def test_the_builder_refuses_the_routing_model_with_a_model_of_its_own(monkeypatch, own):
     """The model would be dropped once written: refused, nothing written."""
     from app.models.agent import Agent
 
     agent = Agent(id=uuid.uuid4(), name="Judge", llm_provider="anthropic", llm_model="claude")
 
-    result, commits = await _builder_update(
-        monkeypatch, agent, llm_model_source="routing", name="Renamed", **own
-    )
+    result, commits = await _builder_update(monkeypatch, agent, llm_model_source="routing", name="Renamed", **own)
 
     assert result.content.startswith("llm_model_source 'routing' runs the agent")
     assert f"leave {', '.join(own)} empty" in result.content
@@ -332,9 +318,7 @@ async def test_the_builder_refuses_the_routing_model_with_a_model_of_its_own(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cleared", ["none", "clear", " NONE "])
-async def test_the_builder_takes_the_routing_model_with_cleared_model_fields(
-    monkeypatch, cleared
-):
+async def test_the_builder_takes_the_routing_model_with_cleared_model_fields(monkeypatch, cleared):
     """Clearing a field agrees with the routing source: not refused."""
     from app.models.agent import Agent
 

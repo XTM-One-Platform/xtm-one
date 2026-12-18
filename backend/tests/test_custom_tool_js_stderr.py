@@ -35,6 +35,7 @@ def _skip_node_permission_probe(monkeypatch):
     """
     monkeypatch.setattr(cte, "_node_permission_flags", ())
 
+
 # ---------------------------------------------------------------------------
 # _filter_node_warnings
 # ---------------------------------------------------------------------------
@@ -72,12 +73,7 @@ def test_filter_node_warnings_returns_empty_when_only_warnings():
 
 
 def test_filter_node_warnings_preserves_multiline_json():
-    raw = (
-        "(node:123) Warning: TLS warning.\n"
-        "{\n"
-        '  "error": "multi-line error"\n'
-        "}"
-    )
+    raw = '(node:123) Warning: TLS warning.\n{\n  "error": "multi-line error"\n}'
     result = _filter_node_warnings(raw)
     assert "error" in result
     assert "Warning" not in result
@@ -93,7 +89,7 @@ def test_filter_node_warnings_preserves_non_warning_node_prefixed_lines():
     """A (node:<pid>) line that is not a <Name>Warning: must be preserved —
     it may be legitimate user output that happens to use the prefix.
     """
-    raw = "(node:42) custom log line from user code\n" '{"error":"real error"}'
+    raw = '(node:42) custom log line from user code\n{"error":"real error"}'
     assert _filter_node_warnings(raw) == raw
 
 
@@ -110,10 +106,7 @@ def test_filter_node_warnings_removes_trace_warnings_hint_line():
 
 
 def test_filter_node_warnings_removes_experimental_warning():
-    raw = (
-        "(node:9) ExperimentalWarning: The Fetch API is an experimental feature.\n"
-        "payload"
-    )
+    raw = "(node:9) ExperimentalWarning: The Fetch API is an experimental feature.\npayload"
     assert _filter_node_warnings(raw) == "payload"
 
 

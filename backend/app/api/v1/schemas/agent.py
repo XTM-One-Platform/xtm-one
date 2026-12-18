@@ -134,8 +134,7 @@ def _normalize_kb_permissions(
         p = (perm or "").strip().lower()
         if p not in ("read", "write"):
             raise ValueError(
-                "knowledge_base_permissions values must be 'read' or 'write' "
-                f"(got {perm!r} for {kb_id!r})"
+                f"knowledge_base_permissions values must be 'read' or 'write' (got {perm!r} for {kb_id!r})"
             )
         normalized[kb_id] = p
     return normalized
@@ -175,8 +174,7 @@ def _normalize_skill_load_modes(
         m = (mode or "").strip().lower()
         if m not in ("progressive", "always"):
             raise ValueError(
-                "skill_load_modes values must be 'progressive' or 'always' "
-                f"(got {mode!r} for {skill_id!r})"
+                f"skill_load_modes values must be 'progressive' or 'always' (got {mode!r} for {skill_id!r})"
             )
         normalized[skill_id] = m
     return normalized
@@ -567,12 +565,8 @@ class TransferAgentResponse(BaseModel):
 
 
 class CreateAgentRequest(BaseModel):
-    id: str | None = (
-        None  # Optional pre-generated UUID (frontend generates for webhook URLs)
-    )
-    slug: str | None = (
-        None  # Optional custom slug (auto-generated from name if not provided)
-    )
+    id: str | None = None  # Optional pre-generated UUID (frontend generates for webhook URLs)
+    slug: str | None = None  # Optional custom slug (auto-generated from name if not provided)
     template_slug: str | None = None
     name: str
     description: str | None = None
@@ -679,16 +673,12 @@ class CreateAgentRequest(BaseModel):
 
     @field_validator("knowledge_base_permissions")
     @classmethod
-    def validate_kb_permissions(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    def validate_kb_permissions(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _normalize_kb_permissions(v)
 
     @field_validator("skill_load_modes")
     @classmethod
-    def validate_skill_load_modes(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    def validate_skill_load_modes(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _normalize_skill_load_modes(v)
 
     @field_validator("integration_template_bindings")
@@ -698,18 +688,14 @@ class CreateAgentRequest(BaseModel):
 
     @field_validator("integration_element_enforcement")
     @classmethod
-    def validate_integration_element_enforcement(
-        cls, v: list[str] | None
-    ) -> list[str] | None:
+    def validate_integration_element_enforcement(cls, v: list[str] | None) -> list[str] | None:
         # Only the types a provider enforces: a switch that does nothing is
         # refused instead of stored.
         return parse_scope_enforcement(v)
 
     @field_validator("integration_read_only")
     @classmethod
-    def validate_integration_read_only(
-        cls, v: dict[str, list[str]] | None
-    ) -> dict[str, list[str]] | None:
+    def validate_integration_read_only(cls, v: dict[str, list[str]] | None) -> dict[str, list[str]] | None:
         return _normalize_integration_read_only(v)
 
     @field_validator("integration_template_read_only")
@@ -719,9 +705,7 @@ class CreateAgentRequest(BaseModel):
 
     @field_validator("integration_signatures", mode="before")
     @classmethod
-    def validate_integration_signatures(
-        cls, v: object
-    ) -> dict[str, dict[str, str]] | None:
+    def validate_integration_signatures(cls, v: object) -> dict[str, dict[str, str]] | None:
         return _normalize_integration_signatures(v)
 
     @field_validator("integration_live_writes", mode="before")
@@ -930,16 +914,12 @@ class UpdateAgentRequest(BaseModel):
 
     @field_validator("knowledge_base_permissions")
     @classmethod
-    def validate_kb_permissions(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    def validate_kb_permissions(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _normalize_kb_permissions(v)
 
     @field_validator("skill_load_modes")
     @classmethod
-    def validate_skill_load_modes(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    def validate_skill_load_modes(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _normalize_skill_load_modes(v)
 
     @field_validator("integration_template_bindings")
@@ -949,18 +929,14 @@ class UpdateAgentRequest(BaseModel):
 
     @field_validator("integration_element_enforcement")
     @classmethod
-    def validate_integration_element_enforcement(
-        cls, v: list[str] | None
-    ) -> list[str] | None:
+    def validate_integration_element_enforcement(cls, v: list[str] | None) -> list[str] | None:
         # Only the types a provider enforces: a switch that does nothing is
         # refused instead of stored.
         return parse_scope_enforcement(v)
 
     @field_validator("integration_read_only")
     @classmethod
-    def validate_integration_read_only(
-        cls, v: dict[str, list[str]] | None
-    ) -> dict[str, list[str]] | None:
+    def validate_integration_read_only(cls, v: dict[str, list[str]] | None) -> dict[str, list[str]] | None:
         return _normalize_integration_read_only(v)
 
     @field_validator("integration_template_read_only")
@@ -970,9 +946,7 @@ class UpdateAgentRequest(BaseModel):
 
     @field_validator("integration_signatures", mode="before")
     @classmethod
-    def validate_integration_signatures(
-        cls, v: object
-    ) -> dict[str, dict[str, str]] | None:
+    def validate_integration_signatures(cls, v: object) -> dict[str, dict[str, str]] | None:
         return _normalize_integration_signatures(v)
 
     @field_validator("integration_live_writes", mode="before")

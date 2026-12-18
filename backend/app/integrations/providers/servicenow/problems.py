@@ -25,10 +25,7 @@ from ._common import (
 )
 
 _TABLE = "problem"
-_LIST_FIELDS = (
-    "number,short_description,state,priority,assignment_group,assigned_to,"
-    "sys_updated_on,sys_id"
-)
+_LIST_FIELDS = "number,short_description,state,priority,assignment_group,assigned_to,sys_updated_on,sys_id"
 
 
 def _format_line(rec: dict[str, Any]) -> str:
@@ -75,9 +72,7 @@ def _detail_formatter(base: str) -> Any:
     return _format
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     detail = _detail_formatter(base)
 
     async def list_servicenow_problems(
@@ -102,9 +97,7 @@ def register(
                 "priority": priority,
                 "assignment_group": assignment_group,
                 "assigned_to": assigned_to,
-                "active": (
-                    None if active is None else ("true" if active else "false")
-                ),
+                "active": (None if active is None else ("true" if active else "false")),
             },
             raw_query=query,
             text=text,
@@ -125,9 +118,7 @@ def register(
 
     async def get_servicenow_problem(problem: str) -> str:
         """Get full detail of a problem by number (PRB...) or sys_id."""
-        return await get_record(
-            base, headers, _TABLE, problem, f"get problem {problem}", detail
-        )
+        return await get_record(base, headers, _TABLE, problem, f"get problem {problem}", detail)
 
     async def create_servicenow_problem(
         short_description: str,
@@ -153,9 +144,7 @@ def register(
                 body[key] = value
         if extra_fields:
             body.update(extra_fields)
-        return await create_record(
-            base, headers, _TABLE, "create problem", body, detail
-        )
+        return await create_record(base, headers, _TABLE, "create problem", body, detail)
 
     async def update_servicenow_problem(
         problem: str,
@@ -183,9 +172,7 @@ def register(
                 body[key] = value
         if extra_fields:
             body.update(extra_fields)
-        return await update_record(
-            base, headers, _TABLE, problem, f"update problem {problem}", body, detail
-        )
+        return await update_record(base, headers, _TABLE, problem, f"update problem {problem}", body, detail)
 
     executor.register("list_servicenow_problems", list_servicenow_problems)
     executor.register("get_servicenow_problem", get_servicenow_problem)
@@ -225,9 +212,7 @@ def register(
             description="Get full detail of one problem by number (PRB...) or sys_id.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "problem": {"type": "string", "description": "Problem number or sys_id"}
-                },
+                "properties": {"problem": {"type": "string", "description": "Problem number or sys_id"}},
                 "required": ["problem"],
             },
             source=_SOURCE,

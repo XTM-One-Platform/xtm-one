@@ -128,9 +128,7 @@ async def test_concurrent_batch_completions_converge_on_one_basis():
                 r.model_id: r.performance_score
                 for r in (
                     await session.execute(
-                        EvaluationRun.__table__.select().where(
-                            EvaluationRun.evaluation_id == evaluation_id
-                        )
+                        EvaluationRun.__table__.select().where(EvaluationRun.evaluation_id == evaluation_id)
                     )
                 ).all()
             }
@@ -144,9 +142,7 @@ async def test_concurrent_batch_completions_converge_on_one_basis():
                 r.model_id: r.performance_score
                 for r in (
                     await session.execute(
-                        EvaluationRun.__table__.select().where(
-                            EvaluationRun.evaluation_id == evaluation_id
-                        )
+                        EvaluationRun.__table__.select().where(EvaluationRun.evaluation_id == evaluation_id)
                     )
                 ).all()
             }
@@ -206,9 +202,7 @@ async def test_recovery_recomputes_every_stranded_run_in_one_pass(monkeypatch):
         # Give the sibling its headlines up front, as a normal completion
         # would — this is the run recovery must leave alone.
         async with sessionmaker() as session:
-            await _compute_run_headlines(
-                session, evaluation_id, batch_run_ids=[str(healthy_id)]
-            )
+            await _compute_run_headlines(session, evaluation_id, batch_run_ids=[str(healthy_id)])
             await session.commit()
             healthy_before = (await session.get(EvaluationRun, healthy_id)).headline_details
 
@@ -293,9 +287,7 @@ async def test_recovery_catches_a_partially_stranded_run(monkeypatch):
         # `stranded` — which is exactly what leaves `stranded` with a
         # non-NULL `headline_details` missing `quality_metric_keys`.
         async with sessionmaker() as session:
-            await _compute_run_headlines(
-                session, evaluation_id, batch_run_ids=[str(sibling_id)]
-            )
+            await _compute_run_headlines(session, evaluation_id, batch_run_ids=[str(sibling_id)])
             await session.commit()
             partially_stranded = await session.get(EvaluationRun, stranded_id)
             assert partially_stranded.headline_details is not None

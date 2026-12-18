@@ -46,7 +46,9 @@ async def _record(start_url: str, workdir: str, fps: int) -> capture.CaptureResu
         )
     )
     try:
-        return await capture.record_take(script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60)
+        return await capture.record_take(
+            script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60
+        )
     except Exception as exc:
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc).lower():
             if os.environ.get("REQUIRE_CHROMIUM") == "1":
@@ -59,11 +61,20 @@ async def _record(start_url: str, workdir: str, fps: int) -> capture.CaptureResu
 async def test_a_recorded_1200_px_scroll_over_2_s_moves_the_same_distance_every_frame(site, fps):  # noqa: F811
     with tempfile.TemporaryDirectory() as workdir:
         result = await _record(site, workdir, fps)
-        paced = scroll_pacing.pace(result.frames, result.events, workdir=workdir, fps=fps, pixel_ratio=result.pixel_ratio, painted=result.painted)
+        paced = scroll_pacing.pace(
+            result.frames,
+            result.events,
+            workdir=workdir,
+            fps=fps,
+            pixel_ratio=result.pixel_ratio,
+            painted=result.painted,
+        )
         event = next(event for event in result.events if event["action"] == "scroll")
         [scroll] = [s for s in event["scrolls"] if s.get("why") != scroll_pacing.DID_NOT_MOVE]
         (began, _nothing), *_turned, (ended, _all) = scroll["wheel"]
-        assert ended - began == pytest.approx(SECONDS - 1 / fps, abs=0.2), "the wheel turned once a frame over the step's 2 s"
+        assert ended - began == pytest.approx(SECONDS - 1 / fps, abs=0.2), (
+            "the wheel turned once a frame over the step's 2 s"
+        )
         moving = [(t, name) for t, name in paced.frames if began + EDGE < t < ended - EDGE]
         assert len(moving) >= 0.9 * fps * (ended - began - 2 * EDGE) - 1, scroll
         moved = shifts(Path(workdir), moving, CROP)

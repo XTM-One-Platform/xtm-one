@@ -152,9 +152,7 @@ async def test_no_version_header_speaks_2025_03_26():
 
 @pytest.mark.asyncio
 async def test_an_unsupported_version_header_is_a_400():
-    response = await read_messages(
-        _request(_message("ping"), {"MCP-Protocol-Version": "1999-01-01"})
-    )
+    response = await read_messages(_request(_message("ping"), {"MCP-Protocol-Version": "1999-01-01"}))
     assert isinstance(response, JSONResponse)
     assert response.status_code == 400
     error = json.loads(response.body)["error"]
@@ -483,9 +481,7 @@ def test_an_endpoint_answers_a_batch_under_2025_03_26(xtm_client):
 
 
 def test_an_endpoint_refuses_an_unsupported_version_header(xtm_client):
-    response = xtm_client.post(
-        "/mcp/xtm", json=_message("ping"), headers={"MCP-Protocol-Version": "2030-01-01"}
-    )
+    response = xtm_client.post("/mcp/xtm", json=_message("ping"), headers={"MCP-Protocol-Version": "2030-01-01"})
     assert response.status_code == 400
 
 
@@ -527,9 +523,7 @@ async def test_a_failed_agent_run_is_a_tool_execution_error(monkeypatch):
 @pytest.mark.parametrize("arguments", [{}, {"message": ""}, "nope"])
 async def test_invalid_agent_arguments_are_a_tool_execution_error(arguments):
     agent = SimpleNamespace(slug="analyst", name="Analyst", persona="")
-    result = await mcp_endpoint._handle_tools_call(
-        1, {"name": "analyst", "arguments": arguments}, [agent], None, "u1"
-    )
+    result = await mcp_endpoint._handle_tools_call(1, {"name": "analyst", "arguments": arguments}, [agent], None, "u1")
     assert result["result"]["isError"] is True
 
 
@@ -537,9 +531,7 @@ async def test_invalid_agent_arguments_are_a_tool_execution_error(arguments):
 async def test_null_agent_arguments_are_no_arguments():
     """Some clients send an absent optional field as null."""
     agent = SimpleNamespace(slug="analyst", name="Analyst", persona="")
-    as_null = await mcp_endpoint._handle_tools_call(
-        1, {"name": "analyst", "arguments": None}, [agent], None, "u1"
-    )
+    as_null = await mcp_endpoint._handle_tools_call(1, {"name": "analyst", "arguments": None}, [agent], None, "u1")
     as_empty = await mcp_endpoint._handle_tools_call(1, {"name": "analyst", "arguments": {}}, [agent], None, "u1")
     assert as_null == as_empty
     assert "must be an object" not in as_null["result"]["content"][0]["text"]

@@ -112,15 +112,11 @@ def upgrade() -> None:
         if table not in tables_in_db:
             continue
 
-        needs_json = [
-            col for col in _JSON_COLUMNS if _column_state(conn, table, col) is None
-        ]
+        needs_json = [col for col in _JSON_COLUMNS if _column_state(conn, table, col) is None]
         bool_state = _column_state(conn, table, _BOOL_COLUMN)
         # ``evaluations`` is the only table that also needs the group-permission
         # column; everywhere else this probe finds it already present.
-        needs_group_perms = (
-            _column_state(conn, table, "shared_group_permissions") is None
-        )
+        needs_group_perms = _column_state(conn, table, "shared_group_permissions") is None
         bool_converged = bool_state is not None and bool_state[0] == "NO" and bool_state[1] is not None
 
         if not needs_json and not needs_group_perms and bool_converged:
@@ -132,15 +128,10 @@ def upgrade() -> None:
         for col in needs_json:
             op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} JSON")
         if needs_group_perms:
-            op.execute(
-                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS shared_group_permissions JSON"
-            )
+            op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS shared_group_permissions JSON")
 
         if bool_state is None:
-            op.execute(
-                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {_BOOL_COLUMN} "
-                "BOOLEAN NOT NULL DEFAULT FALSE"
-            )
+            op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {_BOOL_COLUMN} BOOLEAN NOT NULL DEFAULT FALSE")
         elif not bool_converged:
             # Created bare-nullable by the ``_ensure_model_columns`` safety net.
             # Backfill before SET NOT NULL - Postgres refuses the constraint
@@ -162,8 +153,7 @@ def upgrade() -> None:
             op.execute("SET lock_timeout = 0")
             op.execute("SET statement_timeout = 0")
             op.execute(
-                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} ON {table} "
-                "USING gin ((shared_user_ids::jsonb))"
+                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} ON {table} USING gin ((shared_user_ids::jsonb))"
             )
 
 

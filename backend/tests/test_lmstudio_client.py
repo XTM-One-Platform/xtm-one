@@ -40,7 +40,9 @@ class _Route:
 def _json(payload, status: int = 200, **headers) -> httpx.Response:
     # A stream, as a server's answer is: the client reads it raw and bounded.
     return httpx.Response(
-        status, stream=httpx.ByteStream(json.dumps(payload).encode()), headers={"content-type": "application/json", **headers}
+        status,
+        stream=httpx.ByteStream(json.dumps(payload).encode()),
+        headers={"content-type": "application/json", **headers},
     )
 
 
@@ -134,7 +136,9 @@ def test_a_server_url_that_is_not_an_http_root_is_refused(raw, kind):
     assert refused.value.public_message == client.PUBLIC_MESSAGES[kind]
 
 
-@pytest.mark.parametrize(("token", "expected"), [(None, None), ("", None), ("none", None), ("Dummy", None), (" t0k ", "t0k")])
+@pytest.mark.parametrize(
+    ("token", "expected"), [(None, None), ("", None), ("none", None), ("Dummy", None), (" t0k ", "t0k")]
+)
 def test_the_token_is_optional(token, expected):
     assert client.make_connection("http://h:1234", token).token == expected
 
@@ -192,7 +196,9 @@ def test_download_sources(value, valid):
     assert client.is_valid_download_source(value) is valid
 
 
-@pytest.mark.parametrize(("value", "valid"), [("job_493c7c9ded", True), ("../models", False), ("job/1", False), ("", False)])
+@pytest.mark.parametrize(
+    ("value", "valid"), [("job_493c7c9ded", True), ("../models", False), ("job/1", False), ("", False)]
+)
 def test_job_ids(value, valid):
     assert client.is_valid_job_id(value) is valid
 
@@ -259,7 +265,9 @@ async def test_the_listing_goes_through_the_route_with_the_token_and_is_typed():
         # An option LM Studio may add later is not passed on.
         "reasoning_options": ["low", "medium", "high"],
         "description": None,
-        "loaded_instances": [{"id": "openai/gpt-oss-20b", "context_length": 8192, "flash_attention": True, "parallel": 4}],
+        "loaded_instances": [
+            {"id": "openai/gpt-oss-20b", "context_length": 8192, "flash_attention": True, "parallel": 4}
+        ],
     }
     assert (embedding["type"], embedding["loaded_instances"], embedding["tool_use"]) == ("embedding", [], False)
 
@@ -280,9 +288,18 @@ async def test_no_token_sends_no_authorization():
         (_json({"error": "Unexpected endpoint"}, 404), "unsupported"),
         (_json({"error": {"message": "bad"}}, 400), "invalid_request"),
         (_json({"error": "boom"}, 500), "unavailable"),
-        (httpx.Response(302, stream=httpx.ByteStream(b""), headers={"location": "http://169.254.169.254/"}), "invalid_response"),
-        (httpx.Response(200, stream=httpx.ByteStream(b"<html>"), headers={"content-type": "text/html"}), "invalid_response"),
-        (httpx.Response(200, stream=httpx.ByteStream(b"{not json"), headers={"content-type": "application/json"}), "invalid_response"),
+        (
+            httpx.Response(302, stream=httpx.ByteStream(b""), headers={"location": "http://169.254.169.254/"}),
+            "invalid_response",
+        ),
+        (
+            httpx.Response(200, stream=httpx.ByteStream(b"<html>"), headers={"content-type": "text/html"}),
+            "invalid_response",
+        ),
+        (
+            httpx.Response(200, stream=httpx.ByteStream(b"{not json"), headers={"content-type": "application/json"}),
+            "invalid_response",
+        ),
         (
             httpx.Response(
                 200,
@@ -314,13 +331,18 @@ async def test_a_relay_failure_says_the_platform_s_sentence_never_the_relay_s_de
     from app.services.relay_transport import RELAY_ERROR_MESSAGES, relay_error
 
     def _fail(request):
-        raise relay_error("connect_failed", "dial tcp 10.0.0.5:1234: connection refused (internal-host.corp)", request=request)
+        raise relay_error(
+            "connect_failed", "dial tcp 10.0.0.5:1234: connection refused (internal-host.corp)", request=request
+        )
 
     route = _Route(_fail)
     with egress_route(route), pytest.raises(client.LMStudioError) as refused:
         await client.list_models(_CONNECTION)
     assert refused.value.kind == "relay_connect_failed"
-    assert refused.value.public_message == f"{RELAY_ERROR_MESSAGES['connect_failed']}. Check the relay group on the Relays page."
+    assert (
+        refused.value.public_message
+        == f"{RELAY_ERROR_MESSAGES['connect_failed']}. Check the relay group on the Relays page."
+    )
     assert "internal-host" not in refused.value.public_message
 
 
@@ -338,13 +360,21 @@ async def test_an_upstream_message_reaches_the_log_only(caplog):
 
 
 async def test_load_sends_only_the_options_given_and_waits_long():
-    route = _Route(lambda request: _json({"type": "llm", "instance_id": "openai/gpt-oss-20b", "load_time_seconds": 9.1, "status": "loaded"}))
+    route = _Route(
+        lambda request: _json(
+            {"type": "llm", "instance_id": "openai/gpt-oss-20b", "load_time_seconds": 9.1, "status": "loaded"}
+        )
+    )
     with egress_route(route):
         loaded = await client.load_model(_CONNECTION, "openai/gpt-oss-20b", context_length=16384, flash_attention=True)
 
     [request] = route.seen
     assert (request.method, request.url.path) == ("POST", "/api/v1/models/load")
-    assert json.loads(request.content) == {"model": "openai/gpt-oss-20b", "context_length": 16384, "flash_attention": True}
+    assert json.loads(request.content) == {
+        "model": "openai/gpt-oss-20b",
+        "context_length": 16384,
+        "flash_attention": True,
+    }
     assert request.extensions["timeout"]["read"] == 600.0
     assert loaded == {"instance_id": "openai/gpt-oss-20b", "type": "llm", "load_time_seconds": 9.1}
 
@@ -384,19 +414,43 @@ async def test_unload_names_the_instance():
 async def test_a_download_and_its_status():
     answers = iter(
         [
-            _json({"job_id": "job_493c7c9ded", "status": "downloading", "total_size_bytes": 2279145003, "started_at": "2025-10-03T15:33:23.496Z"}),
-            _json({"job_id": "job_493c7c9ded", "status": "completed", "total_size_bytes": 2279145003, "downloaded_bytes": 2279145003, "completed_at": "2025-10-03T15:40:00Z"}),
+            _json(
+                {
+                    "job_id": "job_493c7c9ded",
+                    "status": "downloading",
+                    "total_size_bytes": 2279145003,
+                    "started_at": "2025-10-03T15:33:23.496Z",
+                }
+            ),
+            _json(
+                {
+                    "job_id": "job_493c7c9ded",
+                    "status": "completed",
+                    "total_size_bytes": 2279145003,
+                    "downloaded_bytes": 2279145003,
+                    "completed_at": "2025-10-03T15:40:00Z",
+                }
+            ),
         ]
     )
     route = _Route(lambda request: next(answers))
     with egress_route(route):
-        started = await client.download_model(_CONNECTION, "https://huggingface.co/lmstudio-community/Qwen3-4B-GGUF", quantization="Q4_K_M")
+        started = await client.download_model(
+            _CONNECTION, "https://huggingface.co/lmstudio-community/Qwen3-4B-GGUF", quantization="Q4_K_M"
+        )
         done = await client.download_status(_CONNECTION, "job_493c7c9ded")
 
     first, second = route.seen
-    assert json.loads(first.content) == {"model": "https://huggingface.co/lmstudio-community/Qwen3-4B-GGUF", "quantization": "Q4_K_M"}
+    assert json.loads(first.content) == {
+        "model": "https://huggingface.co/lmstudio-community/Qwen3-4B-GGUF",
+        "quantization": "Q4_K_M",
+    }
     assert second.url.path == "/api/v1/models/download/status/job_493c7c9ded"
-    assert (started["job_id"], started["status"], started["downloaded_bytes"]) == ("job_493c7c9ded", "downloading", None)
+    assert (started["job_id"], started["status"], started["downloaded_bytes"]) == (
+        "job_493c7c9ded",
+        "downloading",
+        None,
+    )
     assert (done["status"], done["downloaded_bytes"]) == ("completed", 2279145003)
 
 
@@ -456,7 +510,10 @@ async def test_the_connection_test_counts_the_models_through_the_relay():
         result = await client.check_connectivity(
             ProbeContext(provider="lmstudio", name="GPU box", token=None, extra={}, integration=_integration())
         )
-    assert (result.status, result.message) == ("ok", "GPU box is connected through the relay: 2 models on the server, 1 loaded.")
+    assert (result.status, result.message) == (
+        "ok",
+        "GPU box is connected through the relay: 2 models on the server, 1 loaded.",
+    )
 
 
 async def test_the_connection_test_says_what_is_missing():
@@ -484,7 +541,9 @@ async def test_the_models_tool_reads_through_the_route_and_answers_json():
     with egress_route(route):
         every = json.loads((await executor.execute_tool(ToolCall(id="a", name=definition.name, arguments={}))).content)
         loaded = json.loads(
-            (await executor.execute_tool(ToolCall(id="b", name=definition.name, arguments={"loaded_only": True}))).content
+            (
+                await executor.execute_tool(ToolCall(id="b", name=definition.name, arguments={"loaded_only": True}))
+            ).content
         )
     assert route.seen[0].headers["authorization"] == "Bearer lm-token"
     assert (every["count"], every["loaded"]) == (2, 1)

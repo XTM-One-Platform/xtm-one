@@ -76,7 +76,11 @@ def upgrade() -> None:
         _alter(
             conn,
             table,
-            [f"ADD COLUMN IF NOT EXISTS {name} {ddl}" for t, name, ddl in _COLUMNS if t == table and name not in present],
+            [
+                f"ADD COLUMN IF NOT EXISTS {name} {ddl}"
+                for t, name, ddl in _COLUMNS
+                if t == table and name not in present
+            ],
         )
 
 

@@ -169,9 +169,7 @@ def _fmt_job(j: dict[str, Any], run: dict[str, Any] | None = None, step_lines: l
 def _fmt_job_row(j: dict) -> str:
     # ``is not None``: an expectedTotal of 0 is a progress to show.
     progress = (
-        f", progress {j.get('processedTotal', 0)}/{j['expectedTotal']}"
-        if j.get("expectedTotal") is not None
-        else ""
+        f", progress {j.get('processedTotal', 0)}/{j['expectedTotal']}" if j.get("expectedTotal") is not None else ""
     )
     return (
         f"- {_one_line(j.get('kind'), 60, 'unknown')}: {_one_line(j.get('status'), 20, 'unknown')} "
@@ -180,9 +178,7 @@ def _fmt_job_row(j: dict) -> str:
     )
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def list_opencrq_jobs(
         kinds: list[str] | None = None,
         statuses: list[str] | None = None,
@@ -203,7 +199,10 @@ def register(
         if err:
             return err
         page, err = await _trpc(
-            base_url, headers, "jobs.listAllRuns", "list jobs",
+            base_url,
+            headers,
+            "jobs.listAllRuns",
+            "list jobs",
             input={
                 "kinds": kinds or None,
                 "statuses": statuses or None,
@@ -233,8 +232,12 @@ def register(
         if err:
             return err
         job, err = await _trpc(
-            base_url, headers, "jobs.getJob", "get job",
-            input={"id": job_id}, tenant_id=tenant,
+            base_url,
+            headers,
+            "jobs.getJob",
+            "get job",
+            input={"id": job_id},
+            tenant_id=tenant,
         )
         if err:
             return err
@@ -260,9 +263,7 @@ def register(
             paging,
         )
 
-    async def manage_opencrq_job(
-        action: str = "", job_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def manage_opencrq_job(action: str = "", job_id: str = "", tenant_id: str = "") -> str:
         action = (action or "").strip().lower()
         if action not in _JOB_ACTIONS:
             return "action must be cancel or retry."
@@ -271,12 +272,15 @@ def register(
         tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
         if err:
             return err
-        procedure = (
-            "jobs.cancelJob" if action == "cancel" else "jobs.retryFromDlq"
-        )
+        procedure = "jobs.cancelJob" if action == "cancel" else "jobs.retryFromDlq"
         _, err = await _trpc(
-            base_url, headers, procedure, f"{action} job",
-            input={"id": job_id}, mutation=True, tenant_id=tenant,
+            base_url,
+            headers,
+            procedure,
+            f"{action} job",
+            input={"id": job_id},
+            mutation=True,
+            tenant_id=tenant,
         )
         if err:
             return err

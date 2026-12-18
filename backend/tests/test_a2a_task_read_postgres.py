@@ -145,9 +145,7 @@ class TestAPollLandingAcrossTheTerminalWrite:
                 task = await task_svc.get_task(partner, task_id, _CLIENT_ID)
                 assert task is not None and task.responding_agent_id is None
 
-                await _terminal_write(
-                    db, task_id, run_id, summary="Stage answer.", responding_agent_id=peer_id
-                )
+                await _terminal_write(db, task_id, run_id, summary="Stage answer.", responding_agent_id=peer_id)
 
                 assert await task_svc.resolve_state(partner, task) is proto.A2AState.COMPLETED
                 agent = (await partner.execute(select(Agent).where(Agent.id == agent_id))).scalar_one()

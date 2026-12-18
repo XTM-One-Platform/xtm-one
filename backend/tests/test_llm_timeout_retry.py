@@ -367,9 +367,7 @@ async def test_timeout_retry_counter_resets_after_success(monkeypatch):
                 return ChatResponse(
                     content="",
                     model=model or "stub",
-                    tool_calls=[
-                        ToolCall(id="tc-2", name="echo_tool", arguments={"i": 2})
-                    ],
+                    tool_calls=[ToolCall(id="tc-2", name="echo_tool", arguments={"i": 2})],
                     stop_reason="tool_use",
                 )
             return ChatResponse(content="all done", model=model or "stub")

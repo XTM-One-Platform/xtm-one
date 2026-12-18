@@ -10,10 +10,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._common import EntraClient, build_search_params, dt, fmt_list, safe_json
 
 _APP_SELECT = "id,appId,displayName,signInAudience,createdDateTime,publisherDomain"
-_SP_SELECT = (
-    "id,appId,displayName,servicePrincipalType,accountEnabled,"
-    "appRoleAssignmentRequired,homepage,tags"
-)
+_SP_SELECT = "id,appId,displayName,servicePrincipalType,accountEnabled,appRoleAssignmentRequired,homepage,tags"
 
 
 def _fmt_app(a: dict[str, Any]) -> str:
@@ -42,9 +39,7 @@ def _fmt_credential(c: dict[str, Any], kind: str) -> str:
     )
 
 
-def register(
-    client: EntraClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     src = "integration:entra"
 
     async def list_entra_applications(
@@ -69,9 +64,7 @@ def register(
         return fmt_list(items, _fmt_app, noun="application", skiptoken=next_tok)
 
     async def get_entra_application(app_id: str) -> str:
-        data, err = await client.get_json(
-            f"/applications/{quote(app_id, safe='')}", "get application"
-        )
+        data, err = await client.get_json(f"/applications/{quote(app_id, safe='')}", "get application")
         if err:
             return err
         a = data or {}
@@ -108,9 +101,7 @@ def register(
         return fmt_list(items, _fmt_sp, noun="service principal", skiptoken=next_tok)
 
     async def get_entra_service_principal(sp_id: str) -> str:
-        data, err = await client.get_json(
-            f"/servicePrincipals/{quote(sp_id, safe='')}", "get service principal"
-        )
+        data, err = await client.get_json(f"/servicePrincipals/{quote(sp_id, safe='')}", "get service principal")
         if err:
             return err
         s = data or {}
@@ -122,9 +113,7 @@ def register(
             lines.append(f"  tags: {', '.join(tags)}")
         return "\n".join(lines)
 
-    async def list_entra_app_role_assignments(
-        sp_id: str, top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_entra_app_role_assignments(sp_id: str, top: int = 50, skiptoken: str = "") -> str:
         items, err, next_tok = await client.paged(
             f"/servicePrincipals/{quote(sp_id, safe='')}/appRoleAssignedTo",
             "list app role assignments",
@@ -149,13 +138,9 @@ def register(
             empty_msg="No principals are assigned to this enterprise application.",
         )
 
-    async def list_entra_oauth2_grants(
-        sp_id: str = "", top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_entra_oauth2_grants(sp_id: str = "", top: int = 50, skiptoken: str = "") -> str:
         path = (
-            f"/servicePrincipals/{quote(sp_id, safe='')}/oauth2PermissionGrants"
-            if sp_id
-            else "/oauth2PermissionGrants"
+            f"/servicePrincipals/{quote(sp_id, safe='')}/oauth2PermissionGrants" if sp_id else "/oauth2PermissionGrants"
         )
         items, err, next_tok = await client.paged(
             path,
@@ -203,12 +188,8 @@ def register(
             if err:
                 return err
             a = data or {}
-            creds = [
-                _fmt_credential(c, "secret")
-                for c in a.get("passwordCredentials", []) or []
-            ] + [
-                _fmt_credential(c, "certificate")
-                for c in a.get("keyCredentials", []) or []
+            creds = [_fmt_credential(c, "secret") for c in a.get("passwordCredentials", []) or []] + [
+                _fmt_credential(c, "certificate") for c in a.get("keyCredentials", []) or []
             ]
             if not creds:
                 return f"Application {app_id} has no secrets or certificates."
@@ -242,9 +223,7 @@ def register(
                     f"creation - re-run with reveal_secret=true to display it, then "
                     f"store it in a secret manager (rotate it if it is exposed)."
                 )
-            return (
-                f"{base} Secret value (shown once - store it securely now): {secret}"
-            )
+            return f"{base} Secret value (shown once - store it securely now): {secret}"
         if action == "remove_password":
             if not app_id.strip():
                 return "Error: app_id is required for remove_password."
@@ -273,8 +252,10 @@ def register(
         if action == "list_owners":
             if not (app_id.strip() or sp_id.strip()):
                 return "Error: list_owners requires app_id or sp_id."
-            ref = f"/applications/{quote(app_id, safe='')}/owners" if app_id else (
-                f"/servicePrincipals/{quote(sp_id, safe='')}/owners"
+            ref = (
+                f"/applications/{quote(app_id, safe='')}/owners"
+                if app_id
+                else (f"/servicePrincipals/{quote(sp_id, safe='')}/owners")
             )
             items, err, next_tok = await client.paged(
                 ref,
@@ -287,8 +268,7 @@ def register(
 
             def _fmt_owner(o: dict[str, Any]) -> str:
                 return (
-                    f"- {o.get('displayName', 'Unknown')} "
-                    f"<{o.get('userPrincipalName', '?')}> | id: {o.get('id', '?')}"
+                    f"- {o.get('displayName', 'Unknown')} <{o.get('userPrincipalName', '?')}> | id: {o.get('id', '?')}"
                 )
 
             return fmt_list(items, _fmt_owner, noun="owner", skiptoken=next_tok)
@@ -369,9 +349,7 @@ def register(
             description="Get a service principal (enterprise application) by its object id.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "sp_id": {"type": "string", "description": "Service principal object id."}
-                },
+                "properties": {"sp_id": {"type": "string", "description": "Service principal object id."}},
                 "required": ["sp_id"],
             },
             source=src,
@@ -410,7 +388,10 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "sp_id": {"type": "string", "description": "Optional service principal object id to scope the grants."},
+                    "sp_id": {
+                        "type": "string",
+                        "description": "Optional service principal object id to scope the grants.",
+                    },
                     "top": {"type": "integer", "default": 50},
                     "skiptoken": {
                         "type": "string",

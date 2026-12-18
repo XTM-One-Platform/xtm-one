@@ -131,9 +131,7 @@ def builtin_fleet_active_clause() -> Any:
     )
 
 
-async def home_fleet_defaults_of(
-    db: AsyncSession, agent_ids: Iterable[object]
-) -> dict[uuid.UUID, FleetRunDefaults]:
+async def home_fleet_defaults_of(db: AsyncSession, agent_ids: Iterable[object]) -> dict[uuid.UUID, FleetRunDefaults]:
     """The home fleet and its run defaults of each agent that has one, in one query.
 
     A built-in fleet with no enabled assignment on its orchestrator is no
@@ -206,9 +204,7 @@ def active_handover_target_clause() -> Any:
     from app.models.assignment import Assignment
 
     enabled = exists().where(Assignment.agent_id == Agent.id, Assignment.enabled.is_(True))
-    builtin_orchestrator = exists().where(
-        Fleet.orchestrator_agent_id == Agent.id, Fleet.is_builtin.is_(True)
-    )
+    builtin_orchestrator = exists().where(Fleet.orchestrator_agent_id == Agent.id, Fleet.is_builtin.is_(True))
     return or_(~builtin_orchestrator, enabled)
 
 

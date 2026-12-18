@@ -166,7 +166,9 @@ def test_the_built_spa_boots_under_the_prefix_with_every_request_under_it(base_p
     monkeypatch.setattr(settings, "base_url", base_url)
     monkeypatch.setattr(settings, "frontend_url", base_url)
 
-    server = uvicorn.Server(uvicorn.Config(_build_app(base_path, base_url), host="127.0.0.1", port=port, log_level="warning"))
+    server = uvicorn.Server(
+        uvicorn.Config(_build_app(base_path, base_url), host="127.0.0.1", port=port, log_level="warning")
+    )
     threading.Thread(target=server.run, daemon=True).start()
     try:
         _wait_port(port)

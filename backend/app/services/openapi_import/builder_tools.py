@@ -92,16 +92,11 @@ MISSING_SPEC = (
     "An OpenAPI integration needs its spec: pass openapi with the spec's url, its "
     "content, or the file_id of a conversation file."
 )
-NOT_A_SPEC_PROVIDER = (
-    "the openapi argument replaces the spec of an OpenAPI integration, and this one is not"
-)
+NOT_A_SPEC_PROVIDER = "the openapi argument replaces the spec of an OpenAPI integration, and this one is not"
 
 
 def wrong_provider(provider: str) -> str:
-    return (
-        f"The openapi argument imports an API spec: it needs provider "
-        f"'{OPENAPI_PROVIDER}', not '{provider}'."
-    )
+    return f"The openapi argument imports an API spec: it needs provider '{OPENAPI_PROVIDER}', not '{provider}'."
 
 
 async def options_from_argument(
@@ -146,15 +141,13 @@ async def options_from_argument(
                 block["content"] = data.decode("utf-8-sig")
             except UnicodeDecodeError:
                 return None, (
-                    f"Invalid openapi: '{ref.filename}' is not a UTF-8 JSON or YAML "
-                    "document, nor a ZIP archive of one."
+                    f"Invalid openapi: '{ref.filename}' is not a UTF-8 JSON or YAML document, nor a ZIP archive of one."
                 )
     try:
         return OpenAPIImportOptions.model_validate(block), None
     except ValidationError as exc:
         problems = "; ".join(
-            f"{'.'.join(str(p) for p in err['loc']) or 'openapi'}: {err['msg']}"
-            for err in exc.errors()[:5]
+            f"{'.'.join(str(p) for p in err['loc']) or 'openapi'}: {err['msg']}" for err in exc.errors()[:5]
         )
         return None, f"Invalid openapi: {problems}."
 

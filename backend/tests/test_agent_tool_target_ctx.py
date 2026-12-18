@@ -181,11 +181,7 @@ async def test_consult_agent_timeout_log_includes_target_agent_id(
             executor=executor,
         )
 
-    timeout_records = [
-        r
-        for r in caplog.records
-        if "timed out" in r.message and "consult_agent" in r.message
-    ]
+    timeout_records = [r for r in caplog.records if "timed out" in r.message and "consult_agent" in r.message]
     assert timeout_records, "Expected at least one 'timed out' warning for consult_agent"
     assert any(target_id in r.message for r in timeout_records), (
         f"target_agent_id={target_id!r} not found in any timeout warning.\n"

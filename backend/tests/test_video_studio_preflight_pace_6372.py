@@ -76,7 +76,16 @@ def _measured(film: FrameKinds, *, costs: dict | None = None, efficiency: float 
             drawn[1] += count * costs[name]
     spent = sum(seconds for _frames, seconds in scenes.values())
     frames_seconds = spent / (8 * efficiency)
-    stages = {"media": 120.0, "figures": 0.0, "inserts": 300.0, "frames": frames_seconds, "audio": 30.0, "mux": 40.0, "checks": 200.0, "store": 60.0}
+    stages = {
+        "media": 120.0,
+        "figures": 0.0,
+        "inserts": 300.0,
+        "frames": frames_seconds,
+        "audio": 30.0,
+        "mux": 40.0,
+        "checks": 200.0,
+        "store": 60.0,
+    }
     return render_preflight.measurement(
         render_preflight.Layout(pages=8, cpus=9, wanted=8),
         frames=film.frames,
@@ -149,7 +158,11 @@ class _History:
         asked = statement.compile().params
         project = next((value for key, value in asked.items() if key.startswith("project_id")), None)
         quality = next((value for key, value in asked.items() if key.startswith("quality")), None)
-        rows = [row for row in self.renders if (project is None or row.project_id == project) and (quality is None or row.quality == quality)]
+        rows = [
+            row
+            for row in self.renders
+            if (project is None or row.project_id == project) and (quality is None or row.quality == quality)
+        ]
         if "video_renders.scene_id IS NOT NULL" in text:
             found = []
         elif project is not None and quality is not None:
@@ -164,7 +177,10 @@ class _History:
             found = [
                 (
                     row.id,
-                    *(text_of(row.measured.get(name)) for name in ("pages", "cpus", "frames_reused", "frames_inherited", "ranges", "total_seconds")),
+                    *(
+                        text_of(row.measured.get(name))
+                        for name in ("pages", "cpus", "frames_reused", "frames_inherited", "ranges", "total_seconds")
+                    ),
                     row.measured.get("insert_frames"),
                     row.measured.get("pace"),
                     row.measured.get("contention"),
@@ -181,7 +197,9 @@ class _History:
         return SimpleNamespace(all=lambda: list(found))
 
 
-def _rendered(film: FrameKinds, said: render_preflight.Preflight, *, video=VIDEO, measured: dict | None = None) -> SimpleNamespace:
+def _rendered(
+    film: FrameKinds, said: render_preflight.Preflight, *, video=VIDEO, measured: dict | None = None
+) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
         project_id=video,
@@ -229,8 +247,14 @@ def test_the_second_ultra_pre_flight_of_a_video_lands_within_20_percent_of_its_f
     assert second.slowest == "clip+insert" and second.scene_raw_seconds["clip+insert"] == pytest.approx(5.41, rel=1e-3)
     short = str(rendered.id)[:8]
     line = second.line()
-    assert f"at 5.41 s a frame on each of 8 pages (9 CPUs) - measured on the last ultra render of this video, `{short}` on 8 pages" in line
-    assert "By scene type, all measured on the last ultra render of this video: 3,062 frames of clip with a screen insert at 5.41 s each on a page, 1,800 of statement over a clip at 3.00 s" in line
+    assert (
+        f"at 5.41 s a frame on each of 8 pages (9 CPUs) - measured on the last ultra render of this video, `{short}` on 8 pages"
+        in line
+    )
+    assert (
+        "By scene type, all measured on the last ultra render of this video: 3,062 frames of clip with a screen insert at 5.41 s each on a page, 1,800 of statement over a clip at 3.00 s"
+        in line
+    )
     assert (
         f"Every scene type the last ultra render of this video (`{short}`) drew is priced at what it measured on its 8 "
         "pages, and its frames at the parallel efficiency its pages had over the whole run, 0.90 (its frames a second "
@@ -241,7 +265,11 @@ def test_the_second_ultra_pre_flight_of_a_video_lands_within_20_percent_of_its_f
         "memory ceiling), priced from its video's own last render like this one, was followed by a whole render yet."
     ) in line
     kept = second.as_dict()
-    assert kept["costs_from"] == "video" and kept["own_render"] == str(rendered.id) and kept["efficiency"] == pytest.approx(0.9, abs=1e-3)
+    assert (
+        kept["costs_from"] == "video"
+        and kept["own_render"] == str(rendered.id)
+        and kept["efficiency"] == pytest.approx(0.9, abs=1e-3)
+    )
     assert kept["shape"] == {"pages": 8, "cpus": 9, "memory_mib": 65536}
 
     # Another video on the same worker shape: each scene type at what the renders on this shape measured, never
@@ -257,11 +285,19 @@ def test_the_second_ultra_pre_flight_of_a_video_lands_within_20_percent_of_its_f
     third = _estimate(film, _rates_of(_History([again, rendered]), film, VIDEO))
     assert [item.render for item in third.errors] == [str(again.id)]
     assert third.correction == pytest.approx(again.measured["total_seconds"] / second.raw_seconds, rel=1e-3)
-    assert f"priced from its video's own last render like this one - render `{str(again.id)[:8]}` - said" in third.line()
+    assert (
+        f"priced from its video's own last render like this one - render `{str(again.id)[:8]}` - said" in third.line()
+    )
 
 
 def test_a_render_s_parallel_efficiency_is_its_frames_time_over_its_pages_run():
-    measured = {"pages": 8, "cpus": 9, "frames": 4000, "seconds": 1000.0, "kinds": {"plain": [3000, 5400.0], "insert": [1000, 1800.0]}}
+    measured = {
+        "pages": 8,
+        "cpus": 9,
+        "frames": 4000,
+        "seconds": 1000.0,
+        "kinds": {"plain": [3000, 5400.0], "insert": [1000, 1800.0]},
+    }
     assert render_history.parallel_efficiency(measured) == pytest.approx(0.9)
     # Never past 1, never measured on frames read back drawn or on a render that timed none.
     assert render_history.parallel_efficiency({**measured, "seconds": 100.0}) == 1.0
@@ -270,19 +306,46 @@ def test_a_render_s_parallel_efficiency_is_its_frames_time_over_its_pages_run():
     # Its scene types and stages price the next render of its video; too few frames price nothing.
     own = render_history.OwnRender.of("r1", "ultra", *UHD, 60_000, {**measured, "scenes": {"title": [4000, 7200.0]}})
     assert own is not None and own.efficiency == pytest.approx(0.9) and set(own.scene_rates) == {"title"}
-    assert render_history.OwnRender.of("r1", "ultra", *UHD, 60_000, {**measured, "frames": 50, "scenes": {"title": [50, 90.0]}}) is None
+    assert (
+        render_history.OwnRender.of(
+            "r1", "ultra", *UHD, 60_000, {**measured, "frames": 50, "scenes": {"title": [50, 90.0]}}
+        )
+        is None
+    )
     # Drawn on contended pages, priced for full ones at the rate full pages draw.
-    contended = render_history.OwnRender.of("r2", "ultra", *UHD, 60_000, {**measured, "pages": 3, "scenes": {"title": [4000, 7200.0]}})
+    contended = render_history.OwnRender.of(
+        "r2", "ultra", *UHD, 60_000, {**measured, "pages": 3, "scenes": {"title": [4000, 7200.0]}}
+    )
     full = render_preflight.with_own_render(Rates(1.0, contended=False), contended)
-    assert full.scene_rates["title"] == pytest.approx(contended.scene_rates["title"] / render_preflight.DEFAULT_CONTENTION)
+    assert full.scene_rates["title"] == pytest.approx(
+        contended.scene_rates["title"] / render_preflight.DEFAULT_CONTENTION
+    )
 
 
 def test_a_scene_type_is_priced_at_what_the_renders_on_its_worker_shape_measured_first():
     preview = {"pages": 2, "cpus": 9, "frames": 300, "seconds": 30.0, "scenes": {"clip+insert": [300, 30.0]}}
     whole = {"pages": 8, "cpus": 9, "frames": 3000, "seconds": 2000.0, "scenes": {"clip+insert": [3000, 16230.0]}}
     rows = [
-        SimpleNamespace(id=uuid.uuid4(), project_id=ANOTHER, quality="draft", width=1280, height=720, duration_ms=10_000, measured=preview, preflight=None),
-        SimpleNamespace(id=uuid.uuid4(), project_id=ANOTHER, quality="ultra", width=UHD[0], height=UHD[1], duration_ms=50_000, measured=whole, preflight=None),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            project_id=ANOTHER,
+            quality="draft",
+            width=1280,
+            height=720,
+            duration_ms=10_000,
+            measured=preview,
+            preflight=None,
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            project_id=ANOTHER,
+            quality="ultra",
+            width=UHD[0],
+            height=UHD[1],
+            duration_ms=50_000,
+            measured=whole,
+            preflight=None,
+        ),
     ]
     pooled = asyncio.run(render_preflight.measured_rates(_History(rows), "ultra"))
     here = asyncio.run(render_preflight.measured_rates(_History(rows), "ultra", shape=Shape.of(8, 9, CEILING)))
@@ -291,7 +354,10 @@ def test_a_scene_type_is_priced_at_what_the_renders_on_its_worker_shape_measured
     assert cost / here.scene_rates["clip+insert"] == pytest.approx(5.41, rel=1e-3)
     # Pooled across qualities, the draft render's measure prices it - the platform's median across videos.
     assert cost / pooled.scene_rates["clip+insert"] < 2.0 and pooled.scene_here == {}
-    assert render_preflight.priced_from(here, {"clip+insert"}) == "shape" and render_preflight.priced_from(pooled, {"clip+insert"}) == "platform"
+    assert (
+        render_preflight.priced_from(here, {"clip+insert"}) == "shape"
+        and render_preflight.priced_from(pooled, {"clip+insert"}) == "platform"
+    )
 
 
 # -- 2. The ETA switched to the pace its frames measure -----------------------------------
@@ -305,7 +371,9 @@ class _Drawing:
         prior = page_schedule.FrameCosts({"plain": 0.5}, 0.0, {"plain": "video"})
         pieces = compositor.plan_segments(0, 1000, compositor.segment_frames(1000, 30), [])
         self.tracker = compositor.DrawProgress(total=1000, prior=prior)
-        self.tracker.work = page_schedule.PageWork(pieces, 2, page_schedule.FramePrices(kinds, 0, 1000), self.tracker.costs())
+        self.tracker.work = page_schedule.PageWork(
+            pieces, 2, page_schedule.FramePrices(kinds, 0, 1000), self.tracker.costs()
+        )
         self.pieces = {page: self.tracker.work.take(page) for page in range(2)}
         self.clock = 0.0
         self.tracker.rate.note(self.clock, 0)
@@ -363,7 +431,9 @@ def test_a_render_whose_first_tenth_measures_twice_the_estimated_pace_switches_i
     assert kept["expected_seconds"] == 310 and kept["pace"]["drawn"] == 100 and kept["pace"]["after_seconds"] == 60
     frames_at = datetime.fromisoformat(kept["pace"]["frames_at"])
     assert datetime.fromisoformat(kept["pace"]["at"]) - frames_at == timedelta(seconds=60)
-    assert (frames_at - datetime.fromisoformat(kept["pace"]["measured_at"])).total_seconds() == pytest.approx(pace.seconds_left)
+    assert (frames_at - datetime.fromisoformat(kept["pace"]["measured_at"])).total_seconds() == pytest.approx(
+        pace.seconds_left
+    )
 
     # The render card and get_video_jobs say the measured ETA, not the pre-flight's.
     row = _row(kept, started=started)
@@ -371,7 +441,9 @@ def test_a_render_whose_first_tenth_measures_twice_the_estimated_pace_switches_i
     assert eta["source"] == "measured" and eta["at"] == kept["pace"]["at"] and eta["drawn"] == 100
     assert projects.serialize_render(row)["eta"] == eta
     said = render_preflight.said_of(row)
-    assert said.startswith("Measured on its first 100 of 1,000 frames (2.0 frames/s over the last minute): its frames end about ")
+    assert said.startswith(
+        "Measured on its first 100 of 1,000 frames (2.0 frames/s over the last minute): its frames end about "
+    )
     assert "UTC with its checks" in said and "this replaces the pre-flight's estimate of about 6 min" in said
     assert "The pre-flight expected" not in said
 
@@ -388,17 +460,26 @@ def test_a_render_whose_first_tenth_measures_twice_the_estimated_pace_switches_i
     assert render_pace.eta_of(SimpleNamespace(scene_id="s1", status="running", preflight=kept)) is None
     assert render_pace.eta_of(_row(render_pace.unpaced(kept), started=started))["source"] == "preflight"
     # Queued: the pre-flight's length, no time yet.
-    assert render_pace.eta_of(_row(expected, status="pending")) == {"source": "preflight", "at": None, "expected_seconds": 310}
+    assert render_pace.eta_of(_row(expected, status="pending")) == {
+        "source": "preflight",
+        "at": None,
+        "expected_seconds": 310,
+    }
 
 
 def test_a_finished_render_sets_each_scene_type_s_measure_against_its_estimate():
     film = _film()
     said = _estimate(film, _platform())
     rendered = _rendered(film, said)
-    told = render_preflight.said_of(SimpleNamespace(preflight=rendered.preflight, measured=rendered.measured, quality="ultra"))
+    told = render_preflight.said_of(
+        SimpleNamespace(preflight=rendered.preflight, measured=rendered.measured, quality="ultra")
+    )
     priced = said.scene_raw_seconds["clip+insert"]
     assert priced == pytest.approx(1.2, rel=1e-3)
-    assert f"clip with a screen insert 5.41 s (3,062 frames, against {priced:.2f} s estimated: x{5.41 / priced:.2f})" in told
+    assert (
+        f"clip with a screen insert 5.41 s (3,062 frames, against {priced:.2f} s estimated: x{5.41 / priced:.2f})"
+        in told
+    )
     assert (
         "The next pre-flights at ultra price each of these scene types at what this render measured: those of this "
         "video at once, those of other videos on the same worker shape."

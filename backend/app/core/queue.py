@@ -131,8 +131,7 @@ def _teardown_safe_queue_cls() -> type:
                     # traceback this class exists to prevent).
                     if any(sig in str(exc) for sig in _TEARDOWN_RACE_SIGNATURES):
                         logger.debug(
-                            "Suppressed benign Redis teardown error during "
-                            "SAQ queue disconnect",
+                            "Suppressed benign Redis teardown error during SAQ queue disconnect",
                             exc_info=True,
                         )
                     else:

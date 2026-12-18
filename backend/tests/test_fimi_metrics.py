@@ -72,10 +72,7 @@ async def _run(metric, bundle, comparison=None, **kwargs):
 class TestNarrativePropagation:
     @pytest.mark.asyncio
     async def test_basic_propagation(self):
-        reports = [
-            _report(name=f"R{i}", created=f"2024-01-{i + 1:02d}T00:00:00Z")
-            for i in range(5)
-        ]
+        reports = [_report(name=f"R{i}", created=f"2024-01-{i + 1:02d}T00:00:00Z") for i in range(5)]
         bundle = _make_bundle(*reports)
 
         payload = await _run("narrative_propagation", bundle, time_window_days=7)
@@ -86,7 +83,14 @@ class TestNarrativePropagation:
 
     @pytest.mark.asyncio
     async def test_no_narrative_objects(self):
-        obj = {"type": "indicator", "spec_version": "2.1", "id": f"indicator--{uuid.uuid4()}", "name": "test", "created": "2024-01-01T00:00:00Z", "modified": "2024-01-01T00:00:00Z"}
+        obj = {
+            "type": "indicator",
+            "spec_version": "2.1",
+            "id": f"indicator--{uuid.uuid4()}",
+            "name": "test",
+            "created": "2024-01-01T00:00:00Z",
+            "modified": "2024-01-01T00:00:00Z",
+        }
         bundle = _make_bundle(obj)
 
         payload = await _run("narrative_propagation", bundle)
@@ -163,9 +167,7 @@ class TestConfidenceDrift:
 
     @pytest.mark.asyncio
     async def test_single_bundle_outlier_detection(self):
-        objects = [
-            _campaign(name=f"C{i}", confidence=80) for i in range(10)
-        ]
+        objects = [_campaign(name=f"C{i}", confidence=80) for i in range(10)]
         objects.append(_campaign(name="outlier", confidence=5))
         bundle = _make_bundle(*objects)
 

@@ -40,7 +40,10 @@ def test_a_token_goes_into_filter_values_only():
     assert [f["values"] for f in filters] == [["Malware", "Intrusion-Set"], ["APT group"], [50]]
     assert out["parameters"]["title"] == "$q$ stays"
     # The result is a widget like any stored one.
-    assert check_native("opencti", out).native["dataSelection"][0]["filters"]["filters"][0]["values"] == ["Malware", "Intrusion-Set"]
+    assert check_native("opencti", out).native["dataSelection"][0]["filters"]["filters"][0]["values"] == [
+        "Malware",
+        "Intrusion-Set",
+    ]
 
 
 def test_a_source_waits_for_a_token_without_value():
@@ -136,17 +139,88 @@ def test_each_input_type_validates_its_options():
         ({"t": {"type": "input.number", "token": "t", "defaultValue": "3"}}, "is a number"),
         ({"t": {"type": "input.text", "token": "t", "dataSources": {"primary": "s"}}}, "reads no data source"),
         ({"t": {"type": "input.dropdown", "token": "t", "options": {"items": [{"label": "", "value": "x"}]}}}, "label"),
-        ({"t": {"type": "input.button", "token": "t", "options": {"label": "x", "actions": [{"type": "unsetToken", "token": "a"}]}}}, "no token"),
-        ({"t": {"type": "input.button", "options": {"label": "x", "actions": [{"type": "link", "url": "javascript:alert(1)"}]}}}, "url is"),
-        ({"t": {"type": "input.button", "options": {"label": "x", "actions": [{"type": "link", "url": "//evil.example"}]}}}, "url is"),
-        ({"t": {"type": "input.button", "options": {"label": "x", "actions": [{"type": "switchTab", "layoutId": "nope"}]}}}, "names no layout 'nope'"),
-        ({"t": {"type": "input.button", "options": {"label": "x", "actions": [{"type": "run", "cmd": "x"}]}}}, "actions"),
+        (
+            {
+                "t": {
+                    "type": "input.button",
+                    "token": "t",
+                    "options": {"label": "x", "actions": [{"type": "unsetToken", "token": "a"}]},
+                }
+            },
+            "no token",
+        ),
+        (
+            {
+                "t": {
+                    "type": "input.button",
+                    "options": {"label": "x", "actions": [{"type": "link", "url": "javascript:alert(1)"}]},
+                }
+            },
+            "url is",
+        ),
+        (
+            {
+                "t": {
+                    "type": "input.button",
+                    "options": {"label": "x", "actions": [{"type": "link", "url": "//evil.example"}]},
+                }
+            },
+            "url is",
+        ),
+        (
+            {
+                "t": {
+                    "type": "input.button",
+                    "options": {"label": "x", "actions": [{"type": "switchTab", "layoutId": "nope"}]},
+                }
+            },
+            "names no layout 'nope'",
+        ),
+        (
+            {"t": {"type": "input.button", "options": {"label": "x", "actions": [{"type": "run", "cmd": "x"}]}}},
+            "actions",
+        ),
         ({"t": {"type": "input.text", "token": "t", "options": {"onChange": "x"}}}, "onChange"),
-        ({"t": {"type": "input.entity", "token": "t", "options": {"source": "opencti", "entityTypes": []}}}, "entityTypes"),
-        ({"t": {"type": "input.entity", "token": "t", "options": {"source": "misp", "entityTypes": ["Country"]}}}, "source"),
-        ({"t": {"type": "input.entity", "token": "t", "options": {"source": "opencti", "entityTypes": ["Country; drop"]}}}, "entityTypes"),
-        ({"t": {"type": "input.entity", "token": "t", "defaultValue": ["c1"], "options": {"source": "opencti", "entityTypes": ["Country"]}}}, "is text"),
-        ({"t": {"type": "input.entity", "token": "t", "dataSources": {"primary": "s"}, "options": {"source": "opencti", "entityTypes": ["Country"]}}}, "reads no data source"),
+        (
+            {"t": {"type": "input.entity", "token": "t", "options": {"source": "opencti", "entityTypes": []}}},
+            "entityTypes",
+        ),
+        (
+            {"t": {"type": "input.entity", "token": "t", "options": {"source": "misp", "entityTypes": ["Country"]}}},
+            "source",
+        ),
+        (
+            {
+                "t": {
+                    "type": "input.entity",
+                    "token": "t",
+                    "options": {"source": "opencti", "entityTypes": ["Country; drop"]},
+                }
+            },
+            "entityTypes",
+        ),
+        (
+            {
+                "t": {
+                    "type": "input.entity",
+                    "token": "t",
+                    "defaultValue": ["c1"],
+                    "options": {"source": "opencti", "entityTypes": ["Country"]},
+                }
+            },
+            "is text",
+        ),
+        (
+            {
+                "t": {
+                    "type": "input.entity",
+                    "token": "t",
+                    "dataSources": {"primary": "s"},
+                    "options": {"source": "opencti", "entityTypes": ["Country"]},
+                }
+            },
+            "reads no data source",
+        ),
     ],
 )
 def test_an_input_is_refused_with_its_field(inputs, fragment):
@@ -188,7 +262,9 @@ def test_an_entity_input_not_required_leaves_its_filters_out_while_empty():
     ]}}]}}  # fmt: skip
     optional = frozenset({"simulation"})
     left = put_in_filters(native, {}, optional)
-    assert left["widget_config"]["series"][0]["filter"]["filters"] == [{"key": "base_entity", "values": ["inject"], "operator": "eq", "mode": "or"}]
+    assert left["widget_config"]["series"][0]["filter"]["filters"] == [
+        {"key": "base_entity", "values": ["inject"], "operator": "eq", "mode": "or"}
+    ]
     picked = put_in_filters(native, {"simulation": "s-1"}, optional)
     assert picked["widget_config"]["series"][0]["filter"]["filters"][0]["values"] == ["s-1"]
     # A required input still makes its source wait.
@@ -196,8 +272,16 @@ def test_an_entity_input_not_required_leaves_its_filters_out_while_empty():
         put_in_filters(native, {}, frozenset())
     definition = _with(
         {
-            "simulation": {"type": "input.entity", "token": "simulation", "options": {"source": "openaev", "entityTypes": ["simulation"], "required": False}},
-            "country": {"type": "input.entity", "token": "country", "options": {"source": "opencti", "entityTypes": ["Country"]}},
+            "simulation": {
+                "type": "input.entity",
+                "token": "simulation",
+                "options": {"source": "openaev", "entityTypes": ["simulation"], "required": False},
+            },
+            "country": {
+                "type": "input.entity",
+                "token": "country",
+                "options": {"source": "opencti", "entityTypes": ["Country"]},
+            },
         }
     )
     assert optional_tokens(validate_definition(definition)) == {"simulation"}

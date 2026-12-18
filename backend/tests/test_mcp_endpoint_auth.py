@@ -130,9 +130,7 @@ def _mcp_oauth_token(**claims):
 
     payload = {"sub": str(uuid.uuid4()), "type": MCP_OAUTH_TOKEN_TYPE}
     payload.update(claims)
-    return payload, jwt.encode(
-        payload, settings.secret_key, algorithm=settings.jwt_algorithm
-    )
+    return payload, jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
 
 
 def _active_user(user_id):
@@ -160,9 +158,7 @@ async def test_oauth_token_refused_when_audience_names_another_resource():
     """Audience binding is the entire point of the resource parameter."""
     from app.core.config import settings
 
-    payload, token = _mcp_oauth_token(
-        aud=f"{settings.base_url.rstrip('/')}/mcp/opencti"
-    )
+    payload, token = _mcp_oauth_token(aud=f"{settings.base_url.rstrip('/')}/mcp/opencti")
     session = _SingleUserSession(_active_user(payload["sub"]))
 
     assert await mcp_auth.try_oauth_token(token, session, "mcp/user") is None
@@ -202,23 +198,17 @@ async def test_audience_comparison_tolerates_a_trailing_slash():
 async def test_global_endpoint_accepts_a_token_minted_for_itself():
     from app.core.config import settings
 
-    payload, token = _mcp_oauth_token(
-        aud=f"{settings.base_url.rstrip('/')}/mcp/global"
-    )
+    payload, token = _mcp_oauth_token(aud=f"{settings.base_url.rstrip('/')}/mcp/global")
     session = _SingleUserSession(_active_user(payload["sub"]))
 
-    assert (
-        await mcp_auth.try_oauth_token(token, session, "mcp/global") is not None
-    )
+    assert await mcp_auth.try_oauth_token(token, session, "mcp/global") is not None
 
 
 @pytest.mark.asyncio
 async def test_global_endpoint_refuses_a_user_endpoint_token():
     from app.core.config import settings
 
-    payload, token = _mcp_oauth_token(
-        aud=f"{settings.base_url.rstrip('/')}/mcp/user"
-    )
+    payload, token = _mcp_oauth_token(aud=f"{settings.base_url.rstrip('/')}/mcp/user")
     session = _SingleUserSession(_active_user(payload["sub"]))
 
     assert await mcp_auth.try_oauth_token(token, session, "mcp/global") is None
@@ -228,9 +218,7 @@ async def test_global_endpoint_refuses_a_user_endpoint_token():
 async def test_user_endpoint_refuses_a_global_endpoint_token():
     from app.core.config import settings
 
-    payload, token = _mcp_oauth_token(
-        aud=f"{settings.base_url.rstrip('/')}/mcp/global"
-    )
+    payload, token = _mcp_oauth_token(aud=f"{settings.base_url.rstrip('/')}/mcp/global")
     session = _SingleUserSession(_active_user(payload["sub"]))
 
     assert await mcp_auth.try_oauth_token(token, session, "mcp/user") is None

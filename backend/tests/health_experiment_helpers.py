@@ -94,9 +94,7 @@ async def seed(db):
     experimenter = Agent(id=uuid.uuid4(), name="Experimenter", user_id=owner.id, persona="x")
     db.add_all([agent, experimenter])
     await db.flush()
-    assignment = Assignment(
-        agent_id=agent.id, user_id=owner.id, name="Daily", trigger_type="manual", prompt=PROMPT
-    )
+    assignment = Assignment(agent_id=agent.id, user_id=owner.id, name="Daily", trigger_type="manual", prompt=PROMPT)
     db.add(assignment)
     recorded = await record_finding(
         db,

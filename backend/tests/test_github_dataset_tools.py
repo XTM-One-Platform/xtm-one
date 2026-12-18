@@ -81,10 +81,18 @@ async def test_inspect_lists_the_files_under_a_prefix(caller, monkeypatch):
     async def fake_tree(*, repository, ref, _user):
         seen.update(repository=repository, ref=ref, user=_user)
         return {
-            "repository": "o/r", "ref": "main", "commit": COMMIT, "default_branch": "main", "license": None,
+            "repository": "o/r",
+            "ref": "main",
+            "commit": COMMIT,
+            "default_branch": "main",
+            "license": None,
             "truncated": False,
-            "files": [{"path": "README.md", "size": 3}, {"path": "Dataset/a.json", "size": 5},
-                      {"path": "Dataset/b.json", "size": 7}, {"path": "Datasets/c.json", "size": 1}],
+            "files": [
+                {"path": "README.md", "size": 3},
+                {"path": "Dataset/a.json", "size": 5},
+                {"path": "Dataset/b.json", "size": 7},
+                {"path": "Datasets/c.json", "size": 1},
+            ],
         }
 
     monkeypatch.setattr(datasets_api, "github_tree", fake_tree)
@@ -120,18 +128,32 @@ async def test_a_preview_passes_the_script_and_returns_the_route_answer(caller, 
     monkeypatch.setattr(datasets_api, "github_preview", fake_preview)
 
     result = await _call(
-        caller, "preview_github_dataset_conversion",
-        repository="o/r", commit=COMMIT, paths=["a.json"], code="write_dataset([])", preview_entries=99,
+        caller,
+        "preview_github_dataset_conversion",
+        repository="o/r",
+        commit=COMMIT,
+        paths=["a.json"],
+        code="write_dataset([])",
+        preview_entries=99,
     )
 
     assert json.loads(result.content)["validation_error"] == "Unknown dataset family: X"
     assert seen["user"] is caller
-    assert (seen["body"].paths, seen["body"].code, seen["body"].preview_entries) == (["a.json"], "write_dataset([])", 50)
+    assert (seen["body"].paths, seen["body"].code, seen["body"].preview_entries) == (
+        ["a.json"],
+        "write_dataset([])",
+        50,
+    )
 
 
 async def test_a_malformed_request_is_named(caller):
     result = await _call(
-        caller, "preview_github_dataset_conversion", repository="o/r", commit="main", paths=["a"], code="x",
+        caller,
+        "preview_github_dataset_conversion",
+        repository="o/r",
+        commit="main",
+        paths=["a"],
+        code="x",
     )
 
     assert result.is_error and "commit" in result.content
@@ -141,15 +163,25 @@ async def test_an_import_answers_with_the_dataset_and_its_source_without_the_scr
     async def fake_import(*, body, user, db, _ai_gate):
         assert (body.name, body.ref) == ("STIXnet", "main")
         return {
-            "id": "d1", "name": "STIXnet", "family": "STIX_BUNDLE", "entry_count": 52, "current_version": 1,
+            "id": "d1",
+            "name": "STIXnet",
+            "family": "STIX_BUNDLE",
+            "entry_count": 52,
+            "current_version": 1,
             "import_source": {"kind": "github", "repository": "o/r", "commit": COMMIT, "script": "long"},
         }
 
     monkeypatch.setattr(datasets_api, "github_import_dataset", fake_import)
 
     result = await _call(
-        caller, "import_github_dataset",
-        repository="o/r", commit=COMMIT, paths=["a.json"], code="x", ref="main", name="STIXnet",
+        caller,
+        "import_github_dataset",
+        repository="o/r",
+        commit=COMMIT,
+        paths=["a.json"],
+        code="x",
+        ref="main",
+        name="STIXnet",
     )
 
     answer = json.loads(result.content)

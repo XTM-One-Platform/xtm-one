@@ -371,17 +371,13 @@ def _origin_sql_predicate(origin: str | None):
     return or_(
         FileAttachment.source.is_(None),
         and_(
-            source_lc.notin_(
-                sorted(_UPLOADED_FILE_SOURCES | _GENERATED_FILE_SOURCES)
-            ),
+            source_lc.notin_(sorted(_UPLOADED_FILE_SOURCES | _GENERATED_FILE_SOURCES)),
             ~channel_like,
         ),
     )
 
 
-def conversation_file_access_grant_key(
-    admin_id: object, conversation_id: object
-) -> str:
+def conversation_file_access_grant_key(admin_id: object, conversation_id: object) -> str:
     """Redis key for an admin's break-glass lease on one conversation.
 
     Single source of truth for the key format — the writer
@@ -391,6 +387,7 @@ def conversation_file_access_grant_key(
     kept returning 403.
     """
     return f"chat:files:break-glass:{admin_id}:{conversation_id}"
+
 
 # Max reasoning prose (chars) persisted in assistant message metadata and
 # echoed in the stream's ``done`` frame — keeps metadata_json and the frame small
@@ -480,10 +477,7 @@ def strip_reasoning_echoed_in_reply(reasoning: str, reply: str) -> str:
     kept = [
         paragraph
         for paragraph in paragraphs
-        if not (
-            len(paragraph.strip()) >= _REASONING_ECHO_MIN_CHARS
-            and paragraph.strip() in reply
-        )
+        if not (len(paragraph.strip()) >= _REASONING_ECHO_MIN_CHARS and paragraph.strip() in reply)
     ]
     if len(kept) == len(paragraphs):
         return reasoning
@@ -516,9 +510,7 @@ FOLD_RELAY_UNCONFIRMED_SECONDS = float(TURN_MARKER_TTL_SECONDS)
 _POST_LOOP_SOFT_BUDGET_SECS = 60.0
 
 
-def _is_cancelled_terminal(
-    cancel_event: asyncio.Event | None, assistant_text: str
-) -> bool:
+def _is_cancelled_terminal(cancel_event: asyncio.Event | None, assistant_text: str) -> bool:
     """True when the turn ended as a user cancellation (P2.5).
 
     Both conditions are required: the cancel event alone is not enough (a
@@ -531,9 +523,7 @@ def _is_cancelled_terminal(
     from app.tools.agent_loop import _CANCELLED_MESSAGE
 
     return bool(
-        cancel_event is not None
-        and cancel_event.is_set()
-        and (assistant_text or "").strip() == _CANCELLED_MESSAGE
+        cancel_event is not None and cancel_event.is_set() and (assistant_text or "").strip() == _CANCELLED_MESSAGE
     )
 
 
@@ -640,16 +630,13 @@ _CAUSE_MESSAGES: dict[str, str] = {
     FailureCause.PROVIDER_OVERLOADED: AI_TEMPORARILY_UNAVAILABLE_DETAIL,
     FailureCause.PROVIDER_CONNECTION_FAILED: AI_TEMPORARILY_UNAVAILABLE_DETAIL,
     FailureCause.PROVIDER_AUTH_REJECTED: (
-        "The AI provider refused the request. "
-        "An administrator may need to check the provider configuration."
+        "The AI provider refused the request. An administrator may need to check the provider configuration."
     ),
     FailureCause.PROVIDER_TIMEOUT: (
-        "The request to the AI model timed out. Please try again — "
-        "if the issue persists, try a shorter message."
+        "The request to the AI model timed out. Please try again — if the issue persists, try a shorter message."
     ),
     FailureCause.PLATFORM_QUOTA_EXCEEDED: (
-        "Your AI usage quota has been reached. "
-        "Please contact your administrator to raise it."
+        "Your AI usage quota has been reached. Please contact your administrator to raise it."
     ),
     FailureCause.MODEL_DECLINED: (
         "The AI model declined to answer this request under its usage policy. "
@@ -709,14 +696,9 @@ def _friendly_error_message(exc: Exception) -> str:
 
     if classification.cause is FailureCause.CONTEXT_OVERFLOW:
         return (
-            _TOOL_OVERFLOW_MESSAGE
-            if classification.detail == TOOL_OVERFLOW_DETAIL
-            else _CONVERSATION_OVERFLOW_MESSAGE
+            _TOOL_OVERFLOW_MESSAGE if classification.detail == TOOL_OVERFLOW_DETAIL else _CONVERSATION_OVERFLOW_MESSAGE
         )
-    if (
-        classification.cause is FailureCause.MODEL_DECLINED
-        and classification.detail == _CYBER_DECLINE_DETAIL
-    ):
+    if classification.cause is FailureCause.MODEL_DECLINED and classification.detail == _CYBER_DECLINE_DETAIL:
         return _CYBER_DECLINE_MESSAGE
     if classification.cause is FailureCause.ALL_PROVIDERS_FAILED and getattr(exc, "content_declined", False):
         # Every model that answered declined the content and the last leg
@@ -736,11 +718,7 @@ def _visible_message_responses(
 ) -> list[MessageResponse]:
     """Serialize conversation messages, omitting hidden platform wakes."""
     feedback = feedback_by_message_id or {}
-    return [
-        _build_message_response(m, feedback.get(m.id))
-        for m in messages
-        if not _message_is_hidden(m)
-    ]
+    return [_build_message_response(m, feedback.get(m.id)) for m in messages if not _message_is_hidden(m)]
 
 
 async def _mark_deleted_attachments(db: AsyncSession, responses: list[MessageResponse]) -> list[MessageResponse]:
@@ -818,9 +796,7 @@ def _shown(response: MessageResponse) -> MessageResponse:
     return response if shown is data else MessageResponse.model_validate(shown)
 
 
-def _build_message_response(
-    m: Message, user_feedback: MessageFeedback | None = None
-) -> MessageResponse:
+def _build_message_response(m: Message, user_feedback: MessageFeedback | None = None) -> MessageResponse:
     """Build a MessageResponse from a Message model, extracting all metadata.
 
     Inline attachment normalisation mirrors ``parse_attachments`` above
@@ -835,11 +811,7 @@ def _build_message_response(
     # ``reasoning`` value (non-string, blank) collapses to None instead of
     # failing MessageResponse validation for the whole message.
     raw_reasoning = meta.get("reasoning")
-    reasoning = (
-        raw_reasoning
-        if isinstance(raw_reasoning, str) and raw_reasoning.strip()
-        else None
-    )
+    reasoning = raw_reasoning if isinstance(raw_reasoning, str) and raw_reasoning.strip() else None
     # Retired proposals (FR-002c4). Read only when the retirement marker is
     # present: without that check an *answerable* pending set would render as
     # expired, telling the user their decision was too late while the prompt was
@@ -848,9 +820,7 @@ def _build_message_response(
     if meta.get("approvals_retired"):
         _raw_expired = meta.get("pending_approvals")
         if isinstance(_raw_expired, list) and _raw_expired:
-            expired_approvals = [
-                p for p in _raw_expired if isinstance(p, dict)
-            ] or None
+            expired_approvals = [p for p in _raw_expired if isinstance(p, dict)] or None
 
     raw_attachments = meta.get("attachments")
     attachments: list[dict] | None = None
@@ -866,50 +836,48 @@ def _build_message_response(
                     message_id=str(m.id),
                 )
     context_usage = read_context_usage(meta)
-    return _shown(MessageResponse(
-        id=str(m.id),
-        role=m.role,
-        content=m.content,
-        channel=m.channel,
-        channel_message_id=m.channel_message_id,
-        sequence=m.sequence,
-        created_at=m.created_at.isoformat(),
-        attachments=attachments,
-        tool_names=meta.get("tool_names"),
-        tool_call_count=meta.get("tool_call_count"),
-        iterations=meta.get("iterations"),
-        transfer_chain=meta.get("transfer_chain"),
-        expired_approvals=expired_approvals,
-        user_feedback=(
-            MessageFeedbackResponse(
-                rating=user_feedback.rating, comment=user_feedback.comment
-            )
-            if user_feedback
-            else None
-        ),
-        tool_call_trace=_deserialize_tool_call_trace(meta.get("tool_call_trace")),
-        runner_activity=sanitize_activity_list(meta.get(RUNNER_ACTIVITY_META_KEY)),
-        is_truncated=bool(meta.get("is_truncated")) or None,
-        interrupted=bool(meta.get(INTERRUPTED_META_KEY)) or None,
-        reasoning=reasoning,
-        llm_trace_id=str(m.llm_trace_id) if m.llm_trace_id else None,
-        hidden=bool(meta.get("hidden")) or None,
-        answered_by=_answered_by_payload(meta),
-        mention_failed=bool(meta.get(MENTION_FAILED_KEY)) or None,
-        agent_switch=_agent_switch_payload(meta),
-        resumed_from=_resumed_from_payload(meta),
-        wake=_wake_payload(meta),
-        scheduled_outcome=_scheduled_outcome_payload(meta),
-        conversation_refs=read_conversation_refs(meta) or None,
-        content_format=read_content_format(meta),
-        unavailable_integrations=_unavailable_integrations(
-            meta.get(UNAVAILABLE_INTEGRATIONS_META_KEY)
-        ),
-        context_tokens=context_usage.tokens if context_usage else None,
-        context_window=context_usage.window if context_usage else None,
-        context_breakdown=context_usage.breakdown if context_usage else None,
-        context_level=context_usage.level if context_usage else None,
-    ))
+    return _shown(
+        MessageResponse(
+            id=str(m.id),
+            role=m.role,
+            content=m.content,
+            channel=m.channel,
+            channel_message_id=m.channel_message_id,
+            sequence=m.sequence,
+            created_at=m.created_at.isoformat(),
+            attachments=attachments,
+            tool_names=meta.get("tool_names"),
+            tool_call_count=meta.get("tool_call_count"),
+            iterations=meta.get("iterations"),
+            transfer_chain=meta.get("transfer_chain"),
+            expired_approvals=expired_approvals,
+            user_feedback=(
+                MessageFeedbackResponse(rating=user_feedback.rating, comment=user_feedback.comment)
+                if user_feedback
+                else None
+            ),
+            tool_call_trace=_deserialize_tool_call_trace(meta.get("tool_call_trace")),
+            runner_activity=sanitize_activity_list(meta.get(RUNNER_ACTIVITY_META_KEY)),
+            is_truncated=bool(meta.get("is_truncated")) or None,
+            interrupted=bool(meta.get(INTERRUPTED_META_KEY)) or None,
+            reasoning=reasoning,
+            llm_trace_id=str(m.llm_trace_id) if m.llm_trace_id else None,
+            hidden=bool(meta.get("hidden")) or None,
+            answered_by=_answered_by_payload(meta),
+            mention_failed=bool(meta.get(MENTION_FAILED_KEY)) or None,
+            agent_switch=_agent_switch_payload(meta),
+            resumed_from=_resumed_from_payload(meta),
+            wake=_wake_payload(meta),
+            scheduled_outcome=_scheduled_outcome_payload(meta),
+            conversation_refs=read_conversation_refs(meta) or None,
+            content_format=read_content_format(meta),
+            unavailable_integrations=_unavailable_integrations(meta.get(UNAVAILABLE_INTEGRATIONS_META_KEY)),
+            context_tokens=context_usage.tokens if context_usage else None,
+            context_window=context_usage.window if context_usage else None,
+            context_breakdown=context_usage.breakdown if context_usage else None,
+            context_level=context_usage.level if context_usage else None,
+        )
+    )
 
 
 def _answered_by_payload(meta: dict) -> dict[str, str] | None:
@@ -1012,9 +980,7 @@ def _unavailable_integrations(raw: object) -> list[UnavailableIntegration] | Non
 
 # A relayed ``user_message`` (``chat_turn_stream.publish_user_message``)
 # is the row a refetch would return.
-chat_turn_stream.set_user_message_serializer(
-    lambda message: _build_message_response(message).model_dump(mode="json")
-)
+chat_turn_stream.set_user_message_serializer(lambda message: _build_message_response(message).model_dump(mode="json"))
 
 
 # ---------------------------------------------------------------------------
@@ -1677,16 +1643,12 @@ class SendMessageRequest(BaseModel):
                 # There is no new user message to attach them to, so linking
                 # them would re-parent the files onto the *previous* turn's
                 # message and break its message-scoped download URLs.
-                raise ValueError(
-                    "Files cannot be attached to an approval decision. Send "
-                    "them with a message instead."
-                )
+                raise ValueError("Files cannot be attached to an approval decision. Send them with a message instead.")
             if self.referenced_conversation_ids:
                 # Same reason: the references are recorded on the new user
                 # message, and a resume has none.
                 raise ValueError(
-                    "Conversations cannot be referenced in an approval decision. "
-                    "Reference them in a message instead."
+                    "Conversations cannot be referenced in an approval decision. Reference them in a message instead."
                 )
             return self
         if self.content is None:
@@ -1854,9 +1816,7 @@ async def _retract_langfuse_feedback_score(
         )
 
 
-async def _begin_local_feedback_action(
-    db: AsyncSession, msg: Message, user_id: uuid.UUID
-) -> datetime | None:
+async def _begin_local_feedback_action(db: AsyncSession, msg: Message, user_id: uuid.UUID) -> datetime | None:
     """Time this action for the local trace store, or ``None`` when the message
     has no trace to score. Read before any external call: see ``begin_score_action``."""
     if msg.llm_trace_id is None:
@@ -1939,9 +1899,7 @@ LINK_ACCESS_ORG_READ = "org_read"
 CONVERSATION_LINK_ACCESS_VALUES = (LINK_ACCESS_PRIVATE, LINK_ACCESS_ORG_READ)
 
 
-async def _has_conversation_share(
-    db: AsyncSession, user_id: uuid.UUID, conversation_id: uuid.UUID
-) -> bool:
+async def _has_conversation_share(db: AsyncSession, user_id: uuid.UUID, conversation_id: uuid.UUID) -> bool:
     """True when a named grant admits *user_id* to *conversation_id*.
 
     One round trip: group membership is resolved as a correlated subquery
@@ -1951,9 +1909,7 @@ async def _has_conversation_share(
     from app.models.conversation_share import ConversationShare
     from app.models.group import GroupMember
 
-    member_group_ids = select(GroupMember.group_id).where(
-        GroupMember.user_id == user_id
-    )
+    member_group_ids = select(GroupMember.group_id).where(GroupMember.user_id == user_id)
     result = await db.execute(
         select(ConversationShare.id)
         .where(
@@ -1968,9 +1924,7 @@ async def _has_conversation_share(
     return result.scalar_one_or_none() is not None
 
 
-async def conversation_access(
-    db: AsyncSession, user: User, conv: Conversation
-) -> str | None:
+async def conversation_access(db: AsyncSession, user: User, conv: Conversation) -> str | None:
     """Return the requester's access level on *conv*, or ``None`` for no access.
 
     :data:`CONVERSATION_ACCESS_OWNER` / :data:`CONVERSATION_ACCESS_READ` /
@@ -2087,9 +2041,7 @@ async def search_conversation_references(
     rows = await search_reference_candidates(
         db, user, query=q, limit=limit, exclude=safe_uuid(exclude) if exclude else None
     )
-    return ConversationReferenceList(
-        conversations=[ConversationReferenceCandidate(**row) for row in rows]
-    )
+    return ConversationReferenceList(conversations=[ConversationReferenceCandidate(**row) for row in rows])
 
 
 async def last_message_previews(db: AsyncSession, conv_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
@@ -2125,9 +2077,7 @@ async def last_message_previews(db: AsyncSession, conv_ids: list[uuid.UUID]) -> 
         )
         .subquery()
     )
-    last_msgs = await db.execute(
-        select(ranked.c.conversation_id, ranked.c.content).where(ranked.c.rn == 1)
-    )
+    last_msgs = await db.execute(select(ranked.c.conversation_id, ranked.c.content).where(ranked.c.rn == 1))
     for conversation_id, content in last_msgs:
         text = strip_artifact_markers(content or "")
         previews[conversation_id] = (text[:150] + "...") if len(text) > 150 else text
@@ -2184,20 +2134,11 @@ async def list_conversations(
 
     studio_filter = []
     if presentation_id is not None:
-        studio_filter.append(
-            Conversation.presentation_id
-            == parse_uuid(presentation_id, label="presentation ID")
-        )
+        studio_filter.append(Conversation.presentation_id == parse_uuid(presentation_id, label="presentation ID"))
     if video_project_id is not None:
-        studio_filter.append(
-            Conversation.video_project_id
-            == parse_uuid(video_project_id, label="video ID")
-        )
+        studio_filter.append(Conversation.video_project_id == parse_uuid(video_project_id, label="video ID"))
     if custom_dashboard_id is not None:
-        studio_filter.append(
-            Conversation.custom_dashboard_id
-            == parse_uuid(custom_dashboard_id, label="dashboard ID")
-        )
+        studio_filter.append(Conversation.custom_dashboard_id == parse_uuid(custom_dashboard_id, label="dashboard ID"))
     if fleet_id is not None:
         studio_filter.append(Conversation.fleet_id == parse_uuid(fleet_id, label="fleet ID"))
 
@@ -2214,10 +2155,7 @@ async def list_conversations(
         # an id they cannot see simply matches none of their rows. Resolving
         # the workspace first would turn "no results" into "that workspace
         # exists" — an existence oracle bought for nothing.
-        workspace_filter.append(
-            Conversation.workspace_id
-            == parse_uuid(workspace_id, label="workspace ID")
-        )
+        workspace_filter.append(Conversation.workspace_id == parse_uuid(workspace_id, label="workspace ID"))
 
     if scope == "shared":
         # Conversations shared with this user *by name* — personally or via a
@@ -2234,9 +2172,7 @@ async def list_conversations(
         # This mirrors ``helpers.run_visible_filter``, where the *list* filter
         # is intentionally narrower than the *visibility* rule for the same
         # reason.
-        member_group_ids = select(GroupMember.group_id).where(
-            GroupMember.user_id == user.id
-        )
+        member_group_ids = select(GroupMember.group_id).where(GroupMember.user_id == user.id)
         shared_conv_ids = select(ConversationShare.conversation_id).where(
             or_(
                 ConversationShare.shared_with_user_id == user.id,
@@ -2264,9 +2200,7 @@ async def list_conversations(
         )
         result = await db.execute(query)
         convs = list(result.scalars().all())
-        return await _serialize_conversation_list(
-            db, convs, user, access=CONVERSATION_ACCESS_READ
-        )
+        return await _serialize_conversation_list(db, convs, user, access=CONVERSATION_ACCESS_READ)
 
     # The personal chat sidebar lists the conversations the web continues:
     # web ones, and the user's Slack / Teams direct-message threads.
@@ -2287,9 +2221,7 @@ async def list_conversations(
     )
     result = await db.execute(query)
     convs = list(result.scalars().all())
-    return await _serialize_conversation_list(
-        db, convs, user, access=CONVERSATION_ACCESS_OWNER
-    )
+    return await _serialize_conversation_list(db, convs, user, access=CONVERSATION_ACCESS_OWNER)
 
 
 async def _serialize_conversation_list(
@@ -2314,14 +2246,10 @@ async def _serialize_conversation_list(
 
     # Pre-fetch agent names/icons for all referenced agents in one query
     agent_ids = {c.agent_id for c in convs if c.agent_id}
-    agent_ids |= {
-        c.transfer_source_agent_id for c in convs if c.transfer_source_agent_id
-    }
+    agent_ids |= {c.transfer_source_agent_id for c in convs if c.transfer_source_agent_id}
     agent_map: dict[uuid.UUID, tuple[str, str]] = {}
     if agent_ids:
-        agent_result = await db.execute(
-            select(Agent.id, Agent.name, Agent.icon).where(Agent.id.in_(agent_ids))
-        )
+        agent_result = await db.execute(select(Agent.id, Agent.name, Agent.icon).where(Agent.id.in_(agent_ids)))
         for row in agent_result:
             agent_map[row.id] = (row.name, row.icon)
 
@@ -2347,9 +2275,7 @@ async def _serialize_conversation_list(
     if access != CONVERSATION_ACCESS_OWNER:
         owner_ids = {c.user_id for c in convs if c.user_id is not None}
         if owner_ids:
-            owner_rows = await db.execute(
-                select(User.id, User.full_name).where(User.id.in_(owner_ids))
-            )
+            owner_rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(owner_ids)))
             owner_names = {r.id: r.full_name for r in owner_rows}
 
     # Who answers each unbound one in the General Assistant's place.
@@ -2383,13 +2309,9 @@ async def _serialize_conversation_list(
                     + len(overrides.get("knowledge_base_ids", []))
                 )
 
-        agent_name, agent_icon = (
-            agent_map.get(c.agent_id, (None, None)) if c.agent_id else (None, None)
-        )
+        agent_name, agent_icon = agent_map.get(c.agent_id, (None, None)) if c.agent_id else (None, None)
         ts_name, _ = (
-            agent_map.get(c.transfer_source_agent_id, (None, None))
-            if c.transfer_source_agent_id
-            else (None, None)
+            agent_map.get(c.transfer_source_agent_id, (None, None)) if c.transfer_source_agent_id else (None, None)
         )
 
         responses.append(
@@ -2437,9 +2359,7 @@ async def _chat_agent(db: AsyncSession, user: User, agent_id: str):
     from app.api.v1.helpers import get_user_agent, get_user_group_ids
 
     _user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, _user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, _user_group_ids, is_admin=user.is_admin)
     if not agent.enabled:
         raise HTTPException(status_code=400, detail="Agent is disabled")
     return agent
@@ -2498,9 +2418,7 @@ async def create_conversation(
         from app.services.presentations import load_visible_presentation
 
         presentation_uuid = parse_uuid(body.presentation_id, label="presentation ID")
-        loaded = await load_visible_presentation(
-            db, presentation_uuid, user_id=user.id
-        )
+        loaded = await load_visible_presentation(db, presentation_uuid, user_id=user.id)
         if loaded is None:
             raise HTTPException(status_code=404, detail="Presentation not found")
         presentation_title = loaded[0].title
@@ -2567,9 +2485,7 @@ class ConversationTurnState:
     interrupted_turn: InterruptedTurnInfo | None = None
 
 
-async def read_conversation_turn_state(
-    db: AsyncSession, conv: Conversation, *, owner: bool
-) -> ConversationTurnState:
+async def read_conversation_turn_state(db: AsyncSession, conv: Conversation, *, owner: bool) -> ConversationTurnState:
     """The in-flight turn, what it is paused on, or the turn that ended without its answer.
 
     Read by the conversation detail and the web chat's restore. A Redis that
@@ -2606,9 +2522,7 @@ async def read_conversation_turn_state(
             # Queued AND agentic AI on: with AI off the queue waits.
             auto_resume=await _cut_turn_resumes(conv.id),
             started_at=_interrupted.started_at.isoformat() if _interrupted.started_at else None,
-            interrupted_at=(
-                _interrupted.interrupted_at.isoformat() if _interrupted.interrupted_at else None
-            ),
+            interrupted_at=(_interrupted.interrupted_at.isoformat() if _interrupted.interrupted_at else None),
             tool_calls_kept=_kept,
             state=INTERRUPTED_RESUMABLE if _kept else "interrupted",
         )
@@ -2625,9 +2539,7 @@ async def read_conversation_turn_state(
     return ConversationTurnState(_is_processing, _pending_approvals, _interrupted_info)
 
 
-@router.get(
-    "/conversations/{conversation_id}", response_model=ConversationDetailResponse
-)
+@router.get("/conversations/{conversation_id}", response_model=ConversationDetailResponse)
 async def get_conversation(
     conversation_id: str,
     limit: int = Query(
@@ -2653,9 +2565,7 @@ async def get_conversation(
         [Message.conversation_id == conv.id, Message.role.in_(CHAT_MESSAGE_ROLES)],
         limit,
     )
-    feedback_by_message_id = await _load_feedback_map(
-        db, [m.id for m in messages], user.id
-    )
+    feedback_by_message_id = await _load_feedback_map(db, [m.id for m in messages], user.id)
 
     _tool_overrides = await _saved_tool_overrides(db, conv)
 
@@ -2664,22 +2574,16 @@ async def get_conversation(
     if conv.transfer_source_agent_id:
         from app.models.agent import Agent
 
-        _ts_result = await db.execute(
-            select(Agent.name).where(Agent.id == conv.transfer_source_agent_id)
-        )
+        _ts_result = await db.execute(select(Agent.name).where(Agent.id == conv.transfer_source_agent_id))
         _ts_name = _ts_result.scalar_one_or_none()
 
-    _turn_state = await read_conversation_turn_state(
-        db, conv, owner=access == CONVERSATION_ACCESS_OWNER
-    )
+    _turn_state = await read_conversation_turn_state(db, conv, owner=access == CONVERSATION_ACCESS_OWNER)
 
     # Owner's name, for the shared viewer's "Shared with you by X" banner.
     # Only looked up for a non-owner: the owner already knows.
     _owner_name: str | None = None
     if access != CONVERSATION_ACCESS_OWNER and conv.user_id is not None:
-        _owner_result = await db.execute(
-            select(User.full_name).where(User.id == conv.user_id)
-        )
+        _owner_result = await db.execute(select(User.full_name).where(User.id == conv.user_id))
         _owner_name = _owner_result.scalar_one_or_none()
 
     # The direct-message threads it is continued in: the owner's own.
@@ -2723,11 +2627,7 @@ async def get_conversation(
         answering_agent_id=str(_answering.id) if _answering is not None else None,
         deleted_agent_id=str(conv.deleted_agent_id) if conv.deleted_agent_id else None,
         deleted_agent_name=_deleted.name if _deleted is not None else None,
-        transfer_source_agent_id=(
-            str(conv.transfer_source_agent_id)
-            if conv.transfer_source_agent_id
-            else None
-        ),
+        transfer_source_agent_id=(str(conv.transfer_source_agent_id) if conv.transfer_source_agent_id else None),
         transfer_source_agent_name=_ts_name,
         title=conv.title,
         is_archived=conv.is_archived,
@@ -2739,21 +2639,13 @@ async def get_conversation(
         is_processing=_turn_state.is_processing,
         pending_approvals=_turn_state.pending_approvals,
         interrupted_turn=_turn_state.interrupted_turn,
-        presentation_id=(
-            str(conv.presentation_id) if conv.presentation_id else None
-        ),
-        video_project_id=(
-            str(conv.video_project_id) if conv.video_project_id else None
-        ),
-        custom_dashboard_id=(
-            str(conv.custom_dashboard_id) if conv.custom_dashboard_id else None
-        ),
+        presentation_id=(str(conv.presentation_id) if conv.presentation_id else None),
+        video_project_id=(str(conv.video_project_id) if conv.video_project_id else None),
+        custom_dashboard_id=(str(conv.custom_dashboard_id) if conv.custom_dashboard_id else None),
         has_more=has_more,
         compaction=_compaction_info,
         access=access,
-        link_access=(
-            conv.link_access if access == CONVERSATION_ACCESS_OWNER else None
-        ),
+        link_access=(conv.link_access if access == CONVERSATION_ACCESS_OWNER else None),
         owner_name=_owner_name,
         web_continuable=web_continuation_refusal(conv) is None,
         continued_in=_continued_in,
@@ -2769,8 +2661,7 @@ async def get_conversation_messages(
     before: str | None = Query(
         default=None,
         description=(
-            "Message ID cursor — return messages strictly older than this "
-            "message. Omit to fetch the latest page."
+            "Message ID cursor — return messages strictly older than this message. Omit to fetch the latest page."
         ),
     ),
     limit: int = Query(
@@ -2808,9 +2699,7 @@ async def get_conversation_messages(
         criteria.append(message_cursor_filter(anchor))
 
     messages, has_more = await read_visible_message_page(db, criteria, limit)
-    feedback_by_message_id = await _load_feedback_map(
-        db, [m.id for m in messages], user.id
-    )
+    feedback_by_message_id = await _load_feedback_map(db, [m.id for m in messages], user.id)
     return MessagePageResponse(
         messages=await _mark_deleted_attachments(db, _visible_message_responses(messages, feedback_by_message_id)),
         has_more=has_more,
@@ -2857,8 +2746,12 @@ async def update_conversation(
         )
 
         workspace = await get_manageable_entity(
-            db, Workspace, user, body.workspace_id,
-            action="use", entity_label="Workspace",
+            db,
+            Workspace,
+            user,
+            body.workspace_id,
+            action="use",
+            entity_label="Workspace",
         )
         try:
             ensure_workspace_accepts_conversations(workspace)
@@ -2915,15 +2808,9 @@ async def update_conversation(
         created_at=conv.created_at.isoformat(),
         updated_at=conv.updated_at.isoformat(),
         workspace_id=str(conv.workspace_id) if conv.workspace_id else None,
-        presentation_id=(
-            str(conv.presentation_id) if conv.presentation_id else None
-        ),
-        video_project_id=(
-            str(conv.video_project_id) if conv.video_project_id else None
-        ),
-        custom_dashboard_id=(
-            str(conv.custom_dashboard_id) if conv.custom_dashboard_id else None
-        ),
+        presentation_id=(str(conv.presentation_id) if conv.presentation_id else None),
+        video_project_id=(str(conv.video_project_id) if conv.video_project_id else None),
+        custom_dashboard_id=(str(conv.custom_dashboard_id) if conv.custom_dashboard_id else None),
     )
 
 
@@ -2977,9 +2864,7 @@ async def bind_conversation_presentation(
         conv.presentation_id = None
     else:
         presentation_uuid = parse_uuid(body.presentation_id, label="presentation ID")
-        loaded = await load_visible_presentation(
-            db, presentation_uuid, user_id=user.id
-        )
+        loaded = await load_visible_presentation(db, presentation_uuid, user_id=user.id)
         if loaded is None:
             raise HTTPException(status_code=404, detail="Presentation not found")
         conv.presentation_id = presentation_uuid
@@ -3000,21 +2885,13 @@ async def bind_conversation_presentation(
         created_at=conv.created_at.isoformat(),
         updated_at=conv.updated_at.isoformat(),
         workspace_id=str(conv.workspace_id) if conv.workspace_id else None,
-        presentation_id=(
-            str(conv.presentation_id) if conv.presentation_id else None
-        ),
-        video_project_id=(
-            str(conv.video_project_id) if conv.video_project_id else None
-        ),
-        custom_dashboard_id=(
-            str(conv.custom_dashboard_id) if conv.custom_dashboard_id else None
-        ),
+        presentation_id=(str(conv.presentation_id) if conv.presentation_id else None),
+        video_project_id=(str(conv.video_project_id) if conv.video_project_id else None),
+        custom_dashboard_id=(str(conv.custom_dashboard_id) if conv.custom_dashboard_id else None),
     )
 
 
-async def _visible_video_binding(
-    db: AsyncSession, user: User, video_project_id: str
-) -> tuple[uuid.UUID, str]:
+async def _visible_video_binding(db: AsyncSession, user: User, video_project_id: str) -> tuple[uuid.UUID, str]:
     """The video a conversation binds to, visible to *user*, or the unknown video's 404."""
     from app.services.video_studio.projects import load_visible_project
 
@@ -3065,9 +2942,7 @@ async def bind_conversation_video(
     if body.video_project_id is None:
         conv.video_project_id = None
     else:
-        conv.video_project_id, _title = await _visible_video_binding(
-            db, user, body.video_project_id
-        )
+        conv.video_project_id, _title = await _visible_video_binding(db, user, body.video_project_id)
         conv.presentation_id = None
         conv.custom_dashboard_id = None
         conv.fleet_id = None
@@ -3085,18 +2960,12 @@ async def bind_conversation_video(
         updated_at=conv.updated_at.isoformat(),
         workspace_id=str(conv.workspace_id) if conv.workspace_id else None,
         presentation_id=None,
-        video_project_id=(
-            str(conv.video_project_id) if conv.video_project_id else None
-        ),
-        custom_dashboard_id=(
-            str(conv.custom_dashboard_id) if conv.custom_dashboard_id else None
-        ),
+        video_project_id=(str(conv.video_project_id) if conv.video_project_id else None),
+        custom_dashboard_id=(str(conv.custom_dashboard_id) if conv.custom_dashboard_id else None),
     )
 
 
-async def _visible_dashboard_binding(
-    db: AsyncSession, user: User, custom_dashboard_id: str
-) -> tuple[uuid.UUID, str]:
+async def _visible_dashboard_binding(db: AsyncSession, user: User, custom_dashboard_id: str) -> tuple[uuid.UUID, str]:
     """The dashboard a conversation binds to, readable by *user* as themselves, or the unknown dashboard's 404."""
     from app.services.custom_dashboards import load_dashboard_for
 
@@ -3335,9 +3204,7 @@ async def continue_conversation_with_agent(
     )
 
 
-@router.delete(
-    "/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def archive_conversation(
     conversation_id: str,
     user: User = Depends(get_current_user),
@@ -3419,9 +3286,7 @@ async def get_awaited_work(
     conv, access = await resolve_conversation_for_read(conversation_id, user, db)
     if access != CONVERSATION_ACCESS_OWNER:
         return AwaitedWorkResponse()
-    return AwaitedWorkResponse(
-        items=[AwaitedWorkItem(**item.as_dict()) for item in await awaited_work(conv.id)]
-    )
+    return AwaitedWorkResponse(items=[AwaitedWorkItem(**item.as_dict()) for item in await awaited_work(conv.id)])
 
 
 class SandboxWorkspaceFileInfo(BaseModel):
@@ -3496,9 +3361,7 @@ async def archive_all_conversations(
     await archive_user_conversations(db, user)
 
 
-async def archive_user_conversations(
-    db: AsyncSession, user: User, *, web_listed_only: bool = False
-) -> None:
+async def archive_user_conversations(db: AsyncSession, user: User, *, web_listed_only: bool = False) -> None:
     """Archive the user's non-archived conversations, and their sandbox workspaces with them.
 
     *web_listed_only* keeps it to what the web sidebar lists (``web_listable_clause``):
@@ -3581,9 +3444,7 @@ async def return_to_source(
 KB_UPLOAD_NO_WRITE_GRANT = "no_write_grant"
 
 
-async def _resolve_upload_knowledge_base(
-    db: AsyncSession, user: User, agent: Any
-) -> tuple[Any, Any]:
+async def _resolve_upload_knowledge_base(db: AsyncSession, user: User, agent: Any) -> tuple[Any, Any]:
     """Pick the knowledge base a chat upload is copied into, if any.
 
     Returns ``(knowledge_base, None)``, or ``(None, refusal)`` when the agent
@@ -3617,9 +3478,7 @@ async def _resolve_upload_knowledge_base(
     candidate_uuids = [u for u in (safe_uuid(k) for k in candidate_ids) if u]
     if not candidate_uuids:
         return None, no_grant
-    rows = await db.execute(
-        select(KnowledgeBase).where(KnowledgeBase.id.in_(candidate_uuids))
-    )
+    rows = await db.execute(select(KnowledgeBase).where(KnowledgeBase.id.in_(candidate_uuids)))
     kb_by_id = {str(kb.id): kb for kb in rows.scalars().all()}
     group_ids = None if user.is_admin else await get_user_group_ids(db, user.id)
     first_refusal = None
@@ -3896,9 +3755,7 @@ async def upload_file_to_conversation(
         display_content, total = content[:max_content_chars], len(content)
         # Only a rendering or a cut can name the code interpreter: the decision
         # reads the agent or General Assistant row, so it is taken for those alone.
-        code_interpreter = len(content) > max_content_chars and await _upload_offers_code_interpreter(
-            db, conv, user
-        )
+        code_interpreter = len(content) > max_content_chars and await _upload_offers_code_interpreter(db, conv, user)
         if structured_attachment:
             try:
                 inline = await inline_attachment_text_async(
@@ -3925,9 +3782,7 @@ async def upload_file_to_conversation(
         message_content = f"{upload_header(file_id, filename)}\n\n{display_content}"
     else:
         # Non-text file (image, video, etc.) — just reference it
-        message_content = upload_header(
-            file_id, filename, f" ({file_kind(filename)}, {len(raw_bytes):,} bytes)"
-        )
+        message_content = upload_header(file_id, filename, f" ({file_kind(filename)}, {len(raw_bytes):,} bytes)")
 
     # ---- Build attachment metadata with file_id for download ----
     attachment_meta = json.dumps(
@@ -4019,10 +3874,7 @@ async def upload_file_to_conversation(
 
     message = "File uploaded. Content included in conversation for AI analysis."
     if skipped is not None:
-        message += (
-            " It was not added to the agent's knowledge base: "
-            f"{skipped.detail.rstrip('.')}."
-        )
+        message += f" It was not added to the agent's knowledge base: {skipped.detail.rstrip('.')}."
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
     return {
@@ -4045,9 +3897,7 @@ async def upload_file_to_conversation(
 # ---------------------------------------------------------------------------
 
 
-async def _has_conversation_file_access_grant(
-    admin_id: uuid.UUID, conversation_id: uuid.UUID
-) -> bool:
+async def _has_conversation_file_access_grant(admin_id: uuid.UUID, conversation_id: uuid.UUID) -> bool:
     """True when this admin holds a live break-glass lease on the conversation.
 
     **Fails closed.** A Redis outage means we cannot prove the admin
@@ -4059,15 +3909,10 @@ async def _has_conversation_file_access_grant(
     """
     try:
         r = await redis_client()
-        return bool(
-            await r.exists(
-                conversation_file_access_grant_key(admin_id, conversation_id)
-            )
-        )
+        return bool(await r.exists(conversation_file_access_grant_key(admin_id, conversation_id)))
     except Exception as exc:
         logger.warning(
-            "Break-glass grant lookup failed (denying access) for admin=%s "
-            "conversation=%s: %s",
+            "Break-glass grant lookup failed (denying access) for admin=%s conversation=%s: %s",
             admin_id,
             conversation_id,
             format_exception_message(exc),
@@ -4119,9 +3964,7 @@ async def _resolve_conversation_for_file_listing(
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     if not await _has_conversation_file_access_grant(user.id, conv.id):
-        raise HTTPException(
-            status_code=403, detail=CONFIDENTIALITY_ACK_REQUIRED_DETAIL
-        )
+        raise HTTPException(status_code=403, detail=CONFIDENTIALITY_ACK_REQUIRED_DETAIL)
     return conv, True
 
 
@@ -4170,18 +4013,14 @@ async def acknowledge_conversation_file_access(
 
     # Owning your own conversation needs no glass to break.
     if conv.user_id == user.id:
-        return ConversationFileAccessAckResponse(
-            expires_in_seconds=CONVERSATION_FILE_ACCESS_GRANT_TTL_SECONDS
-        )
+        return ConversationFileAccessAckResponse(expires_in_seconds=CONVERSATION_FILE_ACCESS_GRANT_TTL_SECONDS)
 
     if user.role != "admin":
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     owner_email: str | None = None
     if conv.user_id is not None:
-        owner_result = await db.execute(
-            select(User.email).where(User.id == conv.user_id)
-        )
+        owner_result = await db.execute(select(User.email).where(User.id == conv.user_id))
         owner_email = owner_result.scalar_one_or_none()
 
     await log_audit(
@@ -4193,14 +4032,11 @@ async def acknowledge_conversation_file_access(
         entity_name=conv.title,
         summary=(
             f"Admin '{user.email}' acknowledged confidentiality to view files "
-            f"in conversation '{conv.title}'"
-            + (f" owned by '{owner_email}'" if owner_email else "")
+            f"in conversation '{conv.title}'" + (f" owned by '{owner_email}'" if owner_email else "")
         ),
         details={
             "conversation_id": str(conv.id),
-            "conversation_owner_id": (
-                str(conv.user_id) if conv.user_id else None
-            ),
+            "conversation_owner_id": (str(conv.user_id) if conv.user_id else None),
             "conversation_owner_email": owner_email,
             "grant_ttl_seconds": CONVERSATION_FILE_ACCESS_GRANT_TTL_SECONDS,
             "reason": "admin_debug_conversation_files",
@@ -4228,15 +4064,10 @@ async def acknowledge_conversation_file_access(
         )
         raise HTTPException(
             status_code=503,
-            detail=(
-                "Could not record the access acknowledgement. Please try "
-                "again in a moment."
-            ),
+            detail=("Could not record the access acknowledgement. Please try again in a moment."),
         ) from None
 
-    return ConversationFileAccessAckResponse(
-        expires_in_seconds=CONVERSATION_FILE_ACCESS_GRANT_TTL_SECONDS
-    )
+    return ConversationFileAccessAckResponse(expires_in_seconds=CONVERSATION_FILE_ACCESS_GRANT_TTL_SECONDS)
 
 
 @router.get(
@@ -4274,20 +4105,14 @@ async def list_conversation_files(
     """
     from app.models.file_attachment import FileAttachment
 
-    conv, via_break_glass = await _resolve_conversation_for_file_listing(
-        conversation_id, user, db
-    )
+    conv, via_break_glass = await _resolve_conversation_for_file_listing(conversation_id, user, db)
 
     where = [FileAttachment.conversation_id == conv.id, _listed_file_predicate()]
     origin_predicate = _origin_sql_predicate(origin)
     if origin_predicate is not None:
         where.append(origin_predicate)
 
-    total = (
-        await db.execute(
-            select(func.count()).select_from(FileAttachment).where(*where)
-        )
-    ).scalar_one()
+    total = (await db.execute(select(func.count()).select_from(FileAttachment).where(*where))).scalar_one()
 
     # Newest first, with ``id`` as a deterministic tiebreaker: ``created_at``
     # has sub-second collisions when an agent writes several files in one turn,
@@ -4368,9 +4193,7 @@ async def _resolve_owned_conversation(
     return await owned_conversation(db, user, conversation_id)
 
 
-async def _serialize_shares(
-    db: AsyncSession, conv: Conversation
-) -> list[ConversationShareItem]:
+async def _serialize_shares(db: AsyncSession, conv: Conversation) -> list[ConversationShareItem]:
     """Load a conversation's grants with their principals' display names.
 
     Two batched lookups rather than one join per row: the share list is small
@@ -4394,24 +4217,18 @@ async def _serialize_shares(
 
     user_rows: dict[uuid.UUID, tuple[str, str]] = {}
     if user_ids:
-        res = await db.execute(
-            select(User.id, User.full_name, User.email).where(User.id.in_(user_ids))
-        )
+        res = await db.execute(select(User.id, User.full_name, User.email).where(User.id.in_(user_ids)))
         user_rows = {r.id: (r.full_name, r.email) for r in res}
 
     group_names: dict[uuid.UUID, str] = {}
     if group_ids:
-        res = await db.execute(
-            select(Group.id, Group.name).where(Group.id.in_(group_ids))
-        )
+        res = await db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids)))
         group_names = {r.id: r.name for r in res}
 
     items: list[ConversationShareItem] = []
     for s in shares:
         if s.shared_with_user_id is not None:
-            name, email = user_rows.get(
-                s.shared_with_user_id, ("Unknown user", "")
-            )
+            name, email = user_rows.get(s.shared_with_user_id, ("Unknown user", ""))
             items.append(
                 ConversationShareItem(
                     id=str(s.id),
@@ -4429,9 +4246,7 @@ async def _serialize_shares(
                     id=str(s.id),
                     principal_type="group",
                     principal_id=str(s.shared_with_group_id),
-                    principal_name=group_names.get(
-                        s.shared_with_group_id, "Unknown group"
-                    ),
+                    principal_name=group_names.get(s.shared_with_group_id, "Unknown group"),
                     principal_email=None,
                     permission=s.permission,
                     created_at=s.created_at.isoformat(),
@@ -4492,10 +4307,7 @@ async def search_share_targets(
         .limit(limit)
     )
     group_result = await db.execute(
-        select(Group.id, Group.name)
-        .where(Group.name.ilike(pattern))
-        .order_by(Group.name.asc())
-        .limit(limit)
+        select(Group.id, Group.name).where(Group.name.ilike(pattern)).order_by(Group.name.asc()).limit(limit)
     )
 
     return ConversationShareTargetsResponse(
@@ -4508,10 +4320,7 @@ async def search_share_targets(
             )
             for r in user_result
         ],
-        groups=[
-            ConversationShareTarget(type="group", id=str(r.id), name=r.name)
-            for r in group_result
-        ],
+        groups=[ConversationShareTarget(type="group", id=str(r.id), name=r.name) for r in group_result],
     )
 
 
@@ -4574,11 +4383,7 @@ async def create_conversation_share(
                 status_code=400,
                 detail="You already own this conversation.",
             )
-        res = await db.execute(
-            select(User.full_name).where(
-                User.id == target_uuid, User.is_active.is_(True)
-            )
-        )
+        res = await db.execute(select(User.full_name).where(User.id == target_uuid, User.is_active.is_(True)))
         found = res.scalar_one_or_none()
         if found is None:
             raise HTTPException(status_code=404, detail="User not found")
@@ -4623,10 +4428,7 @@ async def create_conversation_share(
         entity_type="conversation",
         entity_id=conv.id,
         entity_name=conv.title,
-        summary=(
-            f"'{user.email}' shared conversation '{conv.title}' with "
-            f"{principal_kind} '{principal_name}'"
-        ),
+        summary=(f"'{user.email}' shared conversation '{conv.title}' with {principal_kind} '{principal_name}'"),
         details={
             "conversation_id": str(conv.id),
             "principal_type": principal_kind,
@@ -4686,10 +4488,7 @@ async def delete_conversation_share(
         entity_type="conversation",
         entity_id=conv.id,
         entity_name=conv.title,
-        summary=(
-            f"'{user.email}' revoked {principal_kind} access to conversation "
-            f"'{conv.title}'"
-        ),
+        summary=(f"'{user.email}' revoked {principal_kind} access to conversation '{conv.title}'"),
         details={
             "conversation_id": str(conv.id),
             "principal_type": principal_kind,
@@ -4752,8 +4551,7 @@ async def set_conversation_link_access(
         summary=(
             f"'{user.email}' "
             + (
-                "opened conversation "
-                f"'{conv.title}' to any authenticated platform user with the link"
+                f"opened conversation '{conv.title}' to any authenticated platform user with the link"
                 if widening
                 else f"restored conversation '{conv.title}' to private"
             )
@@ -4897,15 +4695,11 @@ async def _store_cut_turn(
         ),
         name=f"interrupted-reply:{conversation_id}",
     )
-    start_shutdown_finalizer(
-        checkpoint.aclose(flush=True), name=f"turn-checkpoint:{conversation_id}"
-    )
+    start_shutdown_finalizer(checkpoint.aclose(flush=True), name=f"turn-checkpoint:{conversation_id}")
     await wait_for_shutdown_finalizer(reply, INTERRUPTED_REPLY_WAIT_SECONDS)
 
 
-@router.post(
-    "/conversations/{conversation_id}/messages", response_model=SendMessageResponse
-)
+@router.post("/conversations/{conversation_id}/messages", response_model=SendMessageResponse)
 @known_secrets_scoped("conversation_id")
 async def send_message(
     conversation_id: str,
@@ -4952,10 +4746,7 @@ async def send_message(
                     conversation_id=conversation_id,
                     reason="not_the_paused_user",
                     surface="rest",
-                    summary=(
-                        "Refused a tool approval decision for a conversation "
-                        "belonging to another user"
-                    ),
+                    summary=("Refused a tool approval decision for a conversation belonging to another user"),
                 )
         raise HTTPException(status_code=404, detail="Conversation not found")
 
@@ -5094,9 +4885,7 @@ async def send_message(
     # XTM One Desktop: the machine this message was typed on, when the
     # caller may target it. ``None`` on the web and for an invisible runner —
     # the turn then runs as a plain chat.
-    _desktop = await load_desktop_context(
-        db, user_id=user.id, runner_id=body.desktop_runner_id
-    )
+    _desktop = await load_desktop_context(db, user_id=user.id, runner_id=body.desktop_runner_id)
 
     # ---- Handle file attachments (file_ids from prior upload) ----
     attachment_meta_json: str | None = None
@@ -5141,9 +4930,7 @@ async def send_message(
             attachments_list.append(
                 {
                     "filename": fa.filename,
-                    "type": _attachment_type_label(
-                        fa.filename, fa.content_type
-                    ),
+                    "type": _attachment_type_label(fa.filename, fa.content_type),
                     "size": fa.size,
                     "file_id": str(fa.id),
                     "content_type": fa.content_type,
@@ -5347,11 +5134,7 @@ async def send_message(
     # ids were dropped with a warning above), so the steering payload
     # matches the attachments actually stored on the persisted user
     # message and the bridge does not re-warn on known-bad ids.
-    _rest_fold_file_ids = [
-        str(ref.file_id)
-        for ref in (file_refs or [])
-        if getattr(ref, "file_id", None)
-    ]
+    _rest_fold_file_ids = [str(ref.file_id) for ref in (file_refs or []) if getattr(ref, "file_id", None)]
     # Files a parent wake announced but could not deliver (its entry lost the
     # hand-off race and was purged at this acquisition): registered in
     # this turn's FileContext once it exists, below.
@@ -5392,10 +5175,7 @@ async def send_message(
         # retries once the turn in flight has finished.
         raise HTTPException(
             status_code=409,
-            detail=(
-                "A turn is already running on this conversation. Retry the "
-                "approval once it has finished."
-            ),
+            detail=("A turn is already running on this conversation. Retry the approval once it has finished."),
         )
 
     if _rest_turn_token is None:
@@ -5421,9 +5201,7 @@ async def send_message(
     # it before meant a send that folded into somebody else's in-flight turn
     # wiped that turn's pending set, and the prompt vanished from a reload while
     # the paused turn sat waiting for it.
-    if not _resume_proposals and await _appr.retire_for_new_turn(
-        db, conv.id, surface="rest"
-    ):
+    if not _resume_proposals and await _appr.retire_for_new_turn(db, conv.id, surface="rest"):
         await db.commit()
 
     # ── Turn-lock refresher (started at acquisition) ───────────
@@ -5452,9 +5230,7 @@ async def send_message(
     # own, so without this a viewer of the conversation saw a bare
     # "Thinking..." until the answer landed. ``on_event`` only — no
     # ``on_token`` — so the LLM call mode of the REST path is unchanged.
-    _rest_publisher = chat_turn_stream.TurnPublisher(
-        str(conv_id), _rest_turn_token, origin=_rest_origin
-    )
+    _rest_publisher = chat_turn_stream.TurnPublisher(str(conv_id), _rest_turn_token, origin=_rest_origin)
     _rest_publisher.start()
     # The conversation agent's run: how full its context was at its last model
     # call, stored on its reply for the composer's gauge.
@@ -5515,9 +5291,7 @@ async def send_message(
         with contextlib.suppress(Exception):
             from app.services.parent_wake import schedule_fold_follow_up
 
-            _rest_stranded += await chat_turn_guard.release_turn_and_drain(
-                str(conv_id), _rest_turn_token
-            )
+            _rest_stranded += await chat_turn_guard.release_turn_and_drain(str(conv_id), _rest_turn_token)
             _rest_handed_back = await chat_turn_guard.requeue_owed_mentions(
                 str(conv_id),
                 [
@@ -5542,9 +5316,7 @@ async def send_message(
                     _rest_issued_at,
                     session_token=_rest_session is not None,
                 )
-                and schedule_fold_follow_up(
-                    conversation_id=str(conv_id), user_id=str(user.id), folds=_rest_stranded
-                )
+                and schedule_fold_follow_up(conversation_id=str(conv_id), user_id=str(user.id), folds=_rest_stranded)
             )
             if _rest_stranded and not _rest_followed:
                 logger.warning(
@@ -5570,11 +5342,7 @@ async def send_message(
         # it.  Strip it to avoid sending the same turn twice to the LLM (the
         # chat services append user_message explicitly with multimodal
         # metadata).
-        if (
-            history
-            and history[-1].role == "user"
-            and history[-1].content == message_content
-        ):
+        if history and history[-1].role == "user" and history[-1].content == message_content:
             history = history[:-1]
 
         # Apply memory management — skip when agent has skip_llm enabled.
@@ -5631,7 +5399,9 @@ async def send_message(
                     conversation_id=str(conv_id),
                 )
             except Exception as exc:
-                logger.warning("Conversation memory management failed: %s", format_exception_message(exc), exc_info=True)
+                logger.warning(
+                    "Conversation memory management failed: %s", format_exception_message(exc), exc_info=True
+                )
 
         # Same resume and checkpoint as the web chat turn.
         _rest_resumed, _rest_replay = await turn_checkpoint.load_replay(
@@ -5662,9 +5432,7 @@ async def send_message(
         _rest_error_out: dict[str, str] = {}
         _llm_file_context = FileContext.from_file_refs(file_refs)
         _initial_file_ids: set[str] = {
-            ref.file_id
-            for ref in _llm_file_context.list_files()
-            if getattr(ref, "file_id", None)
+            ref.file_id for ref in _llm_file_context.list_files() if getattr(ref, "file_id", None)
         }
         # Every stored file of the conversation, whatever compaction or a
         # resumed turn kept of the messages that carried it.
@@ -5673,9 +5441,7 @@ async def send_message(
             register_conversation_files,
         )
 
-        register_conversation_files(
-            _llm_file_context, await conversation_file_refs(conv_id), _initial_file_ids
-        )
+        register_conversation_files(_llm_file_context, await conversation_file_refs(conv_id), _initial_file_ids)
         for _hist_msg in history:
             if _hist_msg.files:
                 for _href in _hist_msg.files:
@@ -5688,9 +5454,7 @@ async def send_message(
             # so they are attached to this turn's reply like a file it wrote.
             from app.services.sub_agent_files import register_context_files
 
-            await register_context_files(
-                _llm_file_context, _rest_purged_context_ids, user_id=user.id
-            )
+            await register_context_files(_llm_file_context, _rest_purged_context_ids, user_id=user.id)
         # A purged fold naming agents: its text is in the history
         # just loaded, its agents answer it after this turn's.
         for _rest_purged in _rest_purged_mentions:
@@ -5779,21 +5543,16 @@ async def send_message(
 
         while True:
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(
-                    _rest_bridge_stop.wait(), timeout=chat_turn_guard.BRIDGE_POLL_SECONDS
-                )
+                await asyncio.wait_for(_rest_bridge_stop.wait(), timeout=chat_turn_guard.BRIDGE_POLL_SECONDS)
             if _rest_bridge_stop.is_set():
                 return
             # Cross-process cancel — Stop clicked in the web UI
             # while this REST turn runs.  Token-bound: a stale request
             # for a previous turn is discarded, never honoured.
             try:
-                if await chat_turn_guard.consume_turn_cancel(
-                    str(conv_id), _rest_turn_token
-                ):
+                if await chat_turn_guard.consume_turn_cancel(str(conv_id), _rest_turn_token):
                     logger.info(
-                        "Cross-process cancel received for the REST turn "
-                        "of conversation %s",
+                        "Cross-process cancel received for the REST turn of conversation %s",
                         conv_id,
                     )
                     _rest_cancel_event.set()
@@ -5806,9 +5565,7 @@ async def send_message(
                 )
             # "Continue now" pressed on a socket while this REST turn waits.
             try:
-                if await chat_turn_guard.consume_wait_skip(
-                    str(conv_id), _rest_turn_token
-                ):
+                if await chat_turn_guard.consume_wait_skip(str(conv_id), _rest_turn_token):
                     _rest_wait_skip_event.set()
             except Exception:
                 logger.debug(
@@ -5817,9 +5574,7 @@ async def send_message(
                     exc_info=True,
                 )
             try:
-                _payloads = await chat_turn_guard.drain_steering_inbox(
-                    str(conv_id)
-                )
+                _payloads = await chat_turn_guard.drain_steering_inbox(str(conv_id))
             except Exception:
                 logger.debug(
                     "Steering inbox drain failed for %s",
@@ -5829,21 +5584,16 @@ async def send_message(
                 continue
             # A partner's answer whose work the user stopped is not injected:
             # it was pushed before the Stop, and is in the history.
-            _payloads = await without_stopped_partner_answers(
-                str(conv_id), _payloads
-            )
+            _payloads = await without_stopped_partner_answers(str(conv_id), _payloads)
             for _p in _payloads:
                 _p_refs: list = []
                 if _p.file_ids:
                     try:
                         async with _rb_session() as _rbdb:
-                            _p_refs, _ = await _resolve_steering_files(
-                                _rbdb, _p.file_ids, user.id, str(conv_id)
-                            )
+                            _p_refs, _ = await _resolve_steering_files(_rbdb, _p.file_ids, user.id, str(conv_id))
                     except Exception:
                         logger.warning(
-                            "Failed to resolve folded steering attachments "
-                            "for %s",
+                            "Failed to resolve folded steering attachments for %s",
                             conv_id,
                             exc_info=True,
                         )
@@ -5854,9 +5604,7 @@ async def send_message(
                 # steering message: the wake text names them and
                 # the model reads one with read_file_content; inlined, nine
                 # CSVs would be 720k characters of steering text.
-                await _register_context_files(
-                    _llm_file_context, _p.context_file_ids, user_id=user.id
-                )
+                await _register_context_files(_llm_file_context, _p.context_file_ids, user_id=user.id)
                 # The agents it @mentions answer it once this turn's own have;
                 # a fold handed back is in the thread already.
                 _p_owed = folded_mentions(_p, _p_refs)
@@ -5865,9 +5613,7 @@ async def send_message(
                 if _p.mentions_only:
                     continue
                 _rest_steering_queue.put_fold(
-                    _RBSteeringMessage(text=_p.text, files=_p_refs)
-                    if _p_refs
-                    else _p.text,
+                    _RBSteeringMessage(text=_p.text, files=_p_refs) if _p_refs else _p.text,
                     _p,
                 )
                 _rest_wait_skip_event.set()
@@ -5902,14 +5648,10 @@ async def send_message(
             from app.models.agent import Agent
             from app.services.agent_chat import run_agent_chat
 
-            agent_result = await db.execute(
-                select(Agent).where(Agent.id == conv_agent_id)
-            )
+            agent_result = await db.execute(select(Agent).where(Agent.id == conv_agent_id))
             agent = agent_result.scalar_one_or_none()
             if not agent:
-                assistant_text = (
-                    "The agent bound to this conversation no longer exists."
-                )
+                assistant_text = "The agent bound to this conversation no longer exists."
                 _rest_primary_failed = True
             elif not agent.enabled:
                 assistant_text = "This agent is currently disabled."
@@ -5964,11 +5706,7 @@ async def send_message(
                         # Whether the quota charged or refused this run:
                         # a refusal asks no mentioned agent, a folded
                         # message's either.
-                        quota_out=(
-                            _rest_metering.quota
-                            if _rest_mention_targets or _rest_folded_mentions
-                            else None
-                        ),
+                        quota_out=(_rest_metering.quota if _rest_mention_targets or _rest_folded_mentions else None),
                     )
                 except Exception as _rest_primary_exc:
                     # Mentioned agents still to answer, a folded
@@ -5982,9 +5720,7 @@ async def send_message(
                         format_exception_message(_rest_primary_exc),
                         exc_info=True,
                     )
-                    assistant_text = (
-                        f"I encountered an error: {_friendly_error_message(_rest_primary_exc)}"
-                    )
+                    assistant_text = f"I encountered an error: {_friendly_error_message(_rest_primary_exc)}"
                     transfer_agent_id = None
                     _rest_primary_failed = True
                     _rest_keep_checkpoint = True
@@ -6030,11 +5766,7 @@ async def send_message(
                     unavailable_integrations_out=_rest_unavailable_integrations,
                     reference_brief=reference_brief,
                     agents_after=_rest_mention_targets,
-                    quota_out=(
-                        _rest_metering.quota
-                        if _rest_mention_targets or _rest_folded_mentions
-                        else None
-                    ),
+                    quota_out=(_rest_metering.quota if _rest_mention_targets or _rest_folded_mentions else None),
                 )
             except _GeneralChatPaused:
                 # A gated call unwinding the turn is not a failure to
@@ -6049,9 +5781,7 @@ async def send_message(
                     format_exception_message(_rest_primary_exc),
                     exc_info=True,
                 )
-                assistant_text = (
-                    f"I encountered an error: {_friendly_error_message(_rest_primary_exc)}"
-                )
+                assistant_text = f"I encountered an error: {_friendly_error_message(_rest_primary_exc)}"
                 new_agent_id = None
                 _rest_primary_failed = True
                 _rest_keep_checkpoint = True
@@ -6071,9 +5801,7 @@ async def send_message(
         # handover rebinds it), else the one that answered unbound.
         _rest_answering_uuid = conv.agent_id or conv_agent_id
         _rest_answering_agent = str(_rest_answering_uuid) if _rest_answering_uuid else None
-        _rest_answering_targets = [
-            t for t in _rest_mention_targets if t.agent_id != _rest_answering_agent
-        ]
+        _rest_answering_targets = [t for t in _rest_mention_targets if t.agent_id != _rest_answering_agent]
         if _rest_cancel_event.is_set() or _rest_metering.refused:
             # A Stop or a refused charge asks none of them.
             _rest_folded_mentions.clear()
@@ -6089,9 +5817,7 @@ async def send_message(
             # What the conversation agent's run wrote, read before any
             # mentioned agent runs: its trace (none when it never reached the
             # quota gate) and its files.
-            _rest_primary_trace = (
-                await load_latest_langfuse_ids(str(conv_id)) if _rest_metering.quota else {}
-            )
+            _rest_primary_trace = await load_latest_langfuse_ids(str(conv_id)) if _rest_metering.quota else {}
             _rest_primary_file_ids = {
                 ref.file_id
                 for ref in _llm_file_context.list_files()
@@ -6127,9 +5853,7 @@ async def send_message(
                     _rest_mention_files.pop(reply.target.agent_id, []),
                     reply.text,
                 )
-                reply.unavailable_integrations = _rest_mention_unavailable.pop(
-                    reply.target.agent_id, []
-                )
+                reply.unavailable_integrations = _rest_mention_unavailable.pop(reply.target.agent_id, [])
                 reply.context_usage = _rest_mention_usage.pop(reply.target.agent_id, {})
 
             async def _rest_run_mentioned(
@@ -6152,11 +5876,7 @@ async def send_message(
                 own_db, mentioned_agent, mention_history, mention_cancel, agents_after, content, files
             ) -> str:
                 _agent_key = str(mentioned_agent.id)
-                _files_before = {
-                    ref.file_id
-                    for ref in _llm_file_context.list_files()
-                    if getattr(ref, "file_id", None)
-                }
+                _files_before = {ref.file_id for ref in _llm_file_context.list_files() if getattr(ref, "file_id", None)}
                 # Its own agentic action, charged before it runs.
                 _mention_quota: dict = {}
                 _mention_unavailable: list[dict] = []
@@ -6200,9 +5920,7 @@ async def send_message(
                         for ref in _llm_file_context.list_files()
                         if getattr(ref, "file_id", None) and ref.file_id not in _files_before
                     ]
-                    _rest_mention_unavailable[_agent_key] = clean_unavailable_integrations(
-                        _mention_unavailable
-                    )
+                    _rest_mention_unavailable[_agent_key] = clean_unavailable_integrations(_mention_unavailable)
                 if quota_refused(_mention_quota):
                     raise TurnRefusedError(_mention_text)
                 _rest_mention_traces[_agent_key] = await load_latest_langfuse_ids(str(conv_id))
@@ -6236,9 +5954,7 @@ async def send_message(
                 db=db,
                 user_id=user.id,
                 answering_agent_id=_rest_answering_agent,
-                history=folded_mention_history(
-                    _rest_turn_history, message_content, _rest_turn_earlier
-                ),
+                history=folded_mention_history(_rest_turn_history, message_content, _rest_turn_earlier),
                 # A folded message's own text and attachments.
                 run_agent_for=lambda m: functools.partial(_rest_run_mentioned, content=m.text, files=m.files or None),
                 cancel_event=_rest_cancel_event,
@@ -6325,9 +6041,7 @@ async def send_message(
     try:
         # Guard against empty/blank assistant response
         if not assistant_text or not assistant_text.strip():
-            assistant_text = (
-                "I encountered an issue while processing your request. Please try again."
-            )
+            assistant_text = "I encountered an issue while processing your request. Please try again."
 
         # On a multi-agent turn the conversation agent's reply keeps
         # the trace and the files of its own run, read before the mentioned
@@ -6376,21 +6090,16 @@ async def send_message(
                     conversation_id=conv_id,
                 )
             except Exception:
-                logger.exception(
-                    "Failed to load FileAttachment rows for new generated files"
-                )
+                logger.exception("Failed to load FileAttachment rows for new generated files")
 
         if _assistant_attachment_rows:
             _assistant_meta_dict["attachments"] = [
-                attachment_meta_from_file_attachment(fa)
-                for fa in _assistant_attachment_rows
+                attachment_meta_from_file_attachment(fa) for fa in _assistant_attachment_rows
             ]
         if _rest_mention_replies and _rest_primary_target is not None:
             # A multi-agent turn: the conversation agent's reply is
             # attributed like the mentioned agents' that follow it.
-            _assistant_meta_dict.update(
-                reply_metadata(_rest_primary_target, failed=_rest_primary_failed)
-            )
+            _assistant_meta_dict.update(reply_metadata(_rest_primary_target, failed=_rest_primary_failed))
         if _rest_unavailable := clean_unavailable_integrations(_rest_unavailable_integrations):
             _assistant_meta_dict[UNAVAILABLE_INTEGRATIONS_META_KEY] = _rest_unavailable
         _assistant_meta_dict.update(_rest_context_usage.meta())
@@ -6412,9 +6121,7 @@ async def send_message(
         if _resume_proposals:
             await _appr.mark_answered_by_id(db, _resume_message_id)
 
-        _assistant_meta_json = (
-            json.dumps(_assistant_meta_dict) if _assistant_meta_dict else None
-        )
+        _assistant_meta_json = json.dumps(_assistant_meta_dict) if _assistant_meta_dict else None
 
         # A turn that failed leaves its work for the next one; any other end
         # deletes it with the answer below.
@@ -6450,9 +6157,7 @@ async def send_message(
                     ]
                     if not _bound_rows:
                         _assistant_meta_dict.pop("attachments", None)
-                    assistant_msg.metadata_json = (
-                        json.dumps(_assistant_meta_dict) if _assistant_meta_dict else None
-                    )
+                    assistant_msg.metadata_json = json.dumps(_assistant_meta_dict) if _assistant_meta_dict else None
             except Exception:
                 # Failure here breaks the message-scoped download URL the
                 # response is about to ship (those URLs lookup files by the
@@ -6512,17 +6217,11 @@ async def send_message(
                 _reply_file_ids = _reply.file_ids
                 if _reply_file_ids:
                     try:
-                        _reply_rows = await _load_reply_rows(
-                            _reply_file_ids, db=db, conversation_id=conv_id
-                        )
+                        _reply_rows = await _load_reply_rows(_reply_file_ids, db=db, conversation_id=conv_id)
                     except Exception:
-                        logger.exception(
-                            "Failed to load the files of a mentioned agent's reply"
-                        )
+                        logger.exception("Failed to load the files of a mentioned agent's reply")
                 if _reply_rows:
-                    _reply_meta["attachments"] = [
-                        attachment_meta_from_file_attachment(fa) for fa in _reply_rows
-                    ]
+                    _reply_meta["attachments"] = [attachment_meta_from_file_attachment(fa) for fa in _reply_rows]
                 _reply_msg = await store_message(
                     db,
                     conv_id,
@@ -6549,8 +6248,7 @@ async def send_message(
                     if len(_bound_rows) != len(_reply_rows):
                         if _bound_rows:
                             _reply_meta["attachments"] = [
-                                attachment_meta_from_file_attachment(fa)
-                                for fa in _bound_rows
+                                attachment_meta_from_file_attachment(fa) for fa in _bound_rows
                             ]
                         else:
                             _reply_meta.pop("attachments", None)
@@ -6590,9 +6288,7 @@ async def send_message(
             # Every reply but the last is an intermediate segment for a viewer.
             _rest_done_payload["intermediate"] = True
             if _rest_primary_target is not None:
-                _rest_done_payload.update(
-                    reply_metadata(_rest_primary_target, failed=_rest_primary_failed)
-                )
+                _rest_done_payload.update(reply_metadata(_rest_primary_target, failed=_rest_primary_failed))
             _rest_publisher.offer(_rest_done_payload)
             for _index, (_reply, _reply_response, _reply_attachments) in enumerate(
                 zip(
@@ -6619,9 +6315,7 @@ async def send_message(
             _rest_publisher.offer(_rest_done_payload)
     finally:
         # Stored and not stopped: what was folded in too late is followed up.
-        await _rest_end_turn(
-            follow_up=sys.exc_info()[0] is None and not _rest_cancel_event.is_set()
-        )
+        await _rest_end_turn(follow_up=sys.exc_info()[0] is None and not _rest_cancel_event.is_set())
 
     # Generate AI-powered conversation title on the first exchange
     if _needs_ai_title:
@@ -6833,9 +6527,7 @@ async def upsert_message_feedback(
     db: AsyncSession = Depends(get_db),
 ):
     _, msg = await _get_owned_message(db, user, conversation_id, message_id)
-    feedback = await apply_message_feedback(
-        db, msg, user, body.rating, normalize_comment(body.comment)
-    )
+    feedback = await apply_message_feedback(db, msg, user, body.rating, normalize_comment(body.comment))
     return MessageFeedbackResponse(rating=feedback.rating, comment=feedback.comment)
 
 
@@ -6931,9 +6623,7 @@ async def text_to_speech(
 @router.post("/stt")
 async def speech_to_text(
     audio: UploadFile = File(...),
-    language: str | None = Query(
-        None, description="BCP-47 language hint (e.g. 'en', 'fr')"
-    ),
+    language: str | None = Query(None, description="BCP-47 language hint (e.g. 'en', 'fr')"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _ai_gate: None = Depends(require_ai_enabled),
@@ -6982,9 +6672,7 @@ async def speech_to_text(
 
     audio_bytes = await audio.read()
     if len(audio_bytes) > MAX_AUDIO_BYTES:
-        raise HTTPException(
-            status_code=400, detail="Audio file too large. Maximum 25 MB."
-        )
+        raise HTTPException(status_code=400, detail="Audio file too large. Maximum 25 MB.")
 
     api_key = await _speech_api_key(db, user, "speech-to-text")
 
@@ -7033,13 +6721,10 @@ def _spawn_cancel_cascade(conversation_id: str, stopped_at=None) -> None:
         try:
             from app.services.sub_agent import cancel_tasks_for_conversation
 
-            await cancel_tasks_for_conversation(
-                None, conversation_id, stopped_at=stopped_at
-            )
+            await cancel_tasks_for_conversation(None, conversation_id, stopped_at=stopped_at)
         except Exception:
             logger.warning(
-                "Failed to cascade cancellation to sub-agent tasks "
-                "for conversation %s",
+                "Failed to cascade cancellation to sub-agent tasks for conversation %s",
                 conversation_id,
                 exc_info=True,
             )
@@ -7049,9 +6734,7 @@ def _spawn_cancel_cascade(conversation_id: str, stopped_at=None) -> None:
     task.add_done_callback(_cancel_cascade_tasks.discard)
 
 
-async def stop_conversation_work(
-    conversation_id: str, request_cancel: Callable[[], Awaitable[bool]]
-) -> bool:
+async def stop_conversation_work(conversation_id: str, request_cancel: Callable[[], Awaitable[bool]]) -> bool:
     """Stop the conversation's turn and the background work it started: the web stream's Stop.
 
     *request_cancel* asks the turn, on this replica or another, and its answer
@@ -7150,18 +6833,14 @@ async def _may_follow_up(
 
     try:
         async with async_session() as db:
-            rejection = await resolve_account_rejection(
-                db, user_id, issued_at, session_token=session_token
-            )
+            rejection = await resolve_account_rejection(db, user_id, issued_at, session_token=session_token)
     except Exception:
         logger.debug("Account check before a follow-up failed", exc_info=True)
         return False
     return rejection is None
 
 
-async def _admit_leftover_steers(
-    queue, leftover: list, steered_texts: list[str]
-) -> list:
+async def _admit_leftover_steers(queue, leftover: list, steered_texts: list[str]) -> list:
     """*leftover* as the turn's steering queue admits it.
 
     What the queue held back - here, or at an iteration boundary of the pass
@@ -7268,8 +6947,7 @@ async def _resolve_steering_files(
         fa = rows.get(fid_uuid)
         if not fa:
             logger.warning(
-                "Steering: file_id %s not found or not owned by user "
-                "(conversation=%s)",
+                "Steering: file_id %s not found or not owned by user (conversation=%s)",
                 fid_uuid,
                 conversation_id,
             )
@@ -7284,9 +6962,7 @@ async def _resolve_steering_files(
             }
         )
         refs.append(FileRef.from_attachment(fa))
-    meta_json = (
-        json.dumps({"attachments": attachments_list}) if attachments_list else None
-    )
+    meta_json = json.dumps({"attachments": attachments_list}) if attachments_list else None
     return refs, meta_json
 
 
@@ -7472,15 +7148,13 @@ async def resolve_account_rejection(
     change, which does not revoke an API key or a platform JWT. A deactivated
     account keeps its share grants only because it cannot authenticate.
     """
-    row = (
-        await db.execute(
-            select(User.is_active, User.password_changed_at).where(User.id == user_id)
-        )
-    ).first()
+    row = (await db.execute(select(User.is_active, User.password_changed_at).where(User.id == user_id))).first()
     if row is None or not row.is_active:
         return "Invalid token"
-    if session_token and row.password_changed_at is not None and (
-        issued_at is None or issued_at < int(row.password_changed_at.timestamp())
+    if (
+        session_token
+        and row.password_changed_at is not None
+        and (issued_at is None or issued_at < int(row.password_changed_at.timestamp()))
     ):
         return "Session expired"
     return None
@@ -7489,9 +7163,7 @@ async def resolve_account_rejection(
 class SteerRefusedError(Exception):
     """A steering message was not taken: ``message`` says why, ``status_code`` and ``headers`` for HTTP."""
 
-    def __init__(
-        self, message: str, *, status_code: int, headers: Mapping[str, str] | None = None
-    ) -> None:
+    def __init__(self, message: str, *, status_code: int, headers: Mapping[str, str] | None = None) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
@@ -7535,9 +7207,7 @@ async def persist_web_steer(
             bucket=str(user_id),
         )
     except HTTPException as rl_exc:
-        raise SteerRefusedError(
-            str(rl_exc.detail), status_code=rl_exc.status_code, headers=rl_exc.headers
-        ) from None
+        raise SteerRefusedError(str(rl_exc.detail), status_code=rl_exc.status_code, headers=rl_exc.headers) from None
 
     # Persist now so thread ordering is correct (the steering user
     # message lands BEFORE the assistant message it influences).
@@ -7555,9 +7225,7 @@ async def persist_web_steer(
                 (
                     _steer_file_refs,
                     _steer_attach_meta,
-                ) = await _resolve_steering_files(
-                    steer_db, file_ids, user_id, conversation_id
-                )
+                ) = await _resolve_steering_files(steer_db, file_ids, user_id, conversation_id)
             _steer_msg_row = await store_message(
                 steer_db,
                 conv_uuid,
@@ -7580,9 +7248,7 @@ async def persist_web_steer(
                 # attachments "move" between messages.  The steering
                 # message still references the file via its metadata
                 # (legacy /chat/files/{id}/download stays reachable).
-                _steer_ref_ids = [
-                    uuid.UUID(_sref.file_id) for _sref in _steer_file_refs
-                ]
+                _steer_ref_ids = [uuid.UUID(_sref.file_id) for _sref in _steer_file_refs]
                 await steer_db.execute(
                     update(FileAttachment)
                     .where(
@@ -7619,9 +7285,7 @@ async def withdraw_web_steer(steer: PersistedSteer) -> None:
 
     async with async_session() as db:
         await db.execute(
-            update(FileAttachment)
-            .where(FileAttachment.message_id == steer.message.id)
-            .values(message_id=None)
+            update(FileAttachment).where(FileAttachment.message_id == steer.message.id).values(message_id=None)
         )
         await db.execute(delete(Message).where(Message.id == steer.message.id))
         await db.commit()
@@ -7688,9 +7352,7 @@ class ChatConnectionAuth:
     origin: str | None = None
 
 
-async def run_chat_connection(
-    conn: ChatConnection, conversation_id: str, auth: ChatConnectionAuth
-) -> None:
+async def run_chat_connection(conn: ChatConnection, conversation_id: str, auth: ChatConnectionAuth) -> None:
     """Serve one web chat send: its turn, or the turn it folds into, with cancels and fan-out.
 
     The transport has authenticated the caller and passed the chat gates.
@@ -7799,9 +7461,7 @@ async def run_chat_connection(
             return False
         try:
             async with _send_lock:
-                await asyncio.wait_for(
-                    conn.send_json(data), timeout=_SEND_TIMEOUT
-                )
+                await asyncio.wait_for(conn.send_json(data), timeout=_SEND_TIMEOUT)
             return True
         except TimeoutError:
             _stream_closed = True
@@ -7907,12 +7567,8 @@ async def run_chat_connection(
                         role="assistant",
                         content=_seg_text,
                         channel="web",
-                        metadata_json=(
-                            json.dumps(_seg_meta) if _seg_meta else None
-                        ),
-                        llm_trace_id=safe_uuid(
-                            _seg_langfuse.get("llm_trace_id")
-                        ),
+                        metadata_json=(json.dumps(_seg_meta) if _seg_meta else None),
+                        llm_trace_id=safe_uuid(_seg_langfuse.get("llm_trace_id")),
                     )
                     await _seg_db.commit()
                     _seg_message_id = str(_seg_msg.id)
@@ -7925,9 +7581,7 @@ async def run_chat_connection(
                     "Failed to persist mid-turn segment for conversation %s",
                     conversation_id,
                 )
-            await _send_intermediate_segment_frames(
-                _seg_text, message_id=_seg_message_id, meta=_seg_meta
-            )
+            await _send_intermediate_segment_frames(_seg_text, message_id=_seg_message_id, meta=_seg_meta)
             # The tracking state now belongs to the stored segment — reset
             # it so the rest of the turn attributes tool calls / reasoning
             # to its own (next) message, mirroring the fold-in path.
@@ -7952,9 +7606,7 @@ async def run_chat_connection(
             return
         # Track transfer chain for reasoning details
         if status_ == "transfer_start" and event.get("agent_name"):
-            _turn_transfer_chain.append(
-                {"agent_id": event.get("agent_id", ""), "agent_name": event["agent_name"]}
-            )
+            _turn_transfer_chain.append({"agent_id": event.get("agent_id", ""), "agent_name": event["agent_name"]})
         # Detect iteration-budget truncation.
         #   "wind_down" — agent_loop tells the LLM to wrap up because the
         #                 iteration counter is approaching `max_iterations`.
@@ -7969,9 +7621,7 @@ async def run_chat_connection(
         if status_ == "wind_down" or status_ == "composing":
             from app.tools.agent_loop import CONTINUATION_COMPOSING_REASONS
 
-            if status_ == "wind_down" or (
-                event.get("reason") not in CONTINUATION_COMPOSING_REASONS
-            ):
+            if status_ == "wind_down" or (event.get("reason") not in CONTINUATION_COMPOSING_REASONS):
                 _turn_is_truncated = True
         # Drain pending token text first so stream/status ordering on the
         # wire matches the order events were produced by the agent loop.
@@ -8014,9 +7664,7 @@ async def run_chat_connection(
             meta[UNAVAILABLE_INTEGRATIONS_META_KEY] = _turn_unavailable
         _reasoning_text = _turn_reasoning.render()
         if final_content:
-            _reasoning_text = strip_reasoning_echoed_in_reply(
-                _reasoning_text, final_content
-            )
+            _reasoning_text = strip_reasoning_echoed_in_reply(_reasoning_text, final_content)
         _reasoning_text = _reasoning_text.strip()
         if _reasoning_text:
             meta["reasoning"] = _reasoning_text
@@ -8103,6 +7751,7 @@ async def run_chat_connection(
                 conversation_id,
             )
             _turn_local_steers.clear()
+
     # The messages folded into the current turn whose @mentioned agents it
     # still owes an answer, in arrival order: recorded by the bridge
     # and the leftover drain, answered after the turn's own agents, and
@@ -8129,7 +7778,7 @@ async def run_chat_connection(
             # Best-effort: a Redis blip must never kill the refresh loop (the
             # marker self-heals on the next tick). ``refresh_turn`` re-creates
             # an expired marker but never clobbers a different turn's lock
-            #.
+            # .
             try:
                 from app.services import chat_turn_guard as _ka_guard
 
@@ -8208,13 +7857,9 @@ async def run_chat_connection(
             from app.services import chat_turn_guard as _cm_guard
             from app.services.parent_wake import schedule_fold_follow_up
 
-            _unanswered += await _cm_guard.release_turn_and_drain(
-                str(conversation_id), _token
-            )
+            _unanswered += await _cm_guard.release_turn_and_drain(str(conversation_id), _token)
             if _unanswered and follow_up:
-                follow_up = await _may_follow_up(
-                    str(conversation_id), _turn_started_at, user_id, token_issued_at
-                )
+                follow_up = await _may_follow_up(str(conversation_id), _turn_started_at, user_id, token_issued_at)
             _handed_back = await _cm_guard.requeue_owed_mentions(
                 str(conversation_id),
                 [*_owed_folds, *(p for p in _unanswered if all(p is not o for o in _owed_folds))],
@@ -8285,9 +7930,7 @@ async def run_chat_connection(
         # gap would otherwise fetch the conversation, be told a turn is running,
         # and find no prompt to answer it with.
         await set_pending_approvals(str(conversation_id), proposals)
-        await _safe_send_json(
-            {"type": "approval_required", "proposals": proposals}
-        )
+        await _safe_send_json({"type": "approval_required", "proposals": proposals})
         try:
             # Without ``client_present`` the abandoned-approval guard can never
             # fire: it reads "no way to tell" as "someone is there". A closed
@@ -8382,13 +8025,9 @@ async def run_chat_connection(
             await _stop_guard.drop_pending_cancel(str(conv_uuid), _origin)
         except Exception:
             # A kept Stop left behind expires shortly.
-            logger.warning(
-                "Could not drop the kept Stop of conv %s", conv_uuid, exc_info=True
-            )
+            logger.warning("Could not drop the kept Stop of conv %s", conv_uuid, exc_info=True)
 
-    async def _refuse_send(
-        detail: str, status_code: int, headers: Mapping[str, str] | None = None
-    ) -> None:
+    async def _refuse_send(detail: str, status_code: int, headers: Mapping[str, str] | None = None) -> None:
         """Refuse the send before its turn started: the client reads it as an HTTP error, not a frame."""
         nonlocal _stream_closed
         _stream_closed = True
@@ -8419,9 +8058,7 @@ async def run_chat_connection(
                 await _close_locked_session(lock_state)
                 return
 
-    _session_watch_task = asyncio.create_task(
-        _watch_session(), name=f"chat-session-watch:{conversation_id}"
-    )
+    _session_watch_task = asyncio.create_task(_watch_session(), name=f"chat-session-watch:{conversation_id}")
 
     # The connection ends once its send is delivered: the turn it ran with its
     # title, or the turn it folded into up to that turn's end.
@@ -8525,9 +8162,7 @@ async def run_chat_connection(
         #
         # With "DEEP_INVESTIGATION" off the mode is an unknown
         # one: the message runs as the normal agent turn.
-        _turn_deep_investigation = data.get("mode") == "deep_investigation" and is_feature_enabled(
-            "DEEP_INVESTIGATION"
-        )
+        _turn_deep_investigation = data.get("mode") == "deep_investigation" and is_feature_enabled("DEEP_INVESTIGATION")
         # Source packs the user confirmed in the picker. Absent
         # means "use the recommendation", which is what the mode did before
         # the picker existed — so an older client keeps working. A list of
@@ -8552,13 +8187,7 @@ async def run_chat_connection(
             # but the run persists these slugs as its audit record of what
             # the user confirmed, and `["web-general", "web-general"]` is
             # not what anybody ticked.
-            _turn_pack_slugs = list(
-                dict.fromkeys(
-                    p.strip()
-                    for p in _raw_packs
-                    if p.strip()
-                )
-            )[:MAX_CONFIRMED_PACKS]
+            _turn_pack_slugs = list(dict.fromkeys(p.strip() for p in _raw_packs if p.strip()))[:MAX_CONFIRMED_PACKS]
         else:
             _turn_pack_slugs = None
         # The choices made under the confirmed packs (a pivot's depth, a
@@ -8567,9 +8196,7 @@ async def run_chat_connection(
             _turn_pack_options = pack_options_from_frame(data.get("source_pack_options"))
         except InvalidPackOptionsError as exc:
             logger.info("refused a Deep Investigation frame's pack options: %s", exc)
-            await _refuse_send(
-                "The investigation's choices could not be read. Confirm the sources again.", 422
-            )
+            await _refuse_send("The investigation's choices could not be read. Confirm the sources again.", 422)
             return
 
         content = sent_message_text(data.get("content"), data.get("file_ids"))
@@ -8618,9 +8245,7 @@ async def run_chat_connection(
         from app.core.database import async_session as session_factory
 
         async with session_factory() as db:
-            account_rejection = await resolve_account_rejection(
-                db, user_id, token_issued_at
-            )
+            account_rejection = await resolve_account_rejection(db, user_id, token_issued_at)
             if account_rejection is not None:
                 marker_refresh_task.cancel()
                 await _refuse_send(account_rejection, 401)
@@ -8688,8 +8313,7 @@ async def run_chat_connection(
                         fid_uuid = uuid.UUID(fid)
                     except (ValueError, TypeError):
                         logger.warning(
-                            "Web chat send: ignoring malformed file_id %r "
-                            "(conversation=%s, user=%s)",
+                            "Web chat send: ignoring malformed file_id %r (conversation=%s, user=%s)",
                             fid,
                             conversation_id,
                             user_id,
@@ -8712,8 +8336,7 @@ async def run_chat_connection(
                         fa = None
                     if not fa:
                         logger.warning(
-                            "Web chat send: file_id %s not found or not owned "
-                            "by user (conversation=%s, user=%s)",
+                            "Web chat send: file_id %s not found or not owned by user (conversation=%s, user=%s)",
                             fid,
                             conversation_id,
                             user_id,
@@ -8722,9 +8345,7 @@ async def run_chat_connection(
                     turn_attachments_list.append(
                         {
                             "filename": fa.filename,
-                            "type": _attachment_type_label(
-                                fa.filename, fa.content_type
-                            ),
+                            "type": _attachment_type_label(fa.filename, fa.content_type),
                             "size": fa.size,
                             "file_id": str(fa.id),
                             "content_type": fa.content_type,
@@ -8733,9 +8354,7 @@ async def run_chat_connection(
                     turn_file_refs.append(FileRef.from_attachment(fa))
                     turn_resolved_file_ids.append(fa.id)
                 if turn_attachments_list:
-                    turn_attachment_meta_json = json.dumps(
-                        {"attachments": turn_attachments_list}
-                    )
+                    turn_attachment_meta_json = json.dumps({"attachments": turn_attachments_list})
 
             # Conversations referenced with @ - the REST path's
             # rule: only what the sender can open, stored as references.
@@ -8764,9 +8383,7 @@ async def run_chat_connection(
                 turn_reference_brief,
                 await build_work_item_brief(user_id, data.get(REFERENCED_WORK_ITEMS_FIELD)),
             )
-            turn_attachment_meta_json = with_conversation_refs(
-                turn_attachment_meta_json, turn_reference_resolution
-            )
+            turn_attachment_meta_json = with_conversation_refs(turn_attachment_meta_json, turn_reference_resolution)
             # Video Studio: the scene on screen stays with the request (the REST path's rule).
             if conv.video_project_id is not None:
                 from app.services.video_studio.studio_feedback import with_studio_scene
@@ -8871,11 +8488,7 @@ async def run_chat_connection(
             # Only the RESOLVED attachment ids (unresolvable ids were
             # dropped with a warning above) — keeps the fold payload
             # aligned with the persisted user message's attachments.
-            _turn_fold_file_ids = [
-                str(ref.file_id)
-                for ref in (turn_file_refs or [])
-                if getattr(ref, "file_id", None)
-            ]
+            _turn_fold_file_ids = [str(ref.file_id) for ref in (turn_file_refs or []) if getattr(ref, "file_id", None)]
             # A purged wake's files (#3656; see the REST path).
             _turn_purged_context_ids: list[str] = []
             # The folds this acquisition purged that name agents (#4650;
@@ -8891,9 +8504,7 @@ async def run_chat_connection(
                 # Folded, the message is steering for the agent already
                 # answering: the other agents it @mentions ride the fold
                 # and answer it once that turn's own agents have.
-                mentioned_agent_ids=folded_mention_ids(
-                    data.get(MENTIONED_AGENTS_FIELD), conv_agent_id
-                ),
+                mentioned_agent_ids=folded_mention_ids(data.get(MENTIONED_AGENTS_FIELD), conv_agent_id),
                 purged_mentions=_turn_purged_mentions,
                 accepted_by=_turn_accepted_by,
             )
@@ -8986,9 +8597,7 @@ async def run_chat_connection(
             # conversation's other streams and keep the resumable
             # journal. From here every frame ``_safe_send_json``
             # sends is also published; the terminal frame closes it.
-            _turn_publisher = chat_turn_stream.TurnPublisher(
-                str(conv_id), _turn_token, origin=_origin
-            )
+            _turn_publisher = chat_turn_stream.TurnPublisher(str(conv_id), _turn_token, origin=_origin)
             _turn_publisher.start()
 
             # A purged fold naming agents: its text is in the
@@ -9058,13 +8667,9 @@ async def run_chat_connection(
                     # a dead turn is discarded instead of killing us.
                     if _bridge_cancel is not None and _bridge_token:
                         try:
-                            if await chat_turn_guard.consume_turn_cancel(
-                                _bridge_conv_id, _bridge_token
-                            ):
+                            if await chat_turn_guard.consume_turn_cancel(_bridge_conv_id, _bridge_token):
                                 logger.info(
-                                    "Cross-process cancel received for "
-                                    "the in-flight turn of conversation "
-                                    "%s",
+                                    "Cross-process cancel received for the in-flight turn of conversation %s",
                                     _bridge_conv_id,
                                 )
                                 _bridge_cancel.set()
@@ -9072,8 +8677,7 @@ async def run_chat_connection(
                                     _bridge_skip_wait.set()
                         except Exception:
                             logger.debug(
-                                "Cross-process cancel check failed for "
-                                "%s",
+                                "Cross-process cancel check failed for %s",
                                 _bridge_conv_id,
                                 exc_info=True,
                             )
@@ -9082,9 +8686,7 @@ async def run_chat_connection(
                     # the cancel above.
                     if _bridge_skip_wait is not None and _bridge_token:
                         try:
-                            if await chat_turn_guard.consume_wait_skip(
-                                _bridge_conv_id, _bridge_token
-                            ):
+                            if await chat_turn_guard.consume_wait_skip(_bridge_conv_id, _bridge_token):
                                 _bridge_skip_wait.set()
                         except Exception:
                             logger.debug(
@@ -9098,9 +8700,7 @@ async def run_chat_connection(
                     _local_batch = list(_bridge_local)
                     _payloads = list(_local_batch)
                     try:
-                        _payloads += await chat_turn_guard.drain_steering_inbox(
-                            _bridge_conv_id
-                        )
+                        _payloads += await chat_turn_guard.drain_steering_inbox(_bridge_conv_id)
                     except Exception:
                         logger.debug(
                             "Steering inbox drain failed for %s",
@@ -9111,9 +8711,7 @@ async def run_chat_connection(
                             continue
                     # Not injected: a partner's answer whose work the user
                     # stopped (#4577; see the REST bridge).
-                    _payloads = await without_stopped_partner_answers(
-                        _bridge_conv_id, _payloads
-                    )
+                    _payloads = await without_stopped_partner_answers(_bridge_conv_id, _payloads)
                     for _p in _payloads:
                         _p_refs: list = []
                         if _p.file_ids:
@@ -9130,8 +8728,7 @@ async def run_chat_connection(
                                     )
                             except Exception:
                                 logger.warning(
-                                    "Failed to resolve folded steering "
-                                    "attachments for %s",
+                                    "Failed to resolve folded steering attachments for %s",
                                     _bridge_conv_id,
                                     exc_info=True,
                                 )
@@ -9161,9 +8758,7 @@ async def run_chat_connection(
                                 continue
                             _bridge_local[:] = [_l for _l in _bridge_local if _l is not _p]
                         _bridge_queue.put_fold(
-                            SteeringMessage(text=_p.text, files=_p_refs)
-                            if _p_refs
-                            else _p.text,
+                            SteeringMessage(text=_p.text, files=_p_refs) if _p_refs else _p.text,
                             _p,
                         )
                         _turn_steered_texts.append(_p.text)
@@ -9184,19 +8779,13 @@ async def run_chat_connection(
             from app.services.tracing import turn_stages as _turn_stages_mod
 
             _turn_stages = _turn_stages_mod.begin_turn()
-            await _safe_send_json(
-                {"type": "status", "status": "preparing", "phase": "history"}
-            )
+            await _safe_send_json({"type": "status", "status": "preparing", "phase": "history"})
             history = await get_conversation_history(db, conv_id)
             _turn_stages.mark("history")
 
             # Strip the just-stored user message to avoid sending the
             # same turn twice (same rationale as the REST endpoint).
-            if (
-                history
-                and history[-1].role == "user"
-                and history[-1].content == content
-            ):
+            if history and history[-1].role == "user" and history[-1].content == content:
                 history = history[:-1]
 
             # Apply memory management for long conversations (same as REST endpoint)
@@ -9308,11 +8897,7 @@ async def run_chat_connection(
                 history = [*history, *_turn_replay]
             _turn_checkpoint = turn_checkpoint.TurnCheckpoint(
                 conv_id,
-                turn_id=(
-                    chat_turn_stream.public_turn_id(_turn_token)
-                    if _turn_token
-                    else None
-                ),
+                turn_id=(chat_turn_stream.public_turn_id(_turn_token) if _turn_token else None),
                 resumed=_turn_resumed,
                 user_id=str(user_id),
             )
@@ -9325,9 +8910,7 @@ async def run_chat_connection(
             _turn_segment_texts.clear()
             _turn_file_context = FileContext.from_file_refs(turn_file_refs or [])
             _turn_initial_file_ids: set[str] = {
-                ref.file_id
-                for ref in _turn_file_context.list_files()
-                if getattr(ref, "file_id", None)
+                ref.file_id for ref in _turn_file_context.list_files() if getattr(ref, "file_id", None)
             }
             # Every stored file of the conversation, whatever compaction
             # or a resumed turn kept of its messages.
@@ -9357,9 +8940,7 @@ async def run_chat_connection(
                     register_context_files as _turn_register_context_files,
                 )
 
-                await _turn_register_context_files(
-                    _turn_file_context, _turn_purged_context_ids, user_id=user_id
-                )
+                await _turn_register_context_files(_turn_file_context, _turn_purged_context_ids, user_id=user_id)
 
             # Start the steering bridge now that
             # the turn's FileContext exists — folded attachments are
@@ -9485,9 +9066,7 @@ async def run_chat_connection(
                         db,
                         user_id=user_id,
                         raw_ids=data.get(MENTIONED_AGENTS_FIELD),
-                        answering_agent_id=(
-                            str(conv_agent_id) if conv_agent_id else None
-                        ),
+                        answering_agent_id=(str(conv_agent_id) if conv_agent_id else None),
                     )
                 except Exception:
                     logger.warning(
@@ -9547,7 +9126,7 @@ async def run_chat_connection(
                 while True:
                     # Each pass is its own charge: the last one's outcome
                     # decides whether the mentioned agents are asked
-                    #.
+                    # .
                     _turn_metering.quota.clear()
                     _turn_primary_failed = False
                     if _turn_deep_investigation:
@@ -9564,21 +9143,17 @@ async def run_chat_connection(
                         # lives in the service so it can be TESTED. Only
                         # the cancel listener stays here: it reads the frames
                         # the routes inject into this connection.
-                        _cancel_listener = asyncio.create_task(
-                            _listen_during_processing()
-                        )
+                        _cancel_listener = asyncio.create_task(_listen_during_processing())
                         try:
-                            assistant_text = (
-                                await run_deep_investigation_turn(
-                                    db,
-                                    subject=content,
-                                    user_id=user_id,
-                                    conversation_id=conv_id,
-                                    on_event=_on_event,
-                                    source_pack_slugs=_turn_pack_slugs,
-                                    pack_options=_turn_pack_options,
-                                    cancel_event=_cancel_event,
-                                )
+                            assistant_text = await run_deep_investigation_turn(
+                                db,
+                                subject=content,
+                                user_id=user_id,
+                                conversation_id=conv_id,
+                                on_event=_on_event,
+                                source_pack_slugs=_turn_pack_slugs,
+                                pack_options=_turn_pack_options,
+                                cancel_event=_cancel_event,
                             )
                         finally:
                             # Same teardown as the agent branches: leaving
@@ -9591,9 +9166,7 @@ async def run_chat_connection(
                         from app.models.agent import Agent
                         from app.services.agent_chat import run_agent_chat
 
-                        agent_result = await db.execute(
-                            select(Agent).where(Agent.id == conv_agent_id)
-                        )
+                        agent_result = await db.execute(select(Agent).where(Agent.id == conv_agent_id))
                         agent = agent_result.scalar_one_or_none()
                         if not agent:
                             assistant_text = "Agent not found."
@@ -9605,9 +9178,7 @@ async def run_chat_connection(
                             await _save_turn_selection()
                             # Background task handling cancel + steering
                             # frames while the agent loop is running.
-                            _cancel_listener = asyncio.create_task(
-                                _listen_during_processing()
-                            )
+                            _cancel_listener = asyncio.create_task(_listen_during_processing())
                             # Fresh envelope per pass so a prior steering
                             # pass's error never leaks into this frame.
                             _turn_error_out.clear()
@@ -9617,58 +9188,52 @@ async def run_chat_connection(
                             # from a marker the model was asked to echo.
                             _turn_investigations: list[str] = []
                             try:
-                                assistant_text, transfer_agent_id = (
-                                    await run_agent_chat(
-                                        db,
-                                        str(user_id),
-                                        agent,
-                                        history,
-                                        content,
-                                        conversation_id=str(conv_id),
-                                        on_event=_on_event,
-                                        request_approval=(
-                                            _turn_request_approval
-                                            if _turn_supports_approval["value"]
-                                            else None
-                                        ),
-                                        impersonated_by=_turn_impersonated_by,
-                                        on_token=_on_token,
-                                        error_out=_turn_error_out,
-                                        files=turn_file_refs or None,
-                                        file_context=_turn_file_context,
-                                        session_builtin_tool_ids=turn_builtin_ids,
-                                        session_custom_tool_ids=turn_custom_tool_ids,
-                                        session_integration_ids=turn_integration_ids,
-                                        session_mcp_server_ids=turn_mcp_server_ids,
-                                        session_knowledge_base_ids=turn_knowledge_base_ids,
-                                        scope_headers=turn_scope_headers,
-                                        cancel_event=_cancel_event,
-                                        wait_skip_event=_wait_skip_event,
-                                        steering_queue=_steering_queue,
-                                        # The web chat is the one surface that
-                                        # persists mid-turn reports as
-                                        # completed segments —
-                                        # see the ``segment_complete``
-                                        # branch in ``_on_event``.
-                                        deliver_segments=True,
-                                        on_checkpoint=_turn_checkpoint.offer,
-                                        prebuilt_llm=_turn_prebuilt_llm,
-                                        investigations_out=_turn_investigations,
-                                        presentation_studio=_turn_studio,
-                                        desktop=_turn_desktop,
-                                        # Whether the quota charged or
-                                        # refused this run: a
-                                        # refusal asks no mentioned agent,
-                                        # a folded message's either.
-                                        quota_out=(
-                                            _turn_metering.quota
-                                            if _turn_mention_targets or _turn_folded_mentions
-                                            else None
-                                        ),
-                                        unavailable_integrations_out=_turn_unavailable_integrations,
-                                        reference_brief=turn_reference_brief,
-                                        agents_after=_turn_mention_targets,
-                                    )
+                                assistant_text, transfer_agent_id = await run_agent_chat(
+                                    db,
+                                    str(user_id),
+                                    agent,
+                                    history,
+                                    content,
+                                    conversation_id=str(conv_id),
+                                    on_event=_on_event,
+                                    request_approval=(
+                                        _turn_request_approval if _turn_supports_approval["value"] else None
+                                    ),
+                                    impersonated_by=_turn_impersonated_by,
+                                    on_token=_on_token,
+                                    error_out=_turn_error_out,
+                                    files=turn_file_refs or None,
+                                    file_context=_turn_file_context,
+                                    session_builtin_tool_ids=turn_builtin_ids,
+                                    session_custom_tool_ids=turn_custom_tool_ids,
+                                    session_integration_ids=turn_integration_ids,
+                                    session_mcp_server_ids=turn_mcp_server_ids,
+                                    session_knowledge_base_ids=turn_knowledge_base_ids,
+                                    scope_headers=turn_scope_headers,
+                                    cancel_event=_cancel_event,
+                                    wait_skip_event=_wait_skip_event,
+                                    steering_queue=_steering_queue,
+                                    # The web chat is the one surface that
+                                    # persists mid-turn reports as
+                                    # completed segments —
+                                    # see the ``segment_complete``
+                                    # branch in ``_on_event``.
+                                    deliver_segments=True,
+                                    on_checkpoint=_turn_checkpoint.offer,
+                                    prebuilt_llm=_turn_prebuilt_llm,
+                                    investigations_out=_turn_investigations,
+                                    presentation_studio=_turn_studio,
+                                    desktop=_turn_desktop,
+                                    # Whether the quota charged or
+                                    # refused this run: a
+                                    # refusal asks no mentioned agent,
+                                    # a folded message's either.
+                                    quota_out=(
+                                        _turn_metering.quota if _turn_mention_targets or _turn_folded_mentions else None
+                                    ),
+                                    unavailable_integrations_out=_turn_unavailable_integrations,
+                                    reference_brief=turn_reference_brief,
+                                    agents_after=_turn_mention_targets,
                                 )
                             except Exception as _turn_primary_exc:
                                 # Mentioned agents still to answer,
@@ -9683,10 +9248,7 @@ async def run_chat_connection(
                                     format_exception_message(_turn_primary_exc),
                                     exc_info=True,
                                 )
-                                assistant_text = (
-                                    "I encountered an error: "
-                                    f"{_friendly_error_message(_turn_primary_exc)}"
-                                )
+                                assistant_text = f"I encountered an error: {_friendly_error_message(_turn_primary_exc)}"
                                 transfer_agent_id = None
                                 _turn_primary_failed = True
                                 _turn_keep_checkpoint = True
@@ -9724,9 +9286,7 @@ async def run_chat_connection(
                                     if build_investigation_marker(_iid) not in assistant_text
                                 ]
                                 if _markers:
-                                    assistant_text = "\n\n".join(
-                                        [assistant_text.rstrip(), *_markers]
-                                    )
+                                    assistant_text = "\n\n".join([assistant_text.rstrip(), *_markers])
 
                             if transfer_agent_id:
                                 # The agent that ran, the one standing in included.
@@ -9735,9 +9295,7 @@ async def run_chat_connection(
                                 conv.agent_id = uuid.UUID(transfer_agent_id)
                                 _turn_transfer_agent_id = transfer_agent_id
                                 _t_res = await db.execute(
-                                    select(Agent.name).where(
-                                        Agent.id == uuid.UUID(transfer_agent_id)
-                                    )
+                                    select(Agent.name).where(Agent.id == uuid.UUID(transfer_agent_id))
                                 )
                                 _turn_transfer_agent_name = _t_res.scalar_one_or_none()
                                 # Commit the rebind NOW: a follow-up
@@ -9754,9 +9312,7 @@ async def run_chat_connection(
                         from app.services.general_chat import run_general_chat
 
                         await _save_turn_selection()
-                        _cancel_listener = asyncio.create_task(
-                            _listen_during_processing()
-                        )
+                        _cancel_listener = asyncio.create_task(_listen_during_processing())
                         try:
                             assistant_text, new_agent_id = await run_general_chat(
                                 db,
@@ -9764,11 +9320,7 @@ async def run_chat_connection(
                                 history,
                                 content,
                                 conversation_id=str(conv_id),
-                                request_approval=(
-                                    _turn_request_approval
-                                    if _turn_supports_approval["value"]
-                                    else None
-                                ),
+                                request_approval=(_turn_request_approval if _turn_supports_approval["value"] else None),
                                 impersonated_by=_turn_impersonated_by,
                                 session_builtin_tool_ids=turn_builtin_ids,
                                 session_custom_tool_ids=turn_custom_tool_ids,
@@ -9793,9 +9345,7 @@ async def run_chat_connection(
                                 presentation_studio=_turn_studio,
                                 desktop=_turn_desktop,
                                 quota_out=(
-                                    _turn_metering.quota
-                                    if _turn_mention_targets or _turn_folded_mentions
-                                    else None
+                                    _turn_metering.quota if _turn_mention_targets or _turn_folded_mentions else None
                                 ),
                                 unavailable_integrations_out=_turn_unavailable_integrations,
                                 reference_brief=turn_reference_brief,
@@ -9817,9 +9367,7 @@ async def run_chat_connection(
                                 "General chat stopped for approval: %s",
                                 _ga_hitl.question,
                             )
-                            assistant_text = no_approval_channel_message(
-                                _ga_hitl
-                            )
+                            assistant_text = no_approval_channel_message(_ga_hitl)
                             new_agent_id = None
                         except Exception as _turn_primary_exc:
                             # Same contract as the agent path.
@@ -9830,10 +9378,7 @@ async def run_chat_connection(
                                 format_exception_message(_turn_primary_exc),
                                 exc_info=True,
                             )
-                            assistant_text = (
-                                "I encountered an error: "
-                                f"{_friendly_error_message(_turn_primary_exc)}"
-                            )
+                            assistant_text = f"I encountered an error: {_friendly_error_message(_turn_primary_exc)}"
                             new_agent_id = None
                             _turn_primary_failed = True
                             _turn_keep_checkpoint = True
@@ -9881,20 +9426,14 @@ async def run_chat_connection(
                     # The stored steers among them, read before the admit
                     # below forgets their inbox entries: moved after the
                     # answer they came too late to shape.
-                    _leftover_message_ids: list[str] = _steering_queue.message_ids_of(
-                        _leftover
-                    )
-                    _turn_cancelled = (
-                        _cancel_event is not None and _cancel_event.is_set()
-                    )
+                    _leftover_message_ids: list[str] = _steering_queue.message_ids_of(_leftover)
+                    _turn_cancelled = _cancel_event is not None and _cancel_event.is_set()
                     if not _turn_cancelled:
                         # A Stop sent through another replica reaches this
                         # turn at the bridge's next poll: a partner's
                         # answer the bridge queued before it is not
                         # followed up meanwhile.
-                        _leftover = await _admit_leftover_steers(
-                            _steering_queue, _leftover, _turn_steered_texts
-                        )
+                        _leftover = await _admit_leftover_steers(_steering_queue, _leftover, _turn_steered_texts)
                     if not _leftover and not _turn_cancelled:
                         # Folds the bridge hasn't picked up yet: a
                         # message sent from a reloaded page, a second tab or
@@ -9906,18 +9445,14 @@ async def run_chat_connection(
                         # prefix arithmetic below.
                         _remote_payloads = [
                             *_unqueued_local,
-                            *await chat_turn_guard.drain_steering_inbox(
-                                str(conv_id)
-                            ),
+                            *await chat_turn_guard.drain_steering_inbox(str(conv_id)),
                         ]
                         _unqueued_local = []
                         # No follow-up pass for a partner's answer whose
                         # work the user stopped: the Stop may have
                         # landed after this pass returned and before the
                         # bridge read the cancel request.
-                        _remote_payloads = await without_stopped_partner_answers(
-                            str(conv_id), _remote_payloads
-                        )
+                        _remote_payloads = await without_stopped_partner_answers(str(conv_id), _remote_payloads)
                         if _remote_payloads:
                             _remote_leftover: list = []
                             for _rp in _remote_payloads:
@@ -9955,11 +9490,7 @@ async def run_chat_connection(
                                 if _rp.message_id:
                                     _leftover_message_ids.append(_rp.message_id)
                                 _remote_leftover.append(
-                                    _SteeringMessage(
-                                        text=_rp.text, files=_rp_refs
-                                    )
-                                    if _rp_refs
-                                    else _rp.text
+                                    _SteeringMessage(text=_rp.text, files=_rp_refs) if _rp_refs else _rp.text
                                 )
                                 _turn_steered_texts.append(_rp.text)
                             _leftover = _remote_leftover
@@ -9971,12 +9502,7 @@ async def run_chat_connection(
                         break
                     # A follow-up pass is new work on the account's
                     # behalf: gated like the turn that started it.
-                    if (
-                        await resolve_account_rejection(
-                            db, user_id, token_issued_at
-                        )
-                        is not None
-                    ):
+                    if await resolve_account_rejection(db, user_id, token_issued_at) is not None:
                         break
                     conn.accept_steering(_hand_steer_to_bridge)
                     if _turn_local_steers:
@@ -10000,11 +9526,7 @@ async def run_chat_connection(
                         # reused as-is by the follow-up pass.
                         await _coalescer.flush()
                         _seg_meta = _collect_turn_meta()
-                        _seg_langfuse = (
-                            {}
-                            if _turn_deep_investigation
-                            else await load_latest_langfuse_ids(str(conv_id))
-                        )
+                        _seg_langfuse = {} if _turn_deep_investigation else await load_latest_langfuse_ids(str(conv_id))
                         _seg_meta.update(_seg_langfuse)
                         _seg_msg = await store_message(
                             db,
@@ -10012,9 +9534,7 @@ async def run_chat_connection(
                             role="assistant",
                             content=assistant_text,
                             channel="web",
-                            metadata_json=(
-                                json.dumps(_seg_meta) if _seg_meta else None
-                            ),
+                            metadata_json=(json.dumps(_seg_meta) if _seg_meta else None),
                             llm_trace_id=safe_uuid(_seg_langfuse.get("llm_trace_id")),
                         )
                         if _leftover_message_ids:
@@ -10022,9 +9542,7 @@ async def run_chat_connection(
                             # in the thread: stored when sent, they would
                             # read above the answer that ignored them.
                             try:
-                                await move_messages_to_end(
-                                    db, conv_id, _leftover_message_ids
-                                )
+                                await move_messages_to_end(db, conv_id, _leftover_message_ids)
                             except Exception:
                                 logger.warning(
                                     "Could not move the late steers of conv %s after the segment",
@@ -10069,27 +9587,17 @@ async def run_chat_connection(
                     # the same synchronous step as ``put_nowait``, and
                     # no listener runs between loop return and this
                     # drain), so the prefix is exactly the injected set.
-                    for _steer_injected in _turn_steered_texts[
-                        : len(_turn_steered_texts) - len(_leftover)
-                    ]:
-                        history.append(
-                            _SteerMsg(role="user", content=_steer_injected)
-                        )
+                    for _steer_injected in _turn_steered_texts[: len(_turn_steered_texts) - len(_leftover)]:
+                        history.append(_SteerMsg(role="user", content=_steer_injected))
                     if assistant_text and assistant_text.strip():
-                        history.append(
-                            _SteerMsg(role="assistant", content=assistant_text)
-                        )
+                        history.append(_SteerMsg(role="assistant", content=assistant_text))
                     for _steer_extra in _leftover[:-1]:
                         history.append(
                             _SteerMsg(
                                 role="user",
                                 content=steering_text(_steer_extra),
                                 files=(
-                                    (_steer_extra.files or None)
-                                    if isinstance(
-                                        _steer_extra, _SteeringMessage
-                                    )
-                                    else None
+                                    (_steer_extra.files or None) if isinstance(_steer_extra, _SteeringMessage) else None
                                 ),
                             )
                         )
@@ -10106,9 +9614,7 @@ async def run_chat_connection(
                     # steered attachment on the follow-up turn itself is
                     # re-attached so the model sees it multimodally.
                     turn_file_refs = (
-                        (_last_leftover.files or None)
-                        if isinstance(_last_leftover, _SteeringMessage)
-                        else None
+                        (_last_leftover.files or None) if isinstance(_last_leftover, _SteeringMessage) else None
                     )
                     # A transfer / handover in the completed segment
                     # rebinds the conversation — the follow-up pass must
@@ -10130,9 +9636,7 @@ async def run_chat_connection(
                 # the same way.
                 _turn_answering_uuid = conv.agent_id or conv_agent_id
                 _turn_current_agent = str(_turn_answering_uuid) if _turn_answering_uuid else None
-                _turn_answering_targets = [
-                    t for t in _turn_mention_targets if t.agent_id != _turn_current_agent
-                ]
+                _turn_answering_targets = [t for t in _turn_mention_targets if t.agent_id != _turn_current_agent]
                 if (_cancel_event is not None and _cancel_event.is_set()) or _turn_metering.refused:
                     # A Stop or a refused charge asks none of them.
                     _turn_folded_mentions.clear()
@@ -10158,16 +9662,11 @@ async def run_chat_connection(
                         await conversation_agent_target(db, _turn_answering_uuid),
                         assistant_text
                         if assistant_text and assistant_text.strip()
-                        else "I encountered an issue while processing "
-                        "your request. Please try again.",
+                        else "I encountered an issue while processing your request. Please try again.",
                         failed=_turn_primary_failed,
                         # Its own trace: none when it never reached the
                         # quota gate (a missing or disabled agent).
-                        trace=(
-                            await load_latest_langfuse_ids(str(conv_id))
-                            if _turn_metering.quota
-                            else {}
-                        ),
+                        trace=(await load_latest_langfuse_ids(str(conv_id)) if _turn_metering.quota else {}),
                     )
                     _turn_pending: list[MentionReply] = [_turn_primary_reply]
                     # The conversation agent's envelope describes its own
@@ -10206,8 +9705,7 @@ async def run_chat_connection(
                             [
                                 ref.file_id
                                 for ref in _file_context.list_files()
-                                if getattr(ref, "file_id", None)
-                                and ref.file_id not in _claimed_file_ids
+                                if getattr(ref, "file_id", None) and ref.file_id not in _claimed_file_ids
                             ],
                             _reply.text,
                         )
@@ -10215,19 +9713,15 @@ async def run_chat_connection(
                         _reply_rows: list = []
                         if _reply_file_ids:
                             try:
-                                _reply_rows = await _load_reply_rows(
-                                    _reply_file_ids, db=db, conversation_id=_conv_id
-                                )
+                                _reply_rows = await _load_reply_rows(_reply_file_ids, db=db, conversation_id=_conv_id)
                             except Exception:
                                 logger.exception(
-                                    "Failed to load the files of a mentioned "
-                                    "agent's reply for conversation %s",
+                                    "Failed to load the files of a mentioned agent's reply for conversation %s",
                                     _conv_id,
                                 )
                         if _reply_rows:
                             _reply_meta["attachments"] = [
-                                attachment_meta_from_file_attachment(fa)
-                                for fa in _reply_rows
+                                attachment_meta_from_file_attachment(fa) for fa in _reply_rows
                             ]
                         _reply_message_id: str | None = None
                         try:
@@ -10250,16 +9744,14 @@ async def run_chat_connection(
                                     )
                                 except Exception:
                                     logger.exception(
-                                        "Failed to link the files of a mentioned "
-                                        "agent's reply %s",
+                                        "Failed to link the files of a mentioned agent's reply %s",
                                         _reply_msg.id,
                                     )
                                     _bound_rows = _reply_rows
                                 if len(_bound_rows) != len(_reply_rows):
                                     if _bound_rows:
                                         _reply_meta["attachments"] = [
-                                            attachment_meta_from_file_attachment(fa)
-                                            for fa in _bound_rows
+                                            attachment_meta_from_file_attachment(fa) for fa in _bound_rows
                                         ]
                                     else:
                                         _reply_meta.pop("attachments", None)
@@ -10268,8 +9760,7 @@ async def run_chat_connection(
                             _reply_message_id = str(_reply_msg.id)
                         except Exception:
                             logger.exception(
-                                "Failed to persist a mentioned agent's reply "
-                                "for conversation %s",
+                                "Failed to persist a mentioned agent's reply for conversation %s",
                                 _conv_id,
                             )
                             with contextlib.suppress(Exception):
@@ -10297,9 +9788,7 @@ async def run_chat_connection(
                         _reset_turn_tracking(run_ended=True)
                         _turn_answered_by_meta.clear()
 
-                    async def _turn_mention_start(
-                        target: MentionTarget, index: int, total: int
-                    ) -> None:
+                    async def _turn_mention_start(target: MentionTarget, index: int, total: int) -> None:
                         await _turn_finalize_pending()
                         # Its mid-run segments are attributed to it too.
                         _turn_answered_by_meta.update(reply_metadata(target))
@@ -10327,16 +9816,12 @@ async def run_chat_connection(
 
                     _turn_mention_stopped = asyncio.Event()
 
-                    async def _turn_mention_event(
-                        event: dict, _stopped: asyncio.Event = _turn_mention_stopped
-                    ) -> None:
+                    async def _turn_mention_event(event: dict, _stopped: asyncio.Event = _turn_mention_stopped) -> None:
                         # A run the dispatch cut no longer reaches the stream.
                         if not _stopped.is_set():
                             await _on_event(event)
 
-                    async def _turn_mention_token(
-                        chunk: str, _stopped: asyncio.Event = _turn_mention_stopped
-                    ) -> None:
+                    async def _turn_mention_token(chunk: str, _stopped: asyncio.Event = _turn_mention_stopped) -> None:
                         if not _stopped.is_set():
                             await _on_token(chunk)
 
@@ -10356,9 +9841,7 @@ async def run_chat_connection(
                         _reference_brief: str | None = turn_reference_brief,
                         _traces: dict = _turn_mention_traces,
                     ) -> str:
-                        _mention_listener = asyncio.create_task(
-                            _listen_during_processing()
-                        )
+                        _mention_listener = asyncio.create_task(_listen_during_processing())
 
                         async def _run_on(own_db, own_agent) -> str:
                             # Its own agentic action, charged before it
@@ -10391,9 +9874,7 @@ async def run_chat_connection(
                             )
                             if quota_refused(_mention_quota):
                                 raise TurnRefusedError(_mention_text)
-                            _traces[str(own_agent.id)] = await load_latest_langfuse_ids(
-                                str(_conv_id)
-                            )
+                            _traces[str(own_agent.id)] = await load_latest_langfuse_ids(str(_conv_id))
                             return _mention_text
 
                         try:
@@ -10407,8 +9888,7 @@ async def run_chat_connection(
                     # dispatch: what a folded message's agents read next.
                     _turn_earlier: list[MentionReply] = (
                         []
-                        if _turn_primary_failed
-                        or not (assistant_text and assistant_text.strip())
+                        if _turn_primary_failed or not (assistant_text and assistant_text.strip())
                         else list(_turn_pending)
                     )
                     # One budget for every mentioned agent of the turn.
@@ -10432,9 +9912,7 @@ async def run_chat_connection(
                         db=db,
                         user_id=user_id,
                         answering_agent_id=_turn_current_agent,
-                        history=folded_mention_history(
-                            _turn_history, _turn_content, _turn_earlier
-                        ),
+                        history=folded_mention_history(_turn_history, _turn_content, _turn_earlier),
                         # A folded message's own text and attachments.
                         run_agent_for=lambda m, _run=_turn_run_mentioned: functools.partial(
                             _run, _content=m.text, _file_refs=m.files or None
@@ -10506,9 +9984,7 @@ async def run_chat_connection(
                 raise
             except Exception as e:
                 logger.error("Chat turn error: %s", format_exception_message(e), exc_info=True)
-                assistant_text = (
-                    f"I encountered an error: {_friendly_error_message(e)}"
-                )
+                assistant_text = f"I encountered an error: {_friendly_error_message(e)}"
                 _turn_keep_checkpoint = True
                 await _coalescer.flush()
                 # Provisional: the turn still stores its reply and closes with
@@ -10604,8 +10080,7 @@ async def run_chat_connection(
                     [
                         ref.file_id
                         for ref in _turn_file_context.list_files()
-                        if getattr(ref, "file_id", None)
-                        and ref.file_id not in _turn_initial_file_ids
+                        if getattr(ref, "file_id", None) and ref.file_id not in _turn_initial_file_ids
                     ],
                     "\n".join([*_turn_segment_texts, assistant_text or ""]),
                 )
@@ -10627,15 +10102,9 @@ async def run_chat_connection(
                         conversation_id=conv_id,
                     )
                 except Exception:
-                    logger.exception(
-                        "Failed to load FileAttachment rows for new "
-                        "web chat generated files"
-                    )
+                    logger.exception("Failed to load FileAttachment rows for new web chat generated files")
             if _turn_attachment_rows:
-                _meta_dict["attachments"] = [
-                    attachment_meta_from_file_attachment(fa)
-                    for fa in _turn_attachment_rows
-                ]
+                _meta_dict["attachments"] = [attachment_meta_from_file_attachment(fa) for fa in _turn_attachment_rows]
             if _meta_dict:
                 _assistant_meta = json.dumps(_meta_dict)
 
@@ -10644,9 +10113,7 @@ async def run_chat_connection(
             # (P1.4): a DB lock wait here delays the ``done`` frame
             # after the answer already streamed — surface it as a
             # WARNING watchdog instead of dying silently.
-            async with _soft_phase_budget(
-                "Post-loop persistence", str(conv_id)
-            ):
+            async with _soft_phase_budget("Post-loop persistence", str(conv_id)):
                 # A turn that failed leaves its work for the next one; any
                 # other end deletes it with the answer below.
                 await _turn_checkpoint.aclose(flush=_turn_keep_checkpoint)
@@ -10695,14 +10162,11 @@ async def run_chat_connection(
                         )
                         if len(_turn_bound_rows) != len(_turn_attachment_rows):
                             _meta_dict["attachments"] = [
-                                attachment_meta_from_file_attachment(fa)
-                                for fa in _turn_bound_rows
+                                attachment_meta_from_file_attachment(fa) for fa in _turn_bound_rows
                             ]
                             if not _turn_bound_rows:
                                 _meta_dict.pop("attachments", None)
-                            assistant_msg.metadata_json = (
-                                json.dumps(_meta_dict) if _meta_dict else None
-                            )
+                            assistant_msg.metadata_json = json.dumps(_meta_dict) if _meta_dict else None
                     except Exception:
                         # Same rationale as the REST path: the message-scoped
                         # download URL we're about to ship in the ``done``
@@ -10778,9 +10242,7 @@ async def run_chat_connection(
             # Clear the processing flag now that the response is stored;
             # what was folded into the turn too late for it is answered by
             # a follow-up, unless the user stopped the turn.
-            await _clear_processing_marker(
-                follow_up=not (_cancel_event is not None and _cancel_event.is_set())
-            )
+            await _clear_processing_marker(follow_up=not (_cancel_event is not None and _cancel_event.is_set()))
 
             if not await _safe_send_json(_done_payload):
                 # The answer IS persisted — the client just can't be
@@ -10982,9 +10444,7 @@ async def get_chat_image_public(
         raise HTTPException(status_code=403, detail="Invalid or expired token")
 
     result = await db.execute(
-        select(ChatImage).where(
-            ChatImage.id == parse_path_id(image_id, not_found_detail="Image not found")
-        )
+        select(ChatImage).where(ChatImage.id == parse_path_id(image_id, not_found_detail="Image not found"))
     )
     image = result.scalar_one_or_none()
     if not image:
@@ -11037,9 +10497,7 @@ async def get_file_public(
         raise HTTPException(status_code=403, detail="Invalid or expired token")
 
     result = await db.execute(
-        select(FileAttachment).where(
-            FileAttachment.id == parse_path_id(file_id, not_found_detail="File not found")
-        )
+        select(FileAttachment).where(FileAttachment.id == parse_path_id(file_id, not_found_detail="File not found"))
     )
     file_att = result.scalar_one_or_none()
     if not file_att or not file_att.s3_object_name:
@@ -11048,9 +10506,7 @@ async def get_file_public(
 
     raise_if_deleted(file_att)
 
-    not_modified = file_not_modified(
-        file_att, if_none_match, max_age=token_max_age(expires)
-    )
+    not_modified = file_not_modified(file_att, if_none_match, max_age=token_max_age(expires))
     if not_modified is not None:
         return not_modified
 
@@ -11062,9 +10518,7 @@ async def get_file_public(
             file_att.id,
             file_att.s3_object_name,
         )
-        raise HTTPException(
-            status_code=404, detail=FILE_UNAVAILABLE_DETAIL
-        ) from None
+        raise HTTPException(status_code=404, detail=FILE_UNAVAILABLE_DETAIL) from None
     if not data:
         raise HTTPException(status_code=404, detail="File data not found")
 
@@ -11153,14 +10607,11 @@ async def download_message_file(
         data = await file_storage.download(file_att.s3_object_name)
     except FileNotFoundInStorageError:
         logger.warning(
-            "File no longer available for message-scoped endpoint: "
-            "file_id=%s key=%s",
+            "File no longer available for message-scoped endpoint: file_id=%s key=%s",
             file_att.id,
             file_att.s3_object_name,
         )
-        raise HTTPException(
-            status_code=404, detail=FILE_UNAVAILABLE_DETAIL
-        ) from None
+        raise HTTPException(status_code=404, detail=FILE_UNAVAILABLE_DETAIL) from None
     except Exception as exc:
         logger.error(
             "Failed to download file for message-scoped endpoint: file_id=%s err=%s",
@@ -11227,9 +10678,7 @@ async def download_file(
             file_att.id,
             file_att.s3_object_name,
         )
-        raise HTTPException(
-            status_code=404, detail=FILE_UNAVAILABLE_DETAIL
-        ) from None
+        raise HTTPException(status_code=404, detail=FILE_UNAVAILABLE_DETAIL) from None
     except Exception as exc:
         logger.error("File download failed: %s", format_exception_message(exc))
         raise HTTPException(status_code=500, detail="File download failed") from None
@@ -11590,9 +11039,7 @@ async def cancel_sub_agent_task_endpoint(
     """
     from app.services.sub_agent import cancel_sub_agent_task
 
-    result = await cancel_sub_agent_task(
-        task_id, str(user.id), is_admin=(user.role == "admin")
-    )
+    result = await cancel_sub_agent_task(task_id, str(user.id), is_admin=(user.role == "admin"))
     if result is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return result
@@ -11673,24 +11120,19 @@ async def _audit_delegation_oversight(
     except Exception as exc:
         redis = None
         logger.warning(
-            "Delegation oversight marker unavailable (auditing anyway) for "
-            "admin=%s agent=%s: %s",
+            "Delegation oversight marker unavailable (auditing anyway) for admin=%s agent=%s: %s",
             user.id,
             agent_id,
             format_exception_message(exc),
         )
 
     agent_uuid = uuid.UUID(agent_id)
-    agent_name = (
-        await db.execute(select(Agent.name).where(Agent.id == agent_uuid))
-    ).scalar_one_or_none()
+    agent_name = (await db.execute(select(Agent.name).where(Agent.id == agent_uuid))).scalar_one_or_none()
     known_owner_ids = [uuid.UUID(o) for o in owner_ids if o is not None]
     owner_emails: list[str] = []
     if known_owner_ids:
         owner_emails = sorted(
-            (
-                await db.execute(select(User.email).where(User.id.in_(known_owner_ids)))
-            ).scalars().all()
+            (await db.execute(select(User.email).where(User.id.in_(known_owner_ids)))).scalars().all()
         )
 
     shown = ", ".join(f"'{e}'" for e in owner_emails[:5])
@@ -11705,8 +11147,7 @@ async def _audit_delegation_oversight(
         entity_name=agent_name,
         summary=(
             f"Admin '{user.email}' read the delegations of agent "
-            f"'{agent_name or agent_id}'"
-            + (f" started by {shown}" if shown else " started by other users")
+            f"'{agent_name or agent_id}'" + (f" started by {shown}" if shown else " started by other users")
         ),
         details={
             "agent_id": agent_id,
@@ -11736,14 +11177,10 @@ async def list_delegations(
     request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    agent_id: str | None = Query(
-        None, description="Filter by agent (as parent or target)"
-    ),
+    agent_id: str | None = Query(None, description="Filter by agent (as parent or target)"),
     parent_agent_id: str | None = Query(None),
     target_agent_id: str | None = Query(None),
-    delegation_type: str | None = Query(
-        None, alias="type", description="consult | transfer | background_task"
-    ),
+    delegation_type: str | None = Query(None, alias="type", description="consult | transfer | background_task"),
     delegation_status: str | None = Query(None, alias="status"),
     conversation_id: str | None = Query(None),
     limit: int = Query(50, le=200),
@@ -11798,15 +11235,11 @@ async def get_delegation(
     from app.services.delegation import get_delegation as _get
 
     delegation_uuid = parse_path_id(delegation_id, not_found_detail="Delegation not found")
-    result = await _get(
-        db, str(delegation_uuid), user_id=None if user.is_admin else str(user.id)
-    )
+    result = await _get(db, str(delegation_uuid), user_id=None if user.is_admin else str(user.id))
     if not result:
         raise HTTPException(status_code=404, detail="Delegation not found")
     if user.is_admin:
-        await _audit_delegation_oversight(
-            db, user, result["parent_agent_id"], [result], request
-        )
+        await _audit_delegation_oversight(db, user, result["parent_agent_id"], [result], request)
     return result
 
 
@@ -11850,11 +11283,7 @@ async def _reconcile_investigation_citations(
         if not ids:
             return assistant_text
 
-        rows = (
-            await db.execute(
-                select(Investigation.report_sources).where(Investigation.id.in_(ids))
-            )
-        ).all()
+        rows = (await db.execute(select(Investigation.report_sources).where(Investigation.id.in_(ids)))).all()
         # Kept per run, never unioned. Every run numbers its sources from [1],
         # so merging two keys makes a marker written against the second run
         # validate against the first and resolve to the WRONG source — which
@@ -11880,13 +11309,10 @@ async def _reconcile_investigation_citations(
             # unreachable; it is here because "should" is not a guarantee, and
             # the cap was wrong once already.
             logger.warning(
-                "%d investigations published keys in one turn; citations "
-                "cannot be resolved and were neutralised",
+                "%d investigations published keys in one turn; citations cannot be resolved and were neutralised",
                 len(per_run),
             )
-            marked = _re.sub(
-                r"\[(\d{1,3})\]", UNRESOLVED_MARKER, assistant_text
-            )
+            marked = _re.sub(r"\[(\d{1,3})\]", UNRESOLVED_MARKER, assistant_text)
             blocks = [
                 block
                 for position, (_keys, cat) in enumerate(per_run, start=1)
@@ -11929,9 +11355,7 @@ async def _reconcile_investigation_citations(
         # they were never this run's numbers. The citations cannot be repaired
         # from here; what the reader can still be given is the list of what
         # was actually queried, stated as the run's.
-        if not keys & {
-            int(n) for n in _re.findall(r"\[(\d{1,3})\]", reconciled)
-        }:
+        if not keys & {int(n) for n in _re.findall(r"\[(\d{1,3})\]", reconciled)}:
             key_block = render_source_key(catalogue)
             return f"{reconciled.rstrip()}\n\n{key_block}" if key_block else reconciled
 

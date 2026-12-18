@@ -47,6 +47,8 @@ _PATTERN_KINDS = (
     "behaviour",
 )
 _FINDING_STATUSES = ("open", "experimenting", "proposed", "resolved", "dismissed")
+
+
 def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(

@@ -237,9 +237,7 @@ class TestV1Dispatch:
         client, task, _ = _harness(monkeypatch)
         body = _rpc(client, "SendMessage", _send_params()).json()
 
-        parsed = json_format.ParseDict(
-            body["result"], a2a_pb2.SendMessageResponse()
-        )
+        parsed = json_format.ParseDict(body["result"], a2a_pb2.SendMessageResponse())
         assert parsed.task.id == str(task.id)
         assert parsed.task.status.state == a2a_pb2.TASK_STATE_COMPLETED
         assert parsed.task.artifacts[0].parts[0].text == "the answer"
@@ -295,9 +293,7 @@ class TestBlockingSend:
             states=[proto.A2AState.WORKING, proto.A2AState.COMPLETED],
         )
         body = _rpc(client, "SendMessage", _send_params()).json()
-        parsed = json_format.ParseDict(
-            body["result"], a2a_pb2.SendMessageResponse()
-        )
+        parsed = json_format.ParseDict(body["result"], a2a_pb2.SendMessageResponse())
         # COMPLETED, not the WORKING a render-immediately would have seen:
         # the wait consumed the non-terminal state.
         assert parsed.task.status.state == a2a_pb2.TASK_STATE_COMPLETED
@@ -310,9 +306,7 @@ class TestBlockingSend:
         params = _send_params()
         params["configuration"] = {"returnImmediately": True}
         body = _rpc(client, "SendMessage", params).json()
-        parsed = json_format.ParseDict(
-            body["result"], a2a_pb2.SendMessageResponse()
-        )
+        parsed = json_format.ParseDict(body["result"], a2a_pb2.SendMessageResponse())
         assert parsed.task.status.state == a2a_pb2.TASK_STATE_WORKING
 
     def test_v1_timeout_returns_the_task_in_flight(self, monkeypatch):
@@ -323,9 +317,7 @@ class TestBlockingSend:
 
         monkeypatch.setattr(app_settings, "a2a_blocking_send_timeout_seconds", 0)
         body = _rpc(client, "SendMessage", _send_params()).json()
-        parsed = json_format.ParseDict(
-            body["result"], a2a_pb2.SendMessageResponse()
-        )
+        parsed = json_format.ParseDict(body["result"], a2a_pb2.SendMessageResponse())
         assert parsed.task.status.state == a2a_pb2.TASK_STATE_WORKING
 
     @pytest.mark.parametrize("method", ["message/send", "tasks/get"])
@@ -346,24 +338,18 @@ class TestMethodOutranksHeader:
         """v0.3 is removed: declaring it is a declared-but-unsupported version,
         refused like any other."""
         client, _, _ = _harness(monkeypatch)
-        body = _rpc(
-            client, "SendMessage", _send_params(), headers={"A2A-Version": "0.3"}
-        ).json()
+        body = _rpc(client, "SendMessage", _send_params(), headers={"A2A-Version": "0.3"}).json()
         assert body["error"]["code"] == proto.VERSION_NOT_SUPPORTED
 
     def test_legacy_method_with_a_v1_header_is_refused(self, monkeypatch):
         # The v1 header does not resurrect a removed v0.3 method name.
         client, _, _ = _harness(monkeypatch)
-        body = _rpc(
-            client, "message/send", _send_params(), headers={"A2A-Version": "1.0"}
-        ).json()
+        body = _rpc(client, "message/send", _send_params(), headers={"A2A-Version": "1.0"}).json()
         assert body["error"]["code"] == proto.UNSUPPORTED_OPERATION
 
     def test_garbage_header_still_refuses(self, monkeypatch):
         # The header keeps its contract even though the method outranks it: a
         # declared-but-unsupported version is refused, never guessed around.
         client, _, _ = _harness(monkeypatch)
-        body = _rpc(
-            client, "SendMessage", _send_params(), headers={"A2A-Version": "9.9"}
-        ).json()
+        body = _rpc(client, "SendMessage", _send_params(), headers={"A2A-Version": "9.9"}).json()
         assert body["error"]["code"] == proto.VERSION_NOT_SUPPORTED

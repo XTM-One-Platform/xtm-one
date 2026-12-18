@@ -109,7 +109,9 @@ async def test_the_revision_moves_the_owner_text_and_clears_the_echo_suggestions
         await _run_revision(db.engine, revision.upgrade)
 
         records = dict(
-            await _rows(db.engine, "SELECT id, fields FROM organization_asset_records WHERE organization_id = :o", o=org.id)
+            await _rows(
+                db.engine, "SELECT id, fields FROM organization_asset_records WHERE organization_id = :o", o=org.id
+            )
         )
         assert records[intune] == {"device_user": "alice"}
         assert records[crq] == {"asset_owner": "alice"}

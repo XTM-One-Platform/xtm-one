@@ -44,9 +44,7 @@ class LLMCallerIdentity:
     source: str = "xtm-one"
 
 
-_llm_caller: ContextVar[LLMCallerIdentity | None] = ContextVar(
-    "llm_caller", default=None
-)
+_llm_caller: ContextVar[LLMCallerIdentity | None] = ContextVar("llm_caller", default=None)
 _service_identity: LLMCallerIdentity | None = None
 
 # The worker looks the service identity up again this often: a re-created

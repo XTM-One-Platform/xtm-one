@@ -71,9 +71,7 @@ def test_writes_groups_then_assets_and_reads_the_members_back():
     groups, assets = _rows()
     assert answer == {"id": f"{len(assets)} assets, {len(groups)} groups", "url": f"{BASE}/ctem/inventory"}
     writes = [(m, p) for m, p, _b in calls if m == "POST"]
-    assert writes == [("POST", "/inventory/asset-groups")] * len(groups) + [
-        ("POST", "/inventory/assets/records/batch")
-    ]
+    assert writes == [("POST", "/inventory/asset-groups")] * len(groups) + [("POST", "/inventory/assets/records/batch")]
     assert any(line.startswith("seeded inventory: ") for line in ns["logged"])
 
 

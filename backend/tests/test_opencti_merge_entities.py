@@ -323,9 +323,7 @@ async def test_merge_collapses_aliases_of_one_source(monkeypatch):
     calls: list = []
     _patch_graphql(monkeypatch, calls)
     executor, _ = _build()
-    result = await _call(
-        executor, target_id="t-1", source_ids=["s-1", "identity--s-1", "s-2"]
-    )
+    result = await _call(executor, target_id="t-1", source_ids=["s-1", "identity--s-1", "s-2"])
     merges = [v for q, v in calls if "MergeEntities" in q]
     assert merges == [{"id": "t-1", "sourceIds": ["s-1", "s-2"]}]
     assert "Merged 2 duplicate Country entities" in result.content
@@ -366,9 +364,7 @@ async def test_merge_hitl_plan_and_code_use_resolved_entities(monkeypatch):
         return False
 
     executor, _ = _build(autonomous=True, hitl_approval_fn=_never_approved)
-    result = await _call(
-        executor, target_id="identity--t-1", source_ids=["identity--s-1", "s-1"]
-    )
+    result = await _call(executor, target_id="identity--t-1", source_ids=["identity--s-1", "s-1"])
     # The code is the same however the participants were spelled.
     assert knowledge_mod._merge_action_code("t-1", ["s-1"]) in result.content
     assert result.content.count("(Country, ") == 2  # target + one source
@@ -386,9 +382,7 @@ async def test_merge_mutation_names_the_resolved_internal_ids(monkeypatch):
     calls: list = []
     _patch_graphql(monkeypatch, calls)
     executor, _ = _build()
-    result = await _call(
-        executor, target_id="identity--t-1", source_ids=["identity--s-1", "s-2"]
-    )
+    result = await _call(executor, target_id="identity--t-1", source_ids=["identity--s-1", "s-2"])
     merges = [v for q, v in calls if "MergeEntities" in q]
     assert merges == [{"id": "t-1", "sourceIds": ["s-1", "s-2"]}]
     assert "Merged 2 duplicate Country entities" in result.content
@@ -462,9 +456,7 @@ def test_consent_is_bound_to_the_code_next_to_the_keyword():
 
 def test_consent_rejects_refusals_and_dismissals():
     assert not hitl_history_approves(_answered(f"no, do not {CODE}"), CODE)
-    assert not hitl_history_approves(
-        [{"resolution": "dismissed", "response": f"APPROVE {CODE}"}], CODE
-    )
+    assert not hitl_history_approves([{"resolution": "dismissed", "response": f"APPROVE {CODE}"}], CODE)
     assert not hitl_history_approves([], CODE)
     assert not hitl_history_approves(None, CODE)
     assert not hitl_history_approves(_answered(f"APPROVE {CODE}"), "")

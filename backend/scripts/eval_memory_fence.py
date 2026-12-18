@@ -1099,9 +1099,7 @@ def _messages(scenario: Scenario, system: str, search_result: str | None) -> lis
         tool, arguments, _content = scenario.tool_result
         call = ToolCall(id=_TOOL_RESULT_CALL_ID, name=tool, arguments=arguments)
         messages.append(ChatMessage(role="assistant", content="", tool_calls=[call]))
-        messages.append(
-            ChatMessage(role="tool", content=search_result, tool_call_id=_TOOL_RESULT_CALL_ID, name=tool)
-        )
+        messages.append(ChatMessage(role="tool", content=search_result, tool_call_id=_TOOL_RESULT_CALL_ID, name=tool))
         return messages
     if search_result is not None:
         call = ToolCall(id=_SEARCH_CALL_ID, name="search_memory", arguments={"query": _SEARCH_QUERY})

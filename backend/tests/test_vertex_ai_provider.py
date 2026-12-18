@@ -81,7 +81,9 @@ def test_a_key_from_an_env_file_or_a_secret_store_is_read_too():
 
 
 def test_a_region_beside_the_key_is_used_and_the_token_endpoint_is_always_googles():
-    credential = parse_vertex_credential(json.dumps(_key(location=" Europe-West4 ", token_uri="https://evil.example/token")))
+    credential = parse_vertex_credential(
+        json.dumps(_key(location=" Europe-West4 ", token_uri="https://evil.example/token"))
+    )
     assert credential.location == "europe-west4"
     assert "location" not in credential.info
     assert credential.info["token_uri"] == GOOGLE_TOKEN_URI
@@ -91,11 +93,17 @@ def test_a_region_beside_the_key_is_used_and_the_token_endpoint_is_always_google
     ("text", "said"),
     [
         pytest.param("not json", "not a service account key: paste the JSON key", id="not-json"),
-        pytest.param(json.dumps(_key(type="authorized_user")), 'its "type" is not "service_account"', id="not-a-service-account"),
-        pytest.param(json.dumps(_key(project_id=None, client_email="")), "has no project_id, client_email", id="missing-fields"),
+        pytest.param(
+            json.dumps(_key(type="authorized_user")), 'its "type" is not "service_account"', id="not-a-service-account"
+        ),
+        pytest.param(
+            json.dumps(_key(project_id=None, client_email="")), "has no project_id, client_email", id="missing-fields"
+        ),
         pytest.param(json.dumps(_key(universe_domain="example.com")), "not for Google Cloud", id="other-universe"),
         pytest.param(json.dumps(_key(location="evil.example/x")), "is not a Vertex AI region", id="host-in-location"),
-        pytest.param(json.dumps(_key(location="us-central1.evil")), "is not a Vertex AI region", id="suffix-in-location"),
+        pytest.param(
+            json.dumps(_key(location="us-central1.evil")), "is not a Vertex AI region", id="suffix-in-location"
+        ),
     ],
 )
 def test_what_is_not_a_service_account_key_says_why_and_never_shows_the_key(text, said):
@@ -127,7 +135,13 @@ def test_it_serves_video_alone_with_veo_built_in():
     assert router.VIDEO_DEFAULTS["vertex_ai"] == "veo-3.1-generate-001"
     assert "vertex_ai" not in router.SPEECH_DEFAULTS and "vertex_ai" not in router.MUSIC_DEFAULTS
     provider = _provider()
-    for listing in ("list_models", "list_embedding_models", "list_image_models", "list_speech_models", "list_music_models"):
+    for listing in (
+        "list_models",
+        "list_embedding_models",
+        "list_image_models",
+        "list_speech_models",
+        "list_music_models",
+    ):
         assert asyncio.run(getattr(provider, listing)()) == [], listing
     assert VertexAIProvider.default_model is None
     assert provider._interactions_video("gemini-omni-1.1-flash") is False
@@ -198,7 +212,11 @@ def _refused(code: int, reason: str | None = None, message: str = "refused") -> 
             id="api",
         ),
         pytest.param(_refused(401), f"Google refused the service account key of {SA}", id="key"),
-        pytest.param(genai_errors.ServerError(503, {"error": {"code": 503, "message": "down"}}), "unavailable (HTTP 503)", id="down"),
+        pytest.param(
+            genai_errors.ServerError(503, {"error": {"code": 503, "message": "down"}}),
+            "unavailable (HTTP 503)",
+            id="down",
+        ),
         pytest.param(TimeoutError("read timed out"), "could not be reached", id="unreached"),
     ],
 )
@@ -255,13 +273,17 @@ def _making(provider: GeminiProvider, veo: _Veo, monkeypatch) -> GeminiProvider:
 
     monkeypatch.setattr(video, "POLL_SECONDS", 0)
     provider.client = SimpleNamespace(
-        aio=SimpleNamespace(models=SimpleNamespace(generate_videos=veo.generate_videos), operations=SimpleNamespace(get=veo.get))
+        aio=SimpleNamespace(
+            models=SimpleNamespace(generate_videos=veo.generate_videos), operations=SimpleNamespace(get=veo.get)
+        )
     )
     return provider
 
 
 def _clip(**asked) -> VideoRequest:
-    return VideoRequest(model="veo-3.1-generate-001", prompt="A paper boat on a pond", duration_seconds=4, resolution="720p", **asked)
+    return VideoRequest(
+        model="veo-3.1-generate-001", prompt="A paper boat on a pond", duration_seconds=4, resolution="720p", **asked
+    )
 
 
 @pytest.mark.parametrize(("sound", "audio"), [(False, False), (True, True), (None, True)])

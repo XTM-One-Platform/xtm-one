@@ -1096,7 +1096,10 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/exercises/search",
+                base_url,
+                headers,
+                "post",
+                "/api/exercises/search",
                 "search simulations",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
@@ -1112,15 +1115,16 @@ def register(
                     scope,
                     cause,
                 )
-            return f"Simulations ({len(items)}):\n" + "\n".join(
-                _fmt_exercise(e, base_url) for e in items
-            )
+            return f"Simulations ({len(items)}):\n" + "\n".join(_fmt_exercise(e, base_url) for e in items)
 
         if action == "get":
             if not exercise_id:
                 return "exercise_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/exercises/{exercise_id}",
+                base_url,
+                headers,
+                "get",
+                f"/api/exercises/{exercise_id}",
                 "get simulation",
             )
             if err:
@@ -1141,13 +1145,15 @@ def register(
         if action == "create":
             if not name:
                 return "name is required for action 'create'."
-            body = _exercise_input(
-                name, subtitle, description, category, main_focus, severity, tags
-            )
+            body = _exercise_input(name, subtitle, description, category, main_focus, severity, tags)
             if start_date:
                 body["exercise_start_date"] = start_date
             resp, err = await _api(
-                base_url, headers, "post", "/api/exercises", "create simulation",
+                base_url,
+                headers,
+                "post",
+                "/api/exercises",
+                "create simulation",
                 json=body,
             )
             if err:
@@ -1158,14 +1164,16 @@ def register(
         if action == "update":
             if not exercise_id:
                 return "exercise_id is required for action 'update'."
-            body = _exercise_input(
-                name, subtitle, description, category, main_focus, severity, tags
-            )
+            body = _exercise_input(name, subtitle, description, category, main_focus, severity, tags)
             if not body:
                 return "Provide at least one field to update."
             resp, err = await _api(
-                base_url, headers, "put", f"/api/exercises/{exercise_id}",
-                "update simulation", json=body,
+                base_url,
+                headers,
+                "put",
+                f"/api/exercises/{exercise_id}",
+                "update simulation",
+                json=body,
             )
             if err:
                 return err
@@ -1190,7 +1198,10 @@ def register(
             if not exercise_id:
                 return "exercise_id is required for action 'duplicate'."
             resp, err = await _api(
-                base_url, headers, "post", f"/api/exercises/{exercise_id}",
+                base_url,
+                headers,
+                "post",
+                f"/api/exercises/{exercise_id}",
                 "duplicate simulation",
             )
             if err:
@@ -1212,8 +1223,12 @@ def register(
             if status_u not in _EXERCISE_STATUSES:
                 return f"status must be one of {', '.join(_EXERCISE_STATUSES)}."
             resp, err = await _api(
-                base_url, headers, "put", f"/api/exercises/{exercise_id}/status",
-                "set simulation status", json={"exercise_status": status_u},
+                base_url,
+                headers,
+                "put",
+                f"/api/exercises/{exercise_id}/status",
+                "set simulation status",
+                json={"exercise_status": status_u},
             )
             if err:
                 return err
@@ -1223,7 +1238,9 @@ def register(
             if not exercise_id or not start_date:
                 return "exercise_id and start_date (ISO 8601) are required."
             _, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/exercises/{exercise_id}/start-date",
                 "set simulation start date",
                 json={"exercise_start_date": start_date},
@@ -1250,9 +1267,12 @@ def register(
                 return f"exercise_id and team_ids are required for '{action}'."
             verb = "replace" if action == "add_teams" else "remove"
             _, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/exercises/{exercise_id}/teams/{verb}",
-                "update simulation teams", json={"exercise_teams": team_ids},
+                "update simulation teams",
+                json={"exercise_teams": team_ids},
             )
             if err:
                 return err
@@ -1260,12 +1280,12 @@ def register(
 
         if action in ("enable_players", "disable_players"):
             if not exercise_id or not team_id or not player_ids:
-                return (
-                    f"exercise_id, team_id and player_ids are required for '{action}'."
-                )
+                return f"exercise_id, team_id and player_ids are required for '{action}'."
             verb = "enable" if action == "enable_players" else "disable"
             _, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/exercises/{exercise_id}/teams/{team_id}/players/{verb}",
                 "update simulation team players",
                 json={"exercise_team_players": player_ids},
@@ -1449,7 +1469,9 @@ def register(
             else:
                 launched_id = scenario_id
             resp, err = await _api(
-                base_url, headers, "post",
+                base_url,
+                headers,
+                "post",
                 f"/api/scenarios/{launched_id}/exercise/running",
                 "launch scenario",
             )
@@ -1512,9 +1534,12 @@ def register(
             if recurrence_end:
                 body["scenario_recurrence_end"] = recurrence_end
             _, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/scenarios/{scenario_id}/recurrence",
-                "schedule scenario recurrence", json=body,
+                "schedule scenario recurrence",
+                json=body,
             )
             if err:
                 return err
@@ -1522,7 +1547,10 @@ def register(
 
         if action == "duplicate":
             resp, err = await _api(
-                base_url, headers, "post", f"/api/scenarios/{scenario_id}",
+                base_url,
+                headers,
+                "post",
+                f"/api/scenarios/{scenario_id}",
                 "duplicate scenario",
             )
             if err:
@@ -1536,7 +1564,9 @@ def register(
 
         if action == "healthcheck":
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"/api/scenarios/{scenario_id}/healthchecks",
                 "scenario healthchecks",
             )
@@ -1554,9 +1584,12 @@ def register(
                 return f"team_ids are required for '{action}'."
             verb = "replace" if action == "add_teams" else "remove"
             _, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/scenarios/{scenario_id}/teams/{verb}",
-                "update scenario teams", json={"scenario_teams": team_ids},
+                "update scenario teams",
+                json={"scenario_teams": team_ids},
             )
             if err:
                 return err
@@ -1567,7 +1600,9 @@ def register(
                 return f"team_id and player_ids are required for '{action}'."
             verb = "enable" if action == "enable_players" else "disable"
             _, err = await _api(
-                base_url, headers, "put",
+                base_url,
+                headers,
+                "put",
                 f"/api/scenarios/{scenario_id}/teams/{team_id}/players/{verb}",
                 "update scenario team players",
                 json={"scenario_team_players": player_ids},
@@ -1615,9 +1650,14 @@ def register(
         async with tool_client(headers, timeout=60) as client:
             auth_only = {"Authorization": headers.get("Authorization", "")}
             fetched = await fetch_file(
-                client, "get", f"{base_url}{export_path}",
-                provider=_PROVIDER, action="export scenario",
-                max_bytes=_MAX_SCENARIO_BYTES, headers=auth_only, params=params,
+                client,
+                "get",
+                f"{base_url}{export_path}",
+                provider=_PROVIDER,
+                action="export scenario",
+                max_bytes=_MAX_SCENARIO_BYTES,
+                headers=auth_only,
+                params=params,
             )
         if isinstance(fetched, FetchError):
             return _with_scope_hint(str(fetched), scope_hint)
@@ -1648,8 +1688,7 @@ def register(
                 f"Neutralised {neutralised.replaced} lab target value(s): the archive names "
                 "only example hosts (host.example.com, 192.0.2.10, user@example.com)."
                 if neutralised.replaced
-                else "No lab target needed neutralising: the archive already names only "
-                "example hosts."
+                else "No lab target needed neutralising: the archive already names only example hosts."
             )
         return await deliver_file(
             data=data,
@@ -1666,13 +1705,8 @@ def register(
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
         if not (file_id or "").strip():
-            return (
-                "file_id (a scenario export .zip attached to this conversation) is "
-                "required."
-            )
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_SCENARIO_BYTES, target="OpenAEV"
-        )
+            return "file_id (a scenario export .zip attached to this conversation) is required."
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_SCENARIO_BYTES, target="OpenAEV")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         upload_bytes, piped_name, piped_mime = piped
@@ -1687,8 +1721,13 @@ def register(
             auth_only = {"Authorization": headers.get("Authorization", "")}
             # tenant-scoped by hand: upload_path
             resp, err = await safe_request(
-                client, "post", f"{base_url}{upload_path}", _PROVIDER,
-                "import scenario", headers=auth_only, files=files,
+                client,
+                "post",
+                f"{base_url}{upload_path}",
+                _PROVIDER,
+                "import scenario",
+                headers=auth_only,
+                files=files,
             )
         if err:
             message = _with_scope_hint(err, scope_hint)
@@ -1768,9 +1807,19 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create", "update", "delete", "duplicate",
-                            "status", "set_start_date", "results", "add_teams",
-                            "remove_teams", "enable_players", "disable_players",
+                            "list",
+                            "get",
+                            "create",
+                            "update",
+                            "delete",
+                            "duplicate",
+                            "status",
+                            "set_start_date",
+                            "results",
+                            "add_teams",
+                            "remove_teams",
+                            "enable_players",
+                            "disable_players",
                         ],
                     },
                     "exercise_id": {"type": "string"},
@@ -1817,8 +1866,13 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "launch", "schedule_recurrence", "duplicate", "healthcheck",
-                            "add_teams", "remove_teams", "enable_players",
+                            "launch",
+                            "schedule_recurrence",
+                            "duplicate",
+                            "healthcheck",
+                            "add_teams",
+                            "remove_teams",
+                            "enable_players",
                             "disable_players",
                         ],
                     },

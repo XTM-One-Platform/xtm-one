@@ -51,9 +51,7 @@ async def _call_every_path(provider: BedrockProvider, model: str) -> None:
     async def _on_token(_text: str) -> None:
         return None
 
-    await provider.chat_stream_with_tools(
-        messages=messages, model=model, on_token=_on_token, structured_output=_SCHEMA
-    )
+    await provider.chat_stream_with_tools(messages=messages, model=model, on_token=_on_token, structured_output=_SCHEMA)
 
 
 def _sent(client: MagicMock) -> list[dict]:

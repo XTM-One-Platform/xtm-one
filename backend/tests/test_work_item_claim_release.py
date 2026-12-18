@@ -142,10 +142,12 @@ def test_a_holder_is_alive_only_in_a_live_status(kind, status, alive):
 async def test_holding_runs_reads_runs_then_tasks_and_answers_every_id():
     run_id, task_id, gone_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     ended = datetime(2026, 10, 31, 6, 0, tzinfo=UTC)
-    db = _Session([
-        _Result(rows=[(run_id, "cancelled", ended)]),
-        _Result(rows=[(task_id, "running", None)]),
-    ])
+    db = _Session(
+        [
+            _Result(rows=[(run_id, "cancelled", ended)]),
+            _Result(rows=[(task_id, "running", None)]),
+        ]
+    )
     out = await wi_service.holding_runs(db, [run_id, task_id, gone_id, None])
     assert out[run_id] == wi_service.HoldingRun("cancelled", ended, "run")
     assert out[task_id].kind == "background_task" and out[task_id].alive
@@ -183,11 +185,13 @@ async def test_release_reopens_the_items_of_a_run_that_ended(monkeypatch):
     item_id, run_id = uuid.uuid4(), uuid.uuid4()
     ended = datetime(2026, 10, 31, 6, 33, tzinfo=UTC)
     earlier = [{"at": "2026-10-30T10:00:00+00:00", "text": "an older note"}]
-    session = _Session([
-        _Result(rows=[(item_id, run_id, earlier)]),  # held claims of dead runs
-        _Result(rows=[(run_id, "cancelled", ended)]),  # holding_runs: runs
-        _Result(rowcount=1),  # the release
-    ])
+    session = _Session(
+        [
+            _Result(rows=[(item_id, run_id, earlier)]),  # held claims of dead runs
+            _Result(rows=[(run_id, "cancelled", ended)]),  # holding_runs: runs
+            _Result(rowcount=1),  # the release
+        ]
+    )
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
     assert await wi_service.release_ended_run_claims() == 1
@@ -208,10 +212,7 @@ async def test_release_reopens_the_items_of_a_run_that_ended(monkeypatch):
     assert params["claimed_by_run_id"] is None
     notes = params["claim_notes"]
     assert notes[0] == earlier[0]
-    assert notes[1]["text"] == (
-        f"released: run {run_id} ended cancelled at 2026-10-31T06:33:00Z, "
-        "progress trail kept"
-    )
+    assert notes[1]["text"] == (f"released: run {run_id} ended cancelled at 2026-10-31T06:33:00Z, progress trail kept")
     # The item's own trail is never written by the release.
     for untouched in ("description", "payload", "result", "correlation_key", "title"):
         assert untouched not in params
@@ -220,12 +221,14 @@ async def test_release_reopens_the_items_of_a_run_that_ended(monkeypatch):
 @pytest.mark.asyncio
 async def test_release_names_a_run_that_is_no_longer_recorded(monkeypatch):
     item_id, run_id = uuid.uuid4(), uuid.uuid4()
-    session = _Session([
-        _Result(rows=[(item_id, run_id, None)]),
-        _Result(rows=[]),  # not an assignment run
-        _Result(rows=[]),  # nor a background task: purged
-        _Result(rowcount=1),
-    ])
+    session = _Session(
+        [
+            _Result(rows=[(item_id, run_id, None)]),
+            _Result(rows=[]),  # not an assignment run
+            _Result(rows=[]),  # nor a background task: purged
+            _Result(rowcount=1),
+        ]
+    )
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
     assert await wi_service.release_ended_run_claims() == 1
@@ -252,11 +255,13 @@ async def test_release_only_touches_items_still_held(monkeypatch):
 async def test_release_counts_only_the_rows_it_wrote(monkeypatch):
     """Completed or taken over between the read and the write: not counted."""
     item_id, run_id = uuid.uuid4(), uuid.uuid4()
-    session = _Session([
-        _Result(rows=[(item_id, run_id, None)]),
-        _Result(rows=[(run_id, "failed", None)]),
-        _Result(rowcount=0),
-    ])
+    session = _Session(
+        [
+            _Result(rows=[(item_id, run_id, None)]),
+            _Result(rows=[(run_id, "failed", None)]),
+            _Result(rowcount=0),
+        ]
+    )
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
     assert await wi_service.release_ended_run_claims() == 0
 
@@ -287,8 +292,11 @@ async def test_a_claim_takes_over_an_item_whose_run_ended(monkeypatch):
     agent = uuid.uuid4()
 
     out = await wi_service.claim_work_item(
-        str(item.id), agent_id=str(agent), user_id=str(item.user_id),
-        writer=PERSONAL_AGENT, run_id=str(new_run),
+        str(item.id),
+        agent_id=str(agent),
+        user_id=str(item.user_id),
+        writer=PERSONAL_AGENT,
+        run_id=str(new_run),
     )
     assert out["claimed"] is True and out["taken_over"] is True
     take = session.statements[3]
@@ -316,8 +324,11 @@ async def test_a_claim_on_an_item_held_by_a_live_run_is_refused(monkeypatch):
     monkeypatch.setattr(wi_service, "get_work_item", _passthrough)
 
     out = await wi_service.claim_work_item(
-        str(item.id), agent_id=str(uuid.uuid4()), user_id=str(item.user_id),
-        writer=PERSONAL_AGENT, run_id=str(uuid.uuid4()),
+        str(item.id),
+        agent_id=str(uuid.uuid4()),
+        user_id=str(item.user_id),
+        writer=PERSONAL_AGENT,
+        run_id=str(uuid.uuid4()),
     )
     assert out["claimed"] is False
     assert len(session.statements) == 3  # no take-over write
@@ -336,8 +347,11 @@ async def test_a_recent_claim_held_outside_any_run_is_refused(monkeypatch):
     monkeypatch.setattr(wi_service, "get_work_item", _passthrough)
 
     out = await wi_service.claim_work_item(
-        str(item.id), agent_id=str(uuid.uuid4()), user_id=str(item.user_id),
-        writer=PERSONAL_AGENT, run_id=str(uuid.uuid4()),
+        str(item.id),
+        agent_id=str(uuid.uuid4()),
+        user_id=str(item.user_id),
+        writer=PERSONAL_AGENT,
+        run_id=str(uuid.uuid4()),
     )
     assert out["claimed"] is False
     take = _sql(session.statements[2])
@@ -355,8 +369,11 @@ async def test_a_claim_takes_over_a_legacy_claim_no_live_run_holds(monkeypatch):
     agent = uuid.uuid4()
 
     out = await wi_service.claim_work_item(
-        str(item.id), agent_id=str(agent), user_id=str(item.user_id),
-        writer=PERSONAL_AGENT, run_id=str(new_run),
+        str(item.id),
+        agent_id=str(agent),
+        user_id=str(item.user_id),
+        writer=PERSONAL_AGENT,
+        run_id=str(new_run),
     )
     assert out["claimed"] is True and out["taken_over"] is True
     take = session.statements[2]
@@ -380,8 +397,11 @@ async def test_a_finished_item_is_never_taken_over(monkeypatch):
     monkeypatch.setattr(wi_service, "get_work_item", _passthrough)
 
     out = await wi_service.claim_work_item(
-        str(item.id), agent_id=str(uuid.uuid4()), user_id=str(item.user_id),
-        writer=PERSONAL_AGENT, run_id=str(uuid.uuid4()),
+        str(item.id),
+        agent_id=str(uuid.uuid4()),
+        user_id=str(item.user_id),
+        writer=PERSONAL_AGENT,
+        run_id=str(uuid.uuid4()),
     )
     assert out["claimed"] is False and item.status == "done"
 
@@ -394,8 +414,11 @@ async def test_the_holding_run_claiming_again_is_answered_claimed(monkeypatch):
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
     out = await wi_service.claim_work_item(
-        str(item.id), agent_id=str(item.claimed_by_agent_id), user_id=str(item.user_id),
-        writer=PERSONAL_AGENT, run_id=item.claimed_by_run_id,
+        str(item.id),
+        agent_id=str(item.claimed_by_agent_id),
+        user_id=str(item.user_id),
+        writer=PERSONAL_AGENT,
+        run_id=item.claimed_by_run_id,
     )
     assert out["claimed"] is True and out["taken_over"] is False
     assert len(session.statements) == 1
@@ -410,8 +433,11 @@ async def test_a_fresh_claim_records_its_run(monkeypatch):
     monkeypatch.setattr(wi_service, "get_work_item", _passthrough)
 
     out = await wi_service.claim_work_item(
-        str(item.id), agent_id=str(uuid.uuid4()), user_id=str(item.user_id),
-        writer=PERSONAL_AGENT, run_id=str(run),
+        str(item.id),
+        agent_id=str(uuid.uuid4()),
+        user_id=str(item.user_id),
+        writer=PERSONAL_AGENT,
+        run_id=str(run),
     )
     assert out == {"claimed": True, "taken_over": False, "work_item": {"id": str(item.id)}}
     assert _params(session.statements[1])["claimed_by_run_id"] == run
@@ -428,10 +454,12 @@ def _grace_cutoffs(statement) -> list[datetime]:
 async def test_release_reopens_a_legacy_claim_no_live_run_holds(monkeypatch):
     item_id, agent = uuid.uuid4(), uuid.uuid4()
     earlier = [{"at": "2026-10-30T10:00:00+00:00", "text": "an older note"}]
-    session = _Session([
-        _Result(rows=[(item_id, agent, earlier)]),  # orphaned legacy claims
-        _Result(rowcount=1),  # the release
-    ])
+    session = _Session(
+        [
+            _Result(rows=[(item_id, agent, earlier)]),  # orphaned legacy claims
+            _Result(rowcount=1),  # the release
+        ]
+    )
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
     before = datetime.now(UTC)
 
@@ -449,9 +477,7 @@ async def test_release_reopens_a_legacy_claim_no_live_run_holds(monkeypatch):
     assert "coalesce(work_items.claimed_by_agent_id, work_items.owner_agent_id)" in select_sql
     # Quiet for the grace: a chat turn still working keeps its item.
     cutoffs = _grace_cutoffs(session.statements[0])
-    assert any(
-        abs((before - wi_service.RUNLESS_CLAIM_GRACE) - c) < timedelta(seconds=5) for c in cutoffs
-    )
+    assert any(abs((before - wi_service.RUNLESS_CLAIM_GRACE) - c) < timedelta(seconds=5) for c in cutoffs)
 
     release = session.statements[1]
     sql, params = _sql(release), _params(release)
@@ -499,8 +525,11 @@ async def test_an_open_item_with_a_stale_claim_is_claimed(monkeypatch):
     monkeypatch.setattr(wi_service, "get_work_item", _passthrough)
 
     out = await wi_service.claim_work_item(
-        str(item.id), agent_id=str(uuid.uuid4()), user_id=str(item.user_id),
-        writer=PERSONAL_AGENT, run_id=str(run),
+        str(item.id),
+        agent_id=str(uuid.uuid4()),
+        user_id=str(item.user_id),
+        writer=PERSONAL_AGENT,
+        run_id=str(run),
     )
     assert out["claimed"] is True and out["taken_over"] is False
     flip = _sql(session.statements[1])
@@ -524,9 +553,7 @@ async def test_setting_an_item_back_to_open_drops_its_claim(monkeypatch):
     monkeypatch.setattr(wi_service, "_workspace_tiers", _tiers)
     monkeypatch.setattr(wi_service, "_gate_write", _gate)
 
-    await wi_service.update_work_item(
-        str(item.id), user_id=str(item.user_id), status="open", writer=PERSONAL_AGENT
-    )
+    await wi_service.update_work_item(str(item.id), user_id=str(item.user_id), status="open", writer=PERSONAL_AGENT)
     assert item.status == "open"
     assert item.claimed_by_agent_id is None
     assert item.claimed_by_run_id is None and item.claimed_at is None
@@ -585,8 +612,12 @@ async def test_an_agent_cannot_requeue_an_item_a_live_run_of_another_holds(monke
 
     with pytest.raises(ValueError, match=f"held by run {held_by}"):
         await wi_service.update_work_item(
-            str(item.id), user_id=str(item.user_id), status="open", note="set open",
-            writer=PERSONAL_AGENT, writer_run_ids=(uuid.uuid4(),),
+            str(item.id),
+            user_id=str(item.user_id),
+            status="open",
+            note="set open",
+            writer=PERSONAL_AGENT,
+            writer_run_ids=(uuid.uuid4(),),
         )
     assert item.status == "claimed" and item.claimed_by_run_id == held_by
     assert not session.committed
@@ -604,8 +635,11 @@ async def test_requeue_goes_through_for_its_own_run_or_an_ended_holder(monkeypat
     _requeue_world(monkeypatch, item, holder_status)
 
     await wi_service.update_work_item(
-        str(item.id), user_id=str(item.user_id), status="open",
-        writer=PERSONAL_AGENT, writer_run_ids=writer_runs,
+        str(item.id),
+        user_id=str(item.user_id),
+        status="open",
+        writer=PERSONAL_AGENT,
+        writer_run_ids=writer_runs,
     )
     assert item.status == "open" and item.claimed_by_run_id is None
 
@@ -616,9 +650,7 @@ async def test_a_write_with_no_run_still_requeues_a_held_item(monkeypatch):
     item = _item(status="in_progress")
     _requeue_world(monkeypatch, item, "running")
 
-    await wi_service.update_work_item(
-        str(item.id), user_id=str(item.user_id), status="open", writer=PERSONAL_AGENT
-    )
+    await wi_service.update_work_item(str(item.id), user_id=str(item.user_id), status="open", writer=PERSONAL_AGENT)
     assert item.status == "open" and item.claimed_by_run_id is None
 
 
@@ -648,7 +680,9 @@ async def test_the_claim_tool_passes_its_run(monkeypatch):
     monkeypatch.setattr(wi_service, "claim_work_item", _claim)
     run = uuid.uuid4()
     _, executor = build_work_item_tools(
-        SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()),
+        SimpleNamespace(),
+        str(uuid.uuid4()),
+        str(uuid.uuid4()),
         origin=WorkItemOrigin(run_id=run),
     )
     out = await executor.execute_tool(

@@ -491,13 +491,7 @@ async def list_presentations(
         conversation_id=conversation_id,
     )
     total = (await db.execute(select(func.count()).select_from(Presentation).where(*where))).scalar_one()
-    result = await db.execute(
-        select(Presentation)
-        .where(*where)
-        .order_by(*order_by)
-        .offset(offset)
-        .limit(limit)
-    )
+    result = await db.execute(select(Presentation).where(*where).order_by(*order_by).offset(offset).limit(limit))
     decks = list(result.scalars().all())
     # One batch for owners AND last editors, one for open review threads, one
     # for the templates the decks wear — the card shows all of it
@@ -819,9 +813,7 @@ async def update_presentation(
         grows_deck = len(merged.get("slides") or []) > len(stored_slides)
         slide_cap = DEFAULT_SLIDE_CAP
         if effective_template is not None and (needs_facts or grows_deck):
-            loaded = await load_visible_template_facts(
-                db, effective_template, user_id=user.id, is_admin=user.is_admin
-            )
+            loaded = await load_visible_template_facts(db, effective_template, user_id=user.id, is_admin=user.is_admin)
             if loaded is not None:
                 slide_cap = loaded.slide_cap
             if needs_facts:
@@ -888,7 +880,9 @@ async def update_presentation(
                         ),
                     )
             if offending and relink_template:
-                merged["slides"] = [dict(slide) if isinstance(slide, dict) else slide for slide in merged.get("slides") or []]
+                merged["slides"] = [
+                    dict(slide) if isinstance(slide, dict) else slide for slide in merged.get("slides") or []
+                ]
                 fit_slide_themes_to_schemes(merged, facts.supported_schemes)
         if relink_template or slides_carry_template_heroes:
             # The covers' heroes, by the slide-theme rule above: a
@@ -1138,9 +1132,7 @@ async def enable_presentation_public_link(
     presentation, _group_ids = await _load_manageable(db, user, presentation_id, action="share")
     if not public_links_enabled():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PUBLIC_LINKS_OFF_DETAIL)
-    change = await enable_public_link(
-        db, presentation.id, actor_id=user.id, regenerate=bool(body and body.regenerate)
-    )
+    change = await enable_public_link(db, presentation.id, actor_id=user.id, regenerate=bool(body and body.regenerate))
     if change.changed:
         await log_audit(
             db,
@@ -1475,7 +1467,9 @@ async def _load_comment_for_write(
     presentation, _group_ids, tier = await _load_visible(db, user, presentation_id)
     # Row-locked until this request's commit: two resolves racing on one
     # thread stamp it once (the second reads it resolved and changes nothing).
-    comment = await get_comment(db, presentation.id, parse_path_id(comment_id, not_found_detail="Comment not found"), for_update=True)
+    comment = await get_comment(
+        db, presentation.id, parse_path_id(comment_id, not_found_detail="Comment not found"), for_update=True
+    )
     if comment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
     if not can_manage_comment(comment, user_id=user.id, permission=tier):

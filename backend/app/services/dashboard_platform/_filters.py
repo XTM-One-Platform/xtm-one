@@ -84,7 +84,9 @@ def _check_value(value: object, where: str, *, style: Style, operators: frozense
         out: dict = {
             "key": check_key(value.get("key"), f"{where}.key"),
             "values": [
-                _check_value(v, f"{where}.values[{i}]", style=style, operators=operators, depth=depth + 1, budget=budget)
+                _check_value(
+                    v, f"{where}.values[{i}]", style=style, operators=operators, depth=depth + 1, budget=budget
+                )
                 for i, v in enumerate(inner)
             ],
         }
@@ -150,7 +152,9 @@ def check_filter_group(
             key = check_key(raw_key, f"{at}.key")
         operator = item.get("operator", "eq")
         if operator not in operators:
-            raise NativeError(f"{at}.operator '{operator!s:.40}' is not allowed; use one of: {', '.join(sorted(operators))}.")
+            raise NativeError(
+                f"{at}.operator '{operator!s:.40}' is not allowed; use one of: {', '.join(sorted(operators))}."
+            )
         filter_mode = item.get("mode", "or")
         if filter_mode not in ("and", "or"):
             raise NativeError(f"{at}.mode must be 'and' or 'or'.")
@@ -176,7 +180,12 @@ def check_filter_group(
             raise NativeError(f"{where}.filterGroups must be a list.")
         out["filterGroups"] = [
             check_filter_group(
-                g, style=style, operators=operators, where=f"{where}.filterGroups[{i}]", _depth=_depth + 1, _budget=budget
+                g,
+                style=style,
+                operators=operators,
+                where=f"{where}.filterGroups[{i}]",
+                _depth=_depth + 1,
+                _budget=budget,
             )
             for i, g in enumerate(groups)
         ]

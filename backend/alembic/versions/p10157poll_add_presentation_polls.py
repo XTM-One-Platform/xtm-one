@@ -66,8 +66,7 @@ def upgrade() -> None:
     set_lock_timeout(conn)
     conn.execute(
         sa.text(
-            "CREATE INDEX IF NOT EXISTS ix_presentation_polls_presentation_id "
-            "ON presentation_polls (presentation_id)"
+            "CREATE INDEX IF NOT EXISTS ix_presentation_polls_presentation_id ON presentation_polls (presentation_id)"
         )
     )
     if not _table_exists(conn, "presentation_poll_votes"):
@@ -89,9 +88,7 @@ def upgrade() -> None:
         )
     set_lock_timeout(conn)
     conn.execute(
-        sa.text(
-            "CREATE INDEX IF NOT EXISTS ix_presentation_poll_votes_poll_id ON presentation_poll_votes (poll_id)"
-        )
+        sa.text("CREATE INDEX IF NOT EXISTS ix_presentation_poll_votes_poll_id ON presentation_poll_votes (poll_id)")
     )
 
 

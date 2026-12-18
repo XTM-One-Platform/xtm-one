@@ -46,9 +46,7 @@ def test_boot_delegates_instead_of_inlining():
 
     source = inspect.getsource(main)
     assert "provision_builtin_content()" in source
-    assert not _calls(source), (
-        f"main.py calls AI seed steps directly again: {_calls(source)}"
-    )
+    assert not _calls(source), f"main.py calls AI seed steps directly again: {_calls(source)}"
 
 
 def test_boot_skips_provisioning_when_ai_is_disabled():
@@ -75,8 +73,7 @@ def test_non_ai_boot_steps_are_not_skipped():
 
     between = source[guard:admin]
     assert "\n        return\n" not in between, (
-        "an early return here skips the admin upsert too — a fresh "
-        "AI-disabled install would have no admin user"
+        "an early return here skips the admin upsert too — a fresh AI-disabled install would have no admin user"
     )
 
 

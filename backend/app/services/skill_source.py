@@ -170,9 +170,7 @@ class SkillCredentialError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _split_ref_and_path(
-    segments: list[str], *, known_ref: str | None = None
-) -> tuple[str | None, str]:
+def _split_ref_and_path(segments: list[str], *, known_ref: str | None = None) -> tuple[str | None, str]:
     """Split ``[ref..., path...]`` segments into ``(ref, path)``.
 
     GitHub URLs are inherently ambiguous here: in
@@ -208,9 +206,7 @@ def _split_ref_and_path(
     return segments[0], "/".join(segments[1:])
 
 
-def parse_github_skill_url(
-    url: str | None, *, ref_override: str | None = None
-) -> GitHubSkillSource | None:
+def parse_github_skill_url(url: str | None, *, ref_override: str | None = None) -> GitHubSkillSource | None:
     """Parse *url* into a :class:`GitHubSkillSource`, or ``None``.
 
     Recognises every shape a user realistically pastes into the skill URL
@@ -296,10 +292,7 @@ def contents_api_url(source: GitHubSkillSource, *, ref: str | None = None) -> st
 
 def repo_api_url(source: GitHubSkillSource) -> str:
     """Build the GitHub repository-metadata URL for *source*."""
-    return (
-        f"{GITHUB_API}/repos/{quote(source.owner, safe='')}"
-        f"/{quote(source.repo, safe='')}"
-    )
+    return f"{GITHUB_API}/repos/{quote(source.owner, safe='')}/{quote(source.repo, safe='')}"
 
 
 def github_auth_headers(token: str) -> dict[str, str]:
@@ -329,9 +322,7 @@ def github_auth_headers(token: str) -> dict[str, str]:
 FailureKind = str
 
 
-def classify_github_failure(
-    status_code: int, headers: Mapping[str, str] | None = None
-) -> FailureKind:
+def classify_github_failure(status_code: int, headers: Mapping[str, str] | None = None) -> FailureKind:
     """Classify an HTTP failure status from a skill fetch.
 
     GitHub answers a spent rate limit with **403** (not only 429), and marks it
@@ -358,9 +349,7 @@ def classify_github_failure(
     return "client"
 
 
-async def diagnose_not_found(
-    client: Any, source: GitHubSkillSource, headers: Mapping[str, str]
-) -> FailureKind:
+async def diagnose_not_found(client: Any, source: GitHubSkillSource, headers: Mapping[str, str]) -> FailureKind:
     """Decide whether a 404 on an authenticated fetch is auth- or path-related.
 
     GitHub hides resources a credential cannot see behind 404 rather than 403,
@@ -432,8 +421,7 @@ async def resolve_skill_credential(
     integration = result.scalar_one_or_none()
     if integration is None:
         raise SkillCredentialError(
-            f"The GitHub integration bound to this {subject} no longer exists. "
-            f"Attach another one {rebind_hint}."
+            f"The GitHub integration bound to this {subject} no longer exists. Attach another one {rebind_hint}."
         )
     if integration.provider != GITHUB_SKILL_PROVIDER:
         raise SkillCredentialError(
@@ -718,9 +706,7 @@ async def fetch_skill_content(
     return raw, meta
 
 
-def _raise_github_fetch_error(
-    resp: httpx.Response, credential: SkillCredential | None
-) -> None:
+def _raise_github_fetch_error(resp: httpx.Response, credential: SkillCredential | None) -> None:
     """Turn a failed authenticated GitHub read into an actionable 4xx.
 
     The point of validating at create/update time is that the operator learns

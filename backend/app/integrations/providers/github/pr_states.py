@@ -93,11 +93,7 @@ def build_query(numbers: list[int]) -> str:
     """One GraphQL document reading *numbers* as aliases ``pr<N>``."""
     fields = "\n".join(f"    pr{n}: pullRequest(number: {n}) {{{_PR_FIELDS}    }}" for n in numbers)
     return (
-        "query($owner: String!, $name: String!) {\n"
-        "  repository(owner: $owner, name: $name) {\n"
-        f"{fields}\n"
-        "  }\n"
-        "}\n"
+        f"query($owner: String!, $name: String!) {{\n  repository(owner: $owner, name: $name) {{\n{fields}\n  }}\n}}\n"
     )
 
 
@@ -301,7 +297,10 @@ def register(
             results = await asyncio.gather(
                 *(
                     _common.gh_graphql(
-                        client, headers, build_query(batch), {"owner": owner, "name": name},
+                        client,
+                        headers,
+                        build_query(batch),
+                        {"owner": owner, "name": name},
                         action=f"read the state of {len(batch)} pull request(s) of {repo}",
                     )
                     for batch in batches
@@ -341,9 +340,7 @@ def register(
                 and node.get("headRefOid")
                 and rollup_counts(node)["failed"]
             ]
-            reads = await asyncio.gather(
-                *(checks.read_ci(client, headers, owner, name, sha) for _n, sha in suspect)
-            )
+            reads = await asyncio.gather(*(checks.read_ci(client, headers, owner, name, sha) for _n, sha in suspect))
             latest: dict[int, dict[str, int] | str] = {}
             for (number, _sha), (runs, statuses, _truncated, err) in zip(suspect, reads, strict=True):
                 latest[number] = err if err else latest_counts(runs, statuses)

@@ -102,7 +102,10 @@ def _files_as_the_conversation_holds_them(monkeypatch) -> list[str]:
 
 def _named_checks() -> dict:
     """A render's checks naming six files: an insert's three crops and its residual side, two findings' frames."""
-    crops = [{"frame": n, "at": n / 30, "word": word, "file_id": str(uuid.uuid4())} for n, word in ((7, "first"), (15, "middle"), (23, "last"))]
+    crops = [
+        {"frame": n, "at": n / 30, "word": word, "file_id": str(uuid.uuid4())}
+        for n, word in ((7, "first"), (15, "middle"), (23, "last"))
+    ]
     report = {
         "key": KEY,
         "label": "Scene s1: its screen insert 0",
@@ -114,9 +117,25 @@ def _named_checks() -> dict:
         "crops": crops,
     }
     findings = [
-        render_checks.Finding(render_checks.INSERT_RESIDUAL_KEY, 0.5, 0.8, "s1", "residual key at t=0:00.50", data={"frame_file_id": str(uuid.uuid4())}),
-        render_checks.Finding(render_checks.INSERT_HALO, 0.6, 0.9, "s1", "insert halo at t=0:00.60", data={"frame_file_id": str(uuid.uuid4())}),
-        render_checks.Finding(render_checks.FROZEN, 0.1, 0.9, "s1", "the picture is frozen for 0.8 s", render_checks.WARN),
+        render_checks.Finding(
+            render_checks.INSERT_RESIDUAL_KEY,
+            0.5,
+            0.8,
+            "s1",
+            "residual key at t=0:00.50",
+            data={"frame_file_id": str(uuid.uuid4())},
+        ),
+        render_checks.Finding(
+            render_checks.INSERT_HALO,
+            0.6,
+            0.9,
+            "s1",
+            "insert halo at t=0:00.60",
+            data={"frame_file_id": str(uuid.uuid4())},
+        ),
+        render_checks.Finding(
+            render_checks.FROZEN, 0.1, 0.9, "s1", "the picture is frozen for 0.8 s", render_checks.WARN
+        ),
     ]
     return render_checks.Checks(inserts=[report], findings=findings).as_dict()
 
@@ -156,7 +175,10 @@ def _crowded_checks(inserts: int = 5) -> dict:
     reports, findings = [], []
     for index in range(inserts):
         key = f"insert/s1.{index}"
-        crops = [{"frame": n, "at": n / 30, "word": word, "file_id": f"crop-{index}-{word}"} for n, word in ((7, "first"), (15, "middle"), (23, "last"))]
+        crops = [
+            {"frame": n, "at": n / 30, "word": word, "file_id": f"crop-{index}-{word}"}
+            for n, word in ((7, "first"), (15, "middle"), (23, "last"))
+        ]
         reports.append(
             {
                 "key": key,
@@ -178,7 +200,9 @@ def _crowded_checks(inserts: int = 5) -> dict:
             )
         ):
             data = {"insert": key, "frame_file_id": f"proof-{index}-{n}"}
-            findings.append(render_checks.Finding(kind, 0.1 * n + index, None, "s1", f"{kind} at t=0:0{index}", severity, data))
+            findings.append(
+                render_checks.Finding(kind, 0.1 * n + index, None, "s1", f"{kind} at t=0:0{index}", severity, data)
+            )
     return render_checks.Checks(inserts=reports, findings=findings).as_dict()
 
 
@@ -190,7 +214,11 @@ def test_a_crowded_render_attaches_its_worst_evidence_first_and_links_the_rest(m
     assert len(render_checks.frame_file_ids(checks)) == 40
     row = _row(checks, (1280, 720), scene_id="s1")
     (_defs, executor), project = _tools(monkeypatch, row)
-    result = asyncio.run(executor.execute_tool(ToolCall(id="p1", name="render_video_scene", arguments={"video_id": str(project.id), "scene": "s1"})))
+    result = asyncio.run(
+        executor.execute_tool(
+            ToolCall(id="p1", name="render_video_scene", arguments={"video_id": str(project.id), "scene": "s1"})
+        )
+    )
     attached = [ref.file_id for ref in result.files or []]
     # Its three frames, then per insert the frame of its worst finding (the earliest failing one) and its crops.
     assert len(attached) == render_checks.ATTACHED_EVIDENCE == 12
@@ -250,7 +278,9 @@ def _static(frames: list[np.ndarray], picture: Image.Image) -> list:
     surface = screen_insert.Surface.of(frames[0], [(x * W, y * H) for x, y in insert.quad])
     state = screen_insert.Matting()
     return [
-        screen_insert.compose(insert, picture, (W, H), n, footage=frame, surface=surface, fill=fill, state=state, window_frame=n)
+        screen_insert.compose(
+            insert, picture, (W, H), n, footage=frame, surface=surface, fill=fill, state=state, window_frame=n
+        )
         for n, frame in enumerate(frames)
     ]
 
@@ -291,7 +321,9 @@ def test_a_halo_past_the_bezel_and_a_cat_in_front_pass_and_the_halo_is_taken_out
     for x, y in ((x0 - reach, 265), (x1 + reach, 265), (480, y0 - reach), (520, y1 + reach)):
         assert _green_excess(_at(layers[-1], x, y)) < 30, (x, y, _at(layers[-1], x, y))
     despilled = report["despilled"]
-    assert despilled["share"] > 0 and despilled["frames"] == FRAMES and set(despilled["sides"]) == set(screen_insert.SIDES)
+    assert (
+        despilled["share"] > 0 and despilled["frames"] == FRAMES and set(despilled["sides"]) == set(screen_insert.SIDES)
+    )
     [line] = render_checks.insert_lines(render_checks.Checks(inserts=[report]).as_dict())
     # What its key took out of the margin is by design, said with the key it comes from - never a finding.
     assert "by design (its key): the footage's key colour taken out of the margin past the quad" in line
@@ -406,7 +438,13 @@ def _locked_off(*, line: bool) -> np.ndarray:
 
 def _unkeyed(frames: list[np.ndarray]) -> list:
     quad = _quad(*PANEL)
-    insert = InsertSource("p.png", "image", quad, footage=Footage("f", "video", FPS, "clip/s1"), box=tuple(screen_insert.grown_box(quad, W / H)))
+    insert = InsertSource(
+        "p.png",
+        "image",
+        quad,
+        footage=Footage("f", "video", FPS, "clip/s1"),
+        box=tuple(screen_insert.grown_box(quad, W / H)),
+    )
     surface = screen_insert.Surface.of(frames[0], [(x * W, y * H) for x, y in quad])
     state = screen_insert.Matting()
     picture = _ui(400, 300)
@@ -454,14 +492,21 @@ def test_a_real_bezel_step_is_never_hidden_while_the_prior_settles():
     placed = {KEY: insert_checks.Placed(KEY, "s1", "Scene s1: its screen insert 0", 0.0, 260 / FPS)}
 
     def audited(found: float | None) -> dict:
-        frames = {str(n): {"alignment": 0.001, "refined": [[0.3, 0.2], [0.7, 0.2], [0.7, 0.8], [0.3, 0.8]]} for n in range(260)}
+        frames = {
+            str(n): {"alignment": 0.001, "refined": [[0.3, 0.2], [0.7, 0.2], [0.7, 0.8], [0.3, 0.8]]}
+            for n in range(260)
+        }
         for n in range(100, 105):
             # The prior held the bezel of the frames before: the drawn quad's error reads small, the step's does not.
             frames[str(n)].update({"held": True, "alignment_found": found})
         return {KEY: {"frames": frames, "evidence": {}}}
 
     [(finding, _proof)] = insert_checks.findings(audited(0.016), placed, fps=FPS)
-    assert finding.kind == render_checks.INSERT_ALIGNMENT and finding.data["frames"] == 5 and finding.data["worst"] == 0.016
+    assert (
+        finding.kind == render_checks.INSERT_ALIGNMENT
+        and finding.data["frames"] == 5
+        and finding.data["worst"] == 0.016
+    )
     assert insert_checks.findings(audited(None), placed, fps=FPS) == []
 
 
@@ -539,7 +584,9 @@ def _take() -> list[bytes]:
     def copy(picture: np.ndarray) -> np.ndarray:
         return np.clip(np.round(picture.reshape(COPY_H, OVER, COPY_W, OVER).mean(axis=(1, 3))), 0, 255).astype(np.uint8)
 
-    moving = [copy(wall + 10.0 * (((xs - 60 - n * step) ** 2 + (ys - size[0] / 2) ** 2) <= radius**2)) for n in range(240)]
+    moving = [
+        copy(wall + 10.0 * (((xs - 60 - n * step) ** 2 + (ys - size[0] / 2) ** 2) <= radius**2)) for n in range(240)
+    ]
     still = copy(wall)
     fade = [np.clip(np.round((1 - a) * moving[-1] + a * still), 0, 255).astype(np.uint8) for a in np.linspace(0, 1, 30)]
     return [frame.tobytes() for frame in [*moving, *fade, *([still] * 9)]]
@@ -549,7 +596,14 @@ DOCUMENT = {
     "duration": 9.3,
     "scenes": [
         {"id": "corridor", "type": "clip", "start": 0.0, "end": 9.0},
-        {"id": "still", "type": "image", "motion": "ken_burns", "start": 8.0, "end": 9.3, "transition_in": {"type": "crossfade", "duration": 1.0}},
+        {
+            "id": "still",
+            "type": "image",
+            "motion": "ken_burns",
+            "start": 8.0,
+            "end": 9.3,
+            "transition_in": {"type": "crossfade", "duration": 1.0},
+        },
     ],
 }
 
@@ -607,7 +661,9 @@ def test_on_encoded_footage_a_moving_subject_is_never_frozen_and_the_frame_it_ho
         names.append((n / fps, f"f{n:03d}.png"))
     out = str(tmp_path / "take.mp4")
     asyncio.run(
-        encoder.frames_to_mezzanine(names, end_time=96 / fps, out_path=out, fps=fps, crf=23, preset="veryfast", workdir=str(tmp_path))
+        encoder.frames_to_mezzanine(
+            names, end_time=96 / fps, out_path=out, fps=fps, crf=23, preset="veryfast", workdir=str(tmp_path)
+        )
     )
     document = {"duration": 4.0, "scenes": [{"id": "take", "type": "clip", "start": 0.0, "end": 4.0}]}
     check = asyncio.run(frame_freeze.check_frames(out, document=document, width=size[0], height=size[1], fps=fps))

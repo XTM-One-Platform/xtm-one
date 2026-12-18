@@ -72,9 +72,7 @@ async def test_defender_delegated_graph_tool_uses_graph_scope(monkeypatch):
     executor = CallableToolExecutor()
     defender_build_tools(token="__oauth__", executor=executor, token_acquirer=acquirer)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c1", name="list_defender_incidents", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c1", name="list_defender_incidents", arguments={}))
 
     assert not result.is_error
     assert acquirer.scopes == [_GRAPH_SCOPE]
@@ -84,6 +82,7 @@ async def test_defender_delegated_graph_tool_uses_graph_scope(monkeypatch):
 async def test_defender_delegated_mde_tool_uses_mde_scope(monkeypatch):
     """An MDE-backed Defender tool redeems the refresh token for the Defender for
     Endpoint audience."""
+
     async def _machine_responder(_client, _method, _url, _provider, _op, **_kwargs):
         return _StubResponse({"id": "m1", "computerDnsName": "host"}), None
 
@@ -93,9 +92,7 @@ async def test_defender_delegated_mde_tool_uses_mde_scope(monkeypatch):
     executor = CallableToolExecutor()
     defender_build_tools(token="__oauth__", executor=executor, token_acquirer=acquirer)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c2", name="get_defender_machine", arguments={"machine_id": "m1"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c2", name="get_defender_machine", arguments={"machine_id": "m1"}))
 
     assert not result.is_error
     assert acquirer.scopes == [_MDE_SCOPE]
@@ -109,13 +106,9 @@ async def test_sentinel_delegated_uses_management_scope(monkeypatch):
     acquirer = _ScopeRecordingAcquirer()
 
     executor = CallableToolExecutor()
-    sentinel_build_tools(
-        token="sub-123||rg-soc||ws-prod", executor=executor, token_acquirer=acquirer
-    )
+    sentinel_build_tools(token="sub-123||rg-soc||ws-prod", executor=executor, token_acquirer=acquirer)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c3", name="list_sentinel_incidents", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c3", name="list_sentinel_incidents", arguments={}))
 
     assert not result.is_error
     assert acquirer.scopes == [_MGMT_SCOPE]
@@ -143,9 +136,7 @@ async def test_sentinel_delegated_kql_uses_management_then_log_analytics_scope(
     acquirer = _ScopeRecordingAcquirer()
 
     executor = CallableToolExecutor()
-    sentinel_build_tools(
-        token="sub-123||rg-soc||ws-prod", executor=executor, token_acquirer=acquirer
-    )
+    sentinel_build_tools(token="sub-123||rg-soc||ws-prod", executor=executor, token_acquirer=acquirer)
 
     result = await executor.execute_tool(
         ToolCall(
@@ -173,13 +164,9 @@ async def test_sentinel_apponly_path_uses_client_credentials(monkeypatch):
     monkeypatch.setattr(sn, "safe_request", _empty_value_responder())
 
     executor = CallableToolExecutor()
-    sentinel_build_tools(
-        token="tenant||client||secret||sub||rg||ws", executor=executor
-    )
+    sentinel_build_tools(token="tenant||client||secret||sub||rg||ws", executor=executor)
 
-    result = await executor.execute_tool(
-        ToolCall(id="c4", name="list_sentinel_incidents", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c4", name="list_sentinel_incidents", arguments={}))
 
     assert not result.is_error
     assert captured["creds"] == ("tenant", "client", "secret")
@@ -188,7 +175,5 @@ async def test_sentinel_apponly_path_uses_client_credentials(monkeypatch):
 def test_sentinel_delegated_missing_coordinates_yields_no_tools():
     """Delegated mode with incomplete workspace coordinates builds no tools."""
     executor = CallableToolExecutor()
-    tools = sentinel_build_tools(
-        token="sub-only", executor=executor, token_acquirer=_ScopeRecordingAcquirer()
-    )
+    tools = sentinel_build_tools(token="sub-only", executor=executor, token_acquirer=_ScopeRecordingAcquirer())
     assert tools == []

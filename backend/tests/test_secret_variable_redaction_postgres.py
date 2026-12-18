@@ -264,8 +264,11 @@ async def test_a_batched_core_insert_stores_markers_in_every_row():
         "secretvarbatch", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
     ) as db:
         owner = User(
-            id=uuid.uuid4(), email=f"owner-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x",
-            full_name="Owner", role="user",
+            id=uuid.uuid4(),
+            email=f"owner-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="x",
+            full_name="Owner",
+            role="user",
         )
         async with db.sessions() as seed:
             seed.add(owner)
@@ -276,7 +279,12 @@ async def test_a_batched_core_insert_stores_markers_in_every_row():
                 await core.execute(
                     insert(Activity).returning(Activity.id),
                     [
-                        {"user_id": owner.id, "activity_type": "notice", "title": "Run", "summary": f"echoed {SECRET} {n}"}
+                        {
+                            "user_id": owner.id,
+                            "activity_type": "notice",
+                            "title": "Run",
+                            "summary": f"echoed {SECRET} {n}",
+                        }
                         for n in range(3)
                     ],
                 )

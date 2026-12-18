@@ -133,7 +133,9 @@ async def _open(browser, platform: _Platform, *, product_sign_in: bool, token: s
         if path == f"{platform.root}/login":
             # The SPA sign-in page: signs the person in, then goes back to the page that sent them.
             script = "localStorage.setItem('copilot_token', 'fresh'); location.href = sessionStorage.getItem('mcp_oauth_return');"
-            return await r.fulfill(status=200, body=f"<!doctype html><script>{script}</script>", content_type="text/html")
+            return await r.fulfill(
+                status=200, body=f"<!doctype html><script>{script}</script>", content_type="text/html"
+            )
         if url.startswith(PRODUCT):
             return await r.fulfill(status=200, body="<!doctype html><title>product</title>", content_type="text/html")
         return await r.fulfill(status=404, body="")

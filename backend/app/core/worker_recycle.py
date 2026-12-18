@@ -149,8 +149,7 @@ class WorkerRecycler:
         worker_shutdown.note_shutdown(worker_shutdown.RECYCLE, f"{self.seen} requests")
         if verdict == IDLE:
             logger.warning(
-                "Web worker (pid %d) recycles now: %d requests served, no agent turn "
-                "runs in it",
+                "Web worker (pid %d) recycles now: %d requests served, no agent turn runs in it",
                 os.getpid(),
                 self.seen,
             )

@@ -91,11 +91,15 @@ async def test_the_ready_render_of_an_unchanged_revision_is_answered_and_force_r
             covered = await client.post(url, json={"quality": "high"})
             assert covered.status_code == 202, covered.text
             body = covered.json()
-            assert body["id"] == str(ready.id) and body["covered_from"] == project.revision and body["status"] == JOB_READY
+            assert (
+                body["id"] == str(ready.id) and body["covered_from"] == project.revision and body["status"] == JOB_READY
+            )
 
             async with scratch.sessions() as db:
                 renders = (await db.execute(select(func.count()).select_from(VideoRender))).scalar_one()
-                audits = (await db.execute(select(func.count()).select_from(AuditLog).where(AuditLog.action == "trigger"))).scalar_one()
+                audits = (
+                    await db.execute(select(func.count()).select_from(AuditLog).where(AuditLog.action == "trigger"))
+                ).scalar_one()
             assert (renders, audits) == (1, 0)
 
             forced = await client.post(url, json={"quality": "high", "force": True})

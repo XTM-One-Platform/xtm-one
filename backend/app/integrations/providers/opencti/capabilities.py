@@ -182,9 +182,7 @@ _CAPABILITIES_IN_DRAFT = (
 )
 
 
-def _audit_stream_requirement(
-    arguments: dict[str, Any], platform_version: tuple[int, int, int] | None
-) -> Requirement:
+def _audit_stream_requirement(arguments: dict[str, Any], platform_version: tuple[int, int, int] | None) -> Requirement:
     capability = _AUDIT_STREAM_CAPABILITY.get(_normalize_stream(arguments.get("stream")))
     if capability is None:
         return ()
@@ -218,9 +216,7 @@ def has_any_capability(held: Iterable[str], required: Iterable[str]) -> bool:
     held = list(held)
     if _BYPASS in held:
         return True
-    return any(
-        req != _BYPASS and any(req in name for name in held) for req in required
-    )
+    return any(req != _BYPASS and any(req in name for name in held) for req in required)
 
 
 def missing_capabilities(held: Iterable[str], requirement: Requirement) -> Requirement:
@@ -276,15 +272,12 @@ class CapabilityProbe:
                     about = data.get("about")
                 except Exception as exc:
                     logger.warning(
-                        "OpenCTI capability probe failed (%s); capability-gated "
-                        "tools run unchecked for this build",
+                        "OpenCTI capability probe failed (%s); capability-gated tools run unchecked for this build",
                         format_exception_message(exc),
                     )
                 else:
                     self.capabilities = capabilities
-                    self.version = _parse_version(
-                        about.get("version") if isinstance(about, dict) else None
-                    )
+                    self.version = _parse_version(about.get("version") if isinstance(about, dict) else None)
         return self.capabilities
 
     async def draft_capabilities(self) -> frozenset[str] | None:
@@ -315,9 +308,7 @@ class CapabilityProbe:
 
 
 def _describe(groups: Requirement) -> str:
-    return " and ".join(
-        group[0] if len(group) == 1 else f"one of {', '.join(group)}" for group in groups
-    )
+    return " and ".join(group[0] if len(group) == 1 else f"one of {', '.join(group)}" for group in groups)
 
 
 def _skipped_message(tool: str, missing: Requirement) -> str:
@@ -341,9 +332,7 @@ def _gated(
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
         held = await probe.load()
         if held is not None:
-            missing = missing_capabilities(
-                held, required_capabilities(tool, kwargs, probe.version)
-            )
+            missing = missing_capabilities(held, required_capabilities(tool, kwargs, probe.version))
             if missing and all(_draft_grantable(group) for group in missing):
                 # Whether this call runs in a draft (the request's, or the one
                 # open in the user's UI) is not known here, so a user whose
@@ -356,9 +345,7 @@ def _gated(
                     tool,
                     _describe(missing),
                 )
-                return ToolResult(
-                    tool_call_id="", content=_skipped_message(tool, missing), no_op=True
-                )
+                return ToolResult(tool_call_id="", content=_skipped_message(tool, missing), no_op=True)
         return await handler(*args, **kwargs)
 
     return wrapper
@@ -479,9 +466,7 @@ def attach_probe(headers: Any, base_url: str) -> Any:
     return headers
 
 
-def install_capability_gate(
-    executor: CallableToolExecutor, base_url: str, headers: Any
-) -> None:
+def install_capability_gate(executor: CallableToolExecutor, base_url: str, headers: Any) -> None:
     """Wrap the capability-gated tools registered on *executor*, and check
     every GraphQL document the run's tools send (:func:`unsent_reason`).
 

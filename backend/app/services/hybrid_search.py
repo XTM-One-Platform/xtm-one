@@ -145,12 +145,8 @@ async def hybrid_search_embeddings(
 
     if user_id:
         parsed_user_id = uuid.UUID(user_id)
-        static_where_clauses.append(
-            (Embedding.user_id == parsed_user_id) | (Embedding.user_id.is_(None))
-        )
-        probe_clauses.append(
-            (Embedding.user_id == parsed_user_id) | (Embedding.user_id.is_(None))
-        )
+        static_where_clauses.append((Embedding.user_id == parsed_user_id) | (Embedding.user_id.is_(None)))
+        probe_clauses.append((Embedding.user_id == parsed_user_id) | (Embedding.user_id.is_(None)))
 
     async def _run_query(
         *,
@@ -165,34 +161,24 @@ async def hybrid_search_embeddings(
         if expected_dimensions is not None:
             if include_legacy_nulls:
                 where_clauses.append(
-                    (Embedding.embedding_dimensions == expected_dimensions)
-                    | (Embedding.embedding_dimensions.is_(None))
+                    (Embedding.embedding_dimensions == expected_dimensions) | (Embedding.embedding_dimensions.is_(None))
                 )
             else:
-                where_clauses.append(
-                    Embedding.embedding_dimensions == expected_dimensions
-                )
+                where_clauses.append(Embedding.embedding_dimensions == expected_dimensions)
 
         if expected_model:
             if include_legacy_nulls:
                 where_clauses.append(
-                    (Embedding.embedding_model == expected_model)
-                    | (Embedding.embedding_model.is_(None))
+                    (Embedding.embedding_model == expected_model) | (Embedding.embedding_model.is_(None))
                 )
             else:
                 where_clauses.append(Embedding.embedding_model == expected_model)
 
-        vector_distance = ann_cosine_distance(
-            query_embedding, expected_dimensions, halfvec_ok=halfvec_ok
-        )
-        vector_similarity = (literal(1.0) - vector_distance).label(
-            "vector_similarity"
-        )
+        vector_distance = ann_cosine_distance(query_embedding, expected_dimensions, halfvec_ok=halfvec_ok)
+        vector_similarity = (literal(1.0) - vector_distance).label("vector_similarity")
         text_query = func.plainto_tsquery("english", query_text)
         text_vector = func.to_tsvector("english", Embedding.content)
-        text_relevance = func.ts_rank_cd(text_vector, text_query, 32).label(
-            "text_relevance"
-        )
+        text_relevance = func.ts_rank_cd(text_vector, text_query, 32).label("text_relevance")
 
         vector_results = (
             select(
@@ -202,9 +188,7 @@ async def hybrid_search_embeddings(
                 Embedding.source_id.label("source_id"),
                 Embedding.knowledge_base_id.label("knowledge_base_id"),
                 vector_similarity,
-                func.row_number()
-                .over(order_by=vector_distance)
-                .label("vector_rank"),
+                func.row_number().over(order_by=vector_distance).label("vector_rank"),
             )
             .where(*where_clauses)
             .order_by(vector_distance)
@@ -220,9 +204,7 @@ async def hybrid_search_embeddings(
                 Embedding.source_id.label("source_id"),
                 Embedding.knowledge_base_id.label("knowledge_base_id"),
                 text_relevance,
-                func.row_number()
-                .over(order_by=text_relevance.desc())
-                .label("text_rank"),
+                func.row_number().over(order_by=text_relevance.desc()).label("text_rank"),
             )
             .where(*where_clauses, text_vector.op("@@")(text_query))
             .limit(candidate_k)
@@ -232,9 +214,7 @@ async def hybrid_search_embeddings(
         combined = (
             select(
                 func.coalesce(vector_results.c.id, text_results.c.id).label("id"),
-                func.coalesce(vector_results.c.content, text_results.c.content).label(
-                    "content"
-                ),
+                func.coalesce(vector_results.c.content, text_results.c.content).label("content"),
                 func.coalesce(
                     vector_results.c.source_type,
                     text_results.c.source_type,
@@ -249,21 +229,15 @@ async def hybrid_search_embeddings(
                 ).label("knowledge_base_id"),
                 vector_results.c.vector_rank,
                 text_results.c.text_rank,
-                func.coalesce(vector_results.c.vector_similarity, 0.0).label(
-                    "vector_similarity"
-                ),
-                func.coalesce(text_results.c.text_relevance, 0.0).label(
-                    "text_relevance"
-                ),
+                func.coalesce(vector_results.c.vector_similarity, 0.0).label("vector_similarity"),
+                func.coalesce(text_results.c.text_relevance, 0.0).label("text_relevance"),
                 (
                     func.coalesce(
-                        literal(vector_weight_value, type_=Float())
-                        / (_RRF_K + vector_results.c.vector_rank),
+                        literal(vector_weight_value, type_=Float()) / (_RRF_K + vector_results.c.vector_rank),
                         0.0,
                     )
                     + func.coalesce(
-                        literal(text_weight_value, type_=Float())
-                        / (_RRF_K + text_results.c.text_rank),
+                        literal(text_weight_value, type_=Float()) / (_RRF_K + text_results.c.text_rank),
                         0.0,
                     )
                 ).label("rrf_score"),
@@ -278,11 +252,7 @@ async def hybrid_search_embeddings(
             .cte("combined")
         )
 
-        result = await db.execute(
-            select(*combined.c)
-            .order_by(combined.c.rrf_score.desc())
-            .limit(top_k)
-        )
+        result = await db.execute(select(*combined.c).order_by(combined.c.rrf_score.desc()).limit(top_k))
         rows = result.mappings().all()
 
         return [
@@ -296,9 +266,7 @@ async def hybrid_search_embeddings(
                 rrf_score=float(row["rrf_score"]),
                 source_type=row["source_type"],
                 source_id=row["source_id"],
-                knowledge_base_id=(
-                    str(row["knowledge_base_id"]) if row["knowledge_base_id"] else None
-                ),
+                knowledge_base_id=(str(row["knowledge_base_id"]) if row["knowledge_base_id"] else None),
             )
             for row in rows
         ]
@@ -329,10 +297,7 @@ async def hybrid_search_embeddings(
         # legacy NULL-dimension rows are already returned by the
         # strict path when no kwarg is set, and the probe-and-fallback
         # is only needed when an explicit metadata kwarg is in effect.
-        should_retry_legacy = (
-            expected_embedding_dimensions is not None
-            or bool(expected_embedding_model)
-        )
+        should_retry_legacy = expected_embedding_dimensions is not None or bool(expected_embedding_model)
         if not should_retry_legacy:
             return results
 
@@ -346,25 +311,18 @@ async def hybrid_search_embeddings(
             legacy_null_conditions.append(Embedding.embedding_dimensions.is_(None))
         if expected_embedding_model:
             legacy_probe_clauses.append(
-                (Embedding.embedding_model == expected_embedding_model)
-                | (Embedding.embedding_model.is_(None))
+                (Embedding.embedding_model == expected_embedding_model) | (Embedding.embedding_model.is_(None))
             )
             legacy_null_conditions.append(Embedding.embedding_model.is_(None))
 
         legacy_probe_stmt = (
-            select(Embedding.id)
-            .where(*legacy_probe_clauses)
-            .where(or_(*legacy_null_conditions))
-            .limit(1)
+            select(Embedding.id).where(*legacy_probe_clauses).where(or_(*legacy_null_conditions)).limit(1)
         )
         legacy_probe = await db.execute(legacy_probe_stmt)
         if legacy_probe.first() is None:
             return results
 
-        logger.debug(
-            "Hybrid search strict filter returned no rows; "
-            "retrying with legacy null metadata fallback"
-        )
+        logger.debug("Hybrid search strict filter returned no rows; retrying with legacy null metadata fallback")
         try:
             return await _run_query(
                 include_legacy_nulls=True,
@@ -373,7 +331,5 @@ async def hybrid_search_embeddings(
                 expected_model=expected_embedding_model,
             )
         except Exception:
-            logger.warning(
-                "Hybrid search legacy metadata fallback failed", exc_info=True
-            )
+            logger.warning("Hybrid search legacy metadata fallback failed", exc_info=True)
             return results

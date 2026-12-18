@@ -36,9 +36,7 @@ def _get_or_create(cls: type, name: str, documentation: str, labelnames: list[st
         return existing
 
 
-def get_or_create_counter(
-    name: str, documentation: str, labelnames: list[str]
-) -> Counter:
+def get_or_create_counter(name: str, documentation: str, labelnames: list[str]) -> Counter:
     """Return the ``Counter`` named *name*, creating it on first call.
 
     Anything other than an identical, compatible ``Counter`` already in the

@@ -720,9 +720,7 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
     }
 
 
-async def findings_by_day(
-    db: AsyncSession, organization_id: uuid.UUID, *, since: datetime
-) -> list[dict[str, Any]]:
+async def findings_by_day(db: AsyncSession, organization_id: uuid.UUID, *, since: datetime) -> list[dict[str, Any]]:
     """The findings first seen each UTC day since *since*, by kind and provider (#5598, the Overview's findings chart).
 
     One aggregate, no finding row: rows ``{day, kind, provider, count, closed}``, ``day`` the ISO UTC midnight. Every
@@ -915,8 +913,12 @@ async def record(
                 )
         except Exception:
             logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
-    if written_assets:
+    if written_assets and close_gone:
         # #5204: the inventory asset of each asset the read wrote; a failure leaves them to the hourly pass.
+        # #6119: a whole read only. A delivery (``close_gone`` false) carries one finding: reading the whole
+        # inventory and rewriting every finding of its asset per delivery deadlocked concurrent deliveries on one
+        # repository and held one inventory index per request; its rows are linked by the hourly pass
+        # (``exposure_finding_assets.link_pending``, never tried rows first).
         from app.services import exposure_finding_assets
 
         await exposure_finding_assets.link_read(

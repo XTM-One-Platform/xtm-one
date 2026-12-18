@@ -124,9 +124,7 @@ def test_assignment_tool_timeout_composes_with_effective_budget_pipeline():
     # 40 x 20s = 800s iteration floor, then a 160s per-tool cap
     # (800 / 5). A disabled
     # timeout (normalized ``None``) never derives a cap.
-    effective = _apply_iteration_timeout_floor(
-        _UNSET_TIMEOUT_FALLBACK_SECONDS, 40, "run-id", None
-    )
+    effective = _apply_iteration_timeout_floor(_UNSET_TIMEOUT_FALLBACK_SECONDS, 40, "run-id", None)
     assert effective == 40 * _MIN_SECS_PER_ITERATION
     assert resolve_assignment_tool_timeout(effective, 40) == 160
     assert resolve_assignment_tool_timeout(None, 40) is None
@@ -249,9 +247,7 @@ def _fake_assignment(max_iterations):
 
 
 async def _invoke_update_assignment(monkeypatch, assignment, body):
-    agent = SimpleNamespace(
-        id=assignment.agent_id, is_builtin=False, is_company_managed=False, name="Agent"
-    )
+    agent = SimpleNamespace(id=assignment.agent_id, is_builtin=False, is_company_managed=False, name="Agent")
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=True, role="admin")
 
     async def _groups(_db, _uid):
@@ -271,28 +267,20 @@ async def _invoke_update_assignment(monkeypatch, assignment, body):
 
     monkeypatch.setattr(assignments_api, "get_user_group_ids", _groups)
     monkeypatch.setattr(assignments_api, "get_user_assignment", _get_assignment)
-    monkeypatch.setattr(
-        assignments_api, "assert_writable_assignment", _assert_writable
-    )
+    monkeypatch.setattr(assignments_api, "assert_writable_assignment", _assert_writable)
     monkeypatch.setattr(assignments_api, "log_audit", _audit)
     monkeypatch.setattr(assignments_api, "_to_response", _to_response)
     monkeypatch.setattr(assignments_api, "_owner_paused", AsyncMock(return_value=False))
 
-    request = Request(
-        {"type": "http", "method": "PUT", "path": "/x", "headers": []}
-    )
-    return await assignments_api.update_assignment(
-        str(assignment.id), body, request, user, _FakeDB(agent)
-    )
+    request = Request({"type": "http", "method": "PUT", "path": "/x", "headers": []})
+    return await assignments_api.update_assignment(str(assignment.id), body, request, user, _FakeDB(agent))
 
 
 @pytest.mark.asyncio
 async def test_update_assignment_clamps_explicit_over_ceiling(monkeypatch):
     """An explicit max_iterations above the ceiling is clamped to it on save."""
     assignment = _fake_assignment(15)
-    await _invoke_update_assignment(
-        monkeypatch, assignment, UpdateAssignmentRequest(max_iterations=5000)
-    )
+    await _invoke_update_assignment(monkeypatch, assignment, UpdateAssignmentRequest(max_iterations=5000))
     assert assignment.max_iterations == MAX_ITERATIONS_CEILING
 
 
@@ -303,9 +291,7 @@ async def test_update_assignment_clamps_legacy_out_of_range_on_unrelated_update(
     """A legacy out-of-range value is pulled back under the ceiling even when the
     update doesn't touch max_iterations (mirrors ``update_agent``)."""
     assignment = _fake_assignment(2000)  # legacy, never clamped server-side
-    await _invoke_update_assignment(
-        monkeypatch, assignment, UpdateAssignmentRequest(name="Renamed")
-    )
+    await _invoke_update_assignment(monkeypatch, assignment, UpdateAssignmentRequest(name="Renamed"))
     assert assignment.max_iterations == MAX_ITERATIONS_CEILING
 
 
@@ -314,15 +300,11 @@ async def test_update_assignment_leaves_inherit_and_in_range_untouched(monkeypat
     """NULL (= inherit) stays NULL and an in-range value is not rewritten by the
     defensive clamp on an unrelated update (no spurious change / version churn)."""
     inherit = _fake_assignment(None)
-    await _invoke_update_assignment(
-        monkeypatch, inherit, UpdateAssignmentRequest(name="Renamed")
-    )
+    await _invoke_update_assignment(monkeypatch, inherit, UpdateAssignmentRequest(name="Renamed"))
     assert inherit.max_iterations is None
 
     in_range = _fake_assignment(50)
-    await _invoke_update_assignment(
-        monkeypatch, in_range, UpdateAssignmentRequest(name="Renamed")
-    )
+    await _invoke_update_assignment(monkeypatch, in_range, UpdateAssignmentRequest(name="Renamed"))
     assert in_range.max_iterations == 50
 
 
@@ -397,9 +379,7 @@ def test_floor_exact_match_is_not_raised():
 
 def test_floor_default_iterations_with_default_timeout_raises():
     """Default max_iterations=25 with default timeout=300 is raised to floor."""
-    floor_value = max(
-        _MIN_ASSIGNMENT_TIMEOUT_SECONDS, 25 * _MIN_SECS_PER_ITERATION
-    )
+    floor_value = max(_MIN_ASSIGNMENT_TIMEOUT_SECONDS, 25 * _MIN_SECS_PER_ITERATION)
     result = _apply_iteration_timeout_floor(300.0, 25, "run-6", 300)
     assert result == float(floor_value)
     assert result > 300.0
@@ -468,10 +448,7 @@ async def test_resolve_run_max_iterations_missing_ga_row_uses_code_default():
     db = _fake_db_with_platform_max_iterations(None)
     assignment = SimpleNamespace(max_iterations=None)
     agent = SimpleNamespace(max_iterations=None)
-    assert (
-        await resolve_run_max_iterations(db, assignment, agent)
-        == DEFAULT_MAX_ITERATIONS
-    )
+    assert await resolve_run_max_iterations(db, assignment, agent) == DEFAULT_MAX_ITERATIONS
 
 
 @pytest.mark.asyncio
@@ -499,10 +476,7 @@ def test_trigger_assignment_deadline_applies_iteration_floor():
     # calls — so a de-queued delivery gets the same floor as an immediate
     # trigger. Assert on the shared helper, and pin the delegation so the
     # contract can't be bypassed by re-inlining a floor-less copy.
-    assert (
-        "_schedule_run_execution("
-        in inspect.getsource(assignment_engine.trigger_assignment)
-    )
+    assert "_schedule_run_execution(" in inspect.getsource(assignment_engine.trigger_assignment)
     source = inspect.getsource(assignment_engine._schedule_run_execution)
     assert "_apply_iteration_timeout_floor(" in source
     assert "resolve_run_max_iterations(" in source
@@ -564,9 +538,7 @@ def test_email_style_learning_template_has_generous_timeout():
 
     mail_desk = next(t for t in BUILTIN_TEMPLATES if t["slug"] == "email-triage")
     style_assignment = next(
-        a
-        for a in mail_desk["default_assignments"]
-        if a["name"] == "Learn writing style from sent emails"
+        a for a in mail_desk["default_assignments"] if a["name"] == "Learn writing style from sent emails"
     )
     assert "timeout_seconds" in style_assignment, (
         "Missing timeout_seconds on 'Learn writing style from sent emails' template "

@@ -323,9 +323,7 @@ async def load_spritesheet(db: AsyncSession, slug: str) -> tuple[bytes, str] | N
         sheet = _builtin(slug)[1]
         return sheet, hashlib.sha256(sheet).hexdigest()
     row = (
-        await db.execute(
-            select(HealthPet.spritesheet, HealthPet.spritesheet_sha256).where(HealthPet.slug == slug)
-        )
+        await db.execute(select(HealthPet.spritesheet, HealthPet.spritesheet_sha256).where(HealthPet.slug == slug))
     ).first()
     return (row[0], row[1]) if row is not None else None
 

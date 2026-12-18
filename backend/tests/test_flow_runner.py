@@ -209,11 +209,7 @@ def test_delay_carries_the_taint_across_the_park():
     assert result.park["passthrough_tainted"] is True
 
     clean = _walker_with({"src": {"value": "payload"}}, [], graph=graph)
-    assert (
-        clean._exec_delay({"id": "wait"}, {"duration": "30s"})
-        .park["passthrough_tainted"]
-        is False
-    )
+    assert clean._exec_delay({"id": "wait"}, {"duration": "30s"}).park["passthrough_tainted"] is False
 
 
 def test_merge_first_wins_carries_only_the_winning_branch_taint():
@@ -247,9 +243,7 @@ def test_merge_concat_is_tainted_when_any_contributing_branch_is():
     outputs = {"clean": {"value": "ok"}, "dirty": {"value": "hostile"}}
     graph = {"nodes": [{"id": "m", "kind": "util.merge", "config": {}}], "edges": []}
     state = {
-        "merges": {
-            "m": {"arrivals": [["clean", "ok"], ["dirty", "hostile"]], "fired": False}
-        },
+        "merges": {"m": {"arrivals": [["clean", "ok"], ["dirty", "hostile"]], "fired": False}},
         "queue": [],
         "loops": {},
     }
@@ -260,9 +254,7 @@ def test_merge_concat_is_tainted_when_any_contributing_branch_is():
 
     # A branch that contributed no text cannot taint the result.
     state = {
-        "merges": {
-            "m": {"arrivals": [["clean", "ok"], ["dirty", ""]], "fired": False}
-        },
+        "merges": {"m": {"arrivals": [["clean", "ok"], ["dirty", ""]], "fired": False}},
         "queue": [],
         "loops": {},
     }
@@ -332,7 +324,9 @@ _NESTED_LOOP_GRAPH = {
 )
 def test_the_drain_advances_the_innermost_unfinished_loop(loops, expected):
     walker = _walker_with(
-        {}, [], graph=_NESTED_LOOP_GRAPH,
+        {},
+        [],
+        graph=_NESTED_LOOP_GRAPH,
         state={"merges": {}, "queue": [], "loops": loops},
     )
     assert walker._pop_next() == expected
@@ -347,9 +341,7 @@ def test_a_waiting_merge_lets_the_innermost_loop_advance_first():
         "outer": {"index": 0, "done": False, "armed": 1},
         "inner": {"index": 0, "done": False, "armed": 3},
     }
-    walker = _walker_with(
-        {}, [], graph=graph, state={"merges": {}, "queue": ["m"], "loops": loops}
-    )
+    walker = _walker_with({}, [], graph=graph, state={"merges": {}, "queue": ["m"], "loops": loops})
     assert walker._pop_next() == "inner"
     assert walker.state["queue"] == ["m"]
 
@@ -360,12 +352,17 @@ def test_arming_a_loop_records_the_passes_it_runs_inside():
         "sibling": {"index": 3, "done": True, "armed": 2},
     }
     walker = _walker_with(
-        {}, [], graph=_NESTED_LOOP_GRAPH,
+        {},
+        [],
+        graph=_NESTED_LOOP_GRAPH,
         state={"merges": {}, "queue": [], "loops": loops, "seq": 7},
     )
     walker._exec_while({"id": "inner"}, {"left": "1", "operator": "is_not_empty"})
     assert walker.state["loops"]["inner"] == {
-        "index": 0, "done": False, "armed": 7, "enclosing": {"outer": [1, 1]},
+        "index": 0,
+        "done": False,
+        "armed": 7,
+        "enclosing": {"outer": [1, 1]},
     }
 
 
@@ -380,14 +377,15 @@ def test_arming_a_loop_records_the_passes_it_runs_inside():
         ({"index": 0, "done": False, "armed": 1}, False),
     ],
 )
-def test_an_edge_into_a_finished_inner_loop_restarts_it_on_a_new_outer_pass(
-    outer, restarts
-):
+def test_an_edge_into_a_finished_inner_loop_restarts_it_on_a_new_outer_pass(outer, restarts):
     inner = {"index": 2, "done": True, "armed": 3, "enclosing": {"outer": [1, 0]}}
     walker = _walker_with(
-        {}, [], graph=_NESTED_LOOP_GRAPH,
+        {},
+        [],
+        graph=_NESTED_LOOP_GRAPH,
         state={
-            "merges": {}, "queue": [],
+            "merges": {},
+            "queue": [],
             "loops": {"outer": dict(outer), "inner": dict(inner)},
         },
     )
@@ -408,7 +406,9 @@ def test_an_edge_into_a_finished_top_level_loop_is_ignored(enclosing):
     if enclosing is not None:  # None: a cursor written before `enclosing`
         done["enclosing"] = enclosing
     walker = _walker_with(
-        {}, [], graph=_NESTED_LOOP_GRAPH,
+        {},
+        [],
+        graph=_NESTED_LOOP_GRAPH,
         state={"merges": {}, "queue": [], "loops": {"inner": dict(done)}},
     )
     walker._enqueue_targets("body", ["out"], None)
@@ -419,7 +419,9 @@ def test_an_edge_into_a_finished_top_level_loop_is_ignored(enclosing):
 def test_a_back_edge_into_an_unfinished_loop_is_not_enqueued():
     inner = {"index": 1, "done": False, "armed": 3}
     walker = _walker_with(
-        {}, [], graph=_NESTED_LOOP_GRAPH,
+        {},
+        [],
+        graph=_NESTED_LOOP_GRAPH,
         state={"merges": {}, "queue": [], "loops": {"inner": dict(inner)}},
     )
     walker._enqueue_targets("body", ["out"], None)
@@ -548,9 +550,7 @@ async def test_stream_routing_mirrors_visibility_tiers(monkeypatch):
     run = _stream_run(is_company_managed=True, access_restricted=True)
     await flow_run_stream.publish_flow_run_update(run)
     assert fake.published[-1][0] == f"activity:{run.user_id}"
-    assert all(
-        c != "activity:company" for c, _ in fake.published[1:]
-    ), "restricted run leaked on the company channel"
+    assert all(c != "activity:company" for c, _ in fake.published[1:]), "restricted run leaked on the company channel"
 
     # Personal run → the owner's channel.
     run = _stream_run()

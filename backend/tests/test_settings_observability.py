@@ -199,9 +199,7 @@ async def test_update_observability_config_pushes_changed_retention_to_clickhous
         _fake_load_ps,
     )
     monkeypatch.setattr("app.api.v1.settings.log_audit", _fake_log_audit)
-    monkeypatch.setattr(
-        "app.services.trace_storage.sync_clickhouse_trace_retention", _fake_sync
-    )
+    monkeypatch.setattr("app.services.trace_storage.sync_clickhouse_trace_retention", _fake_sync)
 
     await update_observability_config(
         body=ObservabilityConfigUpdate(
@@ -293,8 +291,7 @@ def test_update_observability_route_requires_admin_dependency():
     put_route = next(
         route
         for route in router.routes
-        if getattr(route, "path", "") == "/observability"
-        and "PUT" in getattr(route, "methods", set())
+        if getattr(route, "path", "") == "/observability" and "PUT" in getattr(route, "methods", set())
     )
     dependency_calls = {dependency.call for dependency in put_route.dependant.dependencies}
     assert require_admin in dependency_calls

@@ -274,9 +274,7 @@ async def _resolve_knowledge_bases(
     from app.models.knowledge_base import KnowledgeBase
 
     result = await db.execute(
-        user_visible_query(
-            KnowledgeBase, user.id, user_group_ids, is_admin=agent_tool_admin_bypass(user)
-        )
+        user_visible_query(KnowledgeBase, user.id, user_group_ids, is_admin=agent_tool_admin_bypass(user))
     )
     kbs = list(result.scalars().all())
 
@@ -287,9 +285,7 @@ async def _resolve_knowledge_bases(
     return readable, writable
 
 
-async def _resolve_skill_ids(
-    db: AsyncSession, user: User, user_group_ids: list[str]
-) -> list[str]:
+async def _resolve_skill_ids(db: AsyncSession, user: User, user_group_ids: list[str]) -> list[str]:
     """Return the ids of every skill visible to *user*."""
     from app.api.v1.helpers import agent_tool_admin_bypass, user_visible_query
     from app.models.agent_skill import AgentSkill
@@ -303,9 +299,7 @@ async def _resolve_skill_ids(
 # ── Tool building ────────────────────────────────────────────────────────────
 
 
-async def _build_xtm_tools(
-    db: AsyncSession, user: User
-) -> tuple[list[ToolDefinition], ScopedToolExecutor]:
+async def _build_xtm_tools(db: AsyncSession, user: User) -> tuple[list[ToolDefinition], ScopedToolExecutor]:
     """Build the MCP tool surface for *user*.
 
     Composed from the builtin-tool builders the agentic loop already uses, so
@@ -376,20 +370,14 @@ async def _build_xtm_tools(
     # Observability. ``allow_cross_agent`` grants the supervision surface; the
     # tools then gate it on the caller's own admin privilege, so a non-admin
     # gets the same refusal the REST Trace Explorer gives them.
-    trace_defs, trace_exec = build_trace_tools(
-        db, user_id, None, allow_cross_agent=True
-    )
-    composite.add_tools(
-        [d for d in trace_defs if d.name not in _EXCLUDED_TRACE_TOOLS], trace_exec
-    )
+    trace_defs, trace_exec = build_trace_tools(db, user_id, None, allow_cross_agent=True)
+    composite.add_tools([d for d in trace_defs if d.name not in _EXCLUDED_TRACE_TOOLS], trace_exec)
 
     # Knowledge: semantic search over what the caller can read, revision over
     # what they can manage.  The agent builder covers the rest of the document
     # surface (list / get / add / delete), so only the two tools it has no
     # equivalent for are added here rather than a second, near-identical set.
-    readable_kbs, writable_kbs = await _resolve_knowledge_bases(
-        db, user, user_group_ids
-    )
+    readable_kbs, writable_kbs = await _resolve_knowledge_bases(db, user, user_group_ids)
     search_tools = build_kb_search_tool(db, user_id, [kb_id for kb_id, _ in readable_kbs])
     if search_tools:
         composite.add_tools(*search_tools)
@@ -609,9 +597,7 @@ async def mcp_xtm_endpoint(
         await db.commit()
         return incoming
 
-    answers = await dispatch_all(
-        incoming, lambda body: _dispatch_xtm_mcp(body, db, user), identity=_identity()
-    )
+    answers = await dispatch_all(incoming, lambda body: _dispatch_xtm_mcp(body, db, user), identity=_identity())
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
     return respond(incoming, answers)

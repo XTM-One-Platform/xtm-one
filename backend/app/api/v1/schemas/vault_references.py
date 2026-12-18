@@ -90,7 +90,9 @@ def _locations(entity: Any, column: str, principal: VaultPrincipal) -> list[Vaul
         found.append(
             VaultSecretLocation(
                 provider=reference.provider,
-                provider_display_name=config.display_name if config is not None and config.display_name else reference.provider,
+                provider_display_name=config.display_name
+                if config is not None and config.display_name
+                else reference.provider,
                 path=reference.path if shown else None,
                 key=reference.key if shown else None,
                 entry=entry,
@@ -123,9 +125,7 @@ def vault_status(entity: Any, principal: VaultPrincipal | None = None) -> VaultS
             if (field := column.removesuffix("_enc")) in stored.by_field
             and (locations := _locations(entity, column, principal))
         }
-    fingerprints = {
-        field: {reference_fingerprint(ref) for ref in refs} for field, refs in stored.by_field.items()
-    }
+    fingerprints = {field: {reference_fingerprint(ref) for ref in refs} for field, refs in stored.by_field.items()}
     for field, ids in variables.items():
         fingerprints.setdefault(field, set()).update(reference_fingerprint(variable_reference(vid)) for vid in ids)
     status._fingerprints = {field: frozenset(prints) for field, prints in fingerprints.items()}

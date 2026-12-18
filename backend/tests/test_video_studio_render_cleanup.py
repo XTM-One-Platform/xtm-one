@@ -71,9 +71,7 @@ class Film:
         self.failed = _render(4, revision=29, status=JOB_FAILED)
         self.cancelled = _render(3, revision=30, status=JOB_CANCELLED)
         self.rev31 = _render(2, revision=31)
-        self.previews = [
-            _render(1 + i * 0.4, quality="standard", revision=31, scene_id=f"s{i:02d}") for i in range(20)
-        ]
+        self.previews = [_render(1 + i * 0.4, quality="standard", revision=31, scene_id=f"s{i:02d}") for i in range(20)]
         self.renders = [self.ultra, self.rev28, self.failed, self.cancelled, self.rev31, *self.previews]
         for render in self.renders:
             render.project_id = self.project.id
@@ -129,7 +127,9 @@ def test_a_running_render_is_refused_by_id_and_the_rest_go():
     planned = film.plan(Ask.parse(keep_quality="high"), renders=[*film.renders, running])
     assert _actions(planned)[running.id] == ("refuse", "in_progress")
     assert len(planned.deleting) == 24
-    text = render_cleanup.answer_text(render_cleanup.Outcome(film.project.id, "Brand Film", Ask(keep_quality="high"), planned))
+    text = render_cleanup.answer_text(
+        render_cleanup.Outcome(film.project.id, "Brand Film", Ask(keep_quality="high"), planned)
+    )
     assert f"Refused render `{running.id}`" in text and f"cancel_video_job(render_ids=['{running.id}'])" in text
 
 
@@ -148,7 +148,10 @@ def test_the_render_the_public_link_plays_goes_only_with_confirm_and_the_link_th
     assert confirmed.confirmed == [render_cleanup.CONFIRMED_PUBLIC_LINK]
     outcome = render_cleanup.Outcome(film.project.id, "Brand Film", Ask(confirm=True), confirmed)
     text = render_cleanup.answer_text(outcome)
-    assert f"The video plays render `{film.rev31.id}` (high rev 31) (it was moved from the render deleted) - and so does its public link." in text
+    assert (
+        f"The video plays render `{film.rev31.id}` (high rev 31) (it was moved from the render deleted) - and so does its public link."
+        in text
+    )
     assert render_cleanup.audit_details(outcome)["confirmed_for"] == ["public_link"]
 
 
@@ -185,7 +188,9 @@ def test_select_all_with_confirm_takes_the_newest_ready_and_kept_renders_too():
     assert len(planned.deleting) == len(film.renders)
     assert set(planned.confirmed) == {render_cleanup.CONFIRMED_LATEST_READY, render_cleanup.CONFIRMED_KEPT}
     assert planned.current_after is None and planned.current_moves
-    text = render_cleanup.answer_text(render_cleanup.Outcome(film.project.id, "Brand Film", Ask(select="all", confirm=True), planned))
+    text = render_cleanup.answer_text(
+        render_cleanup.Outcome(film.project.id, "Brand Film", Ask(select="all", confirm=True), planned)
+    )
     assert "plays nothing now" in text
 
 
@@ -199,7 +204,9 @@ def test_a_cancelled_render_stays_while_the_render_that_replaced_it_takes_its_fr
 
 def test_before_narrows_the_scope_and_unknown_ids_are_named():
     film = Film()
-    planned = film.plan(Ask.parse(select="failed_and_cancelled", before=(NOW - timedelta(days=3, hours=12)).isoformat()))
+    planned = film.plan(
+        Ask.parse(select="failed_and_cancelled", before=(NOW - timedelta(days=3, hours=12)).isoformat())
+    )
     assert _actions(planned) == {film.failed.id: ("delete", None)}
     stranger = str(uuid.uuid4())
     named = film.plan(Ask.parse(render_ids=json.dumps([str(film.failed.id), stranger])))
@@ -222,7 +229,15 @@ def test_a_quality_the_video_has_no_ready_render_at_is_refused_before_anything_g
         ({"before": "last week"}, "ISO 8601"),
         ({"render_ids": []}, "names no render"),
     ],
-    ids=["ids-and-select", "all-unconfirmed", "unknown-selector", "unknown-quality", "quality-without-default", "bad-before", "no-ids"],
+    ids=[
+        "ids-and-select",
+        "all-unconfirmed",
+        "unknown-selector",
+        "unknown-quality",
+        "quality-without-default",
+        "bad-before",
+        "no-ids",
+    ],
 )
 def test_an_ask_that_cannot_be_planned_says_why(arguments, said):
     with pytest.raises(CleanupError, match=said):
@@ -363,7 +378,9 @@ def test_a_bad_ask_is_answered_by_the_tool_without_opening_the_video():
 
     _definitions, executor = build_video_studio_tools(user_id=str(uuid.uuid4()))
     result = asyncio.run(
-        executor.execute_tool(ToolCall(id="c", name="delete_video_renders", arguments={"video_id": "v", "select": "all"}))
+        executor.execute_tool(
+            ToolCall(id="c", name="delete_video_renders", arguments={"video_id": "v", "select": "all"})
+        )
     )
     assert result.is_error and "only with confirm" in result.content and "Nothing was deleted" in result.content
 

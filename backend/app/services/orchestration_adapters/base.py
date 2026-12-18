@@ -345,9 +345,7 @@ class OrchestrationAdapter(ABC):
         return max_attempts
 
     @abstractmethod
-    async def execute(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> AdapterResult:
+    async def execute(self, ctx: AdapterContext, execution: OrchestrationExecution) -> AdapterResult:
         """Run one unit of work for a claimed (``running``) execution.
 
         Return ``AdapterResult.completed()`` / ``.failed(...)`` / ``.await_event(...)``.
@@ -355,9 +353,7 @@ class OrchestrationAdapter(ABC):
         """
         raise NotImplementedError
 
-    async def on_dead_letter(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> None:
+    async def on_dead_letter(self, ctx: AdapterContext, execution: OrchestrationExecution) -> None:
         """Clean up after the engine dead-letters this execution.
 
         Called when a deadline is exceeded or attempts are exhausted (e.g. mark

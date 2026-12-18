@@ -166,7 +166,14 @@ def _assignment(agent, **config):
 
 
 def _envelope(team: str = TEAM_A, *, user: str = "U-author", channel_type: str = "channel", authorizations=None):
-    event = {"type": "message", "text": "hello", "user": user, "channel": CHANNEL, "ts": TS, "channel_type": channel_type}
+    event = {
+        "type": "message",
+        "text": "hello",
+        "user": user,
+        "channel": CHANNEL,
+        "ts": TS,
+        "channel_type": channel_type,
+    }
     envelope = {"type": "event_callback", "team_id": team, "event": event}
     envelope["authorizations"] = (
         authorizations
@@ -277,7 +284,9 @@ async def test_an_assignment_whose_agent_is_bound_to_no_receiving_integration_is
     mine, theirs = _agent(), _agent()
     _bind(mine, a)
     _bind(theirs, b)
-    world.tables.update(integrations=[a, b], assignments=[_assignment(theirs), _assignment(mine)], agents=[mine, theirs])
+    world.tables.update(
+        integrations=[a, b], assignments=[_assignment(theirs), _assignment(mine)], agents=[mine, theirs]
+    )
     assert await _dispatch(world, _envelope(), [a]) == 1
     assert world.triggered[0]["agent"] is mine
 
@@ -398,7 +407,13 @@ def test_the_delivery_scope_reads_the_authorizations_first():
             "team_id": "T-envelope",
             "authorizations": [
                 {"team_id": TEAM_A, "user_id": "U-1", "is_bot": False},
-                {"team_id": None, "enterprise_id": "E-1", "is_enterprise_install": True, "user_id": "B-1", "is_bot": True},
+                {
+                    "team_id": None,
+                    "enterprise_id": "E-1",
+                    "is_enterprise_install": True,
+                    "user_id": "B-1",
+                    "is_bot": True,
+                },
                 "not-an-object",
             ],
         }
@@ -410,7 +425,9 @@ def test_the_delivery_scope_reads_the_authorizations_first():
 
 
 def test_an_org_wide_install_reaches_the_workspaces_of_its_org_only_for_public_channels():
-    scope = delivery_scope({"authorizations": [{"enterprise_id": "E-1", "is_enterprise_install": True, "is_bot": True}]})
+    scope = delivery_scope(
+        {"authorizations": [{"enterprise_id": "E-1", "is_enterprise_install": True, "is_bot": True}]}
+    )
     in_org = SlackIdentity("T-x", "U-x", "E-1")
     assert integration_may_see(in_org, scope, {"channel_type": "channel"})
     assert not integration_may_see(in_org, scope, {"channel_type": "im", "user": "U-y"})
@@ -509,7 +526,9 @@ async def test_a_template_binding_reaches_the_run_users_eligible_integration(wor
         pytest.param({}, True, id="no-filter"),
         pytest.param({"filter": {"channels": [CHANNEL]}}, True, id="channels"),
         pytest.param({"filter": {"channels": ["C-other"]}}, False, id="channels-other"),
-        pytest.param({"filter": {"scope": {"slack_channel": ["C-other"]}, "channels": [CHANNEL]}}, False, id="scope-wins"),
+        pytest.param(
+            {"filter": {"scope": {"slack_channel": ["C-other"]}, "channels": [CHANNEL]}}, False, id="scope-wins"
+        ),
         pytest.param({"filter": {"scope": {"slack_channel": [CHANNEL]}}}, True, id="scope"),
     ],
 )
@@ -816,7 +835,9 @@ async def test_a_busy_assignment_queues_the_message_and_keeps_the_claim(world):
     (queued,) = world.queued
     assert queued["trigger_context"]["message_id"] == TS
     assert queued["on_full"] == "persist", "a pushed event has no poller to fetch it again"
-    assert world.redis.members(seen_set_key(wf.id)) == {slack_message_key(CHANNEL, TS)}, "the poller must not run it again"
+    assert world.redis.members(seen_set_key(wf.id)) == {slack_message_key(CHANNEL, TS)}, (
+        "the poller must not run it again"
+    )
 
 
 async def test_an_idle_assignment_never_touches_the_queue(world):
@@ -1278,7 +1299,9 @@ def _engine_queue(monkeypatch, *, depth: int, max_depth: int = 2, event_queue: b
 
 @pytest.mark.parametrize("policy", ["reject", "drop_newest", "drop_oldest"])
 @pytest.mark.parametrize("queue_enabled", [True, False])
-async def test_a_pushed_event_is_queued_past_a_full_queue_whatever_the_settings(monkeypatch, policy, queue_enabled, caplog):
+async def test_a_pushed_event_is_queued_past_a_full_queue_whatever_the_settings(
+    monkeypatch, policy, queue_enabled, caplog
+):
     ae, wf, agent, db, created = _engine_queue(monkeypatch, depth=2)
     monkeypatch.setattr(ae.settings, "assignment_queue_overflow_policy", policy)
     monkeypatch.setattr(ae.settings, "assignment_queue_enabled", queue_enabled)
@@ -1376,16 +1399,19 @@ def test_every_pushed_receiver_queues_what_the_overlap_guard_turns_away(module, 
     (fn,) = [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == function]
     calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
     guarded = [
-        c for c in calls
+        c
+        for c in calls
         if c.func.id == "trigger_assignment"
-        and any(k.arg == "skip_if_active" and isinstance(k.value, ast.Constant) and k.value.value is True for k in c.keywords)
+        and any(
+            k.arg == "skip_if_active" and isinstance(k.value, ast.Constant) and k.value.value is True
+            for k in c.keywords
+        )
     ]
     queued = [c for c in calls if c.func.id == "queue_busy_pushed_event"]
     assert guarded, "the receiver still triggers through the overlap guard"
     assert len(queued) == len(guarded), f"{function}: {len(guarded)} guarded trigger(s), {len(queued)} queue call(s)"
     for trigger in guarded:
         assert any(q.lineno > trigger.lineno for q in queued)
-
 
 
 @pytest.mark.parametrize("queue_enabled", [True, False])

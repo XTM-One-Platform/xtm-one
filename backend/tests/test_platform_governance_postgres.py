@@ -126,8 +126,7 @@ async def test_an_unregistered_platform_governs_nothing():
 
         assert governed_before
         assert governed_after == frozenset(), (
-            "an unregistered platform must release its provider, or the "
-            "per-integration toggle stays 409 forever"
+            "an unregistered platform must release its provider, or the per-integration toggle stays 409 forever"
         )
 
 

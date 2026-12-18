@@ -278,9 +278,7 @@ def _layout_text(layout: object) -> str:
     return f"x {values['x']}, y {values['y']}, {values['w']} wide, {values['h']} high"
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def query_openaev_analytics(
         kind: str = "",
         widget_config: str = "",
@@ -291,10 +289,7 @@ def register(
         kind = (kind or "").strip().lower()
         suffix = _QUERY_KINDS.get(kind)
         if suffix is None:
-            return (
-                f"Unknown kind '{kind}'. Valid kinds: "
-                f"{', '.join(sorted(_QUERY_KINDS))}."
-            )
+            return f"Unknown kind '{kind}'. Valid kinds: {', '.join(sorted(_QUERY_KINDS))}."
         if not widget_config:
             return (
                 "widget_config is required: a JSON object describing the "
@@ -391,8 +386,12 @@ def register(
             body["pagination"] = {"page": max(page, 0), "size": min(limit, 100)}
 
         resp, err = await _api(
-            base_url, headers, "post", f"{_ADHOC}/{suffix}",
-            f"ad-hoc {kind} query", json=body,
+            base_url,
+            headers,
+            "post",
+            f"{_ADHOC}/{suffix}",
+            f"ad-hoc {kind} query",
+            json=body,
         )
         if err:
             return err
@@ -427,7 +426,10 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/custom-dashboards/search",
+                base_url,
+                headers,
+                "post",
+                "/api/custom-dashboards/search",
                 "search custom dashboards",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
@@ -439,17 +441,17 @@ def register(
                 return "No custom dashboards found."
             lines = [f"Custom dashboards ({len(items)}):"]
             for d in items:
-                lines.append(
-                    f"- {d.get('custom_dashboard_name', '?')} "
-                    f"(id: {d.get('custom_dashboard_id')})"
-                )
+                lines.append(f"- {d.get('custom_dashboard_name', '?')} (id: {d.get('custom_dashboard_id')})")
             return "\n".join(lines)
 
         if action == "get":
             if not dashboard_id:
                 return "dashboard_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/custom-dashboards/{dashboard_id}",
+                base_url,
+                headers,
+                "get",
+                f"/api/custom-dashboards/{dashboard_id}",
                 "get custom dashboard",
             )
             if err:
@@ -458,12 +460,11 @@ def register(
 
         if action == "for_resource":
             if not resource_id:
-                return (
-                    "resource_id (a simulation or scenario id) is required for "
-                    "'for_resource'."
-                )
+                return "resource_id (a simulation or scenario id) is required for 'for_resource'."
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"/api/custom-dashboards/resource/{resource_id}/options",
                 "list dashboards for resource",
             )
@@ -499,10 +500,7 @@ def register(
                 if not dashboard_id:
                     return "dashboard_id is required for action 'update'."
                 if not changes:
-                    return (
-                        "Provide at least one field to update (name, description, "
-                        "or config)."
-                    )
+                    return "Provide at least one field to update (name, description, or config)."
                 # The PUT replaces the entity whole: a field it does not carry is
                 # cleared (description) or refused (name). Read the dashboard and
                 # merge the change over it so an update only changes what it names.
@@ -525,9 +523,12 @@ def register(
                         kept.append(field)
                 body.update(changes)
                 resp, err = await _api(
-                    base_url, headers, "put",
+                    base_url,
+                    headers,
+                    "put",
                     f"/api/custom-dashboards/{dashboard_id}",
-                    "update custom dashboard", json=body,
+                    "update custom dashboard",
+                    json=body,
                 )
             else:
                 body = changes
@@ -568,8 +569,11 @@ def register(
             if not dashboard_id:
                 return "dashboard_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete",
-                f"/api/custom-dashboards/{dashboard_id}", "delete custom dashboard",
+                base_url,
+                headers,
+                "delete",
+                f"/api/custom-dashboards/{dashboard_id}",
+                "delete custom dashboard",
             )
             if err:
                 return err
@@ -579,8 +583,11 @@ def register(
             if not dashboard_id:
                 return "dashboard_id is required for action 'list_widgets'."
             resp, err = await _api(
-                base_url, headers, "get",
-                f"/api/custom-dashboards/{dashboard_id}/widgets", "list widgets",
+                base_url,
+                headers,
+                "get",
+                f"/api/custom-dashboards/{dashboard_id}/widgets",
+                "list widgets",
             )
             if err:
                 return err
@@ -590,7 +597,9 @@ def register(
             if not dashboard_id or not widget_id:
                 return "dashboard_id and widget_id are required for 'get_widget'."
             resp, err = await _api(
-                base_url, headers, "get",
+                base_url,
+                headers,
+                "get",
                 f"/api/custom-dashboards/{dashboard_id}/widgets/{widget_id}",
                 "get widget",
             )
@@ -612,10 +621,14 @@ def register(
                     return f"parameters must be valid JSON: {exc}"
                 if not isinstance(params, dict):
                     return "parameters must be a JSON object of string->string."
-            suffix = action[len("run_"):]
+            suffix = action[len("run_") :]
             resp, err = await _api(
-                base_url, headers, "post", f"/api/dashboards/{suffix}/{widget_id}",
-                f"run widget {suffix}", json=params or None,
+                base_url,
+                headers,
+                "post",
+                f"/api/dashboards/{suffix}/{widget_id}",
+                f"run widget {suffix}",
+                json=params or None,
             )
             if err:
                 return err
@@ -625,7 +638,10 @@ def register(
             if not search:
                 return "search is required for action 'search_engine'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/dashboards/search/{search}",
+                base_url,
+                headers,
+                "get",
+                f"/api/dashboards/search/{search}",
                 "engine quick search",
             )
             if err:
@@ -873,9 +889,16 @@ def register(
                             "than inventing the shape."
                         ),
                     },
-                    "parameters": {"type": "string", "description": "Optional JSON object of string parameters substituted into the widget configuration."},
+                    "parameters": {
+                        "type": "string",
+                        "description": "Optional JSON object of string parameters substituted into the widget configuration.",
+                    },
                     "page": {"type": "integer", "default": 0, "description": "Page index for kind='entities'."},
-                    "limit": {"type": "integer", "default": 20, "description": "Page size for kind='entities' (max 100)."},
+                    "limit": {
+                        "type": "integer",
+                        "default": 20,
+                        "description": "Page size for kind='entities' (max 100).",
+                    },
                 },
                 "required": ["kind", "widget_config"],
             },
@@ -908,10 +931,22 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "for_resource", "create", "update",
-                            "delete", "list_widgets", "get_widget", "create_widget",
-                            "update_widget", "update_layout", "delete_widget", "run_count",
-                            "run_average", "run_series", "run_entities",
+                            "list",
+                            "get",
+                            "for_resource",
+                            "create",
+                            "update",
+                            "delete",
+                            "list_widgets",
+                            "get_widget",
+                            "create_widget",
+                            "update_widget",
+                            "update_layout",
+                            "delete_widget",
+                            "run_count",
+                            "run_average",
+                            "run_series",
+                            "run_entities",
                             "search_engine",
                         ],
                     },
@@ -920,8 +955,14 @@ def register(
                     "resource_id": {"type": "string", "description": "Simulation or scenario id (for_resource)."},
                     "name": {"type": "string"},
                     "description": {"type": "string"},
-                    "parameters": {"type": "string", "description": "JSON object of string parameters for the run_* actions."},
-                    "config": {"type": "string", "description": "JSON object. create/update: custom_dashboard_name, custom_dashboard_description, custom_dashboard_parameters. Widget actions: widget_type, widget_config, widget_layout. update_layout: x, y, w, h. Any other field is refused."},
+                    "parameters": {
+                        "type": "string",
+                        "description": "JSON object of string parameters for the run_* actions.",
+                    },
+                    "config": {
+                        "type": "string",
+                        "description": "JSON object. create/update: custom_dashboard_name, custom_dashboard_description, custom_dashboard_parameters. Widget actions: widget_type, widget_config, widget_layout. update_layout: x, y, w, h. Any other field is refused.",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
                 },

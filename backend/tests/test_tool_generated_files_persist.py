@@ -62,12 +62,8 @@ async def test_browser_screenshot_persists_and_returns_inline_image(monkeypatch)
         assert kwargs["raw_bytes"] == b"\x89PNG\r\n\x1a\n fake-png-bytes"
         return created
 
-    monkeypatch.setattr(
-        "app.services.browser_tool.browser_screenshot", _fake_screenshot
-    )
-    monkeypatch.setattr(
-        "app.services.builtin_tools._shared._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.browser_tool.browser_screenshot", _fake_screenshot)
+    monkeypatch.setattr("app.services.builtin_tools._shared._persist_generated_file", _fake_persist)
 
     defs, executor = build_browser_tool(
         "agent:conv",
@@ -79,9 +75,7 @@ async def test_browser_screenshot_persists_and_returns_inline_image(monkeypatch)
 
     ctx = FileContext()
     executor.file_context = ctx
-    result = await executor.execute_tool(
-        ToolCall(id="call-1", name="browser", arguments={"action": "screenshot"})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-1", name="browser", arguments={"action": "screenshot"}))
 
     assert isinstance(result, ToolResult)
     assert result.is_error is False
@@ -123,9 +117,7 @@ async def test_browser_screenshot_show_to_user_false_drops_the_markdown_handover
     assert f"file_id {created.id}" in working.content
     assert "Visual summary:" in working.content
 
-    shown = await executor.execute_tool(
-        ToolCall(id="call-2", name="browser", arguments={"action": "screenshot"})
-    )
+    shown = await executor.execute_tool(ToolCall(id="call-2", name="browser", arguments={"action": "screenshot"}))
     assert "EXACT Markdown" in shown.content
     assert f"![Screenshot](/api/v1/chat/files/{created.id}/download)" in shown.content
 
@@ -163,14 +155,10 @@ async def test_browser_screenshot_without_storage_context_degrades_gracefully(
     async def _fake_screenshot(_session_key, full_page=False, selector=None):
         return b"x" * 4096
 
-    monkeypatch.setattr(
-        "app.services.browser_tool.browser_screenshot", _fake_screenshot
-    )
+    monkeypatch.setattr("app.services.browser_tool.browser_screenshot", _fake_screenshot)
 
     _defs, executor = build_browser_tool("agent:conv")  # no db / user_id
-    result = await executor.execute_tool(
-        ToolCall(id="call-2", name="browser", arguments={"action": "screenshot"})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-2", name="browser", arguments={"action": "screenshot"}))
 
     assert result.is_error is False
     assert result.files is None
@@ -209,12 +197,8 @@ async def test_browser_screenshot_result_carries_the_visual_summary(monkeypatch)
     async def _fake_persist(**kwargs):
         return created
 
-    monkeypatch.setattr(
-        "app.services.browser_tool.browser_screenshot", _fake_screenshot
-    )
-    monkeypatch.setattr(
-        "app.services.builtin_tools._shared._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.browser_tool.browser_screenshot", _fake_screenshot)
+    monkeypatch.setattr("app.services.builtin_tools._shared._persist_generated_file", _fake_persist)
 
     _defs, executor = build_browser_tool(
         "agent:conv",
@@ -222,9 +206,7 @@ async def test_browser_screenshot_result_carries_the_visual_summary(monkeypatch)
         user_id=str(uuid.uuid4()),
         conversation_id=str(uuid.uuid4()),
     )
-    result = await executor.execute_tool(
-        ToolCall(id="call-vs", name="browser", arguments={"action": "screenshot"})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-vs", name="browser", arguments={"action": "screenshot"}))
 
     assert isinstance(result, ToolResult)
     assert result.is_error is False
@@ -244,13 +226,9 @@ async def test_browser_screenshot_summary_rides_the_no_storage_path_too(monkeypa
     async def _fake_screenshot(_session_key, full_page=False, selector=None):
         return _diagram_png()
 
-    monkeypatch.setattr(
-        "app.services.browser_tool.browser_screenshot", _fake_screenshot
-    )
+    monkeypatch.setattr("app.services.browser_tool.browser_screenshot", _fake_screenshot)
     _defs, executor = build_browser_tool("agent:conv")  # no db / user_id
-    result = await executor.execute_tool(
-        ToolCall(id="call-vs2", name="browser", arguments={"action": "screenshot"})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-vs2", name="browser", arguments={"action": "screenshot"}))
     assert result.is_error is False
     assert "could not be saved" in result.content
     assert "Visual summary: 800x450 px" in result.content
@@ -273,12 +251,8 @@ async def test_browser_screenshot_persists_for_company_managed_run(monkeypatch):
         captured.update(kwargs)
         return created
 
-    monkeypatch.setattr(
-        "app.services.browser_tool.browser_screenshot", _fake_screenshot
-    )
-    monkeypatch.setattr(
-        "app.services.builtin_tools._shared._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.browser_tool.browser_screenshot", _fake_screenshot)
+    monkeypatch.setattr("app.services.builtin_tools._shared._persist_generated_file", _fake_persist)
 
     # No owner (company-managed run) — only an assignment_run_id scope.
     _defs, executor = build_browser_tool(
@@ -287,9 +261,7 @@ async def test_browser_screenshot_persists_for_company_managed_run(monkeypatch):
         user_id="",
         assignment_run_id=str(uuid.uuid4()),
     )
-    result = await executor.execute_tool(
-        ToolCall(id="call-cm1", name="browser", arguments={"action": "screenshot"})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-cm1", name="browser", arguments={"action": "screenshot"}))
 
     assert isinstance(result, ToolResult)
     assert result.is_error is False
@@ -334,9 +306,7 @@ async def test_code_interpreter_persists_output_files(monkeypatch):
         return created
 
     monkeypatch.setattr("app.services.code_interpreter.execute_python", _fake_execute)
-    monkeypatch.setattr(
-        "app.services.builtin_tools._shared._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools._shared._persist_generated_file", _fake_persist)
 
     _defs, executor = build_code_interpreter_tool(
         db=object(),
@@ -394,9 +364,7 @@ async def test_code_interpreter_persists_for_company_managed_run(monkeypatch):
         return created
 
     monkeypatch.setattr("app.services.code_interpreter.execute_python", _fake_execute)
-    monkeypatch.setattr(
-        "app.services.builtin_tools._shared._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools._shared._persist_generated_file", _fake_persist)
 
     # No owner (company-managed run) — only an assignment_run_id scope.
     _defs, executor = build_code_interpreter_tool(
@@ -447,9 +415,7 @@ async def test_code_interpreter_without_storage_returns_plain_text(monkeypatch):
 
     sink: list[str] = []
     _defs, executor = build_code_interpreter_tool(image_sink=sink)
-    result = await executor.execute_tool(
-        ToolCall(id="call-4", name="code_interpreter", arguments={"code": "print(1)"})
-    )
+    result = await executor.execute_tool(ToolCall(id="call-4", name="code_interpreter", arguments={"code": "print(1)"}))
 
     # Falls back to a plain string (no FileAttachment persistence available).
     assert result.is_error is False
@@ -475,9 +441,7 @@ async def test_inject_code_images_persists_charts_as_attachments(monkeypatch):
         assert kwargs["content_type"] == "image/png"
         return created
 
-    monkeypatch.setattr(
-        "app.services.builtin_tools._shared._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools._shared._persist_generated_file", _fake_persist)
 
     out = await inject_code_images(
         "Here is the chart:",

@@ -60,7 +60,7 @@ def build_content_disposition(filename: str) -> str:
     ascii_filename = safe_filename.encode("ascii", "replace").decode("ascii")
     ascii_filename = ascii_filename.replace("\\", "\\\\").replace('"', '\\"')
     utf8_filename = quote(safe_filename, safe="")
-    return f'attachment; filename="{ascii_filename}"; filename*=UTF-8\'\'{utf8_filename}'
+    return f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{utf8_filename}"
 
 
 # ---------------------------------------------------------------------------
@@ -482,10 +482,7 @@ def is_graceful_shutdown_cancellation(exc: BaseException) -> bool:
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if any(
-            isinstance(arg, str) and GRACEFUL_SHUTDOWN_CANCEL_HINT in arg
-            for arg in current.args
-        ):
+        if any(isinstance(arg, str) and GRACEFUL_SHUTDOWN_CANCEL_HINT in arg for arg in current.args):
             return True
         current = current.__context__
     return False
@@ -582,9 +579,7 @@ SURROGATE_RE = re.compile("[\ud800-\udfff]")
 #: A surrogate with no partner: a high one not followed by a low one, or a
 #: low one not preceded by a high one. The one definition, also read by the
 #: refusal of ``core/lone_surrogates.py``.
-LONE_SURROGATE_RE = re.compile(
-    "[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]"
-)
+LONE_SURROGATE_RE = re.compile("[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]")
 
 
 def storable_text(text: str) -> str:
@@ -607,12 +602,7 @@ def storable_text(text: str) -> str:
 
 def _clean_string(text: str, surrogates: bool) -> str:
     # Surrogates first: two halves a NUL separates are not a pair.
-    if (
-        surrogates
-        and not text.isascii()
-        and SURROGATE_RE.search(text)
-        and LONE_SURROGATE_RE.search(text)
-    ):
+    if surrogates and not text.isascii() and SURROGATE_RE.search(text) and LONE_SURROGATE_RE.search(text):
         text = LONE_SURROGATE_RE.sub("\ufffd", text)
     if "\u0000" in text:
         text = text.replace("\u0000", "")
@@ -634,8 +624,7 @@ def _sanitize_strings(data: Any, surrogates: bool) -> Any:
         for idx, (key, value) in enumerate(data.items()):
             new_key = (
                 _clean_string(key, surrogates)
-                if isinstance(key, str)
-                and ("\u0000" in key or (surrogates and not key.isascii()))
+                if isinstance(key, str) and ("\u0000" in key or (surrogates and not key.isascii()))
                 else key
             )
             value_type = type(value)
@@ -664,9 +653,7 @@ def _sanitize_strings(data: Any, surrogates: bool) -> Any:
             item_type = type(item)
             if item_type is str:
                 new_item = (
-                    _clean_string(item, surrogates)
-                    if "\u0000" in item or (surrogates and not item.isascii())
-                    else item
+                    _clean_string(item, surrogates) if "\u0000" in item or (surrogates and not item.isascii()) else item
                 )
             elif item_type in _NUL_FREE_LEAF_TYPES:
                 new_item = item
@@ -779,9 +766,7 @@ def coerce_tool_arguments_object(value: Any) -> dict[str, Any] | None:
 #: Stable UUID for the XTM One STIX 2.1 extension definition.
 #: Used wherever XTM One embeds custom properties into STIX objects/bundles
 #: (e.g. ``extraction_errors`` in Filigran AI tool results).
-XTM_ONE_STIX_EXTENSION_ID = (
-    "extension-definition--5765b2bc-77e1-4629-b6e0-f1b4a2ed3e4e"
-)
+XTM_ONE_STIX_EXTENSION_ID = "extension-definition--5765b2bc-77e1-4629-b6e0-f1b4a2ed3e4e"
 
 # ---------------------------------------------------------------------------
 # Slug helpers
@@ -1095,9 +1080,7 @@ def validate_cron_expression(cron_expr: object) -> str:
     """
     if not isinstance(cron_expr, str) or not cron_expr.strip():
         got = "" if cron_expr is None else f", got {cron_expr!r}"
-        raise ValueError(
-            f"Schedule trigger requires a non-empty 'cron' expression in trigger_config{got}."
-        )
+        raise ValueError(f"Schedule trigger requires a non-empty 'cron' expression in trigger_config{got}.")
     stripped = cron_expr.strip()
     # Import lazily so this module stays import-cheap for code paths that
     # don't need cron parsing (migrations, slug helpers, etc.).
@@ -1148,7 +1131,7 @@ def schedule_trigger_error(trigger_type: object, trigger_config: object) -> str 
         validate_schedule_trigger_config(trigger_type, trigger_config)
     except ValueError as exc:
         return (
-            f"{exc} Expected trigger_config like '{{\"cron\": \"0 9 * * 1-5\"}}' - "
+            f'{exc} Expected trigger_config like \'{{"cron": "0 9 * * 1-5"}}\' - '
             "a cron of 5 fields: minute hour day-of-month month day-of-week - "
             "or a trigger_type other than 'schedule'."
         )
@@ -1529,9 +1512,7 @@ _AUTH_SCHEME_RE = re.compile(r"\b(Bearer|Basic|Token)\s+\S+", re.IGNORECASE)
 #: one with a setting word sizes something (``--max-tokens``, ``TOKEN_TTL``).
 _SECRET_NAME_SUBSTRINGS = ("password", "passwd", "secret")
 _SECRET_NAME_WORDS = frozenset({"token", "apikey", "credential", "credentials"})
-_SECRET_NAME_PAIRS = frozenset(
-    {("api", "key"), ("access", "key"), ("private", "key"), ("auth", "key")}
-)
+_SECRET_NAME_PAIRS = frozenset({("api", "key"), ("access", "key"), ("private", "key"), ("auth", "key")})
 _SECRET_WHOLE_NAMES = frozenset({"key", "auth", "pass", "pat", "sig"})
 _REFERENCE_NAME_WORDS = frozenset(
     {"file", "path", "dir", "url", "uri", "endpoint", "env", "var", "id", "name", "type", "header"}
@@ -1558,16 +1539,8 @@ def mask_secret_arg(arg: Any) -> Any:
 
 
 def _names_a_secret(name: str) -> bool:
-    words = [
-        word.lower()
-        for word in _NAME_SEPARATOR_RE.split(_NAME_CAMEL_RE.sub(r"\1_\2", name))
-        if word
-    ]
-    if (
-        not words
-        or words[-1] in _REFERENCE_NAME_WORDS
-        or any(word in _SETTING_NAME_WORDS for word in words)
-    ):
+    words = [word.lower() for word in _NAME_SEPARATOR_RE.split(_NAME_CAMEL_RE.sub(r"\1_\2", name)) if word]
+    if not words or words[-1] in _REFERENCE_NAME_WORDS or any(word in _SETTING_NAME_WORDS for word in words):
         return False
     if len(words) == 1 and words[0] in _SECRET_WHOLE_NAMES:
         return True
@@ -1601,10 +1574,7 @@ def _redact_url(value: str) -> str:
             netloc = f"{user}:{_REDACTED}@{host}"
         elif not colon and mask_secret_arg(user) != user:
             netloc = f"{_REDACTED}@{host}"
-    path = "/".join(
-        _REDACTED if _SECRET_ARG_PREFIX_RE.match(segment) else segment
-        for segment in parts.path.split("/")
-    )
+    path = "/".join(_REDACTED if _SECRET_ARG_PREFIX_RE.match(segment) else segment for segment in parts.path.split("/"))
     query = "&".join(_redact_query_pair(pair) for pair in parts.query.split("&"))
     if (netloc, path, query) == (parts.netloc, parts.path, parts.query):
         return value
@@ -1647,12 +1617,7 @@ def redact_secret_args(args: Any) -> Any:
             out.append(_REDACTED)
             after_secret_flag = False
             continue
-        after_secret_flag = (
-            isinstance(arg, str)
-            and arg.startswith("-")
-            and "=" not in arg
-            and _names_a_secret(arg)
-        )
+        after_secret_flag = isinstance(arg, str) and arg.startswith("-") and "=" not in arg and _names_a_secret(arg)
         out.append(redact_secret_text(arg))
     return out
 
@@ -1704,11 +1669,7 @@ def restore_masked_args(incoming: list[str], stored: Any) -> list[str]:
         return incoming
     shown = redact_secret_args(stored)
     shown_keys = _shown_keys(shown)
-    masked = {
-        key
-        for key, raw, seen in zip(shown_keys, stored, shown, strict=True)
-        if key is not None and seen != raw
-    }
+    masked = {key for key, raw, seen in zip(shown_keys, stored, shown, strict=True) if key is not None and seen != raw}
     if not masked:
         return incoming
     by_key: dict[Any, list[str]] = {}

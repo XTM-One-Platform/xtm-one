@@ -54,9 +54,7 @@ def fake_redis(monkeypatch):
 
 
 async def test_find_invitation_by_email_returns_pending(fake_redis):
-    await token_store.create_invitation(
-        email="alice@example.com", role="user", created_by_id="admin", ttl_hours=48
-    )
+    await token_store.create_invitation(email="alice@example.com", role="user", created_by_id="admin", ttl_hours=48)
     found = await token_store.find_invitation_by_email("alice@example.com")
     assert found is not None
     assert found["email"] == "alice@example.com"
@@ -64,9 +62,7 @@ async def test_find_invitation_by_email_returns_pending(fake_redis):
 
 
 async def test_find_invitation_by_email_is_case_and_space_insensitive(fake_redis):
-    await token_store.create_invitation(
-        email="Bob@Example.com", role="admin", created_by_id="admin", ttl_hours=48
-    )
+    await token_store.create_invitation(email="Bob@Example.com", role="admin", created_by_id="admin", ttl_hours=48)
     assert await token_store.find_invitation_by_email("  BOB@example.COM  ") is not None
 
 
@@ -101,9 +97,7 @@ async def test_create_invitation_normalises_stored_email(fake_redis):
 
 
 async def test_find_invitation_by_email_none_when_absent(fake_redis):
-    await token_store.create_invitation(
-        email="alice@example.com", role="user", created_by_id="admin", ttl_hours=48
-    )
+    await token_store.create_invitation(email="alice@example.com", role="user", created_by_id="admin", ttl_hours=48)
     assert await token_store.find_invitation_by_email("nobody@example.com") is None
 
 

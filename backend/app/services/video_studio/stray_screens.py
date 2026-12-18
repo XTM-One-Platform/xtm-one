@@ -289,7 +289,11 @@ def occluded(patches: list[Any], shown: list[Any] | None = None) -> list[bool | 
     answers: list[bool | None] = []
     for patch, mask, judge in zip(stack, inside, judged, strict=True):
         compared = mask & ~np.isnan(usual)
-        answers.append(bool(np.abs(patch[compared] - usual[compared]).mean() > OCCLUDED_CHANGE) if judge and compared.any() else None)
+        answers.append(
+            bool(np.abs(patch[compared] - usual[compared]).mean() > OCCLUDED_CHANGE)
+            if judge and compared.any()
+            else None
+        )
     return answers
 
 
@@ -302,7 +306,9 @@ def _patch(grey: Any, corners: Any, shape: tuple[int, int] = (48, 32)) -> tuple[
     # The inverse map: the patch's pixels to the frame's, read off the quad.
     quad = [float(v) for point in np.asarray(corners)[[0, 3, 2, 1]] for v in point]
     patch = picture.transform(shape, Image.Transform.QUAD, quad, resample=Image.Resampling.BILINEAR)
-    inside = Image.new("L", picture.size, 255).transform(shape, Image.Transform.QUAD, quad, resample=Image.Resampling.NEAREST)
+    inside = Image.new("L", picture.size, 255).transform(
+        shape, Image.Transform.QUAD, quad, resample=Image.Resampling.NEAREST
+    )
     return np.asarray(patch, dtype=np.float32), np.asarray(inside) == 255
 
 
@@ -339,7 +345,11 @@ def follow(
         if fit.found:
             previous = fit.motion
     seen, total = sum(found), len(found)
-    if not found[0] or seen < MIN_FOUND_SHARE * total or motion.longest_run(found) > max(3, round(MAX_LOST_SECONDS * fps)):
+    if (
+        not found[0]
+        or seen < MIN_FOUND_SHARE * total
+        or motion.longest_run(found) > max(3, round(MAX_LOST_SECONDS * fps))
+    ):
         raise CleanupError(
             f"the shot's camera could not be followed (found in {seen} of {total} frames): its stray screens were "
             "not cleaned"
@@ -372,7 +382,9 @@ def follow(
             )
         corners.append(list(smoothed))
     at_read = {
-        name: [[[round(float(x) / width, 4), round(float(y) / height, 4)] for x, y in screen[index]] for screen in corners]
+        name: [
+            [[round(float(x) / width, 4), round(float(y) / height, 4)] for x, y in screen[index]] for screen in corners
+        ]
         for name, index in read_at.items()
     }
     return corners, seen, at_read
@@ -416,7 +428,9 @@ def paint(frame: Any, corners: Any, option: dict, screenshot: Any = None) -> Any
         light = float(option.get("light", SCREENSHOT_LIGHT))
         coefficients = perspective_coefficients(tuple(map(tuple, local)), screenshot.width, screenshot.height)
         warped = np.asarray(
-            screenshot.transform((x1 - x0, y1 - y0), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BICUBIC),
+            screenshot.transform(
+                (x1 - x0, y1 - y0), Image.Transform.PERSPECTIVE, coefficients, resample=Image.Resampling.BICUBIC
+            ),
             dtype=np.float32,
         )
         alpha = alpha * (warped[..., 3:4] / 255.0)
@@ -434,7 +448,9 @@ def paint(frame: Any, corners: Any, option: dict, screenshot: Any = None) -> Any
     return out
 
 
-async def clean(video_path: str, out_path: str, sightings: list[Sighting], option: dict, screenshot: Any = None) -> Cleaned:
+async def clean(
+    video_path: str, out_path: str, sightings: list[Sighting], option: dict, screenshot: Any = None
+) -> Cleaned:
     """Clean every screen of *sightings* in every frame of *video_path* (see the module), to *out_path*.
 
     *screenshot* is the decoded picture (Pillow) a ``screenshot`` option draws.
@@ -465,7 +481,9 @@ async def clean(video_path: str, out_path: str, sightings: list[Sighting], optio
         from app.services.video_studio.pictures import fitted as fit_picture
         from app.services.video_studio.pictures import quad_size
 
-        fitted = fit_picture(screenshot.convert("RGBA"), *quad_size(tuple(map(tuple, full[0][0]))), option.get("fit", "cover"))
+        fitted = fit_picture(
+            screenshot.convert("RGBA"), *quad_size(tuple(map(tuple, full[0][0]))), option.get("fit", "cover")
+        )
 
     def drawn(index: int, raw: bytes) -> bytes:
         frame = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3)
@@ -474,7 +492,11 @@ async def clean(video_path: str, out_path: str, sightings: list[Sighting], optio
         return frame.tobytes()
 
     await encoder.transform_frames(video_path, out_path, drawn, width=width, height=height, fps=info.fps or 24.0)
-    how = "flattened (switched off, the room's light kept)" if option.get("mode") != SCREENSHOT else "drawn with the screenshot"
+    how = (
+        "flattened (switched off, the room's light kept)"
+        if option.get("mode") != SCREENSHOT
+        else "drawn with the screenshot"
+    )
     count = f"{len(full)} screen{'s' if len(full) > 1 else ''}"
     return Cleaned(
         len(full),

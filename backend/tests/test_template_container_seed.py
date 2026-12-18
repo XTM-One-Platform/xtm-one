@@ -53,11 +53,7 @@ RETIRED_SLUG = "filigran-partner-logos"
 
 
 def _sql(statement) -> str:
-    return str(
-        statement.compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
-    )
+    return str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
 
 
 def _table(statement) -> str:
@@ -96,9 +92,7 @@ class _Session:
     ``foreign_after`` the rows of other sources, ``fail_commit`` a commit that
     raises."""
 
-    def __init__(
-        self, managed, *, moved=0, bound_after=0, foreign_after=None, decks=0, reports=0, fail_commit=False
-    ):
+    def __init__(self, managed, *, moved=0, bound_after=0, foreign_after=None, decks=0, reports=0, fail_commit=False):
         self.managed = list(managed)
         self.moved = moved
         self.bound_after = bound_after
@@ -184,9 +178,7 @@ def _boot(monkeypatch, session: _Session, *, mode: str = "copilot") -> int:
     async def _owner(_db):
         return uuid.uuid4()
 
-    monkeypatch.setattr(
-        "app.api.v1.helpers.resolve_company_managed_owner_id", _owner, raising=False
-    )
+    monkeypatch.setattr("app.api.v1.helpers.resolve_company_managed_owner_id", _owner, raising=False)
     return asyncio.run(seed_builtin_template_containers(session, platform_mode=mode))
 
 
@@ -207,10 +199,7 @@ def test_an_emptied_library_is_re_homed_then_deleted_in_that_order(monkeypatch, 
     first_move = _sql(moved[0])
     assert str(heir.id) in first_move and str(retired.id) in first_move
     # Lock -> move -> re-count -> delete -> commit, and nothing commits in between.
-    order = [
-        e for e in session.events
-        if e.startswith(("lock:", "update:file", "select:file", "delete:", "commit"))
-    ]
+    order = [e for e in session.events if e.startswith(("lock:", "update:file", "select:file", "delete:", "commit"))]
     assert order.index("lock:template_containers") < order.index("update:file_attachments")
     assert order.index("update:file_attachments") < order.index("select:file_attachments")
     assert order.index("select:file_attachments") < order.index("delete:Filigran Partner Logos")
@@ -237,9 +226,7 @@ def test_the_retired_row_is_locked_for_update_before_anything_is_moved_or_counte
     sql = _sql(locks[0])
     assert _table(locks[0]) == "template_containers"
     assert str(retired.id) in sql and str(heir.id) not in sql
-    assert session.events.index("lock:template_containers") < session.events.index(
-        "update:file_attachments"
-    )
+    assert session.events.index("lock:template_containers") < session.events.index("update:file_attachments")
 
     quiet = _Session([_heir()])
     _boot(monkeypatch, quiet)
@@ -306,10 +293,7 @@ def test_the_re_count_covers_every_bound_row_not_only_the_seeded_source(monkeypa
     session = _Session([heir, retired], moved=57, bound_after=0)
     _boot(monkeypatch, session)
 
-    counts = [
-        s for s in session.statements
-        if not isinstance(s, Update) and _table(s) == "file_attachments"
-    ]
+    counts = [s for s in session.statements if not isinstance(s, Update) and _table(s) == "file_attachments"]
     assert len(counts) == 1
     sql = _sql(counts[0])
     assert "count(" in sql
@@ -692,9 +676,7 @@ def _sweep(monkeypatch, keys, *, existing=(), named=(), mode="xtm_one", down=Fal
     store = _FakeStore(keys, log, down=down)
     monkeypatch.setattr(file_storage, "list_object_names", store.list_object_names)
     monkeypatch.setattr(file_storage, "delete", store.delete)
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _SweepSession(set(existing), set(named), log)
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _SweepSession(set(existing), set(named), log))
     count = asyncio.run(template_asset_seed.purge_orphaned_seed_objects(platform_mode=mode))
     return count, store, log
 

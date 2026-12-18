@@ -161,9 +161,7 @@ def test_suggest_over_a_failing_retention_catalog_is_not_an_error_3985(monkeypat
         risk_currency=None,
     )
     assets = [
-        dc.InventoryAsset(
-            id="a", name="hr-db01", group_ids=("g-hr",), identifiers={"fqdn": ["hr-db01.corp.example"]}
-        )
+        dc.InventoryAsset(id="a", name="hr-db01", group_ids=("g-hr",), identifiers={"fqdn": ["hr-db01.corp.example"]})
     ]
     provider = pdc.PurviewDataContext(_FakeClient(retention_error=_TOP_REFUSED))
     out = asyncio.run(loop.suggest(_Db(), case, user_id="u", actor="u", providers=[provider], assets=assets))

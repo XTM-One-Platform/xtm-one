@@ -60,12 +60,7 @@ def test_xtm_sublicense_without_pem_or_license_type_is_ee():
     registered with ``ee_enabled=True`` but ``contract`` (home-page card)
     and the integration tag stayed "CE".
     """
-    assert (
-        _resolve_edition(
-            license_validated=False, license_type=None, xtm_sublicensed=True
-        )
-        == "EE"
-    )
+    assert _resolve_edition(license_validated=False, license_type=None, xtm_sublicensed=True) == "EE"
 
 
 def _xtm(validated: bool = True, **ids) -> XTMLicenseInfo:

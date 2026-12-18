@@ -120,9 +120,7 @@ def derive_corrections(bundle: dict[str, Any]) -> list[ImportCorrection]:
     return corrections
 
 
-def apply_corrections(
-    bundle: dict[str, Any], correction_ids: list[str]
-) -> dict[str, Any]:
+def apply_corrections(bundle: dict[str, Any], correction_ids: list[str]) -> dict[str, Any]:
     """Return a copy of ``bundle`` with the selected corrections applied.
 
     Every id must match a correction :func:`derive_corrections` would offer on
@@ -147,25 +145,17 @@ def apply_corrections(
         )
 
     def _indexes(kind: str) -> set[int]:
-        return {
-            int(offered[cid].id.rsplit(":", 1)[1])
-            for cid in correction_ids
-            if offered[cid].kind == kind
-        }
+        return {int(offered[cid].id.rsplit(":", 1)[1]) for cid in correction_ids if offered[cid].kind == kind}
 
     dropped_tools = _indexes(DROP_CUSTOM_TOOL)
     dropped_servers = _indexes(DROP_MCP_SERVER)
 
     if dropped_tools and isinstance(corrected.get("custom_tools"), list):
         corrected["custom_tools"] = [
-            tool
-            for index, tool in enumerate(corrected["custom_tools"])
-            if index not in dropped_tools
+            tool for index, tool in enumerate(corrected["custom_tools"]) if index not in dropped_tools
         ]
     if dropped_servers and isinstance(corrected.get("mcp_servers"), list):
         corrected["mcp_servers"] = [
-            server
-            for index, server in enumerate(corrected["mcp_servers"])
-            if index not in dropped_servers
+            server for index, server in enumerate(corrected["mcp_servers"]) if index not in dropped_servers
         ]
     return corrected

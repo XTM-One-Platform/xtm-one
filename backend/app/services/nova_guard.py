@@ -101,9 +101,7 @@ _PATTERN_VALUE_MEANING = {
     "semantics": "the minimum similarity between the message and the pattern",
     "llm": "the temperature of the model's yes/no call, not a confidence threshold",
 }
-_SECTION_RE = re.compile(
-    r"(meta|keywords|semantics|llm|condition)\s*:", re.IGNORECASE
-)
+_SECTION_RE = re.compile(r"(meta|keywords|semantics|llm|condition)\s*:", re.IGNORECASE)
 _META_LINE_RE = re.compile(r'(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"')
 _KW_LITERAL_RE = re.compile(r'\$(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"')
 _KW_REGEX_RE = re.compile(r"\$(\w+)\s*=\s*/(.+)/([imsx]*)\s*$")
@@ -251,10 +249,7 @@ _NESTED_QUANTIFIER_RE = re.compile(r"\([^)]*[+*}][^)]*\)\s*[+*{]")
 def _reject_pathological_regex(rule_name: str, var: str, pattern: str) -> None:
     """Raise when *pattern* has a shape known to backtrack catastrophically."""
     if len(pattern) > _MAX_REGEX_LEN:
-        raise NovaRuleError(
-            f"Rule `{rule_name}` keyword ${var}: regex longer than "
-            f"{_MAX_REGEX_LEN} characters."
-        )
+        raise NovaRuleError(f"Rule `{rule_name}` keyword ${var}: regex longer than {_MAX_REGEX_LEN} characters.")
     if _NESTED_QUANTIFIER_RE.search(pattern):
         raise NovaRuleError(
             f"Rule `{rule_name}` keyword ${var}: nested quantifier "
@@ -310,9 +305,7 @@ def parse_rule(text: str) -> ParsedRule:
             try:
                 compiled = re.compile(rx.group(2), _regex_flags(rx.group(3)))
             except re.error as exc:
-                raise NovaRuleError(
-                    f"Rule `{name}` keyword ${rx.group(1)}: bad regex — {exc}"
-                ) from exc
+                raise NovaRuleError(f"Rule `{name}` keyword ${rx.group(1)}: bad regex — {exc}") from exc
             keywords[rx.group(1)] = _Keyword(rx.group(1), compiled)
             continue
         lit = _KW_LITERAL_RE.match(line)
@@ -323,9 +316,7 @@ def parse_rule(text: str) -> ParsedRule:
             # into mojibake ("café" → "cafÃ©"), so a French or Japanese keyword
             # would never match.
             value = lit.group(2).replace('\\"', '"').replace("\\\\", "\\")
-            keywords[lit.group(1)] = _Keyword(
-                lit.group(1), re.compile(re.escape(value), re.IGNORECASE)
-            )
+            keywords[lit.group(1)] = _Keyword(lit.group(1), re.compile(re.escape(value), re.IGNORECASE))
             continue
         raise NovaRuleError(f"Rule `{name}`: unparseable keyword line `{line}`.")
 
@@ -396,16 +387,12 @@ def _evaluate_condition(rule: ParsedRule, prompt: str, *, _probe: bool = False) 
     allowed = set(names) | {"and", "or", "not", "True", "False"}
     for token in re.findall(r"[A-Za-z_]\w*", py):
         if token not in allowed:
-            raise NovaRuleError(
-                f"Rule `{rule.name}`: unknown reference `{token}` in condition."
-            )
+            raise NovaRuleError(f"Rule `{rule.name}`: unknown reference `{token}` in condition.")
     try:
         return bool(eval(py, {"__builtins__": {}}, names))  # noqa: S307 — sandboxed
     except Exception as exc:
         if _probe:
-            raise NovaRuleError(
-                f"Rule `{rule.name}`: invalid condition — {exc}"
-            ) from exc
+            raise NovaRuleError(f"Rule `{rule.name}`: invalid condition — {exc}") from exc
         return False
 
 
@@ -417,9 +404,7 @@ class NovaMatch:
     matched_keywords: tuple[str, ...]
 
 
-def evaluate(
-    prompt: str, rules: list[tuple[ParsedRule, str]]
-) -> list[NovaMatch]:
+def evaluate(prompt: str, rules: list[tuple[ParsedRule, str]]) -> list[NovaMatch]:
     """Run every parsed rule against *prompt*.
 
     ``rules`` is a list of ``(ParsedRule, action)`` — action comes from the
@@ -434,11 +419,7 @@ def evaluate(
         try:
             if not _evaluate_condition(rule, prompt):
                 continue
-            hit = tuple(
-                name
-                for name, kw in rule.keywords.items()
-                if kw.matcher.search(prompt)
-            )
+            hit = tuple(name for name, kw in rule.keywords.items() if kw.matcher.search(prompt))
             out.append(
                 NovaMatch(
                     rule_name=rule.name,
@@ -465,8 +446,7 @@ def worst_action(matches: list[NovaMatch]) -> str | None:
 
 # Shown to the user when a `block` rule fires, before any LLM call.
 NOVA_REFUSAL_MESSAGE = (
-    "Sorry, I can't process that message — it was flagged by a safety rule. "
-    "Please rephrase your request."
+    "Sorry, I can't process that message — it was flagged by a safety rule. Please rephrase your request."
 )
 
 # The actor of a match recorded by the platform on its own: the acting user's
@@ -475,9 +455,7 @@ NOVA_REFUSAL_MESSAGE = (
 NOVA_GUARD_AUDIT_ACTOR = "nova_guard"
 
 
-async def evaluate_prompt(
-    db, prompt: str, *, extra_rule_ids: list[str] | None = None
-) -> list[NovaMatch]:
+async def evaluate_prompt(db, prompt: str, *, extra_rule_ids: list[str] | None = None) -> list[NovaMatch]:
     """Load the platform rules and evaluate them against *prompt*.
 
     Convenience for the agent-run pre-check: one call from raw user message
@@ -540,15 +518,7 @@ async def load_rules_by_ids(db, rule_ids: list[str]) -> list[NovaRule]:
     if not ids:
         return []
     return list(
-        (
-            await db.execute(
-                select(NovaRule).where(
-                    NovaRule.id.in_(ids), NovaRule.enabled.is_(True)
-                )
-            )
-        )
-        .scalars()
-        .all()
+        (await db.execute(select(NovaRule).where(NovaRule.id.in_(ids), NovaRule.enabled.is_(True)))).scalars().all()
     )
 
 

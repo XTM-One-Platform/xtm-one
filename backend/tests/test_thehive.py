@@ -112,9 +112,7 @@ def test_build_tools_empty_without_key():
     executor = CallableToolExecutor()
     assert build_tools(token="https://thehive.example.com||", executor=executor) == []
     # A whitespace-only key must be treated as absent as well.
-    assert (
-        build_tools(token="https://thehive.example.com||   ", executor=executor) == []
-    )
+    assert build_tools(token="https://thehive.example.com||   ", executor=executor) == []
 
 
 def test_headers_use_bearer_prefix():
@@ -134,14 +132,8 @@ def test_build_headers_omits_authorization_when_blank():
 
 
 def test_api_base_normalisation():
-    assert (
-        thehive_api_base("https://thehive.example.com/")
-        == "https://thehive.example.com"
-    )
-    assert (
-        thehive_api_base("  https://thehive.example.com  ")
-        == "https://thehive.example.com"
-    )
+    assert thehive_api_base("https://thehive.example.com/") == "https://thehive.example.com"
+    assert thehive_api_base("  https://thehive.example.com  ") == "https://thehive.example.com"
     assert thehive_api_base("") == ""
 
 
@@ -294,9 +286,7 @@ async def test_get_case_appends_deep_link_and_strips_hash(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="c4", name="get_thehive_case", arguments={"case_id": "#42"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c4", name="get_thehive_case", arguments={"case_id": "#42"}))
     assert not result.is_error
     assert "Multiple users reported" in result.content
     assert "https://thehive.example.com/cases/~40964152/details" in result.content
@@ -403,18 +393,14 @@ async def test_close_case_rejects_invalid_impact(monkeypatch):
 @pytest.mark.asyncio
 async def test_merge_cases_requires_two_ids(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="c9", name="merge_thehive_cases", arguments={"case_ids": "42"})
-    )
+    result = await executor.execute_tool(ToolCall(id="c9", name="merge_thehive_cases", arguments={"case_ids": "42"}))
     assert "at least two case ids" in result.content
     assert recorder.calls == []
 
 
 @pytest.mark.asyncio
 async def test_merge_cases_joins_ids_in_path(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"_id": "~9", "number": 100}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"_id": "~9", "number": 100})
     result = await executor.execute_tool(
         ToolCall(
             id="c10",
@@ -489,9 +475,7 @@ async def test_merge_alert_into_case_builds_path(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_alert_posts_identity_triple(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"_id": "~1", "title": "Suspicious login"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"_id": "~1", "title": "Suspicious login"})
     result = await executor.execute_tool(
         ToolCall(
             id="a4",
@@ -522,9 +506,7 @@ async def test_create_alert_posts_identity_triple(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_observables_requires_exactly_one_target(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: [])
-    result = await executor.execute_tool(
-        ToolCall(id="o1", name="list_thehive_observables", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="o1", name="list_thehive_observables", arguments={}))
     assert "exactly one of case_id or alert_id" in result.content
     result = await executor.execute_tool(
         ToolCall(
@@ -633,9 +615,7 @@ async def test_list_tasks_org_wide_uses_listtask(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_task_posts_to_case(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"_id": "~t1", "title": "Contain host"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"_id": "~t1", "title": "Contain host"})
     result = await executor.execute_tool(
         ToolCall(
             id="t2",
@@ -708,9 +688,7 @@ async def test_add_task_log_posts_message(monkeypatch):
 @pytest.mark.asyncio
 async def test_add_comment_requires_exactly_one_target(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await executor.execute_tool(
-        ToolCall(id="m1", name="add_thehive_comment", arguments={"message": "hi"})
-    )
+    result = await executor.execute_tool(ToolCall(id="m1", name="add_thehive_comment", arguments={"message": "hi"}))
     assert "exactly one of case_id or alert_id" in result.content
     assert recorder.calls == []
 
@@ -764,9 +742,7 @@ async def test_run_analyzer_auto_resolves_cortex_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_analyzer_with_explicit_cortex_skips_resolution(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"_id": "~job2", "status": "Waiting"}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"_id": "~job2", "status": "Waiting"})
     result = await executor.execute_tool(
         ToolCall(
             id="z2",
@@ -804,9 +780,7 @@ async def test_list_statuses_targets_alert_query(monkeypatch):
         return [{"value": "FalsePositive", "stage": "Closed"}]
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="r1", name="list_thehive_statuses", arguments={"target": "alert"})
-    )
+    result = await executor.execute_tool(ToolCall(id="r1", name="list_thehive_statuses", arguments={"target": "alert"}))
     assert not result.is_error
     assert "FalsePositive" in result.content
     ops = recorder.calls[0]["json"]["query"]
@@ -816,9 +790,7 @@ async def test_list_statuses_targets_alert_query(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_statuses_rejects_invalid_target(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: [])
-    result = await executor.execute_tool(
-        ToolCall(id="r2", name="list_thehive_statuses", arguments={"target": "task"})
-    )
+    result = await executor.execute_tool(ToolCall(id="r2", name="list_thehive_statuses", arguments={"target": "task"}))
     assert "target must be" in result.content
     assert recorder.calls == []
 
@@ -839,9 +811,7 @@ async def test_non_json_response_returns_clear_error(monkeypatch):
         ("create_thehive_case", {"title": "t", "description": "d"}),
         ("list_thehive_analyzers", {}),
     ):
-        result = await executor.execute_tool(
-            ToolCall(id=f"nj-{tool}", name=tool, arguments=args)
-        )
+        result = await executor.execute_tool(ToolCall(id=f"nj-{tool}", name=tool, arguments=args))
         assert "not valid JSON" in result.content, tool
 
 
@@ -888,9 +858,7 @@ async def test_query_rejects_non_array_response(monkeypatch):
     # /api/v1/query always answers with a JSON array - an object (e.g. from a
     # rewriting proxy) must surface an error, not read as "no results".
     executor, _recorder = _build(monkeypatch, lambda m, u: {"detail": "proxied"})
-    result = await executor.execute_tool(
-        ToolCall(id="arr1", name="search_thehive_cases", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="arr1", name="search_thehive_cases", arguments={}))
     assert "unexpected response shape" in result.content
     assert "JSON array" in result.content
 
@@ -905,9 +873,7 @@ async def test_numeric_ids_are_coerced_to_strings(monkeypatch):
         return {"_id": "~1", "number": 42, "title": "t"}
 
     executor, recorder = _build(monkeypatch, router)
-    result = await executor.execute_tool(
-        ToolCall(id="int1", name="get_thehive_case", arguments={"case_id": 42})
-    )
+    result = await executor.execute_tool(ToolCall(id="int1", name="get_thehive_case", arguments={"case_id": 42}))
     assert not result.is_error
     assert recorder.calls[0]["url"].endswith("/api/v1/case/42")
     result = await executor.execute_tool(
@@ -924,14 +890,10 @@ async def test_numeric_ids_are_coerced_to_strings(monkeypatch):
 @pytest.mark.asyncio
 async def test_validate_connection_rejects_non_json_body(monkeypatch):
     # A 2xx HTML login/proxy page must not mark the integration as connected.
-    monkeypatch.setattr(
-        thehive_mod, "safe_request", _Recorder(lambda m, u: _NonJsonResponse)
-    )
+    monkeypatch.setattr(thehive_mod, "safe_request", _Recorder(lambda m, u: _NonJsonResponse))
     integration = thehive_mod.TheHiveIntegration()
     assert await integration.validate_connection(_TOKEN) is False
-    monkeypatch.setattr(
-        thehive_mod, "safe_request", _Recorder(lambda m, u: {"login": "svc@corp.org"})
-    )
+    monkeypatch.setattr(thehive_mod, "safe_request", _Recorder(lambda m, u: {"login": "svc@corp.org"}))
     assert await integration.validate_connection(_TOKEN) is True
 
 
@@ -958,9 +920,7 @@ async def test_path_segment_injection_is_encoded(monkeypatch):
     assert recorder.calls[1]["url"].endswith("/api/v1/alert/~5%2F..%2Fcase%2F1")
     # Legitimate ids (~ids, case numbers) pass through unchanged. Note:
     # get_thehive_alert made a follow-up /query call, so index 3 is next.
-    await executor.execute_tool(
-        ToolCall(id="inj3", name="get_thehive_case", arguments={"case_id": "#42"})
-    )
+    await executor.execute_tool(ToolCall(id="inj3", name="get_thehive_case", arguments={"case_id": "#42"}))
     assert recorder.calls[3]["url"].endswith("/api/v1/case/42")
 
 

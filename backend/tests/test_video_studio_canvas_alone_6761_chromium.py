@@ -234,7 +234,11 @@ def throttled(monkeypatch) -> None:
     monkeypatch.setattr(capture._Screencast, "_on_frame", on_frame)
 
 
-STEPS = [{"action": "wait", "seconds": 0.3}, {"action": "click", "selector": "#relayout"}, {"action": "wait", "seconds": 2.0}]
+STEPS = [
+    {"action": "wait", "seconds": 0.3},
+    {"action": "click", "selector": "#relayout"},
+    {"action": "wait", "seconds": 2.0},
+]
 FPS = 30
 #: The screencast's rate under :func:`throttled`; the rate the copies keep a move at where its page draws it at
 #: ``GOAL_FPS / KEPT_OF_DRAWN`` or more; the least share of the rate the page drew its move at that its copies keep
@@ -270,7 +274,12 @@ ZOOM_STEPS = [
     {"action": "wait", "seconds": 0.3},
     {"action": "wheel", "at": {"x": 0.5, "y": 0.5, "in": "#graph"}, "by": -300, "seconds": 0.8},
     {"action": "wait", "seconds": 0.6},
-    {"action": "drag", "at": {"x": 0.45, "y": 0.5, "in": "#graph"}, "to": {"x": 0.5, "y": 0.55, "in": "#graph"}, "seconds": 0.8},
+    {
+        "action": "drag",
+        "at": {"x": 0.45, "y": 0.5, "in": "#graph"},
+        "to": {"x": 0.5, "y": 0.55, "in": "#graph"},
+        "seconds": 0.8,
+    },
     {"action": "wait", "seconds": 0.6},
 ]
 #: The graph's box on a frame, device px (1600x844 CSS px under the 56 px bar, at pixel ratio 1.5).
@@ -298,7 +307,9 @@ async def _take(
         )
     )
     try:
-        result = await capture.record_take(script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60)
+        result = await capture.record_take(
+            script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60
+        )
     except Exception as exc:
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc).lower():
             if os.environ.get("REQUIRE_CHROMIUM") == "1":
@@ -306,12 +317,23 @@ async def _take(
             pytest.skip("Playwright's Chromium is not installed (python -m playwright install chromium)")
         raise
     alone = canvas_alone.composite(
-        result.frames, result.alone, result.events, fps=FPS, pixel_ratio=result.pixel_ratio, workdir=workdir, offsets=result.painted
+        result.frames,
+        result.alone,
+        result.events,
+        fps=FPS,
+        pixel_ratio=result.pixel_ratio,
+        workdir=workdir,
+        offsets=result.painted,
     )
     if isinstance(result.capture.get("alone"), dict):
         result.capture["alone"]["runs"] = alone.runs
     paced = scroll_pacing.pace(
-        alone.frames, result.events, workdir=workdir, fps=FPS, pixel_ratio=result.pixel_ratio, painted={**result.painted, **alone.painted}
+        alone.frames,
+        result.events,
+        workdir=workdir,
+        fps=FPS,
+        pixel_ratio=result.pixel_ratio,
+        painted={**result.painted, **alone.painted},
     )
     return result, alone, paced
 
@@ -506,7 +528,9 @@ async def test_a_throttled_take_without_the_canvas_alone_saves_with_stepping_mot
         low=captured["low"],
         stepping=captured["stepping"],
     )
-    authored = spec.authored_spec({"title": "Graph", "freestyle": True, "scenes": [{"id": "r", "type": "recording", "take_id": take_id}]})
+    authored = spec.authored_spec(
+        {"title": "Graph", "freestyle": True, "scenes": [{"id": "r", "type": "recording", "take_id": take_id}]}
+    )
     parsed = spec.parse_video_spec(authored)
     plan = timeline.estimate_plan(parsed, {take_id: take})
     facts = ContentFacts(takes={take_id: take}, ready_takes={take_id})

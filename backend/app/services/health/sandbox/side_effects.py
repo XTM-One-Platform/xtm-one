@@ -80,9 +80,7 @@ async def company_mcp_server_ids() -> frozenset[str]:
         return frozenset(str(server_id) for (server_id,) in rows.all())
 
 
-def tool_call_effect(
-    name: str, *, base_name: str | None = None, vouched: bool, read_only: bool = False
-) -> CallEffect:
+def tool_call_effect(name: str, *, base_name: str | None = None, vouched: bool, read_only: bool = False) -> CallEffect:
     """``read`` or ``write`` for a tool call, as the shared classifier reads it.
 
     *base_name* is the definition's ``base_name`` (the name the tool was built

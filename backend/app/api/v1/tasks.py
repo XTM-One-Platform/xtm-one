@@ -48,11 +48,7 @@ async def list_tasks(
     offset: int = Query(0, ge=0),
 ):
     result = await db.execute(
-        select(Task)
-        .where(Task.user_id == user.id)
-        .order_by(Task.created_at.desc())
-        .limit(limit)
-        .offset(offset)
+        select(Task).where(Task.user_id == user.id).order_by(Task.created_at.desc()).limit(limit).offset(offset)
     )
     return [
         TaskResponse(

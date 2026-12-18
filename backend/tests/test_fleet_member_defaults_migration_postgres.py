@@ -103,7 +103,14 @@ async def _seed(engine: AsyncEngine) -> dict[str, uuid.UUID]:
                     "collaboration_instruction, is_exposed, role_label, created_at) "
                     "VALUES (:id, :f, :a, :r, :ci, :ins, false, '', now())"
                 ),
-                {"id": uuid.uuid4(), "f": fleet_id, "a": await _agent(), "r": role, "ci": inclusion, "ins": instruction},
+                {
+                    "id": uuid.uuid4(),
+                    "f": fleet_id,
+                    "a": await _agent(),
+                    "r": role,
+                    "ci": inclusion,
+                    "ins": instruction,
+                },
             )
 
         majority = await _fleet("majority")

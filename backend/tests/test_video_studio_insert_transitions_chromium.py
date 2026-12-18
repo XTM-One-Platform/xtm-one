@@ -83,7 +83,9 @@ async def test_a_keyed_insert_is_drawn_through_both_joins_of_its_scene_and_the_g
     assert frames[drawn[0]]["visibility"] == 0.0 and frames[drawn[-1]]["visibility"] == 0.0
     assert max(float(frames[n].get("residual_key") or 0.0) for n in drawn) <= 0.003
     found = insert_checks.findings(audits, placed, fps=FPS)
-    assert [f.message for f, _ in found if f.data.get("insert") == key and f.kind in (INSERT_RESIDUAL_KEY, INSERT_FLICKER)] == []
+    assert [
+        f.message for f, _ in found if f.data.get("insert") == key and f.kind in (INSERT_RESIDUAL_KEY, INSERT_FLICKER)
+    ] == []
     # Where the page placed it on every frame the guard reads, and no key there on the encoded video.
     assert set(int(n) for n in audits[key]["placed"]) >= set(read)
     keys = {name: insert.key.key() for name, insert in made.media.assets.inserts.items() if insert.key is not None}
@@ -92,7 +94,9 @@ async def test_a_keyed_insert_is_drawn_through_both_joins_of_its_scene_and_the_g
     assert set(int(n) for n in audits[key]["alone"]) >= set(read)
     assert await insert_checks.dropped(video, audits, placed, guard, document, keys, fps=FPS, workdir=tmp_path) == []
     # Its source read off every encoded frame it shows whole on: present on each, nothing painted past its end.
-    present = await insert_checks.presence(video, audits, placed, document, made.media.assets.inserts, fps=FPS, size=SIZE, workdir=tmp_path)
+    present = await insert_checks.presence(
+        video, audits, placed, document, made.media.assets.inserts, fps=FPS, size=SIZE, workdir=tmp_path
+    )
     assert [f.message for f, _ in present.findings] == []
     assert present.by_key[key]["frames"] == len(placed[key].whole_frames()) and present.by_key[key]["missing"] == 0
     assert insert_checks.overruns(audits, placed, document, fps=FPS) == []

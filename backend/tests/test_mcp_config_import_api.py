@@ -481,9 +481,7 @@ def test_preview_of_inline_content_is_not_throttled(monkeypatch, rate_limit_call
     """Nothing is fetched, so nothing the limit exists for is spent."""
     client, _db, _ = _client(monkeypatch)
 
-    resp = client.post(
-        "/api/v1/mcp-servers/import/config/preview", json={"content": CLIENT_CONFIG}
-    )
+    resp = client.post("/api/v1/mcp-servers/import/config/preview", json={"content": CLIENT_CONFIG})
 
     assert resp.status_code == 200
     assert rate_limit_calls == []
@@ -625,9 +623,7 @@ def test_preview_by_url_uses_the_session_only_to_release_it(monkeypatch):
         "https://\u2603.example/config.json",  # not a valid IDNA 2008 name
     ],
 )
-def test_preview_refuses_an_unusable_url_before_spending_anything(
-    monkeypatch, rate_limit_calls, url
-):
+def test_preview_refuses_an_unusable_url_before_spending_anything(monkeypatch, rate_limit_calls, url):
     """Decided from the string alone: no DNS, no socket, no budget, no 500."""
     client, db, _ = _client(monkeypatch)
 
@@ -638,9 +634,7 @@ def test_preview_refuses_an_unusable_url_before_spending_anything(
     assert rate_limit_calls == [] and db.commits == 0
 
 
-def test_preview_refuses_a_url_pointing_inward_before_spending_the_budget(
-    monkeypatch, rate_limit_calls
-):
+def test_preview_refuses_a_url_pointing_inward_before_spending_the_budget(monkeypatch, rate_limit_calls):
     client, _db, _ = _client(monkeypatch)
 
     resp = client.post(
@@ -692,22 +686,42 @@ _NO_DOCUMENT_CASES = {
     "name resolves to a private address": lambda mp: _dns(mp, {_PROBE_HOST: "10.1.2.3"}),
     "name resolves to the metadata endpoint": lambda mp: _dns(mp, {_PROBE_HOST: "169.254.169.254"}),
     # Connecting, inside and outside httpx's own exception family.
-    "connection refused": lambda mp: (_dns(mp), _raise_on_request(mp, httpx.ConnectError("[Errno 111] Connection refused"))),
+    "connection refused": lambda mp: (
+        _dns(mp),
+        _raise_on_request(mp, httpx.ConnectError("[Errno 111] Connection refused")),
+    ),
     "connect timeout": lambda mp: (_dns(mp), _raise_on_request(mp, httpx.ConnectTimeout("timed out"))),
     "read timeout": lambda mp: (_dns(mp), _raise_on_request(mp, httpx.ReadTimeout(""))),
-    "TLS failure": lambda mp: (_dns(mp), _raise_on_request(mp, httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"))),
-    "server hung up": lambda mp: (_dns(mp), _raise_on_request(mp, httpx.RemoteProtocolError("Server disconnected without sending a response."))),
-    "raw ssl.SSLError": lambda mp: (_dns(mp), _raise_on_request(mp, ssl.SSLError(1, "[SSL: WRONG_VERSION_NUMBER] wrong version number"))),
+    "TLS failure": lambda mp: (
+        _dns(mp),
+        _raise_on_request(mp, httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")),
+    ),
+    "server hung up": lambda mp: (
+        _dns(mp),
+        _raise_on_request(mp, httpx.RemoteProtocolError("Server disconnected without sending a response.")),
+    ),
+    "raw ssl.SSLError": lambda mp: (
+        _dns(mp),
+        _raise_on_request(mp, ssl.SSLError(1, "[SSL: WRONG_VERSION_NUMBER] wrong version number")),
+    ),
     "raw OSError": lambda mp: (_dns(mp), _raise_on_request(mp, OSError(113, "No route to host"))),
-    "raw socket.gaierror": lambda mp: (_dns(mp), _raise_on_request(mp, socket.gaierror(-3, "Temporary failure in name resolution"))),
+    "raw socket.gaierror": lambda mp: (
+        _dns(mp),
+        _raise_on_request(mp, socket.gaierror(-3, "Temporary failure in name resolution")),
+    ),
     "raw TimeoutError": lambda mp: (_dns(mp), _raise_on_request(mp, TimeoutError())),
-    "unexpected library error": lambda mp: (_dns(mp), _raise_on_request(mp, RuntimeError("h11 state machine confused"))),
+    "unexpected library error": lambda mp: (
+        _dns(mp),
+        _raise_on_request(mp, RuntimeError("h11 state machine confused")),
+    ),
     # An HTTP answer that is not a document.
     "HTTP 401": lambda mp: _answer(mp, [(401, {"www-authenticate": "Basic"}, b"login")]),
     "HTTP 404": lambda mp: _answer(mp, [(404, {}, b"not found")]),
     "HTTP 502": lambda mp: _answer(mp, [(502, {"server": "nginx/1.25"}, b"bad gateway")]),
     # Redirects the remote server chose.
-    "redirect loop": lambda mp: _answer(mp, [_redirect("https://config.example.com:8443/next")] * mcp_api._CONFIG_FETCH_MAX_REDIRECTS),
+    "redirect loop": lambda mp: _answer(
+        mp, [_redirect("https://config.example.com:8443/next")] * mcp_api._CONFIG_FETCH_MAX_REDIRECTS
+    ),
     "redirect without a target": lambda mp: _answer(mp, [(302, {}, b"")]),
     "redirect to a malformed URL": lambda mp: _answer(mp, [_redirect("https://[::1")]),
     "redirect to an out-of-range port": lambda mp: _answer(mp, [_redirect("https://config.example.com:99999/x")]),
@@ -869,9 +883,7 @@ def test_preview_follows_an_allowed_redirect_to_the_document(monkeypatch):
     ids=["deep nesting", "5000-digit integer"],
 )
 @pytest.mark.parametrize("source", ["url", "content"])
-def test_preview_reports_a_hostile_document_as_unreadable_not_a_crash(
-    monkeypatch, source, body, fragment
-):
+def test_preview_reports_a_hostile_document_as_unreadable_not_a_crash(monkeypatch, source, body, fragment):
     client, _db, _ = _client(monkeypatch)
     if source == "url":
         _answer(monkeypatch, [(200, {}, body)])

@@ -61,9 +61,7 @@ async def _call(monkeypatch, sessions, user_id, tool, **arguments):
 
     monkeypatch.setattr(database, "async_session", sessions)
     _, executor = builtin_tools_module.build_agent_builder_tool(SimpleNamespace(), str(user_id))
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments))
 
 
 async def _stored(sessions, agent_id) -> Agent:
@@ -76,8 +74,12 @@ async def test_update_agent_applies_a_slug_alone(monkeypatch):
     async with _temp_database() as sessions:
         owner, agent_id, _ = await _seed(sessions)
         result = await _call(
-            monkeypatch, sessions, owner, "update_agent",
-            agent_id=str(agent_id), slug="security-office-orchestrator",
+            monkeypatch,
+            sessions,
+            owner,
+            "update_agent",
+            agent_id=str(agent_id),
+            slug="security-office-orchestrator",
         )
         stored = await _stored(sessions, agent_id)
         shown = await _call(monkeypatch, sessions, owner, "get_agent", agent_id=str(agent_id))
@@ -93,7 +95,10 @@ async def test_update_agent_applies_a_slug_with_other_fields(monkeypatch):
     async with _temp_database() as sessions:
         owner, agent_id, _ = await _seed(sessions)
         result = await _call(
-            monkeypatch, sessions, owner, "update_agent",
+            monkeypatch,
+            sessions,
+            owner,
+            "update_agent",
             agent_id=str(agent_id),
             slug="renamed-office",
             name="Renamed office",
@@ -114,12 +119,21 @@ async def test_update_agent_refuses_a_taken_or_invalid_slug(monkeypatch):
     async with _temp_database() as sessions:
         owner, agent_id, _ = await _seed(sessions)
         taken = await _call(
-            monkeypatch, sessions, owner, "update_agent",
-            agent_id=str(agent_id), slug="taken-slug", name="Should not land",
+            monkeypatch,
+            sessions,
+            owner,
+            "update_agent",
+            agent_id=str(agent_id),
+            slug="taken-slug",
+            name="Should not land",
         )
         invalid = await _call(
-            monkeypatch, sessions, owner, "update_agent",
-            agent_id=str(agent_id), slug="Not A Slug!",
+            monkeypatch,
+            sessions,
+            owner,
+            "update_agent",
+            agent_id=str(agent_id),
+            slug="Not A Slug!",
         )
         stored = await _stored(sessions, agent_id)
 

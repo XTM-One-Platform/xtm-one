@@ -80,9 +80,7 @@ def _fmt_deleted_group(g: dict[str, Any]) -> str:
     )
 
 
-def register(
-    client: EntraClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     src = "integration:entra"
 
     async def get_entra_organization() -> str:
@@ -94,9 +92,7 @@ def register(
             return "No organization (tenant) information returned."
         o = orgs[0]
         domains = [
-            d.get("name", "?")
-            for d in (o.get("verifiedDomains", []) or [])
-            if d.get("isInitial") or d.get("isDefault")
+            d.get("name", "?") for d in (o.get("verifiedDomains", []) or []) if d.get("isInitial") or d.get("isDefault")
         ]
         return (
             f"Tenant: {o.get('displayName', '?')} (id: {o.get('id', '?')})\n"
@@ -120,8 +116,7 @@ def register(
             if d.get("isVerified"):
                 flags.append("verified")
             return (
-                f"- {d.get('id', '?')} ({', '.join(flags) or 'unverified'}) | auth: "
-                f"{d.get('authenticationType', '?')}"
+                f"- {d.get('id', '?')} ({', '.join(flags) or 'unverified'}) | auth: {d.get('authenticationType', '?')}"
             )
 
         return fmt_list((data or {}).get("value", []), _fmt, noun="domain")
@@ -137,9 +132,7 @@ def register(
             empty_msg="No subscribed license SKUs found.",
         )
 
-    async def list_entra_conditional_access_policies(
-        top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def list_entra_conditional_access_policies(top: int = 50, skiptoken: str = "") -> str:
         items, err, next_tok = await client.paged(
             "/identity/conditionalAccess/policies",
             "list conditional access policies",
@@ -192,21 +185,12 @@ def register(
         # for tenants where only the beta surface returns the template.
         for path in (
             f"/groupSettingTemplates/{PASSWORD_RULE_TEMPLATE_ID}",
-            (
-                "https://graph.microsoft.com/beta/directorySettingTemplates/"
-                f"{PASSWORD_RULE_TEMPLATE_ID}"
-            ),
+            (f"https://graph.microsoft.com/beta/directorySettingTemplates/{PASSWORD_RULE_TEMPLATE_ID}"),
         ):
-            tmpl, terr = await client.get_json(
-                path, "get password protection template defaults"
-            )
+            tmpl, terr = await client.get_json(path, "get password protection template defaults")
             if terr:
                 continue
-            vals = {
-                v.get("name"): v.get("defaultValue")
-                for v in (tmpl or {}).get("values", []) or []
-                if v.get("name")
-            }
+            vals = {v.get("name"): v.get("defaultValue") for v in (tmpl or {}).get("values", []) or [] if v.get("name")}
             if vals:
                 return vals, None
         return {}, (
@@ -216,25 +200,15 @@ def register(
         )
 
     async def get_entra_password_protection() -> str:
-        data, err = await client.get_json(
-            "/groupSettings", "get password protection settings"
-        )
+        data, err = await client.get_json("/groupSettings", "get password protection settings")
         if err:
             return err
         configured = next(
-            (
-                s
-                for s in (data or {}).get("value", []) or []
-                if s.get("templateId") == PASSWORD_RULE_TEMPLATE_ID
-            ),
+            (s for s in (data or {}).get("value", []) or [] if s.get("templateId") == PASSWORD_RULE_TEMPLATE_ID),
             None,
         )
         if configured:
-            values = {
-                v.get("name"): v.get("value")
-                for v in configured.get("values", []) or []
-                if v.get("name")
-            }
+            values = {v.get("name"): v.get("value") for v in configured.get("values", []) or [] if v.get("name")}
             return _fmt_password_protection(values, "tenant-customized values")
         values, terr = await _password_rule_template_defaults()
         if terr:
@@ -245,9 +219,7 @@ def register(
             "has been created, so these preset values apply",
         )
 
-    async def manage_entra_directory(
-        action: str, object_id: str = "", top: int = 50, skiptoken: str = ""
-    ) -> str:
+    async def manage_entra_directory(action: str, object_id: str = "", top: int = 50, skiptoken: str = "") -> str:
         if action == "restore_deleted_user":
             if not object_id:
                 return "Error: object_id is required to restore a deleted item."
@@ -271,10 +243,7 @@ def register(
                 f"/directory/deletedItems/{quote(object_id, safe='')}",
                 "permanently delete directory object",
             )
-            return err or (
-                f"Permanently deleted object {object_id} from the recycle bin. "
-                f"This cannot be undone."
-            )
+            return err or (f"Permanently deleted object {object_id} from the recycle bin. This cannot be undone.")
         if action == "list_deleted_groups":
             items, err, next_tok = await client.paged(
                 "/directory/deletedItems/microsoft.graph.group",
@@ -321,9 +290,8 @@ def register(
             )
             if err:
                 return err
-            return (
-                f"Conditional Access Policy '{(data or {}).get('displayName', '?')}':\n"
-                + trunc(json.dumps(data, indent=2, default=str), 2000)
+            return f"Conditional Access Policy '{(data or {}).get('displayName', '?')}':\n" + trunc(
+                json.dumps(data, indent=2, default=str), 2000
             )
         return (
             "Error: unknown action. Valid actions: restore_deleted_user, "
@@ -335,9 +303,7 @@ def register(
         "get_entra_organization": get_entra_organization,
         "list_entra_domains": list_entra_domains,
         "list_entra_subscribed_skus": list_entra_subscribed_skus,
-        "list_entra_conditional_access_policies": (
-            list_entra_conditional_access_policies
-        ),
+        "list_entra_conditional_access_policies": (list_entra_conditional_access_policies),
         "list_entra_deleted_users": list_entra_deleted_users,
         "get_entra_password_protection": get_entra_password_protection,
         "manage_entra_directory": manage_entra_directory,

@@ -155,9 +155,7 @@ async def _signed_request(
         )
 
 
-async def validate_connection(
-    region: str, access_key_id: str, secret_access_key: str
-) -> tuple[bool, str]:
+async def validate_connection(region: str, access_key_id: str, secret_access_key: str) -> tuple[bool, str]:
     """Verify SES credentials by calling GetAccount.
 
     Returns ``(ok, message)``. A 200 confirms the access key, secret, and region
@@ -176,10 +174,7 @@ async def validate_connection(
         timeout=15,
     )
     if err or resp is None:
-        return False, (
-            err
-            or "Authentication failed — check the access key, secret, and region."
-        )
+        return False, (err or "Authentication failed — check the access key, secret, and region.")
     try:
         data = resp.json()
     except Exception:
@@ -254,9 +249,7 @@ def build_tools(
     configuration_set`` assembled by ``integration_tools._get_token`` from the
     integration's stored AWS credentials and region.
     """
-    region, access_key_id, secret_access_key, default_config_set = parse_compound_token(
-        token, 4
-    )
+    region, access_key_id, secret_access_key, default_config_set = parse_compound_token(token, 4)
     region = (region or _DEFAULT_REGION).strip() or _DEFAULT_REGION
     # The integration's Email signature setting as resolved for this run:
     # the signature of the From address, read from its signature integration.
@@ -361,9 +354,7 @@ def build_tools(
                 "TopicName": topic_name,
             }
 
-        data, err = await _api(
-            "post", f"{_API_PREFIX}/outbound-emails", "send email", body=payload
-        )
+        data, err = await _api("post", f"{_API_PREFIX}/outbound-emails", "send email", body=payload)
         if err:
             return err
         return f"Email sent to {', '.join(to_list) or 'recipients'}. MessageId: {data.get('MessageId', '?')}"
@@ -413,9 +404,7 @@ def build_tools(
                 "TopicName": topic_name,
             }
 
-        data, err = await _api(
-            "post", f"{_API_PREFIX}/outbound-emails", "send templated email", body=payload
-        )
+        data, err = await _api("post", f"{_API_PREFIX}/outbound-emails", "send templated email", body=payload)
         if err:
             return err
         return (
@@ -453,9 +442,7 @@ def build_tools(
             replacement = r.get("replacement_data")
             if replacement is not None:
                 entry["ReplacementEmailContent"] = {
-                    "ReplacementTemplate": {
-                        "ReplacementTemplateData": _as_template_data(replacement)
-                    }
+                    "ReplacementTemplate": {"ReplacementTemplateData": _as_template_data(replacement)}
                 }
             entries.append(entry)
 
@@ -546,9 +533,7 @@ def build_tools(
         query: dict[str, Any] = {"PageSize": min(max(page_size, 1), 1000)}
         if next_token:
             query["NextToken"] = next_token
-        data, err = await _api(
-            "get", f"{_API_PREFIX}/identities", "list identities", query=query
-        )
+        data, err = await _api("get", f"{_API_PREFIX}/identities", "list identities", query=query)
         if err:
             return err
         identities = data.get("EmailIdentities") or []
@@ -585,9 +570,7 @@ def build_tools(
         ]
         tokens = dkim.get("Tokens") or []
         if tokens:
-            lines.append(
-                "DKIM CNAME tokens (add as TOKEN._domainkey CNAME records):"
-            )
+            lines.append("DKIM CNAME tokens (add as TOKEN._domainkey CNAME records):")
             lines.extend(f"  - {t}" for t in tokens)
         if mail_from.get("MailFromDomain"):
             lines.append(
@@ -619,15 +602,10 @@ def build_tools(
             f"Verified for sending: {data.get('VerifiedForSendingStatus')}",
         ]
         if "@" in identity:
-            lines.append(
-                "A verification email was sent — the recipient must click the link."
-            )
+            lines.append("A verification email was sent — the recipient must click the link.")
         if tokens:
             lines.append("Publish these DKIM CNAME records to verify the domain:")
-            lines.extend(
-                f"  {t}._domainkey.{identity} CNAME {t}.dkim.amazonses.com"
-                for t in tokens
-            )
+            lines.extend(f"  {t}._domainkey.{identity} CNAME {t}.dkim.amazonses.com" for t in tokens)
         return "\n".join(lines)
 
     async def delete_ses_identity(identity: str) -> str:
@@ -650,9 +628,7 @@ def build_tools(
         query: dict[str, Any] = {"PageSize": min(max(page_size, 1), 100)}
         if next_token:
             query["NextToken"] = next_token
-        data, err = await _api(
-            "get", f"{_API_PREFIX}/templates", "list templates", query=query
-        )
+        data, err = await _api("get", f"{_API_PREFIX}/templates", "list templates", query=query)
         if err:
             return err
         templates = data.get("TemplatesMetadata") or []
@@ -684,9 +660,7 @@ def build_tools(
             ]
         )
 
-    async def create_ses_template(
-        template_name: str, subject: str, text_body: str = "", html_body: str = ""
-    ) -> str:
+    async def create_ses_template(template_name: str, subject: str, text_body: str = "", html_body: str = "") -> str:
         """Create an email template. Use {{placeholders}} for personalization."""
         if not template_name:
             return "Error: template_name is required."
@@ -709,9 +683,7 @@ def build_tools(
             return err
         return f"Template '{template_name}' created."
 
-    async def update_ses_template(
-        template_name: str, subject: str, text_body: str = "", html_body: str = ""
-    ) -> str:
+    async def update_ses_template(template_name: str, subject: str, text_body: str = "", html_body: str = "") -> str:
         """Update an existing email template's subject and body."""
         if not template_name:
             return "Error: template_name is required."
@@ -749,9 +721,7 @@ def build_tools(
     # 4. CONFIGURATION SETS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_ses_configuration_sets(
-        page_size: int = 50, next_token: str = ""
-    ) -> str:
+    async def list_ses_configuration_sets(page_size: int = 50, next_token: str = "") -> str:
         """List configuration sets (groups of sending rules / event destinations)."""
         query: dict[str, Any] = {"PageSize": min(max(page_size, 1), 1000)}
         if next_token:
@@ -767,9 +737,7 @@ def build_tools(
         names = data.get("ConfigurationSets") or []
         if not names:
             return "No configuration sets found."
-        out = f"Found {len(names)} configuration set(s):\n" + "\n".join(
-            f"  - {n}" for n in names
-        )
+        out = f"Found {len(names)} configuration set(s):\n" + "\n".join(f"  - {n}" for n in names)
         if data.get("NextToken"):
             out += f'\n[More results — pass next_token="{data["NextToken"]}"]'
         return out
@@ -835,9 +803,7 @@ def build_tools(
     # 5. SUPPRESSION LIST
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_ses_suppressed_destinations(
-        reason: str = "", page_size: int = 50, next_token: str = ""
-    ) -> str:
+    async def list_ses_suppressed_destinations(reason: str = "", page_size: int = 50, next_token: str = "") -> str:
         """List addresses on the account suppression list (bounces/complaints)."""
         query: dict[str, Any] = {"PageSize": min(max(page_size, 1), 1000)}
         if reason:
@@ -899,9 +865,7 @@ def build_tools(
             f"(last updated {str(dest.get('LastUpdateTime', ''))[:19]})"
         )
 
-    async def add_ses_suppressed_destination(
-        email_address: str, reason: str = "BOUNCE"
-    ) -> str:
+    async def add_ses_suppressed_destination(email_address: str, reason: str = "BOUNCE") -> str:
         """Add an address to the account suppression list. reason: BOUNCE or COMPLAINT."""
         reason = (reason or "BOUNCE").upper()
         if reason not in _SUPPRESSION_REASONS:
@@ -933,9 +897,7 @@ def build_tools(
 
     async def list_ses_contact_lists() -> str:
         """List contact lists (SES allows only one contact list per AWS account)."""
-        data, err = await _api(
-            "get", f"{_API_PREFIX}/contact-lists", "list contact lists"
-        )
+        data, err = await _api("get", f"{_API_PREFIX}/contact-lists", "list contact lists")
         if err:
             return err
         lists = data.get("ContactLists") or []
@@ -1001,9 +963,7 @@ def build_tools(
     # 7. CONTACTS
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_ses_contacts(
-        contact_list_name: str, page_size: int = 50, next_token: str = ""
-    ) -> str:
+    async def list_ses_contacts(contact_list_name: str, page_size: int = 50, next_token: str = "") -> str:
         """List contacts in a contact list."""
         body: dict[str, Any] = {"PageSize": min(max(page_size, 1), 1000)}
         if next_token:
@@ -1046,9 +1006,7 @@ def build_tools(
             "Topic preferences:",
         ]
         for p in prefs:
-            lines.append(
-                f"  - {p.get('TopicName', '?')}: {p.get('SubscriptionStatus', '?')}"
-            )
+            lines.append(f"  - {p.get('TopicName', '?')}: {p.get('SubscriptionStatus', '?')}")
         if not prefs:
             lines.append("  (none)")
         return "\n".join(lines)
@@ -1137,14 +1095,10 @@ def build_tools(
     executor.register("get_ses_configuration_set", get_ses_configuration_set)
     executor.register("create_ses_configuration_set", create_ses_configuration_set)
     executor.register("delete_ses_configuration_set", delete_ses_configuration_set)
-    executor.register(
-        "list_ses_suppressed_destinations", list_ses_suppressed_destinations
-    )
+    executor.register("list_ses_suppressed_destinations", list_ses_suppressed_destinations)
     executor.register("get_ses_suppressed_destination", get_ses_suppressed_destination)
     executor.register("add_ses_suppressed_destination", add_ses_suppressed_destination)
-    executor.register(
-        "delete_ses_suppressed_destination", delete_ses_suppressed_destination
-    )
+    executor.register("delete_ses_suppressed_destination", delete_ses_suppressed_destination)
     executor.register("list_ses_contact_lists", list_ses_contact_lists)
     executor.register("get_ses_contact_list", get_ses_contact_list)
     executor.register("create_ses_contact_list", create_ses_contact_list)
@@ -1158,9 +1112,7 @@ def build_tools(
     src = "integration:ses"
     _str = {"type": "string"}
     # What the model reads is what this session does.
-    template_signature = (
-        " The stored template is sent as it is: no signature is added." if signer.signs else ""
-    )
+    template_signature = " The stored template is sent as it is: no signature is added." if signer.signs else ""
     return [
         # ── 0. Sending ────────────────────────────────────────────────────
         ToolDefinition(
@@ -1526,8 +1478,7 @@ def build_tools(
         ToolDefinition(
             name="list_ses_suppressed_destinations",
             description=(
-                "List addresses on the account-level suppression list. Filter by "
-                "reason (BOUNCE or COMPLAINT)."
+                "List addresses on the account-level suppression list. Filter by reason (BOUNCE or COMPLAINT)."
             ),
             input_schema={
                 "type": "object",
@@ -1680,8 +1631,7 @@ def build_tools(
         ToolDefinition(
             name="update_ses_contact",
             description=(
-                "Update a contact's topic subscriptions, or unsubscribe them "
-                "from all topics (unsubscribe_all=true)."
+                "Update a contact's topic subscriptions, or unsubscribe them from all topics (unsubscribe_all=true)."
             ),
             input_schema={
                 "type": "object",

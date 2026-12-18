@@ -27,7 +27,10 @@ def _thread(tid: str, resolved: bool, path: str = "src/a.py", line: int | None =
         "line": line,
         "originalLine": 10,
         "resolvedBy": {"login": "octocat"} if resolved else None,
-        "first": {"totalCount": comments, "nodes": [{"author": {"login": "copilot"}, "body": "Use a set\nhere.", "url": "u"}]},
+        "first": {
+            "totalCount": comments,
+            "nodes": [{"author": {"login": "copilot"}, "body": "Use a set\nhere.", "url": "u"}],
+        },
         "last": {"nodes": [{"author": {"login": "SamuelHassine"}}]},
     }
 
@@ -195,7 +198,10 @@ async def test_reply_and_resolve_posts_the_reply_then_resolves():
         )
 
     assert result == "Review thread PRRT_1 of acme/app#7: replied (https://github.com/c/1), then resolved."
-    assert [vars_ for _, vars_ in fake.calls] == [{"thread": "PRRT_1", "body": "Fixed in abc123."}, {"thread": "PRRT_1"}]
+    assert [vars_ for _, vars_ in fake.calls] == [
+        {"thread": "PRRT_1", "body": "Fixed in abc123."},
+        {"thread": "PRRT_1"},
+    ]
 
 
 @pytest.mark.asyncio
@@ -204,7 +210,9 @@ async def test_resolve_and_unresolve_read_the_state_back(action, said):
     handlers, _ = _tools()
     fake = FakeGraphQL()
     with patch(_GH_GRAPHQL, new=fake):
-        result = await handlers["manage_github_pr_review_thread"](repo="acme/app", number=7, thread_id="PRRT_1", action=action)
+        result = await handlers["manage_github_pr_review_thread"](
+            repo="acme/app", number=7, thread_id="PRRT_1", action=action
+        )
 
     assert result == f"Review thread PRRT_1 of acme/app#7: {said}."
     assert len(fake.calls) == 1
@@ -297,10 +305,12 @@ async def test_replies_to_one_pull_request_in_one_round_are_posted_one_after_ano
     fake = SlowReplies()
     manage = handlers["manage_github_pr_review_thread"]
     with patch(_GH_GRAPHQL, new=fake):
-        results = await asyncio.gather(*[
-            manage(repo=repo, number=7, thread_id=f"PRRT_{i}", action="reply_and_resolve", body=f"Fixed {i}.")
-            for i, repo in enumerate(["acme/app", "Acme/App", "acme/app", "ACME/app"])
-        ])
+        results = await asyncio.gather(
+            *[
+                manage(repo=repo, number=7, thread_id=f"PRRT_{i}", action="reply_and_resolve", body=f"Fixed {i}.")
+                for i, repo in enumerate(["acme/app", "Acme/App", "acme/app", "ACME/app"])
+            ]
+        )
 
     assert fake.peak == 1
     assert all(result.endswith("then resolved.") for result in results)
@@ -342,5 +352,8 @@ def test_the_two_tools_are_declared():
     _, definitions = _tools()
     assert definitions["list_github_pr_review_threads"].input_schema["required"] == ["repo", "number"]
     assert definitions["manage_github_pr_review_thread"].input_schema["properties"]["action"]["enum"] == [
-        "reply", "resolve", "unresolve", "reply_and_resolve",
+        "reply",
+        "resolve",
+        "unresolve",
+        "reply_and_resolve",
     ]

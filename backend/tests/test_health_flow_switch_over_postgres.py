@@ -53,7 +53,9 @@ async def test_a_held_switch_over_creates_the_flow_and_pauses_the_assignment(san
     async with _database() as sessions:
         seeded = await _seed(sessions, sandbox)
         now = datetime.now(UTC)
-        shadow_id = await _shadow(sessions, seeded, ends_at=now - timedelta(minutes=1), cursor_at=now - timedelta(days=3))
+        shadow_id = await _shadow(
+            sessions, seeded, ends_at=now - timedelta(minutes=1), cursor_at=now - timedelta(days=3)
+        )
         async with sessions() as db:
             db.add_all([_assignment_run(seeded, created_at=now - timedelta(days=2, hours=-i)) for i in range(5)])
             await db.commit()
@@ -80,23 +82,35 @@ async def test_a_held_switch_over_creates_the_flow_and_pauses_the_assignment(san
         ]
 
 
-async def _watching(sessions, seeded: dict, *, failed: int, completed: int, resumed_by_person: bool = False) -> uuid.UUID:
+async def _watching(
+    sessions, seeded: dict, *, failed: int, completed: int, resumed_by_person: bool = False
+) -> uuid.UUID:
     now = datetime.now(UTC)
     async with sessions() as db:
         flow = Flow(
-            id=uuid.uuid4(), user_id=seeded["owner_id"], name="Daily report (flow)", graph=_graph(),
-            version_number=1, status=FLOW_STATUS_ACTIVE, last_triggered_at=now - timedelta(hours=1),
+            id=uuid.uuid4(),
+            user_id=seeded["owner_id"],
+            name="Daily report (flow)",
+            graph=_graph(),
+            version_number=1,
+            status=FLOW_STATUS_ACTIVE,
+            last_triggered_at=now - timedelta(hours=1),
         )
         db.add(flow)
         assignment = await db.get(Assignment, seeded["assignment_id"])
-        pause_assignment(assignment, reason="concierge_switch_over", details="Replaced.", actor_label="Concierge switch-over")
+        pause_assignment(
+            assignment, reason="concierge_switch_over", details="Replaced.", actor_label="Concierge switch-over"
+        )
         if resumed_by_person:
             assignment.enabled = True
         await db.flush()
         for i in range(failed + completed):
             db.add(
                 FlowRun(
-                    flow_id=flow.id, graph={}, trigger_type="schedule", status="failed" if i < failed else "completed",
+                    flow_id=flow.id,
+                    graph={},
+                    trigger_type="schedule",
+                    status="failed" if i < failed else "completed",
                     created_at=now - timedelta(hours=i + 1),
                 )
             )
@@ -171,8 +185,11 @@ async def test_a_healthy_watch_rolls_nothing_back(sandbox):
             assert assignment.enabled is False
             shadow = await db.get(FlowShadow, shadow_id)
             assert shadow.verdict["watch"] == {
-                "runs": 10, "failure_rate": 0.0, "cost_per_run": None,
-                "note": "The flow failed 0 % of its last 10 runs (ceiling 5 %); no regression.", "measured": True,
+                "runs": 10,
+                "failure_rate": 0.0,
+                "cost_per_run": None,
+                "note": "The flow failed 0 % of its last 10 runs (ceiling 5 %); no regression.",
+                "measured": True,
             }
         assert await _audit_actions(sessions) == []
 

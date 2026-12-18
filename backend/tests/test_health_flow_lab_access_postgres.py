@@ -129,9 +129,7 @@ async def test_a_name_others_share_still_resolves_to_the_one_flow_within_reach()
         stranger = seeded["users"]["stranger"]
         async with sessions() as db:
             # Lower ids than any random one: read first, never within the owner's reach.
-            db.add_all(
-                Flow(id=uuid.UUID(int=i + 1), user_id=stranger, name="Triage flow", graph={}) for i in range(6)
-            )
+            db.add_all(Flow(id=uuid.UUID(int=i + 1), user_id=stranger, name="Triage flow", graph={}) for i in range(6))
             await db.commit()
         async with sessions() as db:
             caller = await _caller(db, seeded["users"]["owner"])
@@ -215,7 +213,12 @@ async def test_the_concierge_reads_flow_run_content_only_where_consent_admits_it
             {"agent_id": None, "flow_id": seeded["flow"], "user_id": seeded["users"]["stranger"]},
         ]
         assert calls["audit"] == [
-            {"kind": "flow_run", "ref_id": runs["other"], "flow_id": seeded["flow"], "user_id": seeded["users"]["stranger"]}
+            {
+                "kind": "flow_run",
+                "ref_id": runs["other"],
+                "flow_id": seeded["flow"],
+                "user_id": seeded["users"]["stranger"],
+            }
         ]
 
 
@@ -231,7 +234,9 @@ async def test_a_prototypes_reach_is_what_its_agent_already_names():
             await db.commit()
         async with sessions() as db:
             by_agent = await access.sandbox_reach(db, source_flow=None, basis_agent_id=seeded["agent"])
-            by_flow = await access.sandbox_reach(db, source_flow=await db.get(Flow, seeded["flow"]), basis_agent_id=None)
+            by_flow = await access.sandbox_reach(
+                db, source_flow=await db.get(Flow, seeded["flow"]), basis_agent_id=None
+            )
         assert {str(seeded["agent"]), skill_id} <= by_agent
         assert flow_node_id not in by_agent
         assert by_flow == {flow_node_id}

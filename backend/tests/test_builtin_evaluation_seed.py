@@ -449,4 +449,3 @@ def test_the_token_f1_of_a_table_matches_what_the_user_docs_show(position):
     assert 76 <= token_f1(variants["plain_lines"]) <= 77
     assert token_f1(variants["rows_swapped"]) == 100
     assert 94 <= token_f1(variants["last_row_missing"]) <= 96
-

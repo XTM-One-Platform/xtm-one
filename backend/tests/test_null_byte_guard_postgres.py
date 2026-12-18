@@ -99,9 +99,7 @@ async def test_a_prompt_content_with_a_nul_is_created():
     from app.models.prompt import Prompt
 
     async with _client() as (client, sessions):
-        r = await client.post(
-            "/api/v1/prompts", json={"name": "Summary", "content": "Summarise\u0000 it"}
-        )
+        r = await client.post("/api/v1/prompts", json={"name": "Summary", "content": "Summarise\u0000 it"})
 
         assert r.status_code == 201, r.text
         assert r.json()["content"] == "Summarise it"
@@ -119,9 +117,7 @@ async def test_a_conversation_title_with_a_nul_is_created_and_renamed():
         conv_id = created.json()["id"]
         assert await _stored(sessions, Conversation, conv_id, "title") == "Q3 plan"
 
-        renamed = await client.patch(
-            f"/api/v1/chat/conversations/{conv_id}", json={"title": "Q4\u0000 plan"}
-        )
+        renamed = await client.patch(f"/api/v1/chat/conversations/{conv_id}", json={"title": "Q4\u0000 plan"})
 
         assert renamed.status_code == 200, renamed.text
         assert renamed.json()["title"] == "Q4 plan"

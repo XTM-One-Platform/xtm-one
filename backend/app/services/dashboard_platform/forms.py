@@ -224,10 +224,14 @@ def field(kind: str, **items: Any) -> dict:
 INTERVAL_LABELS = {"hour": "Hour", "day": "Day", "week": "Week", "month": "Month", "quarter": "Quarter", "year": "Year"}
 
 
-def options(values: list[str] | tuple[str, ...], labels: dict[str, str] | None = None, icons: dict[str, str] | None = None) -> list:
+def options(
+    values: list[str] | tuple[str, ...], labels: dict[str, str] | None = None, icons: dict[str, str] | None = None
+) -> list:
     """Fixed choices: a value with its i18n label (and its Lucide icon, drawn on a tile), or shown as it is."""
     return [
-        {"value": v, "label": labels[v], **({"icon": icons[v]} if icons and v in icons else {})} if labels and v in labels else v
+        {"value": v, "label": labels[v], **({"icon": icons[v]} if icons and v in icons else {})}
+        if labels and v in labels
+        else v
         for v in values
     ]
 
@@ -236,7 +240,10 @@ def named(values: Any, names: Any) -> dict:
     """Options for *values*, each named by the ``label`` of the schema item (``names``) whose ``key`` it is."""
     return map_(
         values,
-        {"value": var("v"), "text": coalesce(find(names, eq(var("p.key"), var("v")), var("p.label"), name="p"), var("v"))},
+        {
+            "value": var("v"),
+            "text": coalesce(find(names, eq(var("p.key"), var("v")), var("p.label"), name="p"), var("v")),
+        },
         name="v",
     )
 
@@ -278,7 +285,20 @@ _FIELDS: dict[str, set[str]] = {
     "columns": {"path", "items", "valueKey", "labelKey", "available", "names", "reset"},
     "sorts": {"path", "choices", "directions", "new", "max", "fieldKey", "directionKey"},
     "row": {"fields", "columns"},
-    "list": {"path", "title", "removeLabel", "add", "max", "min", "count", "footerWhen", "badge", "vars", "sources", "fields"},
+    "list": {
+        "path",
+        "title",
+        "removeLabel",
+        "add",
+        "max",
+        "min",
+        "count",
+        "footerWhen",
+        "badge",
+        "vars",
+        "sources",
+        "fields",
+    },
     "section": {"path", "title", "vars", "sources", "fields"},
     "compose": {"path", "params", "build", "fields"},
     "note": {"text"},
@@ -492,19 +512,39 @@ def _fields(fields: object, where: str, form: dict, ids: set[str]) -> None:
                 raise FormError(f"{at}.bind is a filterValues or a param binding.")
             spec = bind.get("filterValues")
             if spec is not None:
-                if not isinstance(spec, dict) or set(spec) - {"group", "match", "new", "single", "clearOthers"} or "match" not in spec:
+                if (
+                    not isinstance(spec, dict)
+                    or set(spec) - {"group", "match", "new", "single", "clearOthers"}
+                    or "match" not in spec
+                ):
                     raise FormError(f"{at}.bind.filterValues takes group, match, new, single, clearOthers.")
                 _path(spec.get("group"), f"{at}.bind.filterValues.group")
                 _match(spec["match"], f"{at}.bind.filterValues.match", form)
                 _expr(spec.get("new"), f"{at}.bind.filterValues.new", form)
-        for key in ("options", "default", "keys", "available", "names", "reset", "choices", "directions", "new", "min", "max"):
+        for key in (
+            "options",
+            "default",
+            "keys",
+            "available",
+            "names",
+            "reset",
+            "choices",
+            "directions",
+            "new",
+            "min",
+            "max",
+        ):
             if key in item:
                 _expr(item[key], f"{at}.{key}", form)
         if kind in ("select", "multiselect", "segmented") and isinstance(item.get("options"), list):
             for index_, option in enumerate(item["options"]):
                 if isinstance(option, dict) and "label" in option:
                     _label(option["label"], f"{at}.options[{index_}].label", form)
-                if isinstance(option, dict) and "icon" in option and not (isinstance(option["icon"], str) and _ICON.match(option["icon"])):
+                if (
+                    isinstance(option, dict)
+                    and "icon" in option
+                    and not (isinstance(option["icon"], str) and _ICON.match(option["icon"]))
+                ):
                     raise FormError(f"{at}.options[{index_}].icon is a Lucide icon name.")
         if kind == "select" and item.get("display", "list") not in ("list", "tiles"):
             raise FormError(f"{at}.display is list or tiles.")
@@ -553,7 +593,18 @@ def validate_form(form: object) -> dict:
     """*form* if it is a well-formed description, else :class:`FormError`."""
     if not isinstance(form, dict):
         raise FormError("A form description is an object.")
-    allowed = {"version", "typePath", "types", "default", "carries", "templates", "filters", "vars", "sources", "fields"}
+    allowed = {
+        "version",
+        "typePath",
+        "types",
+        "default",
+        "carries",
+        "templates",
+        "filters",
+        "vars",
+        "sources",
+        "fields",
+    }
     if set(form) - allowed:
         raise FormError(f"Unknown keys: {sorted(set(form) - allowed)}.")
     if form.get("version") != FORM_VERSION:
@@ -564,7 +615,11 @@ def validate_form(form: object) -> dict:
         raise FormError("types must list the widget types.")
     names = []
     for index, item in enumerate(types):
-        if not isinstance(item, dict) or set(item) - {"value", "label", "attrs", "new"} or not isinstance(item.get("value"), str):
+        if (
+            not isinstance(item, dict)
+            or set(item) - {"value", "label", "attrs", "new"}
+            or not isinstance(item.get("value"), str)
+        ):
             raise FormError(f"types[{index}] takes value, label, attrs, new.")
         _label(item.get("label", item["value"]), f"types[{index}].label", form)
         if not isinstance(item.get("attrs", {}), dict):

@@ -120,18 +120,10 @@ def _make_tool(name: str) -> ToolDefinition:
 
 
 def test_orchestrator_agent_is_only_the_builtin_slug():
-    assert is_openaev_orchestrator_agent(
-        "openaev-attack-path-orchestrator", is_builtin=True
-    )
-    assert not is_openaev_orchestrator_agent(
-        "openaev-attack-path-orchestrator", is_builtin=False
-    )
-    assert not is_openaev_orchestrator_agent(
-        "openaev-payload-creator", is_builtin=True
-    )
-    assert not is_openaev_orchestrator_agent(
-        "openaev-scenario-creator", is_builtin=True
-    )
+    assert is_openaev_orchestrator_agent("openaev-attack-path-orchestrator", is_builtin=True)
+    assert not is_openaev_orchestrator_agent("openaev-attack-path-orchestrator", is_builtin=False)
+    assert not is_openaev_orchestrator_agent("openaev-payload-creator", is_builtin=True)
+    assert not is_openaev_orchestrator_agent("openaev-scenario-creator", is_builtin=True)
     assert not is_openaev_orchestrator_agent(None, is_builtin=True)
 
 
@@ -247,8 +239,7 @@ def test_narrow_orchestrator_arsenal_tools_rewrites_shared_description():
     # tool-calling model follows the prose. The old "outcome-driven freedom"
     # phrasing let it always create and never fork (the exact operator complaint).
     original_desc = (
-        "REUSE OVER RE-CREATE: use action='update' with its action_id. "
-        "'create' is only for genuinely new content."
+        "REUSE OVER RE-CREATE: use action='update' with its action_id. 'create' is only for genuinely new content."
     )
     arsenal = ToolDefinition(
         name="manage_openaev_threat_arsenal",

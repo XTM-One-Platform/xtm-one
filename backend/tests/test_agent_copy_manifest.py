@@ -50,15 +50,9 @@ from app.models.agent_copy import (
 )
 
 AGENTS_API = Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "agents.py"
-AGENT_IMPORT_API = (
-    Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "agent_import.py"
-)
-PUBLIC_CATALOG_API = (
-    Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "public_catalog.py"
-)
-AGENT_BUNDLE_PROJECTION = (
-    Path(__file__).resolve().parents[1] / "app" / "services" / "agent_bundle_projection.py"
-)
+AGENT_IMPORT_API = Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "agent_import.py"
+PUBLIC_CATALOG_API = Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "public_catalog.py"
+AGENT_BUNDLE_PROJECTION = Path(__file__).resolve().parents[1] / "app" / "services" / "agent_bundle_projection.py"
 
 
 # --- Manifest coverage ------------------------------------------------------
@@ -80,11 +74,7 @@ def test_copy_manifest_buckets_are_disjoint():
 
 def test_bundle_manifest_covers_every_agent_column():
     columns = set(agent_mapped_columns())
-    covered = (
-        set(AGENT_BUNDLE_PORTABLE_FIELDS)
-        | set(AGENT_BUNDLE_EXPORT_ONLY_FIELDS)
-        | set(AGENT_BUNDLE_SKIP_FIELDS)
-    )
+    covered = set(AGENT_BUNDLE_PORTABLE_FIELDS) | set(AGENT_BUNDLE_EXPORT_ONLY_FIELDS) | set(AGENT_BUNDLE_SKIP_FIELDS)
     assert columns - covered == set(), (
         "New Agent column(s) are in none of the bundle manifest buckets. "
         "Exporting and re-importing an agent would silently drop them."
@@ -237,15 +227,10 @@ def _agent_call_keywords(path: Path, func_name: str) -> tuple[list[str], bool]:
     func = next(
         node
         for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == func_name
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == func_name
     )
     for node in ast.walk(func):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "Agent"
-        ):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Agent":
             names = [kw.arg for kw in node.keywords if kw.arg is not None]
             splat = any(kw.arg is None for kw in node.keywords)
             return names, splat
@@ -256,8 +241,7 @@ def test_duplicate_agent_builds_its_kwargs_from_the_manifest():
     # The duplicate route and the fleet fork (#9174) share copy_agent_for_user.
     names, splat = _agent_call_keywords(AGENTS_API, "copy_agent_for_user")
     assert splat, (
-        "duplicate_agent must build its kwargs from build_agent_copy_kwargs, "
-        "not from a hand-maintained keyword list"
+        "duplicate_agent must build its kwargs from build_agent_copy_kwargs, not from a hand-maintained keyword list"
     )
     assert names == [], f"unexpected literal kwargs on Agent(...): {names}"
 
@@ -309,9 +293,7 @@ def test_copy_kwargs_deep_copy_nested_containers():
     kwargs["integration_element_bindings"]["github:organization"][0]["id"] = "other"
 
     assert source.integration_allowed_tools == {"github": ["get_repo"]}
-    assert source.integration_element_bindings == {
-        "github:organization": [{"id": "filigran"}]
-    }
+    assert source.integration_element_bindings == {"github:organization": [{"id": "filigran"}]}
 
 
 def test_copy_kwargs_overrides_win():
@@ -356,9 +338,7 @@ def test_assignment_copy_kwargs_deep_copy_and_validate_overrides():
     assert set(kwargs) == set(ASSIGNMENT_COPY_FIELDS)
 
     kwargs["integration_element_bindings"]["github:organization"][0]["id"] = "b"
-    assert source.integration_element_bindings == {
-        "github:organization": [{"id": "a"}]
-    }
+    assert source.integration_element_bindings == {"github:organization": [{"id": "a"}]}
 
     with pytest.raises(ValueError, match="Unknown Assignment column"):
         build_assignment_copy_kwargs(source, runner_id=[])
@@ -387,6 +367,7 @@ def test_the_manifest_module_points_at_tests_that_exist():
 # more hand-written field lists (16 of ~70 Agent columns): a cloned catalog
 # agent lost its tool deny list, tool scopes, approval gate and loop guard.
 
+
 def test_catalog_clone_manifest_covers_every_agent_column():
     columns = set(agent_mapped_columns())
     covered = set(AGENT_CATALOG_CLONE_FIELDS) | set(AGENT_CATALOG_CLONE_SKIP_FIELDS)
@@ -404,9 +385,7 @@ def test_catalog_clone_manifest_buckets_are_disjoint():
 
 def test_catalog_assignment_manifest_covers_every_assignment_column():
     columns = set(assignment_mapped_columns())
-    covered = set(ASSIGNMENT_CATALOG_CLONE_FIELDS) | set(
-        ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS
-    )
+    covered = set(ASSIGNMENT_CATALOG_CLONE_FIELDS) | set(ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS)
     assert columns - covered == set(), (
         "New Assignment column(s) are in neither ASSIGNMENT_CATALOG_CLONE_FIELDS "
         "nor ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS."
@@ -415,15 +394,10 @@ def test_catalog_assignment_manifest_covers_every_assignment_column():
 
 
 def test_catalog_assignment_manifest_buckets_are_disjoint():
-    assert (
-        set(ASSIGNMENT_CATALOG_CLONE_FIELDS) & set(ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS)
-        == set()
-    )
+    assert set(ASSIGNMENT_CATALOG_CLONE_FIELDS) & set(ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS) == set()
 
 
-@pytest.mark.parametrize(
-    "manifest", [AGENT_CATALOG_CLONE_SKIP_FIELDS, ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS]
-)
+@pytest.mark.parametrize("manifest", [AGENT_CATALOG_CLONE_SKIP_FIELDS, ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS])
 def test_every_catalog_skipped_field_states_a_reason(manifest):
     for name, reason in manifest.items():
         assert isinstance(reason, str) and len(reason.strip()) > 20, name
@@ -498,9 +472,7 @@ def test_catalog_clone_never_carries_the_publishers_reach(field):
     assert field not in AGENT_CATALOG_CLONE_FIELDS
 
 
-@pytest.mark.parametrize(
-    "field", ["run_as_user_id", "run_as_all_users", "channel_config", "integration_bindings"]
-)
+@pytest.mark.parametrize("field", ["run_as_user_id", "run_as_all_users", "channel_config", "integration_bindings"])
 def test_catalog_assignment_never_carries_identity_or_the_publishers_bots(field):
     assert field in ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS
     assert field not in ASSIGNMENT_CATALOG_CLONE_FIELDS
@@ -511,15 +483,10 @@ def _call_keywords(path: Path, func_name: str, class_name: str) -> tuple[list[st
     func = next(
         node
         for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == func_name
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == func_name
     )
     for node in ast.walk(func):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == class_name
-        ):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == class_name:
             names = [kw.arg for kw in node.keywords if kw.arg is not None]
             splat = any(kw.arg is None for kw in node.keywords)
             return names, splat
@@ -537,12 +504,9 @@ def test_catalog_clone_builds_the_agent_from_the_manifest():
 
 
 def test_catalog_clone_builds_assignments_from_the_manifest():
-    names, splat = _call_keywords(
-        PUBLIC_CATALOG_API, "add_catalog_item_to_account", "Assignment"
-    )
+    names, splat = _call_keywords(PUBLIC_CATALOG_API, "add_catalog_item_to_account", "Assignment")
     assert splat and names == [], (
-        "add_catalog_item_to_account must build Assignment(...) from "
-        "build_assignment_catalog_clone_kwargs"
+        "add_catalog_item_to_account must build Assignment(...) from build_assignment_catalog_clone_kwargs"
     )
     source = PUBLIC_CATALOG_API.read_text(encoding="utf-8")
     assert "build_assignment_catalog_clone_kwargs(" in source
@@ -550,11 +514,7 @@ def test_catalog_clone_builds_assignments_from_the_manifest():
 
 def _async_function(path: Path, name: str) -> ast.AsyncFunctionDef:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    return next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == name
-    )
+    return next(node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef) and node.name == name)
 
 
 def _called(func: ast.AST) -> set[str]:
@@ -583,13 +543,9 @@ def test_catalog_download_reuses_the_export_builder():
         for node in ast.walk(func)
         if isinstance(node, ast.Dict)
         for key, value in zip(node.keys, node.values, strict=True)
-        if isinstance(key, ast.Constant)
-        and key.value == "export_type"
-        and isinstance(value, ast.Constant)
+        if isinstance(key, ast.Constant) and key.value == "export_type" and isinstance(value, ast.Constant)
     ]
-    assert "agent" not in export_types, (
-        "the agent bundle must come from build_agent_export_bundle"
-    )
+    assert "agent" not in export_types, "the agent bundle must come from build_agent_export_bundle"
 
 
 @pytest.mark.parametrize(
@@ -724,6 +680,7 @@ def test_a_redacted_runner_id_resolves_to_no_runner():
     from app.services.builtin_tools.computer_use import filter_eligible_runners
 
     runner = SimpleNamespace(id="55555555-5555-5555-5555-555555555555", labels=[])
+
     def _eligible(agent_runner_ids):
         return filter_eligible_runners(
             [runner],

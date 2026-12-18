@@ -99,38 +99,31 @@ class ComparisonPolicy(BaseModel):
             # a plain string only because this is a ``StrEnum``.
             if sem not in _ARRAY_SEMANTICS:
                 raise ConfigurationError(
-                    f"unknown array_semantics {sem!r} at {path!r}; "
-                    f"expected one of {sorted(ArraySemantics.__members__)}"
+                    f"unknown array_semantics {sem!r} at {path!r}; expected one of {sorted(ArraySemantics.__members__)}"
                 )
         for path, tol in self.numeric_tolerance.items():
             if math.isnan(tol) or math.isinf(tol) or tol < 0:
                 raise ConfigurationError(
-                    f"invalid numeric_tolerance {tol!r} at {path!r}; "
-                    "expected a finite, non-negative number"
+                    f"invalid numeric_tolerance {tol!r} at {path!r}; expected a finite, non-negative number"
                 )
         for path, name in self.normalization.items():
             if name not in NORMALIZERS:
                 raise ConfigurationError(
-                    f"unknown normalization {name!r} at {path!r}; "
-                    f"expected one of {sorted(NORMALIZERS)}"
+                    f"unknown normalization {name!r} at {path!r}; expected one of {sorted(NORMALIZERS)}"
                 )
         for path, mode in self.field_modes.items():
             if mode not in _FIELD_MODES:
                 raise ConfigurationError(
-                    f"unknown field_mode {mode!r} at {path!r}; "
-                    f"expected one of {sorted(FieldMode.__members__)}"
+                    f"unknown field_mode {mode!r} at {path!r}; expected one of {sorted(FieldMode.__members__)}"
                 )
         for path, weight in self.field_weights.items():
             if math.isnan(weight) or math.isinf(weight) or weight < 0:
                 raise ConfigurationError(
-                    f"invalid field_weight {weight!r} at {path!r}; "
-                    "expected a finite, non-negative number"
+                    f"invalid field_weight {weight!r} at {path!r}; expected a finite, non-negative number"
                 )
         # A weighted path that is also ignored, or under an ignored container, states two
         # incompatible intents. Refuse.
-        contradictory = sorted(
-            path for path in self.field_weights if _under(path, self.ignored_paths)
-        )
+        contradictory = sorted(path for path in self.field_weights if _under(path, self.ignored_paths))
         if contradictory:
             raise ConfigurationError(
                 f"paths carry a field_weight while also being ignored: {contradictory}; "
@@ -139,18 +132,14 @@ class ComparisonPolicy(BaseModel):
         # The same contradiction through ``excluded``, the field mode authors use to drop
         # a field; ``ignored_paths`` stays for the callers that use it.
         excluded = [path for path, mode in self.field_modes.items() if mode == FieldMode.excluded]
-        excluded_and_weighted = sorted(
-            path for path in self.field_weights if _under(path, excluded)
-        )
+        excluded_and_weighted = sorted(path for path in self.field_weights if _under(path, excluded))
         if excluded_and_weighted:
             raise ConfigurationError(
                 f"paths carry a field_weight while also being excluded: "
                 f"{excluded_and_weighted}; a weight asks the path to count and "
                 "excluding it asks the opposite"
             )
-        overridden_free_text = any(
-            mode == FieldMode.free_text for mode in self.field_modes.values()
-        )
+        overridden_free_text = any(mode == FieldMode.free_text for mode in self.field_modes.values())
         if overridden_free_text and self.prose_policy is None:
             raise ConfigurationError(
                 "prose_policy is required when any field resolves to free_text; "

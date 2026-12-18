@@ -184,14 +184,21 @@ def test_an_invalid_grant_naming_the_refresh_token_is_a_dead_grant_on_any_client
 
 
 def test_an_invalid_grant_outside_a_400_needs_a_refresh_token_marker():
-    assert permanent_refresh_failure_reason(403, json.dumps({"error": "invalid_grant", "error_description": "Unauthorized"})) is None
+    assert (
+        permanent_refresh_failure_reason(
+            403, json.dumps({"error": "invalid_grant", "error_description": "Unauthorized"})
+        )
+        is None
+    )
     body = json.dumps({"error": "invalid_grant", "error_description": "Unknown or invalid refresh token."})
     assert permanent_refresh_failure_reason(503, body) is None
     assert permanent_refresh_failure_reason(429, body) is None
 
 
 def test_a_dead_aadsts_code_on_a_400_client_error_is_still_a_dead_grant():
-    body = json.dumps({"error": "unauthorized_client", "error_description": "AADSTS50057: The user account is disabled."})
+    body = json.dumps(
+        {"error": "unauthorized_client", "error_description": "AADSTS50057: The user account is disabled."}
+    )
     reason = permanent_refresh_failure_reason(400, body)
     assert reason is not None
     assert "grant is permanently invalid" in reason

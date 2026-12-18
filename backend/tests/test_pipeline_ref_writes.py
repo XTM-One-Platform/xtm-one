@@ -42,9 +42,7 @@ def _db():
 
 async def test_the_owner_cannot_pin_a_colleague_s_integration():
     db, _own, colleagues = _db()
-    refusal = await pipeline_refs_refusal(
-        db, OWNER_ID, is_admin=False, refs=[_ref(str(colleagues.id))], stored=[]
-    )
+    refusal = await pipeline_refs_refusal(db, OWNER_ID, is_admin=False, refs=[_ref(str(colleagues.id))], stored=[])
     assert refusal == PIPELINE_REF_NOT_VISIBLE_DETAIL
 
 
@@ -61,21 +59,13 @@ async def test_worked_on_main_own_stored_and_dangling_pins_save():
         None,
     ]
     assert (
-        await pipeline_refs_refusal(
-            db, OWNER_ID, is_admin=False, refs=refs, stored=[_ref(str(colleagues.id))]
-        )
-        is None
+        await pipeline_refs_refusal(db, OWNER_ID, is_admin=False, refs=refs, stored=[_ref(str(colleagues.id))]) is None
     )
 
 
 async def test_admins_pin_any_integration():
     db, _own, colleagues = _db()
-    assert (
-        await pipeline_refs_refusal(
-            db, OWNER_ID, is_admin=True, refs=[_ref(str(colleagues.id))], stored=[]
-        )
-        is None
-    )
+    assert await pipeline_refs_refusal(db, OWNER_ID, is_admin=True, refs=[_ref(str(colleagues.id))], stored=[]) is None
 
 
 def test_only_integration_refs_carry_a_pin():

@@ -121,9 +121,7 @@ class _Account:
 async def _load_accounts(db: AsyncSession, user_ids: Sequence[uuid.UUID]) -> dict[str, _Account]:
     accounts: dict[str, _Account] = {}
     for chunk in _chunks(user_ids):
-        result = await db.execute(
-            select(User.id, User.email, User.full_name, User.is_active).where(User.id.in_(chunk))
-        )
+        result = await db.execute(select(User.id, User.email, User.full_name, User.is_active).where(User.id.in_(chunk)))
         for user_id, email, full_name, is_active in result.all():
             accounts[str(user_id)] = _Account(email=email, full_name=full_name, is_active=bool(is_active))
     return accounts

@@ -98,8 +98,7 @@ async def test_a_thread_reply_is_deleted_through_its_root(monkeypatch):
     )
 
     reply = (
-        f"https://graph.microsoft.com/v1.0/teams/{TEAM}/channels/{CHANNEL}"
-        "/messages/1700000000100/replies/1700000000101"
+        f"https://graph.microsoft.com/v1.0/teams/{TEAM}/channels/{CHANNEL}/messages/1700000000100/replies/1700000000101"
     )
     assert sent == [("post", f"{reply}/softDelete"), ("get", reply)]
     assert result.content.startswith("Channel reply deleted. Message ID: 1700000000101.")

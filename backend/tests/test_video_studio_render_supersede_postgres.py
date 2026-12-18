@@ -223,7 +223,7 @@ async def test_render_video_replaces_the_render_in_progress_and_points_to_it() -
             await db.commit()
 
         async with _client(scratch.sessions, owner) as client:
-            first = (await client.post(f"/api/v1/video-studio/projects/{project.id}/renders", json={"quality": "draft"}))
+            first = await client.post(f"/api/v1/video-studio/projects/{project.id}/renders", json={"quality": "draft"})
             first_id = first.json()["id"]
 
         _defs, executor = tool.build_video_studio_tools(user_id=str(owner.id))
@@ -335,7 +335,9 @@ async def test_a_failure_or_a_final_save_never_overwrites_a_replaced_render(monk
         assert not await jobs.mark_if_open("render", replaced.id, status="failed", error="ffmpeg is gone")
         # Its final save finds it cancelled: the stored files go, the row stays replaced.
         stored = [uuid.uuid4(), uuid.uuid4()]
-        assert not await render.finish_made(str(replaced.id), stored, {"file_id": stored[0]}, whole=True, checks=render_checks.Checks())
+        assert not await render.finish_made(
+            str(replaced.id), stored, {"file_id": stored[0]}, whole=True, checks=render_checks.Checks()
+        )
         assert deleted == stored
         # The worker stopped between frames: the reason survives, the end is stamped.
         await jobs.mark_cancelled("render", replaced.id)
@@ -355,17 +357,24 @@ async def test_a_made_render_ends_ready_or_failed_on_its_checks() -> None:
     async with _scratch("video_supersede_checks") as scratch:
         async with scratch.sessions() as db:
             owner, project = await _seed(db)
-            refused, passed = (await _render(db, project, owner, JOB_RUNNING), await _render(db, project, owner, JOB_RUNNING))
+            refused, passed = (
+                await _render(db, project, owner, JOB_RUNNING),
+                await _render(db, project, owner, JOB_RUNNING),
+            )
             await db.commit()
         stutter = render_checks.Finding(render_checks.STUTTER, 4.0, 5.0, "s1", "the voice stutters")
         failing = render_checks.Checks(findings=[stutter])
         drawn = {"s1": "digest-1"}
-        assert await render.finish_made(str(refused.id), [], {}, whole=True, checks=failing, checks_failed=True, scenes_drawn=drawn)
+        assert await render.finish_made(
+            str(refused.id), [], {}, whole=True, checks=failing, checks_failed=True, scenes_drawn=drawn
+        )
         async with scratch.sessions() as db:
             row, video = await db.get(VideoRender, refused.id), await db.get(VideoProject, project.id)
             assert row.status == JOB_FAILED and "stutters" in row.error and row.checks["findings"]
             assert video.latest_render_id is None and not video.scene_previews
-        assert await render.finish_made(str(passed.id), [], {}, whole=True, checks=render_checks.Checks(), scenes_drawn=drawn)
+        assert await render.finish_made(
+            str(passed.id), [], {}, whole=True, checks=render_checks.Checks(), scenes_drawn=drawn
+        )
         async with scratch.sessions() as db:
             row, video = await db.get(VideoRender, passed.id), await db.get(VideoProject, project.id)
             assert row.status == JOB_READY and row.error is None
@@ -508,7 +517,9 @@ async def test_the_routes_refuse_an_unfinished_current_render_and_cancel_a_runni
             assert refused.status_code == 409
             assert refused.json()["detail"] == "Only a finished render can be the one the video plays."
             assert (await client.delete(f"/api/v1/video-studio/renders/{running.id}")).status_code == 204
-            assert (await client.patch(f"/api/v1/video-studio/renders/{running.id}", json={"current": True})).status_code == 404
+            assert (
+                await client.patch(f"/api/v1/video-studio/renders/{running.id}", json={"current": True})
+            ).status_code == 404
         async with scratch.sessions() as db:
             assert await db.get(VideoRender, running.id) is None
             assert await _execution_state(db, running) == "cancelled"

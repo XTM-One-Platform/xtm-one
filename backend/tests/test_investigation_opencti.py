@@ -415,7 +415,12 @@ def test_an_ipv6_address_is_recorded_as_an_ipv6_observable():
     v6, v4 = "2606:4700:3033::6815:3e2", "91.239.146.131"
     seed_resolutions = [
         _step(1, "passive_dns", [{"label": v6, "quote": "q6"}, {"label": v4, "quote": "q4"}]),
-        _step(2, "passive_dns", [{"label": "news.am", "href": "https://www.virustotal.com/gui/domain/news.am"}], subject=v6),
+        _step(
+            2,
+            "passive_dns",
+            [{"label": "news.am", "href": "https://www.virustotal.com/gui/domain/news.am"}],
+            subject=v6,
+        ),
     ]
     knowledge = build_knowledge("yerevantimes.am", seed_resolutions)
     assert [(o.type, o.value) for o in knowledge.observables] == [

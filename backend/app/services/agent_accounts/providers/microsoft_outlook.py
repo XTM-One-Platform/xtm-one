@@ -284,10 +284,10 @@ def _compose(draft_html: str, block: str) -> str:
     """The draft's HTML with *block* above its quoted thread, as Outlook places a reply."""
     separator = re.search(r"<hr\b[^>]*>", draft_html, re.IGNORECASE)
     if separator:
-        return draft_html[: separator.start()] + block + draft_html[separator.start():]
+        return draft_html[: separator.start()] + block + draft_html[separator.start() :]
     body = re.search(r"<body[^>]*>", draft_html, re.IGNORECASE)
     if body:
-        return draft_html[: body.end()] + block + draft_html[body.end():]
+        return draft_html[: body.end()] + block + draft_html[body.end() :]
     return block + draft_html
 
 
@@ -312,13 +312,18 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
         if cached is not None:
             return cached
         try:
-            me = await self._call(
-                session, "GET", f"{GRAPH}/me", params={"$select": "mail,userPrincipalName,proxyAddresses"}
-            ) or {}
+            me = (
+                await self._call(
+                    session, "GET", f"{GRAPH}/me", params={"$select": "mail,userPrincipalName,proxyAddresses"}
+                )
+                or {}
+            )
         except ProviderError:
             # Not remembered: the next email asks again.
             return frozenset()
-        addresses = {v.strip().lower() for v in (me.get("mail"), me.get("userPrincipalName")) if isinstance(v, str) and v.strip()}
+        addresses = {
+            v.strip().lower() for v in (me.get("mail"), me.get("userPrincipalName")) if isinstance(v, str) and v.strip()
+        }
         for proxy in me.get("proxyAddresses") or []:
             if isinstance(proxy, str) and proxy.lower().startswith("smtp:"):
                 addresses.add(proxy[5:].strip().lower())
@@ -334,12 +339,15 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
         if cached is not None:
             return cached
         try:
-            page = await self._call(
-                session,
-                "GET",
-                f"{GRAPH}/me/mailFolders/sentitems/messages",
-                params={"$top": str(SIGNATURE_SCAN), "$orderby": "sentDateTime desc", "$select": "body"},
-            ) or {}
+            page = (
+                await self._call(
+                    session,
+                    "GET",
+                    f"{GRAPH}/me/mailFolders/sentitems/messages",
+                    params={"$top": str(SIGNATURE_SCAN), "$orderby": "sentDateTime desc", "$select": "body"},
+                )
+                or {}
+            )
         except ProviderError as exc:
             logger.info("Could not read the sent mail of an agent account for its signature: %s", exc)
             return ""
@@ -377,13 +385,16 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
 
     async def _attachment_names(self, session: ProviderSession, message_id: str) -> list[str]:
         try:
-            page = await self._call(
-                session,
-                "GET",
-                f"{GRAPH}/me/messages/{_segment(message_id, 'message id')}/attachments",
-                params={"$select": "name,isInline", "$top": str(MAX_ATTACHMENT_NAMES)},
-                headers=_WRITE_HEADERS,
-            ) or {}
+            page = (
+                await self._call(
+                    session,
+                    "GET",
+                    f"{GRAPH}/me/messages/{_segment(message_id, 'message id')}/attachments",
+                    params={"$select": "name,isInline", "$top": str(MAX_ATTACHMENT_NAMES)},
+                    headers=_WRITE_HEADERS,
+                )
+                or {}
+            )
         except ProviderError:
             return []
         return [
@@ -455,8 +466,10 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
             return []
         return [
             DesiredSubscription(
-                f"/users/{_segment(account_id, 'user id')}/{_INBOX}", "created",
-                covers=self.chats_covers, permission=MAIL_PERMISSION,
+                f"/users/{_segment(account_id, 'user id')}/{_INBOX}",
+                "created",
+                covers=self.chats_covers,
+                permission=MAIL_PERMISSION,
             )
         ]
 
@@ -483,19 +496,22 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
             # A new cursor starts now: the mailbox's history is never replayed.
             return [], datetime.now(UTC).isoformat()
         since = _parse_time(cursor)
-        page = await self._call(
-            session,
-            "GET",
-            f"{GRAPH}/me/{_INBOX}",
-            params={
-                # ``ge``: an email received in the cursor's second is read again, and dropped by the dedup.
-                "$filter": f"receivedDateTime ge {since.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}",
-                "$orderby": "receivedDateTime asc",
-                "$top": str(POLL_MESSAGES),
-                "$select": _MESSAGE_SELECT,
-            },
-            headers=_READ_HEADERS,
-        ) or {}
+        page = (
+            await self._call(
+                session,
+                "GET",
+                f"{GRAPH}/me/{_INBOX}",
+                params={
+                    # ``ge``: an email received in the cursor's second is read again, and dropped by the dedup.
+                    "$filter": f"receivedDateTime ge {since.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+                    "$orderby": "receivedDateTime asc",
+                    "$top": str(POLL_MESSAGES),
+                    "$select": _MESSAGE_SELECT,
+                },
+                headers=_READ_HEADERS,
+            )
+            or {}
+        )
         events: list[AccountEvent] = []
         newest = since
         for msg in page.get("value") or []:
@@ -510,9 +526,7 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
 
     # -- answering ----------------------------------------------------------
 
-    async def _thread(
-        self, session: ProviderSession, conversation_id: str, *, select: str, page: int
-    ) -> list[dict]:
+    async def _thread(self, session: ProviderSession, conversation_id: str, *, select: str, page: int) -> list[dict]:
         """The emails of a thread, in no order: every page, up to ``THREAD_READ``.
 
         Graph refuses ``$orderby`` with a ``conversationId`` filter, so a long
@@ -532,9 +546,7 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
             headers=_READ_HEADERS,
         )
 
-    async def fetch_context(
-        self, session: ProviderSession, event: AccountEvent, limit: int
-    ) -> list[ContextMessage]:
+    async def fetch_context(self, session: ProviderSession, event: AccountEvent, limit: int) -> list[ContextMessage]:
         if limit <= 0:
             return []
         own = await self._own_addresses(session)
@@ -604,18 +616,21 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
     ) -> mail_send_guard.EarlierSend | None:
         """A message of the mailbox's Sent Items in *conversation_id*, sent within the window."""
         try:
-            page = await self._call(
-                session,
-                "GET",
-                f"{GRAPH}/me/mailFolders/sentitems/messages",
-                params={
-                    "$filter": f"sentDateTime ge {mail_send_guard.since_iso(now, window)}",
-                    "$orderby": "sentDateTime desc",
-                    "$top": str(_GUARD_SENT_PAGE),
-                    "$select": "id,subject,toRecipients,ccRecipients,sentDateTime,conversationId,webLink",
-                },
-                headers=_WRITE_HEADERS,
-            ) or {}
+            page = (
+                await self._call(
+                    session,
+                    "GET",
+                    f"{GRAPH}/me/mailFolders/sentitems/messages",
+                    params={
+                        "$filter": f"sentDateTime ge {mail_send_guard.since_iso(now, window)}",
+                        "$orderby": "sentDateTime desc",
+                        "$top": str(_GUARD_SENT_PAGE),
+                        "$select": "id,subject,toRecipients,ccRecipients,sentDateTime,conversationId,webLink",
+                    },
+                    headers=_WRITE_HEADERS,
+                )
+                or {}
+            )
         except ProviderError as exc:
             # The guard's own record still holds; a failed read is no refusal.
             logger.info("Could not read the sent mail of an agent account for its send guard: %s", exc)
@@ -644,22 +659,25 @@ class MicrosoftOutlookProvider(MicrosoftGraphProvider):
         if earlier.sent_at is None:
             return None
         try:
-            page = await self._call(
-                session,
-                "GET",
-                f"{GRAPH}/me/messages",
-                params={
-                    "$filter": (
-                        f"conversationId eq '{_escaped(conversation_id)}' and "
-                        f"receivedDateTime gt {mail_send_guard.iso_instant(earlier.sent_at)}"
-                    ),
-                    "$top": "10",
-                    # Subject and headers tell an automatic (out-of-office)
-                    # reply, which is nothing new to answer.
-                    "$select": "from,sender,receivedDateTime,isDraft,subject,internetMessageHeaders",
-                },
-                headers=_WRITE_HEADERS,
-            ) or {}
+            page = (
+                await self._call(
+                    session,
+                    "GET",
+                    f"{GRAPH}/me/messages",
+                    params={
+                        "$filter": (
+                            f"conversationId eq '{_escaped(conversation_id)}' and "
+                            f"receivedDateTime gt {mail_send_guard.iso_instant(earlier.sent_at)}"
+                        ),
+                        "$top": "10",
+                        # Subject and headers tell an automatic (out-of-office)
+                        # reply, which is nothing new to answer.
+                        "$select": "from,sender,receivedDateTime,isDraft,subject,internetMessageHeaders",
+                    },
+                    headers=_WRITE_HEADERS,
+                )
+                or {}
+            )
         except ProviderError:
             return None
         own = await self._own_addresses(session)

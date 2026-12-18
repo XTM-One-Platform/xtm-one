@@ -1973,7 +1973,9 @@ async def _store_screenshot(data: bytes, user_id: object) -> str:
 
     owner = safe_uuid(str(user_id)) if user_id else None
     filename = "sign-in-prompt.jpg"
-    object_name = await file_storage.upload(data, filename, "image/jpeg", prefix=f"browser-profiles/{owner or 'shared'}")
+    object_name = await file_storage.upload(
+        data, filename, "image/jpeg", prefix=f"browser-profiles/{owner or 'shared'}"
+    )
     row = FileAttachment(
         user_id=owner,
         filename=filename,
@@ -2350,7 +2352,9 @@ async def _run_sign_in(cid: str, snap: ProfileSnapshot, user_id: object) -> None
     except SignInTimeoutError as exc:
         await failed(str(exc), stage=exc.stage, last_url=exc.last_url, trace=exc.trace)
     except SignInRequiredError as exc:
-        await failed(str(exc), stage=getattr(exc, "stage", None), last_url=getattr(exc, "last_url", None), trace=exc.trace)
+        await failed(
+            str(exc), stage=getattr(exc, "stage", None), last_url=getattr(exc, "last_url", None), trace=exc.trace
+        )
     except TargetRefusedError as exc:
         await failed(str(exc))
     except Exception as exc:

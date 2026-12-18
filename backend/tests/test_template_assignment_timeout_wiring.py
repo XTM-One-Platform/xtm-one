@@ -19,9 +19,7 @@ from app.agents.templates import BUILTIN_TEMPLATES
 # tests in this repository.
 # ---------------------------------------------------------------------------
 
-_AGENTS_SOURCE = (
-    pathlib.Path(__file__).parent.parent / "app" / "api" / "v1" / "agents.py"
-).read_text(encoding="utf-8")
+_AGENTS_SOURCE = (pathlib.Path(__file__).parent.parent / "app" / "api" / "v1" / "agents.py").read_text(encoding="utf-8")
 
 # Slice down to the create_agent function body: the import_agent path also
 # reads both fields from wf_data, so asserting against the whole module would
@@ -66,13 +64,9 @@ def _social_media_template():
 def _linkedin_caption_assignment():
     tmpl = _social_media_template()
     assignments = tmpl.get("default_assignments", [])
-    matches = [
-        a for a in assignments
-        if a.get("name") == "Write LinkedIn Caption Templates for Content Library"
-    ]
+    matches = [a for a in assignments if a.get("name") == "Write LinkedIn Caption Templates for Content Library"]
     assert matches, (
-        "social-media-manager template is missing the "
-        "'Write LinkedIn Caption Templates for Content Library' assignment"
+        "social-media-manager template is missing the 'Write LinkedIn Caption Templates for Content Library' assignment"
     )
     return matches[0]
 

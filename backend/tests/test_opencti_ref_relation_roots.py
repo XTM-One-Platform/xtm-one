@@ -204,8 +204,7 @@ async def test_a_missing_element_changes_nothing(monkeypatch, tool):
 
     result = await _run(executor, tool, {"entity_id": "blocked-ips", **extra})
     assert result.content == (
-        "Error: no entity, observable, relationship or sighting has this ID "
-        "in OpenCTI. Nothing was changed."
+        "Error: no entity, observable, relationship or sighting has this ID in OpenCTI. Nothing was changed."
     )
     assert result.is_error
     assert [label for label, _r in stub.operations() if label in _MUTATIONS] == []

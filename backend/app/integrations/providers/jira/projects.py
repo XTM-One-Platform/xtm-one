@@ -9,9 +9,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._common import _SOURCE, api3, clamp, jira_request, truncate
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = api3(base)
 
     async def _resolve_project_id(project_key: str) -> tuple[str, str | None]:
@@ -30,9 +28,7 @@ def register(
         params: dict[str, Any] = {"maxResults": clamp(count, 50), "orderBy": "name"}
         if query:
             params["query"] = query
-        resp, err = await jira_request(
-            "get", f"{api}/project/search", "list projects", headers=headers, params=params
-        )
+        resp, err = await jira_request("get", f"{api}/project/search", "list projects", headers=headers, params=params)
         if err:
             return err
         data = resp.json()
@@ -43,9 +39,7 @@ def register(
         for p in projects:
             ptype = (p.get("projectTypeKey") or "").replace("_", " ")
             lead = (p.get("lead") or {}).get("displayName", "?")
-            lines.append(
-                f"  {p['key']} - {p['name']} [{ptype}] ({p.get('style', 'classic')}) lead: {lead}"
-            )
+            lines.append(f"  {p['key']} - {p['name']} [{ptype}] ({p.get('style', 'classic')}) lead: {lead}")
         return "\n".join(lines)
 
     async def get_jira_project(project_key: str) -> str:
@@ -146,9 +140,7 @@ def register(
                 payload["releaseDate"] = release_date
             if start_date:
                 payload["startDate"] = start_date
-            resp, err = await jira_request(
-                "post", f"{api}/version", "create version", headers=headers, json=payload
-            )
+            resp, err = await jira_request("post", f"{api}/version", "create version", headers=headers, json=payload)
             if err:
                 return err
             v = resp.json()
@@ -332,7 +324,11 @@ def register(
                 "properties": {
                     "action": {"type": "string", "enum": ["create", "update", "release", "delete"]},
                     "project_key": {"type": "string", "description": "Project key (create)", "default": ""},
-                    "version_id": {"type": "string", "description": "Version id (update/release/delete)", "default": ""},
+                    "version_id": {
+                        "type": "string",
+                        "description": "Version id (update/release/delete)",
+                        "default": "",
+                    },
                     "name": {"type": "string", "description": "Version name", "default": ""},
                     "description": {"type": "string", "default": ""},
                     "release_date": {"type": "string", "description": "Release date (YYYY-MM-DD)", "default": ""},

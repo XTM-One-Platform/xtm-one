@@ -104,7 +104,9 @@ async def sandbox_workspaces_overview(db: AsyncSession, own) -> dict[str, Any]:
             .group_by(holder)
         )
     ).all()
-    by_holder = {str(name): {"count": int(count), "bytes": int(size), "files": int(files)} for name, count, size, files in rows}
+    by_holder = {
+        str(name): {"count": int(count), "bytes": int(size), "files": int(files)} for name, count, size, files in rows
+    }
     result: dict[str, Any] = {
         "count": sum(v["count"] for v in by_holder.values()),
         "bytes": sum(v["bytes"] for v in by_holder.values()),

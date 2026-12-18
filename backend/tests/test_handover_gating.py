@@ -48,8 +48,7 @@ def _function_body(path: Path, signature: str, end_marker: str) -> str:
     end = src.index(end_marker, start)
     body = src[start:end]
     assert 100 < len(body) < 4000, (
-        f"scrape of {signature} looks wrong ({len(body)} chars) — check the "
-        f"end marker {end_marker!r}"
+        f"scrape of {signature} looks wrong ({len(body)} chars) — check the end marker {end_marker!r}"
     )
     return body
 

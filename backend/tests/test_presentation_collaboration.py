@@ -524,13 +524,21 @@ def test_a_manual_save_opens_an_edit_session_that_the_next_save_moves_forward():
     deck.revision = 2
     opened = asyncio.run(
         record_presentation_version(
-            _FakeSession(), deck, author_id=owner, source=VERSION_SOURCE_MANUAL, summary="Edited slide 1", opens_edit_session=True
+            _FakeSession(),
+            deck,
+            author_id=owner,
+            source=VERSION_SOURCE_MANUAL,
+            summary="Edited slide 1",
+            opens_edit_session=True,
         )
     )
     assert opened.updated_at is not None and opened.created_at is not None
 
     # The next save by the same person finds it open...
-    assert asyncio.run(open_edit_session(_FakeSession(results=[_Result(rows=[opened, under])]), deck, author_id=owner)) is opened
+    assert (
+        asyncio.run(open_edit_session(_FakeSession(results=[_Result(rows=[opened, under])]), deck, author_id=owner))
+        is opened
+    )
 
     # ...and moves it to the new revision instead of adding a row.
     slides = [dict(s) for s in deck.spec["slides"]]
@@ -571,9 +579,13 @@ def test_an_edit_session_is_closed_by_a_pause_its_length_another_kind_of_entry_o
     theirs = _session_entry(deck, colleague, revision=5, started=timedelta(minutes=1), last=timedelta(seconds=2))
     assert found(theirs, fresh) is fresh
     # A pause past the idle window, or a session past its length: a new entry.
-    idle = _session_entry(deck, me, revision=4, started=timedelta(minutes=8), last=timedelta(seconds=MANUAL_EDIT_SESSION_IDLE_SECONDS + 1))
+    idle = _session_entry(
+        deck, me, revision=4, started=timedelta(minutes=8), last=timedelta(seconds=MANUAL_EDIT_SESSION_IDLE_SECONDS + 1)
+    )
     assert found(idle) is None
-    long = _session_entry(deck, me, revision=4, started=timedelta(seconds=MANUAL_EDIT_SESSION_MAX_SECONDS + 1), last=timedelta(seconds=1))
+    long = _session_entry(
+        deck, me, revision=4, started=timedelta(seconds=MANUAL_EDIT_SESSION_MAX_SECONDS + 1), last=timedelta(seconds=1)
+    )
     assert found(long) is None
     # An agent edit (or a restore) after it stays a point to go back to.
     agent = _version(deck, 5, source="agent")
@@ -610,7 +622,9 @@ def test_the_edit_route_continues_a_session_and_audits_only_the_save_that_opened
     restore = inspect.getsource(routes.restore_presentation_version_endpoint)
     assert 'action="restore", for_update=True)' in restore
     save = inspect.getsource(decks.save_presentation)
-    assert save.index("gone = await verify_file_references(") < save.index("await open_edit_session(db, presentation, author_id=editor)")
+    assert save.index("gone = await verify_file_references(") < save.index(
+        "await open_edit_session(db, presentation, author_id=editor)"
+    )
 
 
 def test_save_presentation_continues_the_authors_session_and_says_so(monkeypatch):
@@ -909,7 +923,9 @@ def test_comment_digest_caps_replies_per_thread_and_its_total_size():
     assert "Reply number 0" not in text and "Reply number 2" not in text  # the oldest go
     assert "Reply number 3" in text and f"Reply number {MAX_REPLIES_PER_THREAD + 2}" in text  # the latest stay
     assert text.count("reply from") == MAX_REPLIES_PER_THREAD
-    assert "(1 earlier reply not shown)" in format_comments_for_agent([root, *replies], spec=deck.spec, max_replies=MAX_REPLIES_PER_THREAD + 2)
+    assert "(1 earlier reply not shown)" in format_comments_for_agent(
+        [root, *replies], spec=deck.spec, max_replies=MAX_REPLIES_PER_THREAD + 2
+    )
 
     # A total budget: roots past it are counted, and at least one is printed
     # even when the first alone blows the budget, so the agent has an id.
@@ -962,7 +978,10 @@ def test_comment_messages_speak_the_presentation_kind():
     with pytest.raises(CommentError, match="Page 'nope' is not part of this presentation, which has 3 pages") as exc:
         resolve_slide_anchor(pages.spec, slide_id="nope")
     assert exc.value.status_code == 404
-    assert str(unknown_slide_error(_deck(author).spec, "nope")) == "Slide 'nope' is not part of this deck, which has 3 slides."
+    assert (
+        str(unknown_slide_error(_deck(author).spec, "nope"))
+        == "Slide 'nope' is not part of this deck, which has 3 slides."
+    )
     assert str(unknown_slide_error(_deck(author, slides=1).spec, "x")).endswith("which has 1 slide.")
     with pytest.raises(CommentError, match="Page 'nope' is not part of this presentation, which has 3 pages"):
         asyncio.run(create_comment(_FakeSession(), pages, author_id=author, body="x", slide_id="nope", parent_id=None))
@@ -1053,7 +1072,9 @@ def test_presence_says_where_an_editor_works_and_the_room_answers_the_revision(m
     _patch_redis(monkeypatch, _FakeRedis())
     deck_id = uuid.uuid4()
     alice, bob = uuid.uuid4(), uuid.uuid4()
-    asyncio.run(mod.heartbeat_presence(deck_id, user_id=alice, name="Alice", editing=True, slide_id="a1b2c3", block="blocks.2"))
+    asyncio.run(
+        mod.heartbeat_presence(deck_id, user_id=alice, name="Alice", editing=True, slide_id="a1b2c3", block="blocks.2")
+    )
     room = asyncio.run(mod.heartbeat_presence(deck_id, user_id=bob, name="Bob"))
     entries = {entry["name"]: entry for entry in room}
     assert entries["Alice"]["slide_id"] == "a1b2c3"
@@ -1061,7 +1082,7 @@ def test_presence_says_where_an_editor_works_and_the_room_answers_the_revision(m
     assert entries["Bob"]["slide_id"] is None and entries["Bob"]["block"] is None
 
     assert PresentationPresenceHeartbeat(slide_id="a1b2c3", block="columns.1.0.items.3").block == "columns.1.0.items.3"
-    for bad in ({"block": "blocks.2\"] , *"}, {"block": "<img>"}, {"slide_id": "a b"}, {"slide_id": "x" * 65}):
+    for bad in ({"block": 'blocks.2"] , *'}, {"block": "<img>"}, {"slide_id": "a b"}, {"slide_id": "x" * 65}):
         with pytest.raises(ValidationError):
             PresentationPresenceHeartbeat(**bad)
 
@@ -1170,8 +1191,12 @@ def test_presence_decodes_entries_written_before_activity_existed(monkeypatch):
     now = datetime.now(UTC).timestamp()
     legacy_editor, legacy_reader, odd = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     fake.hashes[key] = {
-        str(legacy_editor): json.dumps({"user_id": str(legacy_editor), "name": "Old editor", "editing": True, "ts": now}),
-        str(legacy_reader): json.dumps({"user_id": str(legacy_reader), "name": "Old reader", "editing": False, "ts": now}),
+        str(legacy_editor): json.dumps(
+            {"user_id": str(legacy_editor), "name": "Old editor", "editing": True, "ts": now}
+        ),
+        str(legacy_reader): json.dumps(
+            {"user_id": str(legacy_reader), "name": "Old reader", "editing": False, "ts": now}
+        ),
         str(odd): json.dumps({"user_id": str(odd), "name": "Odd", "activity": "dancing", "editing": True, "ts": now}),
     }
     room = {e["name"]: e for e in asyncio.run(mod.list_presence(deck_id))}
@@ -1343,7 +1368,7 @@ def _comment_tools(owner: uuid.UUID):
 
 
 def test_agent_comment_tools_read_add_and_close_notes_as_the_calling_user(monkeypatch):
-    """"implement this comment and close it" is one conversation. The
+    """ "implement this comment and close it" is one conversation. The
     three tools run AS THE USER on the same service as the Comments panel —
     the list carries ids, a note is posted under the user's name, a thread is
     closed (optionally with the reply that says what was done) and every write
@@ -1392,7 +1417,9 @@ def test_agent_comment_tools_read_add_and_close_notes_as_the_calling_user(monkey
     assert "No open review comments on slide 3" in result.content
     use(_Result(rows=[]), _Result(one=deck), _Result(rows=[note]), _Result(rows=[]))
     assert "out of range" in run("list_presentation_comments", presentation_id=str(deck.id), slide_position=7).content
-    assert "status must be one of" in run("list_presentation_comments", presentation_id=str(deck.id), status="x").content
+    assert (
+        "status must be one of" in run("list_presentation_comments", presentation_id=str(deck.id), status="x").content
+    )
 
     # Write: a note on slide 2 (1-based, as the outline shows it), as the user.
     session = use(_Result(rows=[]), _Result(one=deck), _Result(one=_user(owner)))
@@ -1454,7 +1481,9 @@ def test_agent_comment_tools_read_add_and_close_notes_as_the_calling_user(monkey
 
     # Reopen: `resolved=false`, also when the model spells the boolean as text.
     use(_Result(rows=[]), _Result(one=deck), _Result(one=note), _Result(one=_user(owner)), _Result(rows=[(deck.id, 1)]))
-    result = run("resolve_presentation_comment", presentation_id=str(deck.id), comment_id=str(note.id), resolved="false")
+    result = run(
+        "resolve_presentation_comment", presentation_id=str(deck.id), comment_id=str(note.id), resolved="false"
+    )
     assert not result.is_error, result.content
     assert note.resolved_at is None and "Reopened" in result.content and "left: 1" in result.content
 
@@ -1521,7 +1550,9 @@ def test_resolving_an_already_resolved_thread_changes_nothing(monkeypatch):
     _by_name, run = _comment_tools(owner)
 
     # Tool: nothing written, the count still answers, the reply is redirected.
-    session = _FakeSession(results=[_Result(rows=[]), _Result(one=deck), _Result(one=note), _Result(rows=[(deck.id, 2)])])
+    session = _FakeSession(
+        results=[_Result(rows=[]), _Result(one=deck), _Result(one=note), _Result(rows=[(deck.id, 2)])]
+    )
     monkeypatch.setattr(database, "async_session", lambda: session)
     result = run("resolve_presentation_comment", presentation_id=str(deck.id), comment_id=str(note.id), reply="Done")
     assert not result.is_error, result.content

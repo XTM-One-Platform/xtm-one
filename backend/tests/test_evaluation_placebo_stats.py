@@ -239,13 +239,22 @@ def test_the_no_target_arm_is_compared_with_both_others():
 
 
 def test_the_secondary_measures_are_each_arm_s_plain_means():
-    real = {"e0": [_trial(80.0, judge=90.0, latency=2.0, tool_calls=3.0, skill_loaded=True),
-                   _trial(80.0, judge=70.0, latency=4.0, tool_calls=1.0, skill_loaded=False)]}
+    real = {
+        "e0": [
+            _trial(80.0, judge=90.0, latency=2.0, tool_calls=3.0, skill_loaded=True),
+            _trial(80.0, judge=70.0, latency=4.0, tool_calls=1.0, skill_loaded=False),
+        ]
+    }
 
     (row,) = _stats(_cell(real, _arm(1, 60.0)))["rows"]
 
     assert row["arms"]["real"] == {
-        "entries": 1, "trials": 2, "tokens": 100.0, "judge": 80.0, "latency": 3.0, "tool_calls": 2.0,
+        "entries": 1,
+        "trials": 2,
+        "tokens": 100.0,
+        "judge": 80.0,
+        "latency": 3.0,
+        "tool_calls": 2.0,
         "skill_loaded": 0.5,
     }
 

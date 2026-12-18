@@ -79,7 +79,9 @@ class LLMTrace(Base):
     source: Mapped[str] = mapped_column(String(50), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     model: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    environment: Mapped[str] = mapped_column(String(50), nullable=False, default="production", server_default="production")
+    environment: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="production", server_default="production"
+    )
     metadata_json: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
     input: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     output: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -296,9 +298,7 @@ class LLMDailyStats(Base):
         sa.Boolean, nullable=False, default=False, server_default="false"
     )
     agent_name_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    total_cached_input_tokens: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, default=0, server_default="0"
-    )
+    total_cached_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

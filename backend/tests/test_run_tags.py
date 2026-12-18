@@ -202,6 +202,7 @@ async def _runs_only(session, body, visible):
     """Return just the runs from the ``(run, effective_tags, is_baseline)`` triples."""
     return [r for r, _, _ in await search_evaluation_runs(session, body, visible)]
 
+
 _TABLES_search = [
     User.__table__,
     Agent.__table__,
@@ -264,8 +265,13 @@ async def _seed_search(session):
     # Metrics — result rows needed for FK.
     for run, ttft in ((r1, 100.0), (r2, 600.0)):
         res = EvaluationResult(
-            run_id=run.id, entry_id=None, agent_output="x", score=1,
-            sub_scores={}, evaluator_reasoning="", duration_seconds=1,
+            run_id=run.id,
+            entry_id=None,
+            agent_output="x",
+            score=1,
+            sub_scores={},
+            evaluator_reasoning="",
+            duration_seconds=1,
         )
         session.add(res)
         await session.flush()
@@ -276,9 +282,15 @@ async def _seed_search(session):
 
 def _body(**over):
     base = dict(
-        evaluation_id=None, params=None, metrics=None, scores=None,
-        tags=None, dataset_version=None, created_after=None,
-        created_before=None, limit=100,
+        evaluation_id=None,
+        params=None,
+        metrics=None,
+        scores=None,
+        tags=None,
+        dataset_version=None,
+        created_after=None,
+        created_before=None,
+        limit=100,
     )
     base.update(over)
     return SimpleNamespace(**base)
@@ -527,9 +539,7 @@ async def test_capture_and_get_run_params_roundtrip():
     try:
         async with sm() as s:
             run = await _seed_run(s)
-            await params.capture_params(
-                s, run.id, {"model": "claude-sonnet-4", "temperature": 0.7}, "auto"
-            )
+            await params.capture_params(s, run.id, {"model": "claude-sonnet-4", "temperature": 0.7}, "auto")
             await s.commit()
 
             rows = await params.get_run_params(s, run.id)
@@ -557,9 +567,7 @@ async def test_capture_and_get_run_params_roundtrip():
     ],
     ids=["higher-precedence-later", "lower-precedence-later"],
 )
-async def test_the_highest_precedence_source_wins_whatever_the_capture_order(
-    captures, expected
-):
+async def test_the_highest_precedence_source_wins_whatever_the_capture_order(captures, expected):
     sm, cleanup = await _make_db_parameters()
     try:
         async with sm() as s:
@@ -663,9 +671,7 @@ async def test_capture_params_for_runs_writes_the_same_rows_as_capture_params():
             runs = [await _seed_run(s) for _ in range(3)]
             await s.commit()
 
-            await params.capture_params_for_runs(
-                s, [r.id for r in runs], {"reuse": "off"}, "manual"
-            )
+            await params.capture_params_for_runs(s, [r.id for r in runs], {"reuse": "off"}, "manual")
             await s.commit()
 
             for run in runs:
@@ -697,9 +703,7 @@ async def test_capture_params_for_runs_costs_less_than_looping_capture_params():
             new_runs = [await _seed_run(s) for _ in range(3)]
             await s.commit()
             with _QueryCounter(s) as batched:
-                await params.capture_params_for_runs(
-                    s, [r.id for r in new_runs], {"reuse": "off"}, "manual"
-                )
+                await params.capture_params_for_runs(s, [r.id for r in new_runs], {"reuse": "off"}, "manual")
                 await s.flush()
             await s.commit()
 
@@ -741,8 +745,7 @@ async def test_capture_params_for_runs_upsert_precedence_on_a_collision():
             await s.commit()
             rows = {r["key"]: r for r in await params.get_run_params(s, run.id)}
             assert rows["reuse"]["value"] == "off", (
-                "a lower-precedence source must not overwrite an existing "
-                "higher-precedence value"
+                "a lower-precedence source must not overwrite an existing higher-precedence value"
             )
             assert rows["reuse"]["source"] == "manual"
     finally:
@@ -766,16 +769,25 @@ async def test_run_search_tells_a_placebo_comparison_run_from_an_ordinary_one():
             s.add(evaluation)
             await s.flush()
             common = dict(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="gpt-4o",
-                trigger_reason="manual", status="completed",
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="gpt-4o",
+                trigger_reason="manual",
+                status="completed",
             )
-            s.add_all([
-                EvaluationRun(**common, quality_score=80.0),
-                EvaluationRun(
-                    **common, quality_score=50.0, arm="placebo", trial_index=1,
-                    placebo_target=target, placebo_comparison_id=comparison_id,
-                ),
-            ])
+            s.add_all(
+                [
+                    EvaluationRun(**common, quality_score=80.0),
+                    EvaluationRun(
+                        **common,
+                        quality_score=50.0,
+                        arm="placebo",
+                        trial_index=1,
+                        placebo_target=target,
+                        placebo_comparison_id=comparison_id,
+                    ),
+                ]
+            )
             await s.commit()
             admin_id = admin.id
 
@@ -850,11 +862,13 @@ async def test_effective_tag_filter_spans_evaluations_and_agents():
             a1, a2, a3 = Agent(name="A1"), Agent(name="A2"), Agent(name="A3")
             s.add_all([ev1, ev2, ev3, a1, a2, a3])
             await s.flush()
-            s.add_all([
-                EvaluationAgent(evaluation_id=ev1.id, agent_id=a1.id),
-                EvaluationAgent(evaluation_id=ev2.id, agent_id=a2.id),
-                EvaluationAgent(evaluation_id=ev3.id, agent_id=a3.id),
-            ])
+            s.add_all(
+                [
+                    EvaluationAgent(evaluation_id=ev1.id, agent_id=a1.id),
+                    EvaluationAgent(evaluation_id=ev2.id, agent_id=a2.id),
+                    EvaluationAgent(evaluation_id=ev3.id, agent_id=a3.id),
+                ]
+            )
             r1 = await _add_run(s, ev1.id, a1.id)
             r2 = await _add_run(s, ev2.id, a2.id)
             await _add_run(s, ev3.id, a3.id)
@@ -882,24 +896,22 @@ async def test_agent_tag_overrides_evaluation_tag_in_search():
             a, b = Agent(name="A"), Agent(name="B")
             s.add_all([ev, a, b])
             await s.flush()
-            s.add_all([
-                EvaluationAgent(evaluation_id=ev.id, agent_id=a.id, tags={"campaign": "agent"}),
-                EvaluationAgent(evaluation_id=ev.id, agent_id=b.id),
-            ])
+            s.add_all(
+                [
+                    EvaluationAgent(evaluation_id=ev.id, agent_id=a.id, tags={"campaign": "agent"}),
+                    EvaluationAgent(evaluation_id=ev.id, agent_id=b.id),
+                ]
+            )
             ra = await _add_run(s, ev.id, a.id)
             rb = await _add_run(s, ev.id, b.id)
             await s.commit()
 
             visible = {ev.id}
             # Only A's run has effective campaign=agent.
-            hits = await search_evaluation_runs(
-                s, RunSearchRequest(tags={"campaign": "agent"}), visible
-            )
+            hits = await search_evaluation_runs(s, RunSearchRequest(tags={"campaign": "agent"}), visible)
             assert {run.id for run, _e, _b in hits} == {ra.id}
             # B's run still matches the evaluation value.
-            hits2 = await search_evaluation_runs(
-                s, RunSearchRequest(tags={"campaign": "eval"}), visible
-            )
+            hits2 = await search_evaluation_runs(s, RunSearchRequest(tags={"campaign": "eval"}), visible)
             assert {run.id for run, _e, _b in hits2} == {rb.id}
     finally:
         await cleanup()
@@ -915,17 +927,17 @@ async def test_baseline_only_returns_only_baseline_agent_runs():
             a, b = Agent(name="A"), Agent(name="B")
             s.add_all([ev, a, b])
             await s.flush()
-            s.add_all([
-                EvaluationAgent(evaluation_id=ev.id, agent_id=a.id, is_baseline=True),
-                EvaluationAgent(evaluation_id=ev.id, agent_id=b.id),
-            ])
+            s.add_all(
+                [
+                    EvaluationAgent(evaluation_id=ev.id, agent_id=a.id, is_baseline=True),
+                    EvaluationAgent(evaluation_id=ev.id, agent_id=b.id),
+                ]
+            )
             ra = await _add_run(s, ev.id, a.id)
             await _add_run(s, ev.id, b.id)
             await s.commit()
 
-            hits = await search_evaluation_runs(
-                s, RunSearchRequest(baseline_only=True), {ev.id}
-            )
+            hits = await search_evaluation_runs(s, RunSearchRequest(baseline_only=True), {ev.id})
             assert {run.id for run, _e, _b in hits} == {ra.id}
             assert all(is_bl for _r, _e, is_bl in hits)
     finally:
@@ -942,18 +954,18 @@ async def test_legacy_baseline_tag_request_maps_to_baseline_only():
             a, b = Agent(name="A"), Agent(name="B")
             s.add_all([ev, a, b])
             await s.flush()
-            s.add_all([
-                EvaluationAgent(evaluation_id=ev.id, agent_id=a.id, is_baseline=True),
-                EvaluationAgent(evaluation_id=ev.id, agent_id=b.id),
-            ])
+            s.add_all(
+                [
+                    EvaluationAgent(evaluation_id=ev.id, agent_id=a.id, is_baseline=True),
+                    EvaluationAgent(evaluation_id=ev.id, agent_id=b.id),
+                ]
+            )
             ra = await _add_run(s, ev.id, a.id)
             await _add_run(s, ev.id, b.id)
             await s.commit()
 
             # Legacy convention: tags={"baseline": "true"} → baseline_only.
-            hits = await search_evaluation_runs(
-                s, RunSearchRequest(tags={"baseline": "true"}), {ev.id}
-            )
+            hits = await search_evaluation_runs(s, RunSearchRequest(tags={"baseline": "true"}), {ev.id})
             assert {run.id for run, _e, _b in hits} == {ra.id}
     finally:
         await cleanup()
@@ -986,31 +998,23 @@ async def test_boolean_and_numeric_tag_filter_values_coerce():
 
             # Numeric exact match: 1 must match "1" only (not act as key-exists,
             # which would also return count=2).
-            hits = await search_evaluation_runs(
-                s, RunSearchRequest(tags={"count": 1}), visible
-            )
+            hits = await search_evaluation_runs(s, RunSearchRequest(tags={"count": 1}), visible)
             assert {run.id for run, _e, _b in hits} == {r_count1.id}
 
             # Boolean False exact match: must match the coerced "false" value.
-            hits = await search_evaluation_runs(
-                s, RunSearchRequest(tags={"flag": False}), visible
-            )
+            hits = await search_evaluation_runs(s, RunSearchRequest(tags={"flag": False}), visible)
             assert {run.id for run, _e, _b in hits} == {r_flag_false.id}
 
             # Boolean True is the "key exists" sentinel: both flag runs match,
             # neither count run does.
-            hits = await search_evaluation_runs(
-                s, RunSearchRequest(tags={"flag": True}), visible
-            )
+            hits = await search_evaluation_runs(s, RunSearchRequest(tags={"flag": True}), visible)
             assert {run.id for run, _e, _b in hits} == {
                 r_flag_false.id,
                 r_flag_true.id,
             }
 
             # Sanity: count=2 still resolves as an exact match on its own.
-            hits = await search_evaluation_runs(
-                s, RunSearchRequest(tags={"count": 2}), visible
-            )
+            hits = await search_evaluation_runs(s, RunSearchRequest(tags={"count": 2}), visible)
             assert {run.id for run, _e, _b in hits} == {r_count2.id}
     finally:
         await cleanup()
@@ -1068,10 +1072,12 @@ async def _seed_baseline(session):
     b = Agent(name="B")
     session.add_all([ev, a, b])
     await session.flush()
-    session.add_all([
-        EvaluationAgent(evaluation_id=ev.id, agent_id=a.id),
-        EvaluationAgent(evaluation_id=ev.id, agent_id=b.id),
-    ])
+    session.add_all(
+        [
+            EvaluationAgent(evaluation_id=ev.id, agent_id=a.id),
+            EvaluationAgent(evaluation_id=ev.id, agent_id=b.id),
+        ]
+    )
     await session.commit()
     return admin, ev, a, b
 
@@ -1109,19 +1115,21 @@ async def test_set_clear_and_atomic_repoint_baseline():
             )
             assert resp["baseline_agent_id"] == str(b.id)
             baselines = (
-                await s.execute(
-                    select(EvaluationAgent).where(
-                        EvaluationAgent.evaluation_id == ev.id,
-                        EvaluationAgent.is_baseline.is_(True),
+                (
+                    await s.execute(
+                        select(EvaluationAgent).where(
+                            EvaluationAgent.evaluation_id == ev.id,
+                            EvaluationAgent.is_baseline.is_(True),
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert len(baselines) == 1
             assert baselines[0].agent_id == b.id
 
-            resp = await evaluations_api.set_baseline(
-                str(ev.id), SetBaselineRequest(agent_id=None), user=admin, db=s
-            )
+            resp = await evaluations_api.set_baseline(str(ev.id), SetBaselineRequest(agent_id=None), user=admin, db=s)
             assert resp["baseline_agent_id"] is None
             assert await _baseline_agent_id(s, ev.id) is None
     finally:
@@ -1136,12 +1144,8 @@ async def test_set_baseline_idempotent():
     try:
         async with sm() as s:
             admin, ev, a, _b = await _seed_baseline(s)
-            await evaluations_api.set_baseline(
-                str(ev.id), SetBaselineRequest(agent_id=str(a.id)), user=admin, db=s
-            )
-            await evaluations_api.set_baseline(
-                str(ev.id), SetBaselineRequest(agent_id=str(a.id)), user=admin, db=s
-            )
+            await evaluations_api.set_baseline(str(ev.id), SetBaselineRequest(agent_id=str(a.id)), user=admin, db=s)
+            await evaluations_api.set_baseline(str(ev.id), SetBaselineRequest(agent_id=str(a.id)), user=admin, db=s)
             assert await _baseline_agent_id(s, ev.id) == a.id
     finally:
         await cleanup()
@@ -1243,9 +1247,7 @@ async def test_agent_tags_are_scoped_and_leave_other_levels_untouched():
                 db=s,
             )
 
-            eval_tags = (
-                await s.execute(select(Evaluation.tags).where(Evaluation.id == ev.id))
-            ).scalar_one()
+            eval_tags = (await s.execute(select(Evaluation.tags).where(Evaluation.id == ev.id))).scalar_one()
             assert eval_tags == {"campaign": "spring"}
 
             a_tags = (
@@ -1284,9 +1286,7 @@ async def test_agents_returned_in_insertion_order_not_heap_order():
     sm, cleanup = await _make_db_baseline()
     try:
         async with sm() as s:
-            admin = User(
-                email="a@x.io", full_name="Admin", hashed_password="x", role="admin"
-            )
+            admin = User(email="a@x.io", full_name="Admin", hashed_password="x", role="admin")
             s.add(admin)
             await s.flush()
             ev = Evaluation(name="Eval", user_id=admin.id)
@@ -1299,27 +1299,29 @@ async def test_agents_returned_in_insertion_order_not_heap_order():
             c = Agent(name="C")
             s.add(c)
             await s.flush()
-            s.add(EvaluationAgent(
-                evaluation_id=ev.id,
-                agent_id=c.id,
-                created_at=base + timedelta(seconds=2),
-            ))
+            s.add(
+                EvaluationAgent(
+                    evaluation_id=ev.id,
+                    agent_id=c.id,
+                    created_at=base + timedelta(seconds=2),
+                )
+            )
             await s.flush()
             b = Agent(name="B")
             s.add(b)
             await s.flush()
-            s.add(EvaluationAgent(
-                evaluation_id=ev.id,
-                agent_id=b.id,
-                created_at=base + timedelta(seconds=1),
-            ))
+            s.add(
+                EvaluationAgent(
+                    evaluation_id=ev.id,
+                    agent_id=b.id,
+                    created_at=base + timedelta(seconds=1),
+                )
+            )
             await s.flush()
             a = Agent(name="A")
             s.add(a)
             await s.flush()
-            s.add(EvaluationAgent(
-                evaluation_id=ev.id, agent_id=a.id, created_at=base
-            ))
+            s.add(EvaluationAgent(evaluation_id=ev.id, agent_id=a.id, created_at=base))
             await s.commit()
 
             expected = [str(a.id), str(b.id), str(c.id)]
@@ -1328,9 +1330,7 @@ async def test_agents_returned_in_insertion_order_not_heap_order():
             assert [ag["id"] for ag in resp["agents"]] == expected
 
             # A baseline/tag UPDATE must not reorder the list either.
-            await evaluations_api.set_baseline(
-                str(ev.id), SetBaselineRequest(agent_id=str(a.id)), user=admin, db=s
-            )
+            await evaluations_api.set_baseline(str(ev.id), SetBaselineRequest(agent_id=str(a.id)), user=admin, db=s)
             await evaluations_api.set_agent_tags(
                 str(ev.id),
                 str(a.id),

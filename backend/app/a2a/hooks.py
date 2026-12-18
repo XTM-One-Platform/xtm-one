@@ -192,8 +192,7 @@ def _after_commit(session: Session) -> None:
         if released is not None:
             parent = _enclosing(released.parent)
             session.info[_PENDING_METRICS] = [
-                (parent if _within(txn, released) else txn, action, reason)
-                for txn, action, reason in pending
+                (parent if _within(txn, released) else txn, action, reason) for txn, action, reason in pending
             ]
             return
         for _txn, action, reason in pending:
@@ -265,12 +264,16 @@ def _revoke_live_exposures(session: Session, agent: Agent, reason: str) -> bool:
     from app.a2a.exposure import exposure_invalidated
 
     agent_id = agent.id
-    live = session.execute(
-        select(A2AExposure).where(
-            A2AExposure.agent_id == agent_id,
-            A2AExposure.revoked_at.is_(None),
+    live = (
+        session.execute(
+            select(A2AExposure).where(
+                A2AExposure.agent_id == agent_id,
+                A2AExposure.revoked_at.is_(None),
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if not live:
         return False
 
@@ -282,9 +285,7 @@ def _revoke_live_exposures(session: Session, agent: Agent, reason: str) -> bool:
         # that comparison lives. Only this reason is filtered: a disabled agent
         # or a sharing change invalidates an exposure whose run-as user still
         # matches the owner, so gating those on a mismatch would revoke nothing.
-        if reason == REVOKED_OWNER_CHANGE and not exposure_invalidated(
-            exposure, agent
-        ):
+        if reason == REVOKED_OWNER_CHANGE and not exposure_invalidated(exposure, agent):
             continue
         # A disable whose run-as account is deactivated keeps the exposure:
         # ``resolvable_exposures`` already stops resolving it on ``is_active``
@@ -342,10 +343,7 @@ def _revoke_live_exposures(session: Session, agent: Agent, reason: str) -> bool:
                 entity_type="a2a_exposure",
                 entity_id=exposure.id,
                 entity_name=agent.name,
-                summary=(
-                    f"External exposure of '{agent.name}' was revoked "
-                    f"automatically: {reason}"
-                ),
+                summary=(f"External exposure of '{agent.name}' was revoked automatically: {reason}"),
                 details={"reason": reason, "agent_id": str(agent_id)},
             )
         )
@@ -405,8 +403,7 @@ def _run_as_or_none(agent: Agent) -> uuid.UUID | None:
         return resolve_run_as(agent)
     except RunAsRequiredError:
         logger.warning(
-            "a2a: agent %s binds an A2A integration but has no owner to "
-            "run as — not exposing",
+            "a2a: agent %s binds an A2A integration but has no owner to run as — not exposing",
             agent.id,
         )
         return None
@@ -652,9 +649,7 @@ def _after_soft_rollback(session: Session, _previous_transaction) -> None:
     session.info.pop(_PENDING, None)
 
 
-def _sync_implicit_exposure(
-    session: Session, agent: Agent, *, revoked: bool = False
-) -> None:
+def _sync_implicit_exposure(session: Session, agent: Agent, *, revoked: bool = False) -> None:
     """Make the agent's exposure follow its A2A integration bindings.
 
     Exposure is not a switch of its own: an agent is reachable exactly while
@@ -746,11 +741,7 @@ def _before_flush(session: Session, _flush_context, _instances) -> None:
         # that revoked nothing — no live exposure, or an owner change the
         # exposure survived — must not suppress the lifted-refusal resync,
         # or the recovery below never runs on a personally-owned agent.
-        revoked = (
-            _revoke_live_exposures(session, obj, reason)
-            if reason is not None
-            else False
-        )
+        revoked = _revoke_live_exposures(session, obj, reason) if reason is not None else False
         _sync_implicit_exposure(session, obj, revoked=revoked)
 
 

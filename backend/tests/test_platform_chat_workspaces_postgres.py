@@ -44,9 +44,10 @@ BASE = "/api/v1/platform/chat"
 
 @asynccontextmanager
 async def _database():
-    async with scratch_database(
-        "pcws", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("pcws", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         yield session
 
 
@@ -65,9 +66,7 @@ async def _client(session, user: User) -> AsyncIterator[httpx.AsyncClient]:
         await session.commit()
 
     api.dependency_overrides[get_db] = _get_db
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=api), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
         yield client
 
 
@@ -129,9 +128,7 @@ async def test_the_panel_lists_creates_renames_and_deletes_workspaces() -> None:
             assert await session.get(Workspace, uuid.UUID(ws_id)) is None
             # Its conversation stays, in no workspace: never moved to the default.
             history = (await client.get(f"{BASE}/sessions")).json()["conversations"]
-            assert [(c["conversation_id"], c["workspace_id"]) for c in history] == [
-                (str(conv.id), None)
-            ]
+            assert [(c["conversation_id"], c["workspace_id"]) for c in history] == [(str(conv.id), None)]
 
 
 async def test_a_platform_conversation_is_filed_listed_and_unfiled() -> None:
@@ -141,9 +138,7 @@ async def test_a_platform_conversation_is_filed_listed_and_unfiled() -> None:
         conv = await _conversation(session, alice)
         await session.commit()
         async with _client(session, alice) as client:
-            filed = await client.patch(
-                f"{BASE}/sessions/{conv.id}", json={"workspace_id": str(workspace.id)}
-            )
+            filed = await client.patch(f"{BASE}/sessions/{conv.id}", json={"workspace_id": str(workspace.id)})
             assert filed.status_code == 200, filed.text
             assert filed.json() == {
                 "conversation_id": str(conv.id),
@@ -152,9 +147,7 @@ async def test_a_platform_conversation_is_filed_listed_and_unfiled() -> None:
             }
 
             history = (await client.get(f"{BASE}/sessions")).json()["conversations"]
-            assert [(c["conversation_id"], c["workspace_id"]) for c in history] == [
-                (str(conv.id), str(workspace.id))
-            ]
+            assert [(c["conversation_id"], c["workspace_id"]) for c in history] == [(str(conv.id), str(workspace.id))]
 
             renamed = await client.patch(f"{BASE}/sessions/{conv.id}", json={"title": "Renamed"})
             assert renamed.status_code == 200, renamed.text
@@ -179,9 +172,7 @@ async def test_only_the_callers_platform_conversations_are_reachable() -> None:
         await session.commit()
         async with _client(session, alice) as client:
             for conv in (web, bobs):
-                missing = await client.patch(
-                    f"{BASE}/sessions/{conv.id}", json={"workspace_id": str(workspace.id)}
-                )
+                missing = await client.patch(f"{BASE}/sessions/{conv.id}", json={"workspace_id": str(workspace.id)})
                 assert missing.status_code == 404, missing.text
                 renamed = await client.patch(f"{BASE}/sessions/{conv.id}", json={"title": "Mine now"})
                 assert renamed.status_code == 404, renamed.text
@@ -230,21 +221,15 @@ async def test_the_workspace_rules_reach_the_panel() -> None:
         conv = await _conversation(session, alice)
         await session.commit()
         async with _client(session, alice) as client:
-            refused = await client.patch(
-                f"{BASE}/sessions/{conv.id}", json={"workspace_id": str(archived.id)}
-            )
+            refused = await client.patch(f"{BASE}/sessions/{conv.id}", json={"workspace_id": str(archived.id)})
             assert refused.status_code == 400, refused.text
             assert refused.json()["detail"] == "That workspace is archived."
-            unknown = await client.patch(
-                f"{BASE}/sessions/{conv.id}", json={"workspace_id": str(hidden.id)}
-            )
+            unknown = await client.patch(f"{BASE}/sessions/{conv.id}", json={"workspace_id": str(hidden.id)})
             assert unknown.status_code == 404, unknown.text
             listed = (await client.get(f"{BASE}/workspaces")).json()["workspaces"]
             names = {w["name"] for w in listed}
             assert "Old" not in names and "Bob" not in names
-            assert (
-                await client.patch(f"{BASE}/workspaces/{hidden.id}", json={"name": "Mine"})
-            ).status_code == 404
+            assert (await client.patch(f"{BASE}/workspaces/{hidden.id}", json={"name": "Mine"})).status_code == 404
 
 
 async def test_a_new_session_can_be_created_inside_a_workspace() -> None:
@@ -269,9 +254,7 @@ async def test_a_new_session_can_be_created_inside_a_workspace() -> None:
             conv = await session.get(Conversation, uuid.UUID(created.json()["conversation_id"]))
             assert conv.workspace_id == workspace.id
 
-            restored = await client.post(
-                f"{BASE}/sessions", json={"conversation_id": str(conv.id)}
-            )
+            restored = await client.post(f"{BASE}/sessions", json={"conversation_id": str(conv.id)})
             assert restored.status_code == 200, restored.text
             assert restored.json()["workspace_id"] == str(workspace.id)
 
@@ -298,9 +281,7 @@ async def test_a_session_title_is_held_to_the_web_chats_constraints() -> None:
                 "title": "Thread",
                 "workspace_id": None,
             }
-            unfile_nothing = await client.patch(
-                f"{BASE}/sessions/{conv.id}", json={"workspace_id": None}
-            )
+            unfile_nothing = await client.patch(f"{BASE}/sessions/{conv.id}", json={"workspace_id": None})
             assert unfile_nothing.status_code == 200
         await session.refresh(conv)
         assert conv.updated_at == stamp, "an unchanged request writes nothing"
@@ -335,7 +316,5 @@ async def test_a_new_session_is_refused_in_a_workspace_it_may_not_use() -> None:
             assert (shared["is_own"], shared["can_manage"]) == (False, False)
             # The panel's view of a workspace, nothing of its sharing.
             assert set(shared) == {"id", "user_id", "name", "is_default", "is_archived", "can_manage", "is_own"}
-        created = (
-            await session.execute(select(Conversation).where(Conversation.user_id == alice.id))
-        ).scalars().all()
+        created = (await session.execute(select(Conversation).where(Conversation.user_id == alice.id))).scalars().all()
         assert created == [], "no refused session left a conversation behind"

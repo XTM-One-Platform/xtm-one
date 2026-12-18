@@ -80,9 +80,7 @@ def test_configure_reinstalls_on_a_new_loop(monkeypatch):
     async def _probe() -> str:
         ex.configure_default_executor("reuse-pool")
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            None, lambda: ex.threading.current_thread().name
-        )
+        return await loop.run_in_executor(None, lambda: ex.threading.current_thread().name)
 
     ex.shutdown_default_executor()  # clean slate regardless of prior tests
     # asyncio.run() builds (and on close tears down) a brand-new loop each call.

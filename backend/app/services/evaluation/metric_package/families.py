@@ -49,9 +49,7 @@ class _FamilyInfo:
 
     __slots__ = ("description", "id", "label", "metric_keys")
 
-    def __init__(
-        self, id: str, label: str, description: str, metric_keys: tuple[str, ...]
-    ) -> None:
+    def __init__(self, id: str, label: str, description: str, metric_keys: tuple[str, ...]) -> None:
         self.id = id
         self.label = label
         self.description = description
@@ -137,9 +135,7 @@ def resolve_family(stored: str | None) -> Family:
     try:
         return Family(stored)
     except ValueError as exc:
-        raise ValueError(
-            f"unknown evaluation family {stored!r}; expected one of {list(FAMILY_IDS)}"
-        ) from exc
+        raise ValueError(f"unknown evaluation family {stored!r}; expected one of {list(FAMILY_IDS)}") from exc
 
 
 def family_is_valid(stored: str) -> bool:

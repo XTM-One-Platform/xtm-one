@@ -43,9 +43,7 @@ INTEGRATION_ID = uuid.uuid4()
 
 _key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _PRIVATE_PEM = _key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
-_PUBLIC_PEM = _key.public_key().public_bytes(
-    Encoding.PEM, PublicFormat.SubjectPublicKeyInfo
-)
+_PUBLIC_PEM = _key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
 
 
 class _Key:
@@ -293,16 +291,13 @@ class TestAGoogleTokenReachesATask:
         assert kwargs["provider"] == providers.GOOGLE_A2A_PROVIDER
         # And the partner identity is derived from the integration, not
         # invented: an ``a2a-google-…`` id naming the registration.
-        assert kwargs["client_id"] == providers.partner_client_id(
-            INTEGRATION_ID, providers.GOOGLE_A2A_PROVIDER
-        )
+        assert kwargs["client_id"] == providers.partner_client_id(INTEGRATION_ID, providers.GOOGLE_A2A_PROVIDER)
 
     def test_a_caller_pinned_by_numeric_subject_is_admitted(self, monkeypatch):
         # The pin an operator should prefer: a token minted from a metadata
         # server may carry no verified email, and ``sub`` is always there.
         client, _task, _o = _harness(monkeypatch, pins=[_pins_for(caller=CALLER_SUB)])
         assert _send(client, _token(email=None, email_verified=None)).status_code == 200
-
 
     def test_the_v0_3_dialect_is_refused_after_the_same_auth(self, monkeypatch):
         # #5257: the v0.3 method is no longer served; an authenticated caller
@@ -349,9 +344,7 @@ class TestEveryRefusalLooksTheSame:
         ],
         ids=["wrong-audience", "wrong-caller", "not-google"],
     )
-    def test_a_token_no_pin_admits_gets_the_uniform_not_found(
-        self, monkeypatch, token_kwargs
-    ):
+    def test_a_token_no_pin_admits_gets_the_uniform_not_found(self, monkeypatch, token_kwargs):
         client, _task, _o = _harness(monkeypatch, pins=[_pins_for()])
         response = _send(client, _token(**token_kwargs))
         assert response.status_code == 401, response.text

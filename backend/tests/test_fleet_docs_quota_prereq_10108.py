@@ -152,7 +152,9 @@ def test_more_than_60_automations_are_all_listed_and_the_quota_groups_with_its_t
     agent = SimpleNamespace(
         id=lead, name="Lead", slug="lead", description="", persona="", handover_agent_ids=[], handover_types={}
     )
-    assignments = [_assignment(f"Watch {i:02d}", "platform_event", {"event": "run.completed"}, agent_id=lead) for i in range(61)]
+    assignments = [
+        _assignment(f"Watch {i:02d}", "platform_event", {"event": "run.completed"}, agent_id=lead) for i in range(61)
+    ]
     context = gen.draft_context(_FLEET, [_row(lead)], {lead: agent}, assignments)
     notes: list = []
     parts = gen.build_structured(None, context, notes)

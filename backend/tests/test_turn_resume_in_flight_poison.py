@@ -173,7 +173,10 @@ async def test_the_loop_never_runs_the_poisoned_call_and_runs_another():
 
 
 def test_a_cut_safe_tool_is_never_poisoned():
-    seen = [{"name": "sandbox_start_service", "digest": "d1", "cuts": 2}, {"name": "get_github_job_logs", "digest": "d2", "cuts": 3}]
+    seen = [
+        {"name": "sandbox_start_service", "digest": "d1", "cuts": 2},
+        {"name": "get_github_job_logs", "digest": "d2", "cuts": 3},
+    ]
     history = [ChatMessage(role="assistant", content="[Resumed: ...]", in_flight_seen=seen)]
     assert set(in_flight_poison(history)) == {"d1", "d2"}
     assert set(in_flight_poison(history, cut_safe=frozenset({"sandbox_start_service"}))) == {"d2"}
@@ -203,7 +206,9 @@ async def test_the_loop_runs_a_cut_safe_service_start_after_two_cuts():
             self.calls += 1
             if self.calls == 1:
                 return ChatResponse(
-                    content="", model="stub", tool_calls=[ToolCall(id="r1", name="sandbox_start_service", arguments=dict(start))]
+                    content="",
+                    model="stub",
+                    tool_calls=[ToolCall(id="r1", name="sandbox_start_service", arguments=dict(start))],
                 )
             return ChatResponse(content="done", model="stub")
 

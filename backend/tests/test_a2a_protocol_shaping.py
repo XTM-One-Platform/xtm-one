@@ -109,9 +109,7 @@ class TestStateMapping:
         from a2a.types import a2a_pb2
         from google.protobuf import json_format
 
-        parsed = json_format.ParseDict(
-            {"state": proto.state_wire(state, "1.0")}, a2a_pb2.TaskStatus()
-        )
+        parsed = json_format.ParseDict({"state": proto.state_wire(state, "1.0")}, a2a_pb2.TaskStatus())
         assert parsed.state == proto.sdk_state_value(state)
 
     def test_canceled_is_spelled_with_one_l(self):
@@ -249,9 +247,7 @@ class TestMethodVocabulary:
     def test_a_patch_level_selects_its_own_vocabulary(self, version):
         # Normalised like every other comparison, or a stored ``0.3.0`` sends
         # a v0.3 partner ``SendMessage`` and collects -32601 on every call.
-        assert proto.method_for("send", version) == proto.method_for(
-            "send", proto.major_minor(version)
-        )
+        assert proto.method_for("send", version) == proto.method_for("send", proto.major_minor(version))
 
     def test_an_unknown_version_raises_rather_than_guessing(self):
         for version in ("", "9.9", "nonsense"):
@@ -280,8 +276,7 @@ class TestBlockingFlag:
 
     @pytest.mark.parametrize(
         "method,op",
-        [
-        ],
+        [],
     )
     def test_streaming_resolves_in_both_vocabularies(self, method, op):
         """The card declares streaming, so both spellings of both operations
@@ -289,6 +284,7 @@ class TestBlockingFlag:
         resolved = proto.resolve_method(method)
         assert resolved is not None, method
         assert resolved[0] == op
+
     def test_v1_defaults_to_blocking(self):
         assert proto.blocking_requested(None, "1.0") is True
         assert proto.blocking_requested({}, "1.0") is True
@@ -347,9 +343,7 @@ class TestSendResultEnvelope:
                 }
             ],
         }
-        parsed = json_format.ParseDict(
-            proto.send_result(rendered, "1.0"), a2a_pb2.SendMessageResponse()
-        )
+        parsed = json_format.ParseDict(proto.send_result(rendered, "1.0"), a2a_pb2.SendMessageResponse())
         assert parsed.task.status.state == a2a_pb2.TASK_STATE_COMPLETED
         assert parsed.task.artifacts[0].parts[0].text == "answer"
 

@@ -300,7 +300,11 @@ def test_a_known_viewer_without_access_may_ask_the_owner_and_an_unknown_one_may_
     unknown = cards.no_access_card(target, "en", linked=False)
 
     (ask,) = [a for a in linked["actions"] if a["type"] == "Action.Execute"]
-    assert (ask["verb"], ask["title"], ask["data"]) == (cards.VERB_REQUEST, "Ask the owner to act", {"kind": "run", "id": str(RUN_ID)})
+    assert (ask["verb"], ask["title"], ask["data"]) == (
+        cards.VERB_REQUEST,
+        "Ask the owner to act",
+        {"kind": "run", "id": str(RUN_ID)},
+    )
     assert _verbs(unknown) == []
 
 
@@ -310,9 +314,15 @@ def test_a_known_viewer_without_access_may_ask_the_owner_and_an_unknown_one_may_
 @pytest.mark.parametrize(
     ("data", "expected"),
     [
-        ({"calls": ["c1", "c2"], "d0": "approve", "d1": "reject", "reason": "no"}, [("c1", "approve", None), ("c2", "reject", "no")]),
+        (
+            {"calls": ["c1", "c2"], "d0": "approve", "d1": "reject", "reason": "no"},
+            [("c1", "approve", None), ("c2", "reject", "no")],
+        ),
         ({"calls": ["c1", "c2"], "all": "approve"}, [("c1", "approve", None), ("c2", "approve", None)]),
-        ({"calls": ["c1", "c2"], "all": "reject", "reason": " too\nrisky "}, [("c1", "reject", "too risky"), ("c2", "reject", "too risky")]),
+        (
+            {"calls": ["c1", "c2"], "all": "reject", "reason": " too\nrisky "},
+            [("c1", "reject", "too risky"), ("c2", "reject", "too risky")],
+        ),
         ({"calls": ["c1", "c2"], "d0": "approve"}, "card_decide_every"),
         ({"calls": ["c1", "c2"], "d0": "approve", "d1": "approve_always"}, "card_decide_every"),
         ({"calls": ["c2", "c1"], "all": "approve"}, "card_changed"),
@@ -320,7 +330,17 @@ def test_a_known_viewer_without_access_may_ask_the_owner_and_an_unknown_one_may_
         ({"calls": "c1,c2", "all": "approve"}, "card_changed"),
         ({"all": "approve"}, "card_changed"),
     ],
-    ids=["each", "approve-all", "reject-all-reason", "partial", "approve-always", "reordered", "fewer", "not-a-list", "no-calls"],
+    ids=[
+        "each",
+        "approve-all",
+        "reject-all-reason",
+        "partial",
+        "approve-always",
+        "reordered",
+        "fewer",
+        "not-a-list",
+        "no-calls",
+    ],
 )
 def test_a_submission_becomes_a_complete_decision_set_or_is_refused(data, expected):
     result = cards._decisions(data, [_proposal("c1"), _proposal("c2")])
@@ -347,12 +367,21 @@ async def test_a_decision_is_answered_as_the_clicker_through_the_respond_path(mo
 
     with patch("app.api.v1.assignments.answer_paused_run", answer):
         card = await cards.act(
-            db, cards.VERB_DECIDE, {"kind": "run", "id": str(RUN_ID), "calls": ["c1"], "d0": "reject", "reason": "no"}, clicker, "en"
+            db,
+            cards.VERB_DECIDE,
+            {"kind": "run", "id": str(RUN_ID), "calls": ["c1"], "d0": "reject", "reason": "no"},
+            clicker,
+            "en",
         )
 
     assert answer.await_count == 1
     (called_db, run_id, user, body), kwargs = answer.await_args
-    assert (called_db, run_id, user, kwargs) == (db, RUN_ID, clicker, {"surface": "teams_card", "answered_from": "teams_card"})
+    assert (called_db, run_id, user, kwargs) == (
+        db,
+        RUN_ID,
+        clicker,
+        {"surface": "teams_card", "answered_from": "teams_card"},
+    )
     assert body.response is None
     assert [d.model_dump() for d in body.decisions] == [
         {"tool_call_id": "c1", "decision": "reject", "rejection_reason": "no"}
@@ -370,7 +399,11 @@ async def test_an_answer_is_sent_as_free_text(monkeypatch):
 
     with patch("app.api.v1.assignments.answer_paused_run", answer):
         await cards.act(
-            _Db(), cards.VERB_ANSWER, {"kind": "run", "id": str(RUN_ID), "q": cards.question_digest("Deploy?"), "answer": "  yes "}, clicker, "en"
+            _Db(),
+            cards.VERB_ANSWER,
+            {"kind": "run", "id": str(RUN_ID), "q": cards.question_digest("Deploy?"), "answer": "  yes "},
+            clicker,
+            "en",
         )
 
     body = answer.await_args.args[3]
@@ -409,7 +442,13 @@ def _banner_text(card: dict) -> str | None:
 
 @pytest.mark.parametrize(
     ("status_code", "key"),
-    [(403, "card_refused"), (404, "card_refused"), (409, "card_already_answered"), (400, "card_failed"), (422, "card_failed")],
+    [
+        (403, "card_refused"),
+        (404, "card_refused"),
+        (409, "card_already_answered"),
+        (400, "card_failed"),
+        (422, "card_failed"),
+    ],
     ids=["forbidden", "missing", "answered", "bad-request", "unprocessable"],
 )
 @pytest.mark.asyncio
@@ -422,7 +461,13 @@ async def test_a_refused_answer_is_told_in_generic_words(monkeypatch, status_cod
     refused = AsyncMock(side_effect=HTTPException(status_code=status_code, detail="Only admins can respond"))
 
     with patch("app.api.v1.assignments.answer_paused_run", refused):
-        await cards.act(db, cards.VERB_DECIDE, {"kind": "run", "id": str(RUN_ID), "calls": ["c1"], "all": "approve"}, SimpleNamespace(id=uuid.uuid4()), "en")
+        await cards.act(
+            db,
+            cards.VERB_DECIDE,
+            {"kind": "run", "id": str(RUN_ID), "calls": ["c1"], "all": "approve"},
+            SimpleNamespace(id=uuid.uuid4()),
+            "en",
+        )
 
     assert db.rollback.await_count == 1
     assert db.commit.await_count == 0
@@ -452,7 +497,9 @@ async def test_a_run_the_clicker_cannot_read_gets_the_no_access_card(monkeypatch
 async def test_an_unknown_teams_user_is_asked_to_sign_in_and_acts_on_nothing():
     answer = AsyncMock()
     with patch("app.api.v1.assignments.answer_paused_run", answer):
-        card = await cards.act(_Db(), cards.VERB_DECIDE, {"kind": "run", "id": str(RUN_ID), "all": "approve"}, None, "en")
+        card = await cards.act(
+            _Db(), cards.VERB_DECIDE, {"kind": "run", "id": str(RUN_ID), "all": "approve"}, None, "en"
+        )
 
     assert answer.await_count == 0
     assert card == cards.no_access_card(cards.LinkTarget("run", RUN_ID), "en", linked=False)
@@ -480,8 +527,12 @@ async def test_a_throttled_request_is_told_in_generic_words(monkeypatch):
     viewer = AsyncMock(return_value={"refreshed": True})
     monkeypatch.setattr(cards, "viewer_card", viewer)
 
-    with patch("app.services.access_requests.request_run_action", new=AsyncMock(side_effect=HTTPException(status_code=429))):
-        await cards.act(_Db(), cards.VERB_REQUEST, {"kind": "run", "id": str(RUN_ID)}, SimpleNamespace(id=uuid.uuid4()), "en")
+    with patch(
+        "app.services.access_requests.request_run_action", new=AsyncMock(side_effect=HTTPException(status_code=429))
+    ):
+        await cards.act(
+            _Db(), cards.VERB_REQUEST, {"kind": "run", "id": str(RUN_ID)}, SimpleNamespace(id=uuid.uuid4()), "en"
+        )
 
     assert viewer.await_args.kwargs == {"banner": notice("card_failed", "en")}
 
@@ -602,7 +653,11 @@ async def test_a_click_on_an_answered_run_is_told_so_and_decides_nothing(monkeyp
 
     with patch("app.api.v1.assignments.answer_paused_run", answer):
         card = await cards.act(
-            _Db(), cards.VERB_DECIDE, {"kind": "run", "id": str(RUN_ID), "calls": ["c1"]}, SimpleNamespace(id=uuid.uuid4()), "en"
+            _Db(),
+            cards.VERB_DECIDE,
+            {"kind": "run", "id": str(RUN_ID), "calls": ["c1"]},
+            SimpleNamespace(id=uuid.uuid4()),
+            "en",
         )
 
     assert answer.await_count == 0

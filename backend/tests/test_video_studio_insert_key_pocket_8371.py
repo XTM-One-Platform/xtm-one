@@ -78,7 +78,9 @@ def _static(frames: list[np.ndarray]) -> list:
     state = screen_insert.Matting()
     picture = Image.new("RGB", (1600, 900), INSERT_COLOUR)
     layers = [
-        screen_insert.compose(insert, picture, (W, H), n, footage=frame, surface=surface, fill=fill, state=state, window_frame=n)
+        screen_insert.compose(
+            insert, picture, (W, H), n, footage=frame, surface=surface, fill=fill, state=state, window_frame=n
+        )
         for n, frame in enumerate(frames)
     ]
     assert all(layer is not None for layer in layers)
@@ -119,7 +121,9 @@ def test_the_insert_is_drawn_in_a_pocket_of_the_key_beside_the_subject():
 
 def test_a_pocket_of_the_key_left_undrawn_fails_the_residual_key(monkeypatch):
     # The matte leaves the pocket in front (``key_out_pockets`` a no-op): the gate alone reads it.
-    monkeypatch.setattr(screen_insert, "key_out_pockets", lambda visible, foreground, inside, matte, reach: (visible, foreground))
+    monkeypatch.setattr(
+        screen_insert, "key_out_pockets", lambda visible, foreground, inside, matte, reach: (visible, foreground)
+    )
     layers = _static(_frames())
     for layer in layers[1:]:
         assert not _near(_at(layer, 306, 392), INSERT_COLOUR), _at(layer, 306, 392)

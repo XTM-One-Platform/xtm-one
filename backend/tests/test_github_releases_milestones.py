@@ -63,9 +63,7 @@ async def test_list_github_releases_formats_output():
             "html_url": "https://github.com/o/r/releases/tag/v2.1.0-rc1",
         },
     ]
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(payload), None)
         result = await fn(repo="o/r", count=10)
 
@@ -85,9 +83,7 @@ async def test_list_github_releases_empty():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "list_github_releases")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response([]), None)
         result = await fn(repo="o/r")
 
@@ -113,13 +109,9 @@ async def test_list_github_milestones_formats_output_and_params():
             "html_url": "https://github.com/o/r/milestone/7",
         }
     ]
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(payload), None)
-        result = await fn(
-            repo="o/r", state="open", sort="due_on", direction="asc", count=5
-        )
+        result = await fn(repo="o/r", state="open", sort="due_on", direction="asc", count=5)
 
     assert "Milestones in o/r (1)" in result
     assert "#7 Q3 Release [open]" in result
@@ -140,9 +132,7 @@ async def test_list_github_milestones_empty():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "list_github_milestones")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response([]), None)
         result = await fn(repo="o/r", state="closed")
 
@@ -158,9 +148,7 @@ async def test_list_github_milestones_empty_all_state_message():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "list_github_milestones")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response([]), None)
         result = await fn(repo="o/r", state="all")
 
@@ -178,9 +166,7 @@ async def test_list_github_releases_clamps_nonpositive_count():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "list_github_releases")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response([]), None)
         await fn(repo="o/r", count=0)
 
@@ -195,9 +181,7 @@ async def test_list_github_milestones_clamps_nonpositive_count():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "list_github_milestones")
 
-    with patch(
-        "app.integrations.providers.github._common.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response([]), None)
         await fn(repo="o/r", count=-5)
 

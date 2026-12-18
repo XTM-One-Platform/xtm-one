@@ -411,14 +411,10 @@ async def _flashpoint(monkeypatch) -> str:
             "breach": {"title": "fake breach"},
         }
     }
-    monkeypatch.setattr(
-        flashpoint, "safe_request", _fake_safe_request({"hits": {"total": 1, "hits": [hit]}})
-    )
+    monkeypatch.setattr(flashpoint, "safe_request", _fake_safe_request({"hits": {"total": 1, "hits": [hit]}}))
     executor = CallableToolExecutor()
     flashpoint.build_tools(token="https://api.flashpoint.io||fake-token", executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="t", name="search_flashpoint_credentials", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="t", name="search_flashpoint_credentials", arguments={}))
     return result.content
 
 
@@ -446,9 +442,7 @@ async def _intel471(monkeypatch) -> str:
     monkeypatch.setattr(_common.httpx, "AsyncClient", lambda *a, **k: _Client())
     executor = CallableToolExecutor()
     intel471_tools("analyst@acme.example||fake-key", executor)
-    result = await executor.execute_tool(
-        ToolCall(id="t", name="search_intel471_credentials", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="t", name="search_intel471_credentials", arguments={}))
     return result.content
 
 
@@ -478,9 +472,7 @@ async def _cybersixgill(monkeypatch) -> str:
     monkeypatch.setattr(cybersixgill, "get_cached_app_token", lambda _key: None)
     monkeypatch.setattr(cybersixgill, "set_cached_app_token", lambda *_args: None)
     executor = CallableToolExecutor()
-    cybersixgill.build_tools(
-        token="https://api.cybersixgill.com||fake-client||||fake-secret", executor=executor
-    )
+    cybersixgill.build_tools(token="https://api.cybersixgill.com||fake-client||||fake-secret", executor=executor)
     result = await executor.execute_tool(
         ToolCall(id="t", name="get_cybersixgill_alert_content", arguments={"alert_id": "a1"})
     )

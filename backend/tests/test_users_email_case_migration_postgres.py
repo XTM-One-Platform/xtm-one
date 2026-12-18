@@ -242,9 +242,7 @@ async def test_the_index_refuses_a_case_variant_and_the_revision_reruns_clean():
 
         await _downgrade(engine)
         async with engine.connect() as conn:
-            assert (
-                await conn.execute(text("SELECT to_regclass('ix_users_email_lower')"))
-            ).scalar() is None
+            assert (await conn.execute(text("SELECT to_regclass('ix_users_email_lower')"))).scalar() is None
 
 
 async def test_a_three_way_group_folds_into_one_account_and_each_child_follows():
@@ -468,9 +466,7 @@ async def test_quota_counters_add_up_on_the_survivor():
             second = await _user(db, "JANE@EXAMPLE.COM", age=10)
 
             def usage(user, period, count):
-                return QuotaUsage(
-                    user_id=user.id, usage_type="agentic", model=None, period=period, count=count
-                )
+                return QuotaUsage(user_id=user.id, usage_type="agentic", model=None, period=period, count=count)
 
             db.add_all(
                 [
@@ -540,8 +536,12 @@ async def test_a_merged_day_with_a_row_that_has_no_histogram_has_none():
             for user, histogram in ((survivor, None), (duplicate, {"v": 1, "b": {"5": 2}})):
                 db.add(
                     LLMDailyStats(
-                        date=day, user_id=user.id, model="m", source="chat",
-                        trace_count=2, duration_histogram=histogram,
+                        date=day,
+                        user_id=user.id,
+                        model="m",
+                        source="chat",
+                        trace_count=2,
+                        duration_histogram=histogram,
                     )
                 )
             await db.commit()

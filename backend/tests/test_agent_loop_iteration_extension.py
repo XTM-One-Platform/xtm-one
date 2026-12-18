@@ -165,7 +165,7 @@ def test_the_chat_services_and_assignments_opt_in_on_the_runs_of_their_own():
     ):
         assert condition in reach, condition
     assert 'loop_kwargs["extend_iterations_to"] = _iteration_reach' in chat_source
-    assert "chat_loop_timeout_within(\n                _iteration_reach," in chat_source
+    assert "chat_loop_timeout_within(_iteration_reach," in " ".join(chat_source.split())
 
     ga_source = inspect.getsource(general_chat.run_general_chat)
     assert "extend_iterations_to=ga_iteration_reach" in ga_source

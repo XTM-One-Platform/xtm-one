@@ -81,17 +81,13 @@ async def search_evaluation_runs(
     Runs are scoped to ``visible_eval_ids``; ``effective_tags`` and ``is_baseline``
     are computed once per run and reused for filtering + serialisation.
     """
-    query = select(EvaluationRun).where(
-        EvaluationRun.evaluation_id.in_(visible_eval_ids or [])
-    )
+    query = select(EvaluationRun).where(EvaluationRun.evaluation_id.in_(visible_eval_ids or []))
     if not visible_eval_ids:
         return []
 
     if body.evaluation_id:
         try:
-            query = query.where(
-                EvaluationRun.evaluation_id == uuid.UUID(body.evaluation_id)
-            )
+            query = query.where(EvaluationRun.evaluation_id == uuid.UUID(body.evaluation_id))
         except ValueError:
             return []
 
@@ -119,9 +115,7 @@ async def search_evaluation_runs(
     if before:
         query = query.where(EvaluationRun.created_at <= before)
 
-    query = query.order_by(EvaluationRun.created_at.desc()).limit(
-        max(int(body.limit or 100) * 5, 100)
-    )
+    query = query.order_by(EvaluationRun.created_at.desc()).limit(max(int(body.limit or 100) * 5, 100))
     runs = list((await db.execute(query)).scalars().all())
 
     # Effective tags + baseline flag: batch-load evaluation +
@@ -132,17 +126,13 @@ async def search_evaluation_runs(
 
     def _effective(run: EvaluationRun) -> dict[str, str]:
         meta = agent_meta.get((run.evaluation_id, subject_id(run)), {})
-        return merge_effective_tags(
-            eval_tags.get(run.evaluation_id), meta.get("tags"), run.tags
-        )
+        return merge_effective_tags(eval_tags.get(run.evaluation_id), meta.get("tags"), run.tags)
 
     def _is_baseline(run: EvaluationRun) -> bool:
         meta = agent_meta.get((run.evaluation_id, subject_id(run)), {})
         return bool(meta.get("is_baseline"))
 
-    eff_by_run: dict[uuid.UUID, dict[str, str]] = {
-        r.id: _effective(r) for r in runs
-    }
+    eff_by_run: dict[uuid.UUID, dict[str, str]] = {r.id: _effective(r) for r in runs}
     baseline_by_run: dict[uuid.UUID, bool] = {r.id: _is_baseline(r) for r in runs}
 
     # Param equality (exact key=value). A referenced key that no run carries
@@ -158,13 +148,7 @@ async def search_evaluation_runs(
         by_run: dict[uuid.UUID, dict[str, str | None]] = {}
         for rid, key, value in param_rows.all():
             by_run.setdefault(rid, {})[key] = value
-        runs = [
-            r
-            for r in runs
-            if all(
-                by_run.get(r.id, {}).get(k) == v for k, v in body.params.items()
-            )
-        ]
+        runs = [r for r in runs if all(by_run.get(r.id, {}).get(k) == v for k, v in body.params.items())]
 
     # Baseline filter: explicit request flag OR the legacy convention of a
     # ``tags={"baseline": "true"}`` request (mapped to baseline_only here so the
@@ -181,6 +165,7 @@ async def search_evaluation_runs(
 
     # Tag filters over EFFECTIVE tags: "key" (exists) or "key=value".
     if tag_filters:
+
         def _tag_ok(run: EvaluationRun) -> bool:
             tags = eff_by_run.get(run.id, {})
             for k, v in tag_filters.items():
@@ -202,8 +187,7 @@ async def search_evaluation_runs(
         runs = [
             r
             for r in runs
-            if r.pinned_dataset_versions
-            and body.dataset_version in set(r.pinned_dataset_versions.values())
+            if r.pinned_dataset_versions and body.dataset_version in set(r.pinned_dataset_versions.values())
         ]
 
     # Metric-aggregate filters: compute per-run aggregates and compare.
@@ -233,8 +217,4 @@ async def search_evaluation_runs(
 
         runs = [r for r in runs if _metric_ok(r)]
 
-    return [
-        (r, eff_by_run.get(r.id, {}), baseline_by_run.get(r.id, False))
-        for r in runs[: int(body.limit or 100)]
-    ]
-
+    return [(r, eff_by_run.get(r.id, {}), baseline_by_run.get(r.id, False)) for r in runs[: int(body.limit or 100)]]

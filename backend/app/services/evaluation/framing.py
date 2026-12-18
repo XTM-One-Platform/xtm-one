@@ -48,13 +48,10 @@ AUTONOMOUS_EVAL_DIRECTIVE = (
 
 # --- Non-interactive fallback prompts --------------------------------------
 
-FILE_ONLY_FALLBACK_PROMPT = (
-    "Produce your final deliverable for the attached files. Do not ask questions."
-)
+FILE_ONLY_FALLBACK_PROMPT = "Produce your final deliverable for the attached files. Do not ask questions."
 
 NO_INPUT_FALLBACK_PROMPT = (
-    "Execute your standing instructions and produce your final deliverable. "
-    "Do not ask questions."
+    "Execute your standing instructions and produce your final deliverable. Do not ask questions."
 )
 
 # --- Anomaly-detection message --------------------------------------------
@@ -180,10 +177,7 @@ EXECUTION_ERROR_REASONING = (
     "(overload, rate limit, or gateway) after retries; excluded from aggregate scores."
 )
 
-PLATFORM_ERROR_REASONING = (
-    "Execution anomaly: the platform could not run the agent; excluded from aggregate "
-    "scores."
-)
+PLATFORM_ERROR_REASONING = "Execution anomaly: the platform could not run the agent; excluded from aggregate scores."
 
 # --- An entry whose agent run raised --------------------------------
 # One rule for Judge Quality, Overall Quality and Overall Performance, by whose fault the
@@ -271,9 +265,7 @@ def refused_model_calls(chain: object) -> dict | None:
     if not isinstance(calls, list):
         return None
     model_calls = [c for c in calls if isinstance(c, Mapping) and c.get("kind") == "model"]
-    causes = Counter(
-        str(c["failure_cause"]) for c in model_calls if c.get("failure_cause") in _REFUSED_CALL_CAUSES
-    )
+    causes = Counter(str(c["failure_cause"]) for c in model_calls if c.get("failure_cause") in _REFUSED_CALL_CAUSES)
     if not causes:
         return None
     return {"causes": dict(causes.most_common()), "model_calls": len(model_calls)}
@@ -289,9 +281,7 @@ def refused_main_cause(refused: object) -> str | None:
 
 def scored_for_info(execution_details: object) -> bool:
     """Whether a stored result is an answer scored for information only."""
-    return isinstance(execution_details, Mapping) and isinstance(
-        execution_details.get(REFUSED_CALLS_KEY), Mapping
-    )
+    return isinstance(execution_details, Mapping) and isinstance(execution_details.get(REFUSED_CALLS_KEY), Mapping)
 
 
 def stored_refused_calls(execution_details: object, anomaly_kind: str | None) -> dict | None:
@@ -345,9 +335,7 @@ def detect_execution_error(text: str | None) -> bool:
     return any(keyword in lowered for keyword in _TRANSIENT_EXECUTION_KEYWORDS)
 
 
-def classify_execution_anomaly(
-    agent_output: str | None, exec_mode: str | None
-) -> tuple[str | None, str | None]:
+def classify_execution_anomaly(agent_output: str | None, exec_mode: str | None) -> tuple[str | None, str | None]:
     """Shared anomaly classifier for the evaluation scoring paths.
 
     Returns ``(subtype, reason)``, both ``None`` when the output is not an

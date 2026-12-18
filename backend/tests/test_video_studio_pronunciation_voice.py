@@ -126,7 +126,9 @@ class _Voice:
 
 
 def _target(support: PronunciationSupport, **kwargs) -> SpeechTarget:
-    return SpeechTarget(provider=_Voice(support, **kwargs), model="synthetic-tts", config=speech_config(), voice="narrator")
+    return SpeechTarget(
+        provider=_Voice(support, **kwargs), model="synthetic-tts", config=speech_config(), voice="narrator"
+    )
 
 
 INLINE = PronunciationSupport(ssml="inline", phoneme=True, lexicon=True)
@@ -163,7 +165,9 @@ def pipeline(monkeypatch, tmp_path):
 
 
 def _speak(pipeline, speaker, text: str = FIXTURE, scene: str = "s1") -> voice_check.SpokenSegment:
-    return asyncio.run(voice_check.speak_checked(speaker, voice.Line(scene, text, None, None), workdir=pipeline.workdir))
+    return asyncio.run(
+        voice_check.speak_checked(speaker, voice.Line(scene, text, None, None), workdir=pipeline.workdir)
+    )
 
 
 @pytest.mark.parametrize(
@@ -188,7 +192,9 @@ def test_every_seeded_term_passes_through_each_model_s_strongest_mechanism(pipel
     if support is INLINE:
         assert request.ssml and '<phoneme alphabet="ipa" ph="siːtɛm">CTEM</phoneme>' in request.text
         # Every letters entry is one phonetic token: nothing left to the provider's lexicon.
-        assert '<phoneme alphabet="ipa" ph="ˌɛksˌtiːˈɛm ˈwʌn">XTM One</phoneme>' in request.text and not request.lexicons
+        assert (
+            '<phoneme alphabet="ipa" ph="ˌɛksˌtiːˈɛm ˈwʌn">XTM One</phoneme>' in request.text and not request.lexicons
+        )
     elif support is LEXICON_ONLY:
         assert request.text == FIXTURE and request.lexicons and not request.ssml
     else:
@@ -308,12 +314,19 @@ def test_a_narration_forced_to_phil_igram_fails_the_gate(pipeline):
     spoken = _speak(pipeline, speaker, BRAND_LINE)
     assert spoken.status == voice_check.FAILED
     assert [a.kind for a in spoken.attempts] == ["same", "again", "reframed", "slower", "closest"]
-    assert [[(t.term, t.passed, t.heard) for t in a.check.terms] for a in spoken.attempts] == [[("Filigran", False, "Phil Igram")]] * 5
+    assert [[(t.term, t.passed, t.heard) for t in a.check.terms] for a in spoken.attempts] == [
+        [("Filigran", False, "Phil Igram")]
+    ] * 5
     assert spoken.reason.startswith("brand term mispronounced: Filigran heard as 'Phil Igram' at 0:00.0")
     # tts-1-hd takes no IPA: the narration said so, and said Filigran by its respelling - heard wrong twice, alone in its
     # clause (it starts the narration, so a comma after it only).
     respelled = BRAND_LINE.replace("Filigran", "Fil-i-gran")
-    assert [a.sent for a in spoken.attempts] == [respelled, respelled, *[respelled.replace("gran ", "gran, ")] * 2, respelled]
+    assert [a.sent for a in spoken.attempts] == [
+        respelled,
+        respelled,
+        *[respelled.replace("gran ", "gran, ")] * 2,
+        respelled,
+    ]
     assert any('"Filigran" has an IPA' in note and "tts-1-hd cannot take" in note for note in spoken.notes)
     (failed,) = _gate_failures(forced)
     assert failed[0] == "s1" and "Filigran heard as 'Phil Igram'" in failed[1]["reason"]
@@ -322,7 +335,10 @@ def test_a_narration_forced_to_phil_igram_fails_the_gate(pipeline):
 def test_a_narration_said_with_the_ipa_entry_passes_heard_as_written(pipeline):
     # A model taking the IPA in its delivery instruction (gpt-4o-mini-tts) is sent the written form and the IPA.
     target = SpeechTarget(
-        provider=_Voice(PronunciationSupport(instruction=True)), model="gpt-4o-mini-tts", config=speech_config(), voice="marin"
+        provider=_Voice(PronunciationSupport(instruction=True)),
+        model="gpt-4o-mini-tts",
+        config=speech_config(),
+        voice="marin",
     )
     speaker = voice_check.Speaker(target, Voiceover(), _Transcriber(), None, lexicon=LEXICON)
     spoken = _speak(pipeline, speaker, BRAND_LINE)
@@ -395,7 +411,9 @@ def test_a_narration_the_video_s_voice_fails_ends_with_a_voice_change_finding_ne
     facts = quality.ContentFacts(voice_changes=dict(asyncio.run(voice_check.voice_changes(video, spec, WRONG))))
     document = {"duration": 4.0, "scenes": [{"id": "s1", "type": "title", "start": 0.0, "end": 4.0}]}
     (found,) = [f for f in quality.content_findings(spec, document, facts, None) if f.kind == "voice_fallback"]
-    assert found.severity == "dense" and found.severity in render_checks.BLOCKING_SEVERITIES and found.group == "content"
+    assert (
+        found.severity == "dense" and found.severity in render_checks.BLOCKING_SEVERITIES and found.group == "content"
+    )
     assert found.message == change.sentence("s1")
 
 
@@ -441,10 +459,15 @@ def test_the_editor_plays_a_term_as_the_video_s_voice_says_it_spoken_once(pipeli
     played = first.json()
     assert played["mechanism"] == "text_rewrite" and played["sent"] == "see-tem" and played["seconds"] == 0.25
     assert "/api/v1/video-studio/voice/" in played["audio_url"]
-    assert client.post("/api/v1/video-studio/pronunciations/speak", json=body).json()["audio_url"] == played["audio_url"]
+    assert (
+        client.post("/api/v1/video-studio/pronunciations/speak", json=body).json()["audio_url"] == played["audio_url"]
+    )
     assert len(target.provider.requests) == 1
     # The draft's own entry overrides the platform's.
-    own = {"text": "CTEM", "voiceover": {"voice": "brand", "pronunciations": [{"text": "CTEM", "say": "see-tem-program"}]}}
+    own = {
+        "text": "CTEM",
+        "voiceover": {"voice": "brand", "pronunciations": [{"text": "CTEM", "say": "see-tem-program"}]},
+    }
     assert client.post("/api/v1/video-studio/pronunciations/speak", json=own).json()["sent"] == "see-tem-program"
     unavailable.append("No speech model is configured.")
     refused = client.post("/api/v1/video-studio/pronunciations/speak", json=body)

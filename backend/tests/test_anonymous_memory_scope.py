@@ -84,9 +84,7 @@ async def _run_consolidation(*, scope_id: str, scope_is_user_id: bool):
     async def fake_redis_client():
         return fake_redis
 
-    fake_llm = SimpleNamespace(
-        chat=AsyncMock(return_value=SimpleNamespace(content="updated memory body"))
-    )
+    fake_llm = SimpleNamespace(chat=AsyncMock(return_value=SimpleNamespace(content="updated memory body")))
 
     persist_mock = AsyncMock(return_value=None)
     with (
@@ -113,10 +111,7 @@ async def test_anonymous_scope_skips_durable_persistence():
     )
 
     persist_mock.assert_not_awaited()
-    assert not session_opened, (
-        "consolidate_memory must not even open a DB session for an "
-        "anonymous conversation scope"
-    )
+    assert not session_opened, "consolidate_memory must not even open a DB session for an anonymous conversation scope"
     # The Redis medium-term summary must still be written (first set call is
     # the medium-term key; the counter reset follows).
     assert fake_redis.set_calls, "Redis medium-term summary must still be updated"
@@ -125,9 +120,7 @@ async def test_anonymous_scope_skips_durable_persistence():
 @pytest.mark.asyncio
 async def test_user_scope_still_persists_durably():
     """scope_is_user_id=True keeps the pre-existing durable persist."""
-    persist_mock, _fake_redis, _ = await _run_consolidation(
-        scope_id=USER_SCOPE, scope_is_user_id=True
-    )
+    persist_mock, _fake_redis, _ = await _run_consolidation(scope_id=USER_SCOPE, scope_is_user_id=True)
 
     persist_mock.assert_awaited_once()
     assert persist_mock.await_args.kwargs["user_id"] == USER_SCOPE
@@ -178,6 +171,5 @@ def test_store_memory_tool_not_offered_to_anonymous_sessions():
     assert target != -1
     gate_pos = source.rfind("if not is_anonymous_user:", 0, target)
     assert gate_pos != -1 and target - gate_pos < 800, (
-        "build_memory_store_tool must be gated on `not is_anonymous_user` "
-        "in agent_chat"
+        "build_memory_store_tool must be gated on `not is_anonymous_user` in agent_chat"
     )

@@ -127,9 +127,7 @@ async def test_unregistered_platform_returns_404(monkeypatch):
     # The endpoint refuses entirely with AI disabled (FR-029), before
     # the toggle and registration checks these tests are about.
     monkeypatch.setattr(ai_state, "is_ai_enabled", _ai_on)
-    monkeypatch.setattr(
-        mcp_platform, "_get_active_registration", _fake_registration_lookup
-    )
+    monkeypatch.setattr(mcp_platform, "_get_active_registration", _fake_registration_lookup)
 
     with pytest.raises(HTTPException) as exc_info:
         await _platform_mcp_endpoint("openaev", _make_request("/mcp/openaev"), db=None)
@@ -317,9 +315,7 @@ def test_allow_lists_registered_for_all_providers():
 
 def test_opencti_direct_mutations_bypass_draft_gate():
     executor = CallableToolExecutor()
-    defs = opencti_provider.build_tools(
-        "http://platform.local||token", executor, direct_mutations=True
-    )
+    defs = opencti_provider.build_tools("http://platform.local||token", executor, direct_mutations=True)
     by_name = {d.name: d for d in defs}
 
     create_entity = by_name["create_opencti_entity"]
@@ -327,21 +323,13 @@ def test_opencti_direct_mutations_bypass_draft_gate():
 
     # Without direct mutations the same tool carries the draft-gate prompt.
     gated_executor = CallableToolExecutor()
-    gated_defs = opencti_provider.build_tools(
-        "http://platform.local||token", gated_executor
-    )
+    gated_defs = opencti_provider.build_tools("http://platform.local||token", gated_executor)
     gated_create = next(d for d in gated_defs if d.name == "create_opencti_entity")
     assert "draft" in gated_create.description.lower()
 
     # And the registered handlers differ: the gated one is the wrapper.
-    assert (
-        executor._handlers["create_opencti_entity"].__name__
-        != "_draft_gate_wrapper"
-    )
-    assert (
-        gated_executor._handlers["create_opencti_entity"].__name__
-        == "_draft_gate_wrapper"
-    )
+    assert executor._handlers["create_opencti_entity"].__name__ != "_draft_gate_wrapper"
+    assert gated_executor._handlers["create_opencti_entity"].__name__ == "_draft_gate_wrapper"
 
 
 # ── JSON-RPC dispatch ────────────────────────────────────────────────────────
@@ -392,12 +380,8 @@ async def test_dispatch_initialize_and_unknown_method(monkeypatch):
 async def test_a_notification_method_sent_as_a_request_is_answered():
     """A message with an id is a request: the transport never dispatches a
     notification, and one carrying an id gets an answer, not silence."""
-    body = mcp_platform.MCPRequest(
-        jsonrpc="2.0", id=4, method="notifications/initialized"
-    )
-    result = await _dispatch_platform_mcp(
-        body, "opencti", None, _fake_registration(), _fake_user()
-    )
+    body = mcp_platform.MCPRequest(jsonrpc="2.0", id=4, method="notifications/initialized")
+    result = await _dispatch_platform_mcp(body, "opencti", None, _fake_registration(), _fake_user())
     assert result["id"] == 4
     assert result["error"]["code"] == -32601
 
@@ -412,9 +396,7 @@ async def test_dispatch_tools_list_returns_only_built_definitions(monkeypatch):
     monkeypatch.setattr(mcp_platform, "_build_platform_tools", _fake_build)
 
     body = mcp_platform.MCPRequest(jsonrpc="2.0", id=3, method="tools/list")
-    result = await _dispatch_platform_mcp(
-        body, "opencti", None, _fake_registration(), _fake_user()
-    )
+    result = await _dispatch_platform_mcp(body, "opencti", None, _fake_registration(), _fake_user())
     names = {t["name"] for t in result["result"]["tools"]}
     assert names == {"search_opencti", "broken_tool"}
     for tool in result["result"]["tools"]:
@@ -427,9 +409,7 @@ async def test_tools_call_happy_path_and_unknown_tool(monkeypatch):
         _fake_track.called = True
 
     _fake_track.called = False
-    monkeypatch.setattr(
-        mcp_platform, "_track_platform_tool_call", _fake_track
-    )
+    monkeypatch.setattr(mcp_platform, "_track_platform_tool_call", _fake_track)
 
     definitions, scoped = _stub_tools()
     registration = _fake_registration()
@@ -458,9 +438,7 @@ async def test_tools_call_happy_path_and_unknown_tool(monkeypatch):
     # Missing params / name
     result = await _handle_tools_call(9, None, definitions, scoped, registration)
     assert result["error"]["code"] == -32602
-    result = await _handle_tools_call(
-        10, {"arguments": {}}, definitions, scoped, registration
-    )
+    result = await _handle_tools_call(10, {"arguments": {}}, definitions, scoped, registration)
     assert result["error"]["code"] == -32602
 
 

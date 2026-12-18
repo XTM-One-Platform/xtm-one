@@ -121,9 +121,7 @@ def test_no_run_payload_key_is_silently_dropped_by_the_response_model():
     from app.api.v1.schemas.evaluation import EvaluationRunResponse
     from tests.evaluation_helpers import BACKEND_DIR
 
-    source = (BACKEND_DIR / "app" / "api" / "v1" / "evaluations.py").read_text(
-        encoding="utf-8"
-    )
+    source = (BACKEND_DIR / "app" / "api" / "v1" / "evaluations.py").read_text(encoding="utf-8")
     builder = next(
         node
         for node in ast.walk(ast.parse(source))
@@ -137,9 +135,7 @@ def test_no_run_payload_key_is_silently_dropped_by_the_response_model():
     )
 
     keys = [k.value for k in payload.keys if isinstance(k, ast.Constant)]
-    assert len(keys) == len(payload.keys), (
-        "the payload has a non-literal key, which this guard cannot see"
-    )
+    assert len(keys) == len(payload.keys), "the payload has a non-literal key, which this guard cannot see"
 
     dropped = [k for k in keys if k not in EvaluationRunResponse.model_fields]
     assert not dropped, (
@@ -154,9 +150,7 @@ def test_no_run_payload_key_is_silently_dropped_by_the_response_model():
 # so an oversized batch is rejected before any row lock is taken or any query issued.
 
 
-@pytest.mark.parametrize(
-    "schema_cls", [TriggerEvaluationFromRunsRequest, RescoreFromRunsRequest]
-)
+@pytest.mark.parametrize("schema_cls", [TriggerEvaluationFromRunsRequest, RescoreFromRunsRequest])
 def test_run_ids_at_cap_is_accepted(schema_cls):
     run_ids = [str(uuid.uuid4()) for _ in range(MAX_BULK_RUN_IDS)]
 
@@ -165,9 +159,7 @@ def test_run_ids_at_cap_is_accepted(schema_cls):
     assert len(instance.run_ids) == MAX_BULK_RUN_IDS
 
 
-@pytest.mark.parametrize(
-    "schema_cls", [TriggerEvaluationFromRunsRequest, RescoreFromRunsRequest]
-)
+@pytest.mark.parametrize("schema_cls", [TriggerEvaluationFromRunsRequest, RescoreFromRunsRequest])
 def test_run_ids_over_cap_is_rejected(schema_cls):
     run_ids = [str(uuid.uuid4()) for _ in range(MAX_BULK_RUN_IDS + 1)]
 
@@ -195,16 +187,10 @@ def test_every_reason_constant_is_declared_on_both_sides():
 
     assert _TYPES.exists(), f"frontend source not found: {_TYPES}"
     source = _TYPES.read_text(encoding="utf-8")
-    reasons = {
-        name: getattr(aggregation, name)
-        for name in dir(aggregation)
-        if name.startswith("REASON_")
-    }
+    reasons = {name: getattr(aggregation, name) for name in dir(aggregation) if name.startswith("REASON_")}
     assert reasons, "no REASON_* constants found -- the pin would be vacuous"
 
-    missing = [
-        f"{name}={value!r}" for name, value in reasons.items() if f'"{value}"' not in source
-    ]
+    missing = [f"{name}={value!r}" for name, value in reasons.items() if f'"{value}"' not in source]
     assert not missing, f"not declared in types/index.ts: {missing}"
 
     sentinel = aggregation.RUN_LEVEL_EXCLUSION_KEY
@@ -221,9 +207,7 @@ def test_every_reason_constant_is_declared_on_both_sides():
 @pytest.mark.asyncio
 async def test_a_model_independent_run_is_charted_like_any_other():
     async with contextlib.AsyncExitStack() as stack:
-        db = await stack.enter_async_context(
-            scratch_database("chartskip", tables=ALL_TABLES, extensions=("vector",))
-        )
+        db = await stack.enter_async_context(scratch_database("chartskip", tables=ALL_TABLES, extensions=("vector",)))
         async with db.sessions() as session:
             skip_llm_agent = Agent(name="Rules")
             llm_agent = Agent(name="Chat")
@@ -257,17 +241,11 @@ async def test_a_model_independent_run_is_charted_like_any_other():
 
     skip_series = f"Rules/{MODEL_INDEPENDENT}"
     quality = {k: v for p in chart["trends"]["quality"] for k, v in p["scores"].items()}
-    performance = {
-        k: v for p in chart["trends"]["performance"] for k, v in p["scores"].items()
-    }
+    performance = {k: v for p in chart["trends"]["performance"] for k, v in p["scores"].items()}
     assert quality == {skip_series: 90.0, "Chat/gpt-4o": 50.0}
     assert performance == {skip_series: 80.0, "Chat/gpt-4o": 40.0}
     assert chart["total_runs"] == 2
-    point = next(
-        p
-        for p in chart["correlations"]["quality_performance"]
-        if p["model_id"] == MODEL_INDEPENDENT
-    )
+    point = next(p for p in chart["correlations"]["quality_performance"] if p["model_id"] == MODEL_INDEPENDENT)
     assert (point["x"], point["y"]) == (90.0, 80.0)
 
 
@@ -349,11 +327,7 @@ async def test_evaluation_tag_appears_in_run_effective_tags_retroactively():
             assert resp2["is_baseline"] is True
 
             # ...but its persisted tags were never mutated.
-            persisted = (
-                await s.execute(
-                    select(EvaluationRun.tags).where(EvaluationRun.id == run.id)
-                )
-            ).scalar_one()
+            persisted = (await s.execute(select(EvaluationRun.tags).where(EvaluationRun.id == run.id))).scalar_one()
             assert persisted == {"note": "x"}
     finally:
         await cleanup()
@@ -390,12 +364,8 @@ async def test_both_exclusion_halves_reach_the_wire():
                     "performance_metric_keys": ["performance.latency.wall_clock"],
                     "metric_entry_counts": {"stix.entity_prf": 2},
                     "quality_contributions": {"stix.entity_prf": 29.61},
-                    "performance_contributions": {
-                        "performance.latency.wall_clock": 100.0
-                    },
-                    "excluded": [
-                        {"key": "stix.semantic_validity", "reason": "failed"}
-                    ],
+                    "performance_contributions": {"performance.latency.wall_clock": 100.0},
+                    "excluded": [{"key": "stix.semantic_validity", "reason": "failed"}],
                     "performance_excluded": [
                         {
                             "key": "performance.tokens.total",
@@ -412,14 +382,10 @@ async def test_both_exclusion_halves_reach_the_wire():
             # Each headline's composition stays attributed to that headline;
             # the run page groups by headline.
             assert resp["quality_metric_keys"] == ["stix.entity_prf"]
-            assert resp["performance_metric_keys"] == [
-                "performance.latency.wall_clock"
-            ]
+            assert resp["performance_metric_keys"] == ["performance.latency.wall_clock"]
 
             # Both exclusion halves are present and NOT interchanged.
-            assert resp["quality_aggregation_excluded"] == [
-                {"key": "stix.semantic_validity", "reason": "failed"}
-            ]
+            assert resp["quality_aggregation_excluded"] == [{"key": "stix.semantic_validity", "reason": "failed"}]
             assert resp["performance_aggregation_excluded"] == [
                 {"key": "performance.tokens.total", "reason": "not_available"}
             ]
@@ -429,9 +395,7 @@ async def test_both_exclusion_halves_reach_the_wire():
             # (quality is penalised for inconsistency, performance normalised
             # across the evaluation), so these explain the difference.
             assert resp["quality_contributions"] == {"stix.entity_prf": 29.61}
-            assert resp["performance_contributions"] == {
-                "performance.latency.wall_clock": 100.0
-            }
+            assert resp["performance_contributions"] == {"performance.latency.wall_clock": 100.0}
     finally:
         await cleanup()
 
@@ -556,9 +520,7 @@ _ABSTAINER_ID = "11111111-1111-1111-1111-111111111111"
         "quality-coverage",
     ],
 )
-async def test_a_stored_exclusion_is_served_verbatim_not_re_derived(
-    scores, headline_details, wire_field, expected
-):
+async def test_a_stored_exclusion_is_served_verbatim_not_re_derived(scores, headline_details, wire_field, expected):
     """Provenance is stored, never re-derived at read time: a serialiser that rebuilt
     it could report a composition the persisted value was not built from."""
     sm, cleanup = await _make_db()
@@ -629,15 +591,11 @@ async def _make_overall_db():
     ],
     ids=["inherit-all", "compose-from-nothing", "explicit-subset"],
 )
-async def test_response_round_trips_overall_metric_selection(
-    stored_quality, stored_performance
-):
+async def test_response_round_trips_overall_metric_selection(stored_quality, stored_performance):
     sm, cleanup = await _make_overall_db()
     try:
         async with sm() as s:
-            admin = User(
-                email="a@x.io", full_name="Admin", hashed_password="x", role="admin"
-            )
+            admin = User(email="a@x.io", full_name="Admin", hashed_password="x", role="admin")
             s.add(admin)
             await s.flush()
             ev = Evaluation(
@@ -709,9 +667,7 @@ async def test_an_entry_serves_one_label_f1_and_every_other_metric_as_before():
         "performance.latency.wall_clock": 1200.0,
     }
     async with contextlib.AsyncExitStack() as stack:
-        db = await stack.enter_async_context(
-            scratch_database("entryview", tables=ALL_TABLES, extensions=("vector",))
-        )
+        db = await stack.enter_async_context(scratch_database("entryview", tables=ALL_TABLES, extensions=("vector",)))
         async with db.sessions() as session:
             agent = Agent(name="Classifier")
             evaluation = Evaluation(name="Eval")

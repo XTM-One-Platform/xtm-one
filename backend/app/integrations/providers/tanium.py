@@ -177,16 +177,10 @@ def _format_question_results(payload: dict[str, Any], *, max_rows: int = 50) -> 
     estimated, tested = _result_set_progress(rs)
 
     if not rows:
-        header = (
-            f"Question returned 0 rows so far "
-            f"(endpoints reported: {tested}/{estimated or '?'})."
-        )
+        header = f"Question returned 0 rows so far (endpoints reported: {tested}/{estimated or '?'})."
         return f"{header} Columns: {', '.join(columns) or 'N/A'}"
 
-    lines = [
-        f"Question results — {len(rows)} row(s), "
-        f"endpoints reported {tested}/{estimated or '?'}:"
-    ]
+    lines = [f"Question results — {len(rows)} row(s), endpoints reported {tested}/{estimated or '?'}:"]
     lines.append(" | ".join(columns))
     lines.append("-" * min(len(" | ".join(columns)), 120))
 
@@ -345,15 +339,12 @@ def build_tools(
             lines = [
                 f"Alert #{a.get('id', alert_id)} — {a.get('type', 'alert')}",
                 f"State: {_state(a.get('state'))} {a.get('state', '?')}",
-                f"Severity: {_sev(a.get('severity'))} {a.get('severity', '?')} | "
-                f"Priority: {a.get('priority', '?')}",
+                f"Severity: {_sev(a.get('severity'))} {a.get('severity', '?')} | Priority: {a.get('priority', '?')}",
                 f"Host: {a.get('computerName', '?')} ({a.get('computerIpAddress', '?')})",
-                f"Intel doc: {a.get('intelDocId', '—')} "
-                f"(revision {a.get('intelDocRevisionId', '—')})",
+                f"Intel doc: {a.get('intelDocId', '—')} (revision {a.get('intelDocRevisionId', '—')})",
                 f"GUID: {a.get('guid', '?')}",
                 f"Path: {a.get('path', '—')} | Match type: {a.get('matchType', '—')}",
-                f"Alerted: {_dt(a.get('alertedAt'))} | "
-                f"Updated: {_dt(a.get('updatedAt'))}",
+                f"Alerted: {_dt(a.get('alertedAt'))} | Updated: {_dt(a.get('updatedAt'))}",
             ]
             details = a.get("details")
             if details:
@@ -425,14 +416,12 @@ def build_tools(
             d = resp.json().get("data", {}) or {}
             lines = [
                 f"Intel doc #{d.get('id', intel_doc_id)}: {d.get('name', 'Unnamed')}",
-                f"Type: {d.get('type', '?')} (v{d.get('typeVersion', '?')}) | "
-                f"Revision: {d.get('revisionId', '?')}",
+                f"Type: {d.get('type', '?')} (v{d.get('typeVersion', '?')}) | Revision: {d.get('revisionId', '?')}",
                 f"Description: {_trunc(d.get('description'), 400) or 'N/A'}",
                 f"Alerts: {d.get('alertCount', 0)} "
                 f"(unresolved: {d.get('unresolvedAlertCount', 0)}) | "
                 f"MD5: {d.get('md5', '?')}",
-                f"Created: {_dt(d.get('createdAt'))} | "
-                f"Updated: {_dt(d.get('updatedAt'))}",
+                f"Created: {_dt(d.get('createdAt'))} | Updated: {_dt(d.get('updatedAt'))}",
             ]
             contents = d.get("contents")
             if contents:
@@ -455,15 +444,12 @@ def build_tools(
         content_type = _INTEL_CONTENT_TYPES.get(intel_type.lower())
         if not content_type:
             return (
-                f"Error: unsupported intel_type '{intel_type}'. "
-                f"Supported: {', '.join(sorted(_INTEL_CONTENT_TYPES))}."
+                f"Error: unsupported intel_type '{intel_type}'. Supported: {', '.join(sorted(_INTEL_CONTENT_TYPES))}."
             )
         if bool(file_id) == bool(contents):
             return "Error: provide exactly one of 'contents' or 'file_id'."
         if file_id:
-            piped = await read_pipe_file(
-                file_context, file_id, max_bytes=_MAX_INTEL_BYTES, target=_PROVIDER
-            )
+            piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_INTEL_BYTES, target=_PROVIDER)
             if isinstance(piped, str):
                 return ToolResult(tool_call_id="", content=piped, is_error=True)
             body, filename, _ = piped
@@ -619,10 +605,7 @@ def build_tools(
                 return f"No question suggestions found for '{text}'."
             lines = [f"Parsed question suggestions for '{text}':"]
             for p in parsed[:15]:
-                lines.append(
-                    f"  • {p.get('question_text', '?')} "
-                    f"(score: {p.get('score', '?')})"
-                )
+                lines.append(f"  • {p.get('question_text', '?')} (score: {p.get('score', '?')})")
             return "\n".join(lines)
 
     async def list_tanium_saved_questions(limit: int = 50) -> str:
@@ -641,14 +624,9 @@ def build_tools(
             saved = resp.json().get("data", []) or []
 
             def _fmt(s: dict) -> str:
-                return (
-                    f"  #{s.get('id', '?')} {s.get('name', 'Unnamed')} — "
-                    f"{_trunc(s.get('query_text'), 120) or 'N/A'}"
-                )
+                return f"  #{s.get('id', '?')} {s.get('name', 'Unnamed')} — {_trunc(s.get('query_text'), 120) or 'N/A'}"
 
-            return format_entity_list(
-                saved[: max(limit, 1)], _fmt, noun="saved question"
-            )
+            return format_entity_list(saved[: max(limit, 1)], _fmt, noun="saved question")
 
     async def ask_tanium_saved_question(saved_question_id: int) -> str:
         """Run a saved question and return its current results."""
@@ -684,14 +662,12 @@ def build_tools(
                 sensors = [
                     s
                     for s in sensors
-                    if needle in (s.get("name", "").lower())
-                    or needle in (s.get("description", "") or "").lower()
+                    if needle in (s.get("name", "").lower()) or needle in (s.get("description", "") or "").lower()
                 ]
 
             def _fmt(s: dict) -> str:
                 return (
-                    f"  #{s.get('id', '?')} {s.get('name', 'Unnamed')} — "
-                    f"{_trunc(s.get('description'), 120) or 'N/A'}"
+                    f"  #{s.get('id', '?')} {s.get('name', 'Unnamed')} — {_trunc(s.get('description'), 120) or 'N/A'}"
                 )
 
             return format_entity_list(sensors[: max(limit, 1)], _fmt, noun="sensor")
@@ -730,9 +706,7 @@ def build_tools(
             return result
         if result.get("errors"):
             return f"Error: Tanium GraphQL error: {result['errors']}"
-        edges = (
-            ((result.get("data") or {}).get("endpoints") or {}).get("edges") or []
-        )
+        edges = ((result.get("data") or {}).get("endpoints") or {}).get("edges") or []
         nodes = [e.get("node", {}) for e in edges if isinstance(e, dict)]
 
         def _fmt(n: dict) -> str:
@@ -789,10 +763,7 @@ def build_tools(
             groups = resp.json().get("data", []) or []
 
             def _fmt(g: dict) -> str:
-                return (
-                    f"  #{g.get('id', '?')} {g.get('name', 'Unnamed')} "
-                    f"(type: {g.get('type', '?')})"
-                )
+                return f"  #{g.get('id', '?')} {g.get('name', 'Unnamed')} (type: {g.get('type', '?')})"
 
             return format_entity_list(groups, _fmt, noun="computer group")
 
@@ -816,10 +787,7 @@ def build_tools(
             packages = resp.json().get("data", []) or []
 
             def _fmt(p: dict) -> str:
-                return (
-                    f"  #{p.get('id', '?')} {p.get('name', 'Unnamed')} — "
-                    f"{_trunc(p.get('command'), 100) or 'N/A'}"
-                )
+                return f"  #{p.get('id', '?')} {p.get('name', 'Unnamed')} — {_trunc(p.get('command'), 100) or 'N/A'}"
 
             return format_entity_list(packages[: max(limit, 1)], _fmt, noun="package")
 
@@ -859,9 +827,7 @@ def build_tools(
         """
         package_spec: dict[str, Any] = {"source_id": package_id}
         if package_parameters:
-            package_spec["parameters"] = [
-                {"key": k, "value": v} for k, v in package_parameters.items()
-            ]
+            package_spec["parameters"] = [{"key": k, "value": v} for k, v in package_parameters.items()]
         payload: dict[str, Any] = {
             "name": name or f"{get_cached_branding().name} action",
             "action_group": {"id": action_group_id},
@@ -914,9 +880,7 @@ def build_tools(
             # The actions endpoint returns most-recent last; show the tail.
             # Clamp to a positive count so limit<=0 can't fall back to the whole
             # list (actions[-0:] == actions[:]).
-            return format_entity_list(
-                actions[-max(limit, 1):], _fmt, noun="action"
-            )
+            return format_entity_list(actions[-max(limit, 1) :], _fmt, noun="action")
 
     async def get_tanium_action(action_id: int) -> str:
         """Get the status and details of a specific Tanium action."""
@@ -938,10 +902,8 @@ def build_tools(
                 f"Status: {a.get('status', '?')}",
                 f"Package: {pkg.get('name', '?')} — {_trunc(pkg.get('command'), 150)}",
                 f"Target group: {(a.get('target_group') or {}).get('id', '?')}",
-                f"Approved: {a.get('approved_flag', '?')} | "
-                f"Expire seconds: {a.get('expire_seconds', '?')}",
-                f"Created: {_dt(a.get('creation_time'))} | "
-                f"Start: {_dt(a.get('start_time'))}",
+                f"Approved: {a.get('approved_flag', '?')} | Expire seconds: {a.get('expire_seconds', '?')}",
+                f"Created: {_dt(a.get('creation_time'))} | Start: {_dt(a.get('start_time'))}",
             ]
             return "\n".join(lines)
 
@@ -1061,14 +1023,9 @@ def build_tools(
                     f"    Download URL: {tr}/filedownload/data/{quote(str(e.get('uuid') or ''), safe='')}"
                 )
 
-            out = format_entity_list(
-                evidence, _fmt, noun="file evidence record", total=total
-            )
+            out = format_entity_list(evidence, _fmt, noun="file evidence record", total=total)
             if evidence:
-                out += (
-                    "\n[download_tanium_file_evidence(evidence_id) stores one as "
-                    "Tanium's password-protected ZIP]"
-                )
+                out += "\n[download_tanium_file_evidence(evidence_id) stores one as Tanium's password-protected ZIP]"
             return out
 
     async def download_tanium_file_evidence(evidence_id: str) -> str | ToolResult:
@@ -1209,9 +1166,7 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "alert_id": {"type": "integer", "description": "Tanium alert id"}
-                },
+                "properties": {"alert_id": {"type": "integer", "description": "Tanium alert id"}},
                 "required": ["alert_id"],
             },
             source=_SOURCE,
@@ -1220,8 +1175,7 @@ def build_tools(
         ToolDefinition(
             name="update_tanium_alert_state",
             description=(
-                "Update a Threat Response alert's state. Valid states: "
-                "Unresolved, In Progress, Resolved, Ignored."
+                "Update a Threat Response alert's state. Valid states: Unresolved, In Progress, Resolved, Ignored."
             ),
             input_schema={
                 "type": "object",
@@ -1257,10 +1211,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tanium_intel_doc",
-            description=(
-                "Get a Threat Response intel document by id, including its raw "
-                "detection contents."
-            ),
+            description=("Get a Threat Response intel document by id, including its raw detection contents."),
             input_schema={
                 "type": "object",
                 "properties": {"intel_doc_id": {"type": "integer"}},
@@ -1325,7 +1276,7 @@ def build_tools(
                 "Ask a Tanium question in Tanium question syntax and wait for "
                 "endpoints to report (THREAT HUNTING across the live fleet). "
                 "Example: 'Get Computer Name and IP Address from all machines "
-                "with Running Processes contains \"powershell.exe\"'. Target a "
+                'with Running Processes contains "powershell.exe"\'. Target a '
                 "subset by adding 'from all machines with ...' clauses. Use "
                 "parse_tanium_question first if unsure of the exact syntax."
             ),
@@ -1454,10 +1405,7 @@ def build_tools(
         # ── 5. Computer Groups ─────────────────────────────────────────────
         ToolDefinition(
             name="list_tanium_computer_groups",
-            description=(
-                "List computer groups used to scope questions and target "
-                "actions."
-            ),
+            description=("List computer groups used to scope questions and target actions."),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             priority=2,

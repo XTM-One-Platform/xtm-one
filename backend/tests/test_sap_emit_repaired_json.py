@@ -202,11 +202,7 @@ def test_emit_bare_json_strips_markdown_fence():
 def test_emit_bare_json_strips_surrounding_prose():
     from app.services.structured_output import emit_bare_json
 
-    raw = (
-        "Here are the rules you asked for:\n"
-        '{"success": true, "spl_query": "index=win"}\n'
-        "Hope that helps!"
-    )
+    raw = 'Here are the rules you asked for:\n{"success": true, "spl_query": "index=win"}\nHope that helps!'
     out = emit_bare_json(raw, log_context="test")
     assert out is not None
     assert json.loads(out)["spl_query"] == "index=win"

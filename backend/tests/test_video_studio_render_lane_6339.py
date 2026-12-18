@@ -99,7 +99,9 @@ def test_a_scene_preview_on_its_own_lane_holds_no_slot_a_resumed_render_waits_fo
     now = datetime.now(UTC)
     held = jobs.resume_of(_resumed(), SimpleNamespace(progress_at=None), lane_running=1, previews_running=1)
     said = held.deadline_clause(now)
-    assert said.startswith("it waits while 1 job holds a slot of its lane (1 scene preview on its own lane holds none of it)")
+    assert said.startswith(
+        "it waits while 1 job holds a slot of its lane (1 scene preview on its own lane holds none of it)"
+    )
     assert said.endswith("once none does, it fails if no worker resumes it within 10 min")
     told = held.as_dict(now)
     assert told["fails_in_seconds"] is None and told["lane_running"] == 1 and told["previews_running"] == 1
@@ -109,7 +111,12 @@ def test_the_wait_a_resumed_render_states_once_its_lane_frees_is_the_wait_it_get
     now = datetime.now(UTC)
     gone_quiet = SimpleNamespace(progress_at=now - timedelta(minutes=26))
     # Handed over 26 min ago, its lane held until 2 min ago: 8 of its 10 min left, never 0.
-    seen = _resumed(payload={jobs.HANDED_OVER_KEY: {"resume_wait_seconds": 600}, jobs.LANE_HELD_KEY: (now - timedelta(minutes=2)).isoformat()})
+    seen = _resumed(
+        payload={
+            jobs.HANDED_OVER_KEY: {"resume_wait_seconds": 600},
+            jobs.LANE_HELD_KEY: (now - timedelta(minutes=2)).isoformat(),
+        }
+    )
     freed = jobs.resume_of(seen, gone_quiet)
     assert 479 <= freed.grace_seconds(now) <= 481
     assert "it fails if no worker resumes it in 4" in freed.deadline_clause(now)
@@ -178,7 +185,9 @@ async def test_a_claim_into_another_lanes_slot_records_it_and_a_claim_of_its_own
         async def execute(self, _statement):
             return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [row]))
 
-    [claimed] = await engine.claim_due(_Claims(), adapter=jobs.PREVIEW_ADAPTER, worker_id="w1", limit=1, slot=jobs.RENDER_ADAPTER)
+    [claimed] = await engine.claim_due(
+        _Claims(), adapter=jobs.PREVIEW_ADAPTER, worker_id="w1", limit=1, slot=jobs.RENDER_ADAPTER
+    )
     assert claimed.payload == {"render_id": "r1", engine.LENT_SLOT_PAYLOAD_KEY: jobs.RENDER_ADAPTER}
     row.state = "pending"
     await engine.claim_due(_Claims(), adapter=jobs.PREVIEW_ADAPTER, worker_id="w1", limit=1)
@@ -207,7 +216,9 @@ async def test_a_preview_whose_lent_slot_is_taken_back_hands_it_back_first_in_it
     marked = AsyncMock(return_value=True)
     monkeypatch.setattr(jobs, "mark_if_open", marked)
     monkeypatch.setattr(compositor, "frames_kept", lambda _workdir: 120)
-    outcome = await render_process.hand_over("r1", RenderExit(kind="handed_over", progress=40), tmp_path, given_back=True)
+    outcome = await render_process.hand_over(
+        "r1", RenderExit(kind="handed_over", progress=40), tmp_path, given_back=True
+    )
     assert outcome.kind == "given_back" and outcome.kind in render_process._RUNS_AGAIN
     assert outcome.error.startswith("Gave its slot back at 40% to a whole render a stopped worker left")
     assert "resumes first in the preview lane from its 120 finished frames" in marked.await_args.kwargs["stage"]
@@ -226,7 +237,9 @@ async def test_a_preview_whose_lent_slot_is_taken_back_hands_it_back_first_in_it
 
     monkeypatch.setattr(render_process, "run_isolated", run_isolated)
     monkeypatch.setattr(jobs, "preview_waits", AsyncMock(return_value=None))
-    execution = SimpleNamespace(id=uuid.uuid4(), payload={"render_id": "r1"}, adapter_state=None, attempt_count=1, max_attempts=3)
+    execution = SimpleNamespace(
+        id=uuid.uuid4(), payload={"render_id": "r1"}, adapter_state=None, attempt_count=1, max_attempts=3
+    )
     ctx = AdapterContext(db=_Db(), worker_id="w1", give_back=give_back)
     result = await adapters.VideoRenderAdapter().execute(ctx, execution)
     assert seen["give_back"] is give_back
@@ -270,7 +283,9 @@ def test_a_frame_is_timed_under_its_scene_type():
     tracker.timed("plain", 5.6, 0, scene="clip+insert")
     tracker.timed("plain", 0.2, 1, scene="figure")
     assert tracker.scenes() == {"clip+insert": [1, 5.6], "figure": [1, 0.2]}
-    measured = render_preflight.measurement(render_preflight.Layout(pages=2, cpus=4, wanted=2), frames=2, seconds=6.0, scenes=tracker.scenes())
+    measured = render_preflight.measurement(
+        render_preflight.Layout(pages=2, cpus=4, wanted=2), frames=2, seconds=6.0, scenes=tracker.scenes()
+    )
     assert measured["scenes"] == {"clip+insert": [1, 5.6], "figure": [1, 0.2]}
     assert render_preflight.scene_timings(measured)[0] == ("clip+insert", 1, 5.6)
 
@@ -296,24 +311,34 @@ def test_the_estimate_is_quoted_from_the_slowest_scene_type_the_video_holds():
     film = _ultra_film()
     # The fleet's average frame, fast enough for the 13 min the pre-flight of 22 Oct 2026 said.
     fleet = render_preflight.Rates(render_preflight.DEFAULT_PAGE_RATE * 3)
-    average = render_preflight.estimate(frames=film.frames, size=UHD, quality="ultra", pages=4, cpus=8, rate=fleet, kinds=film)
+    average = render_preflight.estimate(
+        frames=film.frames, size=UHD, quality="ultra", pages=4, cpus=8, rate=fleet, kinds=film
+    )
     assert 10 * 60 < average.seconds < 16 * 60
     # A clip with a screen insert measured at 5.6 s a frame on a page (1 % per 8 min of that render).
     cost = render_preflight.PIXEL_COST["ultra"] * UHD[0] * UHD[1]
     rates = dataclasses.replace(fleet, scene_rates={"clip+insert": cost / 5.6}, scene_measured={"clip+insert": 2})
-    said = render_preflight.estimate(frames=film.frames, size=UHD, quality="ultra", pages=4, cpus=8, rate=rates, kinds=film)
+    said = render_preflight.estimate(
+        frames=film.frames, size=UHD, quality="ultra", pages=4, cpus=8, rate=rates, kinds=film
+    )
     assert said.slowest == "clip+insert" and said.slowest_seconds == pytest.approx(5.6)
     # The 4 pages share the clip scenes' 1,240 frames at 5.6 s each: the render takes at least a page's share
     # of them, never the fleet's average frame, and less than one page drawing them all.
     assert 1240 * 5.6 / 4 <= said.seconds < 1240 * 5.6
     line = said.line()
-    assert "its slowest scenes (clip with a screen insert, 1,240 frames) at 5.60 s a frame on each of 4 pages (8 CPUs)" in line
+    assert (
+        "its slowest scenes (clip with a screen insert, 1,240 frames) at 5.60 s a frame on each of 4 pages (8 CPUs)"
+        in line
+    )
     assert "measured on 2 renders or previews of this platform" in line
     assert "By scene type: 1,240 frames of clip with a screen insert at 5.60 s each on a page" in line
     kept = said.as_dict()
     assert kept["slowest"] == "clip+insert" and kept["model"] == render_preflight.ESTIMATE_MODEL >= 3
     told = render_preflight.said_of(SimpleNamespace(preflight=kept, measured=None))
-    assert "Its slowest scenes, clip with a screen insert (1,240 frames), were expected at 5.60 s a frame on a page" in told
+    assert (
+        "Its slowest scenes, clip with a screen insert (1,240 frames), were expected at 5.60 s a frame on a page"
+        in told
+    )
 
 
 def test_a_scene_types_cost_is_read_from_the_renders_and_previews_that_drew_it():
@@ -342,7 +367,9 @@ def test_a_scene_types_cost_is_read_from_the_renders_and_previews_that_drew_it()
     # The preview drew on 1 page of 8 CPUs - contended -, the rate returned is of full pages.
     drew = 240 / 840.0 * 1280 * 720 * render_preflight.PIXEL_COST["draft"] / render_preflight.DEFAULT_CONTENTION
     assert rates.contended is False and rates.scene_rates["clip+insert"] == pytest.approx(drew)
-    assert rates.scene_rates["title"] == pytest.approx(3600 / 900.0 * 3840 * 2160 * render_preflight.PIXEL_COST["ultra"])
+    assert rates.scene_rates["title"] == pytest.approx(
+        3600 / 900.0 * 3840 * 2160 * render_preflight.PIXEL_COST["ultra"]
+    )
     assert rates.scene_measured == {"clip+insert": 1, "title": 1}
     assert rates.figure_rate == pytest.approx(600 / 300.0 * 3840 * 2160 * render_preflight.PIXEL_COST["ultra"])
     assert rates.scene_basis("clip+insert") == "measured on 1 render or preview of this platform"
@@ -373,7 +400,13 @@ def _deck(*, notes: str = "Say the number.", title: str = "Q3", revision: int = 
 
 
 def _film(
-    *, audio: bool | None = False, legibility: str | None = None, opening: str = "Hello", voice: str = "marin", music=None, deck=True
+    *,
+    audio: bool | None = False,
+    legibility: str | None = None,
+    opening: str = "Hello",
+    voice: str = "marin",
+    music=None,
+    deck=True,
 ) -> dict:
     overlay = {
         "type": "screen_insert",
@@ -433,7 +466,12 @@ def _in_progress(effective: dict | None, *, started: bool = True, revision: int 
     drawing = None
     if effective is not None:
         marks = _marks(effective)
-        drawing = {"revision": revision, "scenes": marks.drawn, "whole": marks.whole, "sources": render_checks.sound_sources(effective)}
+        drawing = {
+            "revision": revision,
+            "scenes": marks.drawn,
+            "whole": marks.whole,
+            "sources": render_checks.sound_sources(effective),
+        }
     return SimpleNamespace(
         id=uuid.uuid4(),
         revision=revision,
@@ -463,7 +501,9 @@ def test_a_save_carries_a_render_in_progress_whose_frames_it_does_not_change(car
     # Carried again by a later revision that draws the same: still the revision it was asked for.
     project.revision = 14
     [again] = asyncio.run(
-        projects.carry_renders(db, project, [drawing], before=None, after=_film(audio=True, legibility="ambient"), from_revision=13)
+        projects.carry_renders(
+            db, project, [drawing], before=None, after=_film(audio=True, legibility="ambient"), from_revision=13
+        )
     )
     assert again.from_revision == 12 and drawing.revision == 14
     project.revision = 13
@@ -497,11 +537,16 @@ def test_a_carried_render_mixes_the_sound_of_the_revision_it_finishes_for():
 
 
 async def test_render_video_says_the_render_it_follows_was_carried_from_an_earlier_revision():
-    carried = SimpleNamespace(id=uuid.uuid4(), revision=13, drawing={"carried_from": 12, "revision": 13}, owed_conversation_id=None)
+    carried = SimpleNamespace(
+        id=uuid.uuid4(), revision=13, drawing={"carried_from": 12, "revision": 13}, owed_conversation_id=None
+    )
     started = projects._reused(carried, None)
     assert started.reused and started.carried_from == 12
     # Its own revision, never carried: nothing to say.
-    assert projects._reused(SimpleNamespace(revision=13, drawing=None, owed_conversation_id=None), None).carried_from is None
+    assert (
+        projects._reused(SimpleNamespace(revision=13, drawing=None, owed_conversation_id=None), None).carried_from
+        is None
+    )
 
 
 def test_an_attempt_records_what_it_draws_keeping_the_revision_it_was_first_asked_for():

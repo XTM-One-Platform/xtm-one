@@ -144,9 +144,7 @@ def test_only_bound_integrations_are_read_only():
         integration_read_only={"linkedin": [LINKEDIN_A], "planhat": [PLANHAT]},
     )
     assert read_only_integration_ids(agent) == {LINKEDIN_A}
-    assert unbound_read_only_entries(agent.integration_read_only, agent.integration_bindings) == [
-        f"planhat:{PLANHAT}"
-    ]
+    assert unbound_read_only_entries(agent.integration_read_only, agent.integration_bindings) == [f"planhat:{PLANHAT}"]
 
 
 def test_a_catalog_clone_carries_the_read_only_mark_onto_the_installers_choice():
@@ -227,9 +225,7 @@ def test_every_tool_of_the_provider_registry_is_read_or_write():
             assert access in ("read", "write")
             assert access == tool.tool_type, (provider, tool.name)
             tokens = tool.name.lower().split("_")
-            if tokens[0] in _WRITE_VERBS or (
-                tokens[0] not in READ_VERBS and _WRITE_VERBS & set(tokens)
-            ):
+            if tokens[0] in _WRITE_VERBS or (tokens[0] not in READ_VERBS and _WRITE_VERBS & set(tokens)):
                 assert access == "write", (provider, tool.name)
 
 
@@ -466,9 +462,7 @@ async def test_a_builder_agent_delegates_to_an_agent_it_just_created(monkeypatch
 @pytest.mark.asyncio
 async def test_an_owned_peer_of_another_type_is_still_refused(monkeypatch):
     owned = _owned()
-    (_definitions, executor), created = _spawn_tools(
-        monkeypatch, owned, handover_type_map={str(owned.id): "consult"}
-    )
+    (_definitions, executor), created = _spawn_tools(monkeypatch, owned, handover_type_map={str(owned.id): "consult"})
 
     result = await executor.execute_tool(
         ToolCall(id="1", name="spawn_background_task", arguments={"agent_id": owned.slug, "task": "Brief me."})

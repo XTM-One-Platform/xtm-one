@@ -267,9 +267,7 @@ async def test_prompt_version_detail_success(monkeypatch, prompts_client):
 
 
 @pytest.mark.asyncio
-async def test_prompt_version_detail_marks_non_active_versions_as_inactive(
-    monkeypatch, prompts_client
-):
+async def test_prompt_version_detail_marks_non_active_versions_as_inactive(monkeypatch, prompts_client):
     """Symmetric coverage for ``test_prompt_version_detail_success`` —
     a request for a non-head version MUST return ``is_active=false``.
 
@@ -360,9 +358,7 @@ async def test_prompt_rollback_target_not_found(monkeypatch, prompts_client):
 
 
 @pytest.mark.asyncio
-async def test_delete_prompt_version_rejects_when_pinned_by_pending_evaluation(
-    monkeypatch, prompts_client, fake_db
-):
+async def test_delete_prompt_version_rejects_when_pinned_by_pending_evaluation(monkeypatch, prompts_client, fake_db):
     prompt_id = uuid.uuid4()
 
     async def _groups(_db, _uid):
@@ -389,10 +385,7 @@ async def test_delete_prompt_version_rejects_when_pinned_by_pending_evaluation(
     resp = prompts_client.delete(f"/api/v1/prompts/{prompt_id}/versions/3")
 
     assert resp.status_code == 409
-    assert (
-        resp.json()["detail"]
-        == "Version is referenced by a pending/running evaluation run"
-    )
+    assert resp.json()["detail"] == "Version is referenced by a pending/running evaluation run"
     assert fake_db.committed is False
 
 
@@ -545,9 +538,7 @@ async def test_agent_persona_version_detail_success(monkeypatch, agents_client):
 
 
 @pytest.mark.asyncio
-async def test_agent_persona_version_detail_marks_non_active_versions_as_inactive(
-    monkeypatch, agents_client
-):
+async def test_agent_persona_version_detail_marks_non_active_versions_as_inactive(monkeypatch, agents_client):
     """Symmetric coverage for ``test_agent_persona_version_detail_success``
     — a request for a non-head persona version MUST return
     ``is_active=false``.
@@ -713,10 +704,7 @@ async def test_delete_agent_persona_version_rejects_when_pinned_by_pending_evalu
     resp = agents_client.delete(f"/api/v1/agents/{agent_id}/persona/versions/3")
 
     assert resp.status_code == 409
-    assert (
-        resp.json()["detail"]
-        == "Version is referenced by a pending/running evaluation run"
-    )
+    assert resp.json()["detail"] == "Version is referenced by a pending/running evaluation run"
     assert fake_db.committed is False
 
 
@@ -756,8 +744,5 @@ async def test_delete_agent_config_field_version_rejects_when_pinned_by_pending_
     )
 
     assert resp.status_code == 409
-    assert (
-        resp.json()["detail"]
-        == "Version is referenced by a pending/running evaluation run"
-    )
+    assert resp.json()["detail"] == "Version is referenced by a pending/running evaluation run"
     assert fake_db.committed is False

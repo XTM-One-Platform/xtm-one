@@ -123,9 +123,7 @@ async def test_every_fleet_switch_is_admin_only_and_pause_only():
 async def test_every_fleet_switch_pauses_every_live_fleet():
     a, b = _fleet("A"), _fleet("B", builtin=True)
     db = _db()
-    db.execute = AsyncMock(
-        return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [a.id, b.id]))
-    )
+    db.execute = AsyncMock(return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [a.id, b.id])))
     pause = AsyncMock(return_value=FleetControlOutcome(1, ("x",)))
     with patch.object(fleets_api, "pause_fleet", pause):
         response, audit, _ = await _run(

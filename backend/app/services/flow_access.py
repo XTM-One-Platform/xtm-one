@@ -147,9 +147,7 @@ def available_node_kinds() -> list[dict]:
     hidden = set(_switched_off_node_kinds())
     from app.core.feature_flags import is_feature_enabled
 
-    hidden.update(
-        kind for kind, flag in FEATURE_GATED_NODE_KINDS.items() if not is_feature_enabled(flag)
-    )
+    hidden.update(kind for kind, flag in FEATURE_GATED_NODE_KINDS.items() if not is_feature_enabled(flag))
     kinds = [nk for nk in static_catalog() if nk["kind"] not in hidden]
     if not relays_active():
         # No relay transport here: the HTTP node keeps its form, minus a
@@ -157,9 +155,7 @@ def available_node_kinds() -> list[dict]:
         kinds = [
             {
                 **nk,
-                "config_fields": [
-                    f for f in nk.get("config_fields") or [] if f.get("source") != SOURCE_RELAY_GROUPS
-                ],
+                "config_fields": [f for f in nk.get("config_fields") or [] if f.get("source") != SOURCE_RELAY_GROUPS],
             }
             for nk in kinds
         ]
@@ -191,65 +187,69 @@ async def catalog_sources(
     def _want(*sources: str) -> bool:
         return only is None or any(source in only for source in sources)
 
-    agents = [] if not _want(SOURCE_AGENTS) else (
-        (
-            await db.execute(
-                user_visible_query(Agent, user.id, user_group_ids, is_admin=is_admin)
-            )
-        )
-        .scalars()
-        .all()
+    agents = (
+        []
+        if not _want(SOURCE_AGENTS)
+        else ((await db.execute(user_visible_query(Agent, user.id, user_group_ids, is_admin=is_admin))).scalars().all())
     )
-    integrations = [] if not _want(SOURCE_INTEGRATIONS) else (
-        (
-            await db.execute(
-                user_visible_query(
-                    Integration, user.id, user_group_ids, is_admin=is_admin
+    integrations = (
+        []
+        if not _want(SOURCE_INTEGRATIONS)
+        else (
+            (await db.execute(user_visible_query(Integration, user.id, user_group_ids, is_admin=is_admin)))
+            .scalars()
+            .all()
+        )
+    )
+    knowledge_bases = (
+        []
+        if not _want(SOURCE_KNOWLEDGE_BASES)
+        else (
+            (
+                await db.execute(
+                    user_visible_query(KnowledgeBase, user.id, user_group_ids, is_admin=is_admin).where(
+                        bindable_knowledge_base_clause()
+                    )
                 )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
-    knowledge_bases = [] if not _want(SOURCE_KNOWLEDGE_BASES) else (
-        (
-            await db.execute(
-                user_visible_query(
-                    KnowledgeBase, user.id, user_group_ids, is_admin=is_admin
-                ).where(bindable_knowledge_base_clause())
-            )
-        )
-        .scalars()
-        .all()
     )
     # Archived workspaces are excluded: the runtime refuses to resolve one, so
     # offering it would be offering coverage the run will not have.
-    workspaces = [] if not _want(SOURCE_WORKSPACES) else (
-        (
-            await db.execute(
-                user_visible_query(
-                    Workspace, user.id, user_group_ids, is_admin=is_admin
-                ).where(Workspace.is_archived.is_(False))
+    workspaces = (
+        []
+        if not _want(SOURCE_WORKSPACES)
+        else (
+            (
+                await db.execute(
+                    user_visible_query(Workspace, user.id, user_group_ids, is_admin=is_admin).where(
+                        Workspace.is_archived.is_(False)
+                    )
+                )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
     )
 
     from app.models.fleet import Fleet
 
-    fleets = [] if not _want(SOURCE_FLEETS) else (
-        (
-            await db.execute(
-                user_visible_query(
-                    Fleet, user.id, user_group_ids, is_admin=is_admin
+    fleets = (
+        []
+        if not _want(SOURCE_FLEETS)
+        else (
+            (
+                await db.execute(
+                    user_visible_query(Fleet, user.id, user_group_ids, is_admin=is_admin)
+                    .where(Fleet.is_archived.is_(False))
+                    .order_by(Fleet.name)
                 )
-                .where(Fleet.is_archived.is_(False))
-                .order_by(Fleet.name)
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
     )
     # Template containers have no admin bypass anywhere (``search_containers``):
     # a report template is offered to whoever may dress a report in it.
@@ -257,9 +257,7 @@ async def catalog_sources(
     if _want(SOURCE_REPORT_TEMPLATES):
         from app.services.template_containers import REPORT_KIND, search_containers
 
-        report_templates = await search_containers(
-            db, user_id=user.id, user_group_ids=user_group_ids, kind=REPORT_KIND
-        )
+        report_templates = await search_containers(db, user_id=user.id, user_group_ids=user_group_ids, kind=REPORT_KIND)
 
     # Evaluations and datasets are an administrator's (the Evaluation module):
     # anyone else is offered none, whatever the bypass a tool passes.
@@ -276,30 +274,26 @@ async def catalog_sources(
 
     # Assignments carry no audience of their own — they inherit their agent's,
     # with the same admin bypass as the agents above.
-    assignments = [] if not _want(SOURCE_ASSIGNMENTS) else (
-        (
-            await db.execute(
-                select(Assignment)
-                .where(
-                    assignment_visible_filter(
-                        user.id, user_group_ids, is_admin=is_admin
-                    )
+    assignments = (
+        []
+        if not _want(SOURCE_ASSIGNMENTS)
+        else (
+            (
+                await db.execute(
+                    select(Assignment)
+                    .where(assignment_visible_filter(user.id, user_group_ids, is_admin=is_admin))
+                    .order_by(Assignment.created_at.desc())
                 )
-                .order_by(Assignment.created_at.desc())
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
     )
 
-    flows = [] if not _want(SOURCE_FLOWS) else (
-        (
-            await db.execute(
-                user_visible_query(Flow, user.id, user_group_ids, is_admin=is_admin)
-            )
-        )
-        .scalars()
-        .all()
+    flows = (
+        []
+        if not _want(SOURCE_FLOWS)
+        else ((await db.execute(user_visible_query(Flow, user.id, user_group_ids, is_admin=is_admin))).scalars().all())
     )
 
     # Platform variables for the Value node's picker. Secrets are deliberately
@@ -307,32 +301,38 @@ async def catalog_sources(
     # outputs, which would put the secret in clear text.
     from app.models.variable import Variable
 
-    variables = [] if not _want(SOURCE_VARIABLES) else (
-        (
-            await db.execute(
-                user_visible_query(
-                    Variable, user.id, user_group_ids, is_admin=is_admin
+    variables = (
+        []
+        if not _want(SOURCE_VARIABLES)
+        else (
+            (
+                await db.execute(
+                    user_visible_query(Variable, user.id, user_group_ids, is_admin=is_admin)
+                    .where(Variable.is_secret.is_(False))
+                    .order_by(Variable.name)
                 )
-                .where(Variable.is_secret.is_(False))
-                .order_by(Variable.name)
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
     )
 
     from app.models.flow_event import FlowEventType
 
-    event_types = [] if not _want(SOURCE_EVENT_TYPES) else (
-        (
-            await db.execute(
-                user_visible_query(
-                    FlowEventType, user.id, user_group_ids, is_admin=is_admin
-                ).order_by(FlowEventType.name)
+    event_types = (
+        []
+        if not _want(SOURCE_EVENT_TYPES)
+        else (
+            (
+                await db.execute(
+                    user_visible_query(FlowEventType, user.id, user_group_ids, is_admin=is_admin).order_by(
+                        FlowEventType.name
+                    )
+                )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
     )
 
     # Built-in tools first: they exist on every platform, so the Tool node is
@@ -368,27 +368,23 @@ async def catalog_sources(
         and not (tool_id == "computer_use" and not app_settings.runners_enabled)
     ]
 
-    custom_tools = [] if not _want(SOURCE_TOOLS, SOURCE_CUSTOM_TOOLS) else (
-        (
-            await db.execute(
-                user_visible_query(
-                    CustomTool, user.id, user_group_ids, is_admin=is_admin
-                )
-            )
+    custom_tools = (
+        []
+        if not _want(SOURCE_TOOLS, SOURCE_CUSTOM_TOOLS)
+        else (
+            (await db.execute(user_visible_query(CustomTool, user.id, user_group_ids, is_admin=is_admin)))
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
     )
-    skills = [] if not _want(SOURCE_SKILLS) else (
-        (
-            await db.execute(
-                user_visible_query(
-                    AgentSkill, user.id, user_group_ids, is_admin=is_admin
-                )
-            )
+    skills = (
+        []
+        if not _want(SOURCE_SKILLS)
+        else (
+            (await db.execute(user_visible_query(AgentSkill, user.id, user_group_ids, is_admin=is_admin)))
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
     )
 
     runners: list = []
@@ -397,15 +393,7 @@ async def catalog_sources(
         from app.services.runners import is_runner_online
 
         runners = (
-            (
-                await db.execute(
-                    user_visible_query(
-                        Runner, user.id, user_group_ids, is_admin=is_admin
-                    )
-                )
-            )
-            .scalars()
-            .all()
+            (await db.execute(user_visible_query(Runner, user.id, user_group_ids, is_admin=is_admin))).scalars().all()
         )
 
     from app.services.relays import relays_active
@@ -417,9 +405,7 @@ async def catalog_sources(
         relay_groups = (
             (
                 await db.execute(
-                    user_visible_query(
-                        RelayGroup, user.id, user_group_ids, is_admin=is_admin
-                    ).order_by(RelayGroup.name)
+                    user_visible_query(RelayGroup, user.id, user_group_ids, is_admin=is_admin).order_by(RelayGroup.name)
                 )
             )
             .scalars()
@@ -435,18 +421,14 @@ async def catalog_sources(
     # A provider restricted to groups and users is offered to them, and to an
     # admin, who may edit anyone's flow.
     models = (
-        await get_available_models(db, user_id=str(user.id), every_provider=is_admin)
-        if _want(SOURCE_MODELS)
-        else []
+        await get_available_models(db, user_id=str(user.id), every_provider=is_admin) if _want(SOURCE_MODELS) else []
     )
     # The provider INSTANCES themselves, so an LLM node can pin one. Model ids
     # are not unique across providers (a gateway republishes its upstream's
     # catalog verbatim), so `provider_id` rides along on every model option and
     # the builder filters the model list once a provider is pinned.
     provider_configs = (
-        (await db.execute(select(LLMProviderConfig))).scalars().all()
-        if _want(SOURCE_LLM_PROVIDERS)
-        else []
+        (await db.execute(select(LLMProviderConfig))).scalars().all() if _want(SOURCE_LLM_PROVIDERS) else []
     )
     if not is_admin and provider_configs:
         provider_configs = (await provider_routing(db, str(user.id), provider_configs)).usable
@@ -508,9 +490,7 @@ async def catalog_sources(
             }
             for i in integrations
         ],
-        SOURCE_ASSIGNMENTS: [
-            {"value": str(a.id), "label": a.name} for a in assignments
-        ],
+        SOURCE_ASSIGNMENTS: [{"value": str(a.id), "label": a.name} for a in assignments],
         SOURCE_VARIABLES: [
             {
                 "value": str(v.id),
@@ -582,7 +562,12 @@ async def catalog_sources(
             for e in evaluations
         ],
         SOURCE_DATASETS: [
-            {"value": str(d.id), "label": d.name, "description": _desc(getattr(d, "description", None)), "icon": "Database"}
+            {
+                "value": str(d.id),
+                "label": d.name,
+                "description": _desc(getattr(d, "description", None)),
+                "icon": "Database",
+            }
             for d in datasets
         ],
         SOURCE_REPORT_TEMPLATES: [
@@ -606,9 +591,7 @@ async def catalog_sources(
     }
 
 
-async def get_visible_run(
-    db: AsyncSession, user: User, run_id: str, *, is_admin: bool | None = None
-) -> FlowRun:
+async def get_visible_run(db: AsyncSession, user: User, run_id: str, *, is_admin: bool | None = None) -> FlowRun:
     """A run is visible iff its flow is (the run snapshots the sharing).
 
     *is_admin* is the admin bypass, the caller's role by default; the
@@ -621,9 +604,7 @@ async def get_visible_run(
     )
 
     rid = parse_path_id(run_id, not_found_detail="Run not found")
-    run = (
-        await db.execute(select(FlowRun).where(FlowRun.id == rid))
-    ).scalar_one_or_none()
+    run = (await db.execute(select(FlowRun).where(FlowRun.id == rid))).scalar_one_or_none()
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     if user.is_admin if is_admin is None else is_admin:

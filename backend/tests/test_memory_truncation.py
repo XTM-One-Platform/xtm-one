@@ -47,10 +47,7 @@ def _fake_llm(*responses):
     Each item is either a string (natural completion) or a
     ``(content, stop_reason)`` tuple.
     """
-    queue = [
-        r if isinstance(r, tuple) else (r, "end_turn")
-        for r in responses
-    ]
+    queue = [r if isinstance(r, tuple) else (r, "end_turn") for r in responses]
 
     async def _chat(**_kwargs):
         content, stop_reason = queue.pop(0)
@@ -90,10 +87,7 @@ def test_drop_clipped_tail_keeps_clean_ending():
 def test_drop_clipped_tail_single_line_sentence_terminator():
     """A single-line result with no newline or ". " must still cut at other
     sentence terminators instead of keeping the mid-word tail."""
-    assert (
-        _drop_clipped_tail("A complete sentence! trailing fragm")
-        == "A complete sentence!"
-    )
+    assert _drop_clipped_tail("A complete sentence! trailing fragm") == "A complete sentence!"
 
 
 def test_drop_clipped_tail_drops_trailing_fragment_without_boundary():
@@ -101,25 +95,18 @@ def test_drop_clipped_tail_drops_trailing_fragment_without_boundary():
     but discard the final whitespace-delimited fragment, which is the
     potentially mid-word artifact of the max_tokens cut."""
     text = "one single very long statement without any boundary marke"
-    assert (
-        _drop_clipped_tail(text) == "one single very long statement without any boundary"
-    )
+    assert _drop_clipped_tail(text) == "one single very long statement without any boundary"
 
 
 def test_drop_clipped_tail_keeps_final_word_when_cut_after_whitespace():
     """A raw generation ending in whitespace completed its final word before
     the cut - the fragment-drop fallback must not discard it."""
-    assert (
-        _drop_clipped_tail("one single complete word ")
-        == "one single complete word"
-    )
+    assert _drop_clipped_tail("one single complete word ") == "one single complete word"
 
 
 def test_drop_clipped_tail_keeps_single_unbroken_token():
     """A single token has nothing safe to cut back to."""
-    assert _drop_clipped_tail("supercalifragilisticexpialidoci") == (
-        "supercalifragilisticexpialidoci"
-    )
+    assert _drop_clipped_tail("supercalifragilisticexpialidoci") == ("supercalifragilisticexpialidoci")
 
 
 def test_truncate_at_boundary_respects_limit_and_word_boundary():
@@ -208,9 +195,7 @@ async def _run_consolidation(llm, *, medium_term: str = "", short_summary: str =
         patch("app.services.persistent_memory.persist_memory", new=persist_mock),
         patch("app.core.database.async_session", new=_FakeSession()),
     ):
-        await agent_memory_mod.consolidate_memory(
-            AGENT_ID, llm, force=True, scope_id=None, scope_is_user_id=True
-        )
+        await agent_memory_mod.consolidate_memory(AGENT_ID, llm, force=True, scope_id=None, scope_is_user_id=True)
     return fake_redis, persist_mock
 
 
@@ -394,17 +379,13 @@ async def test_compress_summary_fallback_truncates_at_boundary():
 
 def test_format_memory_for_prompt_clips_at_word_boundary():
     oversized = "word " * (_MAX_MEDIUM_TERM_PROMPT_CHARS // 2)
-    block = format_memory_for_prompt(
-        {"medium_term": oversized, "short_term": []}, agent_label="test-agent"
-    )
+    block = format_memory_for_prompt({"medium_term": oversized, "short_term": []}, agent_label="test-agent")
     assert agent_memory_mod._BUDGET_TRUNCATION_NOTICE in block
     body = block.split(agent_memory_mod._BUDGET_TRUNCATION_NOTICE)[0]
     assert body.endswith("word")
 
 
 def test_format_memory_for_prompt_leaves_within_cap_summary_alone():
-    block = format_memory_for_prompt(
-        {"medium_term": COMPLETE, "short_term": []}, agent_label="test-agent"
-    )
+    block = format_memory_for_prompt({"medium_term": COMPLETE, "short_term": []}, agent_label="test-agent")
     assert COMPLETE in block
     assert agent_memory_mod._BUDGET_TRUNCATION_NOTICE not in block

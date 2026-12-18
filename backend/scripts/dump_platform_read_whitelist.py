@@ -29,9 +29,7 @@ if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
 SNAPSHOT = _BACKEND / "tests" / "data" / "hitl_platform_read_whitelist.txt"
-INTEGRATION_SNAPSHOT = (
-    _BACKEND / "tests" / "data" / "hitl_integration_read_whitelist.txt"
-)
+INTEGRATION_SNAPSHOT = _BACKEND / "tests" / "data" / "hitl_integration_read_whitelist.txt"
 
 _HEADER = """\
 # Platform tools that skip human approval. GENERATED, REVIEWED AS DATA.
@@ -50,11 +48,7 @@ def render() -> str:
     from app.services.hitl_whitelist_platform import platform_read_tools
 
     by_provider = platform_read_tools()
-    body = [
-        f"{provider}:{name}"
-        for provider in sorted(by_provider)
-        for name in sorted(by_provider[provider])
-    ]
+    body = [f"{provider}:{name}" for provider in sorted(by_provider) for name in sorted(by_provider[provider])]
     return _HEADER + "\n" + "\n".join(body) + "\n"
 
 
@@ -77,11 +71,7 @@ def render_integrations() -> str:
     from app.services.hitl_whitelist_derived import provider_read_tools
 
     by_provider = provider_read_tools()
-    body = [
-        f"{provider}:{name}"
-        for provider in sorted(by_provider)
-        for name in sorted(by_provider[provider])
-    ]
+    body = [f"{provider}:{name}" for provider in sorted(by_provider) for name in sorted(by_provider[provider])]
     return _INTEGRATION_HEADER + "\n" + "\n".join(body) + "\n"
 
 
@@ -102,9 +92,7 @@ def main() -> int:
             current = path.read_text(encoding="utf-8") if path.exists() else ""
             if current != rendered:
                 print(
-                    f"{path} is stale — run "
-                    "`python -m scripts.dump_platform_read_whitelist` and review "
-                    "the diff.",
+                    f"{path} is stale — run `python -m scripts.dump_platform_read_whitelist` and review the diff.",
                     file=sys.stderr,
                 )
                 stale = True

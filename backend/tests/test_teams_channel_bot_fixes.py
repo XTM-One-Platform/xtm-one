@@ -106,9 +106,7 @@ def _make_request(headers: dict[str, str] | None = None, body: bytes = b"{}") ->
         "method": "POST",
         "path": "/api/channels/teams/messages",
         "query_string": b"",
-        "headers": [
-            (k.lower().encode(), v.encode()) for k, v in (headers or {}).items()
-        ],
+        "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
     }
 
     async def receive():
@@ -140,9 +138,7 @@ async def test_teams_webhook_rejects_invalid_token():
             return_value=False,
         ),
     ):
-        response = await teams_messages(
-            _make_request({"Authorization": "Bearer bad-token"})
-        )
+        response = await teams_messages(_make_request({"Authorization": "Bearer bad-token"}))
     assert response.status_code == 401
 
 
@@ -159,9 +155,7 @@ async def test_teams_webhook_accepts_valid_token():
         ),
     ):
         # Empty JSON body → non-message activity → 200 without dispatch.
-        response = await teams_messages(
-            _make_request({"Authorization": "Bearer token"})
-        )
+        response = await teams_messages(_make_request({"Authorization": "Bearer token"}))
     assert response.status_code == 200
 
 
@@ -224,9 +218,7 @@ async def test_send_message_202_is_success():
         bot_id="bot-app-id",
         conversation_type="channel",
     )
-    with patch(
-        "app.channels.teams.httpx.AsyncClient", lambda *a, **k: _Client202()
-    ):
+    with patch("app.channels.teams.httpx.AsyncClient", lambda *a, **k: _Client202()):
         result = await channel.send_message(OutboundMessage(text="hi"))
     # "" (not None) — callers gate monitoring setup on ``is not None``.
     assert result == ""
@@ -244,11 +236,7 @@ async def test_send_message_embedded_images_are_separate_activities(capture_post
     )
     msg = OutboundMessage(
         text="Here is your chart ![chart](https://example.com/x.png)",
-        metadata={
-            "embedded_images": [
-                {"alt_text": "chart", "public_url": "https://example.com/x.png"}
-            ]
-        },
+        metadata={"embedded_images": [{"alt_text": "chart", "public_url": "https://example.com/x.png"}]},
     )
     result = await channel.send_message(msg)
 
@@ -257,10 +245,7 @@ async def test_send_message_embedded_images_are_separate_activities(capture_post
     text_activity, image_activity = capture_posts
     assert "attachments" not in text_activity
     assert "text" not in image_activity
-    assert (
-        image_activity["attachments"][0]["contentType"]
-        == "application/vnd.microsoft.card.hero"
-    )
+    assert image_activity["attachments"][0]["contentType"] == "application/vnd.microsoft.card.hero"
 
 
 @pytest.mark.asyncio
@@ -399,9 +384,7 @@ def test_effective_publish_channels_merging():
     assert not blocked
 
     # Disjoint → blocked (publish tools disabled by the caller).
-    merged, blocked = _effective_publish_channels(
-        [{"id": "1"}], [{"id": "9"}]
-    )
+    merged, blocked = _effective_publish_channels([{"id": "1"}], [{"id": "9"}])
     assert merged == []
     assert blocked
 
@@ -434,9 +417,7 @@ def test_effective_publish_channels_teams_id_normalization():
     assert blocked
 
     # Non-Teams channels keep exact matching only.
-    merged, blocked = _effective_publish_channels(
-        [{"id": "C123"}], [{"id": "C999"}], "slack"
-    )
+    merged, blocked = _effective_publish_channels([{"id": "C123"}], [{"id": "C999"}], "slack")
     assert blocked
 
     # Per-entry matching: an exact match and a normalized-only match in the
@@ -648,12 +629,8 @@ async def test_whatsapp_publish_blocked_gates_channel_less_writes():
         publish_blocked=True,
     )
 
-    assert (await handlers["mark_whatsapp_bot_read"]("wamid.1")).startswith(
-        "Access denied"
-    )
-    assert (
-        await handlers["react_whatsapp_bot_message"]("wamid.1", "👍")
-    ).startswith("Access denied")
+    assert (await handlers["mark_whatsapp_bot_read"]("wamid.1")).startswith("Access denied")
+    assert (await handlers["react_whatsapp_bot_message"]("wamid.1", "👍")).startswith("Access denied")
 
 
 @pytest.mark.asyncio
@@ -666,9 +643,7 @@ async def test_googlechat_delete_respects_publish_whitelist():
         publish_channels=[{"id": "spaces/ALLOWED", "name": "ok"}],
     )
 
-    denied = await handlers["delete_googlechat_bot_message"](
-        "spaces/OTHER/messages/MSG1"
-    )
+    denied = await handlers["delete_googlechat_bot_message"]("spaces/OTHER/messages/MSG1")
     assert denied.startswith("Access denied")
 
 
@@ -761,12 +736,7 @@ def test_format_channel_message_still_drops_empty_and_system_messages():
     from app.channels.teams import _format_channel_message
 
     assert _format_channel_message({"messageType": "systemEventMessage"}) is None
-    assert (
-        _format_channel_message(
-            {"messageType": "message", "body": {"content": ""}}
-        )
-        is None
-    )
+    assert _format_channel_message({"messageType": "message", "body": {"content": ""}}) is None
 
 
 def test_format_channel_message_renders_hero_card_and_file_attachment():

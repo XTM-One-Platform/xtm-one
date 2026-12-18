@@ -75,7 +75,7 @@ def test_max_chars_widens_the_window_up_to_the_cap():
     wide = _window_page_content(page, title="T", max_chars=_READ_PAGE_WINDOW_MAX_CHARS)
     assert "characters remain" in wide
     assert len(wide.split("\n\n[")[0]) > _READ_PAGE_WINDOW_MAX_CHARS - 10
-    over = _window_page_content(page, title="T", max_chars=10 ** 9)
+    over = _window_page_content(page, title="T", max_chars=10**9)
     assert len(over.split("\n\n[")[0]) <= _READ_PAGE_WINDOW_MAX_CHARS
     # A nonsense window falls back to the default; a bad offset to 0.
     assert _window_page_content(page, title="T", max_chars="lots") == _window_page_content(page, title="T")
@@ -137,9 +137,7 @@ async def test_get_notion_page_accepts_offset_and_max_chars():
     texts = [f"objective 1.{i}: " + "detail " * 40 for i in range(60)]
     with patch(_PATCH, new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [(_page_meta(), None), (_blocks(texts), None)]
-        first = await executor.execute_tool(
-            ToolCall(id="c1", name="get_notion_page", arguments={"page_id": "page-1"})
-        )
+        first = await executor.execute_tool(ToolCall(id="c1", name="get_notion_page", arguments={"page_id": "page-1"}))
     assert not first.is_error
     assert first.content.startswith("# Strategy\n")
     assert "objective 1.0" in first.content
@@ -162,9 +160,7 @@ async def test_get_notion_page_accepts_offset_and_max_chars():
     assert "characters remain" not in second.content, "the wide window reaches the end"
 
 
-def _block(
-    block_id: str, block_type: str, text: str | None = None, *, has_children: bool = False
-) -> dict:
+def _block(block_id: str, block_type: str, text: str | None = None, *, has_children: bool = False) -> dict:
     payload: dict = {"id": block_id, "type": block_type, "has_children": has_children}
     if text is not None:
         payload[block_type] = {"rich_text": [{"plain_text": text}]}
@@ -217,9 +213,7 @@ async def test_list_notion_block_children_depth_descends_into_column_layouts():
     # Depth 3: the columns' content, indented and numbered by path.
     with patch(_PATCH, new=_fake):
         deep = await executor.execute_tool(
-            ToolCall(
-                id="c2", name="list_notion_block_children", arguments={"block_id": "page-1", "depth": 3}
-            )
+            ToolCall(id="c2", name="list_notion_block_children", arguments={"block_id": "page-1", "depth": 3})
         )
     assert not deep.is_error
     assert "2. [column_list]   (empty)" in deep.content, "descended into: no marker"
@@ -231,18 +225,14 @@ async def test_list_notion_block_children_depth_descends_into_column_layouts():
     # Depth 2 stops at the columns, which keep the marker for their children.
     with patch(_PATCH, new=_fake):
         mid = await executor.execute_tool(
-            ToolCall(
-                id="c3", name="list_notion_block_children", arguments={"block_id": "page-1", "depth": 2}
-            )
+            ToolCall(id="c3", name="list_notion_block_children", arguments={"block_id": "page-1", "depth": 2})
         )
     assert "  2.1. [column] ▸ (empty)" in mid.content
     assert "Objective 1.5" not in mid.content
     # Out-of-range depths are clamped, not refused.
     with patch(_PATCH, new=_fake):
         clamped = await executor.execute_tool(
-            ToolCall(
-                id="c4", name="list_notion_block_children", arguments={"block_id": "page-1", "depth": 99}
-            )
+            ToolCall(id="c4", name="list_notion_block_children", arguments={"block_id": "page-1", "depth": 99})
         )
     assert "Objective 1.6" in clamped.content
 
@@ -290,7 +280,9 @@ async def test_list_notion_block_children_bounds_count_and_reports_a_failed_late
     assert requests[0]["page_size"] == "100", "the per-page size is Notion's own cap"
     assert len(requests) == 2, "the second page failed; no third request"
     assert "para 99" in result.content
-    assert "[Listing incomplete - a later page of children failed: Error: Notion API rate limit (429)]" in result.content
+    assert (
+        "[Listing incomplete - a later page of children failed: Error: Notion API rate limit (429)]" in result.content
+    )
 
 
 @pytest.mark.asyncio

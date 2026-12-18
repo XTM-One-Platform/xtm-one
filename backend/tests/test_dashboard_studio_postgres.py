@@ -101,10 +101,16 @@ async def _world():
 async def test_a_studio_conversation_is_created_bound_and_listed(dashboard_studio_enabled) -> None:
     async with _world() as (scratch, ids):
         async with _client(scratch.sessions, ids["viewer"]) as client:
-            created = await client.post("/api/v1/chat/conversations", json={"custom_dashboard_id": str(ids["dashboard"])})
-            listed = await client.get("/api/v1/chat/conversations", params={"custom_dashboard_id": str(ids["dashboard"])})
+            created = await client.post(
+                "/api/v1/chat/conversations", json={"custom_dashboard_id": str(ids["dashboard"])}
+            )
+            listed = await client.get(
+                "/api/v1/chat/conversations", params={"custom_dashboard_id": str(ids["dashboard"])}
+            )
         async with _client(scratch.sessions, ids["stranger"]) as client:
-            refused = await client.post("/api/v1/chat/conversations", json={"custom_dashboard_id": str(ids["dashboard"])})
+            refused = await client.post(
+                "/api/v1/chat/conversations", json={"custom_dashboard_id": str(ids["dashboard"])}
+            )
     assert created.status_code == 201, created.text
     body = created.json()
     assert (body["custom_dashboard_id"], body["title"]) == (str(ids["dashboard"]), "Studio: Threat board")
@@ -170,7 +176,9 @@ async def test_the_inspector_upserts_a_widget_validated_like_an_agents(dashboard
                 url,
                 json={
                     "revision": 1,
-                    "operations": [{"op": "upsert", "widget": {"kind": "text", "id": "brief", "body": "New"}, "after": "start"}],
+                    "operations": [
+                        {"op": "upsert", "widget": {"kind": "text", "id": "brief", "body": "New"}, "after": "start"}
+                    ],
                 },
             )
             foreign = await client.patch(
@@ -208,23 +216,39 @@ async def test_the_source_editor_writes_a_whole_definition_at_the_revision_read(
         async with _client(scratch.sessions, ids["owner"]) as client:
             current = (await client.get(url)).json()
             definition = current["spec"]
-            definition["dataSources"]["answer"] = {"type": "static", "options": {"shape": "number", "data": {"value": 42}}}
-            definition["visualizations"]["big"] = {"type": "xtm.singlevalue", "title": "Answer", "dataSources": {"primary": "answer"}}
+            definition["dataSources"]["answer"] = {
+                "type": "static",
+                "options": {"shape": "number", "data": {"value": 42}},
+            }
+            definition["visualizations"]["big"] = {
+                "type": "xtm.singlevalue",
+                "title": "Answer",
+                "dataSources": {"primary": "answer"},
+            }
             first = definition["layout"]["tabs"]["items"][0]["layoutId"]
             definition["layout"]["layoutDefinitions"][first]["structure"].append(
                 {"item": "big", "position": {"x": 0, "y": 30, "w": 4, "h": 6}}
             )
-            saved = await client.put(f"{url}/definition", json={"revision": current["revision"], "definition": definition})
-            stale = await client.put(f"{url}/definition", json={"revision": current["revision"], "definition": definition})
+            saved = await client.put(
+                f"{url}/definition", json={"revision": current["revision"], "definition": definition}
+            )
+            stale = await client.put(
+                f"{url}/definition", json={"revision": current["revision"], "definition": definition}
+            )
             broken = await client.put(
                 f"{url}/definition",
-                json={"revision": current["revision"] + 1, "definition": {**definition, "visualizations": {"x": {"type": "xtm.line"}}}},
+                json={
+                    "revision": current["revision"] + 1,
+                    "definition": {**definition, "visualizations": {"x": {"type": "xtm.line"}}},
+                },
             )
             data = await client.post(f"{url}/data-sources/answer/data", json={})
             by_widget = await client.post(f"{url}/widgets/big/data", json={})
             missing = await client.post(f"{url}/data-sources/ghost/data", json={})
         async with _client(scratch.sessions, ids["viewer"]) as client:
-            viewer = await client.put(f"{url}/definition", json={"revision": current["revision"] + 1, "definition": definition})
+            viewer = await client.put(
+                f"{url}/definition", json={"revision": current["revision"] + 1, "definition": definition}
+            )
             viewer_data = await client.post(f"{url}/data-sources/answer/data", json={})
         async with _client(scratch.sessions, ids["stranger"]) as client:
             stranger = await client.post(f"{url}/data-sources/answer/data", json={})
@@ -233,7 +257,11 @@ async def test_the_source_editor_writes_a_whole_definition_at_the_revision_read(
     assert saved.json()["spec"]["visualizations"]["big"]["type"] == "xtm.singlevalue"
     assert stale.status_code == 409
     assert broken.status_code == 422 and "needs dataSources.primary" in broken.text
-    assert (data.json()["status"], data.json()["shape"], data.json()["data"]) == ("ok", "number", {"value": 42.0, "change": None})
+    assert (data.json()["status"], data.json()["shape"], data.json()["data"]) == (
+        "ok",
+        "number",
+        {"value": 42.0, "change": None},
+    )
     assert by_widget.json()["data"] == data.json()["data"]
     assert missing.status_code == 404
     assert viewer.status_code == 403
@@ -247,12 +275,17 @@ async def test_an_element_edit_sets_and_deletes_by_path(dashboard_studio_enabled
         async with _client(scratch.sessions, ids["owner"]) as client:
             added = await client.patch(
                 url,
-                json={"revision": 1, "operations": [{"op": "set", "path": "inputs.q", "value": {"type": "input.text", "token": "q"}}]},
+                json={
+                    "revision": 1,
+                    "operations": [{"op": "set", "path": "inputs.q", "value": {"type": "input.text", "token": "q"}}],
+                },
             )
             mixed = await client.patch(
                 url, json={"revision": 2, "operations": [{"op": "set", "path": "inputs.q", "id": "q", "value": {}}]}
             )
-            removed = await client.patch(url, json={"revision": 2, "operations": [{"op": "delete", "path": "inputs.q"}]})
+            removed = await client.patch(
+                url, json={"revision": 2, "operations": [{"op": "delete", "path": "inputs.q"}]}
+            )
     assert added.status_code == 200, added.text
     assert added.json()["spec"]["inputs"]["q"]["token"] == "q"
     assert mixed.status_code == 422
@@ -281,14 +314,20 @@ async def test_maps_and_graphs_are_read_in_their_closed_shapes_and_an_svg_chorop
                 "options": {"shape": "graph", "data": {"edges": [{"source": "a", "target": "b", "value": 2}]}},
             }
             definition["visualizations"]["world"] = {"type": "xtm.map", "dataSources": {"primary": "places"}}
-            definition["visualizations"]["floor"] = {"type": "xtm.choropleth.svg", "dataSources": {"primary": "places"}, "options": {"svg": svg}}
+            definition["visualizations"]["floor"] = {
+                "type": "xtm.choropleth.svg",
+                "dataSources": {"primary": "places"},
+                "options": {"svg": svg},
+            }
             definition["visualizations"]["flows"] = {"type": "xtm.sankey", "dataSources": {"primary": "links"}}
             first = definition["layout"]["tabs"]["items"][0]["layoutId"]
             for index, vid in enumerate(("world", "floor", "flows")):
                 definition["layout"]["layoutDefinitions"][first]["structure"].append(
                     {"item": vid, "position": {"x": 0, "y": 40 + index * 8, "w": 12, "h": 8}}
                 )
-            saved = await client.put(f"{url}/definition", json={"revision": current["revision"], "definition": definition})
+            saved = await client.put(
+                f"{url}/definition", json={"revision": current["revision"], "definition": definition}
+            )
             broken = await client.put(
                 f"{url}/definition",
                 json={

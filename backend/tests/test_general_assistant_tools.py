@@ -188,9 +188,7 @@ def test_every_handover_type_the_general_assistant_runs_is_accepted():
 
 def test_a_legacy_handover_type_sent_back_unchanged_is_kept():
     """A client saving the whole map sends back a stored mandatory_transfer; it runs as delegate."""
-    _refuse_handover_types_the_ga_cannot_run(
-        {"a": "mandatory_transfer", "b": "consult"}, {"a": "mandatory_transfer"}
-    )
+    _refuse_handover_types_the_ga_cannot_run({"a": "mandatory_transfer", "b": "consult"}, {"a": "mandatory_transfer"})
 
 
 def test_changing_a_handover_type_to_one_the_general_assistant_cannot_run_is_refused():
@@ -385,11 +383,7 @@ def test_only_an_admin_may_change_the_general_assistant():
     from app.api.deps import require_admin
     from app.api.v1.settings import router
 
-    route = next(
-        route
-        for route in router.routes
-        if route.path == "/general-assistant" and "PUT" in route.methods
-    )
+    route = next(route for route in router.routes if route.path == "/general-assistant" and "PUT" in route.methods)
     assert any(dependency.call is require_admin for dependency in route.dependant.dependencies)
 
 
@@ -416,15 +410,11 @@ async def test_a_target_added_without_a_type_to_an_explicit_map_is_recorded_as_d
     """In an explicit map an untyped target runs as delegate: it is written so."""
     existing = str(uuid.uuid4())
     added = uuid.uuid4()
-    config = SimpleNamespace(
-        handover_agent_ids=[existing], handover_types={existing: "consult"}, builtin_tool_ids=[]
-    )
+    config = SimpleNamespace(handover_agent_ids=[existing], handover_types={existing: "consult"}, builtin_tool_ids=[])
     db = _Session(_Result(config), _Result([_agent(added, "Support", company_managed=True)]))
 
     with pytest.raises(_FlushReachedError):
-        await _save_general_assistant(
-            db, GeneralAssistantConfigRequest(handover_agent_ids=[existing, str(added)])
-        )
+        await _save_general_assistant(db, GeneralAssistantConfigRequest(handover_agent_ids=[existing, str(added)]))
 
     assert config.handover_agent_ids == [existing, str(added)]
     assert config.handover_types == {existing: "consult", str(added): "delegate"}
@@ -441,9 +431,7 @@ async def test_a_target_added_to_a_legacy_configuration_keeps_every_handover_too
     db = _Session(_Result(config), _Result([_agent(added, "Support", company_managed=True)]))
 
     with pytest.raises(_FlushReachedError):
-        await _save_general_assistant(
-            db, GeneralAssistantConfigRequest(handover_agent_ids=[legacy, str(added)])
-        )
+        await _save_general_assistant(db, GeneralAssistantConfigRequest(handover_agent_ids=[legacy, str(added)]))
 
     assert config.handover_agent_ids == [legacy, str(added)]
     assert config.handover_types == {}
@@ -528,9 +516,7 @@ async def test_a_type_sent_with_a_new_target_is_kept(platform_settings):
     with pytest.raises(_FlushReachedError):
         await _save_general_assistant(
             db,
-            GeneralAssistantConfigRequest(
-                handover_agent_ids=[str(added)], handover_types={str(added): "consult"}
-            ),
+            GeneralAssistantConfigRequest(handover_agent_ids=[str(added)], handover_types={str(added): "consult"}),
         )
 
     assert config.handover_types == {str(added): "consult"}
@@ -714,15 +700,16 @@ async def test_the_builder_an_agent_carries_reads_its_traces_only_for_whoever_ma
     # A suite a session adds is held to the same rule, and so is one the agent carries itself.
     assert await suites(_chat_user(), ["inspect_my_traces"]) == set()
     carrying = _chat_agent(carries=["agent_builder", "inspect_my_traces"], company_managed=True)
-    assert await _turn_trace_tool_ids(
-        object(), _chat_user(), carrying, ["agent_builder", "inspect_my_traces"], user_group_ids=[]
-    ) == set()
+    assert (
+        await _turn_trace_tool_ids(
+            object(), _chat_user(), carrying, ["agent_builder", "inspect_my_traces"], user_group_ids=[]
+        )
+        == set()
+    )
     assert no_groups == []
 
 
-@pytest.mark.parametrize(
-    ("tier", "may_read"), [("config_with_chats", True), ("config", False), ("read_only", False)]
-)
+@pytest.mark.parametrize(("tier", "may_read"), [("config_with_chats", True), ("config", False), ("read_only", False)])
 @pytest.mark.asyncio
 async def test_a_grantee_reads_a_shared_agents_traces_only_with_chat_access(no_groups, tier, may_read):
     """A trace holds the conversation it records, so ``config`` - configuring the agent - is not
@@ -796,9 +783,5 @@ def test_every_chat_session_is_bounded_and_only_a_flow_extends_the_agent():
     assert "await _bound_chat_session_builtin_tool_ids(" in agent_chat
 
     services = BACKEND_ROOT / "app"
-    callers = [
-        path
-        for path in services.rglob("*.py")
-        if "session_tools_from_flow=True" in _read(path)
-    ]
+    callers = [path for path in services.rglob("*.py") if "session_tools_from_flow=True" in _read(path)]
     assert callers == [services / "services" / "flow_runner.py"]

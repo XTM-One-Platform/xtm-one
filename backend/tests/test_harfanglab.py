@@ -89,10 +89,7 @@ def test_build_tools_returns_definitions_with_dummy_token():
     # The destructive isolate must never be retained by truncation while its
     # undo (deisolate) is dropped — they share the same priority tier.
     by_name = {t.name: t for t in tools}
-    assert (
-        by_name["isolate_harfanglab_endpoint"].priority
-        == by_name["deisolate_harfanglab_endpoint"].priority
-    )
+    assert by_name["isolate_harfanglab_endpoint"].priority == by_name["deisolate_harfanglab_endpoint"].priority
 
 
 @pytest.mark.asyncio
@@ -101,9 +98,7 @@ async def test_build_tools_strips_credential_whitespace(monkeypatch):
     monkeypatch.setattr(hl, "safe_request", recorder)
     executor = CallableToolExecutor()
     build_tools(token=" https://edr.example.com/ || api-token-123 ", executor=executor)
-    result = await executor.execute_tool(
-        ToolCall(id="ws1", name="list_harfanglab_endpoints", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="ws1", name="list_harfanglab_endpoints", arguments={}))
     assert not result.is_error
     call = recorder.calls[0]
     # Pasted whitespace must not leak into the URL or the auth header.
@@ -452,9 +447,7 @@ async def test_add_threat_note_surfaces_real_note_error(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_isolate_endpoint_success(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"requested": ["ag-1"], "policy_not_allowed": []}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"requested": ["ag-1"], "policy_not_allowed": []})
     result = await executor.execute_tool(
         ToolCall(
             id="c9",
@@ -471,9 +464,7 @@ async def test_isolate_endpoint_success(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_isolate_endpoint_policy_refusal(monkeypatch):
-    executor, _ = _build(
-        monkeypatch, lambda m, u: {"requested": [], "policy_not_allowed": ["ag-1"]}
-    )
+    executor, _ = _build(monkeypatch, lambda m, u: {"requested": [], "policy_not_allowed": ["ag-1"]})
     result = await executor.execute_tool(
         ToolCall(
             id="c10",
@@ -762,9 +753,7 @@ async def test_run_hunt_job_strips_agent_id(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_isolate_endpoint_strips_agent_id(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"requested": ["ag-1"], "policy_not_allowed": []}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"requested": ["ag-1"], "policy_not_allowed": []})
     result = await executor.execute_tool(
         ToolCall(
             id="c9a",

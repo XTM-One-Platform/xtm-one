@@ -43,6 +43,7 @@ def _user():
 @pytest.mark.asyncio
 async def test_invisible_agent_returns_404(monkeypatch):
     """A non-visible agent UUID must yield 404 — not start a conversation."""
+
     async def _get_user_group_ids(_db, _uid):
         return []
 

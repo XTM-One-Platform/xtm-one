@@ -49,7 +49,9 @@ _ALL = [_DEPARTMENT, _URGENCY, _REFUND]
 
 
 def test_system_one_asks_every_type_in_one_request():
-    path, body = build_decision_request(DECISIONS_SYSTEM_ONE, model="jev", state="My card was charged twice", questions=_ALL)
+    path, body = build_decision_request(
+        DECISIONS_SYSTEM_ONE, model="jev", state="My card was charged twice", questions=_ALL
+    )
 
     assert path == "/systemone"
     assert body["state"] == "My card was charged twice"
@@ -85,7 +87,11 @@ def test_openai_asks_every_type_in_one_request():
             "type": "score",
             "name": "urgency",
             "instructions": "How urgent is it?",
-            "levels": [{"label": "low"}, {"label": "medium", "description": "Within the day"}, {"label": "high", "description": "Now"}],
+            "levels": [
+                {"label": "low"},
+                {"label": "medium", "description": "Within the day"},
+                {"label": "high", "description": "Now"},
+            ],
         },
         {"type": "predicate", "name": "refund", "instructions": "The customer asks for a refund."},
     ]
@@ -109,7 +115,10 @@ def test_a_json_state_is_input_json_for_openai_and_compact_text_for_system_one()
         ([DecisionQuestion(name="x", type="rank", instructions="i")], "unknown type"),
         ([DecisionQuestion(name="x", type="score", instructions="i", options=(("a", ""),))], "2 to 10 levels"),
         ([DecisionQuestion(name="x", type="predicate", instructions="i", options=(("a", ""),))], "takes no options"),
-        ([DecisionQuestion(name="x", type="choice", instructions="i", options=(("a", ""), ("a", "")))], "a value of its own"),
+        (
+            [DecisionQuestion(name="x", type="choice", instructions="i", options=(("a", ""), ("a", "")))],
+            "a value of its own",
+        ),
     ],
 )
 def test_a_request_both_formats_would_refuse_is_never_sent(questions, message):
@@ -231,7 +240,15 @@ def test_anything_but_a_decision_among_the_options_is_refused(questions, payload
 
 
 def test_a_missing_confidence_is_the_normalised_margin():
-    payload = {"answers": {"department": {"type": "choice", "choice": "billing", "probabilities": {"billing": 0.998, "technical": 0.001, "sales": 0.001}}}}
+    payload = {
+        "answers": {
+            "department": {
+                "type": "choice",
+                "choice": "billing",
+                "probabilities": {"billing": 0.998, "technical": 0.001, "sales": 0.001},
+            }
+        }
+    }
 
     answer = parse_decision_response(DECISIONS_SYSTEM_ONE, payload, [_DEPARTMENT]).answers["department"]
 
@@ -241,7 +258,13 @@ def test_a_missing_confidence_is_the_normalised_margin():
 
 @pytest.mark.parametrize(
     ("probabilities", "count", "expected"),
-    [({"a": 0.5, "b": 0.5}, 2, 0.0), ({"a": 1.0}, 2, 1.0), ({"a": 0.7, "b": 0.3}, 2, 0.4), ({}, 3, 0.0), ({"a": 0.2}, 4, 0.0)],
+    [
+        ({"a": 0.5, "b": 0.5}, 2, 0.0),
+        ({"a": 1.0}, 2, 1.0),
+        ({"a": 0.7, "b": 0.3}, 2, 0.4),
+        ({}, 3, 0.0),
+        ({"a": 0.2}, 4, 0.0),
+    ],
 )
 def test_normalised_confidence(probabilities, count, expected):
     assert normalized_confidence(probabilities, count) == pytest.approx(expected)
@@ -253,7 +276,12 @@ def test_normalised_confidence(probabilities, count, expected):
 def test_untrusted_questions_are_read_into_typed_questions():
     questions = parse_questions(
         [
-            {"name": " department ", "type": "choice", "instructions": "Team?", "choices": ["billing", {"value": "sales", "description": "Deals"}]},
+            {
+                "name": " department ",
+                "type": "choice",
+                "instructions": "Team?",
+                "choices": ["billing", {"value": "sales", "description": "Deals"}],
+            },
             {"name": "urgency", "type": "score", "instructions": "Urgency?", "levels": [{"label": "low"}, "high"]},
             {"name": "refund", "type": "predicate", "instructions": "A refund is asked."},
         ]
@@ -276,7 +304,10 @@ def test_untrusted_questions_are_read_into_typed_questions():
         ([{"name": "a", "type": "predicate"}], "needs instructions"),
         ([{"name": "a", "type": "choice", "instructions": "i"}], "lists its choices"),
         ([{"name": "a", "type": "choice", "instructions": "i", "choices": ["x"]}], "2 to 255 choices"),
-        ([{"name": "a", "type": "score", "instructions": "i", "levels": [str(i) for i in range(11)]}], "2 to 10 levels"),
+        (
+            [{"name": "a", "type": "score", "instructions": "i", "levels": [str(i) for i in range(11)]}],
+            "2 to 10 levels",
+        ),
         ([{"name": "a", "type": "choice", "instructions": "i", "choices": ["x", "x"]}], "a value of its own"),
         ([{"name": "a", "type": "choice", "instructions": "i", "choices": ["x", 3]}], "a string or"),
     ],
@@ -400,7 +431,15 @@ async def test_the_api_answers_the_questions(monkeypatch):
     ("body", "error", "status"),
     [
         ({"state": "s", "questions": [{"name": "a", "type": "rank", "instructions": "i"}]}, None, 422),
-        ({"state": "s", "questions": [{"name": "a", "type": "predicate", "instructions": "i"}], "provider_id": "nope"}, None, 422),
+        (
+            {
+                "state": "s",
+                "questions": [{"name": "a", "type": "predicate", "instructions": "i"}],
+                "provider_id": "nope",
+            },
+            None,
+            422,
+        ),
         ({"state": "s", "questions": [{"name": "a", "type": "predicate", "instructions": "i"}]}, "down", 502),
     ],
 )
@@ -416,4 +455,3 @@ async def test_the_api_refuses_what_it_cannot_ask_and_reports_a_failed_call(monk
     with pytest.raises(HTTPException) as exc_info:
         await decide(DecideRequest(**body), user=SimpleNamespace(id=uuid.uuid4()), db=None, _agentic_gate=None)  # type: ignore[arg-type]
     assert exc_info.value.status_code == status
-

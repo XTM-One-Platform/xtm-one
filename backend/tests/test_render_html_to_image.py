@@ -78,7 +78,7 @@ def test_canvas_area_is_bounded_beyond_the_per_dimension_caps():
 def test_safe_name_strips_extensions_and_odd_characters():
     assert _safe_name("founders card.png") == "founders-card"
     assert _safe_name("Founders/Card.html") == "Founders-Card"
-    assert _safe_name("") .startswith("figure-")
+    assert _safe_name("").startswith("figure-")
     assert _safe_name("../x") == "x"
 
 
@@ -455,12 +455,15 @@ async def test_render_inlines_conversation_image_handles(monkeypatch):
     logo = FileRef.from_bytes(_png(2, 2), "anssi.png", "image/png")
     ctx.add(logo)
     executor.file_context = ctx
-    result = await _call(executor, html=f'<img src="file:{logo.file_id}">' if len(logo.file_id) == 36 else f"<img src=\"[[FILE:{logo.file_id}]]\">")
+    result = await _call(
+        executor,
+        html=f'<img src="file:{logo.file_id}">' if len(logo.file_id) == 36 else f'<img src="[[FILE:{logo.file_id}]]">',
+    )
     assert result.is_error is False, result.content
     assert "data:image/png;base64," in rendered[0]["html"]
-    assert persisted[0]["raw_bytes"].startswith(b"<img src=\"file:") or persisted[0]["raw_bytes"].startswith(b"<img src=\"[[FILE:"), (
-        "the SOURCE keeps the handle, the render gets the bytes"
-    )
+    assert persisted[0]["raw_bytes"].startswith(b'<img src="file:') or persisted[0]["raw_bytes"].startswith(
+        b'<img src="[[FILE:'
+    ), "the SOURCE keeps the handle, the render gets the bytes"
 
 
 @pytest.mark.asyncio

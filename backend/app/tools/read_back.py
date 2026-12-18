@@ -122,16 +122,12 @@ class ReadBackLedger:
         """Record *record* and return the anomalies it raises, in a stable order."""
         anomalies: list[str] = []
         if record.object_id:
-            same = 1 + sum(
-                1 for w in self._writes if w.kind == record.kind and w.object_id == record.object_id
-            )
+            same = 1 + sum(1 for w in self._writes if w.kind == record.kind and w.object_id == record.object_id)
             if same > 1:
                 anomalies.append(f"same_object: {record.kind} {record.object_id} written {same} times in this run")
         if record.recipients:
             burst = 1 + sum(
-                1
-                for w in self._writes
-                if w.recipients == record.recipients and record.at - w.at <= BURST_WINDOW_S
+                1 for w in self._writes if w.recipients == record.recipients and record.at - w.at <= BURST_WINDOW_S
             )
             if burst > 1:
                 who = ", ".join(sorted(record.recipients))
@@ -297,9 +293,7 @@ async def build(
     if overlap_with:
         anomalies.append("overlap: the invitation overlaps " + "; ".join(overlap_with[:5]))
     block = "\n\nread_back:\n" + "\n".join(f"  {x}" for x in lines)
-    block += "\nconsistency:\n" + (
-        "\n".join(f"  - {a}" for a in anomalies) if anomalies else "  - none"
-    )
+    block += "\nconsistency:\n" + ("\n".join(f"  - {a}" for a in anomalies) if anomalies else "  - none")
     if len(block) > MAX_BLOCK_CHARS:
         block = block[: MAX_BLOCK_CHARS - 20] + "\n  [read_back cut]"
     return block

@@ -57,6 +57,7 @@ WIND_DOWN_CANCEL_MESSAGE = f"Task cancelled, {GRACEFUL_SHUTDOWN_CANCEL_HINT} (wo
 class TurnWoundDown(asyncio.CancelledError):
     """A checkpointed turn stopped at an iteration boundary because its worker is stopping."""
 
+
 #: The worker recycled itself after its request quota (``core/worker_recycle``).
 RECYCLE = "recycle"
 #: Its host asked it to stop with a signal.
@@ -307,9 +308,7 @@ def install_stop_signal_hook() -> None:
         signal.signal(signum, _chained(previous, loop))
 
 
-def _chained(
-    previous: Callable[[int, Any], Any], loop: asyncio.AbstractEventLoop
-) -> Callable[[int, Any], Any]:
+def _chained(previous: Callable[[int, Any], Any], loop: asyncio.AbstractEventLoop) -> Callable[[int, Any], Any]:
     def _handler(signum: int, frame: Any) -> Any:
         if _request is None:
             note_shutdown(STOP, signal.Signals(signum).name)

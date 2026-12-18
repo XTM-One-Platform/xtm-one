@@ -55,7 +55,9 @@ ERROR_EXCERPT_CHARS = 300
 STATUSES = ("ok", "error")
 
 
-async def _user_filter(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) -> tuple[list[str] | None, dict[str, Any], list[str]]:
+async def _user_filter(
+    db: AsyncSession, scope: InsightScope, args: dict[str, Any]
+) -> tuple[list[str] | None, dict[str, Any], list[str]]:
     """The ``user_ids`` the listing is narrowed to (``None`` = nobody narrowed), the filters echoed, the caveats."""
     named_users = await resolve_users(db, args.get("user_ids"), scope)
     groups = await resolve_groups(db, args.get("group_ids"), scope)
@@ -148,8 +150,13 @@ async def list_platform_traces(db: AsyncSession, scope: InsightScope, args: dict
     result: dict[str, Any] = {
         **scope.header(),
         "window": {"period": period, "start": start.isoformat(), "end": end.isoformat()},
-        "filters": {**echoed, "agent_ids": common["agent_id"] or [], "models": common["model"] or [],
-                    "sources": common["source"] or [], "status": common["status_filter"]},
+        "filters": {
+            **echoed,
+            "agent_ids": common["agent_id"] or [],
+            "models": common["model"] or [],
+            "sources": common["source"] or [],
+            "status": common["status_filter"],
+        },
         "sort": {"by": sort_by, "dir": sort_dir},
     }
     if user_ids is not None and not user_ids:
@@ -187,7 +194,11 @@ async def list_platform_traces(db: AsyncSession, scope: InsightScope, args: dict
         # The run's figures as numbers only: what the run cost in time,
         # calls and tokens, never what it read or wrote.
         rollup = (
-            {name: stored[name] for name in (*PERCENTILE_FIGURES, "generations", "cache_write_tokens") if name in stored}
+            {
+                name: stored[name]
+                for name in (*PERCENTILE_FIGURES, "generations", "cache_write_tokens")
+                if name in stored
+            }
             if stored is not None
             else None
         )
@@ -242,8 +253,13 @@ async def list_platform_sessions(db: AsyncSession, scope: InsightScope, args: di
     result: dict[str, Any] = {
         **scope.header(),
         "window": {"period": period, "start": start.isoformat(), "end": end.isoformat()},
-        "filters": {**echoed, "agent_ids": common["agent_id"] or [], "models": common["model"] or [],
-                    "sources": common["source"] or [], "status": common["status_filter"]},
+        "filters": {
+            **echoed,
+            "agent_ids": common["agent_id"] or [],
+            "models": common["model"] or [],
+            "sources": common["source"] or [],
+            "status": common["status_filter"],
+        },
         "sort": {"by": sort_by, "dir": sort_dir},
     }
     if user_ids is not None and not user_ids:

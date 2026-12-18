@@ -21,9 +21,7 @@ One pure function for both API modules that can change a side of the link:
 from __future__ import annotations
 
 
-def check_family_compatibility(
-    dataset_family: str | None, evaluation_family: str | None
-) -> str | None:
+def check_family_compatibility(dataset_family: str | None, evaluation_family: str | None) -> str | None:
     """Return a conflict message, or ``None`` when the link is allowed.
 
     A family-less side never conflicts: only two declared, different families do.
@@ -32,7 +30,4 @@ def check_family_compatibility(
         return None
     if dataset_family == evaluation_family:
         return None
-    return (
-        f"Dataset family '{dataset_family}' conflicts with evaluation family "
-        f"'{evaluation_family}'."
-    )
+    return f"Dataset family '{dataset_family}' conflicts with evaluation family '{evaluation_family}'."

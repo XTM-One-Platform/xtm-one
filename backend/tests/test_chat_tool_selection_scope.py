@@ -99,7 +99,7 @@ async def test_an_agent_conversation_saves_its_selection(monkeypatch, ws_env):  
     # Committed before the agent runs, not left to the turn's first autoflush.
     timeline = ws_env.timeline
     saved_at = timeline.index(("selection saved",))
-    assert ("commit",) in timeline[saved_at:timeline.index(("agent ran",))]
+    assert ("commit",) in timeline[saved_at : timeline.index(("agent ran",))]
 
 
 @pytest.mark.asyncio

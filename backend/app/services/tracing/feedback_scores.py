@@ -79,9 +79,7 @@ def score_lock_key(trace_id: uuid.UUID | str, user_id: uuid.UUID | str, name: st
     return f"llm_score:{trace_id}:{user_id}:{name}"
 
 
-async def lock_rater_score(
-    db: AsyncSession, trace_id: uuid.UUID | str, user_id: uuid.UUID | str, name: str
-) -> None:
+async def lock_rater_score(db: AsyncSession, trace_id: uuid.UUID | str, user_id: uuid.UUID | str, name: str) -> None:
     """Take the rater's score lock in the caller's transaction (see :func:`score_lock_key`)."""
     await db.execute(text(_SCORE_LOCK_SQL), {"lock_key": score_lock_key(trace_id, user_id, name)})
 

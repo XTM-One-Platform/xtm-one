@@ -67,7 +67,9 @@ def _ui(seed: int, size: tuple[int, int]) -> Image.Image:
         fill = tuple(int(v) for v in rng.integers(40, 230, 3))
         draw.rectangle([x, y, x + int(rng.integers(40, 160)), y + int(rng.integers(20, 90))], fill=fill)
     for row in range(h // 8, h, 14):
-        draw.line([(w // 20, row), (w // 20 + int(rng.integers(w // 4, w - w // 10)), row)], fill=(220, 220, 220), width=2)
+        draw.line(
+            [(w // 20, row), (w // 20 + int(rng.integers(w // 4, w - w // 10)), row)], fill=(220, 220, 220), width=2
+        )
     return picture
 
 
@@ -89,7 +91,11 @@ def _lines(headline: float | None) -> list[tuple[float, float, float, float]]:
 
 def _over(headline: float | None) -> list[list[float]]:
     """What the page's ``insertRects`` says its scene draws over the insert, kept 0-1 of the frame (``FrameServer.place``)."""
-    return [[round(a / W, 5), round(b / H, 5), round(c / W, 5), round(d / H, 5)] for a, b, c, d in _lines(headline) if b < Y1 and d > Y0]
+    return [
+        [round(a / W, 5), round(b / H, 5), round(c / W, 5), round(d / H, 5)]
+        for a, b, c, d in _lines(headline)
+        if b < Y1 and d > Y0
+    ]
 
 
 def _statement(*, shown: bool = True, headline: float | None = None) -> np.ndarray:
@@ -104,7 +110,9 @@ def _statement(*, shown: bool = True, headline: float | None = None) -> np.ndarr
         x = left
         while x < right - step:
             draw.rectangle((x, top, x + step * 0.8, bottom), fill=(244, 246, 252))
-            draw.rectangle((x + step * 0.25, top + tall * 0.25, x + step * 0.55, bottom - tall * 0.25), fill=(12, 14, 24))
+            draw.rectangle(
+                (x + step * 0.25, top + tall * 0.25, x + step * 0.55, bottom - tall * 0.25), fill=(12, 14, 24)
+            )
             x += step
     return np.asarray(picture, dtype=np.float32)
 
@@ -137,14 +145,38 @@ def _document(*, backdrop: str = "video", after: str | None = "rec", length: flo
     }
     scenes = [stat]
     if after:
-        scenes.insert(0, {"id": after, "type": "recording", "start": 0.0, "end": round(START + FADE, 4), "transition_in": {"type": "cut", "duration": 0.0}})
+        scenes.insert(
+            0,
+            {
+                "id": after,
+                "type": "recording",
+                "start": 0.0,
+                "end": round(START + FADE, 4),
+                "transition_in": {"type": "cut", "duration": 0.0},
+            },
+        )
     duration = scenes[-1]["end"]
-    return {"fps": FPS, "frames": math.ceil(duration * FPS), "duration": duration, "fade_in": 0.0, "fade_out": 0.0, "scenes": scenes}
+    return {
+        "fps": FPS,
+        "frames": math.ceil(duration * FPS),
+        "duration": duration,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": scenes,
+    }
 
 
 def _inserts(backdrop: str = "video") -> dict[str, InsertSource]:
-    footage = Footage("backdrop.mp4", "video", float(FPS), "backdrop/stat") if backdrop == "video" else Footage("wall.png", "image", key="backdrop/stat")
-    return {KEY: InsertSource("stat.png", "image", tuple(tuple(p) for p in QUAD), footage=footage, label="Scene stat: its screen insert 0")}
+    footage = (
+        Footage("backdrop.mp4", "video", float(FPS), "backdrop/stat")
+        if backdrop == "video"
+        else Footage("wall.png", "image", key="backdrop/stat")
+    )
+    return {
+        KEY: InsertSource(
+            "stat.png", "image", tuple(tuple(p) for p in QUAD), footage=footage, label="Scene stat: its screen insert 0"
+        )
+    }
 
 
 class _Render:
@@ -190,10 +222,20 @@ class _Render:
                 kept = {}
                 for tone, value in (("black", 0.0), ("white", 255.0)):
                     path = folder / f"blend-stat-{n:07d}-{tone}.png"
-                    Image.fromarray(np.clip(RECORDING * (1.0 - shown) + value * shown, 0, 255).astype(np.uint8)).save(path)
+                    Image.fromarray(np.clip(RECORDING * (1.0 - shown) + value * shown, 0, 255).astype(np.uint8)).save(
+                        path
+                    )
                     kept[tone] = str(path)
                 blend[n] = kept
-        self.audits = {KEY: {"frames": frames, "evidence": {}, "placed": placed, "blend": blend, **({"over": over} if over else {})}}
+        self.audits = {
+            KEY: {
+                "frames": frames,
+                "evidence": {},
+                "placed": placed,
+                "blend": blend,
+                **({"over": over} if over else {}),
+            }
+        }
         self.inserts = _inserts(stat["backdrop"]["kind"])
         self.placed = insert_checks.placed_inserts(document, self.inserts, owners=self.owners)
 
@@ -215,7 +257,11 @@ class _Render:
 
 
 def _report(render: _Render, result: insert_checks.Presence) -> dict:
-    return next(r for r in insert_checks.reports(render.audits, render.placed, fps=FPS, presence=result.by_key) if r["key"] == KEY)
+    return next(
+        r
+        for r in insert_checks.reports(render.audits, render.placed, fps=FPS, presence=result.by_key)
+        if r["key"] == KEY
+    )
 
 
 def _crossfaded(render: _Render) -> list[int]:
@@ -263,8 +309,15 @@ def test_the_insert_really_gone_from_3_frames_the_page_log_misses_is_one_finding
     assert notes == []
     (finding,) = kept
     assert finding.kind == INSERT_MISSING and finding.data["missed"] == gone and finding.data["absent"] == 3
-    assert finding.data["frame"] == gone[0] and finding.data["span"] == [round(gone[0] / FPS, 3), round(gone[-1] / FPS, 3)]
-    assert finding.data["why"] == "flat" and finding.data["gate"] == "flicker" and finding.data["action"]["kind"] == insert_checks.NOTHING
+    assert finding.data["frame"] == gone[0] and finding.data["span"] == [
+        round(gone[0] / FPS, 3),
+        round(gone[-1] / FPS, 3),
+    ]
+    assert (
+        finding.data["why"] == "flat"
+        and finding.data["gate"] == "flicker"
+        and finding.data["action"]["kind"] == insert_checks.NOTHING
+    )
     assert finding.message.startswith(
         f"insert missing at t={render_checks.clock(gone[0] / FPS)}: Scene stat: its screen insert 0 is not drawn on frames "
         f"{gone[0]}, {gone[1]} and {gone[2]}, where it is drawn on the frames around it - its quad is one flat colour"
@@ -287,7 +340,9 @@ def test_the_insert_really_gone_from_1_frame_the_page_log_misses_is_the_harness_
     assert kept == []
     (note,) = notes
     assert note.kind == INSERT_FLICKER and note.data["missed"] == [gone] and note.data["absent"] == 1
-    assert note.message.startswith(f"insert flickers at t={render_checks.clock(gone / FPS)}: Scene stat: its screen insert 0 is not drawn on frame {gone},")
+    assert note.message.startswith(
+        f"insert flickers at t={render_checks.clock(gone / FPS)}: Scene stat: its screen insert 0 is not drawn on frame {gone},"
+    )
     # Said once to the administrator, never a finding of the video.
     answer = render_answer.of_checks(render_checks.Checks(findings=kept, harness=notes).as_dict())
     assert answer.status == render_answer.GREEN and len(answer.infra_once) == 1
@@ -301,7 +356,12 @@ def test_the_insert_gone_from_3_frames_the_page_log_has_is_one_insert_missing(tm
     kept, notes = render.notes(render.gate().result())
     assert notes == []
     (finding,) = kept
-    assert finding.kind == INSERT_MISSING and finding.data["gate"] == "presence" and finding.data["frame"] == gone[0] and finding.data["frames"] == 3
+    assert (
+        finding.kind == INSERT_MISSING
+        and finding.data["gate"] == "presence"
+        and finding.data["frame"] == gone[0]
+        and finding.data["frames"] == 3
+    )
 
 
 def test_a_crossfade_frame_the_page_log_misses_and_the_insert_is_gone_from_is_never_a_flicker_frame(tmp_path):
@@ -327,7 +387,11 @@ def test_a_headline_over_55_percent_of_the_quad_leaves_a_drawn_insert_present_on
     assert [finding.message for finding, _proof in result.findings] == []
     summary = result.by_key[KEY]
     whole = render.placed[KEY].whole_frames()
-    assert summary["frames"] == len(whole) == len(gate.read_frames[KEY]) and summary["missing"] == 0 and "covered" not in summary
+    assert (
+        summary["frames"] == len(whole) == len(gate.read_frames[KEY])
+        and summary["missing"] == 0
+        and "covered" not in summary
+    )
     assert render.notes(result) == ([], [])
 
 
@@ -359,7 +423,10 @@ def test_a_headline_over_70_percent_of_the_quad_leaves_the_frame_not_judged(tmp_
     assert summary["covered"] == len(whole) and summary["frames"] == 0
     report = _report(render, result)
     said = next(m.text for m in insert_checks.classify(report) if m.text.startswith("its source present on all"))
-    assert f"{len(whole)} frame(s) with what its scene draws over it (its text, chips, subtitles) on more than 60% of its quad, not judged" in said
+    assert (
+        f"{len(whole)} frame(s) with what its scene draws over it (its text, chips, subtitles) on more than 60% of its quad, not judged"
+        in said
+    )
 
 
 # ── The frame server, and the page ────────────────────────────────────────
@@ -381,7 +448,9 @@ def test_the_frame_server_keeps_what_the_scene_draws_over_an_insert_on_a_presenc
     # Kept with the segment's audits and merged back, by a range worker too.
     segments = tmp_path / "segments"
     segments.mkdir()
-    (segments / (Path(compositor.segment_name(0, 20)).stem + compositor.AUDIT_SUFFIX)).write_text(json.dumps({KEY: taken}), encoding="utf-8")
+    (segments / (Path(compositor.segment_name(0, 20)).stem + compositor.AUDIT_SUFFIX)).write_text(
+        json.dumps({KEY: taken}), encoding="utf-8"
+    )
     merged = compositor.segment_audits(segments, [(0, 20)])
     assert merged[KEY]["over"] == {10: taken["over"]["10"]}
     into: dict = {}
@@ -449,7 +518,9 @@ async def test_in_a_real_chromium_insert_rects_names_the_statement_s_lines_and_c
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True, args=list(RENDER_CHROMIUM_ARGS))
             try:
-                context = await browser.new_context(viewport={"width": int(document["width"]), "height": int(document["height"])})
+                context = await browser.new_context(
+                    viewport={"width": int(document["width"]), "height": int(document["height"])}
+                )
                 await context.route("**/*", handle)
                 page = await context.new_page()
                 await page.goto(index, wait_until="load")

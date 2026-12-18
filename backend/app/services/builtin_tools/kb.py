@@ -98,9 +98,7 @@ class _KBTargetResolver:
         self._valid_ids = {kb_id for kb_id, _ in self.kbs}
         counts = Counter(name.strip().lower() for _, name in self.kbs)
         self._id_by_name = {
-            name.strip().lower(): kb_id
-            for kb_id, name in self.kbs
-            if counts[name.strip().lower()] == 1
+            name.strip().lower(): kb_id for kb_id, name in self.kbs if counts[name.strip().lower()] == 1
         }
         self.default_id = self.kbs[0][0] if self.kbs else None
         self.multi = len(self.kbs) > 1
@@ -130,6 +128,7 @@ class _KBTargetResolver:
     def options(self) -> str:
         """``"Name (id), Name (id)"`` — for disambiguation error messages."""
         return ", ".join(f"{name} ({kb_id})" for kb_id, name in self.kbs)
+
 
 # ── Knowledge Base Search ────────────────────────────────────────────────────
 
@@ -173,9 +172,7 @@ def build_kb_search_tool(
 
             async with async_session() as _db:
                 names.update(await load_kb_names(_db, kb_ids))
-        resolver = _KBTargetResolver(
-            [(kb_id, names[kb_id]) for kb_id in kb_ids if kb_id in names]
-        )
+        resolver = _KBTargetResolver([(kb_id, names[kb_id]) for kb_id in kb_ids if kb_id in names])
         scope = resolver.resolve_scope(requested)
         if scope is None and "," in requested:
             parts = [resolver.resolve_scope(part.strip()) for part in requested.split(",") if part.strip()]
@@ -249,11 +246,7 @@ async def load_kb_names(db: AsyncSession, kb_ids: list[str]) -> dict[str, str]:
             uuids.append(parsed)
     if not uuids:
         return {}
-    result = await db.execute(
-        sa_select(KnowledgeBase.id, KnowledgeBase.name).where(
-            KnowledgeBase.id.in_(uuids)
-        )
-    )
+    result = await db.execute(sa_select(KnowledgeBase.id, KnowledgeBase.name).where(KnowledgeBase.id.in_(uuids)))
     return {str(row[0]): row[1] for row in result.all()}
 
 
@@ -279,9 +272,7 @@ async def load_write_locked_kb_ids(db: AsyncSession, kb_ids: list[str]) -> set[s
             uuids.append(parsed)
     if not uuids:
         return set()
-    result = await db.execute(
-        sa_select(KnowledgeBase).where(KnowledgeBase.id.in_(uuids))
-    )
+    result = await db.execute(sa_select(KnowledgeBase).where(KnowledgeBase.id.in_(uuids)))
     kbs = list(result.scalars().all())
     return set(await content_locked_knowledge_base_ids(db, kbs))
 
@@ -332,10 +323,7 @@ def build_kb_store_tool(
 
         ref = resolve_file_ref(file_context, file_id)
         if ref is None:
-            return (
-                f"Error: no file '{file_id}' is attached to this conversation. "
-                f"{list_available_files(file_context)}"
-            )
+            return f"Error: no file '{file_id}' is attached to this conversation. {list_available_files(file_context)}"
         try:
             raw = await file_context.read_bytes(ref.file_id)
         except Exception as exc:
@@ -377,9 +365,7 @@ def build_kb_store_tool(
 
             async with async_session() as file_db:
                 kb = (
-                    await file_db.execute(
-                        sa_select(KnowledgeBase).where(KnowledgeBase.id == target_kb_id)
-                    )
+                    await file_db.execute(sa_select(KnowledgeBase).where(KnowledgeBase.id == target_kb_id))
                 ).scalar_one_or_none()
                 if not kb:
                     return "Error: Knowledge base not found."
@@ -387,9 +373,7 @@ def build_kb_store_tool(
                     return lock_err
                 if replace:
                     await _delete_titled_documents(file_db, kb, doc_title)
-                doc = await insert_document(
-                    file_db, kb, filename=doc_title, source_type=source_type, content=text
-                )
+                doc = await insert_document(file_db, kb, filename=doc_title, source_type=source_type, content=text)
                 stored_doc_id = str(doc.id)
                 kb_name = kb.name
                 await file_db.commit()
@@ -436,10 +420,7 @@ def build_kb_store_tool(
                 return "Error: pass either 'content' or 'file_id', not both."
             return await _store_file_document(target_kb_id, title, file_id.strip(), replace, file_context)
         if not isinstance(content, str):
-            return (
-                "Error: provide the document text in 'content', or a file of this "
-                "conversation in 'file_id'."
-            )
+            return "Error: provide the document text in 'content', or a file of this conversation in 'file_id'."
         try:
             from sqlalchemy import select as sql_select
 
@@ -459,9 +440,7 @@ def build_kb_store_tool(
             # closes its session before any embedding happens and all writes
             # land in one short transaction afterwards (Phase C).
             async with async_session() as cfg_db:
-                kb_result = await cfg_db.execute(
-                    sql_select(KnowledgeBase).where(KnowledgeBase.id == target_kb_id)
-                )
+                kb_result = await cfg_db.execute(sql_select(KnowledgeBase).where(KnowledgeBase.id == target_kb_id))
                 kb_cfg = kb_result.scalar_one_or_none()
                 if not kb_cfg:
                     return "Error: Knowledge base not found."
@@ -504,9 +483,7 @@ def build_kb_store_tool(
                 if len(chunk.strip()) < MIN_EMBEDDABLE_CHUNK_CHARS:
                     continue
                 try:
-                    embedding_vector = await embedding_provider.embed(
-                        chunk, model=embed_model
-                    )
+                    embedding_vector = await embedding_provider.embed(chunk, model=embed_model)
                     # Mirror document_processor._embed_one: a provider
                     # that returns None/[] or an all-zeros vector did NOT
                     # produce a usable embedding — persisting it would
@@ -516,8 +493,7 @@ def build_kb_store_tool(
                     if not embedding_vector:
                         failed_count += 1
                         logger.warning(
-                            "Embedding provider returned empty vector for "
-                            "chunk %d of '%s' in KB %s",
+                            "Embedding provider returned empty vector for chunk %d of '%s' in KB %s",
                             chunk_index,
                             title,
                             target_kb_id,
@@ -526,8 +502,7 @@ def build_kb_store_tool(
                     if is_zero_norm_vector(embedding_vector):
                         failed_count += 1
                         logger.warning(
-                            "Embedding provider returned zero-norm vector "
-                            "(%d dims) for chunk %d of '%s' in KB %s",
+                            "Embedding provider returned zero-norm vector (%d dims) for chunk %d of '%s' in KB %s",
                             len(embedding_vector),
                             chunk_index,
                             title,
@@ -543,8 +518,7 @@ def build_kb_store_tool(
                     # the loop and is reported by the dedicated
                     # zero-chunk / partial-indexing warnings below.
                     logger.error(
-                        "Failed to embed chunk %d of '%s' in KB %s "
-                        "(chunk_len=%d): %s",
+                        "Failed to embed chunk %d of '%s' in KB %s (chunk_len=%d): %s",
                         chunk_index,
                         title,
                         target_kb_id,
@@ -558,9 +532,7 @@ def build_kb_store_tool(
 
             # ── Phase C (short session): apply all writes atomically ──────
             async with async_session() as kb_db:
-                kb_result = await kb_db.execute(
-                    sql_select(KnowledgeBase).where(KnowledgeBase.id == target_kb_id)
-                )
+                kb_result = await kb_db.execute(sql_select(KnowledgeBase).where(KnowledgeBase.id == target_kb_id))
                 kb = kb_result.scalar_one_or_none()
                 if not kb:
                     return "Error: Knowledge base not found."
@@ -622,11 +594,9 @@ def build_kb_store_tool(
                         # (auto-retry disabled via settings) — only promise an
                         # automatic retry when one is actually on the books.
                         retry_hint = (
-                            "it will be retried automatically once the "
-                            "provider recovers."
+                            "it will be retried automatically once the provider recovers."
                             if doc.embedding_next_retry_at is not None
-                            else "ask an administrator to fix the provider "
-                            "and reprocess the document."
+                            else "ask an administrator to fix the provider and reprocess the document."
                         )
                         return (
                             f"Error: failed to store '{title}' in knowledge "
@@ -675,8 +645,7 @@ def build_kb_store_tool(
 
             if failed_count:
                 logger.warning(
-                    "store_knowledge: partial indexing for '%s' in KB %s — "
-                    "%d of %d chunk(s) embedded, %d failed",
+                    "store_knowledge: partial indexing for '%s' in KB %s — %d of %d chunk(s) embedded, %d failed",
                     title,
                     kb.id,
                     chunk_count,
@@ -1014,10 +983,7 @@ async def _agent_write_lock_error(db: AsyncSession, kb: KnowledgeBase) -> str | 
     if refusal.reason == KB_WRITE_READ_ONLY:
         return _read_only_kb_error(kb.name)
     if refusal.reason == KB_WRITE_BUILTIN:
-        return (
-            f"Error: '{kb.name}' is a built-in knowledge base and its documents "
-            "cannot be modified."
-        )
+        return f"Error: '{kb.name}' is a built-in knowledge base and its documents cannot be modified."
     return f"Error: {refusal.detail} ('{kb.name}')."
 
 
@@ -1071,14 +1037,22 @@ async def _fetch_kb_document(
         if doc_uuid is None and id_prefix(document_id) is not None:
             # A well-formed prefix that starts no document in scope: the
             # document is gone or out of scope, not a malformed argument.
-            return None, None, (
-                f"Error: document `{str(document_id).strip()}` not found in the knowledge bases "
-                "in scope: no document id starts with it. Use list_knowledge_documents to get valid ids."
+            return (
+                None,
+                None,
+                (
+                    f"Error: document `{str(document_id).strip()}` not found in the knowledge bases "
+                    "in scope: no document id starts with it. Use list_knowledge_documents to get valid ids."
+                ),
             )
         if doc_uuid is None:
-            return None, None, (
-                f"Error: '{document_id}' is not a valid document id — expected a "
-                "UUID. Use list_knowledge_documents to get valid ids."
+            return (
+                None,
+                None,
+                (
+                    f"Error: '{document_id}' is not a valid document id — expected a "
+                    "UUID. Use list_knowledge_documents to get valid ids."
+                ),
             )
         result = await db.execute(
             sa_select(KnowledgeDocument).where(
@@ -1088,18 +1062,19 @@ async def _fetch_kb_document(
         )
         docs = list(result.scalars().all())
         if not docs:
-            return None, None, (
-                f"Error: no document with id {document_id} in the knowledge "
-                "base(s) available to this tool. Use list_knowledge_documents "
-                "to see what is there."
+            return (
+                None,
+                None,
+                (
+                    f"Error: no document with id {document_id} in the knowledge "
+                    "base(s) available to this tool. Use list_knowledge_documents "
+                    "to see what is there."
+                ),
             )
     else:
         key = str(title or "").strip()
         if not key:
-            return None, None, (
-                "Error: provide either 'document_id' or 'title' to identify the "
-                "document."
-            )
+            return None, None, ("Error: provide either 'document_id' or 'title' to identify the document.")
         for predicate in (
             KnowledgeDocument.filename == key,
             func.lower(KnowledgeDocument.filename) == key.lower(),
@@ -1122,38 +1097,31 @@ async def _fetch_kb_document(
                 .order_by(KnowledgeDocument.created_at.desc())
                 .limit(_DOC_TITLE_HINT_LIMIT)
             )
-            hints = [
-                f"'{name}' (id: {doc_id})" for name, doc_id in hint_result.all()
-            ]
+            hints = [f"'{name}' (id: {doc_id})" for name, doc_id in hint_result.all()]
             available = (
-                f" Available documents include: {'; '.join(hints)}."
-                if hints
-                else " There are no documents in scope."
+                f" Available documents include: {'; '.join(hints)}." if hints else " There are no documents in scope."
             )
-            return None, None, (
-                f"Error: no document titled '{key}' in the knowledge base(s) "
-                f"available to this tool.{available}"
+            return (
+                None,
+                None,
+                (f"Error: no document titled '{key}' in the knowledge base(s) available to this tool.{available}"),
             )
         if len(docs) > 1:
             listed = "; ".join(f"id: {d.id} (status: {d.status})" for d in docs)
-            return None, None, (
-                f"Error: '{key}' matches {len(docs)} documents — pass "
-                f"'document_id' to pick one: {listed}."
+            return (
+                None,
+                None,
+                (f"Error: '{key}' matches {len(docs)} documents — pass 'document_id' to pick one: {listed}."),
             )
 
     doc = docs[0]
-    kb_result = await db.execute(
-        sa_select(KnowledgeBase).where(KnowledgeBase.id == doc.knowledge_base_id)
-    )
+    kb_result = await db.execute(sa_select(KnowledgeBase).where(KnowledgeBase.id == doc.knowledge_base_id))
     kb = kb_result.scalar_one_or_none()
     if kb is None:
         # The KB row vanished between the document lookup and here (concurrent
         # delete). Treat it as not found rather than rendering a half-resolved
         # document with no home.
-        return None, None, (
-            f"Error: the knowledge base holding document {doc.id} no longer "
-            "exists."
-        )
+        return None, None, (f"Error: the knowledge base holding document {doc.id} no longer exists.")
     return doc, kb, None
 
 
@@ -1166,9 +1134,7 @@ def _extraction_warning(meta: object) -> str | None:
     return None
 
 
-def _format_document_metadata(
-    doc: KnowledgeDocument, kb: KnowledgeBase
-) -> list[str]:
+def _format_document_metadata(doc: KnowledgeDocument, kb: KnowledgeBase) -> list[str]:
     """Render the metadata block shared by the read and update tool outputs."""
     content_length = len(doc.content) if doc.content is not None else 0
     lines = [
@@ -1296,9 +1262,7 @@ def build_kb_document_read_tools(
             f"download marker [[FILE:{ref.file_id}]])"
         )
 
-    async def _offload_oversized_document(
-        doc: KnowledgeDocument, kb: KnowledgeBase, total: int
-    ) -> str | None:
+    async def _offload_oversized_document(doc: KnowledgeDocument, kb: KnowledgeBase, total: int) -> str | None:
         """Register an oversized document as a work item; return the handle text.
 
         Returns *None* when no work item could be created (no usable identity, or
@@ -1455,38 +1419,26 @@ def build_kb_document_read_tools(
                 if status:
                     wanted = str(status).strip().lower()
                     query = query.where(KnowledgeDocument.status == wanted)
-                    count_query = count_query.where(
-                        KnowledgeDocument.status == wanted
-                    )
+                    count_query = count_query.where(KnowledgeDocument.status == wanted)
                 total = (await read_db.execute(count_query)).scalar() or 0
-                result = await read_db.execute(
-                    query.order_by(KnowledgeDocument.created_at.desc()).limit(
-                        capped_limit
-                    )
-                )
+                result = await read_db.execute(query.order_by(KnowledgeDocument.created_at.desc()).limit(capped_limit))
                 rows = result.all()
                 if not rows:
-                    scoped = (
-                        "" if knowledge_base is None else f" in '{knowledge_base}'"
-                    )
+                    scoped = "" if knowledge_base is None else f" in '{knowledge_base}'"
                     filtered = "" if not status else f" with status '{status}'"
                     return f"No documents{scoped}{filtered}."
 
                 kb_names = {kb_id: name for kb_id, name in readable_kbs}
                 # Fall back to a lookup for any KB name not already in scope's
                 # tuple list (defensive — the scope is derived from it).
-                missing = {
-                    str(row[1]) for row in rows if str(row[1]) not in kb_names
-                }
+                missing = {str(row[1]) for row in rows if str(row[1]) not in kb_names}
                 if missing:
                     name_result = await read_db.execute(
                         sa_select(KnowledgeBase.id, KnowledgeBase.name).where(
                             KnowledgeBase.id.in_(_kb_uuids(list(missing)))
                         )
                     )
-                    kb_names.update(
-                        {str(row[0]): row[1] for row in name_result.all()}
-                    )
+                    kb_names.update({str(row[0]): row[1] for row in name_result.all()})
 
                 lines = [f"{len(rows)} of {total} document(s):"]
                 for (
@@ -1510,12 +1462,9 @@ def build_kb_document_read_tools(
                     )
                 if len(rows) < total:
                     lines.append(
-                        f"({total - len(rows)} more — raise 'limit' (max "
-                        f"{_DOC_LIST_MAX_LIMIT}) or filter by 'status'.)"
+                        f"({total - len(rows)} more — raise 'limit' (max {_DOC_LIST_MAX_LIMIT}) or filter by 'status'.)"
                     )
-                lines.append(
-                    "Read a document's full source with get_knowledge_document."
-                )
+                lines.append("Read a document's full source with get_knowledge_document.")
                 return "\n".join(lines)
         except Exception as e:
             logger.error(
@@ -1539,10 +1488,7 @@ def build_kb_document_read_tools(
         # "no stored source", and must round-trip as empty rather than
         # being reported as missing.
         if doc.content is None:
-            lines.append(
-                "Source: (this document has no stored text — it cannot "
-                "be read back verbatim)"
-            )
+            lines.append("Source: (this document has no stored text — it cannot be read back verbatim)")
             return lines
 
         total = len(doc.content)
@@ -1578,10 +1524,7 @@ def build_kb_document_read_tools(
         if start == 0 and end == total:
             lines.append(f"Source (complete, {total} characters):")
         else:
-            lines.append(
-                f"Source (characters {start}-{end} of {total}, verbatim "
-                "slice):"
-            )
+            lines.append(f"Source (characters {start}-{end} of {total}, verbatim slice):")
         lines.append(doc.content[start:end])
         if end < total:
             lines.append("")
@@ -1634,9 +1577,7 @@ def build_kb_document_read_tools(
             from app.core.database import async_session
 
             async with async_session() as read_db:
-                doc, kb, error = await _fetch_kb_document(
-                    read_db, scope, document_id=document_id, title=title
-                )
+                doc, kb, error = await _fetch_kb_document(read_db, scope, document_id=document_id, title=title)
                 if error or doc is None or kb is None:
                     return error or "Error: document not found."
 
@@ -1683,9 +1624,7 @@ def build_kb_document_read_tools(
             from app.core.database import async_session
 
             async with async_session() as read_db:
-                doc, kb, error = await _fetch_kb_document(
-                    read_db, scope, document_id=document_id, title=title
-                )
+                doc, kb, error = await _fetch_kb_document(read_db, scope, document_id=document_id, title=title)
                 if error or doc is None or kb is None:
                     return error or "Error: document not found."
                 lines = _format_document_metadata(doc, kb)
@@ -1709,15 +1648,17 @@ def build_kb_document_read_tools(
                 return "\n".join([*lines, "", f"Error: {exc}"])
             text = source[heading.start : heading.end]
             if len(text) > _DOC_WINDOW_MAX_CHARS:
-                return "\n".join([
-                    *lines,
-                    "",
-                    f"Section #{heading.index} '{heading.text}' is {len(text)} "
-                    f"characters, above the {_DOC_WINDOW_MAX_CHARS}-character "
-                    "read limit. Read one of its subsections (outline: true "
-                    f"lists them), or call again with offset={heading.start} "
-                    f"and max_chars to page through it.",
-                ])
+                return "\n".join(
+                    [
+                        *lines,
+                        "",
+                        f"Section #{heading.index} '{heading.text}' is {len(text)} "
+                        f"characters, above the {_DOC_WINDOW_MAX_CHARS}-character "
+                        "read limit. Read one of its subsections (outline: true "
+                        f"lists them), or call again with offset={heading.start} "
+                        f"and max_chars to page through it.",
+                    ]
+                )
             lines += [
                 "",
                 f"Section #{heading.index} '{heading.text}' (level {heading.level}, "
@@ -1743,16 +1684,12 @@ def build_kb_document_read_tools(
     list_properties: dict[str, object] = {
         "status": {
             "type": "string",
-            "description": (
-                "Only documents with this embedding status: 'ready', 'pending', "
-                "'processing' or 'error'."
-            ),
+            "description": ("Only documents with this embedding status: 'ready', 'pending', 'processing' or 'error'."),
         },
         "limit": {
             "type": "integer",
             "description": (
-                f"How many documents to return (default "
-                f"{_DOC_LIST_DEFAULT_LIMIT}, max {_DOC_LIST_MAX_LIMIT})."
+                f"How many documents to return (default {_DOC_LIST_DEFAULT_LIMIT}, max {_DOC_LIST_MAX_LIMIT})."
             ),
             "default": _DOC_LIST_DEFAULT_LIMIT,
         },
@@ -1786,8 +1723,7 @@ def build_kb_document_read_tools(
         "max_chars": {
             "type": "integer",
             "description": (
-                f"Characters to return in this call (default "
-                f"{_DOC_WINDOW_DEFAULT_CHARS}, max {_DOC_WINDOW_MAX_CHARS})."
+                f"Characters to return in this call (default {_DOC_WINDOW_DEFAULT_CHARS}, max {_DOC_WINDOW_MAX_CHARS})."
             ),
         },
         "outline": {
@@ -1888,8 +1824,7 @@ def build_kb_document_update_tool(
         ref = resolve_file_ref(file_context, file_id)
         if ref is None or file_context is None:
             return None, (
-                f"Error: no file '{file_id}' is attached to this conversation. "
-                f"{list_available_files(file_context)}"
+                f"Error: no file '{file_id}' is attached to this conversation. {list_available_files(file_context)}"
             )
         try:
             raw = await file_context.read_bytes(ref.file_id)
@@ -1919,10 +1854,7 @@ def build_kb_document_update_tool(
             )
             text = ""
         if not text or not text.strip():
-            return None, (
-                f"Error: '{ref.filename}' holds no text (a binary or empty "
-                "file). Nothing was changed."
-            )
+            return None, (f"Error: '{ref.filename}' holds no text (a binary or empty file). Nothing was changed.")
         return text, None
 
     def _new_source(
@@ -1969,13 +1901,17 @@ def build_kb_document_update_tool(
             and len(previous) >= _SHRINK_GUARD_MIN_CHARS
             and len(content) < len(previous) * _SHRINK_GUARD_RATIO
         ):
-            return None, "", (
-                f"Error: this replace would shrink the document from {len(previous)} "
-                f"to {len(content)} characters (more than "
-                f"{int((1 - _SHRINK_GUARD_RATIO) * 100)}% removed). Nothing was "
-                "changed. To change one part, use mode 'replace_section' or "
-                "'edit'; if the whole document really is meant to become this "
-                "short, call again with confirm_shrink=true."
+            return (
+                None,
+                "",
+                (
+                    f"Error: this replace would shrink the document from {len(previous)} "
+                    f"to {len(content)} characters (more than "
+                    f"{int((1 - _SHRINK_GUARD_RATIO) * 100)}% removed). Nothing was "
+                    "changed. To change one part, use mode 'replace_section' or "
+                    "'edit'; if the whole document really is meant to become this "
+                    "short, call again with confirm_shrink=true."
+                ),
             )
         return content, "", None
 
@@ -2000,8 +1936,7 @@ def build_kb_document_update_tool(
         normalized_mode = str(mode or "replace").strip().lower()
         if normalized_mode not in VALID_DOCUMENT_UPDATE_MODES:
             return (
-                f"Error: '{mode}' is not a valid mode. Use "
-                f"{', '.join(repr(m) for m in VALID_DOCUMENT_UPDATE_MODES)}."
+                f"Error: '{mode}' is not a valid mode. Use {', '.join(repr(m) for m in VALID_DOCUMENT_UPDATE_MODES)}."
             )
         if normalized_mode in _SECTION_MODES and section in (None, ""):
             return (
@@ -2011,10 +1946,7 @@ def build_kb_document_update_tool(
             )
         if normalized_mode == "edit":
             if not edits:
-                return (
-                    "Error: mode 'edit' needs 'edits', a list of {find, replace, "
-                    "replace_all?} operations."
-                )
+                return "Error: mode 'edit' needs 'edits', a list of {find, replace, replace_all?} operations."
             content = ""
         elif file_id:
             if content:
@@ -2066,9 +1998,7 @@ def build_kb_document_update_tool(
 
             async with async_session() as write_db:
                 stage = "looking the document up"
-                doc, kb, error = await _fetch_kb_document(
-                    write_db, scope, document_id=document_id, title=title
-                )
+                doc, kb, error = await _fetch_kb_document(write_db, scope, document_id=document_id, title=title)
                 if error or doc is None or kb is None:
                     return error or "Error: document not found."
 
@@ -2089,10 +2019,7 @@ def build_kb_document_update_tool(
                 if mode_error is not None or new_source is None:
                     return mode_error or "Error: nothing to write."
                 if "\x00" in new_source:
-                    return (
-                        "Error: the result contains NUL bytes and cannot be "
-                        "stored as text. Nothing was changed."
-                    )
+                    return "Error: the result contains NUL bytes and cannot be stored as text. Nothing was changed."
                 new_content = new_source
                 new_length = len(new_content)
                 if not has_embeddable_text(new_content):
@@ -2126,9 +2053,7 @@ def build_kb_document_update_tool(
                 await apply_document_write_timeout(write_db)
                 await reset_changed_document(write_db, doc, kb=kb)
                 doc.content = new_content
-                doc.content_hash = hashlib.sha256(
-                    new_content.encode()
-                ).hexdigest()
+                doc.content_hash = hashlib.sha256(new_content.encode()).hexdigest()
                 await bump_kb_revision(write_db, kb.id)
 
                 await log_kb_activity(
@@ -2136,8 +2061,7 @@ def build_kb_document_update_tool(
                     kb.id,
                     "document_updated",
                     details=(
-                        f"Agent updated document '{doc.filename}' "
-                        f"({normalized_mode}, {len(new_content)} characters)"
+                        f"Agent updated document '{doc.filename}' ({normalized_mode}, {len(new_content)} characters)"
                     ),
                     source_type=doc.source_type,
                     document_count=1,
@@ -2206,10 +2130,7 @@ def build_kb_document_update_tool(
         knowledge_base: str | None = None,
     ) -> str:
         if not document_id and not title:
-            return (
-                "Error: provide either 'document_id' (preferred) or 'title' to "
-                "identify the document to delete."
-            )
+            return "Error: provide either 'document_id' (preferred) or 'title' to identify the document to delete."
         scope = resolver.resolve_scope(knowledge_base)
         if scope is None:
             return (
@@ -2229,9 +2150,7 @@ def build_kb_document_update_tool(
             )
 
             async with async_session() as write_db:
-                doc, kb, error = await _fetch_kb_document(
-                    write_db, scope, document_id=document_id, title=title
-                )
+                doc, kb, error = await _fetch_kb_document(write_db, scope, document_id=document_id, title=title)
                 if error or doc is None or kb is None:
                     return error or "Error: document not found."
                 # The write gate store_knowledge and update_knowledge_document
@@ -2270,10 +2189,7 @@ def build_kb_document_update_tool(
                 format_exception_message(e),
                 exc_info=True,
             )
-            return (
-                "Error: delete_knowledge_document failed "
-                f"({type(e).__name__}). Nothing was deleted; retry once."
-            )
+            return f"Error: delete_knowledge_document failed ({type(e).__name__}). Nothing was deleted; retry once."
         return (
             f"Deleted '{doc_filename}' (id: {doc_id_str}) from knowledge base "
             f"'{kb_name}', with its {doc_chunks} indexed chunk(s)."
@@ -2438,8 +2354,7 @@ def format_knowledge_base_prompt(
     if read_kbs:
         read_names = ", ".join(name for _, name in read_kbs)
         lines.append(
-            f"Readable (`search_knowledge` for fragments, "
-            f"`get_knowledge_document` for a whole document): {read_names}."
+            f"Readable (`search_knowledge` for fragments, `get_knowledge_document` for a whole document): {read_names}."
         )
     if write_kbs:
         write_names = ", ".join(name for _, name in write_kbs)

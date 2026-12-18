@@ -33,7 +33,10 @@ async def test_the_counts_route_answers_the_service_rows(monkeypatch: pytest.Mon
 
     async def _count(_db: Any, **kwargs: Any) -> tuple[int, list[dict[str, Any]]]:
         seen.update(kwargs)
-        return 5, [{"lens": "outside", "state": "new", "count": 3}, {"lens": "inside", "state": "confirmed", "count": 2}]
+        return 5, [
+            {"lens": "outside", "state": "new", "count": 3},
+            {"lens": "inside", "state": "confirmed", "count": 2},
+        ]
 
     monkeypatch.setattr(route, "_require_xtm_one", lambda: None)
     monkeypatch.setattr(route, "get_primary", _org)

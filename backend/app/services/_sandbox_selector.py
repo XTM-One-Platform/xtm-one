@@ -376,7 +376,9 @@ def _pod_image_key(info: object, keys_by_image: dict[str, str]) -> str:
     return keys_by_image.get(str(image or ""), "other")
 
 
-async def sandbox_pool_state(image_key: str | None = None, *, manager: object = None) -> dict[str, dict[str, int]] | None:
+async def sandbox_pool_state(
+    image_key: str | None = None, *, manager: object = None
+) -> dict[str, dict[str, int]] | None:
     """The OpenSandbox pods per image key: ``{key: {"ready", "creating", "pulling", "other"}}``.
 
     Read from the server's sandbox list (``SandboxManager.list_sandbox_infos``),
@@ -487,8 +489,7 @@ async def _probe_opensandbox_available() -> bool:
         if _opensandbox_available is True:
             return True
         if _opensandbox_available is False and (
-            time.monotonic() - _opensandbox_probe_failed_at
-            < _OPENSANDBOX_PROBE_RETRY_INTERVAL
+            time.monotonic() - _opensandbox_probe_failed_at < _OPENSANDBOX_PROBE_RETRY_INTERVAL
         ):
             return False
         return None
@@ -564,7 +565,8 @@ def _build_opensandbox_config() -> ConnectionConfig:
 async def _create_opensandbox(
     *,
     image_key: str,
-    pool_key: str | None = None,  # unused by any call site today; kept for a future decoupled-pool-naming deployment (see docstring)
+    pool_key: str
+    | None = None,  # unused by any call site today; kept for a future decoupled-pool-naming deployment (see docstring)
     timeout_seconds: int,
     kind_label: str,
     usage_type: str,
@@ -656,9 +658,7 @@ async def _create_opensandbox(
     pooled = bool(pool_name)
 
     if image is None:
-        exc = RuntimeError(
-            f"No OpenSandbox image configured for key {image_key!r} — check OPENSANDBOX_IMAGES."
-        )
+        exc = RuntimeError(f"No OpenSandbox image configured for key {image_key!r} — check OPENSANDBOX_IMAGES.")
         await _fail(
             exc,
             "Cannot create %s sandbox: no image configured for key %r (OPENSANDBOX_IMAGES): %s",
@@ -746,9 +746,7 @@ async def _create_opensandbox(
                     )
                     await asyncio.sleep(_create_retry_delay(timeouts))
                     continue
-                await _fail(
-                    exc, "OpenSandbox timed out creating %s sandbox (image=%s): %s", kind_label, image, exc
-                )
+                await _fail(exc, "OpenSandbox timed out creating %s sandbox (image=%s): %s", kind_label, image, exc)
                 raise SandboxUnavailableError(
                     _create_timeout_message(
                         image_key,
@@ -763,8 +761,7 @@ async def _create_opensandbox(
             if sidecar and attempt < _EGRESS_SIDECAR_RETRIES:
                 attempt += 1
                 logger.warning(
-                    "OpenSandbox egress sidecar failed to start for %s sandbox (image=%s); "
-                    "retrying (%d/%d): %s",
+                    "OpenSandbox egress sidecar failed to start for %s sandbox (image=%s); retrying (%d/%d): %s",
                     kind_label,
                     image,
                     attempt,
@@ -774,9 +771,7 @@ async def _create_opensandbox(
                 delay = _EGRESS_SIDECAR_RETRY_DELAY_SECONDS * random.uniform(1.0, 2.0)  # noqa: S311 - jitter
                 await asyncio.sleep(delay)
                 continue
-            await _fail(
-                exc, "OpenSandbox failed to create %s sandbox (image=%s): %s", kind_label, image, exc
-            )
+            await _fail(exc, "OpenSandbox failed to create %s sandbox (image=%s): %s", kind_label, image, exc)
             if sidecar:
                 raise SandboxUnavailableError(
                     "the sandbox infrastructure could not start its network-isolation "
@@ -789,7 +784,5 @@ async def _create_opensandbox(
             raise
         except Exception as exc:
             _observe_create(image_key, "error", pooled, time.monotonic() - attempt_started)
-            await _fail(
-                exc, "Unexpected error creating %s sandbox (image=%s): %s", kind_label, image, exc
-            )
+            await _fail(exc, "Unexpected error creating %s sandbox (image=%s): %s", kind_label, image, exc)
             raise

@@ -451,11 +451,7 @@ async def _delete_system_knowledge_bases(db: AsyncSession, agent: Agent) -> None
     # under the delete lock.
     cancel_document_jobs_after_commit(
         db,
-        (
-            await db.execute(
-                select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id.in_(system_kb_ids))
-            )
-        )
+        (await db.execute(select(KnowledgeDocument.id).where(KnowledgeDocument.knowledge_base_id.in_(system_kb_ids))))
         .scalars()
         .all(),
     )

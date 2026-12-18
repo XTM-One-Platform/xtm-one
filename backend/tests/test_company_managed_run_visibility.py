@@ -52,9 +52,7 @@ async def test_company_run_broadcasts_once_even_via_external_channel(monkeypatch
     monkeypatch.setattr(notify, "_notify_web", web)
 
     run = _notify_run(is_company_managed=True)
-    assignment = SimpleNamespace(
-        name="Nightly digest", trigger_config={"notify_via": "teams"}
-    )
+    assignment = SimpleNamespace(name="Nightly digest", trigger_config={"notify_via": "teams"})
     agent = SimpleNamespace(name="CTEM Assistant")
 
     await notify.deliver_notification(AsyncMock(), run, assignment, agent)
@@ -91,9 +89,7 @@ async def test_personal_run_via_external_channel_no_company_broadcast(monkeypatc
     monkeypatch.setattr(notify, "_notify_web", web)
 
     run = _notify_run(is_company_managed=False)
-    assignment = SimpleNamespace(
-        name="Digest", trigger_config={"notify_via": "teams"}
-    )
+    assignment = SimpleNamespace(name="Digest", trigger_config={"notify_via": "teams"})
     agent = SimpleNamespace(name="Agent")
 
     await notify.deliver_notification(AsyncMock(), run, assignment, agent)

@@ -32,9 +32,7 @@ pytestmark = pytest.mark.integration
 
 @asynccontextmanager
 async def _temp_database() -> AsyncIterator[async_sessionmaker]:
-    async with scratch_database(
-        "usercred", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False
-    ) as db:
+    async with scratch_database("usercred", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False) as db:
         yield db.sessions
 
 

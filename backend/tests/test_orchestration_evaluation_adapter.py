@@ -47,15 +47,9 @@ async def test_evaluation_adapter_failure_recovers_stranded_headlines(monkeypatc
         recover_calls.append(evaluation_id)
 
     monkeypatch.setattr(evaluation_engine, "execute_evaluation", _fake_execute)
-    monkeypatch.setattr(
-        orchestration_adapters_evaluation, "_fail_active_runs", _fake_fail_active_runs
-    )
-    monkeypatch.setattr(
-        orchestration_adapters_evaluation, "_recover_stranded_headlines", _fake_recover
-    )
-    monkeypatch.setattr(
-        orchestration_adapters_evaluation, "_flush_langfuse", lambda *_a, **_k: _noop_awaitable()
-    )
+    monkeypatch.setattr(orchestration_adapters_evaluation, "_fail_active_runs", _fake_fail_active_runs)
+    monkeypatch.setattr(orchestration_adapters_evaluation, "_recover_stranded_headlines", _fake_recover)
+    monkeypatch.setattr(orchestration_adapters_evaluation, "_flush_langfuse", lambda *_a, **_k: _noop_awaitable())
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
     execution = SimpleNamespace(
         id=uuid.uuid4(),
@@ -83,12 +77,8 @@ async def test_evaluation_adapter_dead_letter_recovers_stranded_headlines(monkey
     async def _fake_recover(evaluation_id):
         recover_calls.append(evaluation_id)
 
-    monkeypatch.setattr(
-        orchestration_adapters_evaluation, "_fail_active_runs", _fake_fail_active_runs
-    )
-    monkeypatch.setattr(
-        orchestration_adapters_evaluation, "_recover_stranded_headlines", _fake_recover
-    )
+    monkeypatch.setattr(orchestration_adapters_evaluation, "_fail_active_runs", _fake_fail_active_runs)
+    monkeypatch.setattr(orchestration_adapters_evaluation, "_recover_stranded_headlines", _fake_recover)
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
     execution = SimpleNamespace(
         id=uuid.uuid4(),
@@ -119,9 +109,7 @@ async def test_recover_stranded_headlines_swallows_errors_and_logs_a_warning(mon
         await evaluation_adapter_mod._recover_stranded_headlines(broken_id)
 
     assert any(
-        r.levelname == "WARNING"
-        and "Stranded-headline recovery failed" in r.message
-        and broken_id in r.message
+        r.levelname == "WARNING" and "Stranded-headline recovery failed" in r.message and broken_id in r.message
         for r in caplog.records
     )
 
@@ -170,16 +158,10 @@ async def test_rescore_runs_dispatches_the_whole_payload_and_flushes_langfuse(mo
     async def _fake_rescore_with_own_session(run_id, **_kwargs):
         dispatched.append(run_id)
 
-    monkeypatch.setattr(
-        evaluation_engine, "_rescore_run_with_own_session", _fake_rescore_with_own_session
-    )
+    monkeypatch.setattr(evaluation_engine, "_rescore_run_with_own_session", _fake_rescore_with_own_session)
     # Non-UUID fake run ids: the DB-truth gate is stubbed rather than parsed.
-    monkeypatch.setattr(
-        evaluation_engine, "_batch_has_a_completed_run", AsyncMock(return_value=True)
-    )
-    monkeypatch.setattr(
-        evaluation_engine, "_recompute_shared_performance_basis", AsyncMock()
-    )
+    monkeypatch.setattr(evaluation_engine, "_batch_has_a_completed_run", AsyncMock(return_value=True))
+    monkeypatch.setattr(evaluation_engine, "_recompute_shared_performance_basis", AsyncMock())
 
     run_ids = ["run-1", "run-2", "run-3"]
     execution = SimpleNamespace(
@@ -194,9 +176,7 @@ async def test_rescore_runs_dispatches_the_whole_payload_and_flushes_langfuse(mo
         # value must not filter the dispatch either.
         adapter_state='["run-1"]',
     )
-    ok = await EvaluationAdapter().execute(
-        AdapterContext(db=_FakeDb(), worker_id="w2"), execution
-    )
+    ok = await EvaluationAdapter().execute(AdapterContext(db=_FakeDb(), worker_id="w2"), execution)
     assert ok.kind == "completed"
     assert dispatched == run_ids
     assert len(flushes) == 1
@@ -212,9 +192,7 @@ async def test_rescore_runs_dispatches_the_whole_payload_and_flushes_langfuse(mo
     monkeypatch.setattr(adapter_mod, "_fail_rescore_runs", _fake_fail)
     monkeypatch.setattr(evaluation_engine, "execute_rescore_runs", _boom)
 
-    ko = await EvaluationAdapter().execute(
-        AdapterContext(db=_FakeDb(), worker_id="w3"), execution
-    )
+    ko = await EvaluationAdapter().execute(AdapterContext(db=_FakeDb(), worker_id="w3"), execution)
     assert ko.kind == "failed"
     assert ko.retryable is False
     assert failed_runs == run_ids
@@ -243,9 +221,7 @@ async def test_rescore_runs_shared_performance_recompute_failure_is_retryable(
     monkeypatch.setattr(adapter_mod, "_fail_rescore_runs", _fake_fail)
 
     async def _boom(_run_ids, **_kw):
-        raise evaluation_engine.SharedPerformanceRecomputeError(
-            "transient DB error during the shared pass"
-        )
+        raise evaluation_engine.SharedPerformanceRecomputeError("transient DB error during the shared pass")
 
     monkeypatch.setattr(evaluation_engine, "execute_rescore_runs", _boom)
 
@@ -259,15 +235,10 @@ async def test_rescore_runs_shared_performance_recompute_failure_is_retryable(
         },
         adapter_state=None,
     )
-    result = await EvaluationAdapter().execute(
-        AdapterContext(db=_FakeDb(), worker_id="w4"), execution
-    )
+    result = await EvaluationAdapter().execute(AdapterContext(db=_FakeDb(), worker_id="w4"), execution)
     assert result.kind == "failed"
     assert result.retryable is True
-    assert failed_runs == [], (
-        "no run can still be \"running\" at this point, so "
-        "_fail_rescore_runs must not be invoked"
-    )
+    assert failed_runs == [], 'no run can still be "running" at this point, so _fail_rescore_runs must not be invoked'
 
 
 @pytest.mark.asyncio
@@ -394,9 +365,7 @@ def _rescore_cancel_harness(monkeypatch, execute_rescore_runs_impl):
         terminal_writes.append("_fail_rescore_runs")
 
     monkeypatch.setattr(engine, "get_execution", _get_execution)
-    monkeypatch.setattr(
-        reconciler, "async_session", lambda: _CancelSessionCtx(_FakeDb())
-    )
+    monkeypatch.setattr(reconciler, "async_session", lambda: _CancelSessionCtx(_FakeDb()))
     monkeypatch.setattr(reconciler, "get_adapter", lambda _n: EvaluationAdapter())
     monkeypatch.setattr(ee, "execute_rescore_runs", execute_rescore_runs_impl)
     monkeypatch.setattr(adapter_mod, "_fail_rescore_runs", _no_fail_rescore)
@@ -438,9 +407,7 @@ def _cancel_harness(monkeypatch, execute_evaluation_impl):
         return execution
 
     monkeypatch.setattr(engine, "get_execution", _get_execution)
-    monkeypatch.setattr(
-        reconciler, "async_session", lambda: _CancelSessionCtx(_FakeDb())
-    )
+    monkeypatch.setattr(reconciler, "async_session", lambda: _CancelSessionCtx(_FakeDb()))
     monkeypatch.setattr(reconciler, "get_adapter", lambda _n: EvaluationAdapter())
     monkeypatch.setattr(ee, "execute_evaluation", execute_evaluation_impl)
     return terminal_writes, execution
@@ -454,9 +421,7 @@ _CANCEL_HARNESSES = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", list(_CANCEL_HARNESSES))
-async def test_a_lost_lease_raises_lease_lost_and_writes_no_terminal_state(
-    monkeypatch, kind
-):
+async def test_a_lost_lease_raises_lease_lost_and_writes_no_terminal_state(monkeypatch, kind):
     """The adapter turns a cancellation with its event set into ``LeaseLostError``.
 
     Raised from ``execute`` itself, on both branches: ``_do_execute``'s own
@@ -490,16 +455,12 @@ async def test_a_lost_lease_raises_lease_lost_and_writes_no_terminal_state(
         stop_on_lease_loss=reconciler._stops_on_lease_loss("evaluation"),
     )
 
-    assert terminal_writes == [], (
-        f"the {kind} path wrote {terminal_writes} on a row it no longer owns"
-    )
+    assert terminal_writes == [], f"the {kind} path wrote {terminal_writes} on a row it no longer owns"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", list(_CANCEL_HARNESSES))
-async def test_a_shutdown_cancellation_is_not_reported_as_a_lost_lease(
-    monkeypatch, kind
-):
+async def test_a_shutdown_cancellation_is_not_reported_as_a_lost_lease(monkeypatch, kind):
     """With the event UNSET a cancellation is a worker shutdown and propagates.
 
     Classifying every ``CancelledError`` as a lease loss would silence a real
@@ -522,9 +483,7 @@ async def test_a_shutdown_cancellation_is_not_reported_as_a_lost_lease(
             stop_on_lease_loss=reconciler._stops_on_lease_loss("evaluation"),
         )
 
-    assert terminal_writes == [], (
-        f"a genuine shutdown wrote {terminal_writes} instead of propagating"
-    )
+    assert terminal_writes == [], f"a genuine shutdown wrote {terminal_writes} instead of propagating"
 
 
 @pytest.mark.asyncio
@@ -535,9 +494,7 @@ async def test_a_shutdown_cancellation_is_not_reported_as_a_lost_lease(
         pytest.param(2, None, id="concurrent"),
     ],
 )
-async def test_a_lease_loss_writes_no_terminal_state_end_to_end(
-    monkeypatch, max_concurrent, expected_entered
-):
+async def test_a_lease_loss_writes_no_terminal_state_end_to_end(monkeypatch, max_concurrent, expected_entered):
     """The seam no helper-level test can see.
 
     Drives the REAL wiring: fired event -> ``_gather_runs_bounded`` cancels ->
@@ -558,12 +515,8 @@ async def test_a_lease_loss_writes_no_terminal_state_end_to_end(
         cancel_event.set()
         await asyncio.sleep(1)
 
-    async def _impl(
-        _db, _evaluation_id, _trigger, _execution_id, cancel_event=None, **_kw
-    ):
-        await ee._gather_runs_bounded(
-            ["r0", "r1", "r2"], max_concurrent, _runner, cancel_event=cancel_event
-        )
+    async def _impl(_db, _evaluation_id, _trigger, _execution_id, cancel_event=None, **_kw):
+        await ee._gather_runs_bounded(["r0", "r1", "r2"], max_concurrent, _runner, cancel_event=cancel_event)
 
     terminal_writes, execution = _cancel_harness(monkeypatch, _impl)
     await reconciler._do_execute(
@@ -575,9 +528,7 @@ async def test_a_lease_loss_writes_no_terminal_state_end_to_end(
     )
 
     if expected_entered is not None:
-        assert entered == expected_entered, (
-            f"the loop did not stop after the lease moved: {entered}"
-        )
+        assert entered == expected_entered, f"the loop did not stop after the lease moved: {entered}"
     assert terminal_writes == [], (
         f"the abandoned worker wrote {terminal_writes} on a row it no longer "
         "owns — a lease loss must reach _do_execute's LeaseLostError handler, "
@@ -608,9 +559,7 @@ def _periodic_harness(monkeypatch, *, failing: str):
         _janitor.__name__ = name
         return _janitor
 
-    monkeypatch.setattr(
-        cont, "timeout_waiting_episodes", _make("timeout_waiting_episodes")
-    )
+    monkeypatch.setattr(cont, "timeout_waiting_episodes", _make("timeout_waiting_episodes"))
     monkeypatch.setattr(cont, "sweep_stranded_runs", _make("sweep_stranded_runs"))
     return ran
 
@@ -619,15 +568,11 @@ def _periodic_harness(monkeypatch, *, failing: str):
 @pytest.mark.parametrize(
     ("failing", "still_ran"),
     [
-        pytest.param(
-            "timeout_waiting_episodes", "sweep_stranded_runs", id="callback-janitor-fails"
-        ),
+        pytest.param("timeout_waiting_episodes", "sweep_stranded_runs", id="callback-janitor-fails"),
         pytest.param("sweep_stranded_runs", "timeout_waiting_episodes", id="sweep-fails"),
     ],
 )
-async def test_one_failing_janitor_neither_stops_the_other_nor_escapes(
-    monkeypatch, failing, still_ran
-):
+async def test_one_failing_janitor_neither_stops_the_other_nor_escapes(monkeypatch, failing, still_ran):
     """The two janitors are independent.
 
     ``timeout_waiting_episodes`` runs first: if its failure skipped the sweep, a
@@ -676,17 +621,12 @@ async def test_periodic_does_not_leave_a_janitors_run_locks_held(monkeypatch):
     db = _FakeDb(open_transaction=True)
     await EvaluationAdapter().periodic(AdapterContext(db=db, worker_id="w1"))
 
-    assert ran == ["timeout_waiting_episodes", "sweep_stranded_runs"], (
-        f"both janitors must still run: {ran}"
-    )
+    assert ran == ["timeout_waiting_episodes", "sweep_stranded_runs"], f"both janitors must still run: {ran}"
     assert db.rollbacks >= 1, (
         "periodic returned with a transaction still open — a janitor's run "
         "locks outlive the hook and block the live engine"
     )
-    assert not db.in_transaction(), (
-        "periodic left the session in a transaction it neither committed nor "
-        "rolled back"
-    )
+    assert not db.in_transaction(), "periodic left the session in a transaction it neither committed nor rolled back"
 
 
 # ── EvaluationAdapter: repairing the basis a dead-lettered rescore skipped ───
@@ -699,9 +639,7 @@ async def test_periodic_does_not_leave_a_janitors_run_locks_held(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_basis_repair_is_logged_and_never_escapes_the_dead_letter_hook(
-    monkeypatch, caplog
-):
+async def test_a_failed_basis_repair_is_logged_and_never_escapes_the_dead_letter_hook(monkeypatch, caplog):
     """The repair is a best-effort second chance after the run cleanup.
 
     A dead letter means the original fault may still be live, so the repair is
@@ -723,9 +661,7 @@ async def test_a_failed_basis_repair_is_logged_and_never_escapes_the_dead_letter
         raise TimeoutError()  # str() == ""
 
     monkeypatch.setattr(adapter_mod, "_fail_rescore_runs", _fake_fail)
-    monkeypatch.setattr(
-        "app.services.evaluation_engine._recompute_shared_performance_basis", _timeout
-    )
+    monkeypatch.setattr("app.services.evaluation_engine._recompute_shared_performance_basis", _timeout)
     ctx = AdapterContext(db=_FakeDb(), worker_id="w1")
     execution = SimpleNamespace(
         id=uuid.uuid4(),
@@ -740,10 +676,7 @@ async def test_a_failed_basis_repair_is_logged_and_never_escapes_the_dead_letter
     with caplog.at_level(logging.WARNING):
         await EvaluationAdapter().on_dead_letter(ctx, execution)
 
-    assert failed == [["r1"]], (
-        "the run cleanup that had already succeeded was lost when the repair "
-        "after it failed"
-    )
+    assert failed == [["r1"]], "the run cleanup that had already succeeded was lost when the repair after it failed"
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     repair_lines = [m for m in warnings if "repair the shared performance basis" in m]
     assert repair_lines, "the failed repair logged nothing at all"
@@ -755,12 +688,7 @@ async def test_a_failed_basis_repair_is_logged_and_never_escapes_the_dead_letter
 
     # The message names the exception; only the traceback says where it came
     # from, and this repair swallows everything so there is no other record.
-    record = next(
-        r
-        for r in caplog.records
-        if "repair the shared performance basis" in r.getMessage()
-    )
+    record = next(r for r in caplog.records if "repair the shared performance basis" in r.getMessage())
     assert record.exc_info is not None, (
-        "the failed repair logged no traceback, so a run of these has a name "
-        "and no origin"
+        "the failed repair logged no traceback, so a run of these has a name and no origin"
     )

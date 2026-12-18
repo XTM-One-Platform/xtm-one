@@ -211,7 +211,17 @@ def _helper_namespace() -> dict:
     ],
 )
 def test_a_directory_pattern_ignores_every_path_under_it(path, ignored):
-    patterns = [".xtm/", "*/.xtm/", "__pycache__/", "*/__pycache__/", "*.pyc", ".venv/", "*/.venv/", "node_modules/", "*/node_modules/"]
+    patterns = [
+        ".xtm/",
+        "*/.xtm/",
+        "__pycache__/",
+        "*/__pycache__/",
+        "*.pyc",
+        ".venv/",
+        "*/.venv/",
+        "node_modules/",
+        "*/node_modules/",
+    ]
     assert _helper_namespace()["_ignored"](path, patterns) is ignored
 
 

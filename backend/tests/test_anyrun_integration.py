@@ -324,10 +324,7 @@ async def test_iocs_filter_by_reputation(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_iocs_output_is_capped(monkeypatch):
-    payload = [
-        {"category": "url", "ioc": f"http://x{i}.example", "reputation": 2}
-        for i in range(150)
-    ]
+    payload = [{"category": "url", "ioc": f"http://x{i}.example", "reputation": 2} for i in range(150)]
     _capture(monkeypatch, payload)
     handlers, _ = _build()
     result = await handlers["get_anyrun_analysis_iocs"](task_uuid=_UUID, reputation="all")
@@ -344,9 +341,7 @@ async def test_iocs_rejects_bad_reputation(monkeypatch):
 
     monkeypatch.setattr(anyrun, "safe_request", _must_not_call)
     handlers, _ = _build()
-    assert "Error" in await handlers["get_anyrun_analysis_iocs"](
-        task_uuid=_UUID, reputation="bogus"
-    )
+    assert "Error" in await handlers["get_anyrun_analysis_iocs"](task_uuid=_UUID, reputation="bogus")
 
 
 # ---------------------------------------------------------------------------
@@ -370,9 +365,7 @@ async def test_submit_file_sends_multipart_with_lowercase_booleans(monkeypatch):
     captured = _capture(monkeypatch, {"data": {"taskid": _UUID}})
     handlers, _ = _build()
     ctx = _FakeFileContext("f-1", b"MZbytes", "invoice.exe", "application/x-msdownload")
-    result = await handlers["submit_anyrun_file_analysis"](
-        file_id="f-1", file_context=ctx
-    )
+    result = await handlers["submit_anyrun_file_analysis"](file_id="f-1", file_context=ctx)
 
     assert captured["method"] == "post"
     assert captured["url"].endswith("/analysis")
@@ -417,12 +410,8 @@ async def test_submit_file_rejects_unknown_file(monkeypatch):
     monkeypatch.setattr(anyrun, "safe_request", _must_not_call)
     handlers, _ = _build()
     ctx = _FakeFileContext("f-1", b"x", "a.bin", "application/octet-stream")
-    assert "Error" in await handlers["submit_anyrun_file_analysis"](
-        file_id="nope", file_context=ctx
-    )
-    assert "Error" in await handlers["submit_anyrun_file_analysis"](
-        file_id="f-1", file_context=None
-    )
+    assert "Error" in await handlers["submit_anyrun_file_analysis"](file_id="nope", file_context=ctx)
+    assert "Error" in await handlers["submit_anyrun_file_analysis"](file_id="f-1", file_context=None)
 
 
 # ---------------------------------------------------------------------------

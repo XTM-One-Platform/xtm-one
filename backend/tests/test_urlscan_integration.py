@@ -191,9 +191,7 @@ _SEARCH_PAYLOAD = {
 async def test_search_builds_query_and_paginates(monkeypatch):
     captured = _capture(monkeypatch, _SEARCH_PAYLOAD)
     handlers, _ = _build()
-    result = await handlers["search_urlscan_scans"](
-        query="domain:example.net AND date:>now-7d", size=20
-    )
+    result = await handlers["search_urlscan_scans"](query="domain:example.net AND date:>now-7d", size=20)
 
     assert captured["url"].endswith("/api/v1/search/")
     assert captured["headers"]["API-Key"] == _TOKEN
@@ -265,9 +263,7 @@ async def test_submit_validates_input_before_any_request(monkeypatch):
     assert "Error" in await submit(url="")
     assert "scheme" in await submit(url="ftp://example.com/file")
     assert "visibility" in await submit(url="https://example.com", visibility="secret")
-    assert "10 tags" in await submit(
-        url="https://example.com", tags=[f"t{i}" for i in range(11)]
-    )
+    assert "10 tags" in await submit(url="https://example.com", tags=[f"t{i}" for i in range(11)])
     assert "country" in await submit(url="https://example.com", country="Germany")
 
 
@@ -423,9 +419,7 @@ async def test_similar_scans_explains_missing_pro_entitlement(monkeypatch):
 async def test_similar_scans_targets_pro_endpoint(monkeypatch):
     captured = _capture(monkeypatch, {"results": [], "total": 0})
     handlers, _ = _build()
-    result = await handlers["find_urlscan_similar_scans"](
-        scan_id=_UUID, query="date:>now-30d"
-    )
+    result = await handlers["find_urlscan_similar_scans"](scan_id=_UUID, query="date:>now-30d")
     assert captured["url"].endswith(f"/api/v1/pro/result/{_UUID}/similar/")
     assert captured["params"]["q"] == "date:>now-30d"
     assert "No structurally similar scans" in result

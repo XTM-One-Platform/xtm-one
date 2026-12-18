@@ -124,16 +124,10 @@ def decision_provider_types() -> list[str]:
     """Provider types whose class serves decision models."""
     from app.llm.router import PROVIDER_MAP
 
-    return sorted(
-        name
-        for name, cls in PROVIDER_MAP.items()
-        if getattr(cls, "decisions_api", None)
-    )
+    return sorted(name for name, cls in PROVIDER_MAP.items() if getattr(cls, "decisions_api", None))
 
 
-async def _pinned_config(
-    db: AsyncSession, provider_id: uuid.UUID, user_id: str | None
-) -> LLMProviderConfig:
+async def _pinned_config(db: AsyncSession, provider_id: uuid.UUID, user_id: str | None) -> LLMProviderConfig:
     from app.llm.provider_access import provider_id_usable_by
     from app.models.llm_config import LLMProviderConfig
 
@@ -141,9 +135,7 @@ async def _pinned_config(
     if config is None:
         raise ClassifierError("The LLM provider picked on this node no longer exists.")
     if not await provider_id_usable_by(db, config.id, user_id):
-        raise ClassifierError(
-            "The LLM provider picked on this node is not available to you."
-        )
+        raise ClassifierError("The LLM provider picked on this node is not available to you.")
     if config.provider not in decision_provider_types():
         raise ClassifierError(
             "The LLM provider picked on this node does not serve decision "
@@ -194,9 +186,7 @@ def _label(config: LLMProviderConfig) -> str:
     return config_identity(config)[1] or config.provider
 
 
-async def _platform_choice(
-    db: AsyncSession, configs: list[LLMProviderConfig], model: str
-) -> LLMProviderConfig | None:
+async def _platform_choice(db: AsyncSession, configs: list[LLMProviderConfig], model: str) -> LLMProviderConfig | None:
     """The candidate the platform's Decision Model setting names for *model*: the administrator's own choice."""
     from app.services.flow_llm import decision_model
 
@@ -300,9 +290,7 @@ async def decision_context_window(
     An unresolved provider is left to :func:`classify`, which reports it.
     """
     try:
-        provider = await resolve_decision_provider(
-            db, provider_id=provider_id, model=model, user_id=user_id
-        )
+        provider = await resolve_decision_provider(db, provider_id=provider_id, model=model, user_id=user_id)
     except ClassifierError:
         return None
     return await provider.decision_context_window(model)
@@ -315,9 +303,7 @@ def parse_provider_id(value: object) -> uuid.UUID | None:
     try:
         return uuid.UUID(value.strip())
     except ValueError:
-        raise ClassifierError(
-            "The LLM provider picked on this node is not a valid id."
-        ) from None
+        raise ClassifierError("The LLM provider picked on this node is not a valid id.") from None
 
 
 async def classify(
@@ -342,9 +328,7 @@ async def classify(
     from app.services.langfuse_tracing import traced_generation
 
     try:
-        provider = await resolve_decision_provider(
-            db, provider_id=provider_id, model=model, user_id=user_id
-        )
+        provider = await resolve_decision_provider(db, provider_id=provider_id, model=model, user_id=user_id)
         async with traced_generation(
             name=trace_name,
             model=model,
@@ -358,9 +342,7 @@ async def classify(
                 instructions=instructions,
                 choices=choices,
             )
-            gen.content = json.dumps(
-                {"label": decision.choice, "confidence": decision.confidence}
-            )
+            gen.content = json.dumps({"label": decision.choice, "confidence": decision.confidence})
             gen.usage = decision.usage or None
             gen.model = decision.model or model
         return decision
@@ -377,9 +359,7 @@ async def classify(
             exc.status_code,
             str(exc),
         )
-        raise ClassifierError(
-            f"The decision model call failed (HTTP {exc.status_code})."
-        ) from exc
+        raise ClassifierError(f"The decision model call failed (HTTP {exc.status_code}).") from exc
     # Broad by intent: whatever the transport raised, the node takes its error
     # path with a generic message and the detail stays in the logs.
     except Exception as exc:
@@ -410,9 +390,7 @@ async def decide_questions(
     from app.services.langfuse_tracing import traced_generation
 
     try:
-        provider = await resolve_decision_provider(
-            db, provider_id=provider_id, model=model, user_id=user_id
-        )
+        provider = await resolve_decision_provider(db, provider_id=provider_id, model=model, user_id=user_id)
         async with traced_generation(
             name=trace_name,
             model=model,
@@ -427,10 +405,7 @@ async def decide_questions(
         ) as gen:
             result = await provider.decide(model=model, state=state, questions=questions)
             gen.content = json.dumps(
-                {
-                    name: answer.choice or answer.level or answer.probability
-                    for name, answer in result.answers.items()
-                }
+                {name: answer.choice or answer.level or answer.probability for name, answer in result.answers.items()}
             )
             gen.usage = result.usage or None
             gen.model = result.model or model

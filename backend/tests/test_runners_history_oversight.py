@@ -189,9 +189,7 @@ def test_only_the_admin_role_alone_makes_an_oversight_read():
     assert not runners_api.is_admin_oversight_read(
         admin, _runner(owner=member.id, grants={str(admin.id): SHARE_PERMISSION_CONFIG}), []
     )
-    assert not runners_api.is_admin_oversight_read(
-        admin, _runner(owner=None, company_managed=True), []
-    )
+    assert not runners_api.is_admin_oversight_read(admin, _runner(owner=None, company_managed=True), [])
     # A member never reads through a bypass - the visibility query scopes them.
     assert not runners_api.is_admin_oversight_read(member, _runner(owner=admin.id), [])
 

@@ -291,7 +291,12 @@ async def suggest_owners(
         if owner is None and source.strip().lower() in ECHO_SOURCES:
             # A suite platform's name that maps to nobody is not one to map (#5583): it is often the device user
             # XTM One pushed there. It stays the asset owner text; an earlier unresolved echo row is cleared.
-            if row is not None and row.origin == BY_SUGGESTION and row.owner_user_id is None and row.owner_group_id is None:
+            if (
+                row is not None
+                and row.origin == BY_SUGGESTION
+                and row.owner_user_id is None
+                and row.owner_group_id is None
+            ):
                 await db.delete(row)
                 existing.pop(key, None)
             continue
@@ -655,9 +660,7 @@ async def unresolved_owners(
     )
     total = int((await db.execute(select(func.count()).select_from(joined.subquery()))).scalar_one())
     every_dismissed, _, _, _ = _unresolved_query(organization_id, dismissed=True)
-    dismissed_total = int(
-        (await db.execute(select(func.count()).select_from(every_dismissed.subquery()))).scalar_one()
-    )
+    dismissed_total = int((await db.execute(select(func.count()).select_from(every_dismissed.subquery()))).scalar_one())
     facets: dict[str, dict[str, int]] = {"source": {}, "kind": {}}
     for column, name in ((owner.suggested_by, "source"), (owner.subject_kind, "kind")):
         rows = await db.execute(searched.with_only_columns(column, func.count()).group_by(column))

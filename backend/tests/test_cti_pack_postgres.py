@@ -165,10 +165,10 @@ async def _created_agent(sessions) -> tuple[Agent, list[Assignment]]:
     async with sessions() as db:
         [agent] = (await db.execute(select(Agent))).scalars().all()
         assignments = (
-            await db.execute(
-                select(Assignment).where(Assignment.agent_id == agent.id).order_by(Assignment.name)
-            )
-        ).scalars().all()
+            (await db.execute(select(Assignment).where(Assignment.agent_id == agent.id).order_by(Assignment.name)))
+            .scalars()
+            .all()
+        )
         return agent, list(assignments)
 
 
@@ -202,9 +202,7 @@ async def test_an_admin_saves_default_skills_and_a_bad_slug_is_a_422():
                 f"/api/v1/agents/templates/{slug}",
                 json={"default_skills": ["t-visible", "t-visible"]},
             )
-            bad = await client.put(
-                f"/api/v1/agents/templates/{slug}", json={"default_skills": ["Not A Slug"]}
-            )
+            bad = await client.put(f"/api/v1/agents/templates/{slug}", json={"default_skills": ["Not A Slug"]})
         assert ok.status_code == 200, ok.text
         assert ok.json()["default_skills"] == ["t-visible"]
         assert ok.json()["default_skill_ids"] == [ids["visible"]]
@@ -316,9 +314,7 @@ async def test_the_xtm_one_seed_ships_the_cti_pack_and_copilot_removes_it():
             await seed_builtin_templates(db, platform_mode="xtm_one")
             await seed_builtin_skills(db, platform_mode="xtm_one")
         async with sessions() as db:
-            templates = {
-                t.slug: t for t in (await db.execute(select(AgentTemplate))).scalars().all()
-            }
+            templates = {t.slug: t for t in (await db.execute(select(AgentTemplate))).scalars().all()}
             assert sorted(templates) == sorted(t["slug"] for t in CTI_TEMPLATES)
             for tmpl in CTI_TEMPLATES:
                 row = templates[tmpl["slug"]]
@@ -349,19 +345,17 @@ async def _darkweb_resources(sessions) -> dict[str, tuple[uuid.UUID, bytes]]:
             if "slug:cti-darkweb-collection" in (s.tags or [])
         )
         rows = (
-            await db.execute(
-                select(AgentSkillResource).where(AgentSkillResource.skill_id == skill.id)
-            )
-        ).scalars().all()
+            (await db.execute(select(AgentSkillResource).where(AgentSkillResource.skill_id == skill.id)))
+            .scalars()
+            .all()
+        )
         return {r.path: (r.id, r.content) for r in rows}
 
 
 @pytest.mark.asyncio
 async def test_a_seeded_skill_resources_are_its_seed_files_and_resync():
     root = SKILL_RESOURCES_DIR / "cti-darkweb-collection"
-    expected = {
-        p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()
-    }
+    expected = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     # Its own references, plus the pack licence every CTI skill carries.
     expected["LICENSE.md"] = _LICENSE_BYTES
     async with _temp_database("cti_pack") as sessions:
@@ -400,7 +394,7 @@ async def test_every_seeded_cti_skill_carries_the_pack_licence():
         async with sessions() as db:
             rows = (await db.execute(select(AgentSkill))).scalars().all()
             skills = {
-                tag[len("slug:"):]: s.id
+                tag[len("slug:") :]: s.id
                 for s in rows
                 for tag in (s.tags or [])
                 if isinstance(tag, str) and tag.startswith("slug:cti-")
@@ -408,19 +402,13 @@ async def test_every_seeded_cti_skill_carries_the_pack_licence():
             notices = {s.id: s.license for s in rows}
             licences = {
                 row.skill_id: row.content
-                for row in (
-                    await db.execute(
-                        select(AgentSkillResource).where(AgentSkillResource.path == "LICENSE.md")
-                    )
-                ).scalars().all()
+                for row in (await db.execute(select(AgentSkillResource).where(AgentSkillResource.path == "LICENSE.md")))
+                .scalars()
+                .all()
             }
         assert sorted(skills) == sorted(s["slug"] for s in CTI_SKILLS)
-        assert {slug: licences.get(sid) for slug, sid in skills.items()} == {
-            slug: _LICENSE_BYTES for slug in skills
-        }
-        assert {notices[sid] for sid in skills.values()} == {
-            next(s["license"] for s in CTI_SKILLS)
-        }
+        assert {slug: licences.get(sid) for slug, sid in skills.items()} == {slug: _LICENSE_BYTES for slug in skills}
+        assert {notices[sid] for sid in skills.values()} == {next(s["license"] for s in CTI_SKILLS)}
 
 
 @pytest.mark.asyncio
@@ -460,10 +448,10 @@ async def test_a_catalog_clone_of_a_skill_keeps_its_resources():
 
         async with sessions() as db:
             rows = (
-                await db.execute(
-                    select(AgentSkillResource).where(AgentSkillResource.skill_id == clone_id)
-                )
-            ).scalars().all()
+                (await db.execute(select(AgentSkillResource).where(AgentSkillResource.skill_id == clone_id)))
+                .scalars()
+                .all()
+            )
         assert {r.path: r.content for r in rows} == {p: c for p, (_i, c) in before.items()}
         async with sessions() as db:
             clone = await db.get(AgentSkill, clone_id)
@@ -517,9 +505,7 @@ async def test_the_catalog_tab_reads_a_skill_licence_under_the_skill_access_rule
         async with sessions() as db:
             await seed_builtin_skills(db, platform_mode="xtm_one")
             cti = next(
-                s
-                for s in (await db.execute(select(AgentSkill))).scalars().all()
-                if "slug:cti-ach" in (s.tags or [])
+                s for s in (await db.execute(select(AgentSkill))).scalars().all() if "slug:cti-ach" in (s.tags or [])
             )
             private = AgentSkill(name="Private", content="# p", user_id=stranger.id, license="MIT")
             db.add(private)

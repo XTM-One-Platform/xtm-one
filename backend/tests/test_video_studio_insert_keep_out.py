@@ -210,8 +210,9 @@ def test_a_take_that_passes_says_what_stands_in_front_of_its_screen(shot, monkey
     monkeypatch.setattr(encoder, "iter_rgb_frames", _frames(0.0))
     _run(shot)
     assert shot.row.status == JOB_READY
-    assert "On the screen of the shot, nothing stands in front of it on any of the 12 frames, matted by its green key." in (
-        shot.row.params["notes"]
+    assert (
+        "On the screen of the shot, nothing stands in front of it on any of the 12 frames, matted by its green key."
+        in (shot.row.params["notes"])
     )
 
 
@@ -231,10 +232,14 @@ def test_the_reading_says_which_terms_show_only_in_front_of_the_screen():
     def answer(*seen: dict) -> dict:
         return {"frames": {"middle_frame": {"subjects": [], "excluded_seen": list(seen)}}}
 
-    only = content_drift.drifted([], ["hands over the screen"], answer({"term": "hands over the screen", "keep_out": True}))
+    only = content_drift.drifted(
+        [], ["hands over the screen"], answer({"term": "hands over the screen", "keep_out": True})
+    )
     assert [finding.keep_out for finding in only] == [True]
     # Listed twice in a frame, once elsewhere too: not only in front of the screen.
-    twice = answer({"term": "hands over the screen", "keep_out": True}, {"term": "hands over the screen", "keep_out": False})
+    twice = answer(
+        {"term": "hands over the screen", "keep_out": True}, {"term": "hands over the screen", "keep_out": False}
+    )
     assert [finding.keep_out for finding in content_drift.drifted([], ["hands over the screen"], twice)] == [False]
     # Never said: not only in front of it.
     unsaid = content_drift.drifted([], ["hands over the screen"], answer({"term": "hands over the screen"}))
@@ -250,7 +255,9 @@ def test_the_frames_reading_is_told_the_rectangle_only_with_terms_to_place():
             return SimpleNamespace(content='{"frames": {}}')
 
     frames = {"first_frame": (_picture(), "image/jpeg")}
-    asyncio.run(content_drift.observe(_Llm(), None, [], ["hands over the screen"], frames, keep_out=(0.3, 0.7, 0.2, 0.6)))
+    asyncio.run(
+        content_drift.observe(_Llm(), None, [], ["hands over the screen"], frames, keep_out=(0.3, 0.7, 0.2, 0.6))
+    )
     asyncio.run(content_drift.observe(_Llm(), None, [], [], frames, keep_out=(0.3, 0.7, 0.2, 0.6)))
     assert "rectangle x 0.30-0.70, y 0.20-0.60 of each image" in asked[0] and '"keep_out": false' in asked[0]
     assert "keep_out" not in asked[1]

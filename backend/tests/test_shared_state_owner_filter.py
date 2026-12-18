@@ -23,9 +23,7 @@ from app.services import shared_state as shared_state_service
 
 
 def _sql(clause) -> str:
-    return str(
-        clause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    ).lower()
+    return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})).lower()
 
 
 AGENT = uuid.uuid4()
@@ -95,12 +93,8 @@ async def test_owners_route_describes_the_grouped_counts():
     counts = [(str(AGENT), 3), (None, 1)]
     described = [{"agent": {"id": str(AGENT)}, "count": 3}, {"agent": None, "count": 1}]
     with (
-        patch.object(
-            shared_state_service, "count_states_by_owner", AsyncMock(return_value=counts)
-        ) as grouped,
-        patch(
-            "app.services.work_item_context.describe_owners", AsyncMock(return_value=described)
-        ) as describe,
+        patch.object(shared_state_service, "count_states_by_owner", AsyncMock(return_value=counts)) as grouped,
+        patch("app.services.work_item_context.describe_owners", AsyncMock(return_value=described)) as describe,
     ):
         out = await shared_state_api.list_shared_state_owners(
             search=None,

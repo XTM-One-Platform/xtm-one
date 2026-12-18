@@ -62,9 +62,7 @@ def _raw_dashboard_json(*stix_ids: str) -> str:
                                 "filters": [
                                     {
                                         "key": "regardingOf",
-                                        "values": [
-                                            {"key": "id", "values": list(stix_ids)}
-                                        ],
+                                        "values": [{"key": "id", "values": list(stix_ids)}],
                                     }
                                 ],
                                 "filterGroups": [],
@@ -303,9 +301,7 @@ async def test_a_dashboard_file_is_verified_like_inline_json(monkeypatch):
 
     _patch_verify(monkeypatch)
     captured = _patch_upload(monkeypatch)
-    ctx, file_id = file_context_with(
-        _raw_dashboard_json(_FAKE_ID).encode("utf-8"), "hub.json", "application/json"
-    )
+    ctx, file_id = file_context_with(_raw_dashboard_json(_FAKE_ID).encode("utf-8"), "hub.json", "application/json")
     executor = _build_executor()
     executor.file_context = ctx
 

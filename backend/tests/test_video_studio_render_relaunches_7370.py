@@ -19,7 +19,9 @@ from app.services.video_studio import jobs, projects, render_process
 
 
 def _row(status: str = JOB_RUNNING, **fields) -> SimpleNamespace:
-    return SimpleNamespace(id=uuid.uuid4(), status=status, progress=fields.pop("progress", 40), relaunches=None, **fields)
+    return SimpleNamespace(
+        id=uuid.uuid4(), status=status, progress=fields.pop("progress", 40), relaunches=None, **fields
+    )
 
 
 def _store(monkeypatch, row: SimpleNamespace) -> list[dict]:
@@ -51,7 +53,9 @@ async def test_each_worker_change_is_counted_and_says_the_frame_it_resumed_from(
     # Once per relaunch: a later progress report never moves it.
     assert await render_process.record_resumed_from(str(row.id), 6000) is False
     row.progress = 12
-    await render_process.record_relaunch(str(row.id), resumed="after its worker restarted (version 1.4.2)", attempt=(3, 3), frames_kept=0)
+    await render_process.record_relaunch(
+        str(row.id), resumed="after its worker restarted (version 1.4.2)", attempt=(3, 3), frames_kept=0
+    )
     assert [e.get("frames_resumed_from") for e in row.relaunches] == [5183, None]
     assert len(written) == 3
     row.relaunches[0]["drawing_after_seconds"] = 42
@@ -69,7 +73,10 @@ async def test_a_render_never_relaunched_or_ended_writes_nothing(monkeypatch):
     assert await render_process.record_resumed_from(str(row.id), 0) is False
     ended = _row(status=JOB_READY)
     _store(monkeypatch, ended)
-    assert await render_process.record_relaunch(str(ended.id), resumed="after a deploy", attempt=(1, 3), frames_kept=0) is None
+    assert (
+        await render_process.record_relaunch(str(ended.id), resumed="after a deploy", attempt=(1, 3), frames_kept=0)
+        is None
+    )
     assert written == [] and ended.relaunches is None
     assert render_process.relaunch_line(None) == "" and render_process.relaunch_line([]) == ""
 
@@ -86,10 +93,25 @@ async def test_a_store_that_fails_never_fails_the_render(monkeypatch):
 def test_the_render_row_and_the_tool_say_its_relaunches():
     from app.services.builtin_tools import video_studio as tool
 
-    relaunches = [{"attempt": 2, "attempts": 3, "progress": 94, "after": "after its worker restarted", "frames_resumed_from": 8650}]
-    render = VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), revision=1, quality="high", status=JOB_RUNNING, relaunches=relaunches)
+    relaunches = [
+        {
+            "attempt": 2,
+            "attempts": 3,
+            "progress": 94,
+            "after": "after its worker restarted",
+            "frames_resumed_from": 8650,
+        }
+    ]
+    render = VideoRender(
+        id=uuid.uuid4(), project_id=uuid.uuid4(), revision=1, quality="high", status=JOB_RUNNING, relaunches=relaunches
+    )
     assert projects.serialize_render(render)["relaunches"] == relaunches
     assert tool.stalled_line(render) == (
         "\nRelaunched on another worker 1 time: attempt 2 of 3 at 94% after its worker restarted, resumed from frame 8,650."
     )
-    assert projects.serialize_render(VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), revision=1, quality="high"))["relaunches"] == []
+    assert (
+        projects.serialize_render(VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), revision=1, quality="high"))[
+            "relaunches"
+        ]
+        == []
+    )

@@ -217,7 +217,9 @@ def _unpack(data: bytes) -> tuple[list[tuple[str, bytes]], list[str]]:
             content = wheel.read(info)
             files.append((rel, content))
             if head.endswith(".dist-info") and rest == "METADATA":
-                requires = HeaderParser().parsestr(content.decode("utf-8", errors="replace")).get_all("Requires-Dist") or []
+                requires = (
+                    HeaderParser().parsestr(content.decode("utf-8", errors="replace")).get_all("Requires-Dist") or []
+                )
     return files, requires
 
 
@@ -240,7 +242,9 @@ async def install(session: WorkspaceSession, requirements: list[str], *, pure_on
         except InvalidRequirement:
             report.refused.append(f"{str(raw)[:80]} (not a requirement: name[==version])")
     if len(requirements) > MAX_PACKAGES_PER_CALL:
-        report.refused.append(f"{len(requirements) - MAX_PACKAGES_PER_CALL} more (at most {MAX_PACKAGES_PER_CALL} a call)")
+        report.refused.append(
+            f"{len(requirements) - MAX_PACKAGES_PER_CALL} more (at most {MAX_PACKAGES_PER_CALL} a call)"
+        )
     try:
         _entry, raw_record = await session.get_bytes(INSTALLED_RECORD)
         record: dict = json.loads(raw_record)
@@ -267,7 +271,9 @@ async def install(session: WorkspaceSession, requirements: list[str], *, pure_on
                 )
                 continue
             held = record.get(name)
-            if held and (not requirement.specifier or requirement.specifier.contains(held["version"], prereleases=True)):
+            if held and (
+                not requirement.specifier or requirement.specifier.contains(held["version"], prereleases=True)
+            ):
                 report.already.append(f"{name}=={held['version']}")
                 continue
             try:
@@ -294,7 +300,9 @@ async def install(session: WorkspaceSession, requirements: list[str], *, pure_on
                 continue
             size = sum(len(content) for _path, content in unpacked)
             if total + size > MAX_INSTALL_BYTES:
-                report.refused.append(f"{name}=={version} (the install is over {MAX_INSTALL_BYTES // (1024 * 1024)} MB)")
+                report.refused.append(
+                    f"{name}=={version} (the install is over {MAX_INSTALL_BYTES // (1024 * 1024)} MB)"
+                )
                 continue
             total += size
             if held:

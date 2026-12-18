@@ -155,18 +155,14 @@ def _run_chain_performance(
     reports ``unavailable`` through the suite's own rules while the agent's own latency
     and time to first token still score.
     """
-    raw = _build_raw_telemetry(
-        execution_details, None, retry_count if chain.complete else None, config
-    )
+    raw = _build_raw_telemetry(execution_details, None, retry_count if chain.complete else None, config)
     raw.pop("calls", None)
     prices_by_model: dict[str | None, PriceTable] = {}
     if chain.complete:
         raw["calls"] = [_ledger_call_record(call) for call in chain.calls]
         usages = [
             (model, usage)
-            for model, usage in (
-                (m, _build_token_usage(u, config)) for m, u in chain.token_usage_by_model
-            )
+            for model, usage in ((m, _build_token_usage(u, config)) for m, u in chain.token_usage_by_model)
             if usage is not None
         ]
         # Per model even when there is one: one part is priced and totalled
@@ -332,9 +328,7 @@ def _call_outcome(trace: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _build_token_usage(
-    token_usage: Mapping[str, Any] | None, config: PerformanceConfig
-) -> dict[str, Any] | None:
+def _build_token_usage(token_usage: Mapping[str, Any] | None, config: PerformanceConfig) -> dict[str, Any] | None:
     """Build a raw ``TokenUsage`` mapping, or ``None`` when no bucket was captured."""
     if not token_usage:
         return None
@@ -391,9 +385,7 @@ def _cost_outcome(
     return _to_outcome(COST_META.key, result)
 
 
-def _build_price_table(
-    price_rows: Sequence[Mapping[str, Any]], config: PerformanceConfig
-) -> PriceTable | None:
+def _build_price_table(price_rows: Sequence[Mapping[str, Any]], config: PerformanceConfig) -> PriceTable | None:
     """Build a package :class:`PriceTable` from platform per-1M-token price rows.
 
     Returns ``None`` (cost degrades to ``unavailable``) when no row was supplied or a row is
@@ -403,10 +395,7 @@ def _build_price_table(
         return None
     row = price_rows[0]
     try:
-        prices = {
-            attr: _per_token(row.get(source_key))
-            for attr, source_key in _PRICE_BUCKETS
-        }
+        prices = {attr: _per_token(row.get(source_key)) for attr, source_key in _PRICE_BUCKETS}
         return PriceTable(
             currency=row.get("currency") or config.currency,
             resolved_model=_text(row.get("resolved_model")),

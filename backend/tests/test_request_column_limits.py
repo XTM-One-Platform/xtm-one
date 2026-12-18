@@ -214,8 +214,7 @@ def _length_errors(schema: type[BaseModel], field: str, value: str) -> list[dict
         return [
             error
             for error in exc.errors()
-            if error["loc"] == (field,)
-            and (error["type"] == "string_too_long" or "characters (got" in error["msg"])
+            if error["loc"] == (field,) and (error["type"] == "string_too_long" or "characters (got" in error["msg"])
         ]
     return []
 
@@ -241,9 +240,7 @@ def test_a_value_longer_than_its_column_is_refused(entry):
         # A limit typed in the schema: it is the column's own.
         assert error["ctx"]["max_length"] == limit
     else:
-        assert error["msg"] == (
-            f"Value error, {field} must be at most {limit} characters (got {limit + 1})."
-        )
+        assert error["msg"] == (f"Value error, {field} must be at most {limit} characters (got {limit + 1}).")
 
 
 @pytest.mark.parametrize("entry", CHECKED, ids=_id)
@@ -315,9 +312,7 @@ def _package(*paths: str, manifest: str | None = None):
 
     resources = [SkillPackageResource(path=path, content=b"print(1)\n") for path in paths]
     if manifest is not None:
-        resources.append(
-            SkillPackageResource(path="assets/xtm-resource-map.json", content=manifest.encode())
-        )
+        resources.append(SkillPackageResource(path="assets/xtm-resource-map.json", content=manifest.encode()))
     return resources
 
 
@@ -443,8 +438,7 @@ def test_a_frontmatter_name_longer_than_the_column_is_refused():
 
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == (
-        f"The SKILL.md frontmatter name must be at most {SKILL_LIMIT} characters "
-        f"(got {SKILL_LIMIT + 1})."
+        f"The SKILL.md frontmatter name must be at most {SKILL_LIMIT} characters (got {SKILL_LIMIT + 1})."
     )
     assert _frontmatter_name({"name": "n" * SKILL_LIMIT}) == "n" * SKILL_LIMIT
     assert _frontmatter_name({}) is None

@@ -79,7 +79,9 @@ def test_a_render_that_disagrees_with_a_preview_at_another_frame_rate_says_so():
         None,
         {"s1": "digest-now"},
         "p9",
-        checks=render_checks.Checks(inserts=[{"key": KEY, "verdicts": {"alignment": True}, "measures": {"alignment": 0.001}}]).as_dict(),
+        checks=render_checks.Checks(
+            inserts=[{"key": KEY, "verdicts": {"alignment": True}, "measures": {"alignment": 0.001}}]
+        ).as_dict(),
         revision=3,
         stage="preview",
         fps=PREVIEW_FPS,

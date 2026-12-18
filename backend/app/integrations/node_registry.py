@@ -51,9 +51,7 @@ class RegisteredNodeKind:
 _REGISTERED: list[RegisteredNodeKind] = []
 
 
-def register_node_kind(
-    definition: dict[str, Any], *, requires_provider: str | None = None
-) -> None:
+def register_node_kind(definition: dict[str, Any], *, requires_provider: str | None = None) -> None:
     """Contribute a node kind. Idempotent by ``kind`` (re-registering replaces).
 
     *definition* is the builder's serialized node-kind dict; it must carry a
@@ -80,11 +78,7 @@ def registered_node_kinds(
     the safe default for a caller that has not resolved connectivity.
     """
     connected = connected_providers or set()
-    return [
-        r.definition
-        for r in _REGISTERED
-        if r.requires_provider is None or r.requires_provider in connected
-    ]
+    return [r.definition for r in _REGISTERED if r.requires_provider is None or r.requires_provider in connected]
 
 
 def node_kind_required_provider(kind: str) -> str | None:

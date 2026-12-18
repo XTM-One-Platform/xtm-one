@@ -47,9 +47,7 @@ EDITOR_ID = COLLEAGUE_ID
 
 
 def _user(user_id, *, admin: bool = False):
-    return SimpleNamespace(
-        id=user_id, is_admin=admin, role="admin" if admin else "user"
-    )
+    return SimpleNamespace(id=user_id, is_admin=admin, role="admin" if admin else "user")
 
 
 def _integrations():
@@ -74,31 +72,27 @@ async def test_only_an_id_the_writer_adds_and_cannot_see_is_refused():
     private, editors, restricted = _integrations()
     db = FakeSession({Integration: [private, editors, restricted]})
 
-    assert await integration_ids_writer_cannot_see(
-        db, EDITOR_ID, is_admin=False, ids=[editors.id]
-    ) == set()
-    assert await integration_ids_writer_cannot_see(
-        db, EDITOR_ID, is_admin=False, ids=[private.id, restricted.id]
-    ) == {str(private.id), str(restricted.id)}
+    assert await integration_ids_writer_cannot_see(db, EDITOR_ID, is_admin=False, ids=[editors.id]) == set()
+    assert await integration_ids_writer_cannot_see(db, EDITOR_ID, is_admin=False, ids=[private.id, restricted.id]) == {
+        str(private.id),
+        str(restricted.id),
+    }
     # Already held: someone allowed to put it there did.
-    assert await integration_ids_writer_cannot_see(
-        db, EDITOR_ID, is_admin=False, ids=[private.id], stored=[str(private.id).upper()]
-    ) == set()
+    assert (
+        await integration_ids_writer_cannot_see(
+            db, EDITOR_ID, is_admin=False, ids=[private.id], stored=[str(private.id).upper()]
+        )
+        == set()
+    )
     # Admins set anything.
-    assert await integration_ids_writer_cannot_see(
-        db, EDITOR_ID, is_admin=True, ids=[private.id]
-    ) == set()
+    assert await integration_ids_writer_cannot_see(db, EDITOR_ID, is_admin=True, ids=[private.id]) == set()
 
 
 async def test_added_bindings_keep_only_new_ids_as_sent():
     old, new = str(uuid.uuid4()), str(uuid.uuid4())
-    assert added_integration_bindings({"github": [old, new]}, [old.upper()]) == {
-        "github": [new]
-    }
+    assert added_integration_bindings({"github": [old, new]}, [old.upper()]) == {"github": [new]}
     assert added_integration_bindings({"github": [old]}, [old]) is None
-    assert added_integration_bindings({"github": ["not-a-uuid"]}, [old]) == {
-        "github": ["not-a-uuid"]
-    }
+    assert added_integration_bindings({"github": ["not-a-uuid"]}, [old]) == {"github": ["not-a-uuid"]}
 
 
 # ---------------------------------------------------------------------------
@@ -134,9 +128,7 @@ async def _flow_issues(user, graph, previous_graph, owner=OWNER_ID):
         ("capability.integration", "integration_ids", True),
     ],
 )
-async def test_a_co_editor_cannot_put_an_integration_they_cannot_see_on_a_flow(
-    kind, field, as_list
-):
+async def test_a_co_editor_cannot_put_an_integration_they_cannot_see_on_a_flow(kind, field, as_list):
     def value(i):
         return [str(i.id)] if as_list else str(i.id)
 
@@ -146,9 +138,7 @@ async def test_a_co_editor_cannot_put_an_integration_they_cannot_see_on_a_flow(
         lambda p, e, r: _graph(),
     )
 
-    assert [(i["node_id"], i["field"], i["severity"]) for i in issues] == [
-        ("n1", field, "error")
-    ]
+    assert [(i["node_id"], i["field"], i["severity"]) for i in issues] == [("n1", field, "error")]
     assert "not shared with you" in issues[0]["message"]
 
 
@@ -230,12 +220,8 @@ async def test_the_flow_write_gate_refuses_the_save(monkeypatch):
     private, editors, restricted = _integrations()
     db = FakeSession({Integration: [private, editors, restricted]})
     monkeypatch.setattr(flows_api, "_assert_graph_valid", lambda _g: [])
-    monkeypatch.setattr(
-        flows_api, "check_flow_references", AsyncMock(side_effect=lambda *a, **k: [])
-    )
-    monkeypatch.setattr(
-        flows_api, "check_tool_references", AsyncMock(side_effect=lambda *a, **k: [])
-    )
+    monkeypatch.setattr(flows_api, "check_flow_references", AsyncMock(side_effect=lambda *a, **k: []))
+    monkeypatch.setattr(flows_api, "check_tool_references", AsyncMock(side_effect=lambda *a, **k: []))
     monkeypatch.setattr(flows_api, "get_user_group_ids", AsyncMock(return_value=[]))
     graph = _graph(_node("n1", "integration", integration_id=str(private.id)))
 
@@ -252,9 +238,7 @@ async def test_the_flow_write_gate_refuses_the_save(monkeypatch):
     assert exc.value.detail["issues"][0]["code"] == "integration.not_visible"
 
     # The same graph from its owner saves.
-    await flows_api._assert_writable(
-        db, _user(OWNER_ID), graph, previous_graph=_graph(), flow_owner_id=OWNER_ID
-    )
+    await flows_api._assert_writable(db, _user(OWNER_ID), graph, previous_graph=_graph(), flow_owner_id=OWNER_ID)
 
 
 async def test_the_flow_update_and_split_routes_pass_the_owner():
@@ -386,9 +370,7 @@ async def _update_agent(monkeypatch, agent, user, bindings):
     monkeypatch.setattr(agents_api, "_to_response", _response_payload)
     db = _AgentDB()
     request = Request({"type": "http", "method": "PUT", "path": "/x", "headers": []})
-    await agents_api.update_agent(
-        str(agent.id), UpdateAgentRequest(integration_bindings=bindings), request, user, db
-    )
+    await agents_api.update_agent(str(agent.id), UpdateAgentRequest(integration_bindings=bindings), request, user, db)
     return db
 
 
@@ -419,16 +401,12 @@ async def test_only_the_added_binding_reaches_the_visibility_check(monkeypatch):
         seen.update(kwargs)
 
     monkeypatch.setattr(agents_api, "validate_personal_agent_bindings", _record)
-    await _update_agent(
-        monkeypatch, _shared_agent({"github": [old]}), _user(EDITOR_ID), {"github": [old, new]}
-    )
+    await _update_agent(monkeypatch, _shared_agent({"github": [old]}), _user(EDITOR_ID), {"github": [old, new]})
     assert seen["integration_bindings"] == {"github": [new]}
     assert seen["is_admin"] is False
 
 
-@pytest.mark.parametrize(
-    "user", [_user(OWNER_ID), _user(EDITOR_ID, admin=True)], ids=["owner", "admin"]
-)
+@pytest.mark.parametrize("user", [_user(OWNER_ID), _user(EDITOR_ID, admin=True)], ids=["owner", "admin"])
 async def test_the_agent_owner_and_admins_keep_their_rules(monkeypatch, user):
     new = str(uuid.uuid4())
     seen: dict = {}
@@ -496,12 +474,14 @@ async def test_a_co_manager_resending_a_source_s_integration_saves(monkeypatch):
     saved, still syncing as the owner. Refused (403)."""
     private, _, _ = _integrations()
     source = SimpleNamespace(
-        integration_id=private.id, user_id=OWNER_ID, sync_interval="manual",
-        config={}, enabled=True, source_type="website",
+        integration_id=private.id,
+        user_id=OWNER_ID,
+        sync_interval="manual",
+        config={},
+        enabled=True,
+        source_type="website",
     )
-    await _update_source(
-        monkeypatch, _user(EDITOR_ID), source, str(private.id), rows=["Owner's private"]
-    )
+    await _update_source(monkeypatch, _user(EDITOR_ID), source, str(private.id), rows=["Owner's private"])
     assert source.integration_id == private.id
     assert source.user_id == OWNER_ID
 
@@ -510,13 +490,21 @@ async def test_a_co_manager_cannot_bind_a_restricted_company_integration(monkeyp
     """A co-manager cannot bind a restricted company-managed integration."""
     _, _, restricted = _integrations()
     source = SimpleNamespace(
-        integration_id=None, user_id=OWNER_ID, sync_interval="manual",
-        config={}, enabled=True, source_type="website",
+        integration_id=None,
+        user_id=OWNER_ID,
+        sync_interval="manual",
+        config={},
+        enabled=True,
+        source_type="website",
     )
     with pytest.raises(HTTPException) as exc:
         await _update_source(
-            monkeypatch, _user(EDITOR_ID), source, str(restricted.id),
-            rows=[restricted], invisible={str(restricted.id)},
+            monkeypatch,
+            _user(EDITOR_ID),
+            source,
+            str(restricted.id),
+            rows=[restricted],
+            invisible={str(restricted.id)},
         )
     assert exc.value.status_code == 403
     assert source.integration_id is None
@@ -525,8 +513,12 @@ async def test_a_co_manager_cannot_bind_a_restricted_company_integration(monkeyp
 async def test_a_co_manager_binds_their_own_integration(monkeypatch):
     _, editors, _ = _integrations()
     source = SimpleNamespace(
-        integration_id=None, user_id=OWNER_ID, sync_interval="manual",
-        config={}, enabled=True, source_type="website",
+        integration_id=None,
+        user_id=OWNER_ID,
+        sync_interval="manual",
+        config={},
+        enabled=True,
+        source_type="website",
     )
     await _update_source(monkeypatch, _user(EDITOR_ID), source, str(editors.id), rows=[editors])
     assert source.integration_id == editors.id
@@ -535,20 +527,24 @@ async def test_a_co_manager_binds_their_own_integration(monkeypatch):
     assert source.user_id == OWNER_ID
 
 
-@pytest.mark.parametrize(
-    "user", [_user(OWNER_ID), _user(EDITOR_ID, admin=True)], ids=["its_owner", "admin"]
-)
-async def test_the_integration_s_owner_and_admins_bind_it_whatever_the_restriction(
-    monkeypatch, user
-):
+@pytest.mark.parametrize("user", [_user(OWNER_ID), _user(EDITOR_ID, admin=True)], ids=["its_owner", "admin"])
+async def test_the_integration_s_owner_and_admins_bind_it_whatever_the_restriction(monkeypatch, user):
     _, _, restricted = _integrations()
     source = SimpleNamespace(
-        integration_id=None, user_id=OWNER_ID, sync_interval="manual",
-        config={}, enabled=True, source_type="website",
+        integration_id=None,
+        user_id=OWNER_ID,
+        sync_interval="manual",
+        config={},
+        enabled=True,
+        source_type="website",
     )
     await _update_source(
-        monkeypatch, user, source, str(restricted.id),
-        rows=[restricted], invisible={str(restricted.id)},
+        monkeypatch,
+        user,
+        source,
+        str(restricted.id),
+        rows=[restricted],
+        invisible={str(restricted.id)},
     )
     assert source.integration_id == restricted.id
 
@@ -560,8 +556,12 @@ async def test_the_kb_owner_is_held_to_the_restriction_like_a_co_manager(monkeyp
         auth_type="api_key", user_id=uuid.uuid4(), is_company_managed=True, access_restricted=True
     )
     source = SimpleNamespace(
-        integration_id=None, user_id=OWNER_ID, sync_interval="manual",
-        config={}, enabled=True, source_type="website",
+        integration_id=None,
+        user_id=OWNER_ID,
+        sync_interval="manual",
+        config={},
+        enabled=True,
+        source_type="website",
     )
     invisible = () if visible else {str(restricted.id)}
     if bound:

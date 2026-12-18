@@ -279,9 +279,7 @@ async def test_the_approved_call_runs_with_the_arguments_the_reviewer_saw():
     from app.services.assignment_engine import _apply_approval_decisions
 
     async with _temp_database("hitl_resume") as session, session() as db:
-        conv_id, _ = await _paused_turn(
-            db, [_proposal("call_1"), _proposal("call_2", "create_template")]
-        )
+        conv_id, _ = await _paused_turn(db, [_proposal("call_1"), _proposal("call_2", "create_template")])
         pending = await resume.load_pending(db, conv_id)
         assert pending is not None
         _message, proposals = pending
@@ -408,16 +406,12 @@ async def test_a_settled_message_is_not_relabelled_by_an_orphaned_redis_set(
 
         row = await db.get(Message, assistant_id)
         stored = json.loads(row.metadata_json)
-        assert stored[resume.RETIRED_KEY] == "answered", (
-            "an answered message must not be relabelled as superseded"
-        )
+        assert stored[resume.RETIRED_KEY] == "answered", "an answered message must not be relabelled as superseded"
         # ``mark_answered`` drops the pending set — answered is not expired, so
         # there is nothing to render as expired. The point of this assertion is
         # that the *orphaned* proposals were not stamped in to fill the gap,
         # which would have rendered "never run" under a call that did run.
-        assert resume.PENDING_KEY not in stored, (
-            "another turn's proposals must not be stamped onto a settled message"
-        )
+        assert resume.PENDING_KEY not in stored, "another turn's proposals must not be stamped onto a settled message"
         assert not await get_pending_approvals(str(conv_id)), (
             "the orphaned set is still cleared — it is simply not rendered"
         )

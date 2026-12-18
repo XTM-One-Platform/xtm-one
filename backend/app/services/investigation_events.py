@@ -370,11 +370,7 @@ def complete_frame(investigation: Investigation, summary: RunSummary) -> dict[st
         "run_status": investigation.status,
         "end_reason": investigation.end_reason,
         "end_reason_code": investigation.end_reason_code,
-        "end_reason_params": (
-            dict(investigation.end_reason_params or {})
-            if investigation.end_reason_params
-            else None
-        ),
+        "end_reason_params": (dict(investigation.end_reason_params or {}) if investigation.end_reason_params else None),
         "leads_dropped": investigation.leads_dropped or 0,
         "iterations_used": investigation.iterations_used,
         "max_iterations": investigation.max_iterations,

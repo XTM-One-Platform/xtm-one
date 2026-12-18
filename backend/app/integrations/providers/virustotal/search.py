@@ -53,9 +53,7 @@ def _format_hit(obj: dict[str, Any]) -> str:
     return f"{head}(id: {trunc(obj_id, 80)}){verdict}"
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register search + metadata tools and return their definitions."""
 
     async def search_vt(query: str) -> str:

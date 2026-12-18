@@ -127,7 +127,12 @@ def _gmail_message(docx: bytes) -> dict[str, Any]:
             "mimeType": "multipart/mixed",
             "headers": [{"name": "Subject", "value": "Q3"}, {"name": "From", "value": "ann@example.com"}],
             "parts": [
-                {"partId": "0", "mimeType": "text/plain", "filename": "", "body": {"size": 5, "data": _b64url(b"Hello")}},
+                {
+                    "partId": "0",
+                    "mimeType": "text/plain",
+                    "filename": "",
+                    "body": {"size": 5, "data": _b64url(b"Hello")},
+                },
                 {
                     "partId": "1",
                     "mimeType": DOCX_MIME,
@@ -148,7 +153,9 @@ def _gmail_message(docx: bytes) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_gmail_message_lists_its_attachments(api):
-    api.on("GET", "gmail.googleapis.com", f"/gmail/v1/users/me/messages/{MESSAGE_ID}", _json(_gmail_message(b"x" * 2048)))
+    api.on(
+        "GET", "gmail.googleapis.com", f"/gmail/v1/users/me/messages/{MESSAGE_ID}", _json(_gmail_message(b"x" * 2048))
+    )
 
     result = await _call(_executor(), "get_gmail_message", message_id=MESSAGE_ID)
 
@@ -285,7 +292,9 @@ async def test_send_gmail_without_attachments_keeps_the_raw_json_call(api):
 @pytest.mark.asyncio
 async def test_gmail_draft_and_reply_carry_attachments(api):
     ref = FileRef.from_bytes(data=b"hello", filename="notes.txt", content_type="text/plain")
-    api.on("POST", "gmail.googleapis.com", "/upload/gmail/v1/users/me/drafts", _json({"id": "d1", "message": {"id": "m1"}}))
+    api.on(
+        "POST", "gmail.googleapis.com", "/upload/gmail/v1/users/me/drafts", _json({"id": "d1", "message": {"id": "m1"}})
+    )
     api.on(
         "GET",
         "gmail.googleapis.com",
@@ -313,7 +322,9 @@ async def test_gmail_draft_and_reply_carry_attachments(api):
     draft = await _call(
         executor, "create_gmail_draft", to="bob@example.com", subject="s", body="b", attachment_file_ids=ref.file_id
     )
-    reply = await _call(executor, "reply_gmail", message_id=MESSAGE_ID, body="Thanks", attachment_file_ids=[ref.file_id])
+    reply = await _call(
+        executor, "reply_gmail", message_id=MESSAGE_ID, body="Thanks", attachment_file_ids=[ref.file_id]
+    )
 
     for answer, line in (
         (draft, "Saved in Drafts — NOT sent."),
@@ -365,7 +376,27 @@ async def test_google_doc_answer_carries_its_links(api):
         "GET",
         "docs.googleapis.com",
         "/v1/documents/DOC1",
-        _json({"tabs": [{"documentTab": {"body": {"content": [{"paragraph": {"elements": [{"startIndex": 1, "endIndex": 9, "textRun": {"content": "Roadmap\n"}}]}}]}}}]}),
+        _json(
+            {
+                "tabs": [
+                    {
+                        "documentTab": {
+                            "body": {
+                                "content": [
+                                    {
+                                        "paragraph": {
+                                            "elements": [
+                                                {"startIndex": 1, "endIndex": 9, "textRun": {"content": "Roadmap\n"}}
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                ]
+            }
+        ),
     )
     api.on("GET", "www.googleapis.com", "/drive/v3/files/DOC1/comments", _json({"comments": []}))
 
@@ -427,7 +458,19 @@ async def test_drive_listing_prints_the_web_link(api):
         "GET",
         "www.googleapis.com",
         "/drive/v3/files",
-        _json({"files": [{"id": "F1", "name": "a.pdf", "mimeType": "application/pdf", "size": "1024", "webViewLink": "https://drive.google.com/file/d/F1/view"}]}),
+        _json(
+            {
+                "files": [
+                    {
+                        "id": "F1",
+                        "name": "a.pdf",
+                        "mimeType": "application/pdf",
+                        "size": "1024",
+                        "webViewLink": "https://drive.google.com/file/d/F1/view",
+                    }
+                ]
+            }
+        ),
     )
 
     result = await _call(_executor(), "list_google_drive")
@@ -438,7 +481,13 @@ async def test_drive_listing_prints_the_web_link(api):
 @pytest.mark.asyncio
 async def test_drive_download_keeps_a_stored_file_and_hands_on_its_links(api):
     persisted = Persisted()
-    meta = {"id": "F1", "name": "logo.png", "mimeType": "image/png", "size": "4", "webViewLink": "https://drive.google.com/file/d/F1/view"}
+    meta = {
+        "id": "F1",
+        "name": "logo.png",
+        "mimeType": "image/png",
+        "size": "4",
+        "webViewLink": "https://drive.google.com/file/d/F1/view",
+    }
 
     def _files(request: httpx.Request) -> httpx.Response:
         if request.url.params.get("alt") == "media":
@@ -483,7 +532,9 @@ async def test_drive_download_of_a_folder_names_it_only_as_untrusted_data(api):
 async def test_drive_download_exports_a_google_doc(api):
     persisted = Persisted()
     api.on("GET", "www.googleapis.com", "/drive/v3/files/DOC1", _json(_DOC_META))
-    api.on("GET", "www.googleapis.com", "/drive/v3/files/DOC1/export", lambda _r: httpx.Response(200, content=b"PK docx"))
+    api.on(
+        "GET", "www.googleapis.com", "/drive/v3/files/DOC1/export", lambda _r: httpx.Response(200, content=b"PK docx")
+    )
     executor = _executor(persist_file_fn=persisted)
 
     default = await _call(executor, "download_google_drive_file", file_id="DOC1")
@@ -512,9 +563,7 @@ async def test_drive_upload_sends_the_file_byte_for_byte(api):
     result = await _call(executor, "upload_google_drive_file", file_id=ref.file_id, folder_id="FOLDER9")
 
     inside, outside = fenced_and_open(result.content)
-    assert outside == (
-        f"Uploaded file {ref.file_id} (0.0 KB) to Google Drive folder FOLDER9. File ID: NEW1\n"
-    )
+    assert outside == (f"Uploaded file {ref.file_id} (0.0 KB) to Google Drive folder FOLDER9. File ID: NEW1\n")
     assert "Name: deck.pdf" in inside.splitlines()
     assert "Web URL: https://drive.google.com/file/d/NEW1/view" in inside.splitlines()
     [request] = api.requests
@@ -640,13 +689,27 @@ async def test_chat_attachment_resource_name_cannot_leave_the_media_path(api):
 async def test_chat_message_carries_an_uploaded_attachment(api):
     ref = FileRef.from_bytes(data=b"a,b\n", filename="data.csv", content_type="text/csv")
     data_ref = {"resourceName": "spaces/AAA/attachments/UP1", "attachmentUploadToken": "tok-1"}
-    api.on("POST", "chat.googleapis.com", "/upload/v1/spaces/AAA/attachments:upload", _json({"attachmentDataRef": data_ref}))
-    api.on("POST", "chat.googleapis.com", "/v1/spaces/AAA/messages", _json({"name": "spaces/AAA/messages/M9", "createTime": "t"}))
+    api.on(
+        "POST",
+        "chat.googleapis.com",
+        "/upload/v1/spaces/AAA/attachments:upload",
+        _json({"attachmentDataRef": data_ref}),
+    )
+    api.on(
+        "POST",
+        "chat.googleapis.com",
+        "/v1/spaces/AAA/messages",
+        _json({"name": "spaces/AAA/messages/M9", "createTime": "t"}),
+    )
     executor = _executor()
     executor.file_context = _file_context(ref)
 
     result = await _call(
-        executor, "send_google_chat_message", space_name="spaces/AAA", message="Figures", attachment_file_ids=[ref.file_id]
+        executor,
+        "send_google_chat_message",
+        space_name="spaces/AAA",
+        message="Figures",
+        attachment_file_ids=[ref.file_id],
     )
 
     inside, outside = fenced_and_open(result.content)
@@ -691,7 +754,12 @@ async def test_calendar_event_lists_its_drive_attachments(api):
                 "start": {"dateTime": "2026-09-25T10:00:00Z"},
                 "end": {"dateTime": "2026-09-25T11:00:00Z"},
                 "attachments": [
-                    {"title": "Agenda", "mimeType": "application/vnd.google-apps.document", "fileUrl": "https://docs.google.com/document/d/AG1/edit", "fileId": "AG1"}
+                    {
+                        "title": "Agenda",
+                        "mimeType": "application/vnd.google-apps.document",
+                        "fileUrl": "https://docs.google.com/document/d/AG1/edit",
+                        "fileId": "AG1",
+                    }
                 ],
             }
         ),
@@ -699,7 +767,10 @@ async def test_calendar_event_lists_its_drive_attachments(api):
 
     result = await _call(_executor(), "get_google_event", event_id="EV1")
 
-    assert "- Agenda (application/vnd.google-apps.document) - URL: https://docs.google.com/document/d/AG1/edit - file_id: AG1" in result.content
+    assert (
+        "- Agenda (application/vnd.google-apps.document) - URL: https://docs.google.com/document/d/AG1/edit - file_id: AG1"
+        in result.content
+    )
     assert "download_google_drive_file" in result.content
 
 
@@ -750,7 +821,11 @@ async def test_dispatcher_hands_google_the_file_persistence_callback(monkeypatch
 
 WWW = "www.googleapis.com"
 EVENTS = "/calendar/v3/calendars/primary/events"
-FOLDER = {"id": "FOLDER1", "name": "XTM One calendar attachments", "webViewLink": "https://drive.google.com/drive/folders/FOLDER1"}
+FOLDER = {
+    "id": "FOLDER1",
+    "name": "XTM One calendar attachments",
+    "webViewLink": "https://drive.google.com/drive/folders/FOLDER1",
+}
 
 
 def _drive_routes(api: FakeGoogle, *, folder: dict | None = FOLDER, share_status: int = 200) -> list[httpx.Request]:
@@ -760,7 +835,12 @@ def _drive_routes(api: FakeGoogle, *, folder: dict | None = FOLDER, share_status
     def _share(request: httpx.Request) -> httpx.Response:
         shares.append(request)
         if share_status != 200:
-            return httpx.Response(share_status, json={"error": {"code": share_status, "message": "Bad Request. User message: \"ACL change not allowed.\""}})
+            return httpx.Response(
+                share_status,
+                json={
+                    "error": {"code": share_status, "message": 'Bad Request. User message: "ACL change not allowed."'}
+                },
+            )
         return httpx.Response(200, json={"id": "P1"})
 
     api.on("GET", WWW, "/drive/v3/files", _json({"files": [folder] if folder else []}))
@@ -792,7 +872,12 @@ def _agenda() -> FileRef:
 async def test_an_event_attachment_is_a_drive_copy_the_guests_can_read(api):
     ref = _agenda()
     shares = _drive_routes(api, folder=None)
-    api.on("POST", WWW, EVENTS, _json({"id": "EV1", "summary": "Review", "htmlLink": "https://calendar.google.com/event?eid=EV1"}))
+    api.on(
+        "POST",
+        WWW,
+        EVENTS,
+        _json({"id": "EV1", "summary": "Review", "htmlLink": "https://calendar.google.com/event?eid=EV1"}),
+    )
     executor = _executor()
     executor.file_context = _file_context(ref)
 
@@ -809,7 +894,9 @@ async def test_an_event_attachment_is_a_drive_copy_the_guests_can_read(api):
     assert not result.is_error
     lookup = next(r for r in api.requests if r.method == "GET" and r.url.path == "/drive/v3/files")
     assert "appProperties has { key='calendarAttachments' and value='true' }" in lookup.url.params["q"]
-    created_folder = json.loads(next(r for r in api.requests if r.method == "POST" and r.url.path == "/drive/v3/files").content)
+    created_folder = json.loads(
+        next(r for r in api.requests if r.method == "POST" and r.url.path == "/drive/v3/files").content
+    )
     assert created_folder["appProperties"] == {"calendarAttachments": "true"}
     assert created_folder["name"].endswith("calendar attachments")
     upload = next(r for r in api.requests if r.url.path == "/upload/drive/v3/files")
@@ -821,12 +908,19 @@ async def test_an_event_attachment_is_a_drive_copy_the_guests_can_read(api):
     }
     assert media.get_payload(decode=True) == b"%PDF-1.7 agenda"
     # Read-only for the guests, never the connected account itself, no Drive email.
-    assert [json.loads(r.content) for r in shares] == [{"role": "reader", "type": "user", "emailAddress": "bob@corp.com"}]
+    assert [json.loads(r.content) for r in shares] == [
+        {"role": "reader", "type": "user", "emailAddress": "bob@corp.com"}
+    ]
     assert shares[0].url.params["sendNotificationEmail"] == "false"
     event = next(r for r in api.requests if r.url.path == EVENTS)
     assert event.url.params["supportsAttachments"] == "true" and event.url.params["sendUpdates"] == "all"
     assert json.loads(event.content)["attachments"] == [
-        {"fileUrl": "https://drive.google.com/file/d/F1/view", "fileId": "F1", "title": "agenda.pdf", "mimeType": "application/pdf"}
+        {
+            "fileUrl": "https://drive.google.com/file/d/F1/view",
+            "fileId": "F1",
+            "title": "agenda.pdf",
+            "mimeType": "application/pdf",
+        }
     ]
     # The guests can open the copy before the invitation reaches them.
     assert api.requests.index(shares[0]) < api.requests.index(event)
@@ -867,7 +961,12 @@ async def test_an_unknown_send_updates_is_refused_before_any_request(api):
 async def test_an_update_keeps_the_events_attachments_and_shares_with_its_guests(api):
     ref = _agenda()
     shares = _drive_routes(api)
-    existing = {"fileUrl": "https://docs.google.com/document/d/OLD/edit", "fileId": "OLD", "title": "Notes", "mimeType": "application/vnd.google-apps.document"}
+    existing = {
+        "fileUrl": "https://docs.google.com/document/d/OLD/edit",
+        "fileId": "OLD",
+        "title": "Notes",
+        "mimeType": "application/vnd.google-apps.document",
+    }
     api.on(
         "GET",
         WWW,
@@ -884,7 +983,12 @@ async def test_an_update_keeps_the_events_attachments_and_shares_with_its_guests
             }
         ),
     )
-    api.on("PATCH", WWW, f"{EVENTS}/EV1", _json({"id": "EV1", "summary": "Review", "attendees": [{"email": "bob@corp.com"}]}))
+    api.on(
+        "PATCH",
+        WWW,
+        f"{EVENTS}/EV1",
+        _json({"id": "EV1", "summary": "Review", "attendees": [{"email": "bob@corp.com"}]}),
+    )
     executor = _executor()
     executor.file_context = _file_context(ref)
 
@@ -935,7 +1039,12 @@ async def test_a_failed_calendar_write_leaves_no_shared_copy_behind(api, tool):
     executor = _executor()
     executor.file_context = _file_context(ref)
     arguments = (
-        {"summary": "Review", "start_time": "2026-10-01T10:00:00", "end_time": "2026-10-01T11:00:00", "attendees": "bob@corp.com"}
+        {
+            "summary": "Review",
+            "start_time": "2026-10-01T10:00:00",
+            "end_time": "2026-10-01T11:00:00",
+            "attendees": "bob@corp.com",
+        }
         if tool == "create_google_event"
         else {"event_id": "EV1"}
     )
@@ -950,7 +1059,10 @@ async def test_a_failed_calendar_write_leaves_no_shared_copy_behind(api, tool):
 @pytest.mark.asyncio
 async def test_an_event_full_of_attachments_is_refused_before_any_copy(api):
     ref = _agenda()
-    full = [{"fileUrl": f"https://drive.google.com/file/d/A{i}/view", "fileId": f"A{i}", "title": f"a{i}"} for i in range(25)]
+    full = [
+        {"fileUrl": f"https://drive.google.com/file/d/A{i}/view", "fileId": f"A{i}", "title": f"a{i}"}
+        for i in range(25)
+    ]
     api.on("GET", WWW, f"{EVENTS}/EV1", _json({"id": "EV1", "attachments": full}))
     executor = _executor()
     executor.file_context = _file_context(ref)
@@ -978,21 +1090,48 @@ async def test_the_copies_follow_the_guest_list_when_the_attendees_change(api):
         "GET",
         WWW,
         f"{EVENTS}/EV1",
-        _json({"id": "EV1", "attachments": [copy, theirs], "attendees": [{"email": "bob@corp.com"}, {"email": "carol@corp.com"}]}),
+        _json(
+            {
+                "id": "EV1",
+                "attachments": [copy, theirs],
+                "attendees": [{"email": "bob@corp.com"}, {"email": "carol@corp.com"}],
+            }
+        ),
     )
     api.on("GET", WWW, "/drive/v3/files/F1", _json(_copy_meta("F1", "bob@corp.com", "carol@corp.com")))
     # An attachment added from someone's own Drive is not a copy: left alone.
-    api.on("GET", WWW, "/drive/v3/files/OLD", _json({"id": "OLD", "permissions": [{"id": "PX", "emailAddress": "carol@corp.com", "role": "reader", "type": "user"}]}))
-    api.on("PATCH", WWW, f"{EVENTS}/EV1", _json({"id": "EV1", "summary": "Review", "attendees": [{"email": "bob@corp.com"}, {"email": "dave@corp.com"}]}))
+    api.on(
+        "GET",
+        WWW,
+        "/drive/v3/files/OLD",
+        _json(
+            {
+                "id": "OLD",
+                "permissions": [{"id": "PX", "emailAddress": "carol@corp.com", "role": "reader", "type": "user"}],
+            }
+        ),
+    )
+    api.on(
+        "PATCH",
+        WWW,
+        f"{EVENTS}/EV1",
+        _json({"id": "EV1", "summary": "Review", "attendees": [{"email": "bob@corp.com"}, {"email": "dave@corp.com"}]}),
+    )
     api.on("POST", WWW, "/drive/v3/files/F1/permissions", _json({"id": "P-dave"}))
     api.on("DELETE", WWW, "/drive/v3/files/F1/permissions/P-carol@corp.com", httpx.Response(204))
 
     result = await _call(_executor(), "update_google_event", event_id="EV1", attendees="bob@corp.com, dave@corp.com")
 
     assert not result.is_error
-    shares = [json.loads(r.content)["emailAddress"] for r in api.requests if r.url.path.endswith("/permissions") and r.method == "POST"]
+    shares = [
+        json.loads(r.content)["emailAddress"]
+        for r in api.requests
+        if r.url.path.endswith("/permissions") and r.method == "POST"
+    ]
     assert shares == ["dave@corp.com"]
-    assert [r.url.path for r in api.requests if r.method == "DELETE"] == ["/drive/v3/files/F1/permissions/P-carol@corp.com"]
+    assert [r.url.path for r in api.requests if r.method == "DELETE"] == [
+        "/drive/v3/files/F1/permissions/P-carol@corp.com"
+    ]
     # The sharing changes only once the event update is saved.
     patch = next(r for r in api.requests if r.method == "PATCH")
     assert api.requests.index(patch) < next(i for i, r in enumerate(api.requests) if r.method == "DELETE")
@@ -1021,9 +1160,16 @@ async def test_deleting_an_event_deletes_the_copies_made_for_it_only(api):
 async def test_an_attachment_that_cannot_be_checked_changes_nothing(api, tool):
     """Fail closed: an unreadable copy could otherwise stay shared with a former guest."""
     copy = {"fileUrl": "https://drive.google.com/file/d/F1/view", "fileId": "F1", "title": "agenda.pdf"}
-    api.on("GET", WWW, f"{EVENTS}/EV1", _json({"id": "EV1", "attachments": [copy], "attendees": [{"email": "bob@corp.com"}]}))
+    api.on(
+        "GET",
+        WWW,
+        f"{EVENTS}/EV1",
+        _json({"id": "EV1", "attachments": [copy], "attendees": [{"email": "bob@corp.com"}]}),
+    )
     api.on("GET", WWW, "/drive/v3/files/F1", _json({"error": {"code": 500, "message": "backend"}}, status=500))
-    arguments = {"event_id": "EV1", "attendees": "dave@corp.com"} if tool == "update_google_event" else {"event_id": "EV1"}
+    arguments = (
+        {"event_id": "EV1", "attendees": "dave@corp.com"} if tool == "update_google_event" else {"event_id": "EV1"}
+    )
 
     result = await _call(_executor(), tool, **arguments)
 
@@ -1059,7 +1205,10 @@ async def test_deleting_one_occurrence_deletes_only_the_copies_attached_to_it_al
 
     assert not result.is_error
     # The series' copy is not even read: it stays for the other occurrences.
-    assert [r.url.path for r in api.requests if r.method == "DELETE"] == [f"{EVENTS}/{OCCURRENCE}", "/drive/v3/files/F2"]
+    assert [r.url.path for r in api.requests if r.method == "DELETE"] == [
+        f"{EVENTS}/{OCCURRENCE}",
+        "/drive/v3/files/F2",
+    ]
     assert not any(r.url.path == "/drive/v3/files/F1" for r in api.requests)
 
 
@@ -1067,11 +1216,18 @@ async def test_deleting_one_occurrence_deletes_only_the_copies_attached_to_it_al
 async def test_one_occurrence_removing_guests_keeps_only_the_series_shares_the_series_still_invites(api):
     # carol is invited by the series; erin was invited to this occurrence only.
     attendees = [{"email": "bob@corp.com"}, {"email": "carol@corp.com"}, {"email": "erin@corp.com"}]
-    _series_routes(api, {"attachments": [SERIES_COPY, OCCURRENCE_COPY], "attendees": attendees}, ["bob@corp.com", "carol@corp.com"])
+    _series_routes(
+        api, {"attachments": [SERIES_COPY, OCCURRENCE_COPY], "attendees": attendees}, ["bob@corp.com", "carol@corp.com"]
+    )
     readers = ("bob@corp.com", "carol@corp.com", "erin@corp.com")
     api.on("GET", WWW, "/drive/v3/files/F1", _json(_copy_meta("F1", *readers)))
     api.on("GET", WWW, "/drive/v3/files/F2", _json(_copy_meta("F2", *readers)))
-    api.on("PATCH", WWW, f"{EVENTS}/{OCCURRENCE}", _json({"id": OCCURRENCE, "summary": "Review", "attendees": [{"email": "bob@corp.com"}]}))
+    api.on(
+        "PATCH",
+        WWW,
+        f"{EVENTS}/{OCCURRENCE}",
+        _json({"id": OCCURRENCE, "summary": "Review", "attendees": [{"email": "bob@corp.com"}]}),
+    )
     for file_id in ("F1", "F2"):
         for guest in ("carol@corp.com", "erin@corp.com"):
             api.on("DELETE", WWW, f"/drive/v3/files/{file_id}/permissions/P-{guest}", httpx.Response(204))
@@ -1094,10 +1250,21 @@ async def test_an_occurrence_whose_series_cannot_be_read_changes_nothing(api, to
         "GET",
         WWW,
         f"{EVENTS}/{OCCURRENCE}",
-        _json({"id": OCCURRENCE, "recurringEventId": "EV1", "attachments": [SERIES_COPY], "attendees": [{"email": "bob@corp.com"}]}),
+        _json(
+            {
+                "id": OCCURRENCE,
+                "recurringEventId": "EV1",
+                "attachments": [SERIES_COPY],
+                "attendees": [{"email": "bob@corp.com"}],
+            }
+        ),
     )
     api.on("GET", WWW, f"{EVENTS}/EV1", _json({"error": {"code": 500, "message": "backend"}}, status=500))
-    arguments = {"event_id": OCCURRENCE, "attendees": "dave@corp.com"} if tool == "update_google_event" else {"event_id": OCCURRENCE}
+    arguments = (
+        {"event_id": OCCURRENCE, "attendees": "dave@corp.com"}
+        if tool == "update_google_event"
+        else {"event_id": OCCURRENCE}
+    )
 
     result = await _call(_executor(), tool, **arguments)
 
@@ -1144,13 +1311,27 @@ async def test_a_chat_attachment_is_named_by_its_id_and_its_name_fenced(api, hos
     name = HOSTILE_FILE_NAMES[hostile]
     ref = FileRef.from_bytes(data=b"a,b\n", filename=name, content_type="text/csv")
     data_ref = {"resourceName": "spaces/AAA/attachments/UP1", "attachmentUploadToken": "tok-1"}
-    api.on("POST", "chat.googleapis.com", "/upload/v1/spaces/AAA/attachments:upload", _json({"attachmentDataRef": data_ref}))
-    api.on("POST", "chat.googleapis.com", "/v1/spaces/AAA/messages", _json({"name": "spaces/AAA/messages/M9", "createTime": "t"}))
+    api.on(
+        "POST",
+        "chat.googleapis.com",
+        "/upload/v1/spaces/AAA/attachments:upload",
+        _json({"attachmentDataRef": data_ref}),
+    )
+    api.on(
+        "POST",
+        "chat.googleapis.com",
+        "/v1/spaces/AAA/messages",
+        _json({"name": "spaces/AAA/messages/M9", "createTime": "t"}),
+    )
     executor = _executor()
     executor.file_context = _file_context(ref)
 
     result = await _call(
-        executor, "send_google_chat_message", space_name="spaces/AAA", message="Figures", attachment_file_ids=[ref.file_id]
+        executor,
+        "send_google_chat_message",
+        space_name="spaces/AAA",
+        message="Figures",
+        attachment_file_ids=[ref.file_id],
     )
 
     outside = assert_name_only_inside(result.content, name)

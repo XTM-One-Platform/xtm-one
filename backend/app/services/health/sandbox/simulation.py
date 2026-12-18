@@ -68,9 +68,7 @@ def simulation_prompt(
     if description:
         parts.append(wrap_untrusted(_clip(description, _DESCRIPTION_CHARS), "tool description"))
     parts.append(
-        wrap_untrusted(
-            _clip(json.dumps(arguments, ensure_ascii=False, default=str), _ARGUMENT_CHARS), "call arguments"
-        )
+        wrap_untrusted(_clip(json.dumps(arguments, ensure_ascii=False, default=str), _ARGUMENT_CHARS), "call arguments")
     )
     for index, sample in enumerate(recorded, start=1):
         parts.append(wrap_untrusted(_clip(sample.output, _SAMPLE_CHARS), f"recorded result {index}"))
@@ -117,5 +115,7 @@ async def simulate_write(
         logger.warning("Sandbox: simulating %r failed: %s", tool[:120], type(exc).__name__)
         return None, 0
     usage = getattr(response, "usage", None) or {}
-    tokens = int(usage.get("total_tokens") or 0) if isinstance(usage, dict) else int(getattr(usage, "total_tokens", 0) or 0)
+    tokens = (
+        int(usage.get("total_tokens") or 0) if isinstance(usage, dict) else int(getattr(usage, "total_tokens", 0) or 0)
+    )
     return (response.content or "").strip() or None, tokens

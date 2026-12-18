@@ -211,12 +211,7 @@ async def _licence_answer() -> tuple[bool, bool]:
         return cached[0], True
     loop = asyncio.get_running_loop()
     flight = _inflight
-    if (
-        flight is None
-        or flight[0] != _generation
-        or flight[1].done()
-        or flight[1].get_loop() is not loop
-    ):
+    if flight is None or flight[0] != _generation or flight[1].done() or flight[1].get_loop() is not loop:
         flight = (_generation, loop.create_task(_refresh(_generation)))
         _inflight = flight
     # Shielded: a caller cancelled while waiting must not cancel the read the
@@ -242,9 +237,7 @@ async def agentic_verdict(db: AsyncSession) -> AgenticVerdict:
     :func:`group_verdict` too, when this one does not refuse.
     """
     if not await ai_state.is_ai_enabled(db):
-        return AgenticVerdict(
-            AI_DISABLED_CODE, transient=ai_state.cached_state() is not False
-        )
+        return AgenticVerdict(AI_DISABLED_CODE, transient=ai_state.cached_state() is not False)
     licensed, read = await _licence_answer()
     if not licensed:
         return AgenticVerdict(LICENSE_REQUIRED_CODE, transient=not read)
@@ -276,8 +269,7 @@ async def group_verdict(db: AsyncSession, user_id: object) -> AgenticVerdict:
             return AgenticVerdict(AI_DISABLED_CODE, by_group=True)
     except (SQLAlchemyError, OSError):
         logger.warning(
-            "Could not read the AI-disabled groups of user %s; "
-            "refusing their work for now",
+            "Could not read the AI-disabled groups of user %s; refusing their work for now",
             user_id,
             exc_info=True,
         )

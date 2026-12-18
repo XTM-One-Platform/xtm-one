@@ -56,10 +56,7 @@ def _coerce_str(name: str, value: object) -> tuple[str, ToolResult | None]:
     if not isinstance(value, str):
         return "", ToolResult(
             tool_call_id="",
-            content=(
-                f"Invalid '{name}' argument: expected a string, got "
-                f"{type(value).__name__}."
-            ),
+            content=(f"Invalid '{name}' argument: expected a string, got {type(value).__name__}."),
             is_error=True,
         )
     return value.strip(), None
@@ -92,9 +89,7 @@ def _coerce_fields(value: object) -> tuple[list[str] | None, ToolResult | None]:
     )
 
 
-def _apply_custom_fields(
-    fields: dict[str, Any], custom_fields: dict[str, Any] | None
-) -> None:
+def _apply_custom_fields(fields: dict[str, Any], custom_fields: dict[str, Any] | None) -> None:
     """Merge a {fieldId: value} map into a create/update ``fields`` payload."""
     if isinstance(custom_fields, dict):
         for fid, value in custom_fields.items():
@@ -102,9 +97,7 @@ def _apply_custom_fields(
                 fields[str(fid)] = value
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = api3(base)
 
     async def search_jira_issues(
@@ -130,10 +123,7 @@ def register(
         if jql_value and query_value and jql_value != query_value:
             return ToolResult(
                 tool_call_id="",
-                content=(
-                    "Conflicting JQL inputs: provide either 'jql' or 'query', "
-                    "or use the same value for both."
-                ),
+                content=("Conflicting JQL inputs: provide either 'jql' or 'query', or use the same value for both."),
                 is_error=True,
             )
         effective_jql = jql_value or query_value
@@ -172,9 +162,7 @@ def register(
             lines.append(format_issue(issue))
         token = data.get("nextPageToken")
         if token:
-            lines.append(
-                f'\n[More results available - pass next_page_token="{token}"]'
-            )
+            lines.append(f'\n[More results available - pass next_page_token="{token}"]')
         return "\n\n".join(lines)
 
     async def count_jira_issues(jql: str) -> str:
@@ -231,9 +219,7 @@ def register(
                     author = (c.get("author") or {}).get("displayName", "?")
                     created = c.get("created", "?")
                     text = comment_body(c, issue_key)
-                    result += (
-                        f"\n\n--- {author} ({created}) [id: {c.get('id', '?')}] ---\n{text}"
-                    )
+                    result += f"\n\n--- {author} ({created}) [id: {c.get('id', '?')}] ---\n{text}"
             else:
                 result += "\n\nNo comments."
 
@@ -361,9 +347,7 @@ def register(
             to_status = (t.get("to") or {}).get("name", "?")
             line = f"  {t['name']} (id: {t['id']}) -> {to_status}"
             required = [
-                fmeta.get("name", fkey)
-                for fkey, fmeta in (t.get("fields") or {}).items()
-                if fmeta.get("required")
+                fmeta.get("name", fkey) for fkey, fmeta in (t.get("fields") or {}).items() if fmeta.get("required")
             ]
             if required:
                 line += f"  [required: {', '.join(required)}]"
@@ -381,9 +365,7 @@ def register(
         if resolution:
             payload["fields"] = {"resolution": {"name": resolution}}
         if comment:
-            payload["update"] = {
-                "comment": [{"add": {"body": text_to_adf(comment)}}]
-            }
+            payload["update"] = {"comment": [{"add": {"body": text_to_adf(comment)}}]}
         _, err = await jira_request(
             "post",
             f"{api}/issue/{issue_key}/transitions",
@@ -477,10 +459,7 @@ def register(
             watchers = data.get("watchers", [])
             if not watchers:
                 return f"{issue_key} has no watchers."
-            names = [
-                f"{w.get('displayName', '?')} ({w.get('accountId', '?')})"
-                for w in watchers
-            ]
+            names = [f"{w.get('displayName', '?')} ({w.get('accountId', '?')})" for w in watchers]
             return f"Watchers of {issue_key} ({len(names)}): " + ", ".join(names)
         if action == "add_watcher":
             if not account_id:
@@ -570,8 +549,8 @@ def register(
             "Map of {customfield_id: value} for custom fields. Discover ids + "
             "value shapes via get_jira_create_fields / get_jira_edit_fields / "
             "list_jira_fields. Text fields take a string; option/select fields "
-            "take {\"value\": \"...\"} or {\"id\": \"...\"}; user fields take "
-            "{\"accountId\": \"...\"}; multi-value fields take a list."
+            'take {"value": "..."} or {"id": "..."}; user fields take '
+            '{"accountId": "..."}; multi-value fields take a list.'
         ),
         "additionalProperties": True,
     }
@@ -703,7 +682,11 @@ def register(
                     "priority": {"type": "string", "default": ""},
                     "assignee_account_id": {"type": "string", "default": ""},
                     "labels": {"type": "array", "items": {"type": "string"}, "description": "Replace all labels"},
-                    "components": {"type": "array", "items": {"type": "string"}, "description": "Replace all components"},
+                    "components": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Replace all components",
+                    },
                     "resolution": {"type": "string", "default": ""},
                     "due_date": {"type": "string", "description": "Due date (YYYY-MM-DD)", "default": ""},
                     "custom_fields": _custom_fields_schema,
@@ -742,7 +725,11 @@ def register(
                 "properties": {
                     "issue_key": {"type": "string", "description": "Issue key (e.g. 'PROJ-123')"},
                     "transition_id": {"type": "string", "description": "Transition ID from get_jira_transitions"},
-                    "resolution": {"type": "string", "description": "Resolution to set during transition", "default": ""},
+                    "resolution": {
+                        "type": "string",
+                        "description": "Resolution to set during transition",
+                        "default": "",
+                    },
                     "comment": {"type": "string", "description": "Optional comment", "default": ""},
                 },
                 "required": ["issue_key", "transition_id"],

@@ -477,10 +477,7 @@ def test_an_excluded_persons_documents_are_refused_before_they_are_queued(monkey
     from app.services import kb_helpers
     from app.services.kb_document_errors import EMBEDDING_NOT_AVAILABLE_MESSAGE
 
-    docs = [
-        SimpleNamespace(id=uuid.uuid4(), status="pending", chunk_count=0, error_message=None)
-        for _ in range(2)
-    ]
+    docs = [SimpleNamespace(id=uuid.uuid4(), status="pending", chunk_count=0, error_message=None) for _ in range(2)]
 
     class _DocSession:
         commits = 0
@@ -512,7 +509,9 @@ def test_an_excluded_persons_documents_are_refused_before_they_are_queued(monkey
 
     monkeypatch.setattr(kb_helpers, "async_session", lambda: _DocSession())
     monkeypatch.setattr(router, "get_embedding_provider", _embedding_provider)
-    monkeypatch.setattr(kb_helpers, "schedule_embedding_retry", lambda doc, *, retryable: setattr(doc, "retry", retryable))
+    monkeypatch.setattr(
+        kb_helpers, "schedule_embedding_retry", lambda doc, *, retryable: setattr(doc, "retry", retryable)
+    )
     monkeypatch.setattr("app.worker.queue", _Queue())
 
     async def _resolve_state():
@@ -561,16 +560,31 @@ def test_reembedding_leaves_an_excluded_persons_memories_alone(monkeypatch):
     from app.services import persistent_memory
 
     hana_entry = SimpleNamespace(
-        id=uuid.uuid4(), user_id=uuid.UUID(HANA), content="Hana's fact", embedding=None,
-        embedding_model=None, embedding_dimensions=None, created_at=None,
+        id=uuid.uuid4(),
+        user_id=uuid.UUID(HANA),
+        content="Hana's fact",
+        embedding=None,
+        embedding_model=None,
+        embedding_dimensions=None,
+        created_at=None,
     )
     alice_entry = SimpleNamespace(
-        id=uuid.uuid4(), user_id=uuid.UUID(ALICE), content="Alice's fact", embedding=None,
-        embedding_model=None, embedding_dimensions=None, created_at=None,
+        id=uuid.uuid4(),
+        user_id=uuid.UUID(ALICE),
+        content="Alice's fact",
+        embedding=None,
+        embedding_model=None,
+        embedding_dimensions=None,
+        created_at=None,
     )
     agent_entry = SimpleNamespace(
-        id=uuid.uuid4(), user_id=None, content="agent-level fact", embedding=None,
-        embedding_model=None, embedding_dimensions=None, created_at=None,
+        id=uuid.uuid4(),
+        user_id=None,
+        content="agent-level fact",
+        embedding=None,
+        embedding_model=None,
+        embedding_dimensions=None,
+        created_at=None,
     )
 
     class _PageDB:
@@ -583,9 +597,7 @@ def test_reembedding_leaves_an_excluded_persons_memories_alone(monkeypatch):
             return _Rows([hana_entry, alice_entry, agent_entry])
 
     provider = SimpleNamespace(embed=AsyncMock(return_value=[0.1] * 8))
-    monkeypatch.setattr(
-        persistent_memory, "_resolve_embedding_target", AsyncMock(return_value=(provider, "m", 8))
-    )
+    monkeypatch.setattr(persistent_memory, "_resolve_embedding_target", AsyncMock(return_value=(provider, "m", 8)))
 
     def _reembed(excluded):
         for entry in (hana_entry, alice_entry, agent_entry):
@@ -865,9 +877,7 @@ def test_a_memory_search_an_excluded_person_cannot_run_is_refused(monkeypatch):
     monkeypatch.setattr(router, "get_embedding_provider", _embedding_provider)
 
     with pytest.raises(ProviderNotUsableError):
-        asyncio.run(
-            persistent_memory.search_agent_memories(None, agent_id=str(uuid.uuid4()), query="q")
-        )
+        asyncio.run(persistent_memory.search_agent_memories(None, agent_id=str(uuid.uuid4()), query="q"))
     # A write keeps storing without a vector.
     assert asyncio.run(persistent_memory.embed_text_with_model(None, "fact")) == (None, None)
 
@@ -982,8 +992,13 @@ def test_a_refused_semantic_memory_search_still_answers_its_keyword_matches(monk
 
     agent = SimpleNamespace(id=uuid.uuid4())
     hit = SimpleNamespace(
-        id=uuid.uuid4(), content="Samuel prefers YAML", memory_type="fact", source="chat",
-        created_at=datetime(2026, 10, 6, tzinfo=UTC), subject_key=None, superseded_by_id=None,
+        id=uuid.uuid4(),
+        content="Samuel prefers YAML",
+        memory_type="fact",
+        source="chat",
+        created_at=datetime(2026, 10, 6, tzinfo=UTC),
+        subject_key=None,
+        superseded_by_id=None,
     )
 
     async def _agent(*_args, **_kwargs):

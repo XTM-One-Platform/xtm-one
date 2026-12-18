@@ -23,9 +23,7 @@ from app.integrations.providers.hubspot import (
 def test_normalize_filter_unwraps_single_element_array_for_scalar_operator():
     """``{"operator": "EQ", "value": ["closedwon"]}`` — the exact case —
     must become a scalar ``value`` so HubSpot doesn't 400 on a String slot."""
-    out = _normalize_filter(
-        {"propertyName": "dealstage", "operator": "EQ", "value": ["closedwon"]}
-    )
+    out = _normalize_filter({"propertyName": "dealstage", "operator": "EQ", "value": ["closedwon"]})
     assert out == {
         "propertyName": "dealstage",
         "operator": "EQ",
@@ -37,9 +35,7 @@ def test_normalize_filter_upgrades_multi_value_scalar_operator_to_in():
     """A scalar operator given a multi-element array is invalid for HubSpot;
     the only schema-valid (and lossless) repair is ``IN`` + ``values`` — not
     silently dropping all but the first value."""
-    out = _normalize_filter(
-        {"propertyName": "dealstage", "operator": "EQ", "value": ["a", "b"]}
-    )
+    out = _normalize_filter({"propertyName": "dealstage", "operator": "EQ", "value": ["a", "b"]})
     assert out == {
         "propertyName": "dealstage",
         "operator": "IN",
@@ -51,9 +47,7 @@ def test_normalize_filter_upgrades_multi_value_neq_to_not_in():
     """A multi-element array on a *negated* scalar operator (NEQ) must upgrade
     to NOT_IN, not IN — otherwise the filter polarity flips from "neither a nor
     b" to "either a or b"."""
-    out = _normalize_filter(
-        {"propertyName": "dealstage", "operator": "NEQ", "value": ["a", "b"]}
-    )
+    out = _normalize_filter({"propertyName": "dealstage", "operator": "NEQ", "value": ["a", "b"]})
     assert out == {
         "propertyName": "dealstage",
         "operator": "NOT_IN",
@@ -64,9 +58,7 @@ def test_normalize_filter_upgrades_multi_value_neq_to_not_in():
 def test_normalize_filter_moves_value_to_values_for_in():
     """``IN`` with the list mistakenly under ``value`` must be remapped to
     ``values`` (and ``value`` dropped)."""
-    out = _normalize_filter(
-        {"propertyName": "pipeline", "operator": "IN", "value": ["x", "y"]}
-    )
+    out = _normalize_filter({"propertyName": "pipeline", "operator": "IN", "value": ["x", "y"]})
     assert out == {
         "propertyName": "pipeline",
         "operator": "IN",
@@ -76,16 +68,12 @@ def test_normalize_filter_moves_value_to_values_for_in():
 
 
 def test_normalize_filter_in_with_scalar_wraps_in_values():
-    out = _normalize_filter(
-        {"propertyName": "pipeline", "operator": "IN", "value": "x"}
-    )
+    out = _normalize_filter({"propertyName": "pipeline", "operator": "IN", "value": "x"})
     assert out == {"propertyName": "pipeline", "operator": "IN", "values": ["x"]}
 
 
 def test_normalize_filter_stringifies_non_string_scalars():
-    out = _normalize_filter(
-        {"propertyName": "amount", "operator": "GTE", "value": 1000}
-    )
+    out = _normalize_filter({"propertyName": "amount", "operator": "GTE", "value": 1000})
     assert out == {"propertyName": "amount", "operator": "GTE", "value": "1000"}
 
 
@@ -144,9 +132,7 @@ def test_normalize_filter_keeps_non_date_and_equality_values() -> None:
 
 
 def test_normalize_filter_has_property_drops_stray_value():
-    out = _normalize_filter(
-        {"propertyName": "email", "operator": "HAS_PROPERTY", "value": ["junk"]}
-    )
+    out = _normalize_filter({"propertyName": "email", "operator": "HAS_PROPERTY", "value": ["junk"]})
     assert out == {"propertyName": "email", "operator": "HAS_PROPERTY"}
 
 
@@ -159,23 +145,14 @@ def test_normalize_filter_drops_in_with_no_usable_values():
     """``IN``/``NOT_IN`` require at least one value — an empty/uncoercible list
     still 400s, so the filter is dropped rather than emitted as
     ``{"values": []}``."""
-    assert (
-        _normalize_filter({"propertyName": "p", "operator": "IN", "values": []})
-        is None
-    )
-    assert (
-        _normalize_filter({"propertyName": "p", "operator": "NOT_IN", "value": [{}]})
-        is None
-    )
+    assert _normalize_filter({"propertyName": "p", "operator": "IN", "values": []}) is None
+    assert _normalize_filter({"propertyName": "p", "operator": "NOT_IN", "value": [{}]}) is None
 
 
 def test_normalize_filter_drops_between_missing_endpoint():
     """``BETWEEN`` needs both endpoints; a half-open range still 400s, so drop
     it when either side can't be coerced."""
-    assert (
-        _normalize_filter({"propertyName": "amount", "operator": "BETWEEN", "value": 100})
-        is None
-    )
+    assert _normalize_filter({"propertyName": "amount", "operator": "BETWEEN", "value": 100}) is None
     assert (
         _normalize_filter(
             {
@@ -192,24 +169,15 @@ def test_normalize_filter_drops_between_missing_endpoint():
 def test_normalize_filter_drops_scalar_with_uncoercible_value():
     """A scalar operator with no coercible value (empty list, object, or
     missing) is dropped — HubSpot requires a ``value`` for these operators."""
-    assert (
-        _normalize_filter({"propertyName": "p", "operator": "EQ", "value": []}) is None
-    )
-    assert (
-        _normalize_filter({"propertyName": "p", "operator": "GT", "value": {}}) is None
-    )
+    assert _normalize_filter({"propertyName": "p", "operator": "EQ", "value": []}) is None
+    assert _normalize_filter({"propertyName": "p", "operator": "GT", "value": {}}) is None
     assert _normalize_filter({"propertyName": "p", "operator": "EQ"}) is None
 
 
 def test_normalize_filter_drops_scalar_multi_value_upgrade_when_all_uncoercible():
     """A multi-element scalar-operator array that upgrades to ``IN`` is dropped
     if none of the items coerce (would otherwise emit ``{"values": []}``)."""
-    assert (
-        _normalize_filter(
-            {"propertyName": "p", "operator": "EQ", "value": [{}, []]}
-        )
-        is None
-    )
+    assert _normalize_filter({"propertyName": "p", "operator": "EQ", "value": [{}, []]}) is None
 
 
 def test_build_search_body_normalizes_array_filter_value():
@@ -219,9 +187,7 @@ def test_build_search_body_normalizes_array_filter_value():
 
     body = _build_search_body(
         properties=_DEAL_PROPS.split(","),
-        filters_json=_json.dumps(
-            [{"propertyName": "dealstage", "operator": "EQ", "value": ["closedwon"]}]
-        ),
+        filters_json=_json.dumps([{"propertyName": "dealstage", "operator": "EQ", "value": ["closedwon"]}]),
     )
     flt = body["filterGroups"][0]["filters"][0]
     assert flt["value"] == "closedwon"
@@ -233,18 +199,18 @@ def test_build_search_body_accepts_already_parsed_filters():
     a JSON string); it must not crash and still normalize."""
     body = _build_search_body(
         properties=_DEAL_PROPS.split(","),
-        filters_json=[
-            {"propertyName": "dealstage", "operator": "IN", "value": ["a", "b"]}
-        ],
+        filters_json=[{"propertyName": "dealstage", "operator": "IN", "value": ["a", "b"]}],
     )
     flt = body["filterGroups"][0]["filters"][0]
     assert flt["operator"] == "IN"
     assert flt["values"] == ["a", "b"]
     assert "value" not in flt
 
+
 # ---------------------------------------------------------------------------
 # _build_search_body tests
 # ---------------------------------------------------------------------------
+
 
 def test_build_search_body_uses_custom_properties():
     """_build_search_body should pass through custom properties."""
@@ -278,6 +244,7 @@ def test_build_search_body_uses_default_properties():
 # Tool schema tests
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_search_hubspot_deals_custom_properties():
     """search_hubspot_deals tool definition should include properties parameter."""
@@ -303,6 +270,7 @@ async def test_get_hubspot_deal_custom_properties():
 # ---------------------------------------------------------------------------
 # _DEAL_DEFAULT_KEYS tests
 # ---------------------------------------------------------------------------
+
 
 def test_deal_default_keys_includes_hs_object_id():
     """_DEAL_DEFAULT_KEYS should include hs_object_id (always returned by HubSpot API)."""
@@ -336,6 +304,7 @@ def test_build_search_body_whitespace_only_properties():
 # Helpers for mocking HTTP responses
 # ---------------------------------------------------------------------------
 
+
 def _mock_response(payload: dict) -> httpx.Response:
     """Build a fake httpx.Response with the given JSON payload."""
     return httpx.Response(200, json=payload)
@@ -353,6 +322,7 @@ def _get_registered_fn(executor_mock: MagicMock, name: str):
 # Formatting tests — get_hubspot_deal
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_get_hubspot_deal_extra_props_in_output():
     """Extra properties should appear in formatted get_hubspot_deal output."""
@@ -361,22 +331,24 @@ async def test_get_hubspot_deal_extra_props_in_output():
     build_tools("fake-token", mock_executor)
     get_deal_fn = _get_registered_fn(mock_executor, "get_hubspot_deal")
 
-    fake_resp = _mock_response({
-        "id": "999",
-        "properties": {
-            "dealname": "Big Deal",
-            "amount": "50000",
-            "dealstage": "closedwon",
-            "pipeline": "default",
-            "closedate": "2026-03-15T00:00:00.000Z",
-            "createdate": "2026-01-01T00:00:00.000Z",
-            "hs_lastmodifieddate": "2026-03-15T12:00:00.000Z",
-            "hubspot_owner_id": "42",
-            "hs_object_id": "999",
-            "partner_sourced": "yes",
-            "partner": "Acme Corp",
-        },
-    })
+    fake_resp = _mock_response(
+        {
+            "id": "999",
+            "properties": {
+                "dealname": "Big Deal",
+                "amount": "50000",
+                "dealstage": "closedwon",
+                "pipeline": "default",
+                "closedate": "2026-03-15T00:00:00.000Z",
+                "createdate": "2026-01-01T00:00:00.000Z",
+                "hs_lastmodifieddate": "2026-03-15T12:00:00.000Z",
+                "hubspot_owner_id": "42",
+                "hs_object_id": "999",
+                "partner_sourced": "yes",
+                "partner": "Acme Corp",
+            },
+        }
+    )
 
     with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (fake_resp, None)
@@ -461,6 +433,7 @@ async def test_get_hubspot_deal_whitespace_and_duplicates():
 # Formatting tests — search_hubspot_deals
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_search_hubspot_deals_extra_props_in_output():
     """Extra properties should appear in formatted search_hubspot_deals output."""
@@ -469,26 +442,28 @@ async def test_search_hubspot_deals_extra_props_in_output():
     build_tools("fake-token", mock_executor)
     search_fn = _get_registered_fn(mock_executor, "search_hubspot_deals")
 
-    fake_resp = _mock_response({
-        "total": 1,
-        "results": [
-            {
-                "id": "123",
-                "properties": {
-                    "dealname": "Partner Deal",
-                    "amount": "10000",
-                    "dealstage": "presentationscheduled",
-                    "pipeline": "default",
-                    "closedate": "2026-06-01T00:00:00.000Z",
-                    "createdate": "2026-05-01T00:00:00.000Z",
-                    "hs_object_id": "123",
-                    "partner_sourced": "true",
-                    "partner_manager": "Jane Doe",
-                },
-            }
-        ],
-        "paging": {},
-    })
+    fake_resp = _mock_response(
+        {
+            "total": 1,
+            "results": [
+                {
+                    "id": "123",
+                    "properties": {
+                        "dealname": "Partner Deal",
+                        "amount": "10000",
+                        "dealstage": "presentationscheduled",
+                        "pipeline": "default",
+                        "closedate": "2026-06-01T00:00:00.000Z",
+                        "createdate": "2026-05-01T00:00:00.000Z",
+                        "hs_object_id": "123",
+                        "partner_sourced": "true",
+                        "partner_manager": "Jane Doe",
+                    },
+                }
+            ],
+            "paging": {},
+        }
+    )
 
     with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (fake_resp, None)
@@ -530,26 +505,28 @@ async def test_search_hubspot_deals_falsy_values_shown():
     build_tools("fake-token", mock_executor)
     search_fn = _get_registered_fn(mock_executor, "search_hubspot_deals")
 
-    fake_resp = _mock_response({
-        "total": 1,
-        "results": [
-            {
-                "id": "456",
-                "properties": {
-                    "dealname": "Falsy Test",
-                    "amount": "0",
-                    "dealstage": "qualifiedtobuy",
-                    "pipeline": "default",
-                    "closedate": "2026-06-01T00:00:00.000Z",
-                    "createdate": "2026-05-01T00:00:00.000Z",
-                    "hs_object_id": "456",
-                    "custom_bool": "false",
-                    "custom_zero": "0",
-                },
-            }
-        ],
-        "paging": {},
-    })
+    fake_resp = _mock_response(
+        {
+            "total": 1,
+            "results": [
+                {
+                    "id": "456",
+                    "properties": {
+                        "dealname": "Falsy Test",
+                        "amount": "0",
+                        "dealstage": "qualifiedtobuy",
+                        "pipeline": "default",
+                        "closedate": "2026-06-01T00:00:00.000Z",
+                        "createdate": "2026-05-01T00:00:00.000Z",
+                        "hs_object_id": "456",
+                        "custom_bool": "false",
+                        "custom_zero": "0",
+                    },
+                }
+            ],
+            "paging": {},
+        }
+    )
 
     with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (fake_resp, None)
@@ -633,9 +610,7 @@ async def test_get_hubspot_owner_returns_detail():
         "createdAt": "2025-01-02T10:00:00Z",
         "updatedAt": "2026-05-01T12:00:00Z",
     }
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(payload), None)
         result = await fn(owner_id="99")
 
@@ -656,9 +631,7 @@ async def test_get_hubspot_owner_surfaces_error():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "get_hubspot_owner")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (None, "Error: HubSpot resource not found.")
         result = await fn(owner_id="99999999")
 
@@ -707,9 +680,7 @@ async def test_search_hubspot_owners_filters_by_name_client_side():
             {"id": "3", "firstName": "Grace", "lastName": "Hopper", "email": "grace@x.io"},
         ]
     }
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response(owners), None)
         result = await fn(query="grace")
 
@@ -727,13 +698,9 @@ async def test_search_hubspot_owners_email_uses_exact_filter():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "search_hubspot_owners")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (
-            _mock_response(
-                {"results": [{"id": "7", "firstName": "Ada", "email": "ada@x.io"}]}
-            ),
+            _mock_response({"results": [{"id": "7", "firstName": "Ada", "email": "ada@x.io"}]}),
             None,
         )
         result = await fn(query="ada@x.io")
@@ -750,13 +717,9 @@ async def test_search_hubspot_owners_no_match_message():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "search_hubspot_owners")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (
-            _mock_response(
-                {"results": [{"id": "1", "firstName": "Ada", "email": "ada@x.io"}]}
-            ),
+            _mock_response({"results": [{"id": "1", "firstName": "Ada", "email": "ada@x.io"}]}),
             None,
         )
         result = await fn(query="zzz-nobody")
@@ -771,9 +734,7 @@ async def test_search_hubspot_owners_empty_query_lists():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "search_hubspot_owners")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (
             _mock_response(
                 {
@@ -800,9 +761,7 @@ async def test_search_hubspot_owners_count_caps_results():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "search_hubspot_owners")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (
             _mock_response(
                 {
@@ -869,9 +828,7 @@ async def test_update_hubspot_ticket_patches_properties():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "update_hubspot_ticket")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response({"id": "555"}), None)
         result = await fn(
             ticket_id="555",
@@ -882,9 +839,7 @@ async def test_update_hubspot_ticket_patches_properties():
     # Targets the single-ticket PATCH endpoint with a properties envelope.
     assert mock_req.call_args.args[1] == "patch"
     assert mock_req.call_args.args[2].endswith("/crm/v3/objects/tickets/555")
-    assert mock_req.call_args.kwargs["json"] == {
-        "properties": {"hs_pipeline_stage": "4", "reason": "approved"}
-    }
+    assert mock_req.call_args.kwargs["json"] == {"properties": {"hs_pipeline_stage": "4", "reason": "approved"}}
 
 
 @pytest.mark.asyncio
@@ -896,16 +851,12 @@ async def test_update_hubspot_ticket_accepts_already_parsed_properties():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "update_hubspot_ticket")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response({"id": "9"}), None)
         result = await fn(ticket_id="9", properties_json={"hs_ticket_priority": "HIGH"})
 
     assert "9" in result
-    assert mock_req.call_args.kwargs["json"] == {
-        "properties": {"hs_ticket_priority": "HIGH"}
-    }
+    assert mock_req.call_args.kwargs["json"] == {"properties": {"hs_ticket_priority": "HIGH"}}
 
 
 @pytest.mark.asyncio
@@ -915,9 +866,7 @@ async def test_update_hubspot_ticket_rejects_invalid_json():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "update_hubspot_ticket")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         result = await fn(ticket_id="1", properties_json="not-json")
 
     assert "Error" in result
@@ -932,9 +881,7 @@ async def test_update_hubspot_ticket_surfaces_error():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "update_hubspot_ticket")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (None, "Error: HubSpot resource not found.")
         result = await fn(ticket_id="nope", properties_json='{"x": "y"}')
 
@@ -951,9 +898,7 @@ async def test_create_hubspot_ticket_builds_properties_and_merges_custom():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "create_hubspot_ticket")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (_mock_response({"id": "777"}), None)
         result = await fn(
             subject="Cannot log in",
@@ -982,9 +927,7 @@ async def test_create_hubspot_ticket_rejects_invalid_properties_json():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "create_hubspot_ticket")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         result = await fn(subject="x", properties_json="[1, 2, 3]")
 
     assert "Error" in result
@@ -1006,9 +949,7 @@ async def test_get_hubspot_owner_rejects_non_numeric_id():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "get_hubspot_owner")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         result = await fn(owner_id="6968ac502e2dbdb5d627edb1")
 
     assert "Error" in result
@@ -1025,9 +966,7 @@ async def test_get_hubspot_owner_rejects_alpha_string():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "get_hubspot_owner")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         result = await fn(owner_id="john.doe")
 
     assert "Error" in result
@@ -1076,9 +1015,7 @@ async def test_get_hubspot_owner_strips_whitespace_before_call():
 
     fake_resp = _mock_response({"id": "12345678", "firstName": "Jane"})
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (fake_resp, None)
         await fn(owner_id=" 12345678 ")
 
@@ -1097,9 +1034,7 @@ async def test_get_hubspot_owner_accepts_integer_input():
 
     fake_resp = _mock_response({"id": "12345678", "firstName": "Jane"})
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (fake_resp, None)
         await fn(owner_id=12345678)
 
@@ -1116,9 +1051,7 @@ async def test_get_hubspot_owner_rejects_non_ascii_digits():
     build_tools("fake-token", mock_executor)
     fn = _get_registered_fn(mock_executor, "get_hubspot_owner")
 
-    with patch(
-        "app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.hubspot.safe_request", new_callable=AsyncMock) as mock_req:
         result = await fn(owner_id="\u0661\u0662\u0663\u0664")  # Arabic-Indic digits
 
     assert "not a valid HubSpot owner ID" in result
@@ -1128,6 +1061,7 @@ async def test_get_hubspot_owner_rejects_non_ascii_digits():
 # ---------------------------------------------------------------------------
 # 400 error surfacing (HubSpot error payload not logged)
 # ---------------------------------------------------------------------------
+
 
 def _error_response(payload: dict, status: int = 400) -> httpx.Response:
     """Build a fake httpx.Response with the given JSON payload and status code."""
@@ -1139,29 +1073,34 @@ def test_format_http_error_400_hubspot_style_no_message_in_errors():
     (code) + ``"name"`` (property) but NO ``"message"`` key.  The error
     string must include the code and property name rather than falling back
     to the generic top-level message."""
-    resp = _error_response({
-        "status": "error",
-        "message": "There was a problem with the request.",
-        "category": "VALIDATION_ERROR",
-        "errors": [
-            {"error": "UNKNOWN_PROPERTY", "name": "nfr_license_type"}
-        ],
-    })
+    resp = _error_response(
+        {
+            "status": "error",
+            "message": "There was a problem with the request.",
+            "category": "VALIDATION_ERROR",
+            "errors": [{"error": "UNKNOWN_PROPERTY", "name": "nfr_license_type"}],
+        }
+    )
     result = format_http_error(resp, "HubSpot", "search tickets")
     assert "UNKNOWN_PROPERTY" in result
     assert "nfr_license_type" in result
     # The generic fallback message must NOT be the only detail surfaced.
-    assert result != "Error: HubSpot returned HTTP 400 while trying to search tickets. There was a problem with the request."
+    assert (
+        result
+        != "Error: HubSpot returned HTTP 400 while trying to search tickets. There was a problem with the request."
+    )
 
 
 def test_format_http_error_400_includes_category():
     """A 400 response must surface the ``"category"`` field when present
     so log lines are self-explanatory (e.g. "[VALIDATION_ERROR]")."""
-    resp = _error_response({
-        "status": "error",
-        "message": "There was a problem with the request.",
-        "category": "VALIDATION_ERROR",
-    })
+    resp = _error_response(
+        {
+            "status": "error",
+            "message": "There was a problem with the request.",
+            "category": "VALIDATION_ERROR",
+        }
+    )
     result = format_http_error(resp, "HubSpot", "search tickets")
     assert "VALIDATION_ERROR" in result
 
@@ -1169,14 +1108,14 @@ def test_format_http_error_400_includes_category():
 def test_format_http_error_400_message_in_errors():
     """When HubSpot ``errors[0]`` has a ``"message"`` key (the GitHub /
     standard format), that message is still surfaced correctly."""
-    resp = _error_response({
-        "status": "error",
-        "message": "There was a problem with the request.",
-        "category": "VALIDATION_ERROR",
-        "errors": [
-            {"message": "Invalid filterGroups", "error": "INVALID_FILTER_GROUPS"}
-        ],
-    })
+    resp = _error_response(
+        {
+            "status": "error",
+            "message": "There was a problem with the request.",
+            "category": "VALIDATION_ERROR",
+            "errors": [{"message": "Invalid filterGroups", "error": "INVALID_FILTER_GROUPS"}],
+        }
+    )
     result = format_http_error(resp, "HubSpot", "search tickets")
     assert "Invalid filterGroups" in result
 
@@ -1184,14 +1123,16 @@ def test_format_http_error_400_message_in_errors():
 def test_format_http_error_400_multiple_errors_all_surfaced():
     """All errors in the array (up to 5) are joined into the result so
     multi-field validation failures are fully visible in a single log line."""
-    resp = _error_response({
-        "status": "error",
-        "message": "There was a problem with the request.",
-        "errors": [
-            {"error": "UNKNOWN_PROPERTY", "name": "bad_prop_1"},
-            {"error": "UNKNOWN_PROPERTY", "name": "bad_prop_2"},
-        ],
-    })
+    resp = _error_response(
+        {
+            "status": "error",
+            "message": "There was a problem with the request.",
+            "errors": [
+                {"error": "UNKNOWN_PROPERTY", "name": "bad_prop_1"},
+                {"error": "UNKNOWN_PROPERTY", "name": "bad_prop_2"},
+            ],
+        }
+    )
     result = format_http_error(resp, "HubSpot", "search tickets")
     assert "bad_prop_1" in result
     assert "bad_prop_2" in result
@@ -1241,10 +1182,12 @@ def test_redact_search_body_strips_values_keeps_structure():
 def test_format_http_error_400_no_errors_array_falls_back_to_message():
     """When HubSpot returns a 400 with only the top-level ``"message"``
     and no ``"errors"`` array, the message is still surfaced."""
-    resp = _error_response({
-        "status": "error",
-        "message": "There was a problem with the request.",
-    })
+    resp = _error_response(
+        {
+            "status": "error",
+            "message": "There was a problem with the request.",
+        }
+    )
     result = format_http_error(resp, "HubSpot", "search tickets")
     assert "There was a problem with the request." in result
     # The response is now labelled "bad request" rather than the raw HTTP status.
@@ -1274,9 +1217,7 @@ async def test_search_hubspot_tickets_surfaces_400_error_detail(caplog):
                 "status": "error",
                 "message": "There was a problem with the request.",
                 "category": "VALIDATION_ERROR",
-                "errors": [
-                    {"error": "UNKNOWN_PROPERTY", "name": "nfr_license_type"}
-                ],
+                "errors": [{"error": "UNKNOWN_PROPERTY", "name": "nfr_license_type"}],
             },
         )
 
@@ -1294,9 +1235,7 @@ async def test_search_hubspot_tickets_surfaces_400_error_detail(caplog):
         ),
         caplog.at_level("WARNING", logger="app.integrations.providers.hubspot"),
     ):
-        result = await fn(
-            filters_json='[{"propertyName": "nfr_license_type", "operator": "EQ", "value": "standard"}]'
-        )
+        result = await fn(filters_json='[{"propertyName": "nfr_license_type", "operator": "EQ", "value": "standard"}]')
 
     assert result == (
         "Error: HubSpot rejected the request to search tickets — bad request. "

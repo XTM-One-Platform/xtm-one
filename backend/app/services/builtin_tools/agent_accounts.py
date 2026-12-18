@@ -259,7 +259,7 @@ def _decision_line(entry: dict[str, Any]) -> str:
         line = (
             f"- {d.created_at:%Y-%m-%d %H:%M} UTC, {where}, proactive send ({entry['outcome']})"
             + (f" to {to}" if to else "")
-            + f": \"{_shown(entry.get('reply_text') or d.preview, _QUOTE_CHARS)}\""
+            + f': "{_shown(entry.get("reply_text") or d.preview, _QUOTE_CHARS)}"'
         )
         if produced:
             line += f"; origin: {produced}"
@@ -268,7 +268,7 @@ def _decision_line(entry: dict[str, Any]) -> str:
         return line
     line = (
         f"- {d.created_at:%Y-%m-%d %H:%M} UTC, {where}, from {_shown(d.sender_name, 80) or 'someone'}: "
-        f"\"{_shown(d.preview, _QUOTE_CHARS)}\" -> {entry['group']} ({entry['outcome']})"
+        f'"{_shown(d.preview, _QUOTE_CHARS)}" -> {entry["group"]} ({entry["outcome"]})'
     )
     if d.rule_name or d.rule_id:
         line += f", rule '{_shown(d.rule_name or d.rule_id, 80)}'"
@@ -281,7 +281,7 @@ def _decision_line(entry: dict[str, Any]) -> str:
     if d.note:
         line += f"; the agent's note: {_shown(d.note, 200)}"
     if entry.get("reply_text"):
-        line += f"; reply: \"{_shown(entry['reply_text'], _QUOTE_CHARS)}\""
+        line += f'; reply: "{_shown(entry["reply_text"], _QUOTE_CHARS)}"'
     if entry.get("reply_error"):
         line += f"; error: {_shown(entry['reply_error'], 200)}"
     return line
@@ -484,7 +484,9 @@ def build_agent_account_tools(
             return f"Unknown platform '{wanted[:50]}'. Known: {', '.join(providers())}."
         parts = ["Platforms an agent account can operate:"]
         if not push_reachable():
-            parts.append("(No public HTTPS address: chats and inboxes are polled every minute, channels are not heard.)")
+            parts.append(
+                "(No public HTTPS address: chats and inboxes are polled every minute, channels are not heard.)"
+            )
         async with async_session() as db:
             user, err = await _caller(db)
             if user is None:
@@ -796,7 +798,9 @@ def build_agent_account_tools(
             draft = management.saved_settings(account)
             if rules is not None:
                 draft = draft.model_copy(update={"rules": rules})
-            body = SimulateRequest(settings=draft, mode=account.mode, provider=account.provider, event=event, state=state)
+            body = SimulateRequest(
+                settings=draft, mode=account.mode, provider=account.provider, event=event, state=state
+            )
             try:
                 result = await management.simulate(db, body)
             except management.AccountRefusedError as exc:
@@ -804,7 +808,9 @@ def build_agent_account_tools(
             name = account.name
         d = result.decision
         tested = "the proposed rules" if rules is not None else "its saved rules"
-        rule = f"rule '{d.get('rule_name') or d.get('rule_id')}' (id `{d.get('rule_id')}`)" if d.get("rule_id") else None
+        rule = (
+            f"rule '{d.get('rule_name') or d.get('rule_id')}' (id `{d.get('rule_id')}`)" if d.get("rule_id") else None
+        )
         if d.get("respond"):
             lines = [
                 f"With {tested}, **{name}** would answer this message, under {rule or 'a rule'}.",
@@ -816,8 +822,11 @@ def build_agent_account_tools(
             if d.get("thread_continuation"):
                 lines.append("  - A follow-up in a thread the account answered in.")
         else:
-            lines = [f"With {tested}, **{name}** would leave this message: reason `{d.get('reason')}`"
-                     + (f", {rule}" if rule else "") + "."]
+            lines = [
+                f"With {tested}, **{name}** would leave this message: reason `{d.get('reason')}`"
+                + (f", {rule}" if rule else "")
+                + "."
+            ]
         if result.sender is not None:
             lines.append(f"  - Sender: {_compact(result.sender)}")
         lines.append(f"  - Listening: {_compact(result.listening)}")
@@ -901,7 +910,10 @@ _PEOPLE: dict[str, Any] = {
     "items": {
         "type": "object",
         "properties": {
-            "id": {"type": "string", "description": "A platform id, an email address, or a domain written @example.com."},
+            "id": {
+                "type": "string",
+                "description": "A platform id, an email address, or a domain written @example.com.",
+            },
             "name": {"type": "string"},
             "email": {"type": "string"},
         },
@@ -920,9 +932,7 @@ _RULE_SCHEMA: dict[str, Any] = {
         "conversation_types": {
             "type": "array",
             "items": {"type": "string", "enum": ["direct", "group", "channel"]},
-            "description": (
-                "Empty = all. Mailbox: direct = to the account alone, group = other recipients too."
-            ),
+            "description": ("Empty = all. Mailbox: direct = to the account alone, group = other recipients too."),
         },
         "conversations": {
             "type": "array",
@@ -1166,7 +1176,11 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
                 "properties": {
                     **reference,
                     "text": {"type": "string", "default": "Hello"},
-                    "conversation_type": {"type": "string", "enum": ["direct", "group", "channel"], "default": "direct"},
+                    "conversation_type": {
+                        "type": "string",
+                        "enum": ["direct", "group", "channel"],
+                        "default": "direct",
+                    },
                     "conversation_id": {"type": "string", "description": "A chat or channel id a rule names."},
                     "sender_email": {"type": "string", "description": "Tests people, domain and group rules."},
                     "sender_id": {"type": "string"},

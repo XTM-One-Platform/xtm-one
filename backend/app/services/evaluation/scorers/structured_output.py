@@ -106,8 +106,6 @@ def _find_redos_pattern(schema: Any, pointer: str) -> str | None:
     return None
 
 
-
-
 def _inspect_json_schema(definition: dict) -> str | None:
     """Well-formedness + ReDoS screen for one JSON Schema. Error message, or ``None``."""
     try:
@@ -118,10 +116,7 @@ def _inspect_json_schema(definition: dict) -> str | None:
     # every run, so it gets a ReDoS pre-screen.
     hostile = _find_redos_pattern(definition, "")
     if hostile is not None:
-        return (
-            f"invalid JSON Schema: pattern at {hostile} rejected: "
-            "catastrophic-backtracking (ReDoS) risk"
-        )
+        return f"invalid JSON Schema: pattern at {hostile} rejected: catastrophic-backtracking (ReDoS) risk"
     return None
 
 
@@ -152,14 +147,7 @@ def validate_output_schema(output_schema: dict | None) -> str | None:
         return "json_schema definition must be an object"
     # Both steps walk a document whose depth and size the author controls, and any
     # author reaches this by saving a dataset, so the pair is time-bounded.
-    ok, result = _run_with_timeout(
-        lambda: _inspect_json_schema(definition), VALIDATION_TIMEOUT_SECONDS
-    )
+    ok, result = _run_with_timeout(lambda: _inspect_json_schema(definition), VALIDATION_TIMEOUT_SECONDS)
     if not ok:
-        return (
-            "invalid JSON Schema: inspection exceeded "
-            f"{VALIDATION_TIMEOUT_SECONDS:g}s and was rejected"
-        )
+        return f"invalid JSON Schema: inspection exceeded {VALIDATION_TIMEOUT_SECONDS:g}s and was rejected"
     return result
-
-

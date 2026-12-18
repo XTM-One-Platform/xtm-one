@@ -95,7 +95,8 @@ async def _world():
                 spec=validate_spec(_SPEC),
                 shared_user_ids=[str(people["viewer"].id), str(people["editor"].id), str(people["manager"].id)],
                 shared_user_permissions={
-                    str(people["viewer"].id): "read_only", str(people["editor"].id): "config",
+                    str(people["viewer"].id): "read_only",
+                    str(people["editor"].id): "config",
                     # The strongest grant: on a dashboard it also deletes (OpenCTI's "admin" access).
                     str(people["manager"].id): "config_with_chats",
                 },
@@ -149,7 +150,15 @@ async def test_who_reads_a_shared_dashboard_and_at_which_tier(who, status, permi
 
 @pytest.mark.parametrize(
     ("who", "status"),
-    [("owner", 200), ("editor", 200), ("member", 200), ("manager", 200), ("viewer", 403), ("admin", 403), ("stranger", 404)],
+    [
+        ("owner", 200),
+        ("editor", 200),
+        ("member", 200),
+        ("manager", 200),
+        ("viewer", 403),
+        ("admin", 403),
+        ("stranger", 404),
+    ],
 )
 async def test_who_edits_a_shared_dashboard(who, status) -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids[who]) as client:
@@ -253,7 +262,16 @@ async def test_every_write_is_a_version_and_a_restore_is_a_new_revision() -> Non
 
 @pytest.mark.parametrize(
     ("who", "status"),
-    [("owner", 204), ("manager", 204), ("lead", 204), ("editor", 403), ("member", 403), ("viewer", 403), ("admin", 403), ("stranger", 404)],
+    [
+        ("owner", 204),
+        ("manager", 204),
+        ("lead", 204),
+        ("editor", 403),
+        ("member", 403),
+        ("viewer", 403),
+        ("admin", 403),
+        ("stranger", 404),
+    ],
 )
 async def test_the_owner_and_those_who_manage_it_delete(who, status) -> None:
     async with _world() as (scratch, ids), _client(scratch.sessions, ids[who]) as client:
@@ -325,7 +343,9 @@ async def test_two_versions_are_compared_by_whoever_reads_the_dashboard() -> Non
     assert (unknown.status_code, malformed.status_code, hidden.status_code) == (404, 422, 404)
 
 
-async def test_the_agent_reads_one_part_and_places_a_new_visualization_in_one_step(monkeypatch, dashboard_studio_enabled) -> None:
+async def test_the_agent_reads_one_part_and_places_a_new_visualization_in_one_step(
+    monkeypatch, dashboard_studio_enabled
+) -> None:
     import json
 
     import app.core.database as database
@@ -343,7 +363,12 @@ async def test_the_agent_reads_one_part_and_places_a_new_visualization_in_one_st
         layout = await _call("get_dashboard", {"dashboard_id": dashboard, "part": "layout"})
         unknown = await _call("get_dashboard", {"dashboard_id": dashboard, "part": "secrets"})
         source = {"type": "static", "options": {"shape": "number", "data": {"value": 58}}}
-        gauge = {"type": "xtm.fillergauge", "title": "Exposure", "dataSources": {"primary": "exposure"}, "options": {"maxValue": 100}}
+        gauge = {
+            "type": "xtm.fillergauge",
+            "title": "Exposure",
+            "dataSources": {"primary": "exposure"},
+            "options": {"maxValue": 100},
+        }
         lid = json.loads(layout.content.split(":\n", 1)[1])["tabs"]["items"][0]["layoutId"]
         edited = await _call(
             "edit_dashboard",
@@ -367,7 +392,9 @@ async def test_the_agent_reads_one_part_and_places_a_new_visualization_in_one_st
     assert structure[-1]["item"] == "gauge" and structure[-1]["position"] == {"x": 6, "y": 20, "w": 6, "h": 5}
 
 
-async def test_the_agent_adds_a_widget_in_one_step_and_checks_the_dashboard(monkeypatch, dashboard_studio_enabled) -> None:
+async def test_the_agent_adds_a_widget_in_one_step_and_checks_the_dashboard(
+    monkeypatch, dashboard_studio_enabled
+) -> None:
     """add_widget saves a source, its visualization and its place in one revision and says what it reads;
     check_dashboard reads every visualization's data and, with capture, attaches the tab as rendered."""
     import app.core.database as database

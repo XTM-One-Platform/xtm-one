@@ -138,9 +138,7 @@ async def test_a_judge_off_run_stays_na_when_the_judge_is_re_enabled():
         async with sm() as s:
             # The run happened while the judge was off...
             agent, evaluation = await _seed_evaluation(s, live_selection=JUDGE_OFF)
-            run = await _seed_run(
-                s, agent, evaluation, snapshot=JUDGE_OFF, entry_scores=[0.0, 0.0, 0.0]
-            )
+            run = await _seed_run(s, agent, evaluation, snapshot=JUDGE_OFF, entry_scores=[0.0, 0.0, 0.0])
             await s.commit()
             assert run.score is None, "precondition: nothing was judged"
 
@@ -171,9 +169,7 @@ async def test_a_genuine_all_zero_judged_run_still_reports_zero():
     try:
         async with sm() as s:
             agent, evaluation = await _seed_evaluation(s, live_selection=JUDGE_ON)
-            run = await _seed_run(
-                s, agent, evaluation, snapshot=JUDGE_ON, entry_scores=[0.0, 0.0, 0.0]
-            )
+            run = await _seed_run(s, agent, evaluation, snapshot=JUDGE_ON, entry_scores=[0.0, 0.0, 0.0])
             await s.commit()
             await _compute_run_headlines(s, evaluation.id)
             await s.refresh(run)
@@ -232,12 +228,8 @@ async def test_two_runs_of_one_evaluation_keep_their_own_reading():
     try:
         async with sm() as s:
             agent, evaluation = await _seed_evaluation(s, live_selection=JUDGE_ON)
-            judged = await _seed_run(
-                s, agent, evaluation, snapshot=JUDGE_ON, entry_scores=[70.0, 90.0]
-            )
-            unjudged = await _seed_run(
-                s, agent, evaluation, snapshot=JUDGE_OFF, entry_scores=[0.0, 0.0]
-            )
+            judged = await _seed_run(s, agent, evaluation, snapshot=JUDGE_ON, entry_scores=[70.0, 90.0])
+            unjudged = await _seed_run(s, agent, evaluation, snapshot=JUDGE_OFF, entry_scores=[0.0, 0.0])
             await s.commit()
             await _compute_run_headlines(s, evaluation.id)
             await s.refresh(judged)
@@ -245,8 +237,7 @@ async def test_two_runs_of_one_evaluation_keep_their_own_reading():
 
         assert judged.score is not None, "the judged run lost its score"
         assert unjudged.score is None, (
-            "both runs collapsed to one answer; the gate is still evaluated "
-            "per evaluation rather than per run"
+            "both runs collapsed to one answer; the gate is still evaluated per evaluation rather than per run"
         )
     finally:
         await cleanup()
@@ -276,8 +267,7 @@ async def test_a_run_stores_the_selection_it_was_scored_with(monkeypatch, select
     assert run.status == "completed"
     assert len(results) == 1
     assert run.scorer_selection == selection, (
-        "the run does not record the judge selection it was scored with; NULL "
-        "reads as judge-on forever"
+        "the run does not record the judge selection it was scored with; NULL reads as judge-on forever"
     )
     assert run.metric_suite_version is not None
 
@@ -413,9 +403,7 @@ class _NoQueries:
 @pytest.mark.asyncio
 async def test_runs_recorded_since_the_column_are_read_without_a_query():
     """Only an unstamped run can hold a fallback, so only those read their results."""
-    stamped = [
-        SimpleNamespace(id=uuid.uuid4(), execution_mode=mode) for mode in ("llm_only", "full_loop", "skip_llm")
-    ]
+    stamped = [SimpleNamespace(id=uuid.uuid4(), execution_mode=mode) for mode in ("llm_only", "full_loop", "skip_llm")]
 
     modes = await load_run_modes(_NoQueries(), stamped)
 

@@ -81,9 +81,14 @@ async def test_no_such_finding_is_none_and_the_route_answers_404(monkeypatch: py
 
 async def test_the_source_page_names_the_inventory_asset_never_the_raw_key() -> None:
     asset_id = uuid.uuid4()
-    linked, plain = _row(asset_id=asset_id, asset_key="2169024", external_id=None), _row(asset_id=None, external_id=None)
+    linked, plain = (
+        _row(asset_id=asset_id, asset_key="2169024", external_id=None),
+        _row(asset_id=None, external_id=None),
+    )
     db = _Db([_Result([linked, plain]), _Result([(asset_id, "Filigran/xtm-one")]), _Result(scalar=2)])
-    page = await ef.list_source_findings(cast(AsyncSession, db), ORG, ef.FindingFilter(providers=("aikido",), states=()))
+    page = await ef.list_source_findings(
+        cast(AsyncSession, db), ORG, ef.FindingFilter(providers=("aikido",), states=())
+    )
     assert page["findings"][0]["asset_name"] == "Filigran/xtm-one"
     assert page["findings"][0]["asset_id"] == str(asset_id)
     assert page["findings"][1]["asset_name"] is None and page["findings"][1]["asset_id"] is None
@@ -104,7 +109,10 @@ async def test_the_findings_of_a_case_are_matched_by_signal_open_first_newest_fi
     assert out["total"] == 3
     assert [f["external_id"] for f in out["findings"]] == ["ext-2", "ext-1", "ext-3"]
     signals_sql, findings_sql = db.sql
-    assert f"ctem_signals.case_id = '{case_id}'" in signals_sql and f"ctem_signals.organization_id = '{ORG}'" in signals_sql
+    assert (
+        f"ctem_signals.case_id = '{case_id}'" in signals_sql
+        and f"ctem_signals.organization_id = '{ORG}'" in signals_sql
+    )
     assert f"exposure_findings.organization_id = '{ORG}'" in findings_sql
 
 

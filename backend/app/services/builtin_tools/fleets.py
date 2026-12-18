@@ -335,9 +335,7 @@ def _connected_specs(raw: object) -> list[dict[str, Any]]:
         instruction = str(raw_instruction).strip() if raw_instruction is not None else None
         if instruction is not None and len(instruction) > 4000:
             raise _RefusedError("collaboration_instruction is at most 4000 characters.")
-        specs.append(
-            {"agent_id": agent_id, "collaboration_instruction": instruction, "context_inclusion": inclusion}
-        )
+        specs.append({"agent_id": agent_id, "collaboration_instruction": instruction, "context_inclusion": inclusion})
     if len(specs) > _MAX_AGENTS_PER_CALL:
         raise _RefusedError(f"connected: at most {_MAX_AGENTS_PER_CALL} agents per call.")
     return specs
@@ -587,8 +585,7 @@ def build_fleet_tools(
         has_orchestrator = any(r.agent_id == fleet.orchestrator_agent_id for r in homes)
         for row in homes:
             is_orchestrator = row.agent_id == fleet.orchestrator_agent_id
-            marks = [m for m, on in (("orchestrator", is_orchestrator),
-                                     ("exposed", row.agent_id in exposed)) if on]
+            marks = [m for m, on in (("orchestrator", is_orchestrator), ("exposed", row.agent_id in exposed)) if on]
             if row.organization_scope is not None:
                 marks.append(f"scope {_scope_text(resolve_organization_scope(None, row.organization_scope))}")
             parent = by_member.get(row.parent_member_id) if row.parent_member_id else None
@@ -1031,9 +1028,7 @@ def build_fleet_tools(
             if workspace_id is not None and workspace_id.strip():
                 target = _one_id(workspace_id, "workspace_id")
                 if target != fleet.workspace_id:
-                    workspace = await _host_workspace(
-                        db, user, target, company_managed=bool(fleet.is_company_managed)
-                    )
+                    workspace = await _host_workspace(db, user, target, company_managed=bool(fleet.is_company_managed))
                     fleet.workspace_id = workspace.id
                     changed.append("workspace_id")
             value, err, provided = _builder._parse_bool_arg(archived, "archived")
@@ -1443,9 +1438,7 @@ def build_fleet_tools(
 
     # ── set_fleet_members ─────────────────────────────────────────────
 
-    async def _set_fleet_members(
-        fleet_id: str, member_agent_ids: object = None, connected: object = None
-    ) -> str:
+    async def _set_fleet_members(fleet_id: str, member_agent_ids: object = None, connected: object = None) -> str:
         async def _action(db: AsyncSession, user: User) -> str:
             if member_agent_ids is None and connected is None:
                 raise _RefusedError("Pass member_agent_ids, connected, or both.")
@@ -1605,9 +1598,7 @@ def build_fleet_tools(
 
     has_file_scope = bool(conversation_id or assignment_run_id)
 
-    async def _write_spec_file(
-        user: User, fleet: Fleet, text: str, file_context: FileContext | None
-    ) -> str | None:
+    async def _write_spec_file(user: User, fleet: Fleet, text: str, file_context: FileContext | None) -> str | None:
         """The full spec as a file of this conversation or run; its id, or None."""
         if not has_file_scope:
             return None
@@ -1627,9 +1618,7 @@ def build_fleet_tools(
             return None
         return str(ref.file_id)  # type: ignore[attr-defined]
 
-    async def _export_fleet_spec(
-        fleet_id: str, bundles: object = True, file_context: FileContext | None = None
-    ) -> str:
+    async def _export_fleet_spec(fleet_id: str, bundles: object = True, file_context: FileContext | None = None) -> str:
         import json
 
         from app.services.fleet_spec import export_fleet_spec, structural_spec
@@ -1646,8 +1635,7 @@ def build_fleet_tools(
             full_text = json.dumps(spec, indent=1, default=str)
             if with_bundles and len(full_text) <= SPEC_INLINE_MAX_CHARS:
                 return (
-                    head
-                    + "Pass it whole to apply_fleet_spec (dry_run first) to recreate or update the fleet.\n"
+                    head + "Pass it whole to apply_fleet_spec (dry_run first) to recreate or update the fleet.\n"
                     "```json\n" + full_text + "\n```"
                 )
             # The structure inline, the whole spec in a file.
@@ -1660,7 +1648,7 @@ def build_fleet_tools(
             if file_id:
                 where = (
                     f"The full spec, agent bundles included ({len(full_text):,} characters), is the file "
-                    f"`{file_id}` [[FILE:{file_id}]]: pass apply_fleet_spec(file_id=\"{file_id}\") "
+                    f'`{file_id}` [[FILE:{file_id}]]: pass apply_fleet_spec(file_id="{file_id}") '
                     "(dry_run first) to recreate or update the fleet from it."
                 )
             else:
@@ -1669,8 +1657,7 @@ def build_fleet_tools(
                     "GET /api/v1/fleets/{id}/spec answers the full spec."
                 )
             return (
-                head
-                + f"{why}: each member below is a reference to its agent (agent.ref.slug), "
+                head + f"{why}: each member below is a reference to its agent (agent.ref.slug), "
                 "a valid spec that apply_fleet_spec adopts by slug. "
                 + where
                 + "\n```json\n"
@@ -1751,8 +1738,13 @@ def build_fleet_tools(
                 fleet = await db.get(_fleet_model(), plan.fleet_id)
                 if fleet is not None:
                     await _audit(
-                        db, user, fleet, "apply_spec", f"Applied a fleet spec to '{fleet.name}'",
-                        changes=len(plan.changes), unresolved=len(plan.unresolved),
+                        db,
+                        user,
+                        fleet,
+                        "apply_spec",
+                        f"Applied a fleet spec to '{fleet.name}'",
+                        changes=len(plan.changes),
+                        unresolved=len(plan.unresolved),
                     )
                     await db.flush()
                     hint = await documentation_hint(db, fleet)
@@ -2293,7 +2285,9 @@ def build_fleet_tools(
             top_level = parent_text.lower() in ("", "none", "null")
             parent_id = None if top_level else safe_uuid(parent_text)
             if set_parent and not top_level and parent_id is None:
-                raise _RefusedError(f"parent_agent_id: `{parent_text}` is not an id (null puts the member at top level).")
+                raise _RefusedError(
+                    f"parent_agent_id: `{parent_text}` is not an id (null puts the member at top level)."
+                )
             label = None if role_label is None else " ".join(str(role_label).split())
             limit = getattr(FleetMember.__table__.c.role_label.type, "length", None) or 100
             if label is not None and len(label) > limit:
@@ -2722,9 +2716,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="regenerate_fleet_documentation",
-            description=(
-                "Regenerate a fleet's documentation (one section or all) once after a change."
-            ),
+            description=("Regenerate a fleet's documentation (one section or all) once after a change."),
             input_schema={
                 "type": "object",
                 "properties": {

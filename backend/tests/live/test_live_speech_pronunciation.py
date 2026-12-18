@@ -83,7 +83,9 @@ async def test_every_seeded_term_is_heard_as_the_lexicon_says_it(provider_name, 
     target = _target(provider_name, model)
     try:
         speaker = voice_check.Speaker(target, Voiceover(), _transcriber(), None, lexicon=LEXICON)
-        spoken = await voice_check.speak_checked(speaker, voice.Line("live", FIXTURE, None, None), workdir=str(tmp_path))
+        spoken = await voice_check.speak_checked(
+            speaker, voice.Line("live", FIXTURE, None, None), workdir=str(tmp_path)
+        )
     finally:
         await close_provider(target.provider)
     placed = spoken.placed
@@ -98,7 +100,9 @@ async def test_a_deliberately_wrong_say_fails_with_the_term_and_what_was_heard(p
     support = voice.pronunciation_support(target)
     try:
         speaker = voice_check.Speaker(target, Voiceover(), _transcriber(), None, lexicon=WRONG)
-        spoken = await voice_check.speak_checked(speaker, voice.Line("live", "Run CTEM today.", None, None), workdir=str(tmp_path))
+        spoken = await voice_check.speak_checked(
+            speaker, voice.Line("live", "Run CTEM today.", None, None), workdir=str(tmp_path)
+        )
     finally:
         await close_provider(target.provider)
     if support.phoneme:

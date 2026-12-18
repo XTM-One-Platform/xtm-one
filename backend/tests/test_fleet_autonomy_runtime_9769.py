@@ -23,7 +23,9 @@ from app.tools.base import HumanInputRequestedError
 _CTEM = sorted(BUILTIN_FLEET_STRUCTURED)
 
 _LAUNCH = SimpleNamespace(
-    id="c-launch", name="manage_openaev_simulation", arguments={"action": "status", "exercise_id": "x", "status": "RUNNING"}
+    id="c-launch",
+    name="manage_openaev_simulation",
+    arguments={"action": "status", "exercise_id": "x", "status": "RUNNING"},
 )
 _READ = SimpleNamespace(id="c-read", name="manage_openaev_simulation", arguments={"action": "get", "exercise_id": "x"})
 _TICKET = SimpleNamespace(id="c-ticket", name="create_jira_issue", arguments={"summary": "fix"})

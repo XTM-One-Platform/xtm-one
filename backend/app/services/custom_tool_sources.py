@@ -197,13 +197,10 @@ async def resolve_access(db: AsyncSession, source: CustomToolSource) -> RepoAcce
         )
     if integration.provider != source.provider:
         raise SourceSyncError(
-            f"Integration '{integration.name}' is a {integration.provider} integration, "
-            f"not a {source.provider} one."
+            f"Integration '{integration.name}' is a {integration.provider} integration, not a {source.provider} one."
         )
     if integration.status != "connected":
-        raise SourceSyncError(
-            f"Integration '{integration.name}' is not connected (status: {integration.status})."
-        )
+        raise SourceSyncError(f"Integration '{integration.name}' is not connected (status: {integration.status}).")
     if is_per_user(integration):
         raise SourceSyncError(
             f"Integration '{integration.name}' acts with each person's own account, so it cannot "
@@ -398,9 +395,7 @@ class GitLabReader(RepoReader):
             meta = (await self._get(self._project_api, "the project")).json()
             ref = meta.get("default_branch") or "main"
         data = (
-            await self._get(
-                f"{self._project_api}/repository/commits/{quote(ref, safe='')}", f"the ref '{ref}'"
-            )
+            await self._get(f"{self._project_api}/repository/commits/{quote(ref, safe='')}", f"the ref '{ref}'")
         ).json()
         sha = data.get("id") if isinstance(data, dict) else None
         if not sha:
@@ -658,7 +653,9 @@ async def _owner_variables(db: AsyncSession, source: CustomToolSource) -> dict[s
     return await load_variables(db, str(source.user_id), await get_user_group_ids(db, source.user_id))
 
 
-async def _run_bundle_tests(db: AsyncSession, source: CustomToolSource, bundle: ToolBundle, variables: dict) -> dict[str, Any]:
+async def _run_bundle_tests(
+    db: AsyncSession, source: CustomToolSource, bundle: ToolBundle, variables: dict
+) -> dict[str, Any]:
     from app.services.custom_tool_tests import run_tool_tests
     from app.services.variable_resolver import substitute_variables
 
@@ -743,9 +740,7 @@ async def sync_source(db: AsyncSession, source: CustomToolSource) -> SyncReport:
 
     existing = {
         tool.source_path: tool
-        for tool in (
-            await db.execute(select(CustomTool).where(CustomTool.source_id == source.id))
-        ).scalars()
+        for tool in (await db.execute(select(CustomTool).where(CustomTool.source_id == source.id))).scalars()
         if tool.source_path
     }
     variables: dict[str, Any] | None = None
@@ -807,9 +802,7 @@ async def run_sync(db: AsyncSession, source: CustomToolSource, *, actor: Any = N
     # and each create it. The row lock lasts until the commit below.
     locked = (
         await db.execute(
-            select(CustomToolSource.id)
-            .where(CustomToolSource.id == source.id)
-            .with_for_update(skip_locked=True)
+            select(CustomToolSource.id).where(CustomToolSource.id == source.id).with_for_update(skip_locked=True)
         )
     ).scalar_one_or_none()
     if locked is None:
@@ -820,15 +813,15 @@ async def run_sync(db: AsyncSession, source: CustomToolSource, *, actor: Any = N
         # Nothing a failed sync wrote is kept; the source row is read again.
         await db.rollback()
         await db.refresh(source)
-        message = str(exc) if isinstance(exc, SourceSyncError) else "The sync failed unexpectedly. Check the server logs."
-        logger.warning(
-            "Custom tool source %s failed to sync: %s", label, format_exception_message(exc)
+        message = (
+            str(exc) if isinstance(exc, SourceSyncError) else "The sync failed unexpectedly. Check the server logs."
         )
+        logger.warning("Custom tool source %s failed to sync: %s", label, format_exception_message(exc))
         source.last_sync_status = "error"
         source.last_sync_error = message[:2000]
         source.last_synced_at = now
         source.sync_failure_count = (source.sync_failure_count or 0) + 1
-        backoff = min(2 ** source.sync_failure_count * 5, _MAX_BACKOFF_MINUTES)
+        backoff = min(2**source.sync_failure_count * 5, _MAX_BACKOFF_MINUTES)
         source.sync_next_retry_at = now + timedelta(minutes=backoff)
         await db.commit()
         return None
@@ -857,14 +850,26 @@ async def run_sync(db: AsyncSession, source: CustomToolSource, *, actor: Any = N
         )
         if actor is not None:
             await log_audit(
-                db, user=actor, action="sync", entity_type="custom_tool_source",
-                entity_id=source.id, entity_name=source.name, summary=summary, details=details,
+                db,
+                user=actor,
+                action="sync",
+                entity_type="custom_tool_source",
+                entity_id=source.id,
+                entity_name=source.name,
+                summary=summary,
+                details=details,
             )
         elif source.user_id is not None:
             await log_system_audit(
-                db, actor="custom_tool_source_sync", anchor_user_id=source.user_id, action="sync",
-                entity_type="custom_tool_source", entity_id=source.id, entity_name=source.name,
-                summary=summary, details=details,
+                db,
+                actor="custom_tool_source_sync",
+                anchor_user_id=source.user_id,
+                action="sync",
+                entity_type="custom_tool_source",
+                entity_id=source.id,
+                entity_name=source.name,
+                summary=summary,
+                details=details,
             )
     await db.commit()
     return report
@@ -878,9 +883,7 @@ async def process_scheduled_syncs(db: AsyncSession) -> int:
     if security_option("disable_custom_tools") or not await agentic_gate.is_licensed():
         return 0
     now = datetime.now(UTC)
-    sources = (
-        (await db.execute(select(CustomToolSource).where(CustomToolSource.enabled.is_(True)))).scalars().all()
-    )
+    sources = (await db.execute(select(CustomToolSource).where(CustomToolSource.enabled.is_(True)))).scalars().all()
     ran = 0
     for source in sources:
         delta = _INTERVALS.get(source.sync_interval)
@@ -916,8 +919,8 @@ async def delete_source_tools(db: AsyncSession, source_id: uuid.UUID) -> int:
     for tool in tools:
         tid = str(tool.id)
         agents = (
-            await db.execute(select(Agent).where(cast(Agent.custom_tool_ids, Text).contains(tid)))
-        ).scalars().all()
+            (await db.execute(select(Agent).where(cast(Agent.custom_tool_ids, Text).contains(tid)))).scalars().all()
+        )
         for agent in agents:
             if agent.custom_tool_ids and tid in agent.custom_tool_ids:
                 agent.custom_tool_ids = [v for v in agent.custom_tool_ids if v != tid]

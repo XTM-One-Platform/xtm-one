@@ -69,9 +69,7 @@ _GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 _DISCOVERY_MAX_BYTES = 256 * 1024
 # Sign-in fetches the document twice (login, then callback), seconds apart.
 _DISCOVERY_TTL_SECONDS = 300
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
-)
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 _TENANT_RE = re.compile(
     r"login\.microsoftonline\.com/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}"
     r"-[0-9a-f]{4}-[0-9a-f]{12})",
@@ -126,10 +124,7 @@ class SSOAccountDeactivatedError(Exception):
     def __init__(self, user: User, sso_provider: str) -> None:
         self.user = user
         self.sso_provider = sso_provider
-        super().__init__(
-            f"The account {user.email} is deactivated; refusing the "
-            f"{sso_provider} sign-in"
-        )
+        super().__init__(f"The account {user.email} is deactivated; refusing the {sso_provider} sign-in")
 
 
 async def _determine_role(db: AsyncSession) -> str:
@@ -323,12 +318,8 @@ async def _record_refusal(db: AsyncSession, email: str, reason: str) -> None:
     ``reason`` names the claim and this instance only — never the wider
     corporate group claim (FR-004a) and never the person's group list.
     """
-    logger.warning(
-        "XTM Hub entitlement refused an OIDC sign-in for %s: %s", email, reason
-    )
-    result = await db.execute(
-        select(User).where(func.lower(User.email) == email.strip().lower())
-    )
+    logger.warning("XTM Hub entitlement refused an OIDC sign-in for %s: %s", email, reason)
+    result = await db.execute(select(User).where(func.lower(User.email) == email.strip().lower()))
     user = result.scalar_one_or_none()
     if user is None:
         return
@@ -367,10 +358,7 @@ async def _refuse_deactivated_sign_in(
         entity_type="user",
         entity_id=user.id,
         entity_name=user.full_name,
-        summary=(
-            f"Refused {provider_label} sign-in ({user.email}): "
-            "the account is deactivated"
-        ),
+        summary=(f"Refused {provider_label} sign-in ({user.email}): the account is deactivated"),
         details={"login_method": exc.sso_provider, "reason": "account_deactivated"},
         request=request,
     )
@@ -414,11 +402,7 @@ async def _get_or_create_sso_user(
     email = email.strip().lower()
 
     # Try by SSO subject first
-    result = await db.execute(
-        select(User).where(
-            User.sso_provider == sso_provider, User.sso_subject == sso_subject
-        )
-    )
+    result = await db.execute(select(User).where(User.sso_provider == sso_provider, User.sso_subject == sso_subject))
     user = result.scalar_one_or_none()
     if user:
         if not user.is_active:
@@ -462,10 +446,7 @@ async def _get_or_create_sso_user(
         raise SSOUserNotProvisionedError(
             email,
             sso_provider,
-            reason=(
-                "its domain is not one of the allowed email domains "
-                f"({', '.join(allowed_domains)})"
-            ),
+            reason=(f"its domain is not one of the allowed email domains ({', '.join(allowed_domains)})"),
         )
 
     # Create new user.  ``_determine_role`` makes the very first account an
@@ -486,9 +467,7 @@ async def _get_or_create_sso_user(
     if settings.is_xtm_one:
         from app.models.agent import Agent
 
-        ctem_r = await db.execute(
-            select(Agent.id).where(Agent.slug == "ctem-assistant").limit(1)
-        )
+        ctem_r = await db.execute(select(Agent.id).where(Agent.slug == "ctem-assistant").limit(1))
         ctem_id = ctem_r.scalar_one_or_none()
         if ctem_id:
             user.default_agent_id = ctem_id
@@ -540,9 +519,7 @@ def _extract_tenant_id(cfg) -> str | None:
     return None
 
 
-async def _get_graph_app_token(
-    tenant_id: str, client_id: str, client_secret: str
-) -> str | None:
+async def _get_graph_app_token(tenant_id: str, client_id: str, client_secret: str) -> str | None:
     """Acquire an app-only token via the OAuth2 client_credentials grant."""
     url = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
     try:
@@ -615,9 +592,7 @@ async def _find_graph_credentials(db: AsyncSession, cfg) -> tuple[str, str, str]
     return None
 
 
-async def _resolve_group_ids_via_graph(
-    group_values: list[str], cfg, db: AsyncSession
-) -> dict[str, str]:
+async def _resolve_group_ids_via_graph(group_values: list[str], cfg, db: AsyncSession) -> dict[str, str]:
     """Resolve Entra ID group Object IDs to display names via Microsoft Graph.
 
     Returns a mapping ``{object_id: display_name}`` for every value that
@@ -705,9 +680,7 @@ async def _sync_user_groups(
     all_memberships = result.scalars().all()
 
     membership_by_group: dict = {m.group_id: m for m in all_memberships}
-    saml_memberships = {
-        gid: m for gid, m in membership_by_group.items() if m.source == "saml"
-    }
+    saml_memberships = {gid: m for gid, m in membership_by_group.items() if m.source == "saml"}
     current_saml_group_ids = set(saml_memberships.keys())
     all_group_ids = set(membership_by_group.keys())
     # A group with auto join on keeps every person who signs in (#1901): a
@@ -843,15 +816,11 @@ async def _rename_uuid_groups(
             # A group with the display name already exists — merge by
             # reassigning members from the UUID group to the existing one,
             # then delete the UUID group.
-            target_result = await db.execute(
-                select(Group).where(Group.name == display_name)
-            )
+            target_result = await db.execute(select(Group).where(Group.name == display_name))
             target_group = target_result.scalar_one_or_none()
             if target_group:
                 # Move memberships
-                members_result = await db.execute(
-                    select(GroupMember).where(GroupMember.group_id == group.id)
-                )
+                members_result = await db.execute(select(GroupMember).where(GroupMember.group_id == group.id))
                 for member in members_result.scalars().all():
                     # Check if already a member of target
                     existing = await db.execute(
@@ -910,9 +879,7 @@ def _first(lst: list | None) -> str | None:
     return None
 
 
-def _build_frontend_redirect(
-    user: User, *, provider: str, desktop_login: str | None = None
-) -> str:
+def _build_frontend_redirect(user: User, *, provider: str, desktop_login: str | None = None) -> str:
     """Build the redirect URL to the frontend, carrying the JWT in the fragment.
 
     The token is delivered as ``/login#token=...`` (NOT ``?token=...``):
@@ -995,9 +962,7 @@ def _sso_error_redirect(marker: str, *, status_code: int = 307) -> RedirectRespo
     unauthenticated visitor has no business reading (FR-008).
     """
     frontend_base = (settings.frontend_url or settings.base_url).rstrip("/")
-    return RedirectResponse(
-        f"{frontend_base}/login?sso_error={marker}", status_code=status_code
-    )
+    return RedirectResponse(f"{frontend_base}/login?sso_error={marker}", status_code=status_code)
 
 
 #: Longest provider-supplied text written to the log. An OAuth ``error`` is a
@@ -1067,10 +1032,7 @@ def _login_audit_summary(user: User, provider_label: str) -> str:
     from app.services.mfa import challenge_required
 
     if challenge_required(user):
-        return (
-            f"Authenticated via {provider_label}, awaiting second factor "
-            f"({user.email})"
-        )
+        return f"Authenticated via {provider_label}, awaiting second factor ({user.email})"
     return f"Logged in via {provider_label} ({user.email})"
 
 
@@ -1106,10 +1068,7 @@ def _discovery_url_hint(url: str) -> str:
     """Log suffix for a Discovery URL that is probably the issuer root."""
     if not url or ".well-known" in url:
         return ""
-    return (
-        " The Discovery URL should end in /.well-known/openid-configuration,"
-        " not be the issuer URL."
-    )
+    return " The Discovery URL should end in /.well-known/openid-configuration, not be the issuer URL."
 
 
 def _discovery_error(marker: str, url: str, detail: str) -> _OidcDiscoveryError:
@@ -1162,15 +1121,11 @@ async def _oidc_discovery_from_cfg(cfg, *, use_cache: bool = True) -> dict:
         async with (
             # Operator-network policy: an intranet IdP is fine; loopback, link-local
             # and cloud-metadata addresses are refused, on every redirect hop too.
-            httpx.AsyncClient(
-                follow_redirects=True, **guarded_client_options(allow_private=True)
-            ) as client,
+            httpx.AsyncClient(follow_redirects=True, **guarded_client_options(allow_private=True)) as client,
             client.stream("GET", url) as resp,
         ):
             status = resp.status_code
-            content_type = _sanitise_provider_text(
-                resp.headers.get("content-type"), limit=64
-            )
+            content_type = _sanitise_provider_text(resp.headers.get("content-type"), limit=64)
             body = await _read_capped(resp) if resp.is_success else b""
             # Where the redirects ended, without the query or fragment: a login
             # redirect can carry a ticket there.
@@ -1225,10 +1180,7 @@ def _oidc_endpoint(disco: dict, key: str, cfg, *, required: bool = True) -> str:
             key,
             _discovery_url_hint(url),
         )
-        reason = (
-            f"The document has an empty or non-string {key}."
-            f"{_discovery_url_hint(url)}"
-        )
+        reason = f"The document has an empty or non-string {key}.{_discovery_url_hint(url)}"
     else:
         # Keys only, never values: a realm-info body carries a public key.
         keys = _sanitise_provider_text(", ".join(sorted(map(str, disco))), limit=300)
@@ -1239,10 +1191,7 @@ def _oidc_endpoint(disco: dict, key: str, cfg, *, required: bool = True) -> str:
             keys,
             _discovery_url_hint(url),
         )
-        reason = (
-            f"The document has no {key}; keys received: {keys}."
-            f"{_discovery_url_hint(url)}"
-        )
+        reason = f"The document has no {key}; keys received: {keys}.{_discovery_url_hint(url)}"
     raise _OidcDiscoveryError(reason=reason)
 
 
@@ -1268,9 +1217,7 @@ async def check_oidc_discovery(url: str) -> _OidcDiscoveryError | None:
 
 
 @router.get("/oidc/login")
-async def oidc_login(
-    desktop_login: str | None = None, db: AsyncSession = Depends(get_db)
-):
+async def oidc_login(desktop_login: str | None = None, db: AsyncSession = Depends(get_db)):
     """Redirect the user to the OIDC identity provider.
 
     ``desktop_login`` marks a sign-in the XTM One Desktop app started
@@ -1334,9 +1281,7 @@ async def oidc_callback(
             _sanitise_provider_text(error, limit=64),
             _sanitise_provider_text(error_description) or "no description",
         )
-        return _sso_error_redirect(
-            "cancelled" if error == "access_denied" else "failed"
-        )
+        return _sso_error_redirect("cancelled" if error == "access_denied" else "failed")
 
     if not code:
         # Neither a code nor an error: a malformed callback, or someone opening
@@ -1381,9 +1326,7 @@ async def oidc_callback(
         else:
             userinfo = token_resp.get("userinfo", {})
     except Exception:
-        logger.warning(
-            "OIDC token exchange or userinfo fetch failed", exc_info=True
-        )
+        logger.warning("OIDC token exchange or userinfo fetch failed", exc_info=True)
         return _sso_error_redirect("failed")
 
     email = userinfo.get("email") or userinfo.get("preferred_username", "")
@@ -1395,9 +1338,7 @@ async def oidc_callback(
         # A configuration problem at the provider (no email claim in the granted
         # scopes) rather than anything the person did, but they are the one
         # holding the browser, so they get a page and the operator gets the log.
-        logger.warning(
-            "OIDC provider returned no email claim; check the requested scopes"
-        )
+        logger.warning("OIDC provider returned no email claim; check the requested scopes")
         return _sso_error_redirect("failed")
 
     # XTM Hub entitlement gate — deliberately HERE, above
@@ -1468,8 +1409,7 @@ async def oidc_callback(
                 entity_id=user.id,
                 entity_name=user.full_name,
                 summary=(
-                    f"Changed role of '{user.email}' from '{previous_role}' to "
-                    f"'{user.role}' (asserted by XTM Hub)"
+                    f"Changed role of '{user.email}' from '{previous_role}' to '{user.role}' (asserted by XTM Hub)"
                 ),
             )
     if auto_joined or previous_role is not None:
@@ -1482,9 +1422,7 @@ async def oidc_callback(
         # Never raises: a Redis outage must not fail the sign-in.
         await invalidate_membership_quota_cache({user.id})
 
-    redirect_url = _build_frontend_redirect(
-        user, provider="oidc", desktop_login=desktop_login
-    )
+    redirect_url = _build_frontend_redirect(user, provider="oidc", desktop_login=desktop_login)
     return RedirectResponse(redirect_url)
 
 
@@ -1518,9 +1456,7 @@ def _saml_request_data(
 
 
 @router.get("/saml/login")
-async def saml_login(
-    desktop_login: str | None = None, db: AsyncSession = Depends(get_db)
-):
+async def saml_login(desktop_login: str | None = None, db: AsyncSession = Depends(get_db)):
     """Redirect the user to the SAML2 IdP.
 
     ``desktop_login`` rides ``RelayState`` - echoed verbatim by the
@@ -1536,9 +1472,7 @@ async def saml_login(
     try:
         from onelogin.saml2.auth import OneLogin_Saml2_Auth
     except ImportError as exc:
-        raise HTTPException(
-            status_code=500, detail="python3-saml not installed"
-        ) from exc
+        raise HTTPException(status_code=500, detail="python3-saml not installed") from exc
 
     saml_settings = await _build_saml_settings_from_cfg(cfg)
     req = _saml_request_data("/api/auth/saml/login")
@@ -1560,9 +1494,7 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
     try:
         from onelogin.saml2.auth import OneLogin_Saml2_Auth
     except ImportError as exc:
-        raise HTTPException(
-            status_code=500, detail="python3-saml not installed"
-        ) from exc
+        raise HTTPException(status_code=500, detail="python3-saml not installed") from exc
 
     form = await request.form()
     saml_settings = await _build_saml_settings_from_cfg(cfg)
@@ -1582,9 +1514,7 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
     errors = auth.get_errors()
 
     if errors:
-        logger.error(
-            "SAML ACS errors: %s – reason: %s", errors, auth.get_last_error_reason()
-        )
+        logger.error("SAML ACS errors: %s – reason: %s", errors, auth.get_last_error_reason())
         raise HTTPException(status_code=400, detail=f"SAML error: {', '.join(errors)}")
 
     if not auth.is_authenticated():
@@ -1595,11 +1525,7 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
     logger.info("SAML attributes received: %s", {k: v for k, v in attrs.items()})
 
     email = (
-        _first(
-            attrs.get(
-                "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
-            )
-        )
+        _first(attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"))
         or _first(attrs.get("email"))
         or name_id
     )
@@ -1608,46 +1534,32 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
     # givenname + surname.  The standard "name" claim is checked last because
     # Microsoft Entra maps it to the UPN (email-like), not the display name.
     given = (
-        _first(
-            attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname")
-        )
+        _first(attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname"))
         or _first(attrs.get("givenName"))
         or _first(attrs.get("firstName"))
         or ""
     )
     surname = (
-        _first(
-            attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname")
-        )
+        _first(attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname"))
         or _first(attrs.get("surname"))
         or _first(attrs.get("lastName"))
         or ""
     )
     full_name = (
         _first(attrs.get("http://schemas.microsoft.com/identity/claims/displayname"))
-        or _first(
-            attrs.get(
-                "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/displayname"
-            )
-        )
+        or _first(attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/displayname"))
         or _first(attrs.get("displayName"))
         or (f"{given} {surname}".strip() if (given or surname) else "")
         or _first(attrs.get("cn"))
-        or _first(
-            attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name")
-        )
+        or _first(attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"))
         or ""
     )
 
     # Resolve title/jobTitle from SAML attributes
     title = (
-        _first(
-            attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/jobtitle")
-        )
+        _first(attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/jobtitle"))
         or _first(attrs.get("http://schemas.microsoft.com/identity/claims/jobtitle"))
-        or _first(
-            attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/title")
-        )
+        or _first(attrs.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/title"))
         or _first(attrs.get("jobTitle"))
         or _first(attrs.get("title"))
         or ""
@@ -1706,9 +1618,7 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
         resolved = await _resolve_group_ids_via_graph(saml_groups, cfg, db)
         if resolved:
             # Rename existing DB groups that still have UUID names
-            renamed = await _rename_uuid_groups(
-                db, resolved, moved_members=membership_changed
-            )
+            renamed = await _rename_uuid_groups(db, resolved, moved_members=membership_changed)
             if renamed:
                 logger.info("Renamed %d UUID-named groups to display names", renamed)
 
@@ -1716,9 +1626,7 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
             saml_groups = [resolved.get(g, g) for g in saml_groups]
             logger.info("Resolved SAML groups for %s: %s", email, saml_groups)
 
-        if await _sync_user_groups(
-            db, user, saml_groups, auto_create=cfg.saml_groups_auto_create
-        ):
+        if await _sync_user_groups(db, user, saml_groups, auto_create=cfg.saml_groups_auto_create):
             membership_changed.add(user.id)
             synced = True
 
@@ -1748,9 +1656,7 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
         # Never raises: a Redis outage must not fail the sign-in.
         await invalidate_membership_quota_cache(membership_changed)
 
-    redirect_url = _build_frontend_redirect(
-        user, provider="saml", desktop_login=desktop_login
-    )
+    redirect_url = _build_frontend_redirect(user, provider="saml", desktop_login=desktop_login)
     return RedirectResponse(redirect_url, status_code=303)
 
 
@@ -1766,9 +1672,7 @@ async def saml_metadata(db: AsyncSession = Depends(get_db)):
     try:
         from onelogin.saml2.auth import OneLogin_Saml2_Auth
     except ImportError as exc:
-        raise HTTPException(
-            status_code=500, detail="python3-saml not installed"
-        ) from exc
+        raise HTTPException(status_code=500, detail="python3-saml not installed") from exc
 
     saml_settings = await _build_saml_settings_from_cfg(cfg)
     req = _saml_request_data("/api/auth/saml/metadata")
@@ -1794,9 +1698,7 @@ async def _build_saml_settings_from_cfg(cfg) -> dict:
     """
     from onelogin.saml2.idp_metadata_parser import OneLogin_Saml2_IdPMetadataParser
 
-    sp_entity_id = (
-        cfg.saml_sp_entity_id or f"{settings.base_url}/api/auth/saml/metadata"
-    )
+    sp_entity_id = cfg.saml_sp_entity_id or f"{settings.base_url}/api/auth/saml/metadata"
 
     base_settings: dict = {
         "strict": True,
@@ -1839,17 +1741,11 @@ async def _build_saml_settings_from_cfg(cfg) -> dict:
         idp_data = cached[0]
     else:
         # Evict stale entries before inserting to bound cache size
-        stale_keys = [
-            k
-            for k, (_, ts) in _idp_metadata_cache.items()
-            if (now - ts) >= _IDP_METADATA_TTL
-        ]
+        stale_keys = [k for k, (_, ts) in _idp_metadata_cache.items() if (now - ts) >= _IDP_METADATA_TTL]
         for k in stale_keys:
             _idp_metadata_cache.pop(k, None)
         if len(_idp_metadata_cache) >= _IDP_METADATA_CACHE_MAX:
-            oldest_key = min(
-                _idp_metadata_cache, key=lambda k: _idp_metadata_cache[k][1]
-            )
+            oldest_key = min(_idp_metadata_cache, key=lambda k: _idp_metadata_cache[k][1])
             _idp_metadata_cache.pop(oldest_key, None)
 
         try:
@@ -1862,9 +1758,7 @@ async def _build_saml_settings_from_cfg(cfg) -> dict:
             _idp_metadata_cache[metadata_url] = (idp_data, now)
             logger.info("Fetched and cached SAML IdP metadata from %s", metadata_url)
         except Exception as e:
-            logger.error(
-                "Failed to fetch SAML IdP metadata from %s: %s", metadata_url, format_exception_message(e)
-            )
+            logger.error("Failed to fetch SAML IdP metadata from %s: %s", metadata_url, format_exception_message(e))
             # Try to use stale cache if available
             if cached:
                 idp_data = cached[0]

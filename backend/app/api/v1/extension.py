@@ -145,13 +145,9 @@ async def execute_extension_task(
         # to ration), otherwise from this agent's bounded failure pool. Neither
         # helper raises, so the 500 below is what the caller sees either way.
         if is_provider_unavailable_error(e):
-            await refund_agentic_usage_for_provider_outage(
-                payer, agent.id, db=db, reason="extension task"
-            )
+            await refund_agentic_usage_for_provider_outage(payer, agent.id, db=db, reason="extension task")
         else:
-            await refund_agentic_usage_for_failure(
-                payer, agent.id, db=db, reason="extension task"
-            )
+            await refund_agentic_usage_for_failure(payer, agent.id, db=db, reason="extension task")
         raise HTTPException(
             status_code=500,
             detail=f"Error executing task '{body.agent_slug}'",
@@ -194,9 +190,7 @@ async def execute_extension_task(
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        logger.warning(
-            "Agent '%s' returned non-JSON: %.200s", body.agent_slug, raw
-        )
+        logger.warning("Agent '%s' returned non-JSON: %.200s", body.agent_slug, raw)
         return {"data": None, "error": "Agent produced invalid JSON."}
 
     # LLMs sometimes wrap output in {"response": {...}} — unwrap so the

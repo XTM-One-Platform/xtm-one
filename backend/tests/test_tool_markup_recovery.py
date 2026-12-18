@@ -31,8 +31,8 @@ _WELL_FORMED = (
 # concatenation so the prefix is unambiguous in the source.
 _P = "antml:"
 _ANTML_PREFIXED = (
-    f"<{_P}function_calls><{_P}invoke name=\"do_work\">"
-    f"<{_P}parameter name=\"n\">3</{_P}parameter>"
+    f'<{_P}function_calls><{_P}invoke name="do_work">'
+    f'<{_P}parameter name="n">3</{_P}parameter>'
     f"</{_P}invoke></{_P}function_calls>"
 )
 
@@ -59,22 +59,14 @@ def test_detects_antml_prefixed_markup():
 def test_normal_prose_is_not_detected():
     assert looks_like_leaked_tool_call("") is False
     assert looks_like_leaked_tool_call("The scenario is built and validated.") is False
-    assert (
-        looks_like_leaked_tool_call(
-            "I will call the create scenario tool and then the tester."
-        )
-        is False
-    )
+    assert looks_like_leaked_tool_call("I will call the create scenario tool and then the tester.") is False
     # A lone <parameter> tag is not the wrapper.
     assert looks_like_leaked_tool_call("<parameter name='x'>1</parameter>") is False
 
 
 def test_legitimate_bpel_invoke_is_not_detected():
     # A BPEL <invoke> carries partnerLink/operation, never a name attribute.
-    answer = (
-        "Here is the orchestration step:\n"
-        '<invoke partnerLink="inventoryService" operation="check"/>'
-    )
+    answer = 'Here is the orchestration step:\n<invoke partnerLink="inventoryService" operation="check"/>'
     assert looks_like_leaked_tool_call(answer) is False
 
 
@@ -233,8 +225,7 @@ def test_malformed_leak_is_flagged_unrecovered():
     "text",
     [
         'I will act now.\n<function_calls>\n<invoke name="do_work">\n<parameter name="n">3',
-        'I will act now.\n<function_calls>\n<invoke name="do_work">\n'
-        '<parameter name="n">3</parameter>\n<param',
+        'I will act now.\n<function_calls>\n<invoke name="do_work">\n<parameter name="n">3</parameter>\n<param',
         "I will act now.\n<function_calls>",
     ],
     ids=["cut-in-a-value", "cut-in-a-tag", "cut-after-the-wrapper"],
@@ -271,8 +262,7 @@ def test_the_same_call_written_twice_is_not_executed():
 
 def test_a_batch_over_the_cap_is_not_executed():
     blocks = "".join(
-        f'<invoke name="do_work"><parameter name="n">{i}</parameter></invoke>'
-        for i in range(_MAX_RECOVERED_CALLS + 1)
+        f'<invoke name="do_work"><parameter name="n">{i}</parameter></invoke>' for i in range(_MAX_RECOVERED_CALLS + 1)
     )
     recovery = _recover("<function_calls>" + blocks + "</function_calls>")
     assert recovery is not None
@@ -359,7 +349,7 @@ def test_markup_followed_by_prose_is_released_as_soon_as_the_prose_comes():
     assert guard.feed('Use <invoke name="a">') == "Use "
     assert guard.feed(" to call a tool.") == '<invoke name="a"> to call a tool.'
     # Settled: what follows passes straight through, markup included.
-    assert guard.feed(' Or <function_calls>') == " Or <function_calls>"
+    assert guard.feed(" Or <function_calls>") == " Or <function_calls>"
 
 
 def test_only_a_tag_that_may_become_markup_is_held():

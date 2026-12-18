@@ -36,13 +36,9 @@ LIMIT = AGENT_NAME.type.length
 def test_a_copy_name_that_fits_is_unchanged(prefix, suffix):
     from app.core.utils import fit_copy_name
 
-    assert fit_copy_name("Digest", AGENT_NAME, prefix=prefix, suffix=suffix) == (
-        f"{prefix}Digest{suffix}"
-    )
+    assert fit_copy_name("Digest", AGENT_NAME, prefix=prefix, suffix=suffix) == (f"{prefix}Digest{suffix}")
     at_limit = "n" * (LIMIT - len(prefix) - len(suffix))
-    assert fit_copy_name(at_limit, AGENT_NAME, prefix=prefix, suffix=suffix) == (
-        f"{prefix}{at_limit}{suffix}"
-    )
+    assert fit_copy_name(at_limit, AGENT_NAME, prefix=prefix, suffix=suffix) == (f"{prefix}{at_limit}{suffix}")
 
 
 @pytest.mark.parametrize(("prefix", "suffix"), [("Copy of ", ""), ("", " (copy)")])
@@ -70,10 +66,10 @@ def _column(length: int) -> SimpleNamespace:
     ("original", "kept"),
     [
         ("abce\u0301f", "abc"),  # e + combining acute accent
-        ("abc\U0001F44D\U0001F3FD", "abc"),  # thumbs up + skin tone
-        ("a\U0001F468\u200d\U0001F469\u200d\U0001F467b", "a"),  # ZWJ family
-        ("abc\U0001F1EB\U0001F1F7", "abc"),  # a flag
-        ("x\U0001F1EB\U0001F1F7\U0001F1E9\U0001F1EA", "x\U0001F1EB\U0001F1F7"),  # two flags
+        ("abc\U0001f44d\U0001f3fd", "abc"),  # thumbs up + skin tone
+        ("a\U0001f468\u200d\U0001f469\u200d\U0001f467b", "a"),  # ZWJ family
+        ("abc\U0001f1eb\U0001f1f7", "abc"),  # a flag
+        ("x\U0001f1eb\U0001f1f7\U0001f1e9\U0001f1ea", "x\U0001f1eb\U0001f1f7"),  # two flags
         ("ab1\ufe0f\u20e3", "ab"),  # keycap
         ("abc\r\nd", "abc"),
         ("ab\u1100\u1161\u11a8", "ab"),  # a decomposed Hangul syllable
@@ -81,7 +77,7 @@ def _column(length: int) -> SimpleNamespace:
         ("ab\u0915\u094d x", "ab\u0915\u094d"),  # a virama ending a word stays with it
         ("ab\u0e19\u0e49\u0e33", "ab"),  # Thai "water": no + mai tho + sara am
         ("abc\u0600\u0661", "abc"),  # an Arabic number sign prepended to its digit
-        ("abc\U000113D1\U00011380", "abc"),  # a Tulu-Tigalari repha before its letter
+        ("abc\U000113d1\U00011380", "abc"),  # a Tulu-Tigalari repha before its letter
         ("abcdef", "abcd"),
         ("abc de", "abc"),  # no space left before the suffix
     ],
@@ -105,7 +101,7 @@ def test_a_cut_with_no_boundary_before_it_falls_back_to_the_room():
 def test_a_name_that_fits_is_never_cut_whatever_it_ends_with():
     from app.core.utils import fit_copy_name
 
-    for original in ("abe\u0301", "a\U0001F44D\U0001F3FD", "\U0001F1EB\U0001F1F7\U0001F1E9"):
+    for original in ("abe\u0301", "a\U0001f44d\U0001f3fd", "\U0001f1eb\U0001f1f7\U0001f1e9"):
         assert fit_copy_name(original, _column(len(original))) == original
 
 
@@ -206,9 +202,7 @@ def test_the_text_rule_reads_the_column():
     assert text_column_error(command, 5) == "command must be a string, got int."
     # A Text column has no length: only the type is checked.
     assert text_column_error(Variable.__table__.c.value, "v" * 100_000) is None
-    assert text_column_error(Variable.__table__.c.name, True, field="key") == (
-        "key must be a string, got bool."
-    )
+    assert text_column_error(Variable.__table__.c.name, True, field="key") == ("key must be a string, got bool.")
 
 
 # ---------------------------------------------------------------------------
@@ -255,8 +249,7 @@ _REFUSED = [
     ),
     (
         {"version": 3, "agent": {"name": "Imported agent", "icon": "i" * (_limit(Agent, "icon") + 1)}},
-        f"Imported agent: icon must be at most {_limit(Agent, 'icon')} characters "
-        f"(got {_limit(Agent, 'icon') + 1}).",
+        f"Imported agent: icon must be at most {_limit(Agent, 'icon')} characters (got {_limit(Agent, 'icon') + 1}).",
     ),
     (
         {"version": 3, "agent": {"name": 5}},
@@ -303,9 +296,7 @@ async def test_import_refuses_before_the_database_is_touched(bundle, detail):
     from app.api.v1.agent_import import create_agent_from_bundle
 
     with pytest.raises(HTTPException) as exc_info:
-        await create_agent_from_bundle(
-            _Untouchable(), user=SimpleNamespace(id=uuid.uuid4()), bundle=bundle
-        )
+        await create_agent_from_bundle(_Untouchable(), user=SimpleNamespace(id=uuid.uuid4()), bundle=bundle)
 
     assert (exc_info.value.status_code, exc_info.value.detail) == (400, detail)
 

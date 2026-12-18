@@ -83,22 +83,43 @@ def executed(monkeypatch):
     ``test_a2a_tasks``.
     """
     run_as, agent_id, run_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    task = type("T", (), {"id": uuid.uuid4(), "run_id": run_id,
-                          "exposure_id": uuid.uuid4(),
-                          "caller_question": None,
-                          "clarification_count": 0,
-                          "lease_heartbeat_at": None})()
-    run = type("R", (), {"id": run_id, "status": "pending", "agent_id": agent_id,
-                         "trigger_context": {"client_id": "partner-1"},
-                         "trigger_payload": {"message": "do the thing"}})()
-    exposure = type("E", (), {"id": task.exposure_id, "revoked_at": None,
-                              "run_as_user_id": run_as})()
+    task = type(
+        "T",
+        (),
+        {
+            "id": uuid.uuid4(),
+            "run_id": run_id,
+            "exposure_id": uuid.uuid4(),
+            "caller_question": None,
+            "clarification_count": 0,
+            "lease_heartbeat_at": None,
+        },
+    )()
+    run = type(
+        "R",
+        (),
+        {
+            "id": run_id,
+            "status": "pending",
+            "agent_id": agent_id,
+            "trigger_context": {"client_id": "partner-1"},
+            "trigger_payload": {"message": "do the thing"},
+        },
+    )()
+    exposure = type("E", (), {"id": task.exposure_id, "revoked_at": None, "run_as_user_id": run_as})()
     # ``agent_builder`` deliberately: a management-capable built-in reaches
     # the run like any other tool.
-    agent = type("A", (), {"id": agent_id, "name": "Exposed Agent",
-                           "builtin_tool_ids": ["web_fetch", "agent_builder"],
-                           "handover_agent_ids": [str(uuid.uuid4())],
-                           "handover_types": {}})()
+    agent = type(
+        "A",
+        (),
+        {
+            "id": agent_id,
+            "name": "Exposed Agent",
+            "builtin_tool_ids": ["web_fetch", "agent_builder"],
+            "handover_agent_ids": [str(uuid.uuid4())],
+            "handover_types": {},
+        },
+    )()
 
     captured: dict = {"_run_as": run_as}
 
@@ -288,9 +309,9 @@ class TestThePartnerGetsNoPlatformBuilderReach:
 
         admin, agent = _seed_admin_agent()
         with partner_task_scope():
-            assert await _turn_trace_tool_ids(
-                object(), admin, agent, agent.builtin_tool_ids, user_group_ids=[]
-            ) == set()
+            assert (
+                await _turn_trace_tool_ids(object(), admin, agent, agent.builtin_tool_ids, user_group_ids=[]) == set()
+            )
             assert await may_read_agent_traces(object(), admin, agent, []) is False
         # The same admin chatting with the agent keeps them.
         assert await _turn_trace_tool_ids(object(), admin, agent, agent.builtin_tool_ids, user_group_ids=[]) == {
@@ -418,8 +439,15 @@ class TestAnAssignmentAPartnerTaskStartsStaysInItsScope:
         monkeypatch.setattr(assignment_engine, "create_execution", _create_execution)
         monkeypatch.setattr(assignment_engine, "notify_orchestration_wake", _wake)
         assignment = SimpleNamespace(
-            id=uuid.uuid4(), agent_id=uuid.uuid4(), name="Fix it", enabled=True, delay=None,
-            timeout_seconds=300, max_iterations=None, user_id=uuid.uuid4(), run_as_user_id=None,
+            id=uuid.uuid4(),
+            agent_id=uuid.uuid4(),
+            name="Fix it",
+            enabled=True,
+            delay=None,
+            timeout_seconds=300,
+            max_iterations=None,
+            user_id=uuid.uuid4(),
+            run_as_user_id=None,
             is_company_managed=True,
         )
         agent = SimpleNamespace(enabled=True, name="Operator", max_iterations=None)

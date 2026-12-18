@@ -534,7 +534,9 @@ async def _process_event(account_id: str, event: AccountEvent, *, after_grace: b
         holder = await claim.take()
         if holder is not None:
             taken_by = inbound_claims.describe_holder(holder)
-            logger.info("Agent account %s leaves message %s: %s already took it", account_id, event.message_id, taken_by)
+            logger.info(
+                "Agent account %s leaves message %s: %s already took it", account_id, event.message_id, taken_by
+            )
             # The holder as data, worded by the activity page in the viewer's
             # language; the note stays the agent's own line.
             await activity.record_decision(account_id, event, decision, ALREADY_HANDLED, holder=holder)
@@ -872,7 +874,9 @@ async def _answer_turn(
         conversation_name=event.conversation_name if event.conversation_type != "direct" else None,
         instructions=decision.instructions,
         rule_name=decision.rule_name,
-        label=label_text(account.mode, account.ai_label_text, account.account_display_name) if decision.ai_label else None,
+        label=label_text(account.mode, account.ai_label_text, account.account_display_name)
+        if decision.ai_label
+        else None,
         merged=merged,
         mention_hint=getattr(provider, "reply_mention_hint", ""),
         owner_instruction=(decision.destination or "agent") if decision.owner_instruction else None,
@@ -948,9 +952,7 @@ async def _answer_turn(
     if decision.owner_instruction:
         result = instructions.read(text, decision.destination)
         if result is None:
-            await _record_failure(
-                db, account, event, decision, "The agent gave no result for the owner's instruction."
-            )
+            await _record_failure(db, account, event, decision, "The agent gave no result for the owner's instruction.")
             return
         text = result.text
         to_owner, note = await _instruction_destination(account, event, result)
@@ -1189,9 +1191,7 @@ async def _park_cut_turn(account_id: str, event: AccountEvent, exc: BaseExceptio
             return False
         member = await state.park(account_id, event, time.time())
     except Exception as park_exc:
-        logger.warning(
-            "Agent account %s: could not hand on the turn a platform stop cut: %s", account_id, park_exc
-        )
+        logger.warning("Agent account %s: could not hand on the turn a platform stop cut: %s", account_id, park_exc)
         return False
     if member is None:
         return False
@@ -1460,7 +1460,9 @@ async def _owner_email(db: AsyncSession, account: AgentAccount) -> str | None:
     return address or None
 
 
-async def _sign(db: AsyncSession, provider: AccountProvider, account: AgentAccount, session: ProviderSession) -> str | None:
+async def _sign(
+    db: AsyncSession, provider: AccountProvider, account: AgentAccount, session: ProviderSession
+) -> str | None:
     """Put the signature the owner chose on *session*; why it fell back on the account's own, if it did."""
     if not provider.capabilities.signature:
         return None
@@ -1504,10 +1506,14 @@ async def _reply_files(db: AsyncSession, account: AgentAccount, file_ids: list[s
 
     ids = [uuid.UUID(file_id) for file_id in file_ids]
     rows = (
-        await db.execute(
-            select(FileAttachment).where(FileAttachment.id.in_(ids), FileAttachment.user_id == account.user_id)
+        (
+            await db.execute(
+                select(FileAttachment).where(FileAttachment.id.in_(ids), FileAttachment.user_id == account.user_id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     by_id = {row.id: row for row in rows}
     files: list[ReplyFile] = []
     total = 0
@@ -1635,7 +1641,9 @@ async def _record_failure(
     await activity.record_decision(str(account.id), event, decision, "failed", reply_id=reply.id)
 
 
-async def _notify_pending(db: AsyncSession, account: AgentAccount, agent: Agent | None, reply: AgentAccountReply) -> None:
+async def _notify_pending(
+    db: AsyncSession, account: AgentAccount, agent: Agent | None, reply: AgentAccountReply
+) -> None:
     """Tell the owner a reply waits for them: the notification bell and a live toast, theirs alone."""
     from app.services.notify import notify_web_user
 

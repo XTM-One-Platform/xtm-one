@@ -58,9 +58,7 @@ _CASES: dict[str, tuple[dict, bool]] = {
 
 
 def _database_url() -> str:
-    return os.environ.get(
-        "DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot"
-    ).strip()
+    return os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot").strip()
 
 
 @pytest.fixture
@@ -94,9 +92,7 @@ async def session(monkeypatch):
                 await conn.run_sync(lambda c, t=table: t.create(c))
             db = AsyncSession(bind=conn)
             for user_id in (_ME, _COLLEAGUE):
-                db.add(
-                    User(id=user_id, email=f"{user_id}@example.com", full_name="u", hashed_password="x")
-                )
+                db.add(User(id=user_id, email=f"{user_id}@example.com", full_name="u", hashed_password="x"))
             await db.flush()
             try:
                 yield db
@@ -147,9 +143,7 @@ async def test_saving_refuses_an_added_integration_the_user_cannot_see(session, 
     for case, (_cols, is_visible) in _CASES.items():
         requested = {"slack": [str(rows[case].id)]}
         if is_visible:
-            assert await settings_api._checked_ga_integration_bindings(
-                session, user, requested
-            ) == requested, case
+            assert await settings_api._checked_ga_integration_bindings(session, user, requested) == requested, case
         else:
             with pytest.raises(HTTPException) as exc:
                 await settings_api._checked_ga_integration_bindings(session, user, requested)
@@ -163,8 +157,6 @@ async def test_saving_keeps_the_platform_s_bindings_the_user_cannot_see(session)
     await session.flush()
     user = SimpleNamespace(id=_ME, ga_integration_bindings=None, role="user")
 
-    saved = await settings_api._checked_ga_integration_bindings(
-        session, user, {"slack": [hidden]}
-    )
+    saved = await settings_api._checked_ga_integration_bindings(session, user, {"slack": [hidden]})
 
     assert saved == {"slack": [hidden]}

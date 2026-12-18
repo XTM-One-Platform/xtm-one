@@ -51,8 +51,7 @@ _STATUS_SHAPES = {
 # Identifiers and counts that merely CONTAIN the digits.
 _ID_SHAPES = {
     "github_pr_in_action": (
-        "server error (502) while trying to enable auto-merge on PR #{n}. "
-        "The service may be temporarily unavailable."
+        "server error (502) while trying to enable auto-merge on PR #{n}. The service may be temporarily unavailable."
     ),
     "github_project_in_action": "server error (502) while trying to resolve project #{n} for octo.",
     "jira_key": "resource not found while trying to get issue PROJ-{n}.",

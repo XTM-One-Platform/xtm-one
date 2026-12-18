@@ -74,9 +74,7 @@ class _FakeClient:
         return False
 
     def _resp(self) -> _FakeResp:
-        return _FakeResp(
-            self._payload, self._status_code, json_error=self._json_error
-        )
+        return _FakeResp(self._payload, self._status_code, json_error=self._json_error)
 
     async def request(self, method, url, **kwargs) -> _FakeResp:
         self.requests.append((str(method), str(url), kwargs))
@@ -97,9 +95,7 @@ def _patch_client(
     holder: dict = {}
 
     def _factory(**kw):
-        holder["client"] = _FakeClient(
-            payload, status_code, json_error=json_error
-        )
+        holder["client"] = _FakeClient(payload, status_code, json_error=json_error)
         return holder["client"]
 
     monkeypatch.setattr(proofpoint.httpx, "AsyncClient", _factory)
@@ -329,9 +325,7 @@ async def test_list_campaigns_clamps_size_and_renders(monkeypatch):
         },
     )
     handler = _handlers()["list_proofpoint_campaigns"]
-    result = await handler(
-        interval="2026-07-09T00:00:00Z/2026-07-10T00:00:00Z", size=9999
-    )
+    result = await handler(interval="2026-07-09T00:00:00Z/2026-07-10T00:00:00Z", size=9999)
     assert "camp-1" in result
     assert "notable" in result
     _method, _url, kwargs = holder["client"].requests[0]
@@ -629,15 +623,11 @@ async def test_decode_urls_posts_body_and_renders(monkeypatch):
         },
     )
     handler = _handlers()["decode_proofpoint_urls"]
-    result = await handler(
-        urls=["https://urldefense.proofpoint.com/v2/url?u=x", "https://bad"]
-    )
+    result = await handler(urls=["https://urldefense.proofpoint.com/v2/url?u=x", "https://bad"])
     method, url, kwargs = holder["client"].requests[0]
     assert method == "POST"
     assert url.endswith("/url/decode")
-    assert kwargs.get("json") == {
-        "urls": ["https://urldefense.proofpoint.com/v2/url?u=x", "https://bad"]
-    }
+    assert kwargs.get("json") == {"urls": ["https://urldefense.proofpoint.com/v2/url?u=x", "https://bad"]}
     assert "https://media.example.com/jupiter.jpg" in result
     assert "ckent@acme.zz" in result
     assert "DECODE FAILED" in result
@@ -649,9 +639,7 @@ def test_decode_urls_schema_accepts_string_or_array():
     executor = _SafeIntegrationExecutor()
     defs = {d.name: d for d in build_tools(_TOKEN, executor)}
     urls_schema = defs["decode_proofpoint_urls"].input_schema["properties"]["urls"]
-    variants = {
-        v.get("type") for v in urls_schema["oneOf"]
-    }
+    variants = {v.get("type") for v in urls_schema["oneOf"]}
     assert variants == {"array", "string"}
 
 
@@ -665,9 +653,7 @@ async def test_decode_urls_accepts_single_string(monkeypatch):
     handler = _handlers()["decode_proofpoint_urls"]
     result = await handler(urls="https://urldefense.proofpoint.com/v2/url?u=x")
     assert "https://ok.example" in result
-    assert holder["client"].requests[0][2].get("json") == {
-        "urls": ["https://urldefense.proofpoint.com/v2/url?u=x"]
-    }
+    assert holder["client"].requests[0][2].get("json") == {"urls": ["https://urldefense.proofpoint.com/v2/url?u=x"]}
 
 
 # ---------------------------------------------------------------------------
@@ -703,9 +689,7 @@ async def test_validate_connection_success(monkeypatch):
     # Auth header present and correctly Basic-encoded.
     auth = (kwargs.get("headers") or {}).get("Authorization", "")
     assert auth.startswith("Basic ")
-    assert base64.b64decode(auth.removeprefix("Basic ")).decode() == (
-        "principal:secret"
-    )
+    assert base64.b64decode(auth.removeprefix("Basic ")).decode() == ("principal:secret")
 
 
 @pytest.mark.asyncio

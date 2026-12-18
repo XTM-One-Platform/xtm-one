@@ -184,7 +184,11 @@ def test_stored_options_round_trip_the_new_fields():
     again = AuthOption.from_dict(json.loads(json.dumps(device.to_dict())))
     assert again == device
     # A stored option without these fields still reads.
-    legacy_row = {k: v for k, v in device.to_dict().items() if k not in ("default_scopes", "deprecated", "device_authorization_url")}
+    legacy_row = {
+        k: v
+        for k, v in device.to_dict().items()
+        if k not in ("default_scopes", "deprecated", "device_authorization_url")
+    }
     assert AuthOption.from_dict(legacy_row).default_scopes is None
 
 
@@ -202,7 +206,9 @@ async def test_fetch_discovery_tries_the_well_known_path_of_an_issuer(monkeypatc
     async def fake_fetch(url, **kwargs):
         fetched.append(url)
         if url == "https://id.acme.test/.well-known/openid-configuration":
-            return FetchedBytes(url=url, content=json.dumps(OIDC_METADATA).encode(), content_type="application/json", status_code=200)
+            return FetchedBytes(
+                url=url, content=json.dumps(OIDC_METADATA).encode(), content_type="application/json", status_code=200
+            )
         if url == "https://broken.acme.test/.well-known/openid-configuration":
             return FetchedBytes(url=url, content=b"<html>", content_type="text/html", status_code=200)
         request = httpx.Request("GET", url)
@@ -234,6 +240,11 @@ def test_discovery_is_bounded(count):
         f"s{i}": {"type": "openIdConnect", "openIdConnectUrl": f"https://idp{i}.test/.well-known/openid-configuration"}
         for i in range(count)
     }
-    spec = {"openapi": "3.1.0", "info": {"title": "x", "version": "1"}, "paths": {}, "components": {"securitySchemes": schemes}}
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "x", "version": "1"},
+        "paths": {},
+        "components": {"securitySchemes": schemes},
+    }
     document = parse_spec_document(json.dumps(spec))
     assert len(discovery_urls(document, None)) == discovery_module._MAX_DOCUMENTS

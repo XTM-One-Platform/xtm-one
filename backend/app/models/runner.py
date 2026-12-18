@@ -131,9 +131,7 @@ class Runner(Base):
         Index("ix_runners_machine_id", "machine_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # NULL when company-managed (shared with all users; admin-only edit).
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -166,14 +164,10 @@ class Runner(Base):
     key_hash: Mapped[str] = mapped_column(Text, nullable=False)
 
     # --- Permission model ---
-    permission_mode: Mapped[str] = mapped_column(
-        String(20), nullable=False, default=PERMISSION_MODE_RESTRICTED
-    )
+    permission_mode: Mapped[str] = mapped_column(String(20), nullable=False, default=PERMISSION_MODE_RESTRICTED)
     # Enabled capability ids (see ``RUNNER_CAPABILITIES``). Honored only in
     # ``restricted`` mode; ``full_control`` allows everything regardless.
-    capabilities: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    capabilities: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
     # Restricted-mode scoping (all optional, all NULL = no extra restriction):
     #   allowed_shell_commands — standing approvals: a matching shell command
     #                            runs immediately, never queued for approval.
@@ -188,18 +182,10 @@ class Runner(Base):
     #                            approval (HITL) before dispatch. Approval is
     #                            scoped to shell only: every other capability
     #                            is an enable-once toggle.
-    allowed_shell_commands: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
-    blocked_shell_commands: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
-    allowed_paths: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
-    require_approval: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    allowed_shell_commands: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
+    blocked_shell_commands: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
+    allowed_paths: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
+    require_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # --- Fleet targeting ---
     # Free-form labels an agent's runner selector can match on (e.g.
@@ -222,12 +208,8 @@ class Runner(Base):
     # ``offline`` by the stale-heartbeat sweep
     # (``runner_transport.sweep_stale_runners``), ``revoked`` (final) by the
     # revoke route - never by a socket closing.
-    status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="offline"
-    )
-    last_seen_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="offline")
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Transport the runner last connected over: "ws" | "long_poll".
     transport: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
@@ -236,12 +218,8 @@ class Runner(Base):
 
     # --- Three-tier visibility (mirror MCPServer) ---
     is_company_managed: Mapped[bool] = mapped_column(Boolean, default=False)
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
@@ -249,27 +227,15 @@ class Runner(Base):
     # Required, not optional: that helper is generic over every entity carrying
     # ``shared_group_ids`` and references these columns unconditionally, so a
     # shared entity without them raises at query-build time.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # --- Usage tracking ---
-    command_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default="0", nullable=False
-    )
+    command_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
-    enrolled_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -308,15 +274,12 @@ class RunnerCommand(Base):
             "ix_runner_commands_flow_run_open",
             "flow_run_id",
             postgresql_where=text(
-                "flow_run_id IS NOT NULL "
-                "AND status IN ('pending', 'pending_approval', 'dispatched')"
+                "flow_run_id IS NOT NULL AND status IN ('pending', 'pending_approval', 'dispatched')"
             ),
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     runner_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("runners.id", ondelete="CASCADE"),
@@ -339,25 +302,17 @@ class RunnerCommand(Base):
     # Which agent / run context dispatched it (audit + scoping). Plain UUIDs,
     # no FK: they reference several tables and must survive their deletion.
     agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
-    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
-    assignment_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    assignment_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     # Set when a flow's `Runner command` node dispatched it: audit
     # trail plus the join key for the node's wait-mode park.
-    flow_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    flow_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Command kind (see ``COMMAND_KIND_CAPABILITY``) + its structured args.
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
     payload: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
-    status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="pending"
-    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     # Structured result the runner returned (text output, exit_code, stdout,
     # host_facts, listing, ...). Binary results (screenshots) land in a
     # ``FileAttachment`` referenced by ``result_file_id`` instead.
@@ -369,22 +324,14 @@ class RunnerCommand(Base):
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
-    dispatched_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # When whoever dispatched it stopped waiting (the agent tool's wait ended,
     # its chat turn was cancelled, its flow run ended), recorded on the row so
     # it outlives the waiter's process: a command nobody waits for is never
     # requeued or redelivered (``runner_transport.give_up_on_command``).
-    given_up_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    given_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RunnerEnrollmentKey(Base):
@@ -397,13 +344,9 @@ class RunnerEnrollmentKey(Base):
     """
 
     __tablename__ = "runner_enrollment_keys"
-    __table_args__ = (
-        Index("ix_runner_enrollment_keys_key_prefix", "key_prefix"),
-    )
+    __table_args__ = (Index("ix_runner_enrollment_keys_key_prefix", "key_prefix"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -417,20 +360,12 @@ class RunnerEnrollmentKey(Base):
 
     # NULL = unlimited reusable key (fleet provisioning). 1 = single-use.
     max_uses: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    use_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default="0", nullable=False
-    )
+    use_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     # Defaults stamped onto every Runner enrolled with this key.
-    default_labels: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
-    default_capabilities: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
-    default_permission_mode: Mapped[str] = mapped_column(
-        String(20), nullable=False, default=PERMISSION_MODE_RESTRICTED
-    )
+    default_labels: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
+    default_capabilities: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
+    default_permission_mode: Mapped[str] = mapped_column(String(20), nullable=False, default=PERMISSION_MODE_RESTRICTED)
     # Seeds ``Runner.require_approval``: true when the person creating
     # the key turned on "Shell commands need approval", so the machines it
     # enrolls hold shell commands for approval in the chat. No preset implies
@@ -441,17 +376,9 @@ class RunnerEnrollmentKey(Base):
         Boolean, nullable=False, server_default="false", default=False
     )
     # When set, enrolled runners become company-managed (admin fleet).
-    enroll_as_company_managed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    enroll_as_company_managed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    last_used_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

@@ -223,9 +223,7 @@ async def test_a_new_account_outside_the_allowed_domains_is_refused_before_any_r
 async def test_a_new_account_at_an_allowed_domain_is_created(provider):
     db = _FakeDb()
 
-    user = await _get_or_create_sso_user(
-        db, "Carol@CORP.io", "Carol", provider, SUBJECT, allowed_domains=ALLOWED
-    )
+    user = await _get_or_create_sso_user(db, "Carol@CORP.io", "Carol", provider, SUBJECT, allowed_domains=ALLOWED)
 
     assert db.created_users == [user]
     assert (user.sso_provider, user.sso_subject) == (provider, SUBJECT)

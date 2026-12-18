@@ -344,9 +344,7 @@ MODEL_PARAMETER_RULES = (
 
 # Every name build_openai_generation_params() can give the output-token bound,
 # derived from the rules so a rule introducing a new name needs no second list.
-OUTPUT_TOKEN_PARAMETERS = frozenset(
-    {DEFAULT_OUTPUT_TOKENS, *(rule.output_tokens for rule in MODEL_PARAMETER_RULES)}
-)
+OUTPUT_TOKEN_PARAMETERS = frozenset({DEFAULT_OUTPUT_TOKENS, *(rule.output_tokens for rule in MODEL_PARAMETER_RULES)})
 
 
 def _normalized_rule_key(model: str) -> str:
@@ -423,9 +421,7 @@ def supported_effort(model: str | None, effort: str | None) -> str | None:
     if effort not in EFFORT_LEVELS:
         return None
     lower = EFFORT_LEVELS[: EFFORT_LEVELS.index(effort)]
-    return next(
-        (level for level in reversed(lower) if level in rule.effort_levels), None
-    )
+    return next((level for level in reversed(lower) if level in rule.effort_levels), None)
 
 
 def takes_no_effort(model: str | None) -> bool:
@@ -468,11 +464,7 @@ def lowest_effort(model: str | None) -> str | None:
 
 def capped_effort(effort: str, ceiling: str | None) -> str:
     """Return *effort*, lowered to *ceiling* when it is a higher level."""
-    if (
-        ceiling is None
-        or effort not in EFFORT_LEVELS
-        or EFFORT_LEVELS.index(effort) <= EFFORT_LEVELS.index(ceiling)
-    ):
+    if ceiling is None or effort not in EFFORT_LEVELS or EFFORT_LEVELS.index(effort) <= EFFORT_LEVELS.index(ceiling):
         return effort
     return ceiling
 
@@ -560,12 +552,8 @@ def build_openai_generation_params(
     params: dict[str, float | int] = {
         (output_rule.output_tokens if output_rule else DEFAULT_OUTPUT_TOKENS): max_tokens,
     }
-    if temperature is not None and not (
-        temperature_rule and temperature_rule.omit_temperature
-    ):
+    if temperature is not None and not (temperature_rule and temperature_rule.omit_temperature):
         # Claude takes 0..1 where agents allow up to 2; the direct Anthropic
         # provider clamps the same way (_normalize_temperature).
-        params["temperature"] = (
-            min(max(temperature, 0.0), 1.0) if is_claude_model(model) else temperature
-        )
+        params["temperature"] = min(max(temperature, 0.0), 1.0) if is_claude_model(model) else temperature
     return params

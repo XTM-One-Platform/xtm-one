@@ -104,8 +104,7 @@ def test_an_unreadable_config_is_refused_with_an_error_naming_it(monkeypatch, ca
         webhooks._read_webhook_config("enc", context="integration=abc-123")
     _assert_refused(exc_info)
     assert any(
-        record.levelno == logging.ERROR and "integration=abc-123" in record.getMessage()
-        for record in caplog.records
+        record.levelno == logging.ERROR and "integration=abc-123" in record.getMessage() for record in caplog.records
     )
 
 

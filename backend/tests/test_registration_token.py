@@ -606,9 +606,7 @@ def test_an_identifier_unfit_for_a_client_id_is_refused_before_any_write(heartbe
     db = _HeartbeatDB(_registration(), _company_integration())
 
     with caplog.at_level(logging.INFO, logger=platform_api.__name__):
-        response = heartbeat(
-            db, SECRET, platform_identifier="Not A Client Id", sign_in_redirect_uris=[_CALLBACK]
-        )
+        response = heartbeat(db, SECRET, platform_identifier="Not A Client Id", sign_in_redirect_uris=[_CALLBACK])
 
     assert response.status_code == 400
     assert db.added == []
@@ -1198,9 +1196,7 @@ async def test_the_registration_check_reads_a_bounded_amount_in_sql():
     for sql in (count_sql, list_sql):
         assert f"platform_registrations.platform_identifier NOT IN ({products})" in sql
     assert f"LIMIT {security_audit._LISTED_REGISTRATIONS}" in list_sql
-    assert (
-        f"substr(platform_registrations.platform_url, 1, {security_audit._LISTED_URL_CHARS + 1})" in list_sql
-    )
+    assert f"substr(platform_registrations.platform_url, 1, {security_audit._LISTED_URL_CHARS + 1})" in list_sql
     # The URL is read only through that cut.
     assert list_sql.count("platform_registrations.platform_url") == 1
 

@@ -67,9 +67,10 @@ async def _ask(monkeypatch, session, user, patch: dict, *, draft: dict | None = 
 
 
 async def test_the_offer_and_the_patch_follow_the_callers_visibility(monkeypatch):
-    async with scratch_database(
-        "wizassist", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("wizassist", tables=ALL_TABLES, extensions=("vector",), bind_app_sessions=False) as db,
+        db.sessions() as session,
+    ):
         owner, member, admin = _user("owner"), _user("member"), _user("admin", role="admin")
         session.add_all([owner, member, admin])
         await session.flush()
@@ -92,9 +93,7 @@ async def test_the_offer_and_the_patch_follow_the_callers_visibility(monkeypatch
             "int_company": Integration(
                 provider="jira", name="Company Jira", user_id=None, is_company_managed=True, status="connected"
             ),
-            "int_private": Integration(
-                provider="github", name="Owner GitHub", user_id=owner.id, status="connected"
-            ),
+            "int_private": Integration(provider="github", name="Owner GitHub", user_id=owner.id, status="connected"),
         }
         session.add_all(rows.values())
         await session.commit()

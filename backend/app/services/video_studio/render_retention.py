@@ -176,7 +176,10 @@ def newest_playable(renders: Iterable[VideoRender], *, excluding: Iterable[uuid.
     playable = [
         render
         for render in renders
-        if render.id not in gone and render.status == JOB_READY and render.scene_id is None and render.file_id is not None
+        if render.id not in gone
+        and render.status == JOB_READY
+        and render.scene_id is None
+        and render.file_id is not None
     ]
     if not playable:
         return None
@@ -218,7 +221,9 @@ async def has_public_link(db: AsyncSession, project_id: uuid.UUID) -> bool:
     return found.first() is not None
 
 
-async def standing(db: AsyncSession, project: VideoProject, *, renders: Iterable[VideoRender] | None = None) -> Standing:
+async def standing(
+    db: AsyncSession, project: VideoProject, *, renders: Iterable[VideoRender] | None = None
+) -> Standing:
     """The standing of *project* read from the database (its ready whole renders when *renders* is not given)."""
     if renders is None:
         renders = (
@@ -234,7 +239,9 @@ async def standing(db: AsyncSession, project: VideoProject, *, renders: Iterable
             .scalars()
             .all()
         )
-    return standing_of(project, renders, public_link=await has_public_link(db, project.id), policy=await load_policy(db))
+    return standing_of(
+        project, renders, public_link=await has_public_link(db, project.id), policy=await load_policy(db)
+    )
 
 
 def expires_at(render: VideoRender, standing: Standing) -> datetime | None:
@@ -289,7 +296,9 @@ async def _freed_sizes(db: AsyncSession, file_ids: list[uuid.UUID]) -> dict[uuid
 
     if not file_ids:
         return {}
-    stored = dict((await db.execute(select(FileAttachment.id, FileAttachment.size).where(FileAttachment.id.in_(file_ids)))).all())
+    stored = dict(
+        (await db.execute(select(FileAttachment.id, FileAttachment.size).where(FileAttachment.id.in_(file_ids)))).all()
+    )
     needed = await retention.files_in_use(db, list(stored))
     return {fid: int(size or 0) for fid, size in stored.items() if str(fid) not in needed}
 
@@ -418,7 +427,12 @@ def _due_videos(policy: Policy, now: datetime) -> Select | None:
         VideoRender.id.label("render_id"),
         func.row_number()
         .over(
-            partition_by=(VideoRender.project_id, VideoRender.quality, VideoRender.scene_id.is_(None), VideoRender.status == JOB_READY),
+            partition_by=(
+                VideoRender.project_id,
+                VideoRender.quality,
+                VideoRender.scene_id.is_(None),
+                VideoRender.status == JOB_READY,
+            ),
             order_by=(VideoRender.created_at.desc(), VideoRender.id.desc()),
         )
         .label("rank"),
@@ -509,14 +523,19 @@ async def _sweep_video(db: AsyncSession, project_id: uuid.UUID, policy: Policy, 
     fresh = {"populate_existing": True}
     project = (
         await db.execute(
-            select(VideoProject).where(VideoProject.id == project_id).with_for_update(skip_locked=True).execution_options(**fresh)
+            select(VideoProject)
+            .where(VideoProject.id == project_id)
+            .with_for_update(skip_locked=True)
+            .execution_options(**fresh)
         )
     ).scalar_one_or_none()
     if project is None:
         await db.commit()
         return None
     renders = list(
-        (await db.execute(select(VideoRender).where(VideoRender.project_id == project_id).execution_options(**fresh))).scalars().all()
+        (await db.execute(select(VideoRender).where(VideoRender.project_id == project_id).execution_options(**fresh)))
+        .scalars()
+        .all()
     )
     held = standing_of(project, renders, public_link=await has_public_link(db, project_id), policy=policy, now=now)
     due = [render.id for render in renders if render.status in JOB_TERMINAL_STATUSES and kept_by(render, held) is None]
@@ -524,7 +543,10 @@ async def _sweep_video(db: AsyncSession, project_id: uuid.UUID, policy: Policy, 
     if due:
         # A render someone is changing (kept, made current) is skipped; one changed since it was read is judged again.
         locked = await db.execute(
-            select(VideoRender).where(VideoRender.id.in_(due)).with_for_update(skip_locked=True).execution_options(**fresh)
+            select(VideoRender)
+            .where(VideoRender.id.in_(due))
+            .with_for_update(skip_locked=True)
+            .execution_options(**fresh)
         )
         rows = [render for render in locked.scalars().all() if kept_by(render, held) is None]
     if not rows:

@@ -56,9 +56,7 @@ def _patch_capture(monkeypatch, *, payload: dict | None = None) -> dict:
     """Capture the request the evidence tool hands to ``safe_request``."""
     captured: dict = {}
 
-    async def _fake_safe_request(
-        client, method, url, provider, action, *, expected_statuses=None, **kwargs
-    ):
+    async def _fake_safe_request(client, method, url, provider, action, *, expected_statuses=None, **kwargs):
         captured["method"] = method
         captured["url"] = url
         captured["action"] = action
@@ -629,10 +627,7 @@ async def test_create_evidence_renders_docx(monkeypatch):
     fname, fbytes, mime = captured["kwargs"]["files"]["file"]
     assert fname == "review.docx"
     assert fbytes == b"PK\x03\x04fake-docx"  # rendered DOCX bytes, not raw Markdown
-    assert (
-        mime
-        == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    )
+    assert mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 @pytest.mark.asyncio
@@ -739,9 +734,7 @@ async def test_create_evidence_base64_with_whitespace_decodes(monkeypatch):
     raw = b"\x89PNG\r\n\x1a\n\x00wrapped-binary-payload-bytes"
     encoded = base64.b64encode(raw).decode("ascii")
     # Leading + interior + trailing ASCII whitespace, as real payloads carry.
-    wrapped = (
-        "  " + "\n".join(encoded[i : i + 8] for i in range(0, len(encoded), 8)) + "\n"
-    )
+    wrapped = "  " + "\n".join(encoded[i : i + 8] for i in range(0, len(encoded), 8)) + "\n"
     assert wrapped != encoded  # sanity: the input really contains whitespace
 
     executor = _build_executor()
@@ -1083,9 +1076,7 @@ async def test_create_evidence_uploaded_file_unsupported_extension(monkeypatch):
     captured = _patch_capture(monkeypatch)
     _no_render(monkeypatch)
 
-    executor = _executor_with_file(
-        filename="payload.exe", content_type="application/octet-stream"
-    )
+    executor = _executor_with_file(filename="payload.exe", content_type="application/octet-stream")
     result = await _call(
         executor,
         "create_drata_evidence",
@@ -1173,9 +1164,7 @@ async def test_create_evidence_uploaded_file_guesses_mime_from_name(monkeypatch)
     _no_render(monkeypatch)
 
     # Uploaded as a bare octet-stream blob, but the name carries a known ext.
-    executor = _executor_with_file(
-        filename="auditor-report.pdf", content_type="application/octet-stream"
-    )
+    executor = _executor_with_file(filename="auditor-report.pdf", content_type="application/octet-stream")
     result = await _call(
         executor,
         "create_drata_evidence",
@@ -1217,9 +1206,7 @@ async def test_get_evidence_uses_valid_expand_enum(monkeypatch):
                 "renewalDate": "2027-01-01",
                 "renewalScheduleType": "ONE_YEAR",
             },
-            "versions": [
-                {"id": 1, "version": 1, "name": "soc2.pdf", "type": "FILE", "current": True}
-            ],
+            "versions": [{"id": 1, "version": 1, "name": "soc2.pdf", "type": "FILE", "current": True}],
             "controls": [{"code": "AC-1", "name": "Access Control"}],
         },
     )
@@ -1430,9 +1417,7 @@ def test_get_evidence_version_tool_schema_requires_all_ids():
     executor = CallableToolExecutor()
     tools = drata.build_tools(_TOKEN, executor)
     by_name = {t.name: t for t in tools}
-    assert "get_drata_evidence_version" in by_name, (
-        "get_drata_evidence_version must be exposed as a tool"
-    )
+    assert "get_drata_evidence_version" in by_name, "get_drata_evidence_version must be exposed as a tool"
     schema = by_name["get_drata_evidence_version"].input_schema
     required = schema.get("required", [])
     for field in ("workspace_id", "evidence_id", "version_id"):

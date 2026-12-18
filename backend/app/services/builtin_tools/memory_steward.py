@@ -72,8 +72,6 @@ def _uuid(value: object) -> uuid.UUID | None:
         return None
 
 
-
-
 def _bounded(value: object, *, default: int, maximum: int) -> int:
     raw = value if isinstance(value, int) and not isinstance(value, bool) else default
     return max(1, min(raw, maximum))
@@ -83,6 +81,7 @@ def build_memory_steward_tools(run_id: str | None = None) -> tuple[list[ToolDefi
     """The group. Each call checks the running work is Platform Health's: the
     run's user plays no part, Platform Health being no user. *run_id* is the
     assignment run the tools serve: its Platform Health cycle is charged."""
+
     async def _list_memory_lanes(agent_id: str | None = None, limit: int = _DEFAULT_LANES) -> str | ToolResult:
         agent = None
         if agent_id:

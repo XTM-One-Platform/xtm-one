@@ -95,9 +95,7 @@ class RecordedFutureIntegration(BaseIntegration):
         return {"name": "Recorded Future", "base_url": rf_api_base(base_url)}
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Recorded Future tools from a ``base_url||api_token`` compound token."""
     # ``parse_compound_token`` does not normalise - strip each segment so pasted
     # whitespace can't yield a malformed base URL / ``X-RFToken`` header, and so
@@ -105,8 +103,7 @@ def build_tools(
     base_url, api_token = (part.strip() for part in parse_compound_token(token, 2))
     if not api_token:
         logger.debug(
-            "Recorded Future API token is empty - returning no tools. Edit the "
-            "integration and set the API key."
+            "Recorded Future API token is empty - returning no tools. Edit the integration and set the API key."
         )
         return []
 

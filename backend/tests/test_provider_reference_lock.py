@@ -39,9 +39,7 @@ class _Recorder:
         self.found = found
 
     async def execute(self, statement, *_args, **_kwargs):
-        self.statements.append(
-            str(statement.compile(dialect=postgresql.dialect()))
-        )
+        self.statements.append(str(statement.compile(dialect=postgresql.dialect())))
         return SimpleNamespace(scalar_one_or_none=lambda: self.found)
 
 
@@ -84,9 +82,7 @@ async def test_a_lock_wait_that_runs_out_is_refused_as_busy(sqlstate):
     with pytest.raises(ProviderLockBusyError) as refused:
         await lock_provider_configs(_Cancelled(sqlstate), shared=True)
     with pytest.raises(ProviderLockBusyError):
-        await provider_reference_problem(
-            _Cancelled(sqlstate), uuid.uuid4(), stored=None, label="x"
-        )
+        await provider_reference_problem(_Cancelled(sqlstate), uuid.uuid4(), stored=None, label="x")
 
     assert refused.value.status_code == 503
     assert refused.value.headers == {"Retry-After": "5"}
@@ -112,9 +108,7 @@ async def test_a_route_waiting_past_the_timeout_answers_503():
     async def save():
         await lock_provider_configs(_Cancelled("57014"), shared=True)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.put("/save")
 
     assert response.status_code == 503
@@ -135,9 +129,7 @@ async def test_a_reference_the_write_does_not_change_is_not_checked():
 @pytest.mark.asyncio
 async def test_a_new_reference_to_a_missing_config_is_named():
     db = _Recorder(found=None)
-    missing = await provider_reference_problem(
-        db, uuid.uuid4(), stored=None, label="the image model"
-    )
+    missing = await provider_reference_problem(db, uuid.uuid4(), stored=None, label="the image model")
     # The row found stays locked until the write commits, even one created
     # after the lock scan.
     [sql] = db.statements
@@ -167,9 +159,7 @@ class _StopError(Exception):
     ],
     ids=["model", "provider-id", "provider-name", "no-model-field"],
 )
-async def test_an_agent_save_choosing_a_model_locks_before_it_reads_the_agent(
-    monkeypatch, body, locks
-):
+async def test_an_agent_save_choosing_a_model_locks_before_it_reads_the_agent(monkeypatch, body, locks):
     db = _Recorder()
     order: list[str] = []
 
@@ -351,9 +341,7 @@ async def test_a_missing_agent_provider_is_a_422():
     assert exc.value.status_code == 422
 
     with pytest.raises(HTTPException) as malformed:
-        await agents_api._refuse_missing_agent_provider(
-            _Recorder(), "not-a-uuid", stored=None, user=admin
-        )
+        await agents_api._refuse_missing_agent_provider(_Recorder(), "not-a-uuid", stored=None, user=admin)
     assert malformed.value.status_code == 422
 
 

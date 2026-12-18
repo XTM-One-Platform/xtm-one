@@ -256,13 +256,7 @@ def test_grammar_only_fold_still_removes_the_same_block_without_known_tools():
 
 
 def test_block_naming_a_called_tool_is_folded_even_without_a_failure_line():
-    text = (
-        "update_work_item\n"
-        "Request\n"
-        '{"work_item_id": "abc", "status": "done"}\n'
-        "\n"
-        "Closed as duplicate."
-    )
+    text = 'update_work_item\nRequest\n{"work_item_id": "abc", "status": "done"}\n\nClosed as duplicate.'
 
     fold = fold_tool_scaffolding(text, known_tools={"update_work_item"})
 
@@ -309,14 +303,7 @@ def test_inline_payload_followed_by_prose_keeps_the_whole_line():
 
 
 def test_fence_opened_on_the_label_line_is_consumed_with_its_closing_fence():
-    text = (
-        "update_work_item\n"
-        "Arguments: ```json\n"
-        '{"work_item_id": "abc"}\n'
-        "```\n"
-        "\n"
-        "Done."
-    )
+    text = 'update_work_item\nArguments: ```json\n{"work_item_id": "abc"}\n```\n\nDone.'
 
     fold = fold_tool_scaffolding(text)
 

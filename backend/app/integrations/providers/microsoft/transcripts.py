@@ -151,6 +151,7 @@ def _recording_file(recording: dict, videos: list[dict]) -> tuple[dict | None, l
         return None, []
     return scored[0][2], [entry[2] for entry in scored[1:]]
 
+
 # ---------------------------------------------------------------------------
 # WEBVTT transcript parsing
 # ---------------------------------------------------------------------------
@@ -176,11 +177,7 @@ def _parse_vtt(vtt_text: str) -> str:
             continue
         if line == "WEBVTT" or "-->" in line:
             continue
-        if (
-            line.startswith("NOTE")
-            or line.startswith("STYLE")
-            or line.startswith("REGION")
-        ):
+        if line.startswith("NOTE") or line.startswith("STYLE") or line.startswith("REGION"):
             # Enter block-skip mode: ignore the header and every following body
             # line until the next blank line.
             in_metadata_block = True
@@ -273,10 +270,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             events = resp.json().get("value", [])
 
             online_events = [
-                e
-                for e in events
-                if e.get("isOnlineMeeting")
-                and e.get("onlineMeeting", {}).get("joinUrl")
+                e for e in events if e.get("isOnlineMeeting") and e.get("onlineMeeting", {}).get("joinUrl")
             ]
             online_events.reverse()
 
@@ -370,15 +364,8 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "get_microsoft_channel_meeting_transcript.)"
             )
         if failed:
-            footer += (
-                f"\n\n({failed} meeting(s) could not be checked due to a Microsoft "
-                "API error — see server logs.)"
-            )
-        return (
-            f"Found {len(results)} transcript(s):\n\n"
-            + "\n---\n".join(results)
-            + footer
-        )
+            footer += f"\n\n({failed} meeting(s) could not be checked due to a Microsoft API error — see server logs.)"
+        return f"Found {len(results)} transcript(s):\n\n" + "\n---\n".join(results) + footer
 
     async def list_microsoft_meeting_transcripts(meeting_id: str) -> str:
         """List transcripts available for a specific online meeting.
@@ -405,9 +392,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             lines.append(f"Transcript ID: {tid}\n  Created: {created}")
         return f"Found {len(transcripts)} transcript(s):\n\n" + "\n---\n".join(lines)
 
-    async def get_microsoft_transcript_content(
-        meeting_id: str, transcript_id: str
-    ) -> str:
+    async def get_microsoft_transcript_content(meeting_id: str, transcript_id: str) -> str:
         """Get the full text content of a meeting transcript.
 
         Works for meetings you organized or were invited to. Use
@@ -464,9 +449,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     f"Its recording gave none either: {why}"
                 )
             transcripts = listing.transcripts
-            transcripts.sort(
-                key=lambda t: t.get("createdDateTime", ""), reverse=True
-            )
+            transcripts.sort(key=lambda t: t.get("createdDateTime", ""), reverse=True)
             transcript_id = transcripts[0].get("id")
             if not transcript_id:
                 return (
@@ -527,9 +510,13 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             return [], None, err
         team_id = _match_entity(teams, team)
         if not team_id:
-            return [], None, (
-                f"Could not find a team matching '{team}'. Use "
-                "list_microsoft_teams_and_channels to see available teams."
+            return (
+                [],
+                None,
+                (
+                    f"Could not find a team matching '{team}'. Use "
+                    "list_microsoft_teams_and_channels to see available teams."
+                ),
             )
 
         channels, err = await _collect_all(
@@ -542,9 +529,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             return [], None, err
         channel_id = _match_entity(channels, channel)
         if not channel_id:
-            return [], None, (
-                f"Could not find a channel matching '{channel}' in that team."
-            )
+            return [], None, (f"Could not find a channel matching '{channel}' in that team.")
 
         ff_resp, err = await _throttled_request(
             client,
@@ -570,11 +555,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         if err:
             return [], drive_id, err
         rec_folder = next(
-            (
-                c
-                for c in children
-                if c.get("folder") and (c.get("name") or "").lower() == "recordings"
-            ),
+            (c for c in children if c.get("folder") and (c.get("name") or "").lower() == "recordings"),
             None,
         )
         if rec_folder:
@@ -589,9 +570,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             return recordings, drive_id, None
         return children, drive_id, None
 
-    async def _fetch_sharepoint_transcript(
-        host: str, drive_id: str, item_id: str
-    ) -> tuple[str | None, str | None]:
+    async def _fetch_sharepoint_transcript(host: str, drive_id: str, item_id: str) -> tuple[str | None, str | None]:
         """Extract the transcript embedded in a SharePoint/Stream recording.
 
         Teams stores the meeting transcript embedded in the recording rather
@@ -603,10 +582,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         (``{tenant}.sharepoint.com``) or a OneDrive (``{tenant}-my.sharepoint.com``).
         """
         if not sp_token_fn:
-            return None, (
-                "SharePoint transcript extraction isn't available (no SharePoint "
-                "token provider configured)."
-            )
+            return None, ("SharePoint transcript extraction isn't available (no SharePoint token provider configured).")
         sp_token = await sp_token_fn(host)
         if not sp_token:
             return None, (
@@ -615,10 +591,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "permission (e.g. AllSites.Read) consented, then reconnect the "
                 "integration."
             )
-        media_url = (
-            f"https://{host}/_api/v2.1/drives/{drive_id}/items/{item_id}"
-            "/media/transcripts"
-        )
+        media_url = f"https://{host}/_api/v2.1/drives/{drive_id}/items/{item_id}/media/transcripts"
         try:
             # The SharePoint Stream media endpoint and the transcript's
             # temporaryDownloadUrl both commonly 302/307 to a CDN host, so the
@@ -641,26 +614,18 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 if not entries:
                     return None, "No embedded transcript found for this recording."
                 entry = entries[0]
-                dl = (
-                    entry.get("temporaryDownloadUrl")
-                    or entry.get("@content.downloadUrl")
-                    or entry.get("contentUrl")
-                )
+                dl = entry.get("temporaryDownloadUrl") or entry.get("@content.downloadUrl") or entry.get("contentUrl")
                 if not dl:
                     return None, "Transcript entry had no download URL."
                 # temporaryDownloadUrl is pre-authenticated — download without auth.
                 tr = await sp.get(dl)
                 if tr.status_code != 200:
-                    return None, (
-                        f"Transcript download returned HTTP {tr.status_code}."
-                    )
+                    return None, (f"Transcript download returned HTTP {tr.status_code}.")
                 return tr.text, None
         except Exception as e:
             return None, f"SharePoint transcript fetch failed: {e}"
 
-    async def _read_recording_transcript(
-        item: dict, default_drive_id: str | None = None
-    ) -> tuple[str | None, str]:
+    async def _read_recording_transcript(item: dict, default_drive_id: str | None = None) -> tuple[str | None, str]:
         """``(text, "")``: the parsed transcript embedded in the recording
         driveItem *item*, read on the host of its web URL; ``(None, why)``
         when there is none. Nothing is downloaded but the transcript."""
@@ -711,9 +676,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             params = None
         return videos, None
 
-    async def _meeting_recording_transcript(
-        client: AutoRefreshClient, meeting_id: str
-    ) -> tuple[str | None, str]:
+    async def _meeting_recording_transcript(client: AutoRefreshClient, meeting_id: str) -> tuple[str | None, str]:
         """The transcript embedded in a meeting's recording in the user's OneDrive.
 
         Graph lists the meeting's recordings but not the drive item Teams saved
@@ -777,9 +740,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         why = "; ".join(misses)
         return None, why if matched else f"{why}. {_RECORDING_ELSEWHERE}"
 
-    async def get_microsoft_channel_meeting_recordings(
-        team: str, channel: str, count: int = 10
-    ) -> str:
+    async def get_microsoft_channel_meeting_recordings(team: str, channel: str, count: int = 10) -> str:
         """List meeting recordings in a Teams channel's SharePoint folder.
 
         Channel meeting recordings live in the channel's SharePoint document
@@ -790,18 +751,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         get_microsoft_channel_meeting_transcript.
         """
         async with _client() as client:
-            items, _drive_id, err = await _resolve_channel_recording_items(
-                client, team, channel
-            )
+            items, _drive_id, err = await _resolve_channel_recording_items(client, team, channel)
             if err:
                 return err
 
-        media = [
-            c
-            for c in items
-            if c.get("file")
-            and (c.get("name") or "").lower().endswith((".mp4", ".vtt"))
-        ]
+        media = [c for c in items if c.get("file") and (c.get("name") or "").lower().endswith((".mp4", ".vtt"))]
         if not media:
             return (
                 f"No recordings found in the '{channel}' channel's SharePoint "
@@ -830,9 +784,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             + "\n\nSave one in the conversation by passing its Web URL to download_microsoft_file."
         )
 
-    async def get_microsoft_channel_meeting_transcript(
-        team: str, channel: str, count: int = 1
-    ) -> str:
+    async def get_microsoft_channel_meeting_transcript(team: str, channel: str, count: int = 1) -> str:
         """Get transcript text of recent channel meeting(s) from SharePoint.
 
         For Teams channel meetings the transcript is embedded in the recording
@@ -843,17 +795,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         controls how many recent recordings to extract (default 1, the latest).
         """
         async with _client() as client:
-            items, drive_id, err = await _resolve_channel_recording_items(
-                client, team, channel
-            )
+            items, drive_id, err = await _resolve_channel_recording_items(client, team, channel)
             if err:
                 return err
 
-        recordings = [
-            c
-            for c in items
-            if c.get("file") and (c.get("name") or "").lower().endswith(".mp4")
-        ]
+        recordings = [c for c in items if c.get("file") and (c.get("name") or "").lower().endswith(".mp4")]
         if not recordings:
             return (
                 f"No recordings found in the '{channel}' channel's SharePoint "
@@ -878,10 +824,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
         if not sections:
             detail = (" " + " ".join(errors)) if errors else ""
-            return (
-                f"Could not extract a transcript from the '{channel}' channel "
-                f"recordings.{detail}"
-            )
+            return f"Could not extract a transcript from the '{channel}' channel recordings.{detail}"
         return "\n\n".join(sections)
 
     async def get_microsoft_recording_transcript(url: str = "", meeting_id: str = "") -> str:

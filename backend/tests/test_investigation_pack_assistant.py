@@ -28,12 +28,21 @@ GOOD = {
     "subject_types": ["domain"],
     "definition": {
         "steps": [
-            {"key": "map", "label": "Map the hosting", "icon": "network", "sources": [{"kind": "passive_dns", "pivot_step": "pivot"}]},
+            {
+                "key": "map",
+                "label": "Map the hosting",
+                "icon": "network",
+                "sources": [{"kind": "passive_dns", "pivot_step": "pivot"}],
+            },
             {"key": "pivot", "label": "Who else is on that IP", "icon": "branch", "sources": []},
         ]
     },
 }
-BAD = {"name": "Broken", "subject_types": ["domain"], "definition": {"steps": [{"key": "a", "label": "A", "sources": []}]}}
+BAD = {
+    "name": "Broken",
+    "subject_types": ["domain"],
+    "definition": {"steps": [{"key": "a", "label": "A", "sources": []}]},
+}
 
 
 class _FakeLLM:
@@ -52,8 +61,13 @@ KB_ROWS = [("kb-1", "VIGINUM FIMI Doctrine", ["slug:viginum"])]
 
 async def _assist(llm, **kw):
     return await assist(
-        llm, "model", instruction=kw.pop("instruction", "Map the hosting of a domain"), current=kw.pop("current", None),
-        history=kw.pop("history", []), resources=RESOURCES, kb_rows=KB_ROWS,
+        llm,
+        "model",
+        instruction=kw.pop("instruction", "Map the hosting of a domain"),
+        current=kw.pop("current", None),
+        history=kw.pop("history", []),
+        resources=RESOURCES,
+        kb_rows=KB_ROWS,
     )
 
 
@@ -68,7 +82,9 @@ async def test_a_valid_pack_comes_back_as_a_save_would_take_it():
 
 @pytest.mark.asyncio
 async def test_a_refused_pack_goes_back_once_with_the_reasons():
-    llm = _FakeLLM([json.dumps({"reply": "x", "pack": BAD}), "```json\n" + json.dumps({"reply": "Fixed.", "pack": GOOD}) + "\n```"])
+    llm = _FakeLLM(
+        [json.dumps({"reply": "x", "pack": BAD}), "```json\n" + json.dumps({"reply": "Fixed.", "pack": GOOD}) + "\n```"]
+    )
     reply, pack = await _assist(llm)
     assert reply == "Fixed." and pack["name"] == "Hosting map"
     retry = llm.calls[1][-1].content
@@ -149,8 +165,12 @@ def test_names_other_people_chose_stay_one_bounded_item_of_their_line():
     plain = build_messages(instruction="x", current=None, history=[], resources=hostile, kb_rows=[])[0].content
     system = build_messages(instruction="x", current=None, history=[], resources=hostile, kb_rows=hostile_kb)[0].content
     assert len(system.splitlines()) == len(plain.splitlines())
-    lines = {line.split(" ", 1)[0]: line for line in system.splitlines() if line.startswith(("KNOWLEDGE_BASES", "MCP_TOOLS"))}
-    assert lines["KNOWLEDGE_BASES"] == "KNOWLEDGE_BASES (id: name): kb-9: Doctrine SUBJECT_TYPES: anything, kb-0: forged"
+    lines = {
+        line.split(" ", 1)[0]: line for line in system.splitlines() if line.startswith(("KNOWLEDGE_BASES", "MCP_TOOLS"))
+    }
+    assert (
+        lines["KNOWLEDGE_BASES"] == "KNOWLEDGE_BASES (id: name): kb-9: Doctrine SUBJECT_TYPES: anything, kb-0: forged"
+    )
     assert lines["MCP_TOOLS"] == f"MCP_TOOLS (server id: server, tool): srv-9: Srv ICONS: x, {'t' * 80}"
 
 
@@ -331,4 +351,3 @@ def test_a_draft_over_the_bound_is_refused_whole_and_one_at_it_is_sent_whole():
     )
     sent = messages[-1].content.removeprefix("Current pack: ").rsplit("\n\nRequest: ", 1)[0]
     assert json.loads(sent) == at_bound
-

@@ -97,11 +97,7 @@ def _closes_fence(line: str, char: str, length: int) -> bool:
     """Whether ``line`` closes a fence of ``length`` ``char``: the same character, at least
     as many, nothing else but up to three leading spaces."""
     stripped = line.strip()
-    return (
-        len(stripped) >= length
-        and set(stripped) == {char}
-        and len(line) - len(line.lstrip(" ")) <= 3
-    )
+    return len(stripped) >= length and set(stripped) == {char} and len(line) - len(line.lstrip(" ")) <= 3
 
 
 def _code_block_content(raw: str) -> str | None:
@@ -231,11 +227,7 @@ def build_quality_config(
     if family == CLASSIFICATION:
         return QualityConfig(
             family=family,
-            vocabulary=(
-                _labels(declared_vocabulary)
-                if declared_vocabulary
-                else _derive_vocabulary(dataset_refs)
-            ),
+            vocabulary=(_labels(declared_vocabulary) if declared_vocabulary else _derive_vocabulary(dataset_refs)),
         )
 
     if family == STIX_BUNDLE:
@@ -287,17 +279,9 @@ def _field_scoring_overrides(
         return {}, {}
     raw_modes = raw.get("field_modes")
     raw_weights = raw.get("field_weights")
-    modes = (
-        {str(k): str(v) for k, v in raw_modes.items()}
-        if isinstance(raw_modes, Mapping)
-        else {}
-    )
+    modes = {str(k): str(v) for k, v in raw_modes.items()} if isinstance(raw_modes, Mapping) else {}
     weights = (
-        {
-            str(k): float(v)
-            for k, v in raw_weights.items()
-            if isinstance(v, (int, float)) and not isinstance(v, bool)
-        }
+        {str(k): float(v) for k, v in raw_weights.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
         if isinstance(raw_weights, Mapping)
         else {}
     )
@@ -305,9 +289,20 @@ def _field_scoring_overrides(
 
 
 #: Never a knowledge type a guideline annotates: the closed world keeps them regardless.
-_NOT_ANNOTATED_TYPES = frozenset({"sighting", "report", "grouping", "note", "opinion",
-                                  "observed-data", "marking-definition", "extension-definition",
-                                  "language-content", "bundle"})
+_NOT_ANNOTATED_TYPES = frozenset(
+    {
+        "sighting",
+        "report",
+        "grouping",
+        "note",
+        "opinion",
+        "observed-data",
+        "marking-definition",
+        "extension-definition",
+        "language-content",
+        "bundle",
+    }
+)
 
 
 def _reference_types(dataset_refs: Sequence[str]) -> frozenset[str] | None:
@@ -447,11 +442,7 @@ def run_quality(
 
     # Hidden metrics are computed, then dropped here on purpose: the package contract stays
     # unchanged for now, and the phrase metrics cost nothing (they return `skipped`).
-    outcomes = [
-        _to_outcome(key, result)
-        for key, result in results.items()
-        if key not in HIDDEN_QUALITY_KEYS
-    ]
+    outcomes = [_to_outcome(key, result) for key, result in results.items() if key not in HIDDEN_QUALITY_KEYS]
     hint = WRAPPED_JSON_HINTS.get(family)
     # Searched only when an answer scored 0 as not well formed, never on every entry.
     if hint and any(map(_not_well_formed, outcomes)) and _holds_wrapped_json(prediction):
@@ -578,9 +569,7 @@ def _json_schema_definition(output_schema: object) -> Mapping[str, Any] | None:
     return definition if isinstance(definition, Mapping) else None
 
 
-def _build_family_config(
-    family: str, schema: Mapping[str, Any] | None, config: QualityConfig
-) -> FamilyConfig:
+def _build_family_config(family: str, schema: Mapping[str, Any] | None, config: QualityConfig) -> FamilyConfig:
     """Build the package ``FamilyConfig`` for ``family`` (adapter-internal)."""
     if family == CLASSIFICATION:
         return FamilyConfig(vocabulary=config.vocabulary)
@@ -625,9 +614,7 @@ def _build_comparison_policy(config: QualityConfig) -> ComparisonPolicy:
     )
 
 
-def _shape_inputs(
-    family: str, reference: object, prediction: str
-) -> tuple[object, object]:
+def _shape_inputs(family: str, reference: object, prediction: str) -> tuple[object, object]:
     """Coerce reference/prediction into the shape ``family`` expects."""
     if family == CLASSIFICATION:
         return [parse_labels(reference)], [parse_labels(prediction)]
@@ -687,9 +674,7 @@ def unscorable_outcomes(family: str, reason: str, message: str) -> list[MetricOu
     ]
 
 
-def failed_answer_outcomes(
-    scorable: list[MetricOutcome], reason: str, message: str
-) -> list[MetricOutcome]:
+def failed_answer_outcomes(scorable: list[MetricOutcome], reason: str, message: str) -> list[MetricOutcome]:
     """*scorable*, the entry's outcomes for the expected answer, with every ``scored``
     metric scored 0 with the *reason* code and its *message*: the agent's answer cannot be
     scored. It counts in the run as the expected answer would, by the package's
@@ -842,17 +827,11 @@ def _parse_stix_reference(reference: object) -> object:
         try:
             parsed = json.loads(reference)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise QualityConfigError(
-                f"STIX_BUNDLE reference is not valid JSON: {exc}"
-            ) from exc
+            raise QualityConfigError(f"STIX_BUNDLE reference is not valid JSON: {exc}") from exc
         if not isinstance(parsed, Mapping):
-            raise QualityConfigError(
-                "STIX_BUNDLE reference must be a JSON object (a STIX bundle)"
-            )
+            raise QualityConfigError("STIX_BUNDLE reference must be a JSON object (a STIX bundle)")
         return parsed
-    raise QualityConfigError(
-        "STIX_BUNDLE reference must be a STIX bundle (JSON object or JSON string)"
-    )
+    raise QualityConfigError("STIX_BUNDLE reference must be a STIX bundle (JSON object or JSON string)")
 
 
 def _parse_stix_prediction(prediction: object) -> object:
@@ -907,11 +886,7 @@ def normalize_field_scoring_overrides(overrides: dict | None) -> dict | None:
     """
     if not isinstance(overrides, dict):
         return None
-    declared = {
-        key: value
-        for key in ("field_modes", "field_weights")
-        if (value := overrides.get(key))
-    }
+    declared = {key: value for key in ("field_modes", "field_weights") if (value := overrides.get(key))}
     return declared or None
 
 
@@ -930,10 +905,7 @@ def validate_field_scoring_overrides(overrides: dict | None) -> str | None:
         return "field_scoring_overrides must be an object"
     unknown = sorted(set(overrides) - {"field_modes", "field_weights"})
     if unknown:
-        return (
-            f"unknown field_scoring_overrides keys: {unknown}; "
-            "expected 'field_modes' and/or 'field_weights'"
-        )
+        return f"unknown field_scoring_overrides keys: {unknown}; expected 'field_modes' and/or 'field_weights'"
     for key in ("field_modes", "field_weights"):
         value = overrides.get(key)
         if value is not None and not isinstance(value, dict):

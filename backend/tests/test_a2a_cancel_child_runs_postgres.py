@@ -77,9 +77,7 @@ async def _run(session, user, *, parent=None, status="running"):
 async def _status(session, row_id):
     return (
         await session.execute(
-            select(AssignmentRun.status)
-            .where(AssignmentRun.id == row_id)
-            .execution_options(populate_existing=True)
+            select(AssignmentRun.status).where(AssignmentRun.id == row_id).execution_options(populate_existing=True)
         )
     ).scalar_one()
 
@@ -100,9 +98,7 @@ class TestTheChainIsReached:
             await session.commit()
 
             assert await _status(session, child.id) == "cancelled"
-            assert await _status(session, grandchild.id) == "cancelled", (
-                "one level is not the chain"
-            )
+            assert await _status(session, grandchild.id) == "cancelled", "one level is not the chain"
 
     async def test_a_finished_child_is_left_as_it_ended(self):
         """Cancelling must not rewrite how work that already finished ended."""

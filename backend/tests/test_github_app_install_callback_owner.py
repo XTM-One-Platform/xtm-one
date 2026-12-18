@@ -236,9 +236,7 @@ class _GitHub:
         self.events.append("github")
         if request.url.host == "github.com" and request.url.path == "/login/oauth/access_token":
             self.exchanges.append(dict(httpx.QueryParams(request.content.decode())))
-            return httpx.Response(
-                200, json={"access_token": self.installer_token, "refresh_token": "ghr_installer"}
-            )
+            return httpx.Response(200, json={"access_token": self.installer_token, "refresh_token": "ghr_installer"})
         token = request.headers.get("Authorization", "").removeprefix("Bearer ")
         if request.url.path == "/user":
             if self.on_user is not None:
@@ -258,9 +256,7 @@ class _GitHub:
                 200,
                 json={
                     "total_count": len(ids),
-                    "installations": [
-                        {"id": i, "account": {"login": f"org-{i}", "type": "Organization"}} for i in ids
-                    ],
+                    "installations": [{"id": i, "account": {"login": f"org-{i}", "type": "Organization"}} for i in ids],
                 },
             )
         return httpx.Response(404)
@@ -430,7 +426,9 @@ async def test_a_malformed_installation_id_is_refused_before_github_is_asked(git
 async def test_an_integration_that_is_not_connected_is_never_a_target(github, status):
     """Its old token may still be stored and still answer the installer's
     account: it is reconnected from its page, never by an install."""
-    github(accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]})
+    github(
+        accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]}
+    )
     own = _integration(ALICE, token="ghu_alice", installations=[111], status=status)
     before = _snapshot(own)
 
@@ -501,7 +499,9 @@ async def test_an_owner_less_integration_is_audited_on_the_oldest_admin(github, 
     """An owner-less company-managed row connected with the installer's account
     records it too, audited on the oldest admin: admins answer for
     company-managed configuration, as for the platform's other actions on it."""
-    github(accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_admin": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]})
+    github(
+        accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_admin": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]}
+    )
     shared = _integration(None, token="ghu_admin", installations=[111], company_managed=True)
     newer_admin, oldest_admin, member = _user("admin", 20), _user("admin", 10), _user("user", 0)
 
@@ -514,7 +514,9 @@ async def test_an_owner_less_integration_is_audited_on_the_oldest_admin(github, 
 
 
 async def test_an_owner_less_integration_is_audited_on_whoever_connected_its_token(github, audits):
-    github(accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_admin": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]})
+    github(
+        accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_admin": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]}
+    )
     holder, admin = _user("user", 30), _user("admin", 10)
     shared = _integration(None, token="ghu_admin", installations=[111], company_managed=True)
     shared.oauth_token_owner_id = holder.id
@@ -527,7 +529,9 @@ async def test_an_owner_less_integration_is_audited_on_whoever_connected_its_tok
 
 async def test_an_owner_less_integration_with_no_admin_to_anchor_on_is_logged(github, audits, caplog):
     """Only a platform with no admin at all: the entry needs a user, none is invented."""
-    github(accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_admin": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]})
+    github(
+        accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_admin": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]}
+    )
     shared = _integration(None, token="ghu_admin", installations=[111], company_managed=True)
     shared.oauth_token_owner_id = uuid.uuid4()  # a deleted user
 
@@ -541,7 +545,11 @@ async def test_an_owner_less_integration_with_no_admin_to_anchor_on_is_logged(gi
 
 async def test_every_integration_of_the_installers_account_records_it(github, audits):
     github(
-        accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice_1": INSTALLER_ACCOUNT, "ghu_alice_2": INSTALLER_ACCOUNT},
+        accounts={
+            "ghu_installer": INSTALLER_ACCOUNT,
+            "ghu_alice_1": INSTALLER_ACCOUNT,
+            "ghu_alice_2": INSTALLER_ACCOUNT,
+        },
         visible={"ghu_installer": [222]},
     )
     first = _integration(ALICE, token="ghu_alice_1", installations=[111])
@@ -558,7 +566,9 @@ async def test_every_integration_of_the_installers_account_records_it(github, au
 async def test_an_integration_recording_no_installation_is_left_as_is(github):
     """It is not scoped to installations: recording one would narrow the events
     it receives to that installation."""
-    github(accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]})
+    github(
+        accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]}
+    )
     own = _integration(ALICE, token="ghu_alice")
     before = _snapshot(own)
 
@@ -569,7 +579,9 @@ async def test_an_integration_recording_no_installation_is_left_as_is(github):
 
 
 async def test_a_legacy_single_installation_is_migrated_with_the_new_one(github):
-    github(accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]})
+    github(
+        accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT}, visible={"ghu_installer": [222]}
+    )
     own = _integration(ALICE, token="ghu_alice")
     own.extra_config_enc = encrypt_value(json.dumps({"installation_id": "111"}))
 
@@ -662,7 +674,11 @@ async def test_a_token_refreshed_during_the_proof_is_proven_again_and_recorded(g
             own.access_token_enc = encrypt_value("ghu_alice_refreshed")
 
     github(
-        accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT, "ghu_alice_refreshed": INSTALLER_ACCOUNT},
+        accounts={
+            "ghu_installer": INSTALLER_ACCOUNT,
+            "ghu_alice": INSTALLER_ACCOUNT,
+            "ghu_alice_refreshed": INSTALLER_ACCOUNT,
+        },
         visible={"ghu_installer": [222]},
         on_user=_refresh,
         events=events,
@@ -786,9 +802,7 @@ def _mounted(db):
 _GITHUB_REDIRECT = {"code": "install-code", "installation_id": "222", "setup_action": "install"}
 
 
-async def test_githubs_redirect_through_the_mounted_route_lands_on_the_installers_row_only(
-    github, audits, rate_limits
-):
+async def test_githubs_redirect_through_the_mounted_route_lands_on_the_installers_row_only(github, audits, rate_limits):
     """The query string GitHub sends, parsed by FastAPI's routing, not handed to the handler.
 
     The rows are those an older callback wrote onto: a colleague's
@@ -853,7 +867,10 @@ def test_the_limits_are_far_above_a_legitimate_install():
 
 @pytest.mark.parametrize(
     ("limit_name", "installation_ids"),
-    [("_INSTALL_CALLBACKS_PER_INSTALLATION", ["222", "222", "222"]), ("_INSTALL_CALLBACKS_PER_CLIENT", ["222", "333", "444"])],
+    [
+        ("_INSTALL_CALLBACKS_PER_INSTALLATION", ["222", "222", "222"]),
+        ("_INSTALL_CALLBACKS_PER_CLIENT", ["222", "333", "444"]),
+    ],
     ids=["per_installation", "per_client"],
 )
 async def test_a_callback_past_the_limit_is_answered_429_before_github_is_asked(

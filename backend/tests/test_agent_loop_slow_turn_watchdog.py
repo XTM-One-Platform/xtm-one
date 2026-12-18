@@ -86,9 +86,7 @@ async def test_slow_turn_emits_warning_heartbeat(monkeypatch, caplog):
         )
 
     assert response.content == "ok"
-    heartbeats = [
-        r for r in caplog.records if "Agent loop still running" in r.getMessage()
-    ]
+    heartbeats = [r for r in caplog.records if "Agent loop still running" in r.getMessage()]
     assert heartbeats, "expected a slow-turn WARNING heartbeat"
     msg = heartbeats[0].getMessage()
     assert "iteration 1/3" in msg
@@ -110,9 +108,7 @@ async def test_fast_turn_emits_no_watchdog_warning(caplog):
         )
 
     assert response.content == "ok"
-    assert not [
-        r for r in caplog.records if "Agent loop still running" in r.getMessage()
-    ]
+    assert not [r for r in caplog.records if "Agent loop still running" in r.getMessage()]
 
 
 async def _run_loop() -> None:
@@ -194,8 +190,7 @@ def test_the_completion_line_is_a_warning_only_when_it_closes_a_heartbeat_series
         for node in ast.walk(tree)
         if isinstance(node, (ast.With, ast.AsyncWith))
         for item in node.items
-        if isinstance(item.context_expr, ast.Call)
-        and getattr(item.context_expr.func, "id", None) == "watch_slow_turn"
+        if isinstance(item.context_expr, ast.Call) and getattr(item.context_expr.func, "id", None) == "watch_slow_turn"
     ]
     assert len(watched) == 1
     assert isinstance(watched[0].optional_vars, ast.Name)

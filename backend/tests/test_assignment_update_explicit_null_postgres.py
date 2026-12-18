@@ -115,9 +115,7 @@ async def _put(sessionmaker, user: User, assignment_id: uuid.UUID, payload: dict
 
 async def _stored(sessionmaker, assignment_id: uuid.UUID) -> Assignment:
     async with sessionmaker() as db:
-        return (
-            await db.execute(select(Assignment).where(Assignment.id == assignment_id))
-        ).scalar_one()
+        return (await db.execute(select(Assignment).where(Assignment.id == assignment_id))).scalar_one()
 
 
 @pytest.mark.asyncio
@@ -130,9 +128,7 @@ async def test_null_on_every_not_null_field_commits_and_changes_nothing():
         stored = await _stored(sessionmaker, assignment_id)
         assert {field: getattr(stored, field) for field in _NOT_NULL_VALUES} == _NOT_NULL_VALUES
         # The row still reads back: a JSON-null trigger_config would not.
-        assert assignments_api._to_response(stored, user=user).trigger_config == {
-            "cron": "0 9 * * 1"
-        }
+        assert assignments_api._to_response(stored, user=user).trigger_config == {"cron": "0 9 * * 1"}
 
 
 @pytest.mark.asyncio
@@ -143,9 +139,7 @@ async def test_null_still_clears_every_nullable_field():
         await _put(sessionmaker, user, assignment_id, dict.fromkeys(_NULLABLE_VALUES))
 
         stored = await _stored(sessionmaker, assignment_id)
-        assert {field: getattr(stored, field) for field in _NULLABLE_VALUES} == dict.fromkeys(
-            _NULLABLE_VALUES
-        )
+        assert {field: getattr(stored, field) for field in _NULLABLE_VALUES} == dict.fromkeys(_NULLABLE_VALUES)
         assignments_api._to_response(stored, user=user)
 
 
@@ -154,16 +148,12 @@ async def test_a_null_trigger_leaves_a_legacy_secretless_webhook_alone():
     """A null the loop skipped is not a trigger edit, so no secret is minted (it
     would switch the sender to signature-required); a real edit still mints."""
     async with _temp_database("asg_null") as sessionmaker:
-        user, assignment_id = await _seed(
-            sessionmaker, trigger_type="webhook", trigger_config={"path": "legacy"}
-        )
+        user, assignment_id = await _seed(sessionmaker, trigger_type="webhook", trigger_config={"path": "legacy"})
         # As seeded (a row written before exact event matching).
         seeded = (await _stored(sessionmaker, assignment_id)).trigger_config
         assert "webhook_secret" not in seeded
 
-        await _put(
-            sessionmaker, user, assignment_id, {"trigger_type": None, "trigger_config": None}
-        )
+        await _put(sessionmaker, user, assignment_id, {"trigger_type": None, "trigger_config": None})
         assert (await _stored(sessionmaker, assignment_id)).trigger_config == seeded
 
         await _put(sessionmaker, user, assignment_id, {"trigger_config": {"path": "legacy"}})

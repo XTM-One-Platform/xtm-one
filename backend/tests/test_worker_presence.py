@@ -96,7 +96,14 @@ async def test_a_worker_that_said_it_stopped_is_gone(redis):
 
 async def test_a_container_restarted_in_place_finds_its_predecessor_gone_at_once(redis, monkeypatch):
     """Same host, same boot, another process: the word is fresh, the process that wrote it is not there."""
-    before = {"worker_id": "w-before", "host": "worker-0", "boot_id": "boot-1", "pid": 1, "started": 100, "state": "running"}
+    before = {
+        "worker_id": "w-before",
+        "host": "worker-0",
+        "boot_id": "boot-1",
+        "pid": 1,
+        "started": 100,
+        "state": "running",
+    }
     redis.values["xtm:orchestration:worker:w-before"] = json.dumps(before)
     # The new worker is PID 1 again, started later: the PID is taken, never by the process that wrote the word.
     monkeypatch.setattr(

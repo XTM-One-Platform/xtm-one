@@ -69,6 +69,8 @@ def test_the_domain_prefixes_are_published():
 
 
 def test_a_domain_route_never_shadows_another_route():
-    domain_paths = [(frozenset(route.methods), route.path) for route in application.routes if isinstance(route, APIRoute)]
+    domain_paths = [
+        (frozenset(route.methods), route.path) for route in application.routes if isinstance(route, APIRoute)
+    ]
 
     assert len(domain_paths) == len(set(domain_paths))

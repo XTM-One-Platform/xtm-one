@@ -112,9 +112,7 @@ class CapabilityRole:
     def fields(self) -> frozenset[str]:
         """The ``PlatformSettings`` fields the role writes, saved together by Settings."""
         return frozenset(
-            attr
-            for attr in (self.provider_attr, self.provider_id_attr, self.model_attr, self.voice_attr)
-            if attr
+            attr for attr in (self.provider_attr, self.provider_id_attr, self.model_attr, self.voice_attr) if attr
         )
 
 
@@ -197,10 +195,7 @@ def _type_refusal(role: CapabilityRole, provider_type: str) -> str | None:
     if not role.serves(provider_type):
         return f"{role.provider_env}={provider_type} is not a provider type that serves {role.capability}"
     if not _pinned_model(role, provider_type):
-        return (
-            f"{role.provider_env}={provider_type} has no built-in model for {role.capability}: "
-            f"set {role.model_env}"
-        )
+        return f"{role.provider_env}={provider_type} has no built-in model for {role.capability}: set {role.model_env}"
     return None
 
 

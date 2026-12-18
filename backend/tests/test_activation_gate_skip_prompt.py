@@ -38,8 +38,7 @@ def test_skipped_run_persists_activation_messages():
     """The skip branch must store the activation-gate exchange on the run."""
     branch = _skip_branch_source()
     assert "run.messages = [" in branch, (
-        "A gated run must persist run.messages so the 'Full Rendered Prompt' "
-        "panel isn't empty for skipped runs."
+        "A gated run must persist run.messages so the 'Full Rendered Prompt' panel isn't empty for skipped runs."
     )
 
 
@@ -56,8 +55,7 @@ def test_skipped_run_stores_rendered_activation_as_prompt():
         "prompt (what was actually sent to the gate LLM)."
     )
     assert '"role": "assistant", "content": answer' in branch, (
-        "The gate's YES/NO/SKIP answer should be stored as the assistant turn "
-        "so it surfaces as an agentic step."
+        "The gate's YES/NO/SKIP answer should be stored as the assistant turn so it surfaces as an agentic step."
     )
 
 
@@ -67,8 +65,7 @@ def test_skip_branch_persists_before_commit():
     messages_idx = branch.index("run.messages = [")
     commit_idx = branch.index("await db.commit()")
     assert messages_idx < commit_idx, (
-        "run.messages must be set before db.commit() so the activation prompt "
-        "is durably persisted for the skipped run."
+        "run.messages must be set before db.commit() so the activation prompt is durably persisted for the skipped run."
     )
 
 

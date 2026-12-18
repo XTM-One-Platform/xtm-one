@@ -352,7 +352,9 @@ async def test_a_process_without_git_sha_still_checks_and_releases_at_the_write(
     }
     assert await refs_mod.check_item_deployment(item.id) == "released"
     assert item.status == "open" and deploy["reads"] == []
-    assert item.description.startswith(f"released: deployment of {REPO}#8412 (merged f168aa7) in build 1.261104.0-dev.f168aa7")
+    assert item.description.startswith(
+        f"released: deployment of {REPO}#8412 (merged f168aa7) in build 1.261104.0-dev.f168aa7"
+    )
 
 
 async def test_a_release_event_with_a_null_commit_reads_it_from_the_recorded_row(deploy, monkeypatch):

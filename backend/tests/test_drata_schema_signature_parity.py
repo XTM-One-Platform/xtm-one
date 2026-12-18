@@ -40,7 +40,7 @@ def test_every_optional_schema_parameter_has_a_python_default() -> None:
         # A parameter the schema lists in ``required`` stays required in the
         # function (create, update and delete tools keep ``workspace_id`` mandatory);
         # only an optional schema parameter must be optional in the function too.
-        for prop in (schema.get("properties") or {}):
+        for prop in schema.get("properties") or {}:
             param = sig.parameters.get(prop)
             if param is None or param.default is not inspect.Parameter.empty or prop in required:
                 continue

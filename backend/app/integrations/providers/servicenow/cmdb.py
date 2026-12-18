@@ -24,10 +24,7 @@ from ._common import (
 
 _BASE_CLASS = "cmdb_ci"
 _REL_TABLE = "cmdb_rel_ci"
-_LIST_FIELDS = (
-    "name,sys_class_name,operational_status,install_status,ip_address,"
-    "serial_number,sys_updated_on,sys_id"
-)
+_LIST_FIELDS = "name,sys_class_name,operational_status,install_status,ip_address,serial_number,sys_updated_on,sys_id"
 
 
 def _format_line(rec: dict[str, Any]) -> str:
@@ -77,9 +74,7 @@ def _detail_formatter(base: str) -> Any:
     return _format
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     detail = _detail_formatter(base)
 
     async def search_servicenow_cmdb_ci(
@@ -99,10 +94,7 @@ def register(
         clauses = []
         if text and text.strip():
             t = text.strip()
-            clauses.append(
-                f"nameLIKE{t}^ORip_addressLIKE{t}^ORserial_numberLIKE{t}"
-                f"^ORasset_tagLIKE{t}"
-            )
+            clauses.append(f"nameLIKE{t}^ORip_addressLIKE{t}^ORserial_numberLIKE{t}^ORasset_tagLIKE{t}")
         encoded = build_encoded_query({}, raw_query=query, order_by="sys_updated_on")
         full = "^".join(c for c in ("^".join(clauses), encoded) if c)
         return await list_table(
@@ -135,9 +127,7 @@ def register(
             number_field="name",
         )
 
-    async def list_servicenow_ci_relationships(
-        ci_sys_id: str, limit: int = 50, offset: int = 0
-    ) -> str:
+    async def list_servicenow_ci_relationships(ci_sys_id: str, limit: int = 50, offset: int = 0) -> str:
         """List the CMDB relationships of a CI (upstream + downstream) by sys_id.
 
         Shows each related CI and the relationship type (e.g. "Depends on::Used
@@ -169,9 +159,7 @@ def register(
 
     executor.register("search_servicenow_cmdb_ci", search_servicenow_cmdb_ci)
     executor.register("get_servicenow_cmdb_ci", get_servicenow_cmdb_ci)
-    executor.register(
-        "list_servicenow_ci_relationships", list_servicenow_ci_relationships
-    )
+    executor.register("list_servicenow_ci_relationships", list_servicenow_ci_relationships)
 
     _limit = {"type": "integer", "default": 20}
     _offset = {"type": "integer", "default": 0}

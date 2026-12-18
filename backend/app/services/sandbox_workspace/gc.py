@@ -151,9 +151,7 @@ def _not_handed_over():
     return not_(open_item)
 
 
-async def _candidates(
-    session_factory, now: datetime, *, skip: frozenset[uuid.UUID] = frozenset()
-) -> list[Candidate]:
+async def _candidates(session_factory, now: datetime, *, skip: frozenset[uuid.UUID] = frozenset()) -> list[Candidate]:
     from sqlalchemy import and_, or_, select
 
     from app.models.assignment import AssignmentRun
@@ -219,9 +217,7 @@ async def _candidates(
         ).all()
         found += [(wid, uid, "idle", size) for wid, uid, size in run_idle]
         idle = (
-            await db.execute(
-                batch(select(W.id, W.user_id, W.size_bytes).where(W.last_used_at < now - idle_ttl()))
-            )
+            await db.execute(batch(select(W.id, W.user_id, W.size_bytes).where(W.last_used_at < now - idle_ttl())))
         ).all()
         found += [(wid, uid, "idle", size) for wid, uid, size in idle]
     seen: set[uuid.UUID] = set()
@@ -335,7 +331,9 @@ async def freed_totals() -> dict | None:
     }
 
 
-async def sweep(*, store: WorkspaceStore | None = None, session_factory=None, now: datetime | None = None) -> SweepReport:
+async def sweep(
+    *, store: WorkspaceStore | None = None, session_factory=None, now: datetime | None = None
+) -> SweepReport:
     """One pass: delete what is due, then the objects of prefixes no row names."""
     from sqlalchemy import select
 
@@ -408,9 +406,7 @@ async def collect_conversations(conversation_ids: list[uuid.UUID], *, reason: st
     try:
         async with async_session() as db:
             rows = (
-                await db.execute(
-                    select(W.id, W.user_id, W.size_bytes).where(W.conversation_id.in_(conversation_ids))
-                )
+                await db.execute(select(W.id, W.user_id, W.size_bytes).where(W.conversation_id.in_(conversation_ids)))
             ).all()
         store = default_store()
         report = SweepReport()
@@ -436,7 +432,9 @@ def collect_conversations_soon(conversation_ids: list[uuid.UUID], *, reason: str
         return
 
 
-async def collect_runs(run_ids: list[uuid.UUID], *, session_factory=None, store: WorkspaceStore | None = None) -> SweepReport:
+async def collect_runs(
+    run_ids: list[uuid.UUID], *, session_factory=None, store: WorkspaceStore | None = None
+) -> SweepReport:
     """Delete the workspaces of runs that just ended; a run not terminal keeps its workspace.
 
     The status is read again here, after the run's commit: only a terminal

@@ -260,9 +260,7 @@ async def test_a_failed_compaction_releases_its_claim(redis, db, monkeypatch):
     monkeypatch.setattr(cm, "_compact_history", _boom)
 
     with pytest.raises(RuntimeError):
-        await cm.manage_conversation_memory(
-            _Compactor(), _history(cm.SUMMARIZE_THRESHOLD + 2), conversation_id=CONV
-        )
+        await cm.manage_conversation_memory(_Compactor(), _history(cm.SUMMARIZE_THRESHOLD + 2), conversation_id=CONV)
     assert redis.data == {}
     assert cm._claim_renewers == {}
 
@@ -280,9 +278,7 @@ async def test_a_turn_cancelled_before_it_compacts_releases_its_claim(redis, mon
 
     monkeypatch.setattr(cm, "_load_stored_compaction", _load)
     turn = asyncio.create_task(
-        cm.manage_conversation_memory(
-            _Compactor(), _history(cm.SUMMARIZE_THRESHOLD + 2), conversation_id=CONV
-        )
+        cm.manage_conversation_memory(_Compactor(), _history(cm.SUMMARIZE_THRESHOLD + 2), conversation_id=CONV)
     )
     await asyncio.wait_for(reading.wait(), timeout=5)
     assert cm._claim_key(CONV) in redis.data
@@ -391,9 +387,7 @@ async def test_without_redis_a_turn_compacts_on_its_own(db, monkeypatch):
     monkeypatch.setattr(cm, "_claim_redis", _client)
     llm = _Compactor()
 
-    result = await cm.manage_conversation_memory(
-        llm, _history(cm.SUMMARIZE_THRESHOLD + 2), conversation_id=CONV
-    )
+    result = await cm.manage_conversation_memory(llm, _history(cm.SUMMARIZE_THRESHOLD + 2), conversation_id=CONV)
 
     assert len(llm.calls) == 1
     assert cm._is_compaction_message(result[0])

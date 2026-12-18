@@ -85,9 +85,7 @@ async def test_egress_client_sends_only_the_listed_host_through_its_proxy(listed
         assert not _is_proxy(client._transport_for_url(httpx.URL("https://other.example/")))
 
 
-async def test_the_listed_host_wins_over_the_environment_proxy(
-    listed: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_the_listed_host_wins_over_the_environment_proxy(listed: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HTTPS_PROXY", "http://corporate-proxy.example:8080")
     async with egress.egress_client() as client:
         transport = client._transport_for_url(httpx.URL(f"https://{HOST}/"))

@@ -143,11 +143,39 @@ _CONTAINER_TYPES = frozenset({"report", "grouping", "note", "opinion", "observed
 # which earns CORE_NAME_CREDIT, never for the exact key.
 _GENERIC_WORDS = frozenset(
     {
-        "the", "group", "groups", "gang", "team", "crew", "actor", "actors", "threat",
-        "apt", "ransomware", "malware", "backdoor", "trojan", "rat", "loader", "stealer",
-        "implant", "family", "tool", "toolkit", "framework", "sector", "sectors",
-        "industry", "industries", "vertical", "verticals", "campaign", "operation",
-        "botnet", "variant", "strain",
+        "the",
+        "group",
+        "groups",
+        "gang",
+        "team",
+        "crew",
+        "actor",
+        "actors",
+        "threat",
+        "apt",
+        "ransomware",
+        "malware",
+        "backdoor",
+        "trojan",
+        "rat",
+        "loader",
+        "stealer",
+        "implant",
+        "family",
+        "tool",
+        "toolkit",
+        "framework",
+        "sector",
+        "sectors",
+        "industry",
+        "industries",
+        "vertical",
+        "verticals",
+        "campaign",
+        "operation",
+        "botnet",
+        "variant",
+        "strain",
     }
 )
 
@@ -346,9 +374,7 @@ def proxies(objects: Sequence[StixObject]) -> dict[str, str]:
     return mapping
 
 
-def aligned_objects(
-    objects: Sequence[StixObject], selection: StixObjectTypeSelection
-) -> list[AlignedObject]:
+def aligned_objects(objects: Sequence[StixObject], selection: StixObjectTypeSelection) -> list[AlignedObject]:
     """The scored objects of a bundle, one per id, containers and the indicators standing
     for one of its observables left out."""
     seen: set[str] = set()
@@ -414,6 +440,7 @@ def _looks_like_identifier(left: str, right: str) -> bool:
 def technique_family_credit(reference: AlignedObject, prediction: AlignedObject) -> float:
     """:data:`COMPATIBLE_TYPE_CREDIT` when one names an ATT&CK technique and the other
     one of its sub-techniques (``T1059`` / ``T1059.001``), else 0. Soft score only."""
+
     def parents(keys: frozenset[str]) -> set[str]:
         return {match.group(1) for key in keys if (match := _TECHNIQUE.match(key))}
 
@@ -439,9 +466,7 @@ class Alignment:
 
     def prediction_to_reference_ids(self) -> dict[str, str]:
         """Predicted object id → id of the reference object it was paired with."""
-        return {
-            self.prediction[j].id: self.reference[i].id for i, j, _ in self.pairs
-        }
+        return {self.prediction[j].id: self.reference[i].id for i, j, _ in self.pairs}
 
 
 def align(
@@ -458,13 +483,9 @@ def align(
     """
     found: list[tuple[int, int, float]] = []
     for refs, preds in class_blocks(reference, prediction, soft=soft):
-        credit = [
-            [_pair_credit(reference[i], prediction[j], soft=soft) for j in preds] for i in refs
-        ]
+        credit = [[_pair_credit(reference[i], prediction[j], soft=soft) for j in preds] for i in refs]
         pairing = pair_entries(credit, len(refs), len(preds))
-        found += [
-            (refs[a], preds[b], credit[a][b]) for a, b in pairing.pairs if credit[a][b] > 0.0
-        ]
+        found += [(refs[a], preds[b], credit[a][b]) for a, b in pairing.pairs if credit[a][b] > 0.0]
     return Alignment(tuple(reference), tuple(prediction), tuple(sorted(found)))
 
 
@@ -501,8 +522,11 @@ def class_blocks(
 def _largest_block(reference: Sequence[AlignedObject], prediction: Sequence[AlignedObject]) -> int:
     """The largest reference x predicted product among the blocks either score pairs."""
     return max(
-        (len(refs) * len(preds) for soft in (False, True)
-         for refs, preds in class_blocks(reference, prediction, soft=soft)),
+        (
+            len(refs) * len(preds)
+            for soft in (False, True)
+            for refs, preds in class_blocks(reference, prediction, soft=soft)
+        ),
         default=0,
     )
 
@@ -525,9 +549,7 @@ def _fragments(alignment: Alignment) -> list[str]:
     """Unpaired predictions whose every name word belongs to a reference name: the
     pieces of an object the extractor split (``U.S.`` and ``state government`` for
     ``U.S. state government``)."""
-    reference_words = [
-        set(_WORD.findall(_fold(ref.display))) for ref in alignment.reference
-    ]
+    reference_words = [set(_WORD.findall(_fold(ref.display))) for ref in alignment.reference]
     found: list[str] = []
     for j, pred in enumerate(alignment.prediction):
         if j in alignment.matched_prediction:
@@ -610,12 +632,10 @@ def _entity_result(alignment: Alignment, metadata: MetricMetadata, *, soft: bool
     detail = _prf_detail(tp, fp, fn)
     detail.update(_pooled_counts(tp, fp, fn))
     detail["missing"] = sorted(
-        ref.display for i, ref in enumerate(alignment.reference)
-        if i not in alignment.matched_reference
+        ref.display for i, ref in enumerate(alignment.reference) if i not in alignment.matched_reference
     )
     detail["spurious"] = sorted(
-        pred.display for j, pred in enumerate(alignment.prediction)
-        if j not in alignment.matched_prediction
+        pred.display for j, pred in enumerate(alignment.prediction) if j not in alignment.matched_prediction
     )
     detail["fragments"] = _fragments(alignment)
     detail["by_type"] = _entity_by_type(alignment, soft=soft)
@@ -684,9 +704,7 @@ def reference_copies(alignment: Alignment) -> dict[str, set[str]]:
                 by_key.setdefault(key, []).append(ref)
     copies: dict[str, set[str]] = {}
     for pred in alignment.prediction:
-        found = {
-            ref.id for key in pred.keys for ref in by_key.get(key, ()) if ref.type_class == pred.type_class
-        }
+        found = {ref.id for key in pred.keys for ref in by_key.get(key, ()) if ref.type_class == pred.type_class}
         if found:
             copies[pred.id] = found
     return copies
@@ -732,9 +750,7 @@ def _relationship_result(
         counts.setdefault(kind, [0.0, 0.0, 0.0])[2] += 1.0
     detail["by_type"] = _by_type(counts)
     f1 = float(detail["f1"])  # type: ignore[arg-type]
-    return ScoreResult(
-        status=MetricStatus.scored, value=f1, detail=detail, metadata=ALIGNED_RELATIONSHIP_META
-    )
+    return ScoreResult(status=MetricStatus.scored, value=f1, detail=detail, metadata=ALIGNED_RELATIONSHIP_META)
 
 
 def _skipped(metadata: MetricMetadata, reference: int, prediction: int, largest: int) -> ScoreResult:
@@ -814,9 +830,7 @@ def _canonical_objects(
     try:
         ref_objects = extract_bundle_objects(canonicalizer.canonicalize(reference))
     except BundleStructureError as exc:
-        raise ConfigurationError(
-            f"reference STIX bundle is malformed after canonicalization: {exc.message}"
-        ) from None
+        raise ConfigurationError(f"reference STIX bundle is malformed after canonicalization: {exc.message}") from None
     return list(ref_objects), list(extract_bundle_objects(canonicalizer.canonicalize(prediction)))
 
 
@@ -842,13 +856,13 @@ def _aligned_from_objects(
             relations = (len(_triples(ref_objects, None)), len(_triples(pred_objects, None)))
             return {
                 meta.key: _too_many_predicted(
-                    meta, *(relations if meta is ALIGNED_RELATIONSHIP_META else (len(ref_aligned), len(pred_aligned))), largest
+                    meta,
+                    *(relations if meta is ALIGNED_RELATIONSHIP_META else (len(ref_aligned), len(pred_aligned))),
+                    largest,
                 )
                 for meta in metas
             }
-        return {
-            meta.key: _skipped(meta, len(ref_aligned), len(pred_aligned), largest) for meta in metas
-        }
+        return {meta.key: _skipped(meta, len(ref_aligned), len(pred_aligned), largest) for meta in metas}
     strict = align(ref_aligned, pred_aligned, soft=False)
     results = {
         ALIGNED_ENTITY_META.key: _entity_result(strict, ALIGNED_ENTITY_META, soft=False),
@@ -862,8 +876,9 @@ def _aligned_from_objects(
 
 #: Object types a closed-world reading never removes: the relationships it keeps or drops by
 #: their endpoints, and the containers and meta objects no score reads as knowledge.
-_KEPT_IN_CLOSED_WORLD = frozenset({"relationship", "sighting", "marking-definition", "extension-definition",
-                                   "language-content", *_CONTAINER_TYPES})
+_KEPT_IN_CLOSED_WORLD = frozenset(
+    {"relationship", "sighting", "marking-definition", "extension-definition", "language-content", *_CONTAINER_TYPES}
+)
 
 
 #: STIX types the pairing aligns under one class (``type_class``): a dataset annotating
@@ -884,15 +899,20 @@ def _closed_objects(objects: Sequence[StixObject], types: frozenset[str]) -> lis
     dropped = {obj.id for obj in objects if obj.type not in annotated and obj.type not in _KEPT_IN_CLOSED_WORLD}
     if "indicator" in annotated:
         dropped -= {
-            obj.data.get("target_ref") for obj in objects
-            if obj.type == "relationship" and obj.data.get("relationship_type") == "based-on"
+            obj.data.get("target_ref")
+            for obj in objects
+            if obj.type == "relationship"
+            and obj.data.get("relationship_type") == "based-on"
             and str(obj.data.get("source_ref") or "").startswith("indicator--")
         }
     return [
-        obj for obj in objects
+        obj
+        for obj in objects
         if obj.id not in dropped
-        and not (obj.type == "relationship"
-                 and (obj.data.get("source_ref") in dropped or obj.data.get("target_ref") in dropped))
+        and not (
+            obj.type == "relationship"
+            and (obj.data.get("source_ref") in dropped or obj.data.get("target_ref") in dropped)
+        )
     ]
 
 
@@ -906,7 +926,10 @@ def _closed_from_objects(
     reading is reported for it)."""
     aligned = _aligned_from_objects(ref_objects, _closed_objects(pred_objects, types), selection, with_soft=False)
     out: dict[str, ScoreResult] = {}
-    for meta, source in ((CLOSED_ENTITY_META, ALIGNED_ENTITY_META), (CLOSED_RELATIONSHIP_META, ALIGNED_RELATIONSHIP_META)):
+    for meta, source in (
+        (CLOSED_ENTITY_META, ALIGNED_ENTITY_META),
+        (CLOSED_RELATIONSHIP_META, ALIGNED_RELATIONSHIP_META),
+    ):
         result = aligned[source.key]
         out[meta.key] = result.model_copy(
             update={"metadata": meta, "detail": {**result.detail, "dataset_types": sorted(types)}}

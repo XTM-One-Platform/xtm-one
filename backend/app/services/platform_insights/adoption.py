@@ -44,7 +44,9 @@ def _people(entries: list[dict[str, Any]], *fields: str) -> list[dict[str, Any]]
     return [{field: entry.get(field) for field in fields} for entry in entries[:MAX_PEOPLE]]
 
 
-async def _admin_view(db: AsyncSession, scope: InsightScope, view: str, days: int, group_id: str | None) -> dict[str, Any]:
+async def _admin_view(
+    db: AsyncSession, scope: InsightScope, view: str, days: int, group_id: str | None
+) -> dict[str, Any]:
     from app.api.v1 import ai_adoption as dashboard
 
     if view == "overview":

@@ -58,9 +58,7 @@ _COMMON_RELATIONSHIPS = (
 )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register IOC report + relationship tools and return their definitions."""
 
     async def _fetch_object(path: str, object_id: str, action: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -92,8 +90,7 @@ def register(
         obj, err = await _fetch_object("files", value, f"get file report for {trunc(value, 80)}")
         if err == "__not_found__":
             return (
-                f"VirusTotal has never seen file '{trunc(value, 100)}'. Upload "
-                "it with scan_vt_file to get a verdict."
+                f"VirusTotal has never seen file '{trunc(value, 100)}'. Upload it with scan_vt_file to get a verdict."
             )
         if err:
             return err
@@ -125,10 +122,7 @@ def register(
             lines.append(f"First submitted: {first_seen} UTC")
         signature = attrs.get("signature_info")
         if isinstance(signature, dict) and signature.get("verified"):
-            lines.append(
-                f"Signature: {trunc(signature.get('verified'), 60)} "
-                f"({trunc(signature.get('signers'), 120)})"
-            )
+            lines.append(f"Signature: {trunc(signature.get('verified'), 60)} ({trunc(signature.get('signers'), 120)})")
         lines.append(f"Link: {gui_link('files', sha256 or value)}")
         return "\n".join(lines)
 
@@ -141,8 +135,7 @@ def register(
         obj, err = await _fetch_object("urls", object_id, f"get URL report for {trunc(url, 120)}")
         if err == "__not_found__":
             return (
-                f"VirusTotal has never analysed URL '{trunc(url, 200)}'. Submit "
-                "it with scan_vt_url to get a verdict."
+                f"VirusTotal has never analysed URL '{trunc(url, 200)}'. Submit it with scan_vt_url to get a verdict."
             )
         if err:
             return err
@@ -212,10 +205,7 @@ def register(
         owner = attrs.get("as_owner")
         asn = attrs.get("asn")
         if owner or asn:
-            lines.append(
-                f"AS: {'AS' + trunc(asn, 20) if asn else '?'} "
-                f"({trunc(owner, 120) or 'unknown owner'})"
-            )
+            lines.append(f"AS: {'AS' + trunc(asn, 20) if asn else '?'} ({trunc(owner, 120) or 'unknown owner'})")
         country = attrs.get("country")
         if country:
             lines.append(f"Country: {trunc(country, 60)}")
@@ -279,20 +269,12 @@ def register(
         _sample(
             "IP traffic",
             "ip_traffic",
-            lambda i: (
-                f"{i.get('destination_ip')}:{i.get('destination_port')}"
-                if isinstance(i, dict)
-                else i
-            ),
+            lambda i: f"{i.get('destination_ip')}:{i.get('destination_port')}" if isinstance(i, dict) else i,
         )
         _sample(
             "MITRE ATT&CK techniques",
             "mitre_attack_techniques",
-            lambda i: (
-                f"{i.get('id')} {trunc(i.get('signature_description'), 60)}"
-                if isinstance(i, dict)
-                else i
-            ),
+            lambda i: f"{i.get('id')} {trunc(i.get('signature_description'), 60)}" if isinstance(i, dict) else i,
             limit=10,
         )
         if len(lines) == 1:
@@ -331,10 +313,7 @@ def register(
         entity_type = (entity_type or "").strip().lower()
         path = RELATIONSHIP_ENTITY_PATHS.get(entity_type)
         if not path:
-            return (
-                "Error: entity_type must be one of "
-                f"{', '.join(sorted(RELATIONSHIP_ENTITY_PATHS))}."
-            )
+            return f"Error: entity_type must be one of {', '.join(sorted(RELATIONSHIP_ENTITY_PATHS))}."
         relationship = (relationship or "").strip()
         if not relationship:
             return "Error: a relationship name is required (e.g. contacted_ips)."
@@ -362,10 +341,7 @@ def register(
         items = items if isinstance(items, list) else []
         if not items:
             return f"No {trunc(relationship, 60)} found for this {entity_type}."
-        lines = [
-            f"{trunc(relationship, 60)} of {entity_type} "
-            f"{trunc(entity_id, 80)} ({len(items)} shown):"
-        ]
+        lines = [f"{trunc(relationship, 60)} of {entity_type} {trunc(entity_id, 80)} ({len(items)} shown):"]
         lines.extend(_format_related(o) for o in items if isinstance(o, dict))
         return "\n".join(lines) + format_pagination_hint(cursor_of(payload), "cursor")
 

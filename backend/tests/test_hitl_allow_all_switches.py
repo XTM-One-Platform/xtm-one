@@ -124,10 +124,7 @@ async def test_an_anonymous_caller_holds_no_preference():
     """The public embed has no user. It must still honour the platform switch,
     and must not crash looking up a preference nobody owns."""
     assert await resolve_gate_suppression(_FakeDB(platform=True, allows_all=True), None) is None
-    assert (
-        await resolve_gate_suppression(_FakeDB(platform=False, allows_all=True), None)
-        == OUTCOME_APPROVALS_DISABLED
-    )
+    assert await resolve_gate_suppression(_FakeDB(platform=False, allows_all=True), None) == OUTCOME_APPROVALS_DISABLED
 
 
 @pytest.mark.asyncio
@@ -236,8 +233,7 @@ def test_chat_and_scheduled_runs_resolve_the_switches_at_the_same_point():
     assert "make_recording_gate" in engine
     for column in ("tool_approvals_enabled", "approve_all_tools"):
         assert column not in engine, (
-            f"the engine reads {column} itself — that inline copy is exactly "
-            "what drifts; there must be one resolver"
+            f"the engine reads {column} itself — that inline copy is exactly what drifts; there must be one resolver"
         )
 
 
@@ -380,9 +376,7 @@ async def test_a_missing_settings_row_reports_approvals_as_on(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", ["false", "true", 0, 1, None, "off"])
-async def test_the_platform_switch_refuses_anything_that_is_not_a_boolean(
-    monkeypatch, value
-):
+async def test_the_platform_switch_refuses_anything_that_is_not_a_boolean(monkeypatch, value):
     """`"false"` is truthy. Coercing it would switch OFF the one control that
     pauses destructive tools, on a payload that looks like it asked for the
     opposite."""

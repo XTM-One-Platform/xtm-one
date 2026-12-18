@@ -168,9 +168,13 @@ async def test_a_redirect_the_policy_allows_is_followed_as_before(session, site)
     key, _ = session
     port, _hits = site
 
-    result = await browser_tool.browser_navigate(key, f"http://a.localhost:{port}/r?to=http://b.localhost:{port}/landing")
+    result = await browser_tool.browser_navigate(
+        key, f"http://a.localhost:{port}/r?to=http://b.localhost:{port}/landing"
+    )
 
-    assert result.startswith(f"Navigated to: http://b.localhost:{port}/landing\nTitle: /landing" + "\nNote: not the requested ")
+    assert result.startswith(
+        f"Navigated to: http://b.localhost:{port}/landing\nTitle: /landing" + "\nNote: not the requested "
+    )
 
 
 async def test_a_long_redirect_chain_the_policy_allows_is_followed_as_before(session, site):
@@ -179,7 +183,9 @@ async def test_a_long_redirect_chain_the_policy_allows_is_followed_as_before(ses
 
     result = await browser_tool.browser_navigate(key, f"http://a.localhost:{port}/chain12")
 
-    assert result.startswith(f"Navigated to: http://a.localhost:{port}/chain0\nTitle: /chain0" + "\nNote: not the requested ")
+    assert result.startswith(
+        f"Navigated to: http://a.localhost:{port}/chain0\nTitle: /chain0" + "\nNote: not the requested "
+    )
     assert len([hit for hit in hits if "/chain" in hit]) == 13
 
 
@@ -219,7 +225,9 @@ async def test_a_redirect_loop_is_stopped_by_chromium_as_before(session, site):
     _defs, executor = build_browser_tool(key)
 
     result = await executor.execute_tool(
-        ToolCall(id="call-1", name="browser", arguments={"action": "navigate", "url": f"http://a.localhost:{port}/loop0"})
+        ToolCall(
+            id="call-1", name="browser", arguments={"action": "navigate", "url": f"http://a.localhost:{port}/loop0"}
+        )
     )
 
     assert result.is_error is True
@@ -278,7 +286,9 @@ async def test_a_service_worker_redirect_is_held_to_the_policy_too(session, site
     key, launched = session
     port, hits = site
     await browser_tool.browser_navigate(key, f"http://a.localhost:{port}/start")
-    await launched.page.evaluate("navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready)")
+    await launched.page.evaluate(
+        "navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready)"
+    )
     await launched.page.reload()
     ask = """url => new Promise(resolve => {
         navigator.serviceWorker.onmessage = message => resolve(message.data);
@@ -299,7 +309,9 @@ async def test_a_service_worker_first_url_stays_under_the_route_filter(session, 
     key, launched = session
     port, hits = site
     await browser_tool.browser_navigate(key, f"http://a.localhost:{port}/start")
-    await launched.page.evaluate("navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready)")
+    await launched.page.evaluate(
+        "navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready)"
+    )
     await launched.page.reload()
 
     refused = await launched.page.evaluate(

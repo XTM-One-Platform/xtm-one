@@ -31,12 +31,7 @@ def test_builtin_schedule_is_exempt():
 
 
 def test_builtin_first_run_flag_is_exempt():
-    assert (
-        _run_is_quota_exempt(
-            _agent(True), _run({"type": "briefing_refresh", "quota_exempt": True})
-        )
-        is True
-    )
+    assert _run_is_quota_exempt(_agent(True), _run({"type": "briefing_refresh", "quota_exempt": True})) is True
 
 
 # --- Built-in agents: deliberate user actions stay metered -------------------
@@ -48,9 +43,7 @@ def test_builtin_manual_is_metered():
 
 def test_builtin_refresh_without_flag_is_metered():
     # A deliberate regenerate (no quota_exempt flag) stays metered.
-    assert (
-        _run_is_quota_exempt(_agent(True), _run({"type": "briefing_refresh"})) is False
-    )
+    assert _run_is_quota_exempt(_agent(True), _run({"type": "briefing_refresh"})) is False
 
 
 def test_builtin_none_context_is_metered():
@@ -66,12 +59,7 @@ def test_non_builtin_scheduled_is_metered():
 
 
 def test_non_builtin_forged_exempt_flag_is_metered():
-    assert (
-        _run_is_quota_exempt(
-            _agent(False), _run({"type": "schedule", "quota_exempt": True})
-        )
-        is False
-    )
+    assert _run_is_quota_exempt(_agent(False), _run({"type": "schedule", "quota_exempt": True})) is False
 
 
 def test_agent_missing_is_builtin_attr_is_metered():

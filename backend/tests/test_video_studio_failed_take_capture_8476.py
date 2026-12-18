@@ -30,7 +30,9 @@ ALONE = {"ratio": 1.5, "quality": 0.8, "copies": 40, "lowered": 12, "busy": 1, "
 
 def test_the_capture_words_say_the_backend_the_gl_and_the_copies():
     said = canvas_alone.take_capture_words({"backend": "ANGLE (NVIDIA)", "gl": GPU, "alone": ALONE})
-    assert said.startswith("WebGL drawn by ANGLE (NVIDIA); canvases drawn with GPU GL; canvas transitions captured alone")
+    assert said.startswith(
+        "WebGL drawn by ANGLE (NVIDIA); canvases drawn with GPU GL; canvas transitions captured alone"
+    )
     assert "1 copy skipped, every encoder behind" in said and said.endswith("12 copies drawn smaller to keep up")
     software = canvas_alone.take_capture_words({"gl": {"gpu": False, "why": "no GPU on this worker"}})
     assert software == "canvases drawn with software GL (no GPU on this worker)"
@@ -76,7 +78,11 @@ async def test_a_failed_take_s_answer_says_its_capture_up_to_the_failure(monkeyp
         capture={"backend": "ANGLE (NVIDIA)", "gl": GPU, "alone": ALONE},
     )
     answer = await _executor(monkeypatch, take).execute_tool(
-        ToolCall(id="c1", name="get_video_recording", arguments={"recording_id": str(take.id), "include_contact_sheet": False})
+        ToolCall(
+            id="c1",
+            name="get_video_recording",
+            arguments={"recording_id": str(take.id), "include_contact_sheet": False},
+        )
     )
     # A failed take is a status the call read, never a tool error (#9780).
     assert not answer.is_error and "failed (after 4.1 s, at 31.2 s of the take)" in answer.content
@@ -116,7 +122,9 @@ def _others_card(monkeypatch) -> None:
 
 def _target() -> pointer.Target:
     others = tuple((1000.0 + 10 * i, 400.0) for i in range(6))
-    return pointer.Target((1108.0, 375.0), {}, {"node": "Storm-1567"}, located={"by": "highlight"}, names=NAMES, others=others)
+    return pointer.Target(
+        (1108.0, 375.0), {}, {"node": "Storm-1567"}, located={"by": "highlight"}, names=NAMES, others=others
+    )
 
 
 async def test_every_place_is_tried_within_the_budget_and_the_cursor_stays_for_the_failure(monkeypatch):

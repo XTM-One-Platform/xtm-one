@@ -78,17 +78,13 @@ def test_the_notice_says_why_each_binding_was_skipped():
 def test_format_missing_integration_notice_empty_and_blank_entries():
     assert _format_missing_integration_notice([], "markdown") == ""
     # Entries that sanitize down to nothing fall back to "unknown".
-    notice = _format_missing_integration_notice(
-        [{"provider": "   ", "integration_id": ""}], "markdown"
-    )
+    notice = _format_missing_integration_notice([{"provider": "   ", "integration_id": ""}], "markdown")
     assert "unknown" in notice
 
 
 def test_format_missing_integration_notice_dedupes_and_truncates():
     dup = {"provider": "hubspot", "integration_id": "abc"}
-    extras = [
-        {"provider": f"provider{i}", "integration_id": ""} for i in range(4)
-    ]
+    extras = [{"provider": f"provider{i}", "integration_id": ""} for i in range(4)]
     notice = _format_missing_integration_notice([dup, dup, *extras], "markdown")
 
     # Duplicate (provider, id) pairs collapse to one label.
@@ -143,6 +139,6 @@ def test_every_reason_a_run_skips_a_binding_for_is_worded_both_ways():
     assert reasons
     for reason in reasons:
         assert integration_credentials.run_notice_reason(reason), reason
-        assert integration_credentials.unavailable_integration_reasons(
-            [{"provider": "github", "reason": reason}]
-        ), reason
+        assert integration_credentials.unavailable_integration_reasons([{"provider": "github", "reason": reason}]), (
+            reason
+        )

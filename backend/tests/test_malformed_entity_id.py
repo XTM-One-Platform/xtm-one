@@ -181,7 +181,13 @@ def _client(router, db: _FakeDB, user) -> TestClient:
 
     app.dependency_overrides[get_db] = _get_db
     app.dependency_overrides[deps.get_current_user] = lambda: user
-    for gate in ("require_admin", "require_ai_enabled", "require_agentic_ai_licensed", "require_agentic_ai", "require_chat_enabled"):
+    for gate in (
+        "require_admin",
+        "require_ai_enabled",
+        "require_agentic_ai_licensed",
+        "require_agentic_ai",
+        "require_chat_enabled",
+    ):
         dependency = getattr(deps, gate)
         app.dependency_overrides[dependency] = (lambda: user) if gate == "require_admin" else (lambda: None)
     return TestClient(app, raise_server_exceptions=False)
@@ -195,13 +201,22 @@ def _kb_row():
 ROUTES = {
     "agent": (agents_api.router, "GET", "/{id}", "agents", (), "Agent not found"),
     "agent-persona-version": (
-        agents_api.router, "DELETE", "/{id}/persona/versions/1", "agents", (), "Agent not found",
+        agents_api.router,
+        "DELETE",
+        "/{id}/persona/versions/1",
+        "agents",
+        (),
+        "Agent not found",
     ),
     "assignment": (assignments_api.router, "GET", "/{id}", "assignments", (), "Assignment not found"),
     "knowledge-base": (knowledge_bases_api.router, "GET", "/{id}", "knowledge_bases", (), "Knowledge base not found"),
     "kb-document-download": (
-        knowledge_bases_api.router, "GET", f"/{UNKNOWN_ID}/documents/{{id}}/download",
-        "knowledge_documents", (_kb_row(),), "Document not found",
+        knowledge_bases_api.router,
+        "GET",
+        f"/{UNKNOWN_ID}/documents/{{id}}/download",
+        "knowledge_documents",
+        (_kb_row(),),
+        "Document not found",
     ),
     "custom-tool": (custom_tools_api.router, "GET", "/{id}", "custom_tools", (), "Custom tool not found"),
     "custom-tool-delete": (custom_tools_api.router, "DELETE", "/{id}", "custom_tools", (), "Custom tool not found"),
@@ -212,7 +227,12 @@ ROUTES = {
     "skill": (agent_skills_api.router, "GET", "/{id}", "agent_skills", (), "Skill not found"),
     "flow": (flows_api.router, "GET", "/{id}", "flows", (), "Flow not found"),
     "template-container": (
-        template_containers_api.router, "GET", "/{id}", "template_containers", (), "Template container not found",
+        template_containers_api.router,
+        "GET",
+        "/{id}",
+        "template_containers",
+        (),
+        "Template container not found",
     ),
     "nova-rule": (nova_rules_api.router, "GET", "/{id}", "nova_rules", (), "Nova rule not found"),
 }
@@ -251,9 +271,7 @@ def test_sync_source_routes_answer_a_malformed_id_after_the_same_checks(monkeypa
     answers = []
     for source_id in (UNKNOWN_ID, "not-a-uuid"):
         db = _FakeDB(_kb_row())
-        resp = _client(knowledge_bases_api.router, db, user).delete(
-            f"/api/v1/x/{UNKNOWN_ID}/sync-sources/{source_id}"
-        )
+        resp = _client(knowledge_bases_api.router, db, user).delete(f"/api/v1/x/{UNKNOWN_ID}/sync-sources/{source_id}")
         answers.append((resp.status_code, resp.json(), db))
 
     (unknown_status, unknown_body, unknown_db), (status, body, malformed_db) = answers

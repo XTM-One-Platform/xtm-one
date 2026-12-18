@@ -45,10 +45,7 @@ _FIXED = datetime.datetime(2015, 8, 30, 12, 36, 0, tzinfo=datetime.UTC)
 
 def test_encode_path_encodes_reserved_but_preserves_separators_and_unreserved():
     # '+', '@', and space are percent-encoded; '/' separators preserved.
-    assert (
-        encode_path("/v2/email/identities/user+tag@ex.com")
-        == "/v2/email/identities/user%2Btag%40ex.com"
-    )
+    assert encode_path("/v2/email/identities/user+tag@ex.com") == "/v2/email/identities/user%2Btag%40ex.com"
     assert encode_path("/a b/c") == "/a%20b/c"
     # Unreserved set (A-Z a-z 0-9 - _ . ~) is never escaped.
     assert encode_path("/x/-_.~") == "/x/-_.~"
@@ -176,9 +173,7 @@ def test_signing_key_ladder_matches_manual_derivation():
             "GET",
             "/",
             "",
-            f"host:{_HOST}\n"
-            f"x-amz-content-sha256:{EMPTY_PAYLOAD_HASH}\n"
-            "x-amz-date:20150830T123600Z\n",
+            f"host:{_HOST}\nx-amz-content-sha256:{EMPTY_PAYLOAD_HASH}\nx-amz-date:20150830T123600Z\n",
             "host;x-amz-content-sha256;x-amz-date",
             EMPTY_PAYLOAD_HASH,
         ]
@@ -191,9 +186,7 @@ def test_signing_key_ladder_matches_manual_derivation():
             hashlib.sha256(canonical_request.encode()).hexdigest(),
         ]
     )
-    expected_sig = hmac.new(
-        k_signing, string_to_sign.encode(), hashlib.sha256
-    ).hexdigest()
+    expected_sig = hmac.new(k_signing, string_to_sign.encode(), hashlib.sha256).hexdigest()
     assert f"Signature={expected_sig}" in headers["Authorization"]
 
 
@@ -231,12 +224,8 @@ def _botocore_authorization(method, raw_path, *, params=None, body=b"", session_
 )
 def test_signature_matches_botocore(method, raw_path, params, body):
     pytest.importorskip("botocore")
-    boto_auth, boto_date = _botocore_authorization(
-        method, raw_path, params=params, body=body
-    )
-    moment = datetime.datetime.strptime(boto_date, "%Y%m%dT%H%M%SZ").replace(
-        tzinfo=datetime.UTC
-    )
+    boto_auth, boto_date = _botocore_authorization(method, raw_path, params=params, body=body)
+    moment = datetime.datetime.strptime(boto_date, "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.UTC)
     mine = sign_request(
         method=method,
         service=_SERVICE,
@@ -255,12 +244,8 @@ def test_signature_matches_botocore(method, raw_path, params, body):
 def test_signature_matches_botocore_with_session_token():
     pytest.importorskip("botocore")
     token = "FwoGZXIvYXdzEXAMPLESESSIONTOKEN"
-    boto_auth, boto_date = _botocore_authorization(
-        "GET", "/v2/email/account", session_token=token
-    )
-    moment = datetime.datetime.strptime(boto_date, "%Y%m%dT%H%M%SZ").replace(
-        tzinfo=datetime.UTC
-    )
+    boto_auth, boto_date = _botocore_authorization("GET", "/v2/email/account", session_token=token)
+    moment = datetime.datetime.strptime(boto_date, "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.UTC)
     mine = sign_request(
         method="GET",
         service=_SERVICE,

@@ -109,11 +109,7 @@ class _FakeSession:
             self.deletes.append(sql)
             return _Result([])
         if "count(" in sql:
-            total = (
-                self.doc_total
-                if self.doc_total is not None
-                else sum(len(r) for r in self.doc_results)
-            )
+            total = self.doc_total if self.doc_total is not None else sum(len(r) for r in self.doc_results)
             return _Result([total])
         if "knowledge_bases" in sql and "knowledge_documents" not in sql:
             return _Result([self.kb] if self.kb is not None else [])
@@ -204,25 +200,19 @@ def _doc_row(
 
 
 def _read_executor(kbs=None):
-    result = build_kb_document_read_tools(
-        None, "user-1", kbs if kbs is not None else [(KB_A, "Docs")]
-    )
+    result = build_kb_document_read_tools(None, "user-1", kbs if kbs is not None else [(KB_A, "Docs")])
     assert result is not None
     return result
 
 
 def _update_executor(kbs=None):
-    result = build_kb_document_update_tool(
-        None, "user-1", kbs if kbs is not None else [(KB_A, "Docs")]
-    )
+    result = build_kb_document_update_tool(None, "user-1", kbs if kbs is not None else [(KB_A, "Docs")])
     assert result is not None
     return result
 
 
 async def _call(executor, name, arguments):
-    out = await executor.execute_tool(
-        ToolCall(id="call-1", name=name, arguments=arguments)
-    )
+    out = await executor.execute_tool(ToolCall(id="call-1", name=name, arguments=arguments))
     return out.content
 
 
@@ -246,26 +236,20 @@ def test_single_kb_hides_the_knowledge_base_argument():
     read_defs, _ = _read_executor()
     update_defs, _ = _update_executor()
     for definition in [*read_defs, *update_defs]:
-        assert "knowledge_base" not in definition.input_schema["properties"], (
-            definition.name
-        )
+        assert "knowledge_base" not in definition.input_schema["properties"], definition.name
 
 
 def test_multi_kb_exposes_the_knowledge_base_argument():
     read_defs, _ = _read_executor([(KB_A, "Docs"), (KB_B, "Notes")])
     update_defs, _ = _update_executor([(KB_A, "Docs"), (KB_B, "Notes")])
     for definition in [*read_defs, *update_defs]:
-        assert "knowledge_base" in definition.input_schema["properties"], (
-            definition.name
-        )
+        assert "knowledge_base" in definition.input_schema["properties"], definition.name
 
 
 def test_update_tool_description_names_the_writable_kbs_with_ids():
     """KB names are not unique, so the id must be offered for disambiguation."""
     definitions, _ = _update_executor([(KB_A, "Docs"), (KB_B, "Docs")])
-    description = definitions[0].input_schema["properties"]["knowledge_base"][
-        "description"
-    ]
+    description = definitions[0].input_schema["properties"]["knowledge_base"]["description"]
     assert KB_A in description and KB_B in description
 
 
@@ -306,9 +290,7 @@ async def test_get_document_scopes_the_lookup_to_the_readable_kbs(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_document_reads_a_pending_document(monkeypatch):
     """Write-then-read: the source lives on the row, not in the vector index."""
-    session = _FakeSession(
-        doc_results=[[_doc(status="pending", chunk_count=0)]], kb=_kb()
-    )
+    session = _FakeSession(doc_results=[[_doc(status="pending", chunk_count=0)]], kb=_kb())
     _patch_session(monkeypatch, session)
     _, executor = _read_executor()
 
@@ -363,9 +345,7 @@ async def test_get_document_rejects_an_offset_past_the_end(monkeypatch):
     _patch_session(monkeypatch, session)
     _, executor = _read_executor()
 
-    out = await _call(
-        executor, "get_knowledge_document", {"document_id": DOC_ID, "offset": 500}
-    )
+    out = await _call(executor, "get_knowledge_document", {"document_id": DOC_ID, "offset": 500})
 
     assert "past the end" in out
 
@@ -378,17 +358,13 @@ async def test_get_document_distinguishes_empty_content_from_no_content(
     empty = _FakeSession(doc_results=[[_doc(content="")]], kb=_kb())
     _patch_session(monkeypatch, empty)
     _, executor = _read_executor()
-    out_empty = await _call(
-        executor, "get_knowledge_document", {"document_id": DOC_ID}
-    )
+    out_empty = await _call(executor, "get_knowledge_document", {"document_id": DOC_ID})
     assert "Source (complete, 0 characters)" in out_empty
 
     missing = _FakeSession(doc_results=[[_doc(content=None)]], kb=_kb())
     _patch_session(monkeypatch, missing)
     _, executor = _read_executor()
-    out_missing = await _call(
-        executor, "get_knowledge_document", {"document_id": DOC_ID}
-    )
+    out_missing = await _call(executor, "get_knowledge_document", {"document_id": DOC_ID})
     assert "no stored text" in out_missing
 
 
@@ -421,9 +397,7 @@ async def test_get_document_by_missing_title_lists_candidates(monkeypatch):
 async def test_get_document_by_ambiguous_title_is_rejected_with_ids(monkeypatch):
     """A title shared by several documents must never resolve arbitrarily."""
     other = str(uuid.uuid4())
-    session = _FakeSession(
-        doc_results=[[_doc(), _doc(doc_id=other, kb_id=KB_B)]], kb=_kb()
-    )
+    session = _FakeSession(doc_results=[[_doc(), _doc(doc_id=other, kb_id=KB_B)]], kb=_kb())
     _patch_session(monkeypatch, session)
     _, executor = _read_executor([(KB_A, "Docs"), (KB_B, "Notes")])
 
@@ -538,9 +512,7 @@ async def test_list_documents_clamps_the_limit(monkeypatch, requested, expected)
 
     await _call(executor, "list_knowledge_documents", {"limit": requested})
 
-    listing = [
-        s for s in session.raw_statements if "count(" not in str(s)
-    ][-1]
+    listing = [s for s in session.raw_statements if "count(" not in str(s)][-1]
     compiled = listing.compile(compile_kwargs={"literal_binds": True})
     assert f"LIMIT {expected}" in str(compiled)
 
@@ -554,12 +526,8 @@ async def test_list_documents_clamps_the_limit(monkeypatch, requested, expected)
 def _stub_update_deps(monkeypatch):
     """Patch the write-path collaborators the update tool imports lazily."""
     enqueue = AsyncMock(return_value=True)
-    monkeypatch.setattr(
-        "app.services.kb_helpers.enqueue_document_processing", enqueue
-    )
-    monkeypatch.setattr(
-        "app.services.kb_helpers.log_kb_activity", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr("app.services.kb_helpers.enqueue_document_processing", enqueue)
+    monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock(return_value=None))
     monkeypatch.setattr(
         "app.api.v1.helpers.is_package_origin_knowledge_base",
         AsyncMock(return_value=False),
@@ -568,9 +536,7 @@ def _stub_update_deps(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_update_replaces_the_source_and_queues_a_reembed(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_replaces_the_source_and_queues_a_reembed(monkeypatch, _stub_update_deps):
     doc = _doc()
     kb = _kb(chunk_count=12)
     session = _FakeSession(doc_results=[[doc]], kb=kb)
@@ -602,9 +568,7 @@ async def test_update_replaces_the_source_and_queues_a_reembed(
 
 
 @pytest.mark.asyncio
-async def test_update_append_concatenates_onto_the_existing_source(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_append_concatenates_onto_the_existing_source(monkeypatch, _stub_update_deps):
     doc = _doc(content="first")
     session = _FakeSession(doc_results=[[doc]], kb=_kb())
     _patch_session(monkeypatch, session)
@@ -621,9 +585,7 @@ async def test_update_append_concatenates_onto_the_existing_source(
 
 
 @pytest.mark.asyncio
-async def test_update_with_identical_ready_content_is_a_no_op(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_with_identical_ready_content_is_a_no_op(monkeypatch, _stub_update_deps):
     """Re-embedding unchanged, already-indexed content only burns provider calls."""
     doc = _doc(content="same source text", status="ready")
     session = _FakeSession(doc_results=[[doc]], kb=_kb())
@@ -643,9 +605,7 @@ async def test_update_with_identical_ready_content_is_a_no_op(
 
 
 @pytest.mark.asyncio
-async def test_update_with_identical_errored_content_still_reembeds(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_with_identical_errored_content_still_reembeds(monkeypatch, _stub_update_deps):
     """Re-submitting the same content is how an agent retries a failed embed."""
     doc = _doc(content="same source text", status="error")
     session = _FakeSession(doc_results=[[doc]], kb=_kb())
@@ -663,9 +623,7 @@ async def test_update_with_identical_errored_content_still_reembeds(
 
 
 @pytest.mark.asyncio
-async def test_update_warns_when_the_reembed_could_not_be_queued(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_warns_when_the_reembed_could_not_be_queued(monkeypatch, _stub_update_deps):
     """A dropped vector set with no queued re-embed must not read as success."""
     _stub_update_deps.return_value = False
     doc = _doc()
@@ -684,9 +642,7 @@ async def test_update_warns_when_the_reembed_could_not_be_queued(
 
 
 @pytest.mark.asyncio
-async def test_update_refuses_a_builtin_knowledge_base(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_refuses_a_builtin_knowledge_base(monkeypatch, _stub_update_deps):
     doc = _doc()
     session = _FakeSession(doc_results=[[doc]], kb=_kb(is_builtin=True))
     _patch_session(monkeypatch, session)
@@ -704,9 +660,7 @@ async def test_update_refuses_a_builtin_knowledge_base(
 
 
 @pytest.mark.asyncio
-async def test_update_refuses_a_skill_package_knowledge_base(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_refuses_a_skill_package_knowledge_base(monkeypatch, _stub_update_deps):
     monkeypatch.setattr(
         "app.api.v1.helpers.is_package_origin_knowledge_base",
         AsyncMock(return_value=True),
@@ -764,9 +718,7 @@ def _db_error(cls, sqlstate):
 
 
 @pytest.mark.asyncio
-async def test_update_names_a_read_only_knowledge_base_as_final(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_names_a_read_only_knowledge_base_as_final(monkeypatch, _stub_update_deps):
     doc = _doc()
     session = _FakeSession(doc_results=[[doc]], kb=_kb(is_read_only=True))
     _patch_session(monkeypatch, session)
@@ -785,9 +737,7 @@ async def test_update_names_a_read_only_knowledge_base_as_final(
 
 
 @pytest.mark.asyncio
-async def test_update_names_a_document_outside_the_writable_knowledge_bases(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_names_a_document_outside_the_writable_knowledge_bases(monkeypatch, _stub_update_deps):
     session = _FakeSession(doc_results=[[]], kb=_kb())
     _patch_session(monkeypatch, session)
     _, executor = _update_executor()
@@ -804,14 +754,10 @@ async def test_update_names_a_document_outside_the_writable_knowledge_bases(
 
 
 @pytest.mark.asyncio
-async def test_update_names_an_oversized_source_as_failing_again(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_names_an_oversized_source_as_failing_again(monkeypatch, _stub_update_deps):
     from sqlalchemy.exc import OperationalError
 
-    out = await _update_failing_on_commit(
-        monkeypatch, _db_error(OperationalError, "54000"), content="x" * 1234
-    )
+    out = await _update_failing_on_commit(monkeypatch, _db_error(OperationalError, "54000"), content="x" * 1234)
 
     assert "too large" in out
     assert "1234 characters" in out
@@ -821,14 +767,10 @@ async def test_update_names_an_oversized_source_as_failing_again(
 
 
 @pytest.mark.asyncio
-async def test_update_names_a_transient_database_failure_as_retryable(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_names_a_transient_database_failure_as_retryable(monkeypatch, _stub_update_deps):
     from sqlalchemy.exc import OperationalError
 
-    out = await _update_failing_on_commit(
-        monkeypatch, _db_error(OperationalError, "40P01")
-    )
+    out = await _update_failing_on_commit(monkeypatch, _db_error(OperationalError, "40P01"))
 
     assert "transient" in out
     assert "call again with the same arguments" in out
@@ -838,9 +780,7 @@ async def test_update_names_a_transient_database_failure_as_retryable(
 
 
 @pytest.mark.asyncio
-async def test_update_names_invalid_data_as_failing_again(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_names_invalid_data_as_failing_again(monkeypatch, _stub_update_deps):
     from sqlalchemy.exc import DataError
 
     out = await _update_failing_on_commit(monkeypatch, _db_error(DataError, "22021"))
@@ -852,9 +792,7 @@ async def test_update_names_invalid_data_as_failing_again(
 
 
 @pytest.mark.asyncio
-async def test_update_names_an_unknown_failure_with_its_stage_and_no_retry(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_names_an_unknown_failure_with_its_stage_and_no_retry(monkeypatch, _stub_update_deps):
     out = await _update_failing_on_commit(monkeypatch, RuntimeError("secret detail"))
 
     assert "RuntimeError" in out
@@ -865,9 +803,7 @@ async def test_update_names_an_unknown_failure_with_its_stage_and_no_retry(
 
 
 @pytest.mark.asyncio
-async def test_update_says_the_source_is_saved_when_the_reembed_queue_is_down(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_says_the_source_is_saved_when_the_reembed_queue_is_down(monkeypatch, _stub_update_deps):
     """A queue failure after the commit is not a failed update: the source landed."""
     _stub_update_deps.side_effect = ConnectionError("queue down")
     doc = _doc()
@@ -919,9 +855,7 @@ async def test_update_requires_an_identifier():
 
 
 @pytest.mark.asyncio
-async def test_update_refuses_content_that_can_never_embed(
-    monkeypatch, _stub_update_deps
-):
+async def test_update_refuses_content_that_can_never_embed(monkeypatch, _stub_update_deps):
     """#4387: a one-character source is refused and the previous version stays."""
     doc = _doc()
     session = _FakeSession(doc_results=[[doc]], kb=_kb())
@@ -1033,9 +967,7 @@ async def test_search_results_are_tagged_with_their_source_document(monkeypatch)
         return {DOC_ID: "baseline.md"}
 
     monkeypatch.setattr(vector, "_load_document_titles", _titles)
-    results = [
-        SimpleNamespace(content="fragment one", source_type="document", source_id=DOC_ID)
-    ]
+    results = [SimpleNamespace(content="fragment one", source_type="document", source_id=DOC_ID)]
 
     out = await vector._render_search_results(None, results)
 
@@ -1112,9 +1044,7 @@ def _api_client(api_db, kb, monkeypatch):
     monkeypatch.setattr(kb_api, "assert_knowledge_base_not_package_origin", _noop)
     monkeypatch.setattr(kb_api, "_assert_kb_manageable", _noop)
     monkeypatch.setattr(kb_api, "log_kb_activity", _noop)
-    monkeypatch.setattr(
-        kb_api, "enqueue_document_processing", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(kb_api, "enqueue_document_processing", AsyncMock(return_value=True))
 
     app = FastAPI()
     app.include_router(kb_api.router, prefix="/api/v1/knowledge-bases")

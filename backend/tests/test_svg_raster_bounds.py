@@ -224,7 +224,9 @@ ILLUSTRATOR_SVG = (
 
 
 def _billion_laughs(levels: int = 9) -> bytes:
-    decls = ['<!ENTITY a0 "haha">'] + [f'<!ENTITY a{i} "{("&a" + str(i - 1) + ";") * 10}">' for i in range(1, levels + 1)]
+    decls = ['<!ENTITY a0 "haha">'] + [
+        f'<!ENTITY a{i} "{("&a" + str(i - 1) + ";") * 10}">' for i in range(1, levels + 1)
+    ]
     return (
         f'<?xml version="1.0"?><!DOCTYPE svg [{"".join(decls)}]>'
         f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><text>&a{levels};</text></svg>'
@@ -372,7 +374,9 @@ def _nested(inner: bytes, *, base64_encoded: bool = True) -> str:
 
 
 #: A draw.io icon: a small SVG an ``<image>`` embeds as a data URI.
-DRAWIO_ICON = b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#0a0"/></svg>'
+DRAWIO_ICON = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#0a0"/></svg>'
+)
 
 
 @pytest.mark.parametrize("base64_encoded", [True, False], ids=["base64", "percent-encoded"])
@@ -925,8 +929,11 @@ _ARROW = (
 #: scale) or scaled up to the 4096 px box (a stylesheet left it unbounded).
 CONTENT_SIZED_STYLED = {
     "shadow-on-a-rect": f'<svg {_NS}><defs>{_SHADOW}</defs><rect x="10" y="10" width="100" height="100" fill="#39f" filter="url(#s)"/></svg>',
-    "shadowed-cards": f'<svg {_NS}><defs>{_SHADOW}</defs>'
-    + "".join(f'<rect x="{20 + 130 * i}" y="20" width="110" height="70" rx="6" fill="#fff" filter="url(#s)"/>' for i in range(4))
+    "shadowed-cards": f"<svg {_NS}><defs>{_SHADOW}</defs>"
+    + "".join(
+        f'<rect x="{20 + 130 * i}" y="20" width="110" height="70" rx="6" fill="#fff" filter="url(#s)"/>'
+        for i in range(4)
+    )
     + "</svg>",
     "shadow-through-a-use": f'<svg {_NS}><defs>{_SHADOW}<g id="card"><rect width="120" height="50" rx="6" fill="#fff" '
     'stroke="#999" filter="url(#s)"/></g></defs><use href="#card" x="10" y="10"/><use href="#card" x="150" y="10"/></svg>',
@@ -935,11 +942,14 @@ CONTENT_SIZED_STYLED = {
     "stylesheet-and-shadow": f'<svg {_NS}>{_LABELS}<defs>{_SHADOW}</defs><rect class="box" x="10" y="10" width="200" '
     'height="60" rx="8" filter="url(#s)"/><text class="t" x="30" y="45">Card</text></svg>',
     "chart-at-100-percent": f'<svg {_NS} width="100%" height="300">{_LABELS}'
-    + "".join(f'<rect class="box" x="{30 + 40 * i}" y="{260 - 20 * (i % 7)}" width="30" height="{20 * (i % 7) + 20}"/>' for i in range(12))
+    + "".join(
+        f'<rect class="box" x="{30 + 40 * i}" y="{260 - 20 * (i % 7)}" width="30" height="{20 * (i % 7) + 20}"/>'
+        for i in range(12)
+    )
     + '<text class="t" x="30" y="295">Q1</text></svg>',
-    "imported-font": f'<svg {_NS}><style>@import url(https://fonts.example.com/inter.css);text{{font-family:Inter}}</style>'
+    "imported-font": f"<svg {_NS}><style>@import url(https://fonts.example.com/inter.css);text{{font-family:Inter}}</style>"
     '<rect x="5" y="5" width="240" height="50" fill="#eee"/><text x="15" y="35">Inter</text></svg>',
-    "arrow-from-a-stylesheet": f'<svg {_NS}><style>.e{{stroke:#333;marker-end:url(#a)}}</style><defs>{_ARROW}</defs>'
+    "arrow-from-a-stylesheet": f"<svg {_NS}><style>.e{{stroke:#333;marker-end:url(#a)}}</style><defs>{_ARROW}</defs>"
     '<rect x="20" y="20" width="100" height="40" fill="#def"/><path class="e" d="M120,40 L200,40"/>'
     '<rect x="200" y="20" width="100" height="40" fill="#def"/></svg>',
     "icon-with-a-root-style": f'<svg {_NS} width="1em" height="1em" viewBox="0 0 24 24" '
@@ -973,7 +983,9 @@ def test_the_geometry_of_a_content_sized_svg_with_filters_is_read_as_before(name
     svg = CONTENT_SIZED_STYLED[name].encode()
     clean = _geometry_markup(svg)
     assert clean is not None
-    fitted = resvg_py.svg_to_bytes(svg_string=clean.decode("utf-8"), width=ANALYSIS_LONG_EDGE, height=ANALYSIS_LONG_EDGE)
+    fitted = resvg_py.svg_to_bytes(
+        svg_string=clean.decode("utf-8"), width=ANALYSIS_LONG_EDGE, height=ANALYSIS_LONG_EDGE
+    )
     assert analyze_image_geometry(svg, "image/svg+xml") == _measure(bytes(fitted), ("PNG",)) is not None
 
 
@@ -984,12 +996,12 @@ MARKED_OR_STYLED = {
     "marker-on-a-use": f'<svg {_NS}><defs>{_ARROW}<path id="p" d="M10,40 L200,40" stroke="#333"/></defs>'
     '<use href="#p" marker-end="url(#a)"/></svg>',
     "marker-from-a-stylesheet": CONTENT_SIZED_STYLED["arrow-from-a-stylesheet"],
-    "stroke-width-from-a-stylesheet": f'<svg {_NS}><style>.e{{stroke:#333;stroke-width:4;marker-end:url(#b)}}</style>'
+    "stroke-width-from-a-stylesheet": f"<svg {_NS}><style>.e{{stroke:#333;stroke-width:4;marker-end:url(#b)}}</style>"
     '<defs><marker id="b" markerWidth="40" markerHeight="40" refX="2" refY="20" orient="auto" viewBox="0 0 10 10">'
     '<path d="M0,0 L10,5 L0,10 z"/></marker></defs><path class="e" d="M10,40 L200,40"/></svg>',
-    "font-size-from-a-stylesheet": f'<svg {_NS}><style>text{{font-size:28px;font-family:sans-serif}}</style>'
+    "font-size-from-a-stylesheet": f"<svg {_NS}><style>text{{font-size:28px;font-family:sans-serif}}</style>"
     '<text x="10" y="40">Wide label here</text></svg>',
-    "font-shorthand": f'<svg {_NS}><style>.t{{font:bold 22px/1.2 Arial,sans-serif}}</style>'
+    "font-shorthand": f"<svg {_NS}><style>.t{{font:bold 22px/1.2 Arial,sans-serif}}</style>"
     '<text class="t" x="5" y="30">Service B</text></svg>',
 }
 
@@ -1029,7 +1041,9 @@ RESVG_READS = {
     "repeated-default-xmlns": f'<svg {_NS} xmlns="http://www.w3.org/2000/svg" width="40" height="20">{_RED}</svg>'.encode(),
     "repeated-xmlns-svg-first": f'<svg {_NS} xmlns="http://example.com/x" width="40" height="20">{_RED}</svg>'.encode(),
     "whitespace-before-declaration": f'\n  <?xml version="1.0"?><svg {_NS} width="40" height="20">{_RED}</svg>'.encode(),
-    "latin-1-byte-undeclared": f'<svg {_NS} width="40" height="20">{_RED}<text y="15">caf\xe9</text></svg>'.encode("latin-1"),
+    "latin-1-byte-undeclared": f'<svg {_NS} width="40" height="20">{_RED}<text y="15">caf\xe9</text></svg>'.encode(
+        "latin-1"
+    ),
     "no-namespace-content-sized": b'<svg><rect x="10" y="10" width="300" height="120" fill="#f00"/></svg>',
 }
 
@@ -1972,7 +1986,7 @@ def test_a_stylesheet_shadow_on_small_group_cards_still_renders(count, width, he
     )
     svg = (
         f'<svg {_NS} width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
-        '<style>g.card { filter: url(#sh); }</style>'
+        "<style>g.card { filter: url(#sh); }</style>"
         '<defs><filter id="sh" x="-20%" y="-20%" width="140%" height="140%">'
         '<feGaussianBlur in="SourceAlpha" stdDeviation="4"/><feOffset dx="2" dy="3"/>'
         '<feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>'
@@ -1994,7 +2008,7 @@ def test_a_stylesheet_filter_bomb_on_a_full_canvas_group_is_refused(resvg_calls,
     )
     svg = (
         f'<svg {_NS} width="4096" height="4096" viewBox="0 0 4096 4096">'
-        '<style>g { filter: url(#spread); }</style>'
+        "<style>g { filter: url(#spread); }</style>"
         '<defs><filter id="spread"><feMorphology operator="dilate" radius="10"/></filter></defs>'
         f"<g>{corners}</g></svg>"
     ).encode()

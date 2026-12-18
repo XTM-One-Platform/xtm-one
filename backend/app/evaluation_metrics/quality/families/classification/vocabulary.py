@@ -52,9 +52,7 @@ def _offenders(prediction: Iterable[str], vocabulary: AbstractSet[str]) -> list[
     return sorted({label for label in prediction if label not in vocabulary})
 
 
-def label_vocabulary_validity(
-    prediction: Iterable[str], vocabulary: AbstractSet[str]
-) -> ScoreResult:
+def label_vocabulary_validity(prediction: Iterable[str], vocabulary: AbstractSet[str]) -> ScoreResult:
     """Gate predicted labels against an allowed ``vocabulary``.
 
     Args:

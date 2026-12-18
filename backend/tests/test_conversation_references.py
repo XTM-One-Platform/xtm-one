@@ -40,8 +40,13 @@ def _resolution(cid: uuid.UUID) -> ReferenceResolution:
     return ReferenceResolution(
         references=[
             ReferencedConversation(
-                id=cid, title="Q3 threat report", key="q3-threat-report", is_own=True,
-                owner_name=None, agent_name=None, updated_at=None,
+                id=cid,
+                title="Q3 threat report",
+                key="q3-threat-report",
+                is_own=True,
+                owner_name=None,
+                agent_name=None,
+                updated_at=None,
             )
         ]
     )
@@ -60,7 +65,12 @@ def test_the_references_join_a_message_s_metadata_and_read_back_validated():
     # and a key that is not a slug is rebuilt from the title.
     assert read_conversation_refs({CONVERSATION_REFS_META_KEY: "x"}) == []
     assert read_conversation_refs(
-        {CONVERSATION_REFS_META_KEY: [{"conversation_id": "nope"}, {"conversation_id": str(cid), "title": "A B", "key": "<b>"}]}
+        {
+            CONVERSATION_REFS_META_KEY: [
+                {"conversation_id": "nope"},
+                {"conversation_id": str(cid), "title": "A B", "key": "<b>"},
+            ]
+        }
     ) == [{"conversation_id": str(cid), "title": "A B", "key": "a-b"}]
 
 

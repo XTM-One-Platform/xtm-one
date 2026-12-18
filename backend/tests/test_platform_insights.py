@@ -143,7 +143,10 @@ def test_the_migration_adds_the_suite_once_and_keeps_an_unreadable_list():
     import importlib.util
     import pathlib
 
-    path = pathlib.Path(__file__).resolve().parents[1] / "alembic/versions/g6258gainsights_add_platform_insights_to_ga_tools.py"
+    path = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "alembic/versions/g6258gainsights_add_platform_insights_to_ga_tools.py"
+    )
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -175,7 +178,13 @@ def test_the_chart_contract_is_the_presentation_chart_block():
     assert block["type"] == "chart" and block["categories"] == _CHART["categories"]
     assert "size" not in block, "defaults are not stored"
     with pytest.raises(ChartBlockError, match="at most 16 categories"):
-        validate_chart({"kind": "bar", "categories": [str(i) for i in range(17)], "series": [{"name": "x", "values": list(range(17))}]})
+        validate_chart(
+            {
+                "kind": "bar",
+                "categories": [str(i) for i in range(17)],
+                "series": [{"name": "x", "values": list(range(17))}],
+            }
+        )
     with pytest.raises(ChartBlockError, match="kind must be one of"):
         validate_chart({**_CHART, "kind": "gauge"})
     with pytest.raises(ChartBlockError):
@@ -199,8 +208,10 @@ def test_the_chart_block_round_trips_through_the_message_schema_and_the_export()
 
     exported = conversation_markdown(
         "Costs",
-        [SimpleNamespace(role="user", content="graph it", created_at=datetime.now(UTC)),
-         SimpleNamespace(role="assistant", content=content, created_at=datetime.now(UTC))],
+        [
+            SimpleNamespace(role="user", content="graph it", created_at=datetime.now(UTC)),
+            SimpleNamespace(role="assistant", content=content, created_at=datetime.now(UTC)),
+        ],
     )
     assert "xtm-chart" not in exported
     assert "| | Cost |" in exported
@@ -234,7 +245,15 @@ def test_render_chart_pivots_rows_into_categories_and_series():
     assert block["categories"] == ["2026-10-05", "2026-10-12"]
     assert block["series"] == [{"name": "model-one", "values": [1.0, 3.0]}, {"name": "model-two", "values": [2.0, 0.0]}]
 
-    single = build_chart({"rows": [{"bucket": None, "dimension": "a-very-long-agent-name-beyond-24", "value": 4}, {"bucket": None, "dimension": "b", "value": 1}], "series_name": "Traces"})
+    single = build_chart(
+        {
+            "rows": [
+                {"bucket": None, "dimension": "a-very-long-agent-name-beyond-24", "value": 4},
+                {"bucket": None, "dimension": "b", "value": 1},
+            ],
+            "series_name": "Traces",
+        }
+    )
     assert single["series"] == [{"name": "Traces", "values": [4.0, 1.0]}]
     assert len(single["categories"][0]) <= 24 and single["categories"][0].endswith("…")
 
@@ -248,7 +267,10 @@ def test_render_chart_refuses_what_it_would_have_to_invent():
     with pytest.raises(InsightRefusedError, match="missing_values zero only"):
         build_chart(
             {
-                "rows": [{"bucket": "w1", "dimension": "a", "value": 1}, {"bucket": "w2", "dimension": "b", "value": 2}],
+                "rows": [
+                    {"bucket": "w1", "dimension": "a", "value": 1},
+                    {"bucket": "w2", "dimension": "b", "value": 2},
+                ],
                 "missing_values": "error",
             }
         )
@@ -901,7 +923,9 @@ def test_a_read_of_the_audit_log_has_its_own_audit_window():
     from app.services.builtin_tools.traces import trace_read_audit_key
 
     details = {"filters": {"action": ["delete"]}, "window_seconds": 900}
-    assert trace_read_audit_key("u", None, details) != trace_read_audit_key("u", None, details, action="inspect_audit_log")
+    assert trace_read_audit_key("u", None, details) != trace_read_audit_key(
+        "u", None, details, action="inspect_audit_log"
+    )
     assert trace_read_audit_key("u", None, details, action="inspect_audit_log") == trace_read_audit_key(
         "u", None, dict(reversed(details.items())), action="inspect_audit_log"
     )

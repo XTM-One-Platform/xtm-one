@@ -139,9 +139,7 @@ async def test_an_unreadable_state_answers_a_direct_message_as_temporarily_unava
 @pytest.mark.asyncio
 @pytest.mark.parametrize("half", ["switch", "licence"])
 @pytest.mark.parametrize("channel", _CHANNELS, ids=lambda c: c.value)
-async def test_an_unreadable_state_keeps_a_group_channel_silent(
-    monkeypatch, _router, channel, half
-):
+async def test_an_unreadable_state_keeps_a_group_channel_silent(monkeypatch, _router, channel, half):
     from app.channels import router
 
     _pin_unreadable(monkeypatch, half=half)
@@ -232,9 +230,7 @@ async def test_a_failed_read_is_not_remembered_as_off(monkeypatch, _router, half
     ids=["redis", "database", "timeout"],
 )
 @pytest.mark.parametrize("private", [True, False], ids=["direct", "group"])
-async def test_a_store_failure_escaping_the_gate_is_an_unreadable_state(
-    monkeypatch, _router, error, private
-):
+async def test_a_store_failure_escaping_the_gate_is_an_unreadable_state(monkeypatch, _router, error, private):
     """Whatever store the read ends up touching: a Redis error, a database
     error or a timeout the gate did not absorb reads as unreadable, never as
     the adapter's generic error (which would answer a group @mention)."""
@@ -279,9 +275,7 @@ async def test_a_programming_error_in_the_gate_still_surfaces(monkeypatch, _rout
 
 
 @pytest.mark.asyncio
-async def test_the_failure_is_logged_once_per_window_without_the_message(
-    monkeypatch, _router, caplog
-):
+async def test_the_failure_is_logged_once_per_window_without_the_message(monkeypatch, _router, caplog):
     from app.channels import router
 
     clock = SimpleNamespace(now=1_000.0)

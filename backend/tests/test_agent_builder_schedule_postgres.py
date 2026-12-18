@@ -26,18 +26,14 @@ pytestmark = pytest.mark.integration
 
 async def _update(user_id: uuid.UUID, arguments: dict) -> str:
     _, executor = builtin_tools_module.build_agent_builder_tool(None, str(user_id))
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name="update_assignment", arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name="update_assignment", arguments=arguments))
     return result.content
 
 
 @pytest.mark.asyncio
 async def test_a_refused_schedule_saves_none_of_the_call():
     async with _temp_database("asg_cron") as sessionmaker:
-        user, assignment_id = await _seed(
-            sessionmaker, trigger_type="schedule", trigger_config={"cron": "0 9 * * 1"}
-        )
+        user, assignment_id = await _seed(sessionmaker, trigger_type="schedule", trigger_config={"cron": "0 9 * * 1"})
 
         content = await _update(
             user.id,
@@ -68,9 +64,7 @@ async def test_a_concurrent_switch_to_schedule_is_seen_before_the_check():
 
         async with sessionmaker() as other:
             row = (
-                await other.execute(
-                    select(Assignment).where(Assignment.id == assignment_id).with_for_update()
-                )
+                await other.execute(select(Assignment).where(Assignment.id == assignment_id).with_for_update())
             ).scalar_one()
             row.trigger_type = "schedule"
             row.trigger_config = {"cron": "0 9 * * 1"}

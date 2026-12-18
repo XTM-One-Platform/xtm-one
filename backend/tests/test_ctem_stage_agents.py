@@ -46,12 +46,7 @@ def test_vertical_stage_override_id_legacy_flat_applies_to_any_vertical():
 def test_vertical_stage_override_id_handles_blank_and_non_dict():
     assert ctem_metrics._vertical_stage_override_id(None, "cyber", "scoping") is None
     assert ctem_metrics._vertical_stage_override_id("nope", "cyber", "scoping") is None
-    assert (
-        ctem_metrics._vertical_stage_override_id(
-            {"cyber": {"scoping": "   "}}, "cyber", "scoping"
-        )
-        is None
-    )
+    assert ctem_metrics._vertical_stage_override_id({"cyber": {"scoping": "   "}}, "cyber", "scoping") is None
 
 
 def test_vertical_briefing_override_id():
@@ -105,9 +100,7 @@ def test_apply_overrides_set_then_reset_stage():
     assert stage_map == {"cyber": {"scoping": "A"}}
     assert brief_map is None
     # Resetting the only entry collapses the map back to None.
-    stage_map, brief_map = ctem_metrics._apply_overrides(
-        stage_map, brief_map, "cyber", {"scoping": None}
-    )
+    stage_map, brief_map = ctem_metrics._apply_overrides(stage_map, brief_map, "cyber", {"scoping": None})
     assert stage_map is None
     assert brief_map is None
 
@@ -117,9 +110,7 @@ def test_apply_overrides_briefing_key():
     assert brief_map == {"fimi": "B"}
     assert stage_map is None
     # Empty string resets the briefing slot for that vertical.
-    stage_map, brief_map = ctem_metrics._apply_overrides(
-        stage_map, brief_map, "fimi", {"briefing": ""}
-    )
+    stage_map, brief_map = ctem_metrics._apply_overrides(stage_map, brief_map, "fimi", {"briefing": ""})
     assert brief_map is None
 
 
@@ -133,9 +124,7 @@ def test_apply_overrides_reset_after_legacy_migration_keeps_other_verticals():
     # A legacy flat override applied to ALL verticals. Resetting cyber's scoping
     # must drop only cyber and keep the (now-migrated) fimi/fraud entries instead
     # of silently falling back to the legacy entry.
-    stage_map, _ = ctem_metrics._apply_overrides(
-        {"scoping": "A"}, None, "cyber", {"scoping": None}
-    )
+    stage_map, _ = ctem_metrics._apply_overrides({"scoping": "A"}, None, "cyber", {"scoping": None})
     assert "cyber" not in (stage_map or {})
     assert stage_map["fimi"]["scoping"] == "A"
     assert stage_map["fraud"]["scoping"] == "A"
@@ -144,9 +133,7 @@ def test_apply_overrides_reset_after_legacy_migration_keeps_other_verticals():
 def test_apply_overrides_tolerates_non_dict_brief_map():
     # A malformed / non-dict briefing override must not raise (mirrors the
     # stage-map guard); it is treated as empty and the patch still applies.
-    stage_map, brief_map = ctem_metrics._apply_overrides(
-        None, "garbage", "cyber", {"briefing": "B"}
-    )
+    stage_map, brief_map = ctem_metrics._apply_overrides(None, "garbage", "cyber", {"briefing": "B"})
     assert stage_map is None
     assert brief_map == {"cyber": "B"}
 
@@ -155,9 +142,7 @@ def test_apply_overrides_tolerates_non_dict_brief_map():
 
 
 def test_requested_override_ids_only_known_keys():
-    ids = ctem_metrics._requested_override_ids(
-        {"scoping": " A ", "briefing": "B", "bogus": "C", "discovery": None}
-    )
+    ids = ctem_metrics._requested_override_ids({"scoping": " A ", "briefing": "B", "bogus": "C", "discovery": None})
     # "bogus" is dropped (apply ignores it) and a null value contributes nothing.
     assert ids == {"A", "B"}
 
@@ -183,9 +168,7 @@ async def test_resolve_stage_agent_priority_order(monkeypatch):
     platform_agent = SimpleNamespace(id="platform-agent", enabled=True)
     seeded_agent = SimpleNamespace(id="seeded-agent", enabled=True)
 
-    _patch_agent_registry(
-        monkeypatch, {"user-agent": user_agent, "platform-agent": platform_agent}
-    )
+    _patch_agent_registry(monkeypatch, {"user-agent": user_agent, "platform-agent": platform_agent})
 
     async def fake_seeded(db, stage):
         return seeded_agent
@@ -205,24 +188,15 @@ async def test_resolve_stage_agent_priority_order(monkeypatch):
 
     # 2. No user override -> the platform default is used.
     user_none = SimpleNamespace(ctem_stage_agent_ids=None)
-    assert (
-        await ctem_metrics.resolve_stage_agent(None, "scoping", "cyber", user_none)
-        is platform_agent
-    )
+    assert await ctem_metrics.resolve_stage_agent(None, "scoping", "cyber", user_none) is platform_agent
 
     # 3. Neither user nor platform override for this stage -> the seeded analyst.
-    assert (
-        await ctem_metrics.resolve_stage_agent(None, "discovery", "cyber", user_none)
-        is seeded_agent
-    )
+    assert await ctem_metrics.resolve_stage_agent(None, "discovery", "cyber", user_none) is seeded_agent
 
     # 4. A user override pointing at a disabled/missing agent falls through to the
     #    platform default (and would fall to seeded if that were missing too).
     user_disabled = SimpleNamespace(ctem_stage_agent_ids={"cyber": {"scoping": "ghost"}})
-    assert (
-        await ctem_metrics.resolve_stage_agent(None, "scoping", "cyber", user_disabled)
-        is platform_agent
-    )
+    assert await ctem_metrics.resolve_stage_agent(None, "scoping", "cyber", user_disabled) is platform_agent
 
     # 5. No user passed at all -> platform default, then seeded.
     assert await ctem_metrics.resolve_stage_agent(None, "scoping", "cyber", None) is platform_agent
@@ -265,10 +239,7 @@ async def test_resolve_stage_agent_unknown_vertical_defaults_to_cyber(monkeypatc
     monkeypatch.setattr(ctem_metrics, "get_platform_settings", fake_ps)
 
     # An unknown vertical is normalized to cyber, so the cyber platform default wins.
-    assert (
-        await ctem_metrics.resolve_stage_agent(None, "scoping", "not-a-vertical", None)
-        is platform_agent
-    )
+    assert await ctem_metrics.resolve_stage_agent(None, "scoping", "not-a-vertical", None) is platform_agent
 
 
 async def test_resolve_briefing_agent_priority_order(monkeypatch):
@@ -281,9 +252,7 @@ async def test_resolve_briefing_agent_priority_order(monkeypatch):
         return seeded_brief
 
     async def fake_ps(db):
-        return SimpleNamespace(
-            ctem_stage_agent_ids=None, ctem_briefing_agent_ids={"cyber": "pb"}
-        )
+        return SimpleNamespace(ctem_stage_agent_ids=None, ctem_briefing_agent_ids={"cyber": "pb"})
 
     monkeypatch.setattr(ctem_metrics, "_briefing_agent", fake_briefing)
     monkeypatch.setattr(ctem_metrics, "get_platform_settings", fake_ps)

@@ -310,9 +310,7 @@ def check_upload(raw_filename: str | None, data: bytes) -> tuple[str, str]:
     filename = clean_filename(raw_filename)
     ext = _extension(filename)
     if ext not in ACCEPTED_EXTENSIONS:
-        raise UploadRefusedError(
-            415, f"Files of this type cannot be attached here. Accepted: {_accepted_list()}."
-        )
+        raise UploadRefusedError(415, f"Files of this type cannot be attached here. Accepted: {_accepted_list()}.")
     if not data:
         raise UploadRefusedError(400, "The file is empty.")
     if len(data) > MAX_FILE_BYTES:
@@ -498,9 +496,7 @@ async def _screen(
         raise UploadRefusedError(422, GUARD_REFUSAL_DETAIL)
 
 
-async def _remember_orphan(
-    *, object_name: str, filename: str, content_type: str, size: int, sha256: str
-) -> None:
+async def _remember_orphan(*, object_name: str, filename: str, content_type: str, size: int, sha256: str) -> None:
     """Keep the key of an object whose row was not written and whose deletion failed.
 
     As a row with no conversation, which the retention sweep deletes - object
@@ -694,20 +690,24 @@ async def load_pending_uploads(
     if not wanted:
         return []
     rows = (
-        await db.execute(
-            select(FileAttachment)
-            .join(Conversation, Conversation.id == FileAttachment.conversation_id)
-            .where(
-                FileAttachment.id.in_(wanted),
-                FileAttachment.conversation_id == conversation_id,
-                Conversation.agent_id == agent_id,
-                Conversation.channel == "web_embed",
-                FileAttachment.user_id.is_(None),
-                FileAttachment.source == WIDGET_UPLOAD_SOURCE,
-                FileAttachment.message_id.is_(None),
+        (
+            await db.execute(
+                select(FileAttachment)
+                .join(Conversation, Conversation.id == FileAttachment.conversation_id)
+                .where(
+                    FileAttachment.id.in_(wanted),
+                    FileAttachment.conversation_id == conversation_id,
+                    Conversation.agent_id == agent_id,
+                    Conversation.channel == "web_embed",
+                    FileAttachment.user_id.is_(None),
+                    FileAttachment.source == WIDGET_UPLOAD_SOURCE,
+                    FileAttachment.message_id.is_(None),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     by_id = {row.id: row for row in rows}
     if len(by_id) != len(wanted):
         raise UploadRefusedError(400, FILE_GONE_DETAIL)
@@ -796,8 +796,7 @@ async def _purge_batch(where: Any, batch: int) -> tuple[int, bool]:
                     await file_storage.delete(object_name)
             except Exception as exc:
                 logger.warning(
-                    "Object store unreachable while deleting expired unsent uploads (%s); "
-                    "%d left for the next sweep",
+                    "Object store unreachable while deleting expired unsent uploads (%s); %d left for the next sweep",
                     type(exc).__name__,
                     len(rows) - len(gone),
                 )
@@ -806,9 +805,7 @@ async def _purge_batch(where: Any, batch: int) -> tuple[int, bool]:
             gone.append(row_id)
         if gone:
             await db.execute(
-                delete(FileAttachment)
-                .where(FileAttachment.id.in_(gone))
-                .execution_options(synchronize_session=False)
+                delete(FileAttachment).where(FileAttachment.id.in_(gone)).execution_options(synchronize_session=False)
             )
         await db.commit()
     return len(gone), answered
@@ -837,9 +834,7 @@ async def purge_expired_uploads(
     return removed
 
 
-async def purge_unsent_files(
-    where: Any, *, batch: int = PURGE_BATCH, max_batches: int = PURGE_MAX_BATCHES
-) -> int:
+async def purge_unsent_files(where: Any, *, batch: int = PURGE_BATCH, max_batches: int = PURGE_MAX_BATCHES) -> int:
     """Delete the files matching *where*, each object before its row; return how many rows were deleted.
 
     *where* names files no message shows (``FileAttachment.message_id IS

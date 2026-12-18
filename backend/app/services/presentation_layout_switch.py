@@ -506,7 +506,9 @@ def _points_from_blocks(blocks: Sequence[Mapping[str, Any]], source: _Source) ->
             # its portrait and logo are files it cannot - counted on
             # the source so the account names them as dropped.
             points.extend(p for p in (_metric_point(item) for item in _dicts(block.get("figures"))) if p is not None)
-            roles = [role for role, key in (("portrait", "photo_file_id"), ("logo", "logo_file_id")) if _str(block.get(key))]
+            roles = [
+                role for role, key in (("portrait", "photo_file_id"), ("logo", "logo_file_id")) if _str(block.get(key))
+            ]
             source.quote_pictures.extend(roles)
             source.pictured_quotes += bool(roles)
         elif kind in ("list", "badges"):

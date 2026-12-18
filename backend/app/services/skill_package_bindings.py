@@ -106,9 +106,7 @@ def _uuid_set(ids: list | None) -> set[uuid.UUID]:
     return {value for value in parsed if value is not None}
 
 
-async def _package_entities_of_skills(
-    db: AsyncSession, skill_ids: set[uuid.UUID]
-) -> tuple[set[str], set[str]]:
+async def _package_entities_of_skills(db: AsyncSession, skill_ids: set[uuid.UUID]) -> tuple[set[str], set[str]]:
     """Return (custom tool ids, KB ids) materialized by the given skills' packages."""
     if not skill_ids:
         return set(), set()
@@ -143,9 +141,7 @@ async def _package_managed_entities(
     if custom_tool_ids:
         conditions.append(AgentSkillPackageOrigin.custom_tool_id.in_(custom_tool_ids))
     if knowledge_base_ids:
-        conditions.append(
-            AgentSkillPackageOrigin.knowledge_base_id.in_(knowledge_base_ids)
-        )
+        conditions.append(AgentSkillPackageOrigin.knowledge_base_id.in_(knowledge_base_ids))
     if not conditions:
         return set(), set()
     rows = await db.execute(
@@ -167,9 +163,7 @@ async def _package_managed_entities(
     return managed_tools, managed_kbs
 
 
-async def _company_managed_kb_ids(
-    db: AsyncSession, kb_ids: set[str]
-) -> set[str]:
+async def _company_managed_kb_ids(db: AsyncSession, kb_ids: set[str]) -> set[str]:
     """Filter *kb_ids* down to the KBs flagged company-managed."""
     uuids = _uuid_set(list(kb_ids))
     if not uuids:
@@ -189,19 +183,13 @@ def _merge(existing: list | None, *, wanted: set[str], managed: set[str]) -> lis
     The caller's original ordering is preserved — new ids land at the end — so
     reconciling twice is a no-op and never churns the stored list.
     """
-    kept = [
-        str(value)
-        for value in (existing or [])
-        if value and (str(value) not in managed or str(value) in wanted)
-    ]
+    kept = [str(value) for value in (existing or []) if value and (str(value) not in managed or str(value) in wanted)]
     present = set(kept)
     kept.extend(sorted(value for value in wanted if value not in present))
     return list(dict.fromkeys(kept))
 
 
-async def reconcile_agent_skill_package_bindings(
-    db: AsyncSession, agent
-) -> SkillPackageBindingChanges:
+async def reconcile_agent_skill_package_bindings(db: AsyncSession, agent) -> SkillPackageBindingChanges:
     """Sync *agent*'s Custom Tool / KB bindings with its bound skills' packages.
 
     Mutates ``agent.custom_tool_ids`` / ``agent.knowledge_base_ids`` in place
@@ -211,9 +199,7 @@ async def reconcile_agent_skill_package_bindings(
     """
     changes = SkillPackageBindingChanges()
 
-    wanted_tools, wanted_kbs = await _package_entities_of_skills(
-        db, _uuid_set(agent.skill_ids)
-    )
+    wanted_tools, wanted_kbs = await _package_entities_of_skills(db, _uuid_set(agent.skill_ids))
     bound_tool_uuids = _uuid_set(agent.custom_tool_ids)
     bound_kb_uuids = _uuid_set(agent.knowledge_base_ids)
     managed_tools, managed_kbs = await _package_managed_entities(
@@ -230,8 +216,7 @@ async def reconcile_agent_skill_package_bindings(
         if skipped:
             changes.skipped_knowledge_base_ids = sorted(skipped)
             logger.info(
-                "Agent %s is company-managed: skipped %d non-company-managed "
-                "skill-package knowledge base(s)",
+                "Agent %s is company-managed: skipped %d non-company-managed skill-package knowledge base(s)",
                 getattr(agent, "id", "?"),
                 len(skipped),
             )

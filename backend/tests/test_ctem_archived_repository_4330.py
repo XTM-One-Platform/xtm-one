@@ -245,12 +245,16 @@ async def test_a_code_flaw_case_of_an_archived_repository_resolves_not_exposed()
             stored = await session.get(CtemCase, case_id)
             assert stored.state == "resolved" and stored.resolution_kind == retire.RESOLUTION
             reasons = (
-                await session.execute(
-                    select(CtemCaseEvent.reason).where(
-                        CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "issue_closed"
+                (
+                    await session.execute(
+                        select(CtemCaseEvent.reason).where(
+                            CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "issue_closed"
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert len(reasons) == 1 and f"glob in {REPO}" in reasons[0]
 
 
@@ -283,12 +287,16 @@ async def test_a_multi_asset_case_closes_the_archived_repository_and_its_workflo
             assert stored.state == "remediating"
             assert stored.title == loop.first_measurement_title("Source code", 1)
             still_open = (
-                await session.execute(
-                    select(CtemCaseIssue.external_id).where(
-                        CtemCaseIssue.case_id == ids[0], CtemCaseIssue.open.is_(True)
+                (
+                    await session.execute(
+                        select(CtemCaseIssue.external_id).where(
+                            CtemCaseIssue.case_id == ids[0], CtemCaseIssue.open.is_(True)
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert still_open == [ids[1]]
             closes = (
                 await session.execute(

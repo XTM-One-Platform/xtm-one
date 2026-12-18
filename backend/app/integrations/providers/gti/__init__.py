@@ -154,7 +154,5 @@ def build_tools(
     tools += register_threat_profiles(GTI_API, headers, executor)
     tools += register_dtm(GTI_DTM_API, headers, executor)
     tools += register_asm(GTI_ASM_API, headers, executor)
-    tools += register_files(
-        GTI_API, GTI_DTM_API, headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += register_files(GTI_API, GTI_DTM_API, headers, executor, persist_file_fn=persist_file_fn)
     return tools

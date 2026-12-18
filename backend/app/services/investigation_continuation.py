@@ -248,9 +248,7 @@ def analyse_coverage(steps: list[InvestigationStep]) -> Coverage:
     )
 
 
-async def chain_of(
-    db: AsyncSession, investigation: Investigation
-) -> list[Investigation]:
+async def chain_of(db: AsyncSession, investigation: Investigation) -> list[Investigation]:
     """Every run in this family, oldest first — ancestors AND descendants.
 
     Both directions, and the second one is not symmetry for its own sake. An
@@ -277,11 +275,7 @@ async def chain_of(
         parent_id = root.continues_investigation_id
         if parent_id in climbed:
             break
-        parent = (
-            await db.execute(
-                select(Investigation).where(Investigation.id == parent_id)
-            )
-        ).scalar_one_or_none()
+        parent = (await db.execute(select(Investigation).where(Investigation.id == parent_id))).scalar_one_or_none()
         if parent is None:
             # Deleted parent: the FK set the link NULL. The family we can see
             # starts here — and the spend we can prove starts with it, which
@@ -295,13 +289,7 @@ async def chain_of(
     frontier = [root.id]
     while frontier:
         children = list(
-            (
-                await db.execute(
-                    select(Investigation).where(
-                        Investigation.continues_investigation_id.in_(frontier)
-                    )
-                )
-            )
+            (await db.execute(select(Investigation).where(Investigation.continues_investigation_id.in_(frontier))))
             .scalars()
             .all()
         )
@@ -338,9 +326,7 @@ async def _steps_by_run(
             await db.execute(
                 select(InvestigationStep)
                 .where(InvestigationStep.investigation_id.in_(investigation_ids))
-                .order_by(
-                    InvestigationStep.investigation_id, InvestigationStep.position
-                )
+                .order_by(InvestigationStep.investigation_id, InvestigationStep.position)
             )
         )
         .scalars()
@@ -352,9 +338,7 @@ async def _steps_by_run(
     return grouped
 
 
-async def build_offer(
-    db: AsyncSession, investigation: Investigation, user: User | None
-) -> ContinuationOffer:
+async def build_offer(db: AsyncSession, investigation: Investigation, user: User | None) -> ContinuationOffer:
     """The continuation offer for a finished run, addressable or not.
 
     Always returns an offer rather than ``None``. A closed offer carries WHY
@@ -372,12 +356,7 @@ async def build_offer(
     # their current step list reached sources it never touched.
     coverage = analyse_coverage(by_run.get(investigation.id, []))
 
-    spent = sum(
-        1
-        for steps in by_run.values()
-        for step in steps
-        if step.status not in UNQUERIED_STEP_STATUSES
-    )
+    spent = sum(1 for steps in by_run.values() for step in steps if step.status not in UNQUERIED_STEP_STATUSES)
     depth = len(chain)
     remaining = max(0, CHAIN_MAX_ITERATIONS - spent)
     if depth > MAX_CHAIN_DEPTH:
@@ -496,9 +475,7 @@ def _is_followable_lead(step: InvestigationStep, source: SourceDefinition) -> bo
     return step.lead_from_step_id is not None and source.kind == "http"
 
 
-async def _addressable_identities(
-    db: AsyncSession, user: User | None
-) -> tuple[set[tuple] | None, dict[str, str]]:
+async def _addressable_identities(db: AsyncSession, user: User | None) -> tuple[set[tuple] | None, dict[str, str]]:
     """Identities this caller may query right now, or ``None`` for no user.
 
     Delegated to ``resolve_packs`` rather than re-derived. That function is
@@ -519,9 +496,7 @@ async def _addressable_identities(
     packs = await resolve_packs(db, user)
     # Access identities: a hop to another subject is permitted where its
     # pack's source is — visibility belongs to the place asked, not the value.
-    identities = {
-        source.access_identity() for pack in packs.values() for source in pack.sources
-    }
+    identities = {source.access_identity() for pack in packs.values() for source in pack.sources}
     # Labels come from the same resolution, so a pack can never be offered
     # under one name and labelled under another.
     return identities, {slug: pack.label for slug, pack in packs.items()}
@@ -536,9 +511,7 @@ async def _addressable_identities(
 CONTINUATION_PACK_SLUG = "continuation"
 
 
-def pack_from_steps(
-    steps: tuple[ContinuableStep, ...], *, subject_type: str, allowance: int
-) -> SourcePack:
+def pack_from_steps(steps: tuple[ContinuableStep, ...], *, subject_type: str, allowance: int) -> SourcePack:
     """A synthetic pack holding exactly the sources an analyst ticked.
 
     ``max_iterations`` is the allowance, not the source count: the chain cap
@@ -551,10 +524,7 @@ def pack_from_steps(
     return SourcePack(
         slug=CONTINUATION_PACK_SLUG,
         label="Continued sources",
-        description=(
-            "Sources a previous run planned and its budget did not reach, "
-            "picked by hand."
-        ),
+        description=("Sources a previous run planned and its budget did not reach, picked by hand."),
         subject_types=(subject_type,),
         sources=tuple(s.source for s in steps),
         max_iterations=allowance,
@@ -604,7 +574,5 @@ async def resolve_selected(
     # the analyst's own order rather than re-sorted: they ticked these, and a
     # cap that silently re-prioritised would spend on a source they de-ranked.
     allowance = min(len(chosen), offer.remaining_allowance)
-    pack = pack_from_steps(
-        tuple(chosen), subject_type=investigation.subject_type, allowance=allowance
-    )
+    pack = pack_from_steps(tuple(chosen), subject_type=investigation.subject_type, allowance=allowance)
     return pack, offer, rejected

@@ -92,9 +92,7 @@ class FacebookIntegration(BaseIntegration):
     provider_name = "facebook"
     display_name = "Facebook"
     icon = "Facebook"
-    description = (
-        "Connect Facebook for social media management — posts, pages, and insights."
-    )
+    description = "Connect Facebook for social media management — posts, pages, and insights."
     auth_types = ["oauth"]
 
     def get_oauth_defaults(self) -> OAuthDefaults:
@@ -255,16 +253,12 @@ def _format_fb_comment(c: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Facebook integration tools.
 
     ``token`` is ``user_access_token||account_type||page_id||page_access_token``.
     """
-    access_token, account_type, page_id, page_token = parse_compound_token(
-        token, 4, defaults=("", "personal", "", "")
-    )
+    access_token, account_type, page_id, page_token = parse_compound_token(token, 4, defaults=("", "personal", "", ""))
 
     persist_file_fn = _kwargs.get("persist_file_fn")
 
@@ -272,9 +266,7 @@ def build_tools(
         """Return page token for page mode, user token otherwise."""
         return page_token if (account_type == "page" and page_token) else access_token
 
-    async def _publish_media(
-        pid: str, tok: str, message: str, media: list[PostMedia], media_title: str
-    ) -> str:
+    async def _publish_media(pid: str, tok: str, message: str, media: list[PostMedia], media_title: str) -> str:
         """Publish *media* on Page *pid*: one video, one photo, or several photos in one post."""
         timeout = social_media.UPLOAD_TIMEOUT_SECONDS
         first = media[0]
@@ -364,8 +356,7 @@ def build_tools(
         if err:
             return _not_published(err)
         return (
-            f"Post published on page {pid}. Post ID: {resp.json().get('id', '?')} "
-            f"(photo IDs: {', '.join(photo_ids)})"
+            f"Post published on page {pid}. Post ID: {resp.json().get('id', '?')} (photo IDs: {', '.join(photo_ids)})"
         )
 
     # ── Get my profile ────────────────────────────────────────────────────
@@ -429,9 +420,7 @@ def build_tools(
         """Get details about a Facebook Page."""
         pid = target_page_id or page_id
         if not pid:
-            return (
-                "Error: No page ID provided. Use list_facebook_pages to find page IDs."
-            )
+            return "Error: No page ID provided. Use list_facebook_pages to find page IDs."
         async with egress_client(timeout=15) as client:
             resp, err = await safe_request(
                 client,
@@ -496,12 +485,8 @@ def build_tools(
                     "the link in the message, or drop link."
                 )
             if refusal:
-                return ToolResult(
-                    tool_call_id="", content=f"{refusal} Nothing has been published.", is_error=True
-                )
-            checked = await read_post_media(
-                file_context, media_file_ids, _POST_MEDIA, alt_text=media_alt_texts
-            )
+                return ToolResult(tool_call_id="", content=f"{refusal} Nothing has been published.", is_error=True)
+            checked = await read_post_media(file_context, media_file_ids, _POST_MEDIA, alt_text=media_alt_texts)
             if isinstance(checked, str):
                 return ToolResult(tool_call_id="", content=checked, is_error=True)
             answer = await _publish_media(pid, tok, message, checked, media_title)
@@ -596,9 +581,7 @@ def build_tools(
 
     # ── Download a post's or a comment's media ────────────────────────────
 
-    async def download_facebook_media(
-        post_id: str = "", comment_id: str = "", index: int = 1
-    ) -> str | ToolResult:
+    async def download_facebook_media(post_id: str = "", comment_id: str = "", index: int = 1) -> str | ToolResult:
         """Download a photo or video of a post (or a comment's photo) into the conversation."""
         post_id, comment_id = (post_id or "").strip(), (comment_id or "").strip()
         if bool(post_id) == bool(comment_id):
@@ -684,9 +667,7 @@ def build_tools(
             if isinstance(checked, str):
                 return ToolResult(tool_call_id="", content=checked, is_error=True)
             media = checked
-        files = (
-            {"source": (media[0].filename, media[0].data, media[0].content_type)} if media else None
-        )
+        files = {"source": (media[0].filename, media[0].data, media[0].content_type)} if media else None
         async with egress_client(timeout=social_media.UPLOAD_TIMEOUT_SECONDS) as client:
             resp, err = await safe_request(
                 client,
@@ -701,8 +682,7 @@ def build_tools(
             return with_summaries(err, media)
         label = "Reply" if action == "reply to comment" else "Comment"
         return with_summaries(
-            f"{label} posted. Comment ID: {resp.json().get('id', '?')}"
-            + (" (with a photo)" if media else ""),
+            f"{label} posted. Comment ID: {resp.json().get('id', '?')}" + (" (with a photo)" if media else ""),
             media,
         )
 
@@ -743,8 +723,7 @@ def build_tools(
             )
             if any(isinstance(c.get("attachment"), dict) for c in comments):
                 listing += (
-                    "\n\nTip: download_facebook_media(comment_id=...) brings a comment's "
-                    "photo into the conversation."
+                    "\n\nTip: download_facebook_media(comment_id=...) brings a comment's photo into the conversation."
                 )
             return listing
 
@@ -788,9 +767,7 @@ def build_tools(
             data = resp.json().get("data", [])
             if not data:
                 return "No insights data available."
-            return _format_insights(
-                data, f"Page insights for {pid} (period: {period}):"
-            )
+            return _format_insights(data, f"Page insights for {pid} (period: {period}):")
 
     # ── Get post insights ─────────────────────────────────────────────────
 
@@ -955,9 +932,7 @@ def build_tools(
             description="Delete a Facebook post by ID.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "post_id": {"type": "string", "description": "Post ID to delete"}
-                },
+                "properties": {"post_id": {"type": "string", "description": "Post ID to delete"}},
                 "required": ["post_id"],
             },
             source=source,
@@ -1104,9 +1079,7 @@ def build_tools(
             description="Like a Facebook post.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "post_id": {"type": "string", "description": "Post ID to like"}
-                },
+                "properties": {"post_id": {"type": "string", "description": "Post ID to like"}},
                 "required": ["post_id"],
             },
             source=source,

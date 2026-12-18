@@ -137,6 +137,10 @@ jobs:
         working-directory: backend
         run: ruff check .
 
+      - name: Check backend formatting
+        working-directory: backend
+        run: ruff format --check .
+
   frontend-check:
     name: Frontend Check
     needs: target

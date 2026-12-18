@@ -150,7 +150,7 @@ def current_turn_attachment_framing() -> ChatMessage:
             'image", or "the attachment" without explicitly '
             "naming an earlier file, they mean the attachment(s) "
             "uploaded WITH this current message. If the user "
-            'explicitly corrects you (e.g. "I\'m talking about my '
+            "explicitly corrects you (e.g. \"I'm talking about my "
             'last screenshot, not the previous ones"), obey the '
             "correction immediately."
         ),
@@ -291,10 +291,7 @@ def build_turn_framings(
         framings.append(channel_thread_framing())
     if has_current_attachments and history_len >= _HISTORY_LEN_ATTACHMENT_THRESHOLD:
         framings.append(current_turn_attachment_framing())
-    if (
-        history_len > _HISTORY_LEN_GENERIC_THRESHOLD
-        and not has_channel_thread_context
-    ):
+    if history_len > _HISTORY_LEN_GENERIC_THRESHOLD and not has_channel_thread_context:
         framings.append(current_turn_framing())
     if current_user_message is not None and is_continue_request(current_user_message):
         framings.append(interrupted_turn_framing())

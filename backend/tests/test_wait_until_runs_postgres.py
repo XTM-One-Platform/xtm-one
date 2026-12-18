@@ -132,7 +132,13 @@ async def test_a_wait_watches_the_video_studio_jobs_the_person_may_read():
 
             def clip(owner: User, **kwargs) -> VideoClip:
                 return VideoClip(
-                    id=uuid.uuid4(), user_id=owner.id, provider="google", model="veo", prompt="A cat.", params={}, **kwargs
+                    id=uuid.uuid4(),
+                    user_id=owner.id,
+                    provider="google",
+                    model="veo",
+                    prompt="A cat.",
+                    params={},
+                    **kwargs,
                 )
 
             def render(project: VideoProject, **kwargs) -> VideoRender:

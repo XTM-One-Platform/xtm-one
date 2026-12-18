@@ -111,7 +111,11 @@ def _upstream_message(body: bytes) -> str:
     try:
         parsed = json.loads(body.decode("utf-8", errors="replace"))
         error = parsed.get("error") if isinstance(parsed, dict) else None
-        text = f"{error.get('code')}: {error.get('message')}" if isinstance(error, dict) else body[:200].decode("utf-8", errors="replace")
+        text = (
+            f"{error.get('code')}: {error.get('message')}"
+            if isinstance(error, dict)
+            else body[:200].decode("utf-8", errors="replace")
+        )
     except (ValueError, AttributeError):
         text = body[:200].decode("utf-8", errors="replace")
     return repr(text[:200])

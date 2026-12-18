@@ -90,7 +90,9 @@ async def test_undo_refuses_when_an_entry_changed_since() -> None:
         ids = await _owner_lane(world)
         async with world.sessions() as session:
             await session.execute(
-                update(AgentMemoryEntry).where(AgentMemoryEntry.id == ids["edr_old"]).values(superseded_by_id=ids["trip"])
+                update(AgentMemoryEntry)
+                .where(AgentMemoryEntry.id == ids["edr_old"])
+                .values(superseded_by_id=ids["trip"])
             )
             await session.commit()
 
@@ -179,8 +181,15 @@ async def test_the_users_opt_out_purges_what_is_held_at_once() -> None:
         async with world.sessions() as session:
             session.add_all(
                 [
-                    MemoryLaneCheckpoint(lane_key=f"{world.agent}:{world.owner}", agent_id=world.agent, user_id=world.owner, fingerprint="x"),
-                    MemoryLaneCheckpoint(lane_key=f"{world.agent}:agent", agent_id=world.agent, user_id=None, fingerprint="y"),
+                    MemoryLaneCheckpoint(
+                        lane_key=f"{world.agent}:{world.owner}",
+                        agent_id=world.agent,
+                        user_id=world.owner,
+                        fingerprint="x",
+                    ),
+                    MemoryLaneCheckpoint(
+                        lane_key=f"{world.agent}:agent", agent_id=world.agent, user_id=None, fingerprint="y"
+                    ),
                 ]
             )
             await session.commit()
@@ -204,9 +213,7 @@ async def test_deleting_an_entry_by_hand_drops_the_rows_naming_it() -> None:
     async with _world() as world:
         ids = await _owner_lane(world)
         async with world.sessions() as session:
-            await session.execute(
-                AgentMemoryEntry.__table__.delete().where(AgentMemoryEntry.id == ids["dup_new"])
-            )
+            await session.execute(AgentMemoryEntry.__table__.delete().where(AgentMemoryEntry.id == ids["dup_new"]))
             await history.purge_entry_consolidations(session, ids["dup_new"])
             await session.commit()
 

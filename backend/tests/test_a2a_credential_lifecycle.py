@@ -75,9 +75,7 @@ def route(monkeypatch):
     monkeypatch.setattr(oauth_a2a_module, "mint_credential", _mint)
     monkeypatch.setattr(integrations_module, "get_user_group_ids", _groups)
     monkeypatch.setattr(integrations_module, "log_audit", _audit)
-    monkeypatch.setattr(
-        integrations_module, "require_admin_for_company_managed", lambda *_a, **_k: None
-    )
+    monkeypatch.setattr(integrations_module, "require_admin_for_company_managed", lambda *_a, **_k: None)
     monkeypatch.setattr(integrations_module, "can_manage", lambda *_a, **_k: True)
 
     async def _run(settings_row, *, provider="oauth_a2a"):
@@ -89,9 +87,7 @@ def route(monkeypatch):
         async def _get_settings(_db, _id):
             return settings_row
 
-        monkeypatch.setattr(
-            integrations_module, "get_user_integration", _get_integration
-        )
+        monkeypatch.setattr(integrations_module, "get_user_integration", _get_integration)
         monkeypatch.setattr(providers_module, "get_settings", _get_settings)
         minted["called"] = False
         result = await integrations_module.regenerate_a2a_credential(
@@ -131,9 +127,7 @@ class TestMintingIsInboundOnly:
         # at all on an outbound registration has already done the damage.
         with pytest.raises(HTTPException):
             await route(_row("outbound"))
-        assert route.minted["called"] is False, (
-            "the mint must not be reached on an outbound registration"
-        )
+        assert route.minted["called"] is False, "the mint must not be reached on an outbound registration"
         # And the probe is live, not vacuous: the same fixture does reach the
         # mint when the direction allows it.
         _, called = await route(_row("inbound"))
@@ -146,4 +140,3 @@ class TestMintingIsInboundOnly:
         with pytest.raises(HTTPException) as exc:
             await route(None)
         assert exc.value.status_code == 422
-

@@ -87,6 +87,7 @@ async def _record_kernel(workspace: WorkspaceSession, kernel: dict, *, restarted
     writing the kernel's state whole lost them at the first ``session=true`` call of a run resumed in another process,
     and the run found its lab gone.
     """
+
     def change(current: dict) -> dict:
         kept = {name: current[name] for name in _OTHER_RECORDS if current.get(name)}
         return {**kernel, **kept}
@@ -386,7 +387,9 @@ async def execute_in_local_kernel(
             snapshot = await materialize(workspace, kernel.workspace_dir, existing=kernel.snapshot)
             call.mounted = True
         except Exception as exc:
-            logger.warning("Could not sync the kernel workspace of %s: %s", workspace.scope.label, format_exception_message(exc))
+            logger.warning(
+                "Could not sync the kernel workspace of %s: %s", workspace.scope.label, format_exception_message(exc)
+            )
             call.unavailable = f"its files could not be read just now ({format_exception_message(exc)})"
         skip = {kernel.workspace_dir, attach_dir}
         before = await asyncio.to_thread(_file_states, kernel.home, skip)
@@ -433,9 +436,7 @@ async def execute_in_local_kernel(
         if snapshot is not None:
             try:
                 scanned = await scan_in_thread(kernel.workspace_dir, snapshot, max_files=workspace.limits.max_files)
-                await commit_scan(
-                    workspace, scanned, call, bytes_read=snapshot.bytes_read, count_source_writes=True
-                )
+                await commit_scan(workspace, scanned, call, bytes_read=snapshot.bytes_read, count_source_writes=True)
                 if call.refused:
                     # The directory holds what the manifest refused: start the
                     # next call from the manifest, as a fresh process would.
@@ -444,7 +445,11 @@ async def execute_in_local_kernel(
                 else:
                     kernel.snapshot = snapshot_after(snapshot, scanned, kernel.workspace_dir)
             except Exception as exc:
-                logger.warning("Could not save the kernel workspace of %s: %s", workspace.scope.label, format_exception_message(exc))
+                logger.warning(
+                    "Could not save the kernel workspace of %s: %s",
+                    workspace.scope.label,
+                    format_exception_message(exc),
+                )
                 call.refused = f"Nothing it wrote under workspace/ was saved: {format_exception_message(exc)}."
                 kernel.snapshot = None
         kernel.last_used = time.time()
@@ -476,7 +481,7 @@ async def _remote_kernel_alive(sandbox: Any) -> bool:
 
     probe = (
         "python -c \"import os,sys; p='" + REMOTE_KERNEL_DIR + "/pid'; "
-        "sys.exit(0 if os.path.exists(p) and os.kill(int(open(p).read()), 0) is None else 1)\""
+        'sys.exit(0 if os.path.exists(p) and os.kill(int(open(p).read()), 0) is None else 1)"'
     )
     try:
         result = await sandbox.commands.run(probe, opts=RunCommandOpts(working_directory="/tmp"))  # noqa: S108
@@ -551,10 +556,18 @@ async def execute_in_remote_kernel(
 
     if workspace is None or not workspace.available:
         result = await execute_python_opensandbox(
-            code, timeout=int(timeout), user_id=user_id, quota_user_id=quota_user_id, db=db, input_files=input_files, workspace=workspace
+            code,
+            timeout=int(timeout),
+            user_id=user_id,
+            quota_user_id=quota_user_id,
+            db=db,
+            input_files=input_files,
+            workspace=workspace,
         )
         call = result.get("workspace") if isinstance(result.get("workspace"), WorkspaceCall) else WorkspaceCall()
-        call.notes.append(_fallback_note(workspace.unavailable_reason if workspace is not None else "no conversation or run"))
+        call.notes.append(
+            _fallback_note(workspace.unavailable_reason if workspace is not None else "no conversation or run")
+        )
         result["workspace"] = call
         return result
 
@@ -569,7 +582,15 @@ async def execute_in_remote_kernel(
 
     def _refused(error: str) -> dict:
         call = WorkspaceCall(mode=SESSION, notes=["The call was refused before it ran."])
-        return {"stdout": "", "stderr": "", "error": error, "images": [], "output_files": [], "mounted": [], "workspace": call}
+        return {
+            "stdout": "",
+            "stderr": "",
+            "error": error,
+            "images": [],
+            "output_files": [],
+            "mounted": [],
+            "workspace": call,
+        }
 
     effective_quota_user = quota_user_id if quota_user_id is not None else user_id
     try:
@@ -672,7 +693,9 @@ async def execute_in_remote_kernel(
         except Exception as exc:
             call.unavailable = f"its files could not be put in the sandbox ({format_exception_message(exc)})"
         request_id = uuid.uuid4().hex
-        await sandbox.files.write_file(f"{REMOTE_KERNEL_DIR}/{request_id}.json", json.dumps({"id": request_id, "code": code}).encode("utf-8"))
+        await sandbox.files.write_file(
+            f"{REMOTE_KERNEL_DIR}/{request_id}.json", json.dumps({"id": request_id, "code": code}).encode("utf-8")
+        )
         await sandbox.files.write_file(f"{REMOTE_KERNEL_DIR}/{request_id}.ready", b"")
         result = await _remote_result(sandbox, request_id, timeout)
         if result is None:
@@ -718,9 +741,7 @@ async def execute_in_remote_kernel(
                 metrics.quota_refused("code_interpreter")
                 call.refused = str(exc)
             else:
-                await commit_scan(
-                    workspace, scanned, call, bytes_read=ws_state.bytes_read, count_source_writes=True
-                )
+                await commit_scan(workspace, scanned, call, bytes_read=ws_state.bytes_read, count_source_writes=True)
         await increment_sandbox_usage(effective_quota_user, db=db)
     finally:
         if lost:

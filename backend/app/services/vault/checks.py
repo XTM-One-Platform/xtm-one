@@ -53,7 +53,13 @@ class ConnectionReport:
 
 
 def _failed(step: Step, exc: VaultReadError) -> CheckStep:
-    return CheckStep(step=step, ok=False, reason=exc.reason, description=REASON_DESCRIPTIONS.get(exc.reason), detail=exc.detail or None)
+    return CheckStep(
+        step=step,
+        ok=False,
+        reason=exc.reason,
+        description=REASON_DESCRIPTIONS.get(exc.reason),
+        detail=exc.detail or None,
+    )
 
 
 def _as_read_error(exc: Exception) -> VaultReadError:
@@ -128,7 +134,15 @@ async def test_connection(config: VaultProviderConfig, provider: VaultProvider |
         try:
             provider = build_provider(config)
         except VaultConfigError as exc:
-            report.steps.append(CheckStep(step="configuration", ok=False, reason="misconfigured", description=REASON_DESCRIPTIONS["misconfigured"], detail=str(exc)))
+            report.steps.append(
+                CheckStep(
+                    step="configuration",
+                    ok=False,
+                    reason="misconfigured",
+                    description=REASON_DESCRIPTIONS["misconfigured"],
+                    detail=str(exc),
+                )
+            )
             return report
     report.steps.append(CheckStep(step="configuration", ok=True))
     try:

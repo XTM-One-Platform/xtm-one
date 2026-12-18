@@ -1212,8 +1212,7 @@ class FleetInstructionsPositionRequest(BaseModel):
     """Set where a fleet's instructions put it (#10168); ``None`` clears it."""
 
     position: (
-        Literal["full_gates", "full_gates_medium", "medium", "medium_low", "low", "low_autonomous", "autonomous"]
-        | None
+        Literal["full_gates", "full_gates_medium", "medium", "medium_low", "low", "low_autonomous", "autonomous"] | None
     )
     #: Tell the members (one line in their run prompt). ``False`` records an
     #: initial reading of how the fleet runs today, display only (B2-I rule 4).

@@ -98,9 +98,7 @@ def toggle(monkeypatch):
     async def _setup(mode: str = "ai_disabled"):
         async with _temp_database("ai_toggle") as session:
             monkeypatch.setattr(ai_state.settings, "platform_mode", mode)
-            monkeypatch.setattr(
-                "app.core.migrations.bootstrap_lock", _no_lock, raising=False
-            )
+            monkeypatch.setattr("app.core.migrations.bootstrap_lock", _no_lock, raising=False)
 
             async with session() as db:
                 admin = User(
@@ -118,9 +116,7 @@ def toggle(monkeypatch):
             async def put(**body):
                 async with session() as db:
                     user = await db.get(User, admin.id)
-                    result = await update_platform_settings_endpoint(
-                        body, request, user=user, db=db
-                    )
+                    result = await update_platform_settings_endpoint(body, request, user=user, db=db)
                     await db.commit()
                     return result
 
@@ -133,9 +129,7 @@ async def _counts(session) -> dict[str, int]:
     async with session() as db:
         return {
             "agents": await db.scalar(select(func.count()).select_from(Agent)),
-            "assignments": await db.scalar(
-                select(func.count()).select_from(Assignment)
-            ),
+            "assignments": await db.scalar(select(func.count()).select_from(Assignment)),
         }
 
 
@@ -271,12 +265,14 @@ async def test_every_change_is_audited_with_who_and_what(toggle):
 
         async with session() as db:
             entries = (
-                await db.execute(
-                    select(AuditLog)
-                    .where(AuditLog.action == "toggle")
-                    .order_by(AuditLog.created_at.asc())
+                (
+                    await db.execute(
+                        select(AuditLog).where(AuditLog.action == "toggle").order_by(AuditLog.created_at.asc())
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
         assert len(entries) == 2
         assert all(e.user_email for e in entries), "who"
@@ -295,14 +291,8 @@ async def test_concurrent_changes_converge_and_stay_attributable(toggle):
         await asyncio.gather(put(ai_enabled=True), put(ai_enabled=False))
 
         async with session() as db:
-            stored = (
-                await db.execute(select(PlatformSettings.ai_disabled))
-            ).scalars().all()
-            audited = (
-                await db.execute(
-                    select(AuditLog.user_email).where(AuditLog.action == "toggle")
-                )
-            ).scalars().all()
+            stored = (await db.execute(select(PlatformSettings.ai_disabled))).scalars().all()
+            audited = (await db.execute(select(AuditLog.user_email).where(AuditLog.action == "toggle"))).scalars().all()
 
         assert len(stored) == 1, "the singleton must not have been forked"
         assert stored[0] in (True, False), "one value survived, not a null tear"

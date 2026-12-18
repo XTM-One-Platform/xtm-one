@@ -101,9 +101,18 @@ async def test_gone_marks_the_worker_a_deploy_replaced(monkeypatch):
 
 def _row(*, attempt_count: int) -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), adapter="sub_agent", lease_owner="worker-old", lease_expires_at=datetime.now(UTC),
-        adapter_state=None, updated_at=None, payload={}, attempt_count=attempt_count, max_attempts=4,
-        state="running", run_at=None, last_error=None,
+        id=uuid.uuid4(),
+        adapter="sub_agent",
+        lease_owner="worker-old",
+        lease_expires_at=datetime.now(UTC),
+        adapter_state=None,
+        updated_at=None,
+        payload={},
+        attempt_count=attempt_count,
+        max_attempts=4,
+        state="running",
+        run_at=None,
+        last_error=None,
     )
 
 
@@ -149,7 +158,8 @@ async def test_the_gone_sweep_reads_expired_leases_and_runs_before_the_expired_l
 def _leased(*, expires_in: float, written_ago: float) -> SimpleNamespace:
     now = datetime.now(UTC)
     return SimpleNamespace(
-        lease_expires_at=now + timedelta(seconds=expires_in), updated_at=now - timedelta(seconds=written_ago),
+        lease_expires_at=now + timedelta(seconds=expires_in),
+        updated_at=now - timedelta(seconds=written_ago),
     )
 
 
@@ -209,7 +219,9 @@ async def test_the_deadline_hold_repair_is_no_word_of_a_leased_rows_holder(_real
     held.deadline_at = now - timedelta(minutes=5)
     held.payload = {
         orchestration_engine.HOLD_PAYLOAD_KEY: {
-            "since": (now - timedelta(minutes=1)).isoformat(), "count": 1, "reason": "held:ai_disabled",
+            "since": (now - timedelta(minutes=1)).isoformat(),
+            "count": 1,
+            "reason": "held:ai_disabled",
             "budget_seconds": 600.0,
         }
     }
@@ -217,9 +229,7 @@ async def test_the_deadline_hold_repair_is_no_word_of_a_leased_rows_holder(_real
     unleased.state, unleased.lease_owner, unleased.lease_expires_at = "pending", None, None
     unleased.deadline_at, unleased.payload = held.deadline_at, {**held.payload}
     db = SimpleNamespace(
-        execute=AsyncMock(
-            return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [held, unleased]))
-        ),
+        execute=AsyncMock(return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [held, unleased]))),
         flush=AsyncMock(),
     )
 
@@ -333,4 +343,3 @@ def test_the_cycle_hands_the_adapters_bounds_to_both_take_backs():
     assert "bound_of = attempt_bound_of(adapters)" in source
     assert "_reclaim_from_gone_workers(db, worker_id, resumable, batch, bound_of, now=swept_at)" in source
     assert "head_adapters=resumable, bound_of=bound_of" in source
-

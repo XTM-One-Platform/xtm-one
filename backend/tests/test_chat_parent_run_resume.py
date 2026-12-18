@@ -371,8 +371,12 @@ async def test_the_resume_hands_the_parent_to_the_turn(monkeypatch):
     from app.services import parent_wake, turn_checkpoint
 
     conv = SimpleNamespace(
-        id=uuid.UUID(CONV), user_id=uuid.UUID(USER), agent_id=None, channel="web",
-        channel_thread_id=None, tool_overrides_json=None,
+        id=uuid.UUID(CONV),
+        user_id=uuid.UUID(USER),
+        agent_id=None,
+        channel="web",
+        channel_thread_id=None,
+        tool_overrides_json=None,
     )
     msg = SimpleNamespace(id=uuid.UUID(MSG), role="user", content="go on", sequence=3)
     answers = [conv, msg, None]

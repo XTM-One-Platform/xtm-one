@@ -36,8 +36,15 @@ def _take(tmp_path: Path, plan: list[tuple[str, float]]) -> tuple[str, list[tupl
     pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
     fmt = struct.pack("<HHIIHH", 1, 1, RATE, RATE * 2, 2, 16)
     path.write_bytes(
-        b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt
-        + b"data" + struct.pack("<I", len(pcm)) + pcm
+        b"RIFF"
+        + struct.pack("<I", 36 + len(pcm))
+        + b"WAVE"
+        + b"fmt "
+        + struct.pack("<I", 16)
+        + fmt
+        + b"data"
+        + struct.pack("<I", len(pcm))
+        + pcm
     )
     return str(path), words
 
@@ -47,8 +54,19 @@ TEXT = "Once deployed, the catalog lists every asset."
 
 def _plan(comma_gap: float, beat: float = 0.08) -> list[tuple[str, float]]:
     return [
-        ("once", 0.3), ("", beat), ("deployed", 0.4), ("", comma_gap), ("the", 0.2), ("", beat),
-        ("catalog", 0.4), ("", beat), ("lists", 0.3), ("", beat), ("every", 0.3), ("", beat), ("asset", 0.4),
+        ("once", 0.3),
+        ("", beat),
+        ("deployed", 0.4),
+        ("", comma_gap),
+        ("the", 0.2),
+        ("", beat),
+        ("catalog", 0.4),
+        ("", beat),
+        ("lists", 0.3),
+        ("", beat),
+        ("every", 0.3),
+        ("", beat),
+        ("asset", 0.4),
     ]
 
 
@@ -91,9 +109,25 @@ def test_a_comma_list_with_short_beats_is_left_as_it_is(tmp_path):
 def test_dead_time_inside_a_clause_is_never_shortened_and_still_fails(tmp_path):
     text = "Our inventory comes from the tools that know our estate."
     plan = [
-        ("our", 0.2), ("", 0.08), ("inventory", 0.5), ("", 0.08), ("comes", 0.3), ("", 0.08), ("from", 0.3),
-        ("", 2.5), ("the", 0.2), ("", 0.08), ("tools", 0.3), ("", 0.08), ("that", 0.2), ("", 0.08), ("know", 0.3),
-        ("", 0.08), ("our", 0.2), ("", 0.08), ("estate", 0.4),
+        ("our", 0.2),
+        ("", 0.08),
+        ("inventory", 0.5),
+        ("", 0.08),
+        ("comes", 0.3),
+        ("", 0.08),
+        ("from", 0.3),
+        ("", 2.5),
+        ("the", 0.2),
+        ("", 0.08),
+        ("tools", 0.3),
+        ("", 0.08),
+        ("that", 0.2),
+        ("", 0.08),
+        ("know", 0.3),
+        ("", 0.08),
+        ("our", 0.2),
+        ("", 0.08),
+        ("estate", 0.4),
     ]
     path, words = _take(tmp_path, plan)
     assert comma_pause.tighten(path, text, words, str(tmp_path / "paced.wav")) is None

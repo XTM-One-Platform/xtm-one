@@ -56,9 +56,7 @@ def parse_models_csv(raw: str | None) -> list[str]:
     return models
 
 
-def env_models_for(
-    provider: str, environ: Mapping[str, str] | None = None
-) -> list[str] | None:
+def env_models_for(provider: str, environ: Mapping[str, str] | None = None) -> list[str] | None:
     """The env-declared catalog for *provider*, or ``None`` when unset.
 
     ``None`` (unset / blank) means the seed must not touch the stored
@@ -101,9 +99,7 @@ def merge_env_models(
     return kept + added
 
 
-def resolve_default_model(
-    current_default: str | None, available: list[str]
-) -> str | None:
+def resolve_default_model(current_default: str | None, available: list[str]) -> str | None:
     """Keep *current_default* while it is still offered, else the first model."""
     if current_default and current_default in available:
         return current_default

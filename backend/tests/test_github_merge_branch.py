@@ -75,7 +75,10 @@ async def test_a_clean_merge_is_one_merges_request_from_the_default_branch():
     with patch(_SAFE_REQUEST, new=fake):
         result = await merge(repo="acme/app", branch="feat/x")
 
-    assert result == f"Merged 'main' into branch 'feat/x' of acme/app: merge commit {MERGE}. GitHub reports it as verified."
+    assert (
+        result
+        == f"Merged 'main' into branch 'feat/x' of acme/app: merge commit {MERGE}. GitHub reports it as verified."
+    )
     assert fake.urls("post") == [f"{API}/merges"]
     assert fake.calls[-1][2]["json"] == {"base": "feat/x", "head": "main", "commit_message": "Merge main into feat/x"}
     assert fake.calls[-1][2]["expected_statuses"] == {404, 409}
@@ -88,7 +91,11 @@ async def test_from_ref_and_message_are_passed_through():
     with patch(_SAFE_REQUEST, new=fake):
         await merge(repo="acme/app", branch="feat/x", from_ref="release/1.2", message="chore: sync release")
 
-    assert fake.calls[-1][2]["json"] == {"base": "feat/x", "head": "release/1.2", "commit_message": "chore: sync release"}
+    assert fake.calls[-1][2]["json"] == {
+        "base": "feat/x",
+        "head": "release/1.2",
+        "commit_message": "chore: sync release",
+    }
 
 
 @pytest.mark.asyncio
@@ -107,7 +114,11 @@ async def test_a_conflict_merges_nothing_and_names_the_paths_changed_on_both_sid
     merge, _ = _merge_tool()
     fake = FakeGitHub(
         merge_status=409,
-        theirs=[{"filename": "src/a.py"}, {"filename": "src/only_main.py"}, {"filename": "docs/new.md", "previous_filename": "docs/old.md"}],
+        theirs=[
+            {"filename": "src/a.py"},
+            {"filename": "src/only_main.py"},
+            {"filename": "docs/new.md", "previous_filename": "docs/old.md"},
+        ],
         ours=[{"filename": "src/a.py"}, {"filename": "docs/old.md"}, {"filename": "src/only_branch.py"}],
     )
     with patch(_SAFE_REQUEST, new=fake):

@@ -218,7 +218,7 @@ def test_css_escapes_cannot_spell_a_reaching_keyword():
     r"""``\75rl(`` is ``url(`` once the browser decodes the CSS escape; the
     style check reads the decoded text. A harmless escape elsewhere stays."""
     body = (
-        '<style>.a{background:\\75rl(https://evil.example/x.png)}</style>'
+        "<style>.a{background:\\75rl(https://evil.example/x.png)}</style>"
         '<style>.b{content:"\\201C"}</style>'
         '<rect class="a" style="fill:\\75rl(#p)"/>'
         '<rect class="b" style="fill:#fff"/>'
@@ -388,9 +388,7 @@ def test_shipped_manifests_bind_declared_containers_and_known_roles():
 
     declared = {c["slug"] for c in BUILTIN_TEMPLATE_CONTAINERS}
     merged = _merged_shipped_assets()
-    assert set(merged) == declared, (
-        "every built-in container is fed by a manifest, and every manifest names one"
-    )
+    assert set(merged) == declared, "every built-in container is fed by a manifest, and every manifest names one"
     for slug, assets in merged.items():
         assert assets, f"{slug} has no assets"
         assert len(assets) <= MAX_ASSETS_PER_CONTAINER, f"{slug} ships more assets than a container may hold"

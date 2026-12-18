@@ -76,7 +76,7 @@ def test_condition_and_not_logic():
         }
         """
     )
-    assert evaluate("alpha only", [(rule, "log")])          # a and not b
+    assert evaluate("alpha only", [(rule, "log")])  # a and not b
     assert evaluate("alpha and beta", [(rule, "log")]) == []  # b present → false
     assert evaluate("beta only", [(rule, "log")]) == []
 
@@ -139,9 +139,7 @@ def test_condition_cannot_execute_arbitrary_code():
     # Even if a condition sneaks a call past the grammar, eval is sandboxed
     # with no builtins and only boolean names — so it can't reach os/import.
     with pytest.raises(NovaRuleError):
-        parse_rule(
-            'rule X { keywords: $a = "x"\n condition: keywords.$a or open("/etc/passwd") }'
-        )
+        parse_rule('rule X { keywords: $a = "x"\n condition: keywords.$a or open("/etc/passwd") }')
 
 
 # --- declared_rule_names -------------------------------------------
@@ -179,4 +177,3 @@ def test_a_comment_inside_a_rule_does_not_end_its_block():
 def test_every_header_after_a_block_that_never_closes_declares_its_rule():
     text = 'rule Alpha { keywords: $k = "/* placeholder"\n' + _block("Beta") + "\n// rule Delta {"
     assert declared_rule_names(text) == {"Alpha", "Beta", "Delta"}
-

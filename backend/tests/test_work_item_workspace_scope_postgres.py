@@ -171,9 +171,7 @@ async def test_a_workspace_item_is_visible_to_everyone_who_can_see_it() -> None:
             # Bob did not write it and does not own the workspace, but he can
             # SEE the workspace — so the item is his to read.
             assert await get_work_item(item_id, user_id=bob_id) is not None
-            titles = [
-                i["title"] for i in await list_work_items(user_id=bob_id)
-            ]
+            titles = [i["title"] for i in await list_work_items(user_id=bob_id)]
             assert "Cross-check the OCTI reports" in titles
 
 
@@ -216,9 +214,7 @@ async def test_a_stranger_sees_nothing() -> None:
             carol = await _make_user(session, email="carol@example.com")
             ws = await create_workspace(session, user_id=alice.id, name="Private")
             await session.flush()
-            item = WorkItem(
-                id=uuid.uuid4(), user_id=alice.id, title="Secret", workspace_id=ws.id
-            )
+            item = WorkItem(id=uuid.uuid4(), user_id=alice.id, title="Secret", workspace_id=ws.id)
             session.add(item)
             await session.commit()
             item_id, carol_id = str(item.id), str(carol.id)
@@ -269,16 +265,12 @@ async def test_unfiled_items_keep_their_per_author_visibility() -> None:
         async with sessions() as session:
             alice = await _make_user(session, email="alice@example.com")
             bob = await _make_user(session, email="bob@example.com")
-            session.add(
-                WorkItem(id=uuid.uuid4(), user_id=alice.id, title="Alice's own")
-            )
+            session.add(WorkItem(id=uuid.uuid4(), user_id=alice.id, title="Alice's own"))
             await session.commit()
             alice_id, bob_id = str(alice.id), str(bob.id)
 
         async with _pointed_at_db(sessions):
-            assert [i["title"] for i in await list_work_items(user_id=alice_id)] == [
-                "Alice's own"
-            ]
+            assert [i["title"] for i in await list_work_items(user_id=alice_id)] == ["Alice's own"]
             assert await list_work_items(user_id=bob_id) == []
 
 
@@ -312,13 +304,9 @@ async def test_the_autonomous_dispatch_path_honours_the_tier_too() -> None:
             alice_id, carol_id = str(alice.id), str(carol.id)
 
         async with _pointed_at_db(sessions):
-            mine = await list_dispatchable_work_items(
-                owner_agent_id=str(agent_id), user_id=alice_id, writer=_PERSON
-            )
+            mine = await list_dispatchable_work_items(owner_agent_id=str(agent_id), user_id=alice_id, writer=_PERSON)
             assert [i["title"] for i in mine] == ["Queued"]
-            theirs = await list_dispatchable_work_items(
-                owner_agent_id=str(agent_id), user_id=carol_id, writer=_PERSON
-            )
+            theirs = await list_dispatchable_work_items(owner_agent_id=str(agent_id), user_id=carol_id, writer=_PERSON)
             assert theirs == [], "the dispatcher must not cross a workspace"
 
 
@@ -348,20 +336,22 @@ async def test_a_read_only_grantee_cannot_create_work_in_the_workspace() -> None
         async with _pointed_at_db(sessions):
             with pytest.raises(WorkspaceWriteRefusedError):
                 await create_work_item(
-                    user_id=bob_id, title="Injected", workspace_id=ws_id,
+                    user_id=bob_id,
+                    title="Injected",
+                    workspace_id=ws_id,
                     writer=_PERSON,
                 )
             # The owner can, and the row carries the workspace.
             created = await create_work_item(
-                user_id=alice_id, title="Legitimate", workspace_id=ws_id,
+                user_id=alice_id,
+                title="Legitimate",
+                workspace_id=ws_id,
                 writer=_PERSON,
             )
             assert created["title"] == "Legitimate"
 
         async with sessions() as session:
-            rows = (
-                (await session.execute(select(WorkItem))).scalars().all()
-            )
+            rows = (await session.execute(select(WorkItem))).scalars().all()
             assert [r.title for r in rows] == ["Legitimate"]
             assert rows[0].workspace_id == ws_id
 
@@ -381,7 +371,9 @@ async def test_a_config_grantee_can_create() -> None:
 
         async with _pointed_at_db(sessions):
             created = await create_work_item(
-                user_id=bob_id, title="From a collaborator", workspace_id=ws_id,
+                user_id=bob_id,
+                title="From a collaborator",
+                workspace_id=ws_id,
                 writer=_PERSON,
             )
             assert created["title"] == "From a collaborator"
@@ -399,9 +391,7 @@ async def test_deleting_needs_the_config_tier_not_mere_visibility() -> None:
             ws = await create_workspace(session, user_id=alice.id, name="Shared")
             _share(ws, bob, "read_only")
             await session.flush()
-            item = WorkItem(
-                id=uuid.uuid4(), user_id=alice.id, title="Tracked", workspace_id=ws.id
-            )
+            item = WorkItem(id=uuid.uuid4(), user_id=alice.id, title="Tracked", workspace_id=ws.id)
             session.add(item)
             await session.commit()
             item_id, bob_id = str(item.id), str(bob.id)
@@ -462,30 +452,18 @@ async def test_a_company_managed_item_can_be_claimed_completed_and_released() ->
             )
             item_id = created["id"]
 
-            dispatchable = await list_dispatchable_work_items(
-                owner_agent_id=agent_id, user_id=carol_id, writer=fleet
-            )
-            assert item_id in [i["id"] for i in dispatchable], (
-                "the dispatcher must still hand it out"
-            )
+            dispatchable = await list_dispatchable_work_items(owner_agent_id=agent_id, user_id=carol_id, writer=fleet)
+            assert item_id in [i["id"] for i in dispatchable], "the dispatcher must still hand it out"
 
-            claimed = await claim_work_item(
-                item_id, user_id=carol_id, agent_id=agent_id, writer=fleet
-            )
-            assert claimed.get("claimed") is True, (
-                f"the dispatcher offered it and the claim missed: {claimed}"
-            )
+            claimed = await claim_work_item(item_id, user_id=carol_id, agent_id=agent_id, writer=fleet)
+            assert claimed.get("claimed") is True, f"the dispatcher offered it and the claim missed: {claimed}"
 
-            released = await release_work_item_claim(
-                work_item_id=item_id, user_id=carol_id, writer=fleet
-            )
+            released = await release_work_item_claim(work_item_id=item_id, user_id=carol_id, writer=fleet)
             assert released is not None, "a claimed fleet item must be releasable"
             assert released["claimed_by_agent_id"] is None
             assert released["status"] == "open", "and must return to the queue"
 
-            await claim_work_item(
-                item_id, user_id=carol_id, agent_id=agent_id, writer=fleet
-            )
+            await claim_work_item(item_id, user_id=carol_id, agent_id=agent_id, writer=fleet)
             done = await complete_work_item(item_id, user_id=carol_id, writer=fleet)
             assert done is not None, "a fleet item must be completable"
             assert done["status"] in WORK_ITEM_TERMINAL_STATUSES
@@ -528,9 +506,7 @@ async def test_filing_a_company_item_into_a_workspace_still_overrides_the_fleet_
                 agent_id=agent_id,
                 writer=agent_writer(is_company_managed=True, agent_id=agent_id),
             )
-            assert refused.get("claimed") is not True, (
-                "a read_only grantee must not steer a filed backlog"
-            )
+            assert refused.get("claimed") is not True, "a read_only grantee must not steer a filed backlog"
 
 
 @pytest.mark.asyncio
@@ -571,13 +547,9 @@ async def test_a_filed_company_item_is_the_workspaces_to_read_and_dispatch() -> 
             assert await get_work_item(item_id, user_id=eve_id) is None
             assert await get_work_item(item_id, user_id=bob_id) is not None
 
-            offered = await list_dispatchable_work_items(
-                owner_agent_id=agent_id, user_id=bob_id, writer=fleet
-            )
+            offered = await list_dispatchable_work_items(owner_agent_id=agent_id, user_id=bob_id, writer=fleet)
             assert offered == []
-            owners = await list_dispatchable_work_items(
-                owner_agent_id=agent_id, user_id=alice_id, writer=fleet
-            )
+            owners = await list_dispatchable_work_items(owner_agent_id=agent_id, user_id=alice_id, writer=fleet)
             assert [i["id"] for i in owners] == [item_id]
 
 
@@ -619,9 +591,7 @@ async def test_a_correlation_key_is_found_by_a_caller_who_cannot_see_its_workspa
             bob_id, ws_id = str(bob.id), ws.id
 
         async with _pointed_at_db(sessions):
-            found = await existing_correlation_keys(
-                user_id=bob_id, keys=["octi-report-42"], workspace_id=ws_id
-            )
+            found = await existing_correlation_keys(user_id=bob_id, keys=["octi-report-42"], workspace_id=ws_id)
             assert found == {"octi-report-42"}, (
                 "a caller without a grant on the destination still has to see "
                 "that the key is taken, or it files a duplicate"
@@ -629,9 +599,7 @@ async def test_a_correlation_key_is_found_by_a_caller_who_cannot_see_its_workspa
 
             # A DIFFERENT destination is a different question, and the answer
             # there is genuinely "not taken" — the key is free to be used.
-            assert await existing_correlation_keys(
-                user_id=bob_id, keys=["octi-report-42"], workspace_id=None
-            ) == set()
+            assert await existing_correlation_keys(user_id=bob_id, keys=["octi-report-42"], workspace_id=None) == set()
 
 
 @pytest.mark.asyncio
@@ -648,23 +616,27 @@ async def test_the_unfiled_probe_does_not_answer_for_filed_rows() -> None:
             await session.flush()
             session.add(
                 WorkItem(
-                    id=uuid.uuid4(), user_id=alice.id, title="Filed",
-                    workspace_id=ws.id, correlation_key="shared-key",
+                    id=uuid.uuid4(),
+                    user_id=alice.id,
+                    title="Filed",
+                    workspace_id=ws.id,
+                    correlation_key="shared-key",
                 )
             )
             session.add(
                 WorkItem(
-                    id=uuid.uuid4(), user_id=alice.id, title="Unfiled",
-                    workspace_id=None, correlation_key="unfiled-key",
+                    id=uuid.uuid4(),
+                    user_id=alice.id,
+                    title="Unfiled",
+                    workspace_id=None,
+                    correlation_key="unfiled-key",
                 )
             )
             await session.commit()
             alice_id = str(alice.id)
 
         async with _pointed_at_db(sessions):
-            found = await existing_correlation_keys(
-                user_id=alice_id, keys=["shared-key", "unfiled-key"]
-            )
+            found = await existing_correlation_keys(user_id=alice_id, keys=["shared-key", "unfiled-key"])
             assert found == {"unfiled-key"}
 
 
@@ -716,14 +688,9 @@ async def test_two_materialisation_passes_as_two_users_produce_one_item() -> Non
 
         assert first == 1, "the first pass materialises the row"
         assert second == 0, (
-            "the second pass, run by someone who cannot SEE the first item, "
-            "must still recognise the key as taken"
+            "the second pass, run by someone who cannot SEE the first item, must still recognise the key as taken"
         )
 
         async with sessions() as session:
-            rows = (
-                await session.execute(
-                    select(WorkItem).where(WorkItem.correlation_key.isnot(None))
-                )
-            ).scalars().all()
+            rows = (await session.execute(select(WorkItem).where(WorkItem.correlation_key.isnot(None)))).scalars().all()
             assert len(rows) == 1, f"one register row, one item — got {len(rows)}"

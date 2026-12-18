@@ -57,9 +57,7 @@ class Entity:
 # Every entity type the builder reads, with the tools that read it.
 ENTITIES = {
     "agent": Entity(Agent, "list_agents", "get_agent", "agent_id", {"persona": "p"}),
-    "knowledge_base": Entity(
-        KnowledgeBase, "list_knowledge_bases", "get_knowledge_base", "knowledge_base_id", {}
-    ),
+    "knowledge_base": Entity(KnowledgeBase, "list_knowledge_bases", "get_knowledge_base", "knowledge_base_id", {}),
     "integration": Entity(
         Integration,
         "list_integrations",
@@ -81,9 +79,7 @@ ENTITIES = {
         "tool_id",
         {"description": "d", "enabled": True},
     ),
-    "prompt": Entity(
-        Prompt, "list_prompts", "get_prompt", "prompt_id", {"description": "d", "content": "c"}
-    ),
+    "prompt": Entity(Prompt, "list_prompts", "get_prompt", "prompt_id", {"description": "d", "content": "c"}),
     "skill": Entity(AgentSkill, "list_skills", "get_skill", "skill_id", {"content": "c"}),
     "variable": Entity(Variable, "list_variables", "get_variable", "variable_id", {}),
 }
@@ -146,11 +142,7 @@ async def _seed(session_factory: async_sessionmaker) -> World:
         db.add_all(users.values())
         await db.flush()
 
-        rows = {
-            (key, kind): _row(entity, kind, users)
-            for key, entity in ENTITIES.items()
-            for kind in KINDS
-        }
+        rows = {(key, kind): _row(entity, kind, users) for key, entity in ENTITIES.items() for kind in KINDS}
         internal_kb = KnowledgeBase(
             name=f"knowledge_bases-internal-{uuid.uuid4().hex[:8]}",
             user_id=users["admin"].id,
@@ -182,9 +174,7 @@ async def _seed(session_factory: async_sessionmaker) -> World:
         agent.mcp_server_ids = [bound[k]["mcp_server"] for k in ("open", "restricted")]
         agent.custom_tool_ids = [bound[k]["custom_tool"] for k in ("open", "restricted")]
         agent.handover_agent_ids = [bound["restricted"]["agent"]]
-        agent.integration_bindings = {
-            "github": [bound[k]["integration"] for k in ("open", "restricted")]
-        }
+        agent.integration_bindings = {"github": [bound[k]["integration"] for k in ("open", "restricted")]}
         await db.commit()
     return World(users=users, rows=rows, internal_kb=internal_kb, documents=documents)
 
@@ -207,9 +197,7 @@ async def _tool(caller: User | str, tool: str, /, **arguments: str) -> str:
     channel turn hands the builder."""
     user_id = caller if isinstance(caller, str) else str(caller.id)
     _, executor = build_agent_builder_tool(None, user_id)
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments))
     return result.content
 
 
@@ -226,9 +214,7 @@ async def _answers_like_a_missing_id(caller, tool: str, arg: str, row_id, **extr
 
 
 @pytest.mark.parametrize("key", ENTITIES)
-async def test_an_anonymous_caller_lists_and_reads_the_company_wide_tier_alone(
-    builder_db, key
-):
+async def test_an_anonymous_caller_lists_and_reads_the_company_wide_tier_alone(builder_db, key):
     entity = ENTITIES[key]
     async with _temp_database("anontier") as session_factory:
         builder_db(session_factory)
@@ -242,9 +228,7 @@ async def test_an_anonymous_caller_lists_and_reads_the_company_wide_tier_alone(
         if key == "knowledge_base":
             assert world.internal_kb.name not in listed, listed
 
-        opened = await _tool(
-            ANONYMOUS, entity.get_tool, **{entity.id_arg: str(world.rows[(key, "open")].id)}
-        )
+        opened = await _tool(ANONYMOUS, entity.get_tool, **{entity.id_arg: str(world.rows[(key, "open")].id)})
         assert names["open"] in opened, opened
         hidden = [world.rows[(key, "restricted")], world.rows[(key, "private")]]
         if key == "knowledge_base":
@@ -287,9 +271,7 @@ async def test_a_signed_in_caller_keeps_its_own_tiers(builder_db, key):
         ("custom_tools", "custom_tool"),
     ],
 )
-async def test_the_resource_catalog_gives_an_anonymous_caller_the_company_wide_tier(
-    builder_db, resource_type, key
-):
+async def test_the_resource_catalog_gives_an_anonymous_caller_the_company_wide_tier(builder_db, resource_type, key):
     async with _temp_database("anontier_res") as session_factory:
         builder_db(session_factory)
         world = await _seed(session_factory)
@@ -320,9 +302,7 @@ async def test_an_anonymous_caller_reads_documents_of_the_company_wide_tier_alon
         assert world.documents["open"].filename in got, got
 
         for kind in ("restricted", "private", "internal"):
-            await _answers_like_a_missing_id(
-                ANONYMOUS, "list_kb_documents", "knowledge_base_id", kbs[kind].id
-            )
+            await _answers_like_a_missing_id(ANONYMOUS, "list_kb_documents", "knowledge_base_id", kbs[kind].id)
             await _answers_like_a_missing_id(
                 ANONYMOUS,
                 "get_kb_document",
@@ -333,9 +313,7 @@ async def test_an_anonymous_caller_reads_documents_of_the_company_wide_tier_alon
 
 
 @pytest.mark.parametrize(("tool", "arguments"), [("get_agent", None), ("list_agents", {"detail": "full"})])
-async def test_an_anonymous_caller_is_never_told_the_name_of_a_restricted_binding(
-    builder_db, tool, arguments
-):
+async def test_an_anonymous_caller_is_never_told_the_name_of_a_restricted_binding(builder_db, tool, arguments):
     """A visible agent can reference rows the caller cannot see: their ids stay
     (they are in the agent row), their names are resolved through the tier."""
     async with _temp_database("anontier_names") as session_factory:

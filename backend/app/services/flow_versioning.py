@@ -61,11 +61,7 @@ async def _enforce_retention(db: AsyncSession, flow_id: uuid.UUID) -> None:
 
 
 async def _next_version_number(db: AsyncSession, flow_id: uuid.UUID) -> int:
-    current_max = await db.scalar(
-        select(func.max(FlowVersion.version_number)).where(
-            FlowVersion.flow_id == flow_id
-        )
-    )
+    current_max = await db.scalar(select(func.max(FlowVersion.version_number)).where(FlowVersion.flow_id == flow_id))
     return int(current_max or 0) + 1
 
 
@@ -95,21 +91,15 @@ async def create_flow_version(
     return version
 
 
-async def list_flow_versions(
-    db: AsyncSession, flow_id: uuid.UUID
-) -> list[FlowVersion]:
+async def list_flow_versions(db: AsyncSession, flow_id: uuid.UUID) -> list[FlowVersion]:
     """Newest first."""
     result = await db.execute(
-        select(FlowVersion)
-        .where(FlowVersion.flow_id == flow_id)
-        .order_by(FlowVersion.version_number.desc())
+        select(FlowVersion).where(FlowVersion.flow_id == flow_id).order_by(FlowVersion.version_number.desc())
     )
     return list(result.scalars().all())
 
 
-async def get_flow_version(
-    db: AsyncSession, flow_id: uuid.UUID, version_number: int
-) -> FlowVersion | None:
+async def get_flow_version(db: AsyncSession, flow_id: uuid.UUID, version_number: int) -> FlowVersion | None:
     result = await db.execute(
         select(FlowVersion).where(
             FlowVersion.flow_id == flow_id,
@@ -119,16 +109,12 @@ async def get_flow_version(
     return result.scalar_one_or_none()
 
 
-async def resolve_author_names(
-    db: AsyncSession, versions: list[FlowVersion]
-) -> dict[str, str]:
+async def resolve_author_names(db: AsyncSession, versions: list[FlowVersion]) -> dict[str, str]:
     """Batch-resolve ``author_id`` → ``full_name`` for a version list."""
     author_ids = {v.author_id for v in versions if v.author_id is not None}
     if not author_ids:
         return {}
-    result = await db.execute(
-        select(User.id, User.full_name).where(User.id.in_(author_ids))
-    )
+    result = await db.execute(select(User.id, User.full_name).where(User.id.in_(author_ids)))
     return {str(uid): name for uid, name in result.all()}
 
 
@@ -159,9 +145,7 @@ async def restore_flow_version(
         return None
 
     graph = graph if graph is not None else (target.graph or {})
-    message = _normalize_commit_message(commit_message) or (
-        f"Restored version {version_number}"
-    )
+    message = _normalize_commit_message(commit_message) or (f"Restored version {version_number}")
     version = await create_flow_version(
         db,
         flow_id=flow.id,

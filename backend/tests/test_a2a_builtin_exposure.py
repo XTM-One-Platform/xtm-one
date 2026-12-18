@@ -139,14 +139,10 @@ class TestBuiltinCarveOutAdmitsIntegrationsAndNothingElse:
         than being waved through on an empty diff."""
         integ = str(uuid.uuid4())
         agent = _Agent({OAUTH: [integ]})
-        assert not _is_integration_binding_change(
-            agent, _Body({"integration_bindings": {OAUTH: [integ]}})
-        )
+        assert not _is_integration_binding_change(agent, _Body({"integration_bindings": {OAUTH: [integ]}}))
 
     def test_omitting_every_binding_field_is_not_a_carve_out(self):
-        assert not _is_integration_binding_change(
-            _Agent({}), _Body({"commit_message": "x"})
-        )
+        assert not _is_integration_binding_change(_Agent({}), _Body({"commit_message": "x"}))
 
     def test_reordering_the_same_ids_is_not_a_change(self):
         """Compared order-insensitively — the columns are lists, and a client
@@ -160,12 +156,8 @@ class TestBuiltinCarveOutAdmitsIntegrationsAndNothingElse:
         """``integration_element_bindings`` holds lists of OBJECTS, so the
         normaliser has to recurse rather than assume scalars."""
         agent = _Agent({}, elements={"github:organization": [{"id": "filigran"}]})
-        same = _Body(
-            {"integration_element_bindings": {"github:organization": [{"id": "filigran"}]}}
-        )
-        moved = _Body(
-            {"integration_element_bindings": {"github:organization": [{"id": "other"}]}}
-        )
+        same = _Body({"integration_element_bindings": {"github:organization": [{"id": "filigran"}]}})
+        moved = _Body({"integration_element_bindings": {"github:organization": [{"id": "other"}]}})
         assert not _is_integration_binding_change(agent, same)
         assert _is_integration_binding_change(agent, moved)
 

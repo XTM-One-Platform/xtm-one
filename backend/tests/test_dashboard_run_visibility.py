@@ -97,21 +97,15 @@ class _CapturingSession:
 def _patch_helpers(monkeypatch, *, groups: list[str]) -> None:
     """Patch the two helpers that issue their own queries / shape results so
     the fake session only has to serve ``dashboard_stats``'s own queries."""
-    monkeypatch.setattr(
-        activity_mod, "get_user_group_ids", AsyncMock(return_value=groups)
-    )
-    monkeypatch.setattr(
-        activity_mod, "resolve_owner_names", AsyncMock(return_value={})
-    )
+    monkeypatch.setattr(activity_mod, "get_user_group_ids", AsyncMock(return_value=groups))
+    monkeypatch.setattr(activity_mod, "resolve_owner_names", AsyncMock(return_value={}))
 
 
 async def _run_dashboard(monkeypatch, *, scope: str, is_admin: bool, groups):
     _patch_helpers(monkeypatch, groups=groups)
     session = _CapturingSession()
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=is_admin)
-    await activity_mod.dashboard_stats(
-        user=user, db=session, activity_range="all", scope=scope
-    )
+    await activity_mod.dashboard_stats(user=user, db=session, activity_range="all", scope=scope)
     return session.statements
 
 
@@ -121,9 +115,7 @@ async def test_user_scope_run_queries_are_run_visible_and_never_group_shared(
 ):
     """Every ``assignment_runs`` query in the user-scoped dashboard is scoped
     to own + company-managed and never references group sharing."""
-    sqls = await _run_dashboard(
-        monkeypatch, scope="user", is_admin=False, groups=["group-1", "group-2"]
-    )
+    sqls = await _run_dashboard(monkeypatch, scope="user", is_admin=False, groups=["group-1", "group-2"])
 
     run_sqls = [s for s in sqls if "assignment_runs" in s]
     assert run_sqls, "dashboard must query assignment_runs"
@@ -141,9 +133,7 @@ async def test_user_scope_run_queries_are_run_visible_and_never_group_shared(
         # Everything else is run-content the user can open → must be scoped to
         # own + company-managed (the run_visible_filter shape).
         assert "assignment_runs.user_id =" in s, f"run query not owner-scoped:\n{s}"
-        assert "assignment_runs.is_company_managed IS true" in s, (
-            f"run query missing company-managed tier:\n{s}"
-        )
+        assert "assignment_runs.is_company_managed IS true" in s, f"run query missing company-managed tier:\n{s}"
 
 
 @pytest.mark.asyncio
@@ -151,9 +141,7 @@ async def test_user_scope_per_agent_window_query_is_scoped(monkeypatch):
     """The per-agent "last run" window query and the per-agent weekly-runs
     query (both newly scoped by this fix) must carry the run-visibility
     predicate — these are the surfaces that previously used agent visibility."""
-    sqls = await _run_dashboard(
-        monkeypatch, scope="user", is_admin=False, groups=["group-1"]
-    )
+    sqls = await _run_dashboard(monkeypatch, scope="user", is_admin=False, groups=["group-1"])
 
     # The last run per agent is one DISTINCT ON read of the columns shown (#4671).
     window_sqls = [s for s in sqls if "assignment_runs.result_summary" in s and "DISTINCT" in s]
@@ -170,9 +158,7 @@ async def test_user_scope_agent_visibility_still_uses_group_sharing(monkeypatch)
     visibility queries DO include the group-share overlap, so the
     ``shared_group_ids not in run_sql`` checks are actually meaningful and
     not vacuously true because the marker never appears at all."""
-    sqls = await _run_dashboard(
-        monkeypatch, scope="user", is_admin=False, groups=["group-1"]
-    )
+    sqls = await _run_dashboard(monkeypatch, scope="user", is_admin=False, groups=["group-1"])
 
     non_run_sqls = [s for s in sqls if "assignment_runs" not in s]
     assert any("shared_group_ids" in s for s in non_run_sqls), (
@@ -187,20 +173,12 @@ async def test_platform_scope_does_not_self_scope_run_queries(monkeypatch):
     run query is scoped to a single user. Exercising this path also proves
     every ``_run_vis`` reference is guarded by ``if not _platform`` — an
     unguarded use would raise ``NameError`` before we reach the assertions."""
-    sqls = await _run_dashboard(
-        monkeypatch, scope="platform", is_admin=True, groups=[]
-    )
+    sqls = await _run_dashboard(monkeypatch, scope="platform", is_admin=True, groups=[])
 
     run_sqls = [s for s in sqls if "assignment_runs" in s]
     assert run_sqls, "platform dashboard must still query assignment_runs"
 
     scoped = [
-        s
-        for s in run_sqls
-        if "assignment_runs.user_id =" in s
-        and "assignment_runs.is_company_managed IS true" in s
+        s for s in run_sqls if "assignment_runs.user_id =" in s and "assignment_runs.is_company_managed IS true" in s
     ]
-    assert scoped == [], (
-        "platform scope must not apply the per-user run_visible_filter:\n"
-        + "\n".join(scoped)
-    )
+    assert scoped == [], "platform scope must not apply the per-user run_visible_filter:\n" + "\n".join(scoped)

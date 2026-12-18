@@ -58,7 +58,13 @@ def _effective(insert_take: uuid.UUID = INSERT_TAKE) -> dict:
                     "type": "recording",
                     "take_id": str(FOOTAGE_TAKE),
                     "overlays": [
-                        {"type": "screen_insert", "source": {"take_id": str(insert_take)}, "quad": QUAD, "start": 0.0, "duration": 30}
+                        {
+                            "type": "screen_insert",
+                            "source": {"take_id": str(insert_take)},
+                            "quad": QUAD,
+                            "start": 0.0,
+                            "duration": 30,
+                        }
                     ],
                 },
                 {"id": "s03-stat", "type": "statement", "lines": ["6,000+ alerts a day"], "duration": 4},
@@ -186,7 +192,9 @@ def test_a_neighbours_insert_that_cannot_be_read_fails_the_preview_naming_it(wor
     world.stored[FOOTAGE_FILE] = tmp_path / "footage.mp4"
     world.stored[FOOTAGE_FILE].write_bytes(b"mp4")
     world.rows[INSERT_TAKE] = _take(INSERT_TAKE, INSERT_FILE, status=JOB_RUNNING)
-    with pytest.raises(RuntimeError, match=f"Scene s02-noise: the recording of its screen insert 0 {INSERT_TAKE} is not ready"):
+    with pytest.raises(
+        RuntimeError, match=f"Scene s02-noise: the recording of its screen insert 0 {INSERT_TAKE} is not ready"
+    ):
         _gathered(world, tmp_path / "running")
     # Ready, but its file gone from the store: the same, never an insert left out.
     world.rows[INSERT_TAKE] = _take(INSERT_TAKE, INSERT_FILE)
@@ -237,10 +245,19 @@ GONE_FILE = uuid.UUID("00000000-0000-0000-0000-00000000f503")
             lambda: _with_neighbour({"file_id": str(GONE_FILE)}),
             f"Scene s02: the source of its screen insert 0 ({GONE_FILE}) is gone",
         ),
-        (lambda: _with_neighbour({"clip_id": str(GONE_SHOT)}), f"Scene s02 (its screen insert 0): AI shot {GONE_SHOT} was deleted"),
-        (lambda: _with_neighbour({"take_id": str(uuid.UUID(int=0xA599))}), "Scene s02: the recording of its screen insert 0"),
+        (
+            lambda: _with_neighbour({"clip_id": str(GONE_SHOT)}),
+            f"Scene s02 (its screen insert 0): AI shot {GONE_SHOT} was deleted",
+        ),
+        (
+            lambda: _with_neighbour({"take_id": str(uuid.UUID(int=0xA599))}),
+            "Scene s02: the recording of its screen insert 0",
+        ),
         (lambda: _with_neighbour(backdrop={"clip_id": str(GONE_SHOT)}), f"Scene s02: AI shot {GONE_SHOT} was deleted"),
-        (lambda: _with_neighbour(backdrop={"file_id": str(GONE_FILE)}), f"Scene s02: the file behind it ({GONE_FILE}) is gone"),
+        (
+            lambda: _with_neighbour(backdrop={"file_id": str(GONE_FILE)}),
+            f"Scene s02: the file behind it ({GONE_FILE}) is gone",
+        ),
         (
             lambda: _with_neighbour(scene={"id": "s02", "type": "clip", "clip_id": str(GONE_SHOT)}),
             f"Scene s02: AI shot {GONE_SHOT} was deleted",
@@ -248,7 +265,9 @@ GONE_FILE = uuid.UUID("00000000-0000-0000-0000-00000000f503")
     ],
     ids=["insert-file", "insert-shot", "insert-recording", "backdrop-shot", "backdrop-file", "clip-scene"],
 )
-def test_a_neighbours_source_that_is_missing_fails_the_preview_of_the_next_scene(world, monkeypatch, tmp_path, film, reason):
+def test_a_neighbours_source_that_is_missing_fails_the_preview_of_the_next_scene(
+    world, monkeypatch, tmp_path, film, reason
+):
     """Preview scene N+1, scene N's source missing: the preview fails with the reason its own would give."""
     _probe(monkeypatch)
     world.stored[FOOTAGE_FILE] = tmp_path / "footage.mp4"
@@ -257,12 +276,16 @@ def test_a_neighbours_source_that_is_missing_fails_the_preview_of_the_next_scene
     with pytest.raises(RuntimeError, match=re.escape(reason)):
         _gathered(world, tmp_path / "next", effective)
     # The scene's own preview fails on the very same words.
-    own, own_target = render.scene_window(effective, "s02", timeline.estimate_plan(parse_video_spec(effective), {}).document)
+    own, own_target = render.scene_window(
+        effective, "s02", timeline.estimate_plan(parse_video_spec(effective), {}).document
+    )
     user = SimpleNamespace(id=uuid.uuid4(), role="user")
     (tmp_path / "own").mkdir()
     with pytest.raises(RuntimeError, match=re.escape(reason)):
         asyncio.run(
-            render._gather_media(parse_video_spec(own), user=user, template_id=None, workdir=tmp_path / "own", progress=_progress)
+            render._gather_media(
+                parse_video_spec(own), user=user, template_id=None, workdir=tmp_path / "own", progress=_progress
+            )
         )
     assert own_target == 1
 
@@ -275,7 +298,9 @@ def test_a_brand_mark_the_template_lacks_is_left_out_alike_in_both_previews(worl
     world.stored[FOOTAGE_FILE].write_bytes(b"mp4")
     effective = _with_neighbour({"asset": "logo_mark"})
     _spec, _target, as_neighbour = _gathered(world, tmp_path / "next", effective)
-    own, _own_target = render.scene_window(effective, "s02", timeline.estimate_plan(parse_video_spec(effective), {}).document)
+    own, _own_target = render.scene_window(
+        effective, "s02", timeline.estimate_plan(parse_video_spec(effective), {}).document
+    )
     (tmp_path / "own").mkdir()
     itself = asyncio.run(
         render._gather_media(

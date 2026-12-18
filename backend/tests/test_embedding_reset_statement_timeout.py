@@ -84,14 +84,10 @@ def _set_config_params(db: _FakeDB) -> dict:
 @pytest.mark.asyncio
 async def test_reset_raises_statement_timeout_before_delete(monkeypatch):
     """The timeout bump MUST be issued before the bulk embedding delete."""
-    monkeypatch.setattr(
-        config_module.settings, "embedding_reset_statement_timeout_secs", 600
-    )
+    monkeypatch.setattr(config_module.settings, "embedding_reset_statement_timeout_secs", 600)
     db = _FakeDB(deleted=7)
 
-    deleted, doc_ids = await _reset_kb_embeddings_for_new_model(
-        db, target_embedding_model="text-embedding-3-large"
-    )
+    deleted, doc_ids = await _reset_kb_embeddings_for_new_model(db, target_embedding_model="text-embedding-3-large")
 
     assert deleted == 7
     assert len(doc_ids) == 1
@@ -110,9 +106,7 @@ async def test_reset_raises_statement_timeout_before_delete(monkeypatch):
 @pytest.mark.asyncio
 async def test_reset_timeout_zero_disables_cap(monkeypatch):
     """A ``0`` setting disables the per-statement cap (Postgres = no timeout)."""
-    monkeypatch.setattr(
-        config_module.settings, "embedding_reset_statement_timeout_secs", 0
-    )
+    monkeypatch.setattr(config_module.settings, "embedding_reset_statement_timeout_secs", 0)
     db = _FakeDB(deleted=3)
 
     await _reset_kb_embeddings_for_new_model(db, target_embedding_model="m")
@@ -123,14 +117,10 @@ async def test_reset_timeout_zero_disables_cap(monkeypatch):
 @pytest.mark.asyncio
 async def test_reset_proceeds_when_timeout_bump_fails(monkeypatch):
     """If raising the cap fails, the purge still runs (best-effort)."""
-    monkeypatch.setattr(
-        config_module.settings, "embedding_reset_statement_timeout_secs", 600
-    )
+    monkeypatch.setattr(config_module.settings, "embedding_reset_statement_timeout_secs", 600)
     db = _FakeDB(deleted=5, fail_connection=True)
 
-    deleted, _ = await _reset_kb_embeddings_for_new_model(
-        db, target_embedding_model="m"
-    )
+    deleted, _ = await _reset_kb_embeddings_for_new_model(db, target_embedding_model="m")
 
     assert deleted == 5
     # No set_config recorded because connection() raised, but the delete ran.

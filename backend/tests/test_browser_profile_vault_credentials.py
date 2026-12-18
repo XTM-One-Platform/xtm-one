@@ -35,14 +35,20 @@ def _profile(**columns) -> BrowserProfile:
 
 
 def _corp(**secrets) -> FakeVault:
-    return FakeVault("corp", {"apps/demo": {"username": "demo@example.test", "password": "pw", "TOTP_k3j": _SEED, **secrets}})
+    return FakeVault(
+        "corp", {"apps/demo": {"username": "demo@example.test", "password": "pw", "TOTP_k3j": _SEED, **secrets}}
+    )
 
 
 def test_a_credential_may_be_a_vault_reference_and_a_totp_reference_is_checked_when_read():
     _use(_corp())
     profile = _profile()
     assert profiles.write_credentials(profile, username=_USERNAME_REF, password=_PASSWORD_REF, totp_secret=_TOTP_REF)
-    assert profiles.read_credentials(profile) == {"username": _USERNAME_REF, "password": _PASSWORD_REF, "totp_secret": _TOTP_REF}
+    assert profiles.read_credentials(profile) == {
+        "username": _USERNAME_REF,
+        "password": _PASSWORD_REF,
+        "totp_secret": _TOTP_REF,
+    }
     assert profiles.referenced_credentials(profile) == {"username", "password", "totp_secret"}
 
 

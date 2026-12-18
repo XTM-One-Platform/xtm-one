@@ -171,9 +171,7 @@ def test_the_endpoint_is_admin_only_and_registered():
     from app.api.v1 import assignments
 
     route = next(
-        r
-        for r in assignments.router.routes
-        if isinstance(r, APIRoute) and r.path.endswith("/runs/bulk-cancel")
+        r for r in assignments.router.routes if isinstance(r, APIRoute) and r.path.endswith("/runs/bulk-cancel")
     )
     assert route.methods == {"POST"}
     signature = inspect.signature(assignments.bulk_cancel_runs)

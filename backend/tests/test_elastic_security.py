@@ -254,9 +254,7 @@ async def test_update_case_status_fetches_version_then_patches(monkeypatch):
     )
     assert not result.is_error
     patch_call = next(c for c in recorder.calls if c["method"] == "patch")
-    assert patch_call["json"] == {
-        "cases": [{"id": "case-1", "version": "Wz1d", "status": "closed"}]
-    }
+    assert patch_call["json"] == {"cases": [{"id": "case-1", "version": "Wz1d", "status": "closed"}]}
 
 
 @pytest.mark.asyncio
@@ -292,9 +290,7 @@ async def test_list_cases_rejects_invalid_severity(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_cases_forwards_normalized_filters(monkeypatch):
     """Valid filters are normalized (strip + lowercase) and forwarded."""
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"cases": [], "total": 0}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"cases": [], "total": 0})
     result = await executor.execute_tool(
         ToolCall(
             id="c6d",
@@ -411,15 +407,14 @@ async def test_esql_query_formats_columns_and_values(monkeypatch):
     assert "WIN-01" in result.content
     call = recorder.calls[-1]
     assert call["url"].endswith("/_query")
-    assert call["json"] == {
-        "query": "FROM logs-* | STATS count = COUNT(*) BY host.name"
-    }
+    assert call["json"] == {"query": "FROM logs-* | STATS count = COUNT(*) BY host.name"}
 
 
 @pytest.mark.asyncio
 async def test_esql_query_renders_zero_and_false_values(monkeypatch):
     """A falsy-but-meaningful cell (0 / False) must render its value, not blank,
     so a COUNT of 0 is distinguishable from a null/missing cell."""
+
     def router(method, url):
         return {
             "columns": [{"name": "host.name"}, {"name": "count"}, {"name": "ok"}],
@@ -478,8 +473,6 @@ async def test_non_default_space_prefixes_kibana_path(monkeypatch):
         lambda m, u: {"hits": {"total": {"value": 0}, "hits": []}},
         token=_TOKEN_SPACE,
     )
-    result = await executor.execute_tool(
-        ToolCall(id="c12", name="list_elastic_alerts", arguments={})
-    )
+    result = await executor.execute_tool(ToolCall(id="c12", name="list_elastic_alerts", arguments={}))
     assert not result.is_error
     assert "/s/soc/api/detection_engine/signals/search" in recorder.calls[0]["url"]

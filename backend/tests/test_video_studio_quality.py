@@ -446,7 +446,9 @@ def test_a_shot_whose_model_retired_is_refused_and_made_again_only_on_a_model_na
     )
     # One model per round: its retirement is said and the model to make it with asked, never the platform's
     # live one taken in its place.
-    with pytest.raises(clips.ClipError, match=r"^The shot's model sora-2-pro can no longer make it \(.*retired.*\): name the model") as refused:
+    with pytest.raises(
+        clips.ClipError, match=r"^The shot's model sora-2-pro can no longer make it \(.*retired.*\): name the model"
+    ) as refused:
         asyncio.run(clips.restart_clip(_Session(), SimpleNamespace(id=uuid.uuid4()), shot))
     assert refused.value.about_model and shot.model == "sora-2-pro" and (None, None) not in asked
     # A model the person names is theirs to change: its retirement is said, not replaced.
@@ -455,7 +457,12 @@ def test_a_shot_whose_model_retired_is_refused_and_made_again_only_on_a_model_na
         asyncio.run(clips.restart_clip(_Session(), SimpleNamespace(id=uuid.uuid4()), shot, model="sora-2-pro"))
     # Named, a live model makes it.
     shot.status = "failed"
-    assert asyncio.run(clips.restart_clip(_Session(), SimpleNamespace(id=uuid.uuid4()), shot, model="veo-3.1-generate-preview")).label == "Gemini"
+    assert (
+        asyncio.run(
+            clips.restart_clip(_Session(), SimpleNamespace(id=uuid.uuid4()), shot, model="veo-3.1-generate-preview")
+        ).label
+        == "Gemini"
+    )
     assert shot.model == "veo-3.1-generate-preview"
 
 
@@ -466,8 +473,7 @@ def test_the_watermark_waits_for_the_content_and_leaves_the_cards_to_the_brand()
     # A motion scene drawing a brand mark carries the brand like a card does.
     assert (
         "const brandsItself = (sc) => sc.type === 'title' || sc.type === 'outro' || (sc.type === 'statement' && !!sc.show_logo)\n"
-        "  || (sc.type === 'motion' && !!sc.brands);"
-        in js
+        "  || (sc.type === 'motion' && !!sc.brands);" in js
     )
     assert "wm.style.opacity = String(0.88 * watermarkAlpha(T));" in js
 

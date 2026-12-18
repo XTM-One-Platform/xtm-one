@@ -130,9 +130,7 @@ async def sweep_identity(redis, identity: str, *, migrate: bool = True) -> dict[
         user_id = safe_uuid(identity)
         if not (migrate and legacy.strip() and user_id is not None):
             return counts
-        if not await redis.set(
-            _SPLIT_ATTEMPT_KEY.format(identity=identity), "1", nx=True, ex=_SPLIT_RETRY_SECS
-        ):
+        if not await redis.set(_SPLIT_ATTEMPT_KEY.format(identity=identity), "1", nx=True, ex=_SPLIT_RETRY_SECS):
             return counts
         counts["offered"] = 1
         if await _migrate(identity, user_id):
@@ -192,11 +190,7 @@ async def _recent_agents(db, user_id: uuid.UUID) -> list[tuple[str, str]]:
             AssignmentRun.created_at >= since,
         ),
     ).subquery()
-    latest = (
-        select(worked.c.agent_id, func.max(worked.c.at).label("at"))
-        .group_by(worked.c.agent_id)
-        .subquery()
-    )
+    latest = select(worked.c.agent_id, func.max(worked.c.at).label("at")).group_by(worked.c.agent_id).subquery()
     rows = await db.execute(
         select(Agent.id, Agent.name)
         .join(latest, latest.c.agent_id == Agent.id)

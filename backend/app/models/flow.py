@@ -59,9 +59,7 @@ class Flow(Base):
 
     __tablename__ = "flows"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -73,9 +71,7 @@ class Flow(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
     # draft | active | archived — see FLOW_STATUSES.
-    status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default=FLOW_STATUS_DRAFT, index=True
-    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default=FLOW_STATUS_DRAFT, index=True)
 
     # The canvas document: {"nodes": [...], "edges": [...], "viewport": {...}}.
     # Validated by app.services.flow_graph.validate_graph before every write.
@@ -106,19 +102,13 @@ class Flow(Base):
     health_enrolled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Platform Health content opt-in (dev-docs/platform-health.md 1.2),
     # carried from the former improvement opt-in by migration h118health01.
-    health_content_opt_in: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
-    )
+    health_content_opt_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     # Group sharing: list of Group UUIDs this entity is shared with, plus the
     # per-group read/write map every other three-tier entity carries (the
     # shared helpers in api/v1/helpers.py read and clear both).
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Per-user sharing + company-managed narrowing. Same shape as the
     # group columns above, keyed by User UUID; see ``app.models.agent`` for the
@@ -128,19 +118,11 @@ class Flow(Base):
     # shared entity without them raises ``AttributeError`` at query-build time
     # on the non-admin branch — which is how every flow endpoint 500ed for
     # non-admin users once the builder shipped unflagged.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -150,9 +132,7 @@ class Flow(Base):
     # ── Phase 2: execution ──────────────────────────────────────────────────
     # Cron cursor for `trigger.schedule`: stamped by the scheduler sweep
     # *before* firing (same overlap-safe order as Assignment.last_triggered_at).
-    last_triggered_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Shared secret for `trigger.webhook` deliveries, minted on activation
     # when the graph carries a webhook trigger.  Verified the same way as
     # assignment webhooks (HMAC or bearer); never serialized in list payloads.
@@ -168,9 +148,7 @@ class FlowVersion(Base):
         CheckConstraint("version_number > 0", name="ck_flow_versions_version_positive"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     flow_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("flows.id", ondelete="CASCADE"),

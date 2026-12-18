@@ -393,9 +393,7 @@ SECURITY_OPTIONS: Mapping[str, SecurityOption] = MappingProxyType(
                 "Require verified integration notifications",
             ),
             SecurityOption("public_widget_strict_rendering", "bool", "web", "Strict widget rendering"),
-            SecurityOption(
-                "prompt_guard_block_public_widget", "bool", "agents", "Prompt guards block widget messages"
-            ),
+            SecurityOption("prompt_guard_block_public_widget", "bool", "agents", "Prompt guards block widget messages"),
             SecurityOption(
                 "prompt_guard_block_general_assistant",
                 "bool",
@@ -461,9 +459,7 @@ SECURITY_OPTIONS: Mapping[str, SecurityOption] = MappingProxyType(
             SecurityOption(
                 "custom_tool_extra_allowed_modules", "modules", "tools", "Custom tools: re-enabled Python modules"
             ),
-            SecurityOption(
-                "custom_tool_node_permission", "bool", "tools", "Node.js permission model for custom tools"
-            ),
+            SecurityOption("custom_tool_node_permission", "bool", "tools", "Node.js permission model for custom tools"),
         )
     }
 )

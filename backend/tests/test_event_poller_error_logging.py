@@ -84,9 +84,7 @@ async def test_event_poll_error_log_includes_exception_type(caplog):
     assert triggered == 0
 
     matching = [
-        record
-        for record in caplog.records
-        if assignment_id in record.getMessage() and record.levelname == "WARNING"
+        record for record in caplog.records if assignment_id in record.getMessage() and record.levelname == "WARNING"
     ]
     assert matching, (
         "expected a 'Event poll error' warning for the failing assignment, "
@@ -94,8 +92,7 @@ async def test_event_poll_error_log_includes_exception_type(caplog):
     )
     for record in matching:
         assert "ValueError" in record.getMessage(), (
-            f"Warning log message must include exception class name via repr, "
-            f"got: {record.getMessage()!r}"
+            f"Warning log message must include exception class name via repr, got: {record.getMessage()!r}"
         )
         assert record.exc_info, "warning must carry exc_info for the traceback"
 

@@ -236,9 +236,7 @@ def _messages(prompt: str, system: str = "") -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Mistral AI direct-query tools. ``token`` is the Mistral API key."""
     api_key = (token or "").strip()
 
@@ -265,9 +263,7 @@ def build_tools(
         temp = _clamp_temperature(temperature)
         if temp is not None:
             payload["temperature"] = temp
-        data, err = await _request(
-            api_key, "post", "/chat/completions", "query the model", json=payload
-        )
+        data, err = await _request(api_key, "post", "/chat/completions", "query the model", json=payload)
         if err:
             return err
         return _format_chat_response(data)
@@ -279,16 +275,14 @@ def build_tools(
 
         def _fmt(m: dict) -> str:
             caps = m.get("capabilities") or {}
-            tags = [
-                name
-                for name, key in (("vision", "vision"), ("tools", "function_calling"))
-                if caps.get(key)
-            ]
+            tags = [name for name, key in (("vision", "vision"), ("tools", "function_calling")) if caps.get(key)]
             suffix = f" [{', '.join(tags)}]" if tags else ""
             return f"- {m.get('id', '?')}{suffix}"
 
         return format_entity_list(
-            data.get("data") or [], _fmt, noun="Mistral model",
+            data.get("data") or [],
+            _fmt,
+            noun="Mistral model",
             empty_msg="No Mistral models available for this API key.",
         )
 
@@ -314,9 +308,7 @@ def build_tools(
             "max_tokens": _DEFAULT_MAX_TOKENS,
             "temperature": 0,
         }
-        data, err = await _request(
-            api_key, "post", "/chat/completions", "evaluate content", json=payload
-        )
+        data, err = await _request(api_key, "post", "/chat/completions", "evaluate content", json=payload)
         if err:
             return err
         return _format_chat_response(data)
@@ -358,9 +350,7 @@ def build_tools(
         async with egress_client(timeout=_TIMEOUT) as client:
             results = await asyncio.gather(*[_one(client, m) for m in model_list])
         blocks = [f"### {model_id}\n{answer}" for model_id, answer in results]
-        return f"Compared {len(results)} Mistral models on the same prompt:\n\n" + "\n\n".join(
-            blocks
-        )
+        return f"Compared {len(results)} Mistral models on the same prompt:\n\n" + "\n\n".join(blocks)
 
     async def query_mistral_web_search(
         query: str = "",
@@ -375,9 +365,7 @@ def build_tools(
             "tools": [{"type": "web_search"}],
             "max_tokens": _clamp_int(max_tokens, _DEFAULT_MAX_TOKENS, 1, _MAX_OUTPUT_TOKENS_CAP),
         }
-        data, err = await _request(
-            api_key, "post", "/chat/completions", "run a web-grounded query", json=payload
-        )
+        data, err = await _request(api_key, "post", "/chat/completions", "run a web-grounded query", json=payload)
         if err:
             return err
         return _format_web_search_response(data)

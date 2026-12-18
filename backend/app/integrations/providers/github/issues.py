@@ -120,10 +120,7 @@ async def _resolve_issue_type(
     """
     repo = f"{owner}/{name}"
     wanted = issue_type.strip()
-    query = (
-        "query($o:String!,$n:String!){repository(owner:$o,name:$n){"
-        "issueTypes(first:50){nodes{name isEnabled}}}}"
-    )
+    query = "query($o:String!,$n:String!){repository(owner:$o,name:$n){issueTypes(first:50){nodes{name isEnabled}}}}"
     resp, err = await _common.safe_request(
         client,
         "post",
@@ -155,7 +152,10 @@ async def _resolve_issue_type(
         if n.lower() == wanted.lower():
             return n, None
     available = ", ".join(names) or "none"
-    return None, f"Error: unknown issue type {wanted!r} for {repo}. Available issue types: {available}. Nothing was written."
+    return (
+        None,
+        f"Error: unknown issue type {wanted!r} for {repo}. Available issue types: {available}. Nothing was written.",
+    )
 
 
 def _type_suffix(issue: dict[str, Any]) -> str:
@@ -234,9 +234,9 @@ def register(
             scoped = _common.active_repo_scope() is not None
             if scoped:
                 items = [
-                    i for i in items
-                    if isinstance(i, dict)
-                    and _common.in_repo_scope(_common.repo_from_api_url(i.get("repository_url")))
+                    i
+                    for i in items
+                    if isinstance(i, dict) and _common.in_repo_scope(_common.repo_from_api_url(i.get("repository_url")))
                 ]
             if not items:
                 if page == 1:
@@ -920,8 +920,10 @@ def register(
             labels = resp.json()
             return _common.format_entity_list(
                 labels,
-                lambda lb: f"{lb.get('name')} (#{lb.get('color', '')})"
-                + (f" — {lb.get('description')}" if lb.get("description") else ""),
+                lambda lb: (
+                    f"{lb.get('name')} (#{lb.get('color', '')})"
+                    + (f" — {lb.get('description')}" if lb.get("description") else "")
+                ),
                 noun="label",
                 empty_msg=f"No labels found in {repo}.",
             )
@@ -954,7 +956,13 @@ def register(
                 if description:
                     payload["description"] = description
                 _resp, err = await _common.safe_request(
-                    client, "post", base, _PROVIDER, f"create label {name}", headers=_json_headers(headers), json=payload
+                    client,
+                    "post",
+                    base,
+                    _PROVIDER,
+                    f"create label {name}",
+                    headers=_json_headers(headers),
+                    json=payload,
                 )
                 if err:
                     return err
@@ -1035,9 +1043,7 @@ def register(
                 desc = (m.get("description") or "").strip().replace("\n", " ")
                 desc_str = f"\n   {desc[:120]}" if desc else ""
                 url = m.get("html_url", "")
-                lines.append(
-                    f"#{m['number']} {m['title']} [{m['state']}] ({progress}{due_str}) — {url}{desc_str}"
-                )
+                lines.append(f"#{m['number']} {m['title']} [{m['state']}] ({progress}{due_str}) — {url}{desc_str}")
             return f"Milestones in {repo} ({len(milestones)}):\n" + "\n".join(lines)
 
     async def manage_github_milestone(
@@ -1071,7 +1077,13 @@ def register(
                 if due_on:
                     payload["due_on"] = due_on
                 resp, err = await _common.safe_request(
-                    client, "post", base, _PROVIDER, f"create milestone in {repo}", headers=_json_headers(headers), json=payload
+                    client,
+                    "post",
+                    base,
+                    _PROVIDER,
+                    f"create milestone in {repo}",
+                    headers=_json_headers(headers),
+                    json=payload,
                 )
                 if err:
                     return err
@@ -1093,7 +1105,13 @@ def register(
                 if not payload:
                     return "No fields to update. Provide title, state, description, or due_on."
                 resp, err = await _common.safe_request(
-                    client, "patch", f"{base}/{num}", _PROVIDER, f"update milestone #{num}", headers=_json_headers(headers), json=payload
+                    client,
+                    "patch",
+                    f"{base}/{num}",
+                    _PROVIDER,
+                    f"update milestone #{num}",
+                    headers=_json_headers(headers),
+                    json=payload,
                 )
                 if err:
                     return err
@@ -1128,14 +1146,13 @@ def register(
             if _common.active_repo_scope() is not None and isinstance(subs, list):
                 # A sub-issue may live in another repository.
                 subs = [
-                    s for s in subs
-                    if isinstance(s, dict)
-                    and _common.in_repo_scope(_common.repo_from_api_url(s.get("repository_url")))
+                    s
+                    for s in subs
+                    if isinstance(s, dict) and _common.in_repo_scope(_common.repo_from_api_url(s.get("repository_url")))
                 ]
             return _common.format_entity_list(
                 subs,
-                lambda s: f"#{s.get('number')} {s.get('title')} [{s.get('state')}]"
-                + _label_str(s.get("labels", [])),
+                lambda s: f"#{s.get('number')} {s.get('title')} [{s.get('state')}]" + _label_str(s.get("labels", [])),
                 noun="sub-issue",
                 empty_msg=f"Issue #{issue_number} in {repo} has no sub-issues.",
             )
@@ -1171,9 +1188,13 @@ def register(
                 if replace_parent:
                     payload["replace_parent"] = True
                 _resp, err = await _common.safe_request(
-                    client, "post", f"{base}/sub_issues", _PROVIDER,
+                    client,
+                    "post",
+                    f"{base}/sub_issues",
+                    _PROVIDER,
                     f"add sub-issue #{sub_issue_number} to #{parent_number}",
-                    headers=_json_headers(headers), json=payload,
+                    headers=_json_headers(headers),
+                    json=payload,
                 )
                 if err:
                     return err
@@ -1181,9 +1202,13 @@ def register(
                 return f"Added #{sub_issue_number} as a sub-issue of #{parent_number} in {owner}/{name}."
             if action == "remove":
                 _resp, err = await _common.safe_request(
-                    client, "delete", f"{base}/sub_issue", _PROVIDER,
+                    client,
+                    "delete",
+                    f"{base}/sub_issue",
+                    _PROVIDER,
                     f"remove sub-issue #{sub_issue_number} from #{parent_number}",
-                    headers=_json_headers(headers), json={"sub_issue_id": sub_id},
+                    headers=_json_headers(headers),
+                    json={"sub_issue_id": sub_id},
                 )
                 if err:
                     return err
@@ -1204,9 +1229,13 @@ def register(
                 else:
                     return "Error: reprioritize needs after_number or before_number."
                 _resp, err = await _common.safe_request(
-                    client, "patch", f"{base}/sub_issues/priority", _PROVIDER,
+                    client,
+                    "patch",
+                    f"{base}/sub_issues/priority",
+                    _PROVIDER,
                     f"reprioritize sub-issue #{sub_issue_number}",
-                    headers=_json_headers(headers), json=payload,
+                    headers=_json_headers(headers),
+                    json=payload,
                 )
                 if err:
                     return err
@@ -1230,7 +1259,13 @@ def register(
                 if lock_reason in ("off-topic", "too heated", "resolved", "spam"):
                     payload["lock_reason"] = lock_reason
                 _resp, err = await _common.safe_request(
-                    client, "put", url, _PROVIDER, f"lock #{number} in {repo}", headers=_json_headers(headers), json=payload
+                    client,
+                    "put",
+                    url,
+                    _PROVIDER,
+                    f"lock #{number} in {repo}",
+                    headers=_json_headers(headers),
+                    json=payload,
                 )
                 if err:
                     return err

@@ -51,20 +51,13 @@ def _install_fake_pypdf(monkeypatch) -> None:
             data = stream.read()
             match = re.search(rb"pages=(\d+)", data)
             count = int(match.group(1)) if match else 1
-            self.pages = [
-                SimpleNamespace(extract_text=lambda: "extracted page text")
-                for _ in range(count)
-            ]
+            self.pages = [SimpleNamespace(extract_text=lambda: "extracted page text") for _ in range(count)]
 
-    monkeypatch.setitem(
-        sys.modules, "pypdf", SimpleNamespace(PdfReader=_FakePdfReader)
-    )
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=_FakePdfReader))
 
 
 def _pdf(name: str, pages: int, *, salt: str = "") -> FileRef:
-    return FileRef.from_bytes(
-        f"%PDF-1.4 pages={pages} {salt}".encode(), name, "application/pdf"
-    )
+    return FileRef.from_bytes(f"%PDF-1.4 pages={pages} {salt}".encode(), name, "application/pdf")
 
 
 def _png(name: str, payload: bytes = b"\x89PNG fake") -> FileRef:
@@ -310,15 +303,11 @@ async def test_duplicate_stubs_are_charged_to_the_budget():
     assert probe.deduplicated == ["x.txt"] and probe.omitted == []
 
     # Room for x and y, not for the stub as well (the budget is half the window).
-    plan = await resolve_payload_files(
-        messages, "openai", context_window=2 * (x_tokens + y_tokens + 1)
-    )
+    plan = await resolve_payload_files(messages, "openai", context_window=2 * (x_tokens + y_tokens + 1))
     assert plan.omitted == ["y.txt"]
 
     # Charge the stub in and y fits again.
-    plan = await resolve_payload_files(
-        messages, "openai", context_window=2 * (x_tokens + stub_tokens + y_tokens)
-    )
+    plan = await resolve_payload_files(messages, "openai", context_window=2 * (x_tokens + stub_tokens + y_tokens))
     assert plan.omitted == []
     assert "consectetur" in plan.get(0, 0).text
 
@@ -467,9 +456,7 @@ async def test_anthropic_costs_native_pdfs_by_page_in_the_overflow_check(monkeyp
 
     _install_fake_pypdf(monkeypatch)
     messages = [_user("read this", _pdf("book.pdf", 400))]
-    _system, conversation = await provider._prepare_request(
-        messages, None, provider.default_model
-    )
+    _system, conversation = await provider._prepare_request(messages, None, provider.default_model)
     # Degraded to text rather than refused: the turn goes through.
     assert [b["type"] for b in conversation[0]["content"]] == ["text", "text"]
 
@@ -487,9 +474,7 @@ async def test_gemini_builder_without_a_plan_builds_one(monkeypatch):
     _install_fake_pypdf(monkeypatch)
     provider = GeminiProvider(api_key="test-key")
 
-    _system, contents = await provider._build_gemini_contents(
-        _re_attached_pdf_messages()
-    )
+    _system, contents = await provider._build_gemini_contents(_re_attached_pdf_messages())
 
     first_parts, last_parts = contents[0].parts, contents[-1].parts
     assert all(p.text for p in first_parts)
@@ -502,9 +487,7 @@ async def test_bedrock_builder_without_a_plan_builds_one(monkeypatch):
     _install_fake_pypdf(monkeypatch)
     provider = BedrockProvider(api_key="AKIA||secret||us-east-1")
 
-    _system, converse = await provider._build_converse_messages(
-        _re_attached_pdf_messages()
-    )
+    _system, converse = await provider._build_converse_messages(_re_attached_pdf_messages())
 
     first_blocks, last_blocks = converse[0]["content"], converse[-1]["content"]
     assert all("text" in b for b in first_blocks)
@@ -524,9 +507,7 @@ async def test_openai_shaped_builders_budget_older_attachments(monkeypatch):
         _user("b", _pdf("b.pdf", 1000, salt="b")),
     ]
 
-    budgeted = await build_openai_messages_async(
-        messages, "openai_compat", context_window=10_000
-    )
+    budgeted = await build_openai_messages_async(messages, "openai_compat", context_window=10_000)
     assert "attached earlier in this conversation" in budgeted[0]["content"]
     assert "extracted page text" not in budgeted[0]["content"]
     assert "extracted page text" in budgeted[1]["content"]

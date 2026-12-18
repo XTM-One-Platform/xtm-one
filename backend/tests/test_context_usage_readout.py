@@ -75,9 +75,7 @@ class _PerModelWindowLLM(_LoopStubLLM):
     context_windows = {"big-model": 1_000_000}
 
 
-async def _run_and_collect(
-    llm, messages, tools=None, max_iterations=1, **kwargs
-) -> list[dict]:
+async def _run_and_collect(llm, messages, tools=None, max_iterations=1, **kwargs) -> list[dict]:
     """Run one turn and return every event it emitted.
 
     ``max_iterations`` is a parameter because the loop's wind-down strips tools
@@ -109,9 +107,7 @@ def _thinking_events(events: list[dict]) -> list[dict]:
 async def test_thinking_event_carries_context_occupancy():
     """Every iteration tick reports how full the window is."""
     content = "x" * 900
-    events = await _run_and_collect(
-        _LoopStubLLM(), [ChatMessage(role="user", content=content)]
-    )
+    events = await _run_and_collect(_LoopStubLLM(), [ChatMessage(role="user", content=content)])
 
     thinking = _thinking_events(events)
     assert thinking, "the loop must still emit its iteration tick"
@@ -213,10 +209,7 @@ async def test_the_level_ignores_the_tool_schemas_the_gate_does_not_measure():
     ratio of the readout."""
     from app.tools.base import ToolDefinition
 
-    tools = [
-        ToolDefinition(name=f"mcp_thing_{i}", description="d" * 9_000, source="mcp:acme")
-        for i in range(2)
-    ]
+    tools = [ToolDefinition(name=f"mcp_thing_{i}", description="d" * 9_000, source="mcp:acme") for i in range(2)]
     events = await _run_and_collect(
         _LoopStubLLM(),
         [ChatMessage(role="user", content="question")],
@@ -251,9 +244,7 @@ async def test_the_level_warns_before_the_conversation_reaches_the_compaction_tr
 async def test_the_level_says_so_once_the_emergency_prune_cut_the_run():
     """One message past 95% of the window: compaction has no older turn to
     summarize, so only the emergency prune makes it fit."""
-    events = await _run_and_collect(
-        _LoopStubLLM(), [ChatMessage(role="user", content="x" * 40_000)]
-    )
+    events = await _run_and_collect(_LoopStubLLM(), [ChatMessage(role="user", content="x" * 40_000)])
 
     assert _thinking_events(events)[0]["context_level"] == "overflowed"
 
@@ -451,12 +442,7 @@ def test_unknown_model_falls_back_to_the_provider_default():
 @pytest.mark.parametrize("provider_default", [None, 0, -1])
 def test_window_is_always_positive(provider_default):
     """Every consumer divides by this, so it can never be 0 or None."""
-    assert (
-        resolve_effective_context_window(
-            model=None, overrides=None, provider_default=provider_default
-        )
-        == 128_000
-    )
+    assert resolve_effective_context_window(model=None, overrides=None, provider_default=provider_default) == 128_000
 
 
 def test_context_usage_read_from_thinking_event():
@@ -479,9 +465,7 @@ def test_context_usage_survives_a_missing_or_malformed_breakdown():
 
     assert context_usage_from_event(base) == ContextUsage(84_000, 200_000)
     for bad in ("nope", [], {"conversation": "lots"}, {"conversation": 0}, {"conversation": True}, {}):
-        assert context_usage_from_event({**base, "context_breakdown": bad}) == ContextUsage(
-            84_000, 200_000
-        )
+        assert context_usage_from_event({**base, "context_breakdown": bad}) == ContextUsage(84_000, 200_000)
 
 
 def test_context_usage_keeps_only_a_level_the_loop_publishes():
@@ -492,9 +476,7 @@ def test_context_usage_keeps_only_a_level_the_loop_publishes():
     for level in CONTEXT_LEVELS:
         assert context_usage_from_event({**base, "context_level": level}).level == level
     for bad in ("compacting", "", None, 1, True, ["normal"]):
-        assert context_usage_from_event({**base, "context_level": bad}) == ContextUsage(
-            84_000, 200_000
-        )
+        assert context_usage_from_event({**base, "context_level": bad}) == ContextUsage(84_000, 200_000)
 
 
 def test_context_usage_rejects_a_partially_valid_breakdown():
@@ -519,9 +501,7 @@ def test_context_usage_rejects_a_partially_valid_breakdown():
 
     # The whole thing, intact, still passes.
     intact = {"conversation": 80_000, "system": 4_000}
-    assert context_usage_from_event(
-        {**base, "context_breakdown": intact}
-    ) == ContextUsage(84_000, 200_000, intact)
+    assert context_usage_from_event({**base, "context_breakdown": intact}) == ContextUsage(84_000, 200_000, intact)
 
 
 def test_tool_definition_chars_memoizes_per_run():

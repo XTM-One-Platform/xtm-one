@@ -209,9 +209,7 @@ async def test_the_fanout_skips_a_held_catch_up_but_keeps_mains_window_for_the_r
 
     triggered = {call.kwargs["triggered_by_user_id"] for call in trigger.await_args_list}
     expected = {owner.id, users["paused"].id, users["delayed"].id, users["fresh"].id}
-    assert triggered == expected, {
-        label: user.id in triggered for label, user in {**users, "owner": owner}.items()
-    }
+    assert triggered == expected, {label: user.id in triggered for label, user in {**users, "owner": owner}.items()}
     assert fanned == len(expected)
 
 
@@ -333,9 +331,7 @@ async def test_a_linked_run_that_cannot_be_marked_never_costs_the_task_its_marke
             await blocker.execute(text("LOCK TABLE assignment_runs IN ACCESS EXCLUSIVE MODE"))
             async with sessions() as db:
                 await db.execute(text("SET LOCAL lock_timeout = '200ms'"))
-                row = (
-                    await db.execute(select(SubAgentTask).where(SubAgentTask.id == task.id))
-                ).scalar_one()
+                row = (await db.execute(select(SubAgentTask).where(SubAgentTask.id == task.id))).scalar_one()
                 row.metadata_json = ai_hold.with_hold_marker(row.metadata_json, REFUSAL)
                 await sub_agent._mark_run_held(db, str(run.id), REFUSAL)
                 await db.commit()

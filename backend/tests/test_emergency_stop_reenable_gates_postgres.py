@@ -35,9 +35,7 @@ async def test_the_power_toggle_refuses_an_emergency_stopped_assignment():
         user, assignment_id = await _seed(sessionmaker, **_STOPPED)
 
         with pytest.raises(HTTPException) as refused:
-            await _put(
-                sessionmaker, user, assignment_id, {"enabled": True, "name": "Renamed"}
-            )
+            await _put(sessionmaker, user, assignment_id, {"enabled": True, "name": "Renamed"})
 
         assert refused.value.status_code == 409
         assert refused.value.detail["code"] == "emergency_stop"

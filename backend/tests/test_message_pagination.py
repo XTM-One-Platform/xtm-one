@@ -171,9 +171,7 @@ def _conv_and_user():
 async def test_get_messages_without_cursor_returns_latest_page():
     conv, user = _conv_and_user()
     # DB returns newest-first rows including the +1 sentinel.
-    rows_desc = [
-        _make_row(s, conversation_id=conv.id) for s in (5, 4, 3)
-    ]
+    rows_desc = [_make_row(s, conversation_id=conv.id) for s in (5, 4, 3)]
     db = FakeDB(
         [
             FakeResult(scalar=conv),  # conversation lookup
@@ -182,9 +180,7 @@ async def test_get_messages_without_cursor_returns_latest_page():
         ]
     )
 
-    response = await get_conversation_messages(
-        str(conv.id), before=None, limit=2, user=user, db=db
-    )
+    response = await get_conversation_messages(str(conv.id), before=None, limit=2, user=user, db=db)
 
     assert response.has_more is True
     assert [m.sequence for m in response.messages] == [4, 5]
@@ -209,9 +205,7 @@ async def test_get_messages_with_cursor_applies_strictly_older_filter():
         ]
     )
 
-    response = await get_conversation_messages(
-        str(conv.id), before=str(anchor.id), limit=50, user=user, db=db
-    )
+    response = await get_conversation_messages(str(conv.id), before=str(anchor.id), limit=50, user=user, db=db)
 
     assert response.has_more is False
     assert [m.sequence for m in response.messages] == [8, 9]
@@ -231,12 +225,8 @@ async def test_get_messages_orders_equal_sequence_rows_by_tiebreakers():
     id_low = uuid.UUID(int=1)
     id_high = uuid.UUID(int=2)
     oldest = _make_row(0, created_at=t0, conversation_id=conv.id)
-    mid = _make_row(
-        0, created_at=t0 + timedelta(seconds=1), msg_id=id_low, conversation_id=conv.id
-    )
-    newest = _make_row(
-        0, created_at=t0 + timedelta(seconds=1), msg_id=id_high, conversation_id=conv.id
-    )
+    mid = _make_row(0, created_at=t0 + timedelta(seconds=1), msg_id=id_low, conversation_id=conv.id)
+    newest = _make_row(0, created_at=t0 + timedelta(seconds=1), msg_id=id_high, conversation_id=conv.id)
     db = FakeDB(
         [
             FakeResult(scalar=conv),
@@ -245,9 +235,7 @@ async def test_get_messages_orders_equal_sequence_rows_by_tiebreakers():
         ]
     )
 
-    response = await get_conversation_messages(
-        str(conv.id), before=None, limit=10, user=user, db=db
-    )
+    response = await get_conversation_messages(str(conv.id), before=None, limit=10, user=user, db=db)
 
     assert [m.id for m in response.messages] == [
         str(oldest.id),
@@ -262,9 +250,7 @@ async def test_get_messages_conversation_not_found():
     db = FakeDB([FakeResult(scalar=None)])
 
     with pytest.raises(HTTPException) as exc_info:
-        await get_conversation_messages(
-            str(uuid.uuid4()), before=None, limit=50, user=user, db=db
-        )
+        await get_conversation_messages(str(uuid.uuid4()), before=None, limit=50, user=user, db=db)
 
     assert exc_info.value.status_code == 404
 
@@ -280,9 +266,7 @@ async def test_get_messages_cursor_not_in_conversation_is_404():
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        await get_conversation_messages(
-            str(conv.id), before=str(uuid.uuid4()), limit=50, user=user, db=db
-        )
+        await get_conversation_messages(str(conv.id), before=str(uuid.uuid4()), limit=50, user=user, db=db)
 
     assert exc_info.value.status_code == 404
     assert "Cursor message" in exc_info.value.detail
@@ -294,9 +278,7 @@ async def test_get_messages_invalid_cursor_is_422():
     db = FakeDB([FakeResult(scalar=conv)])
 
     with pytest.raises(HTTPException) as exc_info:
-        await get_conversation_messages(
-            str(conv.id), before="not-a-uuid", limit=50, user=user, db=db
-        )
+        await get_conversation_messages(str(conv.id), before="not-a-uuid", limit=50, user=user, db=db)
 
     assert exc_info.value.status_code == 422
 

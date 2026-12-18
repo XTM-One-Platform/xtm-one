@@ -60,7 +60,9 @@ def total_frames(document: dict) -> int:
     """The frames a planned *document* encodes: its ``frames``, else its duration's, else its last scene's end's."""
     fps = max(float(document.get("fps") or 30.0), 1.0)
     ends = [float(scene.get("end") or 0.0) for scene in document.get("scenes") or [] if isinstance(scene, dict)]
-    return int(document.get("frames") or 0) or math.ceil(float(document.get("duration") or max(ends, default=0.0)) * fps)
+    return int(document.get("frames") or 0) or math.ceil(
+        float(document.get("duration") or max(ends, default=0.0)) * fps
+    )
 
 
 def cut_times(document: dict) -> tuple[float, ...]:

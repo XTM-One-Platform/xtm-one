@@ -69,9 +69,7 @@ def _build(monkeypatch, persisted: list[dict]):
             source=kwargs["source"],
         )
 
-    monkeypatch.setattr(
-        "app.services.builtin_tools._persist_generated_file", _fake_persist
-    )
+    monkeypatch.setattr("app.services.builtin_tools._persist_generated_file", _fake_persist)
     defs, executor = build_generate_file_tool(
         db=None,
         user_id=str(uuid.uuid4()),
@@ -81,9 +79,7 @@ def _build(monkeypatch, persisted: list[dict]):
 
 
 async def _call(executor, name: str, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=f"call-{name}", name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=f"call-{name}", name=name, arguments=arguments))
 
 
 # ── Pure helpers ──────────────────────────────────────────────────────────
@@ -183,9 +179,7 @@ def test_apply_text_edits_refuses_ambiguous_snippet_unless_replace_all():
     assert "occurs 3 times" in str(exc.value)
     assert "replace_all" in str(exc.value)
 
-    new_text, account = media.apply_text_edits(
-        HTML, [{"find": "<p>", "replace": "<p class=x>", "replace_all": True}]
-    )
+    new_text, account = media.apply_text_edits(HTML, [{"find": "<p>", "replace": "<p class=x>", "replace_all": True}])
     assert new_text.count("<p class=x>") == 3
     assert "replaced 3 occurrences" in account[0]
 
@@ -396,9 +390,7 @@ async def test_read_file_content_windows_large_files(monkeypatch):
     assert text[:1_000] in first.content
     assert text[1_000:1_100] not in first.content
 
-    second = await _call(
-        executor, "read_file_content", file_id=ref.file_id, offset=1_000, max_chars=1_000
-    )
+    second = await _call(executor, "read_file_content", file_id=ref.file_id, offset=1_000, max_chars=1_000)
     assert f"characters 1000-2000 of {len(text)}" in second.content
     assert text[1_000:2_000] in second.content
 
@@ -460,11 +452,16 @@ async def test_the_windows_of_one_file_are_capped_per_turn(monkeypatch):
     assert "this was the last window this turn allows for this file" in third.content
     assert f"(mounted at {mount})" in third.content
     assert fourth.is_error is True
-    assert fourth.content.startswith("Error: window budget for this file exhausted this turn, 3 of 3 served ('big.txt', ")
+    assert fourth.content.startswith(
+        "Error: window budget for this file exhausted this turn, 3 of 3 served ('big.txt', "
+    )
     assert f"The file is still attached (file_id={ref.file_id})" in fourth.content
     assert "no file" not in fourth.content
     assert "Answer from what you have and say what you could not read" in fourth.content
-    assert f"use code_interpreter to process the whole file (every row, counts, sums), where it is mounted at {mount}." in fourth.content
+    assert (
+        f"use code_interpreter to process the whole file (every row, counts, sums), where it is mounted at {mount}."
+        in fourth.content
+    )
     assert "mode=" not in fourth.content, "a plain text file has no rendered view to offer"
     assert ctx.read_window_count(ref.file_id, "source") == 3
 
@@ -526,7 +523,9 @@ async def test_the_rendered_view_is_counted_apart_and_the_refusal_offers_it(monk
     assert ctx.read_window_count(html.file_id, "extract_structured") == 1
 
     assert (await _call(executor, "read_file_content", file_id=plain.file_id, max_chars=10)).is_error is False
-    same_view = await _call(executor, "read_file_content", file_id=plain.file_id, mode="extract_structured", max_chars=10)
+    same_view = await _call(
+        executor, "read_file_content", file_id=plain.file_id, mode="extract_structured", max_chars=10
+    )
     assert same_view.is_error is True, "no rendering: the same source view, the same allowance"
     assert ctx.read_window_count(plain.file_id, "extract_structured") == 0
 
@@ -552,7 +551,10 @@ async def test_parallel_reads_of_one_file_are_admitted_race_free(monkeypatch):
 
     monkeypatch.setattr(FileContext, "read_bytes", _slow)
     results = await asyncio.gather(
-        *[_call(executor, "read_file_content", file_id=ref.file_id, offset=i * 1_000, max_chars=1_000) for i in range(6)]
+        *[
+            _call(executor, "read_file_content", file_id=ref.file_id, offset=i * 1_000, max_chars=1_000)
+            for i in range(6)
+        ]
     )
     assert sum(1 for r in results if not r.is_error) == 2
     assert sum(1 for r in results if r.is_error and "window budget for this file exhausted" in r.content) == 4
@@ -1162,7 +1164,7 @@ def test_available_files_blocks_show_the_notes():
     assert "notes=\"Blue 'square' on white\"" in section
     assert section.count("notes=") == 1
     listing = list_available_files(ctx)
-    assert "- notes: Blue \"square\" on white" in listing
+    assert '- notes: Blue "square" on white' in listing
     assert "b.png" in listing and listing.count("notes:") == 1
 
 
@@ -1495,9 +1497,7 @@ async def test_edit_file_content_keeps_a_working_file_a_working_file(monkeypatch
     assert result.is_error is False, result.content
     assert persisted[-1]["source"] == "agent_working"
 
-    result = await _call(
-        executor, "edit_file_content", file_id=mcp.file_id, edits=[{"find": "1,2", "replace": "1,3"}]
-    )
+    result = await _call(executor, "edit_file_content", file_id=mcp.file_id, edits=[{"find": "1,2", "replace": "1,3"}])
     assert result.is_error is False, result.content
     assert persisted[-1]["source"] == "agent_download"
 
@@ -1535,8 +1535,10 @@ async def test_edit_file_content_refuses_absent_snippet_and_writes_nothing(monke
         executor,
         "edit_file_content",
         file_id=ref.file_id,
-        edits=[{"find": "JP Salles still shows as declined", "replace": ""},
-               {"find": "this text is not there", "replace": ""}],
+        edits=[
+            {"find": "JP Salles still shows as declined", "replace": ""},
+            {"find": "this text is not there", "replace": ""},
+        ],
     )
     assert result.is_error is True
     assert "edit 2" in result.content
@@ -1611,9 +1613,7 @@ async def test_edit_file_content_unknown_file(monkeypatch):
     _defs, executor = _build(monkeypatch, [])
     executor.file_context = FileContext()
 
-    result = await _call(
-        executor, "edit_file_content", file_id="missing", edits=[{"find": "a", "replace": "b"}]
-    )
+    result = await _call(executor, "edit_file_content", file_id="missing", edits=[{"find": "a", "replace": "b"}])
     assert result.is_error is True
     assert "no file 'missing'" in result.content
     assert "No files are attached" in result.content
@@ -1662,9 +1662,7 @@ async def test_the_note_names_the_latest_file_of_that_name(monkeypatch):
         executor, "edit_file_content", file_id=first.file_id, edits=[{"find": "one", "replace": "two"}]
     )
     revision_id = edited.files[0].file_id
-    third = await _call(
-        executor, "generate_file", filename="notes.md", content="three", content_type="text/markdown"
-    )
+    third = await _call(executor, "generate_file", filename="notes.md", content="three", content_type="text/markdown")
 
     assert f"(file_id {revision_id})" in third.content
     assert f"(file_id {first.file_id})" not in third.content
@@ -1760,9 +1758,7 @@ async def test_edit_file_content_says_the_new_revision_supersedes_the_previous(m
     )
 
     assert result.is_error is False, result.content
-    assert (
-        f"It supersedes the previous revision (file_id={ref.file_id}), which is kept unchanged."
-    ) in result.content
+    assert (f"It supersedes the previous revision (file_id={ref.file_id}), which is kept unchanged.") in result.content
 
 
 # ── The prompt tells the truth per origin ─────────────────────────────────
@@ -1920,8 +1916,7 @@ def test_every_prompt_section_caller_says_what_is_inlined(module):
     assert calls, f"{module} no longer calls to_prompt_section"
     for call in calls:
         assert "inlined_file_ids" in _keywords(call), (
-            f"{module}: to_prompt_section() at line {call.lineno} does not say "
-            "which files are inlined"
+            f"{module}: to_prompt_section() at line {call.lineno} does not say which files are inlined"
         )
 
 
@@ -1943,9 +1938,7 @@ def test_assignment_engine_attaches_the_trigger_files_it_lists():
         and _keywords(call)["content"].id == "rendered_prompt"
     ]
     assert len(user_messages) == 1, "the run's user message is built in one place"
-    assert "files" in _keywords(user_messages[0]), (
-        "the trigger files must be attached to the run's user message"
-    )
+    assert "files" in _keywords(user_messages[0]), "the trigger files must be attached to the run's user message"
 
 
 def test_inlined_user_message_file_ids_reads_user_messages_only():

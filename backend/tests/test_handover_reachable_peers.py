@@ -292,12 +292,8 @@ def test_a_mandatory_transfer_peer_stays_for_the_routing_only_where_that_type_is
     peers = [mandatory, delegated]
 
     assert filter_handover_agents_by_type(peers, types, None) == peers
-    assert _ids(filter_handover_agents_by_type(peers, types, MENTIONED_AGENT_HANDOVER_TYPES)) == [
-        str(delegated.id)
-    ]
-    assert _ids(filter_handover_agents_by_type(peers, types, frozenset({"mandatory_transfer"}))) == [
-        str(mandatory.id)
-    ]
+    assert _ids(filter_handover_agents_by_type(peers, types, MENTIONED_AGENT_HANDOVER_TYPES)) == [str(delegated.id)]
+    assert _ids(filter_handover_agents_by_type(peers, types, frozenset({"mandatory_transfer"}))) == [str(mandatory.id)]
     # Kept for the routing after the answer, never for a tool.
     assert reachable_handover_peers([mandatory], types) == []
 
@@ -325,7 +321,12 @@ def test_the_prompt_and_the_tools_read_the_one_peer_list(module):
     # types, the tags, the consult refusal and self-fan-out.
     offered_name = "_offered_types" if module is agent_chat else "_offered_handover_types"
     assert source.count(f"offered={offered_name}") == 5
-    self_fanout_gate = re.split(r"\n\s*\)", source.split("_self_fanout_allowed = (", 1)[1], maxsplit=1)[0]
+    gate_source = source.split("_self_fanout_allowed = ", 1)[1]
+    # The gate is one line or a parenthesised block, whichever the formatter leaves.
+    if gate_source.startswith("("):
+        self_fanout_gate = re.split(r"\n\s*\)", gate_source, maxsplit=1)[0]
+    else:
+        self_fanout_gate = gate_source.split("\n", 1)[0]
     assert f'"delegate" in {offered_name}' in self_fanout_gate
     # Built from the agent's deny list, before the tools are.
     assert "tool_deny_list=agent.tool_deny_list" in source[offered:reachable]
@@ -487,7 +488,15 @@ _last_run: list = []
 
 
 async def _run_turn(
-    monkeypatch, peers, handover_types, *, owned=True, self_fanout=False, tool_deny_list=None, calls=(), output_format="markdown"
+    monkeypatch,
+    peers,
+    handover_types,
+    *,
+    owned=True,
+    self_fanout=False,
+    tool_deny_list=None,
+    calls=(),
+    output_format="markdown",
 ):
     """Run ``execute_assignment_run`` with a fake loop; return what the model was given.
 

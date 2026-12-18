@@ -117,7 +117,9 @@ async def test_recorded_warnings_are_listed_and_keep_the_recommendation(monkeypa
 async def test_a_recorded_ok_healthcheck_adds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     out = await _gate(monkeypatch, {"healthcheck": [{"type": "smtp", "status": "OK"}]})
     full = _full(out)
-    assert not any(lead in full for lead in (healthcheck.UNREAD_LEAD, healthcheck.WARNING_LEAD, healthcheck.HEALTHCHECK_LEAD))
+    assert not any(
+        lead in full for lead in (healthcheck.UNREAD_LEAD, healthcheck.WARNING_LEAD, healthcheck.HEALTHCHECK_LEAD)
+    )
     assert out["recommendation"] == "A"
 
 

@@ -75,8 +75,7 @@ async def validate_connection(api_username: str, api_key: str) -> tuple[bool, st
     if err:
         if resp is not None and resp.status_code in (401, 403):
             return False, (
-                "Authentication failed - check the account email (username) and "
-                "the Titan API key (password)."
+                "Authentication failed - check the account email (username) and the Titan API key (password)."
             )
         return False, err
     return True, "Intel 471 is connected and authenticated."
@@ -110,9 +109,7 @@ class Intel471Integration(BaseIntegration):
         return {"name": "Intel 471", "account": (api_username or "").strip()}
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Intel 471 tools from the compound ``api_username||api_key`` token."""
     if "||" not in (token or ""):
         # ``_get_token`` only prepends the email when ``api_username`` is set on

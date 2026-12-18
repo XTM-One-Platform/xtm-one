@@ -46,17 +46,11 @@ class SkillVersion(Base):
 
     __tablename__ = "skill_versions"
     __table_args__ = (
-        UniqueConstraint(
-            "skill_id", "version_number", name="uq_skill_versions_skill_ver"
-        ),
-        CheckConstraint(
-            "version_number > 0", name="ck_skill_versions_version_positive"
-        ),
+        UniqueConstraint("skill_id", "version_number", name="uq_skill_versions_skill_ver"),
+        CheckConstraint("version_number > 0", name="ck_skill_versions_version_positive"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     skill_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

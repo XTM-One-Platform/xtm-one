@@ -313,7 +313,9 @@ def register(
         pr = pulls[0]
         return {"number": pr.get("number"), "state": pr.get("state") or "", "merged": bool(pr.get("merged_at"))}
 
-    async def _compare_not_found(client: Any, owner: str, name: str, base: str, head: str, err: str) -> str | ToolResult:
+    async def _compare_not_found(
+        client: Any, owner: str, name: str, base: str, head: str, err: str
+    ) -> str | ToolResult:
         """Explain a 404 on compare: a missing ref answers a result, anything else the error.
 
         A branch deleted after its pull request merged is an expected outcome
@@ -414,7 +416,11 @@ def register(
                 f"({len(commits)} commits, {len(files)} files changed)",
                 f"URL: {data.get('html_url', '')}",
             ]
-            merge_base = (data.get("merge_base_commit") or {}).get("sha") if isinstance(data.get("merge_base_commit"), dict) else ""
+            merge_base = (
+                (data.get("merge_base_commit") or {}).get("sha")
+                if isinstance(data.get("merge_base_commit"), dict)
+                else ""
+            )
             if merge_base:
                 lines.insert(2, f"Merge base: {merge_base[:12]}")
             if commits:
@@ -427,7 +433,9 @@ def register(
                 window = files[start : start + _MAX_COMPARE_FILES]
                 lines.append("\nChanged files:" + _window_label(start, len(window), len(files)))
                 for f in window:
-                    lines.append(f"  {f.get('status', '?')[:1].upper()} {f.get('filename')} (+{f.get('additions', 0)} -{f.get('deletions', 0)})")
+                    lines.append(
+                        f"  {f.get('status', '?')[:1].upper()} {f.get('filename')} (+{f.get('additions', 0)} -{f.get('deletions', 0)})"
+                    )
                 if start + len(window) < len(files):
                     lines.append(f"  ... call again with file_offset={start + len(window)} for the next files.")
                 if len(files) >= _GITHUB_COMPARE_FILES_CAP:
@@ -476,7 +484,9 @@ def register(
         expression = str(ref or "").strip() or "HEAD"
         async with egress_client(timeout=60) as client:
             data, err = await _common.gh_graphql(
-                client, headers, _BLAME_QUERY,
+                client,
+                headers,
+                _BLAME_QUERY,
                 {"owner": owner, "name": name, "expression": expression, "path": file_path},
                 action=f"blame {file_path} at {expression} in {repo}",
             )
@@ -541,11 +551,31 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
-                    "branch": {"type": "string", "description": "Branch, tag, or SHA to list commits from (default branch if omitted)", "default": ""},
-                    "path": {"type": "string", "description": "Only commits that touch this file path (optional)", "default": ""},
-                    "author": {"type": "string", "description": "Filter by author login or email (optional)", "default": ""},
-                    "since": {"type": "string", "description": "ISO 8601 timestamp lower bound (optional)", "default": ""},
-                    "until": {"type": "string", "description": "ISO 8601 timestamp upper bound (optional)", "default": ""},
+                    "branch": {
+                        "type": "string",
+                        "description": "Branch, tag, or SHA to list commits from (default branch if omitted)",
+                        "default": "",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Only commits that touch this file path (optional)",
+                        "default": "",
+                    },
+                    "author": {
+                        "type": "string",
+                        "description": "Filter by author login or email (optional)",
+                        "default": "",
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "ISO 8601 timestamp lower bound (optional)",
+                        "default": "",
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "ISO 8601 timestamp upper bound (optional)",
+                        "default": "",
+                    },
                     "count": {"type": "integer", "description": "Max commits (max 100)", "default": 30},
                     "contains": {
                         "type": "string",
@@ -612,9 +642,17 @@ def register(
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
                     "path": {"type": "string", "description": "File path from the repository root"},
-                    "ref": {"type": "string", "description": "Branch, tag or SHA (default: the default branch)", "default": ""},
+                    "ref": {
+                        "type": "string",
+                        "description": "Branch, tag or SHA (default: the default branch)",
+                        "default": "",
+                    },
                     "start_line": {"type": "integer", "description": "First line (1-based, default 1)", "default": 1},
-                    "end_line": {"type": "integer", "description": "Last line (0: to the end of the file)", "default": 0},
+                    "end_line": {
+                        "type": "integer",
+                        "description": "Last line (0: to the end of the file)",
+                        "default": 0,
+                    },
                 },
                 "required": ["repo", "path"],
             },
@@ -630,7 +668,11 @@ def register(
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
                     "commit_sha": {"type": "string", "description": "The commit SHA to comment on"},
                     "body": {"type": "string", "description": "Comment text (Markdown)"},
-                    "path": {"type": "string", "description": "File path to anchor the comment to (optional)", "default": ""},
+                    "path": {
+                        "type": "string",
+                        "description": "File path to anchor the comment to (optional)",
+                        "default": "",
+                    },
                     "line": {"type": "integer", "description": "Line number in the file (optional)", "default": 0},
                 },
                 "required": ["repo", "commit_sha", "body"],

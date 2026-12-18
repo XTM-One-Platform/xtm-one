@@ -144,7 +144,11 @@ def test_a_message_body_keeps_its_lines_and_decodes_its_entities():
             "hello",
         ),
         (
-            {"from": {"user": {"displayName": "Ada"}}, "body": {"content": ""}, "deletedDateTime": "2026-10-04T15:00:00Z"},
+            {
+                "from": {"user": {"displayName": "Ada"}},
+                "body": {"content": ""},
+                "deletedDateTime": "2026-10-04T15:00:00Z",
+            },
             ("user", "Ada"),
             "[message deleted]",
         ),
@@ -419,13 +423,9 @@ async def test_the_connection_test_checks_a_page_token_on_its_pages(
     from app.api.v1.integration_testing import test_provider_connectivity
 
     seen: list[str] = []
-    monkeypatch.setattr(
-        linkedin, "egress_client", lambda **_kw: _ConnectivityClient(_Response(payload), seen)
-    )
+    monkeypatch.setattr(linkedin, "egress_client", lambda **_kw: _ConnectivityClient(_Response(payload), seen))
 
-    result = await test_provider_connectivity(
-        "linkedin", "tok", {"account_type": account_type}, "LinkedIn"
-    )
+    result = await test_provider_connectivity("linkedin", "tok", {"account_type": account_type}, "LinkedIn")
 
     assert seen == [url]
     assert result["status"] == status

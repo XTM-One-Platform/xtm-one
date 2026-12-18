@@ -147,8 +147,7 @@ async def flow_requires_ai(db: AsyncSession, flow: Flow) -> bool:
         parsed = _parse(raw)
         if parsed is None:
             logger.warning(
-                "Flow %s calls an unparseable flow id %r — treating the flow "
-                "as requiring AI",
+                "Flow %s calls an unparseable flow id %r — treating the flow as requiring AI",
                 flow.id,
                 raw,
             )
@@ -170,15 +169,12 @@ async def flow_requires_ai(db: AsyncSession, flow: Flow) -> bool:
         ids = sorted(frontier, key=str)
         seen |= frontier
 
-        rows = (
-            await db.execute(select(Flow.id, Flow.graph).where(Flow.id.in_(ids)))
-        ).all()
+        rows = (await db.execute(select(Flow.id, Flow.graph).where(Flow.id.in_(ids)))).all()
         if len(rows) != len(ids):
             # A missing callee will fail the run anyway; refusing to clear it
             # keeps this from being the thing that lets AI through.
             logger.warning(
-                "Flow %s calls %d flow(s) that do not exist — treating the "
-                "flow as requiring AI",
+                "Flow %s calls %d flow(s) that do not exist — treating the flow as requiring AI",
                 flow.id,
                 len(ids) - len(rows),
             )
@@ -193,8 +189,7 @@ async def flow_requires_ai(db: AsyncSession, flow: Flow) -> bool:
                 parsed = _parse(raw)
                 if parsed is None:
                     logger.warning(
-                        "Flow %s reaches an unparseable flow id %r — treating "
-                        "the flow as requiring AI",
+                        "Flow %s reaches an unparseable flow id %r — treating the flow as requiring AI",
                         flow.id,
                         raw,
                     )
@@ -252,8 +247,7 @@ async def hold_back_if_ai_required(
         return False
     if verdict.transient:
         logger.info(
-            "Flow %s not triggered (%s): whether agentic AI may run could not "
-            "be read, so no skip is recorded",
+            "Flow %s not triggered (%s): whether agentic AI may run could not be read, so no skip is recorded",
             flow.id,
             trigger_type,
         )
@@ -326,8 +320,7 @@ async def hold_back_if_ai_required(
         and real_run_since is None
     ):
         logger.debug(
-            "Flow %s still held back (needs AI, agentic AI unavailable: %s) — "
-            "already recorded for trigger %s",
+            "Flow %s still held back (needs AI, agentic AI unavailable: %s) — already recorded for trigger %s",
             flow.id,
             refusal,
             trigger_type,
@@ -365,8 +358,7 @@ async def hold_back_if_ai_required(
         own.add(run)
         await own.commit()
     logger.info(
-        "Flow %s ('%s') held back: needs AI and agentic AI is unavailable "
-        "(%s, run %s)",
+        "Flow %s ('%s') held back: needs AI and agentic AI is unavailable (%s, run %s)",
         flow.id,
         flow.name,
         refusal,
@@ -375,9 +367,7 @@ async def hold_back_if_ai_required(
     return True
 
 
-async def _active_flows_with_trigger(
-    db: AsyncSession, trigger_kind: str
-) -> list[tuple[Flow, list[dict]]]:
+async def _active_flows_with_trigger(db: AsyncSession, trigger_kind: str) -> list[tuple[Flow, list[dict]]]:
     """Active flows carrying at least one trigger node of *trigger_kind*.
 
     The graph is JSON, so the trigger scan happens in Python; active flows
@@ -433,9 +423,7 @@ def _skip_ownerless(flow: Flow, kind: str) -> bool:
 # ─── Schedule ────────────────────────────────────────────────────────────────
 
 
-def _cron_due(
-    cron_expr: str, timezone: str | None, last: datetime | None, now: datetime
-) -> bool:
+def _cron_due(cron_expr: str, timezone: str | None, last: datetime | None, now: datetime) -> bool:
     """Is the cron due, evaluated in the node's timezone?
 
     First-ever run fires when the previous occurrence is already in the past
@@ -455,9 +443,7 @@ def _cron_due(
 
     now_local = now.astimezone(tz)
     if last is not None:
-        next_run = croniter(cron_expr.strip(), last.astimezone(tz)).get_next(
-            datetime
-        )
+        next_run = croniter(cron_expr.strip(), last.astimezone(tz)).get_next(datetime)
         return now_local >= next_run
     prev_run = croniter(cron_expr.strip(), now_local).get_prev(datetime)
     return now_local >= prev_run
@@ -544,8 +530,7 @@ async def process_scheduled_flows(db: AsyncSession) -> int:
             if key not in _warned_cron:
                 _warned_cron.add(key)
                 logger.error(
-                    "Flow %s ('%s') has an invalid schedule (%s) — skipping "
-                    "every tick until it is fixed",
+                    "Flow %s ('%s') has an invalid schedule (%s) — skipping every tick until it is fixed",
                     flow.id,
                     flow.name,
                     cron_err,
@@ -644,9 +629,7 @@ async def trigger_flow_from_webhook(
     Returns the run id, or ``None`` when skipped; see
     :func:`trigger_flow_from_webhook_outcome` for why.
     """
-    outcome = await trigger_flow_from_webhook_outcome(
-        db, flow, node, payload=payload, headers=headers
-    )
+    outcome = await trigger_flow_from_webhook_outcome(db, flow, node, payload=payload, headers=headers)
     return outcome.run_id
 
 
@@ -776,9 +759,7 @@ async def poll_flow_integration_events(db: AsyncSession) -> int:
                     last_poll = await redis.get(poll_key)
                     interval = POLL_INTERVALS.get(event_type, 300)
                     if last_poll:
-                        elapsed = (
-                            datetime.now(UTC).timestamp() - float(last_poll)
-                        )
+                        elapsed = datetime.now(UTC).timestamp() - float(last_poll)
                         if elapsed < interval:
                             continue
 
@@ -795,9 +776,7 @@ async def poll_flow_integration_events(db: AsyncSession) -> int:
                     ).scalar_one_or_none()
                     # The owner's own account on a per_user integration.
                     holder = (
-                        await resolve_token_holder(db, integration, flow.user_id)
-                        if integration is not None
-                        else None
+                        await resolve_token_holder(db, integration, flow.user_id) if integration is not None else None
                     )
                     if holder is None or not holder.access_token_enc:
                         continue
@@ -838,9 +817,7 @@ async def poll_flow_integration_events(db: AsyncSession) -> int:
                             seen_set_key,
                             http,
                         )
-                    await redis.set(
-                        poll_key, str(datetime.now(UTC).timestamp()), ex=86400
-                    )
+                    await redis.set(poll_key, str(datetime.now(UTC).timestamp()), ex=86400)
 
                     predicate = config.get("filter") or {}
                     owner_paused = False
@@ -1124,9 +1101,7 @@ def _graph_config_ids(graph: dict, kind: str, field: str) -> set[str]:
     return {
         str((node.get("config") or {}).get(field))
         for node in graph.get("nodes") or []
-        if isinstance(node, dict)
-        and node.get("kind") == kind
-        and (node.get("config") or {}).get(field)
+        if isinstance(node, dict) and node.get("kind") == kind and (node.get("config") or {}).get(field)
     }
 
 
@@ -1137,9 +1112,7 @@ async def _owner_role(db: AsyncSession, owner_id: uuid.UUID) -> str:
     return (await db.execute(select(User.role).where(User.id == owner_id))).scalar_one_or_none() or ""
 
 
-async def _manageable_agent_ids(
-    db: AsyncSession, owner_id: uuid.UUID, is_admin: bool, agent_ids: set[str]
-) -> set[str]:
+async def _manageable_agent_ids(db: AsyncSession, owner_id: uuid.UUID, is_admin: bool, agent_ids: set[str]) -> set[str]:
     """The agents of *agent_ids* the flow's owner may manage, read from their rows.
 
     An agent node takes part in a flow's platform-event scope only for an
@@ -1161,9 +1134,7 @@ async def _manageable_agent_ids(
     return {str(a.id) for a in agents if can_manage_as(owner_id, is_admin, a, groups)}
 
 
-async def _platform_event_seen(
-    db: AsyncSession, flow_id: uuid.UUID, node_id: str, event_id: str
-) -> bool:
+async def _platform_event_seen(db: AsyncSession, flow_id: uuid.UUID, node_id: str, event_id: str) -> bool:
     """Whether this trigger node already started a run for this event."""
     from datetime import timedelta
 

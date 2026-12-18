@@ -44,9 +44,7 @@ def test_a_decision_the_gate_made_wins():
 def test_a_pause_is_reported_as_stamped_never_reinferred():
     """``mark_paused`` owns this; the resolver must pass it through untouched."""
     assert (
-        resolve_log_outcome(
-            "manage_opencti_pir", "c1", outcomes={"c1": OUTCOME_PAUSED}, hitl_enabled=True
-        )
+        resolve_log_outcome("manage_opencti_pir", "c1", outcomes={"c1": OUTCOME_PAUSED}, hitl_enabled=True)
         == OUTCOME_PAUSED
     )
 
@@ -57,17 +55,11 @@ def test_the_switch_being_off_outranks_the_meta_case():
     Order matters: reporting ``meta_not_dispatched`` here would describe how the
     call was executed while hiding the fact that nothing was gating that run.
     """
-    assert (
-        resolve_log_outcome("load_tools", "c1", outcomes={}, hitl_enabled=False)
-        == OUTCOME_HITL_OFF
-    )
+    assert resolve_log_outcome("load_tools", "c1", outcomes={}, hitl_enabled=False) == OUTCOME_HITL_OFF
 
 
 def test_a_loop_handled_meta_call_is_named():
-    assert (
-        resolve_log_outcome("load_tools", "c1", outcomes={}, hitl_enabled=True)
-        == OUTCOME_META_NOT_DISPATCHED
-    )
+    assert resolve_log_outcome("load_tools", "c1", outcomes={}, hitl_enabled=True) == OUTCOME_META_NOT_DISPATCHED
 
 
 def test_an_undecided_ordinary_call_stays_blank():
@@ -78,10 +70,7 @@ def test_an_undecided_ordinary_call_stays_blank():
     this function returns ``None``. If a catch-all is ever added here, this
     assertion is the one that should stop it.
     """
-    assert (
-        resolve_log_outcome("search_opencti", "c1", outcomes={}, hitl_enabled=True)
-        is None
-    )
+    assert resolve_log_outcome("search_opencti", "c1", outcomes={}, hitl_enabled=True) is None
 
 
 def test_loop_handled_tools_matches_the_defining_constant():
@@ -105,9 +94,7 @@ def test_every_loop_handled_tool_is_actually_stripped_before_dispatch():
     """
     from pathlib import Path
 
-    loop = (
-        Path(__file__).resolve().parents[1] / "app" / "tools" / "agent_loop.py"
-    ).read_text(encoding="utf-8")
+    loop = (Path(__file__).resolve().parents[1] / "app" / "tools" / "agent_loop.py").read_text(encoding="utf-8")
     assert "tc.name != LOAD_TOOLS_TOOL_NAME" in loop, (
         "the agent loop no longer filters load_tools out of the dispatch list. "
         "Either it is gated now (drop it from LOOP_HANDLED_TOOLS) or the filter "
@@ -128,7 +115,5 @@ def test_outcomes_are_distinct_strings(outcome):
     """Two outcomes sharing a value would silently merge in the audit screen."""
     from app.tools import approval
 
-    values = [
-        getattr(approval, n) for n in dir(approval) if n.startswith("OUTCOME_")
-    ]
+    values = [getattr(approval, n) for n in dir(approval) if n.startswith("OUTCOME_")]
     assert values.count(outcome) == 1

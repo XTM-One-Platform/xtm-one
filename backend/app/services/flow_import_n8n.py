@@ -801,8 +801,7 @@ class _N8nImporter:
                 root = ["payload", "input"]
             else:
                 return None, (
-                    "a flow called by another receives its input as one text, read with "
-                    "{{" + entry + ".payload.input}}"
+                    "a flow called by another receives its input as one text, read with {{" + entry + ".payload.input}}"
                 )
         elif kind == "trigger.manual":
             root = ["payload", *path]
@@ -4013,10 +4012,7 @@ def _default_hint(node_type: str) -> str:
     if short.startswith(("vectorStore", "embeddings", "document", "textSplitter")):
         return "Load these documents into an XTM One knowledge base instead."
     if node_type.startswith(_LANGCHAIN):
-        return (
-            f"No equivalent for the n8n `{short}` node: replace it with an "
-            "agent with the matching tools."
-        )
+        return f"No equivalent for the n8n `{short}` node: replace it with an agent with the matching tools."
     return n8n_apps.outside_catalog_hint(short)
 
 

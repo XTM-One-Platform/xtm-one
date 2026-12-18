@@ -246,8 +246,7 @@ async def _recover_db_pool() -> None:
         # Never let recovery itself raise out of the loop — a failed/timed-out
         # dispose just means the next cycle retries against the existing pool.
         logger.error(
-            "Reconciler DB pool dispose (in-process recovery) failed or timed "
-            "out; continuing",
+            "Reconciler DB pool dispose (in-process recovery) failed or timed out; continuing",
             exc_info=True,
         )
 
@@ -280,9 +279,7 @@ def _semaphore_capacity() -> int:
     with their own ``concurrency_limit`` run on a dedicated semaphore and do NOT
     draw from this pool.
     """
-    return max(
-        1, settings.max_concurrent_runs + settings.max_concurrent_sub_agent_tasks
-    )
+    return max(1, settings.max_concurrent_runs + settings.max_concurrent_sub_agent_tasks)
 
 
 def claims_here(adapter) -> bool:
@@ -292,7 +289,9 @@ def claims_here(adapter) -> bool:
 
 def claimed_adapters(adapters: list | None = None) -> list[str]:
     """The adapters this worker claims the executions of: what its presence lists."""
-    return sorted(adapter.name for adapter in (registered_adapters() if adapters is None else adapters) if claims_here(adapter))
+    return sorted(
+        adapter.name for adapter in (registered_adapters() if adapters is None else adapters) if claims_here(adapter)
+    )
 
 
 def _adapter_concurrency_limit(adapter) -> int | None:
@@ -397,7 +396,9 @@ def _presence_extra(adapters: list) -> dict:
         try:
             found.update(adapter.presence() or {})
         except Exception as exc:
-            logger.debug("Adapter %s presence not read: %s", getattr(adapter, "name", "?"), format_exception_message(exc))
+            logger.debug(
+                "Adapter %s presence not read: %s", getattr(adapter, "name", "?"), format_exception_message(exc)
+            )
     return found
 
 
@@ -485,9 +486,7 @@ def _available_slots_for(adapter, adapters: list) -> int:
         own = limit + _slots_added(adapter) - _slots_held_back(adapter)
         return max(0, own - _inflight_by_adapter.get(adapter.name, 0))
     dedicated_inflight = sum(
-        _inflight_by_adapter.get(a.name, 0)
-        for a in adapters
-        if _adapter_concurrency_limit(a) is not None
+        _inflight_by_adapter.get(a.name, 0) for a in adapters if _adapter_concurrency_limit(a) is not None
     ) + _inflight_by_adapter.get(DELEGATION_RESERVE_SLOT, 0)
     shared_inflight = max(0, len(_execution_tasks) - dedicated_inflight)
     return max(0, _semaphore_capacity() - shared_inflight)
@@ -617,9 +616,7 @@ async def reconciler_loop(draining: asyncio.Event | None = None) -> None:
                 #    the (likely wedged) DB connection pool so the next cycle
                 #    builds fresh connections — recovering from a failover /
                 #    half-open sockets / a transient stall with NO pod restart.
-                recover_every = max(
-                    1, settings.reconciler_pool_recovery_after_failures
-                )
+                recover_every = max(1, settings.reconciler_pool_recovery_after_failures)
                 if consecutive_failures % recover_every == 0:
                     await _recover_db_pool()
                 # 2) Keep the heartbeat fresh while actively retrying +
@@ -649,8 +646,7 @@ async def reconciler_loop(draining: asyncio.Event | None = None) -> None:
             else:
                 if consecutive_failures:
                     logger.info(
-                        "Reconciler recovered in-process after %d consecutive "
-                        "failed cycle(s)",
+                        "Reconciler recovered in-process after %d consecutive failed cycle(s)",
                         consecutive_failures,
                     )
                 consecutive_failures = 0
@@ -1073,7 +1069,9 @@ async def _count_slots_kept_elsewhere(adapter, worker_id: str) -> int:
     # The work of a draining worker goes to the incoming release first: a running worker of the draining
     # worker's own release is stopped by the same rolling update next. None of another release up: any running one.
     leaving = {found[owner].get("version") for owner in draining} - {None, ""}
-    incoming = {owner for owner, version in claimers.items() if isinstance(version, str) and version and version not in leaving}
+    incoming = {
+        owner for owner, version in claimers.items() if isinstance(version, str) and version and version not in leaving
+    }
     running = sorted(incoming if leaving and incoming else claimers)
     if worker_id not in running:
         return 0
@@ -1089,7 +1087,9 @@ async def _claimable_slots(adapter, worker_id: str, available: int) -> int:
     if not kept:
         return available
     async with async_session() as db:
-        waiting = await engine.waiting_for_slot(db, adapter=adapter.name, worker_id=worker_id, states=_kept_states(adapter))
+        waiting = await engine.waiting_for_slot(
+            db, adapter=adapter.name, worker_id=worker_id, states=_kept_states(adapter)
+        )
     return max(available - kept, min(available, len(waiting)))
 
 
@@ -1130,7 +1130,9 @@ async def _give_back_slot(adapter, worker_id: str) -> uuid.UUID | None:
         if not younger:
             return None
         _since, execution_id, holder = max(younger, key=lambda item: item[0])
-        if not await engine.hand_to(db, execution_id=waiting[0].id, worker_id=worker_id, seconds=GIVE_BACK_HOLD_SECONDS):
+        if not await engine.hand_to(
+            db, execution_id=waiting[0].id, worker_id=worker_id, seconds=GIVE_BACK_HOLD_SECONDS
+        ):
             await db.rollback()
             return None
         await db.commit()
@@ -1267,18 +1269,14 @@ async def _run_cycle(worker_id: str) -> None:
                 await db.commit()
             except Exception:
                 await db.rollback()
-                logger.error(
-                    "Adapter %s periodic() error", adapter.name, exc_info=True
-                )
+                logger.error("Adapter %s periodic() error", adapter.name, exc_info=True)
 
     # 5. Drive pending outbox events - none while draining: an event resumes work, which the next worker does.
     if not draining:
         await _drive_outbox(worker_id)
 
 
-async def run_dead_letter(
-    execution: OrchestrationExecution, worker_id: str
-) -> None:
+async def run_dead_letter(execution: OrchestrationExecution, worker_id: str) -> None:
     """Drive one dead-lettered execution's ``adapter.on_dead_letter`` cleanup.
 
     Resilient by design: each cleanup runs in its own session.  Transient
@@ -1320,13 +1318,10 @@ async def run_dead_letter(
             raise
         except Exception as exc:
             last_exc = exc
-            if attempt < _DEAD_LETTER_MAX_RETRIES and _is_transient_dead_letter_error(
-                exc
-            ):
+            if attempt < _DEAD_LETTER_MAX_RETRIES and _is_transient_dead_letter_error(exc):
                 delay = _DEAD_LETTER_RETRY_BASE_DELAY * (2**attempt)
                 logger.warning(
-                    "on_dead_letter attempt %d/%d failed for execution %s "
-                    "(adapter=%s), retrying in %.1fs: %s",
+                    "on_dead_letter attempt %d/%d failed for execution %s (adapter=%s), retrying in %.1fs: %s",
                     attempt + 1,
                     _DEAD_LETTER_MAX_RETRIES + 1,
                     execution.id,
@@ -1359,9 +1354,7 @@ def _spawn_execution_task(
     slot = slot or adapter_name
     if slot != adapter_name:
         _lent[execution_id] = (slot, asyncio.Event())
-    task = asyncio.create_task(
-        _run_execution(execution_id, adapter_name, worker_id, slot=slot)
-    )
+    task = asyncio.create_task(_run_execution(execution_id, adapter_name, worker_id, slot=slot))
     _execution_tasks.add(task)
     _inflight_by_adapter[slot] = _inflight_by_adapter.get(slot, 0) + 1
 
@@ -1499,9 +1492,7 @@ async def _run_execution(
             # task surfaces the cancellation. Nothing to do.
             pass
         except Exception:
-            logger.debug(
-                "Heartbeat task error on drain for %s", execution_id, exc_info=True
-            )
+            logger.debug("Heartbeat task error on drain for %s", execution_id, exc_info=True)
         if adapter_name == "assignment":
             # One of the assignment's slots just freed: the drain refills it
             # now rather than after the poll interval. Never raises
@@ -1523,11 +1514,7 @@ async def _do_execute(
 ) -> None:
     async with async_session() as db:
         execution = await engine.get_execution(db, execution_id)
-        if (
-            execution is None
-            or execution.state != "running"
-            or execution.lease_owner != worker_id
-        ):
+        if execution is None or execution.state != "running" or execution.lease_owner != worker_id:
             # Lost the lease (reclaimed/cancelled) before we started — bail.
             logger.debug("Execution %s no longer ours; skipping", execution_id)
             return
@@ -1557,9 +1544,7 @@ async def _do_execute(
         ctx = AdapterContext(
             db=db,
             worker_id=worker_id,
-            cancel_event=cancel_event
-            if stop_on_lease_loss or cancel_watcher is not None
-            else None,
+            cancel_event=cancel_event if stop_on_lease_loss or cancel_watcher is not None else None,
             stopping=_stop_event,
             draining=_draining,
             give_back=lent[1] if lent is not None else holder.give_back if holder is not None else None,
@@ -1616,9 +1601,7 @@ async def _do_execute(
                         execution_id,
                     )
                     return
-                await _safe_terminal(
-                    db, execution_id, worker_id, error="Execution timed out", fail=True
-                )
+                await _safe_terminal(db, execution_id, worker_id, error="Execution timed out", fail=True)
                 return
             except engine.LeaseLostError:
                 logger.debug("Lease lost during execute for %s", execution_id)
@@ -1631,15 +1614,16 @@ async def _do_execute(
                 # here so every adapter inherits it.
                 if stop_on_lease_loss and cancel_event.is_set():
                     logger.info(
-                        "Execution %s: adapter %s stopped, this execution is "
-                        "no longer ours; no terminal state written",
+                        "Execution %s: adapter %s stopped, this execution is no longer ours; no terminal state written",
                         execution_id,
                         adapter_name,
                     )
                     return
                 raise
             except Exception as exc:
-                logger.error("Adapter %s.execute failed: %s", adapter_name, format_exception_message(exc), exc_info=True)
+                logger.error(
+                    "Adapter %s.execute failed: %s", adapter_name, format_exception_message(exc), exc_info=True
+                )
                 await _safe_terminal(
                     db,
                     execution_id,
@@ -1766,9 +1750,7 @@ async def _apply_result(db, execution_id, worker_id, result) -> None:
         await run_dead_letter(dead_lettered, worker_id)
 
 
-async def _safe_terminal(
-    db, execution_id, worker_id, *, error: str, fail: bool
-) -> None:
+async def _safe_terminal(db, execution_id, worker_id, *, error: str, fail: bool) -> None:
     dead_lettered: OrchestrationExecution | None = None
     try:
         if fail:
@@ -1797,9 +1779,7 @@ async def _safe_terminal(
         await run_dead_letter(dead_lettered, worker_id)
 
 
-def _start_cancel_watcher(
-    adapter, execution_id: uuid.UUID, cancel_event: asyncio.Event
-) -> asyncio.Task | None:
+def _start_cancel_watcher(adapter, execution_id: uuid.UUID, cancel_event: asyncio.Event) -> asyncio.Task | None:
     """Start the fast terminal-row watcher for an opted-in adapter.
 
     The caller owns the event because the heartbeat fires it too, for an
@@ -1809,9 +1789,7 @@ def _start_cancel_watcher(
     poll = getattr(adapter, "cancel_poll_seconds", None)
     if not isinstance(poll, (int, float)) or poll <= 0:
         return None
-    return asyncio.create_task(
-        _watch_execution_cancel(execution_id, cancel_event, float(poll))
-    )
+    return asyncio.create_task(_watch_execution_cancel(execution_id, cancel_event, float(poll)))
 
 
 async def _stop_cancel_watcher(watcher: asyncio.Task | None) -> None:
@@ -1823,9 +1801,7 @@ async def _stop_cancel_watcher(watcher: asyncio.Task | None) -> None:
         await watcher
 
 
-async def _watch_execution_cancel(
-    execution_id: uuid.UUID, cancel_event: asyncio.Event, poll: float
-) -> None:
+async def _watch_execution_cancel(execution_id: uuid.UUID, cancel_event: asyncio.Event, poll: float) -> None:
     """Fire ``cancel_event`` the instant an in-flight execution goes terminal.
 
     An operator cancel/delete flips the execution ``cancelled`` from the WEB
@@ -1842,17 +1818,13 @@ async def _watch_execution_cancel(
             async with async_session() as db:
                 state = (
                     await db.execute(
-                        select(OrchestrationExecution.state).where(
-                            OrchestrationExecution.id == execution_id
-                        )
+                        select(OrchestrationExecution.state).where(OrchestrationExecution.id == execution_id)
                     )
                 ).scalar_one_or_none()
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.debug(
-                "cancel-watch poll error for %s", execution_id, exc_info=True
-            )
+            logger.debug("cancel-watch poll error for %s", execution_id, exc_info=True)
             continue
         if state is None or state in TERMINAL_EXECUTION_STATES:
             cancel_event.set()
@@ -1939,8 +1911,7 @@ async def _heartbeat(
             # of work that is still running.
             failures += 1
             logger.warning(
-                "Heartbeat of execution %s failed (%d in a row, renewed %.0f s ago, "
-                "the lease lasts %d s): %s",
+                "Heartbeat of execution %s failed (%d in a row, renewed %.0f s ago, the lease lasts %d s): %s",
                 execution_id,
                 failures,
                 time.monotonic() - renewed,
@@ -1952,9 +1923,7 @@ async def _heartbeat(
 async def _drive_outbox(worker_id: str) -> None:
     batch = settings.orchestration_claim_batch
     async with async_session() as db:
-        events = await engine.claim_outbox_events(
-            db, worker_id=worker_id, limit=batch
-        )
+        events = await engine.claim_outbox_events(db, worker_id=worker_id, limit=batch)
         event_ids = [(ev.id, ev.execution_id, ev.event_type) for ev in events]
         await db.commit()
     for event_id, _execution_id, _event_type in event_ids:
@@ -1975,9 +1944,7 @@ async def _handle_outbox_event(event_id: uuid.UUID, worker_id: str) -> None:
         try:
             adapter = get_adapter(execution.adapter)
         except AdapterNotFoundError:
-            await engine.mark_outbox_failed(
-                db, event_id=event_id, error="adapter not registered"
-            )
+            await engine.mark_outbox_failed(db, event_id=event_id, error="adapter not registered")
             await db.commit()
             return
 
@@ -2011,9 +1978,7 @@ async def _handle_outbox_event(event_id: uuid.UUID, worker_id: str) -> None:
                 "Outbox handler failed for event %s: %s", event_id, format_exception_message(exc), exc_info=True
             )
             async with async_session() as db2:
-                await engine.mark_outbox_failed(
-                    db2, event_id=event_id, error=format_exception_message(exc)
-                )
+                await engine.mark_outbox_failed(db2, event_id=event_id, error=format_exception_message(exc))
                 await db2.commit()
 
 

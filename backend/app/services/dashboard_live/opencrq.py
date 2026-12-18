@@ -55,7 +55,9 @@ def _obj(value: object) -> dict:
 def normalize(metric: str, answer: object) -> dict:
     """The closed shape of *metric* from its procedure's answer."""
     if metric in ("exposure_trend_ale", "exposure_trend_lef"):
-        field, name = ("ale", "Annual loss expectancy") if metric == "exposure_trend_ale" else ("lef", "Loss event frequency")
+        field, name = (
+            ("ale", "Annual loss expectancy") if metric == "exposure_trend_ale" else ("lef", "Loss event frequency")
+        )
         # Levels, not counts: a merged bucket is their mean.
         return series_data([(name, [(p.get("date"), p.get(field)) for p in _list(answer)])], aggregate="mean")
     if metric == "findings_trend":
@@ -141,7 +143,11 @@ async def _tenant(client) -> str:
     answer = await request_json("GET", f"{client.base_url}/trpc/tenants.getTenants", client.headers, what="OpenCRQ")
     tenants = [t for t in _list(_unwrap(answer)) if str(t.get("id") or "").strip()]
     if len(tenants) != 1:
-        logger.info("Dashboard live data: OpenCRQ integration %s has %s tenants and no Tenant field", client.integration_id, len(tenants))
+        logger.info(
+            "Dashboard live data: OpenCRQ integration %s has %s tenants and no Tenant field",
+            client.integration_id,
+            len(tenants),
+        )
         raise LiveError("tenant_required" if tenants else "access_denied")
     return str(tenants[0]["id"]).strip()[:100]
 

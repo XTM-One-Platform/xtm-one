@@ -145,6 +145,8 @@ class GcPolicy:
         self.thaws = 0
         self.whole_heap_seconds = 0.0
         self.thaw_backoff = 1
+        #: #6119: slow collections that froze nothing because memory was under pressure.
+        self.pressure_skips = 0
         self._installed = False
         self._thawing = False
         #: The thread running a thaw, and whether its whole-heap collection started.
@@ -153,6 +155,7 @@ class GcPolicy:
         self._started: float | None = None
         self._previous_threshold: tuple[int, ...] | None = None
         self._freezes_at_thaw = 0
+        self._pressure_skips_at_thaw = 0
         self._last_thaw_at = clock()
         self._freezes_at_report = 0
         self._last_report_at = clock()
@@ -259,6 +262,11 @@ class GcPolicy:
         seconds = self._cpu_clock() - started
         if seconds < self.freeze_after:
             return
+        if self._under_pressure():
+            # #6119: near the container's limit nothing is frozen any more: the garbage a burst leaves after a
+            # freeze is only reclaimed by a whole-heap thaw, and a heap frozen at 8 GB was the OOM kill.
+            self.pressure_skips += 1
+            return
         # What this collection kept is alive and was costly to walk: never again.
         self._gc.freeze()
         self.freezes += 1
@@ -294,23 +302,36 @@ class GcPolicy:
             self._freezes_at_report = self.freezes
             self._last_report_at = now
             self._longest = 0.0
+        # #6119: the reading the collection hook decides on (freeze or not) stays fresh, at most one read every
+        # MEMORY_READ_EVERY_SECONDS, whether or not a thaw is due.
+        self._memory_reading(now)
         reason = self.thaw_reason(now)
         if reason:
             self.thaw(reason)
 
     def thaw_reason(self, now: float | None = None) -> str | None:
         """Why a whole-heap collection is due now (``interval`` or ``memory``), or ``None``."""
-        if not self._installed or self.freezes == self._freezes_at_thaw:
-            # Nothing was frozen since the last whole-heap collection: nothing to find.
+        if not self._installed:
+            return None
+        if self.freezes == self._freezes_at_thaw and self.pressure_skips == self._pressure_skips_at_thaw:
+            # Nothing was frozen since the last whole-heap collection, and no slow collection was left unfrozen
+            # under memory pressure (#6119: the heap a memory thaw froze again can hold cycles that died since; a
+            # skipped freeze is a reason to collect it whole, or the pressure that skipped it never clears).
             return None
         since = (self._clock() if now is None else now) - self._last_thaw_at
         if self.thaw_interval and since >= self.thaw_interval * self.thaw_backoff:
             return "interval"
-        if since >= MEMORY_THAW_SPACING_SECONDS * self.thaw_backoff:
+        # #6119: memory pressure is never backed off: a thaw that found little does not make the next OOM wait.
+        if since >= MEMORY_THAW_SPACING_SECONDS:
             memory = self._memory_reading(self._clock() if now is None else now)
             if memory is not None and memory[0] >= MEMORY_PRESSURE_RATIO * memory[1]:
                 return "memory"
         return None
+
+    def _under_pressure(self) -> bool:
+        """#6119: whether the last memory reading was at :data:`MEMORY_PRESSURE_RATIO` of the limit or more (no read)."""
+        seen = self._memory_seen
+        return seen is not None and seen[0] >= MEMORY_PRESSURE_RATIO * seen[1]
 
     def _memory_reading(self, now: float) -> tuple[int, int] | None:
         """#4671: the container's memory, read at most every :data:`MEMORY_READ_EVERY_SECONDS`."""
@@ -356,6 +377,7 @@ class GcPolicy:
         self.whole_heap_seconds = seconds
         self.frozen_seconds = 0.0
         self._freezes_at_thaw = self.freezes
+        self._pressure_skips_at_thaw = self.pressure_skips
         self._last_thaw_at = self._clock()
         # A fresh reading for the next memory check: this collection changed what the heap holds.
         self._memory_read_at = None
@@ -365,12 +387,12 @@ class GcPolicy:
         if self.thaw_interval:
             spacing = (
                 f"the next one runs after {self.thaw_interval * self.thaw_backoff:.0f}s, or after "
-                f"{MEMORY_THAW_SPACING_SECONDS * self.thaw_backoff:.0f}s under memory pressure"
+                f"{MEMORY_THAW_SPACING_SECONDS:.0f}s under memory pressure"
             )
         else:
             spacing = (
                 f"the next one runs under memory pressure only, "
-                f"{MEMORY_THAW_SPACING_SECONDS * self.thaw_backoff:.0f}s after this one at the earliest"
+                f"{MEMORY_THAW_SPACING_SECONDS:.0f}s after this one at the earliest"
             )
         logger.info(
             "Garbage collection policy '%s': whole heap collected in %.1fs (%s), %d unreachable "

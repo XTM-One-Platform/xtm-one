@@ -82,8 +82,20 @@ _LABEL_KINDS: dict[str, str] = {
 }
 
 _VALUE_KINDS = frozenset(
-    {"md5", "sha1", "sha256", "sha512", "domain-name", "ipv4-addr", "ipv6-addr", "url",
-     "email-addr", "windows-registry-key", "cve", "attack-pattern-id"}
+    {
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512",
+        "domain-name",
+        "ipv4-addr",
+        "ipv6-addr",
+        "url",
+        "email-addr",
+        "windows-registry-key",
+        "cve",
+        "attack-pattern-id",
+    }
 )
 
 

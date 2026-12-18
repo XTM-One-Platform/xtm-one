@@ -124,7 +124,7 @@ class Lane:
 #: What gives a worker a render lane, said with one it does not have.
 REMEDY = (
     "delegate the worker container's cgroup to it (a writable /sys/fs/cgroup, cgroup v2), raise its nice limit "
-    "(Compose: ulimits: {nice: 40}) or run it as root with CAP_SYS_NICE (Compose: user: \"0\" and "
+    '(Compose: ulimits: {nice: 40}) or run it as root with CAP_SYS_NICE (Compose: user: "0" and '
     "cap_add: [SYS_NICE]; Kubernetes: runAsUser: 0 and securityContext.capabilities.add: [SYS_NICE])"
 )
 

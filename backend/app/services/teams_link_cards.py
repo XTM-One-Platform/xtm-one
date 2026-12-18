@@ -79,10 +79,10 @@ _MAX_ARGUMENT_VALUE = 200
 _MAX_REASON = 500
 _MAX_ANSWER = 4000
 
-_RUN_PATH = re.compile(r"/operations/executions/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/?")
-_STATUSES = frozenset(
-    {"pending", "delayed", "running", "awaiting_human", "completed", "failed", "skipped"}
+_RUN_PATH = re.compile(
+    r"/operations/executions/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/?"
 )
+_STATUSES = frozenset({"pending", "delayed", "running", "awaiting_human", "completed", "failed", "skipped"})
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ def parse_link(url: object) -> LinkTarget | None:
     for base in _page_identities():
         if not identity.startswith(base + "/"):
             continue
-        match = _RUN_PATH.fullmatch(identity[len(base):])
+        match = _RUN_PATH.fullmatch(identity[len(base) :])
         if match:
             return LinkTarget(kind="run", id=uuid.UUID(match.group(1)))
     return None
@@ -481,7 +481,9 @@ async def load_run_view(db: AsyncSession, run_id: uuid.UUID, user: User) -> RunV
     return RunView(run=run, agent_name=agent_name, assignment_name=assignment_name, can_respond=can_respond)
 
 
-async def viewer_card(db: AsyncSession, target: LinkTarget, user: User | None, language: str, *, banner: str | None = None) -> dict:
+async def viewer_card(
+    db: AsyncSession, target: LinkTarget, user: User | None, language: str, *, banner: str | None = None
+) -> dict:
     """The card *user* sees for *target* (``None``: a Teams user the platform does not know)."""
     if user is None:
         return no_access_card(target, language, linked=False)

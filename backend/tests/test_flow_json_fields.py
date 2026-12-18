@@ -32,13 +32,25 @@ def _agent_with_schema(schema) -> dict:
         ],
         "edges": [
             {"id": "e1", "source": "t", "source_handle": "out", "target": "a", "target_handle": "in", "kind": "data"},
-            {"id": "e2", "source": "so", "source_handle": "provides", "target": "a", "target_handle": "output", "kind": "data"},
+            {
+                "id": "e2",
+                "source": "so",
+                "source_handle": "provides",
+                "target": "a",
+                "target_handle": "output",
+                "kind": "data",
+            },
         ],
     }
 
 
 def _migration():
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "fljsonfld0001_store_flow_json_fields_as_values.py"
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "fljsonfld0001_store_flow_json_fields_as_values.py"
+    )
     spec = importlib.util.spec_from_file_location("fljsonfld0001", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -136,7 +148,14 @@ def test_the_first_wired_schema_is_the_contract_even_when_broken():
     graph = _agent_with_schema('{"broken": ')
     graph["nodes"].append(_node("so2", "capability.structured_output", schema=SCHEMA))
     graph["edges"].append(
-        {"id": "e3", "source": "so2", "source_handle": "provides", "target": "a", "target_handle": "output", "kind": "data"}
+        {
+            "id": "e3",
+            "source": "so2",
+            "source_handle": "provides",
+            "target": "a",
+            "target_handle": "output",
+            "kind": "data",
+        }
     )
 
     wired = wired_capabilities(graph, "a")

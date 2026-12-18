@@ -149,7 +149,9 @@ def _rewrite(
             values = {c: _json(v) for c, v in zip(cols, row[1:], strict=True)}
             new = {c: columns[c](v) for c, v in values.items()}
             if new != values:
-                conn.execute(update, {**{c: None if v is None else json.dumps(v) for c, v in new.items()}, "id": row[0]})
+                conn.execute(
+                    update, {**{c: None if v is None else json.dumps(v) for c, v in new.items()}, "id": row[0]}
+                )
         after = rows[-1][0]
 
 

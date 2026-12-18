@@ -232,7 +232,9 @@ def test_the_rest_schemas_carry_and_normalize_the_field():
     assert CreateAgentRequest.model_validate(
         {"name": "x", "integration_template_bindings": ["hubspot"], "integration_template_read_only": [" HubSpot "]}
     ).integration_template_read_only == ["hubspot"]
-    assert UpdateAgentRequest.model_validate({"integration_template_read_only": []}).integration_template_read_only is None
+    assert (
+        UpdateAgentRequest.model_validate({"integration_template_read_only": []}).integration_template_read_only is None
+    )
     assert "integration_template_read_only" in agents_api._NULL_CLEARED_FIELDS
 
 
@@ -249,9 +251,7 @@ def test_create_and_update_agent_tools_take_the_field():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fields", [AGENT_COPY_FIELDS, AGENT_BUNDLE_PORTABLE_FIELDS, AGENT_CATALOG_CLONE_FIELDS]
-)
+@pytest.mark.parametrize("fields", [AGENT_COPY_FIELDS, AGENT_BUNDLE_PORTABLE_FIELDS, AGENT_CATALOG_CLONE_FIELDS])
 def test_every_copy_keeps_the_read_only_template_providers(fields):
     assert "integration_template_read_only" in fields
 

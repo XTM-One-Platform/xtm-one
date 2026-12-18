@@ -183,9 +183,7 @@ async def test_small_payload_is_stored_inline(storage, monkeypatch):
     monkeypatch.setattr(settings, "trace_payload_offload_threshold_bytes", 1_000_000)
     payload = {"content": "small"}
 
-    result = await po.offload_if_oversized(
-        payload, trace_id=uuid.uuid4(), span_id=uuid.uuid4(), field="output"
-    )
+    result = await po.offload_if_oversized(payload, trace_id=uuid.uuid4(), span_id=uuid.uuid4(), field="output")
 
     assert result is payload
     assert storage.objects == {}
@@ -197,9 +195,7 @@ async def test_oversized_payload_round_trips_through_object_storage(storage, mon
     trace_id, span_id = uuid.uuid4(), uuid.uuid4()
     payload = {"content": "answer", "reasoning": "r" * 5_000}
 
-    envelope = await po.offload_if_oversized(
-        payload, trace_id=trace_id, span_id=span_id, field="output"
-    )
+    envelope = await po.offload_if_oversized(payload, trace_id=trace_id, span_id=span_id, field="output")
 
     assert po.is_offload_envelope(envelope)
     assert envelope["size_bytes"] == po.payload_size_bytes(payload)
@@ -223,9 +219,7 @@ async def test_offload_failure_falls_back_to_inline_storage(monkeypatch):
     monkeypatch.setattr(settings, "trace_payload_hard_max_bytes", 10_000_000)
     payload = {"reasoning": "r" * 5_000}
 
-    result = await po.offload_if_oversized(
-        payload, trace_id=uuid.uuid4(), span_id=None, field="output"
-    )
+    result = await po.offload_if_oversized(payload, trace_id=uuid.uuid4(), span_id=None, field="output")
 
     assert result is payload
 
@@ -238,9 +232,7 @@ async def test_offload_failure_past_the_hard_max_records_the_loss(monkeypatch):
     monkeypatch.setattr(settings, "trace_payload_hard_max_bytes", 2_000)
     payload = {"reasoning": "r" * 50_000}
 
-    result = await po.offload_if_oversized(
-        payload, trace_id=uuid.uuid4(), span_id=None, field="output"
-    )
+    result = await po.offload_if_oversized(payload, trace_id=uuid.uuid4(), span_id=None, field="output")
 
     assert po.is_offload_envelope(result)
     assert result["offload_failed"] is True
@@ -254,9 +246,7 @@ async def test_disabled_threshold_always_stores_inline(storage, monkeypatch):
     monkeypatch.setattr(settings, "trace_payload_offload_threshold_bytes", 0)
     payload = {"reasoning": "r" * 500_000}
 
-    result = await po.offload_if_oversized(
-        payload, trace_id=uuid.uuid4(), span_id=None, field="output"
-    )
+    result = await po.offload_if_oversized(payload, trace_id=uuid.uuid4(), span_id=None, field="output")
 
     assert result is payload
     assert storage.objects == {}
@@ -337,9 +327,7 @@ def _response(content="answer", *, thinking=None, tool_calls=None):
 
 
 def test_generation_output_carries_streamed_reasoning():
-    payload = al._build_generation_trace_output(
-        _response(), captured_reasoning="thought about it"
-    )
+    payload = al._build_generation_trace_output(_response(), captured_reasoning="thought about it")
 
     assert payload["content"] == "answer"
     assert payload["reasoning"] == "thought about it"

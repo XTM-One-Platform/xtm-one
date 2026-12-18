@@ -39,7 +39,9 @@ def reader(monkeypatch):
             world.calls.append(message.content)
             if not message.files:
                 subjects = [{"name": "woman", "kind": "person", "count": None, "variants": []}]
-                return SimpleNamespace(content=json.dumps({"subjects": subjects, "camera": "locked", "camera_terms": []}))
+                return SimpleNamespace(
+                    content=json.dumps({"subjects": subjects, "camera": "locked", "camera_terms": []})
+                )
             if len(message.files) == 1:
                 return SimpleNamespace(content=json.dumps(world.start))
             return SimpleNamespace(content=json.dumps({"frames": world.frames}))
@@ -64,7 +66,10 @@ def reader(monkeypatch):
 def _frames(*waving_on: str) -> dict:
     woman = {"name": "woman", "present": True, "kind_matches": True, "seen_as": "", "replaced_by": "", "anomalies": []}
     return {
-        frame: {"subjects": [woman], "excluded_seen": [{"term": "waving", "noticeable": True}] if frame in waving_on else []}
+        frame: {
+            "subjects": [woman],
+            "excluded_seen": [{"term": "waving", "noticeable": True}] if frame in waving_on else [],
+        }
         for frame in content_drift.FRAMES
     }
 

@@ -88,6 +88,8 @@ async def test_who_draws_a_scene_range_is_decided_by_one_conditional_update(monk
         async with scratch.sessions() as db:
             left = (await db.execute(select(func.count()).select_from(VideoRenderRange))).scalar_one()
             state = (
-                await db.execute(select(OrchestrationExecution.state).where(OrchestrationExecution.id == anew[1].execution_id))
+                await db.execute(
+                    select(OrchestrationExecution.state).where(OrchestrationExecution.id == anew[1].execution_id)
+                )
             ).scalar_one()
         assert left == 0 and state == "cancelled"

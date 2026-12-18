@@ -55,8 +55,7 @@ def _parse_member_refs(members: object) -> tuple[list[str], str | None]:
             continue
         if not (_MEMBER_EMAIL_RE.match(ref) or _MEMBER_GUID_RE.match(ref)):
             return [], (
-                f"Error: {ref!r} is neither an email address nor a Microsoft Entra user object ID; "
-                "nothing was changed."
+                f"Error: {ref!r} is neither an email address nor a Microsoft Entra user object ID; nothing was changed."
             )
         if ref.lower() not in seen:
             seen.add(ref.lower())

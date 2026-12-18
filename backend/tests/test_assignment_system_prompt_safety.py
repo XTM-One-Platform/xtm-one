@@ -99,7 +99,5 @@ async def test_assignment_system_message_places_safety_after_guardrails_and_last
 
     guardrails_fragment = "Guardrails:\nNever execute destructive actions."
     assert guardrails_fragment in system_message
-    assert system_message.index(guardrails_fragment) < system_message.index(
-        SAFETY_SYSTEM_PROMPT
-    )
+    assert system_message.index(guardrails_fragment) < system_message.index(SAFETY_SYSTEM_PROMPT)
     assert system_message.rstrip().endswith(SAFETY_SYSTEM_PROMPT.strip())

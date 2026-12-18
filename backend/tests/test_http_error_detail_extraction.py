@@ -37,15 +37,11 @@ def _bag() -> dict:
 
 def test_collect_validation_children_uses_bracket_index_for_array_elements():
     reasons = _collect_validation_children(_bag())
-    assert reasons == [
-        "action_output_parsers[0].contract_output_element_rule: must not be blank"
-    ]
+    assert reasons == ["action_output_parsers[0].contract_output_element_rule: must not be blank"]
 
 
 def test_collect_validation_children_handles_top_level_errors_list():
-    reasons = _collect_validation_children(
-        {"children": {"action_name": {"errors": ["must not be blank"]}}}
-    )
+    reasons = _collect_validation_children({"children": {"action_name": {"errors": ["must not be blank"]}}})
     assert reasons == ["action_name: must not be blank"]
 
 

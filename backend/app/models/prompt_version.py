@@ -20,16 +20,13 @@ class PromptVersion(Base):
         UniqueConstraint("prompt_id", "version_number", name="uq_prompt_versions_prompt_ver"),
         UniqueConstraint("agent_id", "version_number", name="uq_prompt_versions_agent_ver"),
         CheckConstraint(
-            "((prompt_id IS NOT NULL AND agent_id IS NULL) OR "
-            "(prompt_id IS NULL AND agent_id IS NOT NULL))",
+            "((prompt_id IS NOT NULL AND agent_id IS NULL) OR (prompt_id IS NULL AND agent_id IS NOT NULL))",
             name="ck_prompt_versions_one_parent",
         ),
         CheckConstraint("version_number > 0", name="ck_prompt_versions_version_positive"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Exactly one of prompt_id / agent_id must be set.
     prompt_id: Mapped[uuid.UUID | None] = mapped_column(

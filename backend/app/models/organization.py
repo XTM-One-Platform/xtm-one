@@ -45,9 +45,7 @@ class Organization(Base):
             name="ck_organizations_criticality_valid",
         ),
         CheckConstraint("monitoring IN ('off', 'on')", name="ck_organizations_monitoring_valid"),
-        CheckConstraint(
-            "daily_run_cap >= 1 AND daily_run_cap <= 100", name="ck_organizations_daily_run_cap_valid"
-        ),
+        CheckConstraint("daily_run_cap >= 1 AND daily_run_cap <= 100", name="ck_organizations_daily_run_cap_valid"),
         Index(
             "uq_organizations_one_primary",
             "role",
@@ -65,9 +63,7 @@ class Organization(Base):
     )
     #: The OpenCTI ``Organization`` entity it is linked to (M3), when linked.
     opencti_organization_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    monitoring: Mapped[str] = mapped_column(
-        String(8), nullable=False, default="off", server_default=text("'off'")
-    )
+    monitoring: Mapped[str] = mapped_column(String(8), nullable=False, default="off", server_default=text("'off'"))
     #: Runs its OpenCTI events may start per day (UTC, M6); the extra events
     #: are held and run the next day as one digest (``services/organization/run_cap.py``).
     daily_run_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default=text("5"))

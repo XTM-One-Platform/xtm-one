@@ -167,12 +167,16 @@ async def test_another_origin_is_left_alone():
 
 async def test_an_action_on_about_blank_keeps_the_previous_state(redis, fresh_process):
     signed_in = browser_tool.BrowserSession(
-        pw=None, browser=None, context=SimpleNamespace(storage_state=AsyncMock(return_value=STATE)),
+        pw=None,
+        browser=None,
+        context=SimpleNamespace(storage_state=AsyncMock(return_value=STATE)),
         page=SimpleNamespace(url=f"{LAB}/tools"),
     )
     await browser_tool._remember_state(KEY, signed_in)
     blank = browser_tool.BrowserSession(
-        pw=None, browser=None, context=SimpleNamespace(storage_state=AsyncMock(return_value={"cookies": [], "origins": []})),
+        pw=None,
+        browser=None,
+        context=SimpleNamespace(storage_state=AsyncMock(return_value={"cookies": [], "origins": []})),
         page=SimpleNamespace(url="about:blank"),
     )
 

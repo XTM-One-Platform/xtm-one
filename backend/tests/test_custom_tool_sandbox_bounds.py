@@ -276,9 +276,7 @@ async def test_a_returned_value_reaches_the_agent_through_opensandbox(monkeypatc
 
 def _span_fields(monkeypatch) -> dict[str, str]:
     seen: dict[str, str] = {}
-    monkeypatch.setattr(
-        "app.services.langfuse_tracing.annotate_current_tool_span", lambda fields: seen.update(fields)
-    )
+    monkeypatch.setattr("app.services.langfuse_tracing.annotate_current_tool_span", lambda fields: seen.update(fields))
     return seen
 
 

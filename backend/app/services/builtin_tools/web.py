@@ -281,12 +281,16 @@ def build_web_fetch_tool(
         try:
             async with _shared._own_session() as own_db:
                 await own_db.execute(
-                    update(FileAttachment).where(FileAttachment.id == safe_uuid(ref.file_id)).values(content_type=content_type)
+                    update(FileAttachment)
+                    .where(FileAttachment.id == safe_uuid(ref.file_id))
+                    .values(content_type=content_type)
                 )
                 await own_db.commit()
         except Exception as exc:
             logger.warning(
-                "web_fetch: the type of reused file %s was not rewritten: %s", ref.file_id, format_exception_message(exc)
+                "web_fetch: the type of reused file %s was not rewritten: %s",
+                ref.file_id,
+                format_exception_message(exc),
             )
         return dataclasses.replace(ref, content_type=content_type)
 
@@ -451,8 +455,7 @@ def build_web_fetch_tool(
             not_kept = "the response has no body"
         elif len(body) > MAX_UPLOAD_SIZE_BYTES:
             not_kept = (
-                f"it is {format_file_size(len(body))}, over the "
-                f"{format_file_size(MAX_UPLOAD_SIZE_BYTES)} file limit"
+                f"it is {format_file_size(len(body))}, over the {format_file_size(MAX_UPLOAD_SIZE_BYTES)} file limit"
             )
         else:
 
@@ -782,9 +785,7 @@ def build_browser_tool(
                 source="agent" if show_to_user else "agent_working",
             )
         except Exception as exc:
-            logger.warning(
-                "Failed to persist browser screenshot: %s", format_exception_message(exc), exc_info=True
-            )
+            logger.warning("Failed to persist browser screenshot: %s", format_exception_message(exc), exc_info=True)
             return (
                 f"Screenshot captured ({size} bytes) but saving it failed: "
                 f"{format_exception_message(exc)} {summary_line}"
@@ -970,7 +971,9 @@ def build_browser_tool(
         if profile_access is None:
             return "This agent is bound to no browser profile: it browses without a sign-in."
         if not profile_access.user_id:
-            return "Browser profiles open only for a person, and this run acts for nobody: it browses without a sign-in."
+            return (
+                "Browser profiles open only for a person, and this run acts for nobody: it browses without a sign-in."
+            )
         rows = await usable_profiles(profile_access)
         if not rows:
             return _failed_action(
@@ -1182,9 +1185,7 @@ def build_browser_tool(
 
             elif action == "type":
                 if not selector or text is None:
-                    return (
-                        "Error: 'selector' and 'text' are required for the type action."
-                    )
+                    return "Error: 'selector' and 'text' are required for the type action."
                 return await browser_type(session_key, selector, text)
 
             elif action == "press":
@@ -1239,9 +1240,7 @@ def build_browser_tool(
                     png_bytes = await browser_screenshot(session_key, full_page=full_page, selector=selector or None)
                 except ValueError as exc:
                     return _failed_action(f"Browser action 'screenshot' refused: {exc}")
-                return await _persist_screenshot(
-                    png_bytes, file_context, show_to_user=show_to_user is not False
-                )
+                return await _persist_screenshot(png_bytes, file_context, show_to_user=show_to_user is not False)
 
             elif action == "record":
                 try:

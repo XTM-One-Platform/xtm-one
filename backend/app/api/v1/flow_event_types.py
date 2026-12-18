@@ -63,9 +63,7 @@ def _serialize(row: FlowEventType) -> FlowEventTypeResponse:
     )
 
 
-async def _get_editable(
-    db: AsyncSession, user: User, event_type_id: str
-) -> FlowEventType:
+async def _get_editable(db: AsyncSession, user: User, event_type_id: str) -> FlowEventType:
     row = (
         await db.execute(
             select(FlowEventType).where(
@@ -80,9 +78,7 @@ async def _get_editable(
         )
     ).scalar_one_or_none()
     if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Event type not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event type not found")
     if not user.is_admin and (row.is_company_managed or row.user_id != user.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -123,9 +119,7 @@ async def list_event_types(
     return [_serialize(row) for row in rows]
 
 
-@router.post(
-    "", response_model=FlowEventTypeResponse, status_code=status.HTTP_201_CREATED
-)
+@router.post("", response_model=FlowEventTypeResponse, status_code=status.HTTP_201_CREATED)
 async def create_event_type(
     payload: FlowEventTypeCreate,
     db: AsyncSession = Depends(get_db),
@@ -169,9 +163,7 @@ async def update_event_type(
     if payload.name is not None and payload.name != row.name:
         row.name = payload.name
         changed.append("name")
-    if payload.description is not None and payload.description != (
-        row.description or ""
-    ):
+    if payload.description is not None and payload.description != (row.description or ""):
         row.description = payload.description
         changed.append("description")
     if payload.fields is not None:
@@ -190,9 +182,7 @@ async def update_event_type(
             entity_type="flow_event_type",
             entity_id=row.id,
             entity_name=row.name,
-            summary=(
-                f"Updated flow event type '{row.name}' ({', '.join(changed)})"
-            ),
+            summary=(f"Updated flow event type '{row.name}' ({', '.join(changed)})"),
         )
         # Commit before answering: the get_db teardown only commits after the response is sent.
         await db.commit()
@@ -209,9 +199,7 @@ async def delete_event_type(
     row = await _get_editable(db, user, event_type_id)
     # Emissions cascade with the declaration (FK ON DELETE CASCADE); nodes
     # still bound to it fail at run time with a clear "pick another" error.
-    await db.execute(
-        FlowEvent.__table__.delete().where(FlowEvent.event_type_id == row.id)
-    )
+    await db.execute(FlowEvent.__table__.delete().where(FlowEvent.event_type_id == row.id))
     await db.delete(row)
     await db.commit()
     await log_audit(

@@ -90,12 +90,8 @@ def test_promotion_is_logged(caplog):
     # Assert on the fully-rendered message (``getMessage()`` interpolates the
     # ``%s`` args) so the test reflects what operators actually see in the log.
     messages = [rec.getMessage() for rec in caplog.records]
-    assert any(
-        "admin" in msg.lower() and "oidc" in msg.lower() and user.email in msg
-        for msg in messages
-    ), (
-        "a promotion must be logged with the user identifier (email) and "
-        "provider for traceability"
+    assert any("admin" in msg.lower() and "oidc" in msg.lower() and user.email in msg for msg in messages), (
+        "a promotion must be logged with the user identifier (email) and provider for traceability"
     )
 
 
@@ -110,6 +106,4 @@ def test_noop_does_not_log(caplog):
     with caplog.at_level(logging.INFO, logger="app.api.auth_sso"):
         _apply_auto_admin(already_admin, auto_admin=True, sso_provider="oidc")
         _apply_auto_admin(plain_user_toggle_off, auto_admin=False, sso_provider="saml")
-    assert not caplog.records, (
-        "no promotion log line should be emitted when the role does not change"
-    )
+    assert not caplog.records, "no promotion log line should be emitted when the role does not change"

@@ -606,7 +606,9 @@ def inventory(postures: list[TlsPosture], hosts: dict[str, list[TlsPosture]]) ->
     }
 
 
-def endpoint_rows(endpoints: Mapping[str, TlsPosture], names: Mapping[str, list[str]], cap: int) -> list[dict[str, Any]]:
+def endpoint_rows(
+    endpoints: Mapping[str, TlsPosture], names: Mapping[str, list[str]], cap: int
+) -> list[dict[str, Any]]:
     """The first *cap* observed endpoints of a pass with their posture and attached names (#3956),
     so ``counts.crypto`` can be traced to what the providers returned."""
     rows: list[dict[str, Any]] = []

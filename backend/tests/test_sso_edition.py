@@ -112,7 +112,11 @@ def _save(row: SSOConfig, **changes):
 
 def _stored(**values) -> SSOConfig:
     """A saved row, with the columns the response reads."""
-    defaults = {column.key: column.default.arg for column in SSOConfig.__table__.columns if column.default is not None and not column.default.is_callable}
+    defaults = {
+        column.key: column.default.arg
+        for column in SSOConfig.__table__.columns
+        if column.default is not None and not column.default.is_callable
+    }
     return SSOConfig(**{**defaults, "oidc_enabled": False, "saml_enabled": False, "local_auth_enabled": True, **values})
 
 
@@ -159,7 +163,9 @@ async def test_an_sso_only_account_may_be_given_a_password_without_a_licence(
 
     _licence(monkeypatch, licensed)
     user = SimpleNamespace(
-        sso_provider=provider, hashed_password=password, password_set_unlicensed_at=datetime.now(UTC) if marked else None
+        sso_provider=provider,
+        hashed_password=password,
+        password_set_unlicensed_at=datetime.now(UTC) if marked else None,
     )
     assert await sso_helpers.password_is_idp_managed(object(), user) is managed  # type: ignore[arg-type]
 
@@ -306,7 +312,9 @@ async def test_a_licence_that_cannot_be_read_costs_the_sso_checks_only(monkeypat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("provider", "password", "sso_only"), [("oidc", None, True), ("oidc", "hash", False), (None, "hash", False)])
+@pytest.mark.parametrize(
+    ("provider", "password", "sso_only"), [("oidc", None, True), ("oidc", "hash", False), (None, "hash", False)]
+)
 async def test_forgot_password_answers_alike_however_the_account_signs_in(monkeypatch, provider, password, sso_only):
     """The licence is read in the background task, never on the request path."""
 

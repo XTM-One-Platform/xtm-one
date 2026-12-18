@@ -58,9 +58,7 @@ def _fmt_entry(e: dict[str, Any]) -> str:
     )
 
 
-def register(
-    client: PurviewClient, executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(client: PurviewClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_tenant_allow_block_list(
         action: str,
         sender: str = "",
@@ -81,9 +79,7 @@ def register(
                 rows = [r for r in rows if str(r.get("Value", "")).lower() == sender]
             if not rows:
                 return "No blocked sender entry found."
-            return f"{len(rows)} blocked sender entry(ies):\n" + "\n".join(
-                _fmt_entry(r) for r in rows
-            )
+            return f"{len(rows)} blocked sender entry(ies):\n" + "\n".join(_fmt_entry(r) for r in rows)
         if action == "block_sender":
             error = _sender_error(sender)
             if error:
@@ -108,9 +104,7 @@ def register(
                 expiry_text = f"expires {params['ExpirationDate']}"
             if notes:
                 params["Notes"] = notes[:500]
-            rows, err = await client.exchange_invoke(
-                "New-TenantAllowBlockListItems", params, "block sender"
-            )
+            rows, err = await client.exchange_invoke("New-TenantAllowBlockListItems", params, "block sender")
             if err:
                 return err
             entry_id = (rows[0].get("Identity") or rows[0].get("Id")) if rows else None

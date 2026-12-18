@@ -4008,7 +4008,11 @@ async def get_ctem_loop_setup_status(
             waiting_gates=tuple(str(g.get("key") or "") for g in gates if gate_waits(level, g)),
         )
     result = status_mod.setup_status(
-        recorded=status_mod.steps_of(row.setup_prompt_progress), profile=profile_facts, modules=modules, slots=slots, fleet=fleet_facts
+        recorded=status_mod.steps_of(row.setup_prompt_progress),
+        profile=profile_facts,
+        modules=modules,
+        slots=slots,
+        fleet=fleet_facts,
     )
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return FleetSetupStatusResponse(
@@ -4039,7 +4043,9 @@ async def record_ctem_loop_setup_step(
     row = await get_platform_settings(db)
     row.setup_prompt_progress = status_mod.record_step(row.setup_prompt_progress, step=body.step, state=body.state)
     await db.commit()
-    return FleetSetupStepsResponse(version=status_mod.SETUP_VERSION, steps=status_mod.steps_of(row.setup_prompt_progress))
+    return FleetSetupStepsResponse(
+        version=status_mod.SETUP_VERSION, steps=status_mod.steps_of(row.setup_prompt_progress)
+    )
 
 
 @router.delete("/setup/ctem-loop/steps", response_model=FleetSetupStepsResponse)

@@ -46,9 +46,7 @@ def _format_group(rec: dict[str, Any]) -> str:
     )
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def search_servicenow_users(
         text: str = "", active_only: bool = True, limit: int = 20, offset: int = 0
     ) -> str:
@@ -118,9 +116,7 @@ def register(
             fields="name,description,email,manager,active,sys_id",
         )
 
-    async def list_servicenow_group_members(
-        group: str, limit: int = 50, offset: int = 0
-    ) -> str:
+    async def list_servicenow_group_members(group: str, limit: int = 50, offset: int = 0) -> str:
         """List the members of an assignment group (by group sys_id).
 
         Resolve the group sys_id first with search_servicenow_groups.
@@ -179,9 +175,7 @@ def register(
             description="Get one ServiceNow user by sys_id or user_name (login).",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "user": {"type": "string", "description": "sys_id or user_name"}
-                },
+                "properties": {"user": {"type": "string", "description": "sys_id or user_name"}},
                 "required": ["user"],
             },
             source=_SOURCE,

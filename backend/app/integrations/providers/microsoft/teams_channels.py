@@ -166,9 +166,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         f"{_team_url(team_id)}/channels",
                         _PROVIDER,
                         "list channels",
-                        params={
-                            "$select": "id,displayName,description,membershipType"
-                        },
+                        params={"$select": "id,displayName,description,membershipType"},
                     )
                     team_lines: list[str] = [f"## Team: {team_name} (ID: {team_id})"]
                     if ch_err:
@@ -295,12 +293,8 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 if max_replies_per_thread == 0:
                     return []
                 gathered: list[dict] = []
-                replies_url: str | None = (
-                    f"{messages_url}/{_teams_segment(root_message_id)}/replies"
-                )
-                replies_params: dict | None = {
-                    "$top": str(min(max_replies_per_thread, 50))
-                }
+                replies_url: str | None = f"{messages_url}/{_teams_segment(root_message_id)}/replies"
+                replies_params: dict | None = {"$top": str(min(max_replies_per_thread, 50))}
                 while replies_url and len(gathered) < max_replies_per_thread:
                     reply_kw: dict = {}
                     if replies_params:
@@ -398,9 +392,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             # the root list is in the API's newest-first order). ---
             reply_messages: list[dict] = []
             if max_reply_threads > 0 and max_replies_per_thread > 0:
-                eligible_roots = [
-                    r for r in root_messages if r.get("thread_root_id")
-                ][:max_reply_threads]
+                eligible_roots = [r for r in root_messages if r.get("thread_root_id")][:max_reply_threads]
                 if eligible_roots:
                     sem = asyncio.Semaphore(_CHANNEL_REPLY_FETCH_CONCURRENCY)
 
@@ -415,10 +407,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     # safety-net here in case a NEW exception type
                     # ever leaks out of ``safe_request``.
                     fetch_results = await asyncio.gather(
-                        *(
-                            _bounded(r["thread_root_id"])
-                            for r in eligible_roots
-                        ),
+                        *(_bounded(r["thread_root_id"]) for r in eligible_roots),
                         return_exceptions=True,
                     )
                     for res in fetch_results:
@@ -428,9 +417,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                                 # SystemExit must propagate, not be
                                 # downgraded to a skipped thread.
                                 raise res
-                            logger.warning(
-                                "Reply fetch task raised unexpectedly: %r", res
-                            )
+                            logger.warning("Reply fetch task raised unexpectedly: %r", res)
                             continue
                         reply_messages.extend(res)
 
@@ -443,9 +430,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             # interleaved with their nearby root messages by timestamp,
             # which mirrors how a user reads the channel.
             all_messages.sort(
-                key=lambda item: (item.get("message") or {}).get(
-                    "createdDateTime", "1970-01-01T00:00:00Z"
-                )
+                key=lambda item: (item.get("message") or {}).get("createdDateTime", "1970-01-01T00:00:00Z")
             )
 
             # Each text whole when the listing has room for it, else cut and
@@ -473,11 +458,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 author_type, sender_name = _teams_message_author(msg)
                 message_type = msg.get("messageType") or "message"
                 kind = author_type if message_type == "message" else f"{author_type}, {message_type}"
-                prefix = (
-                    f"[reply to {item.get('thread_root_id', '')}] "
-                    if item.get("is_reply")
-                    else ""
-                )
+                prefix = f"[reply to {item.get('thread_root_id', '')}] " if item.get("is_reply") else ""
                 lines.append(
                     f"{prefix}[{msg.get('createdDateTime', '')}] {sender_name} ({kind}):\n"
                     f"{text}"
@@ -489,8 +470,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
             return (
                 f"Found {len(root_messages)} root message(s) "
-                f"and {len(reply_messages)} reply(ies) in the last {hours}h:\n\n"
-                + "\n---\n".join(lines)
+                f"and {len(reply_messages)} reply(ies) in the last {hours}h:\n\n" + "\n---\n".join(lines)
             )
 
     async def _thread_replies(client: AutoRefreshClient, message_url: str) -> tuple[list[dict], bool, str | None]:
@@ -560,7 +540,9 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     clips, _rest = audio_hosted_contents((hosted_resp.json() or {}).get("value") or [])
                     heard += await heard_hosted_lines(ctx, client, message_url, clips, already=len(heard))
             if parent:
-                heading = f"Teams channel reply {mid} in the thread of {parent} (team_id: {team}, channel_id: {channel})"
+                heading = (
+                    f"Teams channel reply {mid} in the thread of {parent} (team_id: {team}, channel_id: {channel})"
+                )
                 return with_heard(_format_message_detail(msg, heading), heard)
             replies, more, replies_err = await _thread_replies(client, message_url)
         heading = f"Teams channel post {mid} (team_id: {team}, channel_id: {channel})"
@@ -963,9 +945,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             lines: list[str] = []
             for m in members:
                 roles = ", ".join(m.get("roles", [])) or "member"
-                lines.append(
-                    f"{m.get('displayName', 'Unknown')} <{m.get('email', 'N/A')}> — {roles}"
-                )
+                lines.append(f"{m.get('displayName', 'Unknown')} <{m.get('email', 'N/A')}> — {roles}")
             return f"Channel has {len(members)} member(s):\n" + "\n".join(lines)
 
     executor.register("list_microsoft_teams_and_channels", list_microsoft_teams_and_channels)
@@ -1093,16 +1073,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     "parent_message_id": {
                         "type": "string",
                         "description": (
-                            "The post's message ID when reading a thread reply. "
-                            "Omit for a post, and with url."
+                            "The post's message ID when reading a thread reply. Omit for a post, and with url."
                         ),
                         "default": "",
                     },
                     "url": {
                         "type": "string",
                         "description": (
-                            "A Teams message link (https://teams.microsoft.com/l/message/...), "
-                            "instead of the IDs"
+                            "A Teams message link (https://teams.microsoft.com/l/message/...), instead of the IDs"
                         ),
                         "default": "",
                     },
@@ -1202,15 +1180,12 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     },
                     "message_id": {
                         "type": "string",
-                        "description": (
-                            "ID of the message to edit (from send or list)"
-                        ),
+                        "description": ("ID of the message to edit (from send or list)"),
                     },
                     "message": {
                         "type": "string",
                         "description": (
-                            "Replacement body in Markdown. Do NOT wrap in "
-                            "HTML tags and do NOT entity-encode tags."
+                            "Replacement body in Markdown. Do NOT wrap in HTML tags and do NOT entity-encode tags."
                         ),
                     },
                     "content_type": {
@@ -1226,8 +1201,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     "parent_message_id": {
                         "type": "string",
                         "description": (
-                            "Root message ID when editing a thread reply. "
-                            "Omit for a top-level channel post."
+                            "Root message ID when editing a thread reply. Omit for a top-level channel post."
                         ),
                         "default": "",
                     },
@@ -1275,8 +1249,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     "parent_message_id": {
                         "type": "string",
                         "description": (
-                            "Root message ID when deleting a thread reply. "
-                            "Omit for a top-level channel post."
+                            "Root message ID when deleting a thread reply. Omit for a top-level channel post."
                         ),
                         "default": "",
                     },

@@ -85,20 +85,22 @@ class TestRegistration:
             # Through the partner-facing entry point: the address is settled
             # before a task exists, so a refusal cannot leave one behind.
             await push_svc.register_declared(
-                db=FakeDb(), task=task(), client_id="partner-1",
+                db=FakeDb(),
+                task=task(),
+                client_id="partner-1",
                 declared={"url": "http://169.254.169.254/latest"},
             )
 
-    async def test_registrations_past_the_bound_are_refused_not_evicted(
-        self, monkeypatch
-    ):
+    async def test_registrations_past_the_bound_are_refused_not_evicted(self, monkeypatch):
         """FR-022. A partner relying on a callback must not have it silently
         dropped for a newer one."""
         _allow(monkeypatch)
         full = [_config() for _ in range(settings.a2a_push_configs_per_task)]
         with pytest.raises(push_svc.PushConfigRefusedError) as exc:
             await push_svc.register(
-                db=FakeDb(Result(full)), task=task(), client_id="partner-1",
+                db=FakeDb(Result(full)),
+                task=task(),
+                client_id="partner-1",
                 url="https://partner.example.com/hook",
             )
         assert str(settings.a2a_push_configs_per_task) in str(exc.value)
@@ -107,8 +109,11 @@ class TestRegistration:
         _allow(monkeypatch)
         db = FakeDb(Result([]))
         config = await push_svc.register(
-            db=db, task=task(), client_id="partner-1",
-            url="https://partner.example.com/hook", token="s3cret",
+            db=db,
+            task=task(),
+            client_id="partner-1",
+            url="https://partner.example.com/hook",
+            token="s3cret",
         )
         assert config.url == "https://partner.example.com/hook"
         # Stored encrypted, not verbatim (Constitution III).
@@ -141,7 +146,9 @@ class TestInlineRegistration:
     async def test_a_bare_url_registers(self, monkeypatch):
         _allow(monkeypatch)
         config = await push_svc.register_declared(
-            db=FakeDb(Result([])), task=task(), client_id="partner-1",
+            db=FakeDb(Result([])),
+            task=task(),
+            client_id="partner-1",
             declared={"url": "https://partner.example/hook"},
         )
         assert config.token is None and config.auth_scheme is None
@@ -268,17 +275,13 @@ class TestDeliveryCannotTouchTheTask:
 class TestCredentialsAtRest:
     """Constitution III: no partner secret sits in the database in the clear."""
 
-    async def test_a_credential_that_cannot_be_decrypted_fails_the_delivery(
-        self, monkeypatch
-    ):
+    async def test_a_credential_that_cannot_be_decrypted_fails_the_delivery(self, monkeypatch):
         """A row written under a rotated key cannot be presented. Sending the
         ciphertext as though it were the credential would have the partner
         reject the call while the platform recorded a delivered one."""
         _allow(monkeypatch)
         sent = _transport(monkeypatch)
-        await push_svc._deliver(
-            _config(token="not-a-fernet-token"), task(), "completed"
-        )
+        await push_svc._deliver(_config(token="not-a-fernet-token"), task(), "completed")
         assert "token" not in sent["json"]
 
     def test_neither_column_is_written_verbatim(self):
@@ -389,6 +392,7 @@ class TestAnOperatorCanSeeDeliveryFailing:
 
     async def test_a_failed_audit_does_not_raise(self, monkeypatch):
         """The notification path must not become the reason anything raises."""
+
         class _Broken:
             async def execute(self, _s):
                 raise RuntimeError("database gone")
@@ -453,9 +457,7 @@ class TestTheMethodVocabulary:
 
 def _count_deliveries(monkeypatch) -> list[str]:
     seen: list[str] = []
-    monkeypatch.setattr(
-        push_svc.a2a_metrics, "record_push_delivery", lambda outcome: seen.append(outcome)
-    )
+    monkeypatch.setattr(push_svc.a2a_metrics, "record_push_delivery", lambda outcome: seen.append(outcome))
     return seen
 
 
@@ -491,9 +493,7 @@ class TestASchemeThisSurfaceCannotPresent:
                 monkeypatch,
             )
 
-    async def test_a_name_past_the_column_bound_is_refused_not_raised(
-        self, monkeypatch
-    ):
+    async def test_a_name_past_the_column_bound_is_refused_not_raised(self, monkeypatch):
         with pytest.raises(push_svc.PushConfigRefusedError):
             await self._register(
                 {
@@ -503,9 +503,7 @@ class TestASchemeThisSurfaceCannotPresent:
                 monkeypatch,
             )
 
-    async def test_a_scheme_list_that_is_not_a_list_is_refused_not_raised(
-        self, monkeypatch
-    ):
+    async def test_a_scheme_list_that_is_not_a_list_is_refused_not_raised(self, monkeypatch):
         """Partner-supplied and unparsed until here: a dict subscripts to a
         KeyError, a number to a TypeError, and neither is a refusal."""
         for schemes in ({"0": "Bearer"}, 7, "Bearer"):
@@ -562,9 +560,7 @@ class TestDeliveryIsNotOnTheRequestPath:
         this one has no caller left to hand a failure to."""
         import inspect
 
-        assert "except Exception:" in inspect.getsource(
-            push_svc_tasks.announce_state_by_id
-        )
+        assert "except Exception:" in inspect.getsource(push_svc_tasks.announce_state_by_id)
 
 
 class TestARefusedCallbackLeavesNoTaskBehind:
@@ -641,9 +637,7 @@ class TestAFailedNotificationStaysAnnounceable:
 
         src = inspect.getsource(task_svc.announce_state)
         assert "_release_announcement" in src
-        assert "terminal_announced_at=None" in inspect.getsource(
-            task_svc._release_announcement
-        )
+        assert "terminal_announced_at=None" in inspect.getsource(task_svc._release_announcement)
 
 
 class TestTheNotificationSpeaksThePartnersVersion:

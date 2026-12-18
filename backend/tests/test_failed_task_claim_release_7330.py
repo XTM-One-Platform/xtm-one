@@ -55,12 +55,14 @@ def _compiled(statement):
 @pytest.mark.asyncio
 async def test_a_scoped_release_reads_only_the_named_holders(monkeypatch):
     task_id, run_id, item_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    session = _Session([
-        _Result(rows=[(item_id, task_id, None)]),  # held by the failed task
-        _Result(rows=[]),  # not an assignment run
-        _Result(rows=[(task_id, "failed", None)]),  # the background task, failed
-        _Result(rowcount=1),  # the release
-    ])
+    session = _Session(
+        [
+            _Result(rows=[(item_id, task_id, None)]),  # held by the failed task
+            _Result(rows=[]),  # not an assignment run
+            _Result(rows=[(task_id, "failed", None)]),  # the background task, failed
+            _Result(rowcount=1),  # the release
+        ]
+    )
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
 
     assert await wi_service.release_ended_run_claims(run_ids=[task_id, run_id, None, "not-a-uuid"]) == 1
@@ -118,7 +120,9 @@ async def test_release_failed_task_claims_never_raises(monkeypatch):
 def test_the_refused_resume_releases_the_claims_after_the_failure_is_committed():
     source = inspect.getsource(sub_agent._execute_sub_agent_task)
     refused = source.index("if refused_resume is not None:")
-    branch = source[refused : source.index("return SubAgentTaskOutcome(status=\"failed\", error=refused_resume)", refused)]
+    branch = source[
+        refused : source.index('return SubAgentTaskOutcome(status="failed", error=refused_resume)', refused)
+    ]
     assert branch.index("await db.commit()") < branch.index("await release_failed_task_claims(")
 
 

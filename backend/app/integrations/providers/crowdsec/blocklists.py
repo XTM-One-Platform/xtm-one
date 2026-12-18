@@ -58,6 +58,7 @@ _SUBSCRIBER_ENTITY_TYPES = (
     "remediation_component_integration",
 )
 
+
 def _format_blocklist(b: dict[str, Any]) -> str:
     stats = b.get("stats") or {}
     subscribers = b.get("subscribers") or []
@@ -78,9 +79,8 @@ def _format_blocklist(b: dict[str, Any]) -> str:
 
 
 def _format_subscriber(s: dict[str, Any]) -> str:
-    return (
-        f"  {s.get('entity_type', '?')} {s.get('id', '?')}"
-        + (f" | remediation: {s['remediation']}" if s.get("remediation") else "")
+    return f"  {s.get('entity_type', '?')} {s.get('id', '?')}" + (
+        f" | remediation: {s['remediation']}" if s.get("remediation") else ""
     )
 
 
@@ -94,10 +94,7 @@ def register(
         if service_headers is None:
             return MISSING_SERVICE_KEY_MSG
         if needed and not is_valid_object_id(blocklist_id):
-            return (
-                "Error: blocklist_id must be the 24-character id from "
-                "list_crowdsec_blocklists."
-            )
+            return "Error: blocklist_id must be the 24-character id from list_crowdsec_blocklists."
         return None
 
     async def list_crowdsec_blocklists(
@@ -217,12 +214,10 @@ def register(
             )
         if content:
             behaviors = ", ".join(
-                str(x.get("label") or x.get("name") or "?")
-                for x in (content.get("most_present_behaviors") or [])[:5]
+                str(x.get("label") or x.get("name") or "?") for x in (content.get("most_present_behaviors") or [])[:5]
             )
             countries = ", ".join(
-                str(x.get("label") or x.get("name") or "?")
-                for x in (content.get("top_attacking_countries") or [])[:5]
+                str(x.get("label") or x.get("name") or "?") for x in (content.get("top_attacking_countries") or [])[:5]
             )
             lines.append(
                 f"  Content: {content.get('total_seen', 0)} seen by the network"
@@ -262,9 +257,7 @@ def register(
         cleaned_tags = [str(t).strip() for t in (tags or []) if str(t or "").strip()]
         if cleaned_tags:
             body["tags"] = cleaned_tags
-        cleaned_refs = [
-            str(r).strip() for r in (references or []) if str(r or "").strip()
-        ]
+        cleaned_refs = [str(r).strip() for r in (references or []) if str(r or "").strip()]
         if cleaned_refs:
             body["references"] = cleaned_refs
         async with client() as http:
@@ -287,9 +280,7 @@ def register(
             "or integrations with manage_crowdsec_blocklist action='subscribe'."
         )
 
-    async def add_crowdsec_blocklist_ips(
-        blocklist_id: str, ips: list[str], expiration: str
-    ) -> str:
+    async def add_crowdsec_blocklist_ips(blocklist_id: str, ips: list[str], expiration: str) -> str:
         """Push IPs/networks into a blocklist (expiration mandatory)."""
         guard = _guard(blocklist_id)
         if guard:
@@ -315,10 +306,7 @@ def register(
             )
             if err:
                 return err
-        out = (
-            f"Added {len(cleaned)} IP(s)/network(s) to blocklist "
-            f"{blocklist_id.strip()} (expire {expiration})."
-        )
+        out = f"Added {len(cleaned)} IP(s)/network(s) to blocklist {blocklist_id.strip()} (expire {expiration})."
         if invalid:
             shown = ", ".join(invalid[:20])
             extra = f" (+{len(invalid) - 20} more)" if len(invalid) > 20 else ""
@@ -346,10 +334,7 @@ def register(
             )
             if err:
                 return err
-        return (
-            f"Removed {len(cleaned)} IP(s)/network(s) from blocklist "
-            f"{blocklist_id.strip()}."
-        )
+        return f"Removed {len(cleaned)} IP(s)/network(s) from blocklist {blocklist_id.strip()}."
 
     async def manage_crowdsec_blocklist(
         action: str,
@@ -386,14 +371,10 @@ def register(
                     body["label"] = str(label).strip()
                 if str(description or "").strip():
                     body["description"] = str(description).strip()
-                cleaned_tags = [
-                    str(t).strip() for t in (tags or []) if str(t or "").strip()
-                ]
+                cleaned_tags = [str(t).strip() for t in (tags or []) if str(t or "").strip()]
                 if cleaned_tags:
                     body["tags"] = cleaned_tags
-                cleaned_refs = [
-                    str(r).strip() for r in (references or []) if str(r or "").strip()
-                ]
+                cleaned_refs = [str(r).strip() for r in (references or []) if str(r or "").strip()]
                 if cleaned_refs:
                     body["references"] = cleaned_refs
                 if str(from_cti_query or "").strip():
@@ -439,23 +420,13 @@ def register(
                 )
                 if err:
                     return err
-                return (
-                    f"Blocklist {bl_id} permanently deleted (subscribers stop "
-                    "receiving it on their next pull)."
-                )
+                return f"Blocklist {bl_id} permanently deleted (subscribers stop receiving it on their next pull)."
 
             if act == "subscribe":
                 etype = str(entity_type or "").strip().lower()
                 if etype not in _SUBSCRIBER_ENTITY_TYPES:
-                    return (
-                        "Error: entity_type must be one of "
-                        f"{', '.join(_SUBSCRIBER_ENTITY_TYPES)}."
-                    )
-                ids = [
-                    str(i).strip()
-                    for i in (subscriber_ids or [])
-                    if str(i or "").strip()
-                ]
+                    return f"Error: entity_type must be one of {', '.join(_SUBSCRIBER_ENTITY_TYPES)}."
+                ids = [str(i).strip() for i in (subscriber_ids or []) if str(i or "").strip()]
                 if not ids:
                     return "Error: subscriber_ids is required for 'subscribe'."
                 body = {"ids": ids, "entity_type": etype}
@@ -533,11 +504,7 @@ def register(
                     _PROVIDER,
                     f"share blocklist {bl_id}",
                     headers=service_headers,
-                    json={
-                        "organizations": [
-                            {"organization_id": org, "permission": perm}
-                        ]
-                    },
+                    json={"organizations": [{"organization_id": org, "permission": perm}]},
                 )
                 if err:
                     return err

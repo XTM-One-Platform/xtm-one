@@ -149,8 +149,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -250,9 +249,7 @@ def upgrade() -> None:
         set_lock_timeout(conn)
         # Literal identifiers from the module-level tuple, never user input;
         # nullable + no default → metadata-only, no table rewrite.
-        op.execute(
-            f"ALTER TABLE {_FLOWS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-        )
+        op.execute(f"ALTER TABLE {_FLOWS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
     # ── 4. Foreign keys (separate, NOT VALID, one pre-flight each) ───────────
     for constraint, table, column, referenced, ddl in _FOREIGN_KEYS:
@@ -274,10 +271,7 @@ def upgrade() -> None:
             first_column = columns.split(",")[0].strip()
             if not _column_exists(conn, table, first_column):
                 continue
-            op.execute(
-                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} "
-                f"ON {table} ({columns})"
-            )
+            op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {index_name} ON {table} ({columns})")
 
 
 def downgrade() -> None:

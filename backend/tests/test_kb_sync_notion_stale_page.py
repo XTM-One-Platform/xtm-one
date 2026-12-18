@@ -69,9 +69,7 @@ def test_handle_stale_pages_increments_count_below_threshold():
 
 def test_handle_stale_pages_quarantines_at_threshold():
     """Page is added to skipped list once it reaches the threshold."""
-    source = _make_source(
-        {_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: _NOTION_PAGE_STALE_THRESHOLD - 1}}
-    )
+    source = _make_source({_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: _NOTION_PAGE_STALE_THRESHOLD - 1}})
     newly = _handle_notion_stale_pages(
         source,
         [_PAGE_A],
@@ -89,9 +87,7 @@ def test_handle_stale_pages_quarantines_at_threshold():
 
 def test_handle_stale_pages_resets_count_for_succeeding_page():
     """Counter is reset to 0 for a page that is NOT in not_found_page_ids."""
-    source = _make_source(
-        {_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: 2, _PAGE_B: 1}}
-    )
+    source = _make_source({_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: 2, _PAGE_B: 1}})
     # Only PAGE_B fails this run; PAGE_A succeeded.
     _handle_notion_stale_pages(
         source,
@@ -207,9 +203,7 @@ def test_handle_stale_pages_tolerates_corrupted_config_items():
 
 def test_handle_stale_pages_clears_counts_when_all_succeed():
     """When no pages fail, all counts are reset and the keys are removed."""
-    source = _make_source(
-        {_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: 1, _PAGE_B: 2}}
-    )
+    source = _make_source({_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: 1, _PAGE_B: 2}})
     _handle_notion_stale_pages(
         source,
         [],  # no failures this run
@@ -298,11 +292,13 @@ def _make_db_and_kb():
 
     db = SimpleNamespace(
         begin_nested=_begin_nested,
-        execute=AsyncMock(return_value=SimpleNamespace(
-            scalar_one_or_none=lambda: None,
-            scalars=lambda: SimpleNamespace(all=lambda: []),
-            rowcount=0,
-        )),
+        execute=AsyncMock(
+            return_value=SimpleNamespace(
+                scalar_one_or_none=lambda: None,
+                scalars=lambda: SimpleNamespace(all=lambda: []),
+                rowcount=0,
+            )
+        ),
         commit=AsyncMock(),
         flush=AsyncMock(),
     )
@@ -394,9 +390,7 @@ def _make_mixed_request(ok_page_id: str, fail_page_id: str, fail_status: int):
                 request=req,
             )
         if "/blocks/" in url:
-            return httpx.Response(
-                200, json={"results": [], "has_more": False}, request=req
-            )
+            return httpx.Response(200, json={"results": [], "has_more": False}, request=req)
         raise AssertionError(f"Unexpected HTTP call: {method} {url}")
 
     return _fake_request
@@ -500,8 +494,12 @@ async def test_sync_notion_pages_nested_block_404_not_collected(monkeypatch):
             page = _PAGE_A if _PAGE_A in url else _PAGE_B
             return httpx.Response(
                 200,
-                json={"object": "page", "id": page, "properties": {},
-                      "url": f"https://notion.so/{page.replace('-', '')}"},
+                json={
+                    "object": "page",
+                    "id": page,
+                    "properties": {},
+                    "url": f"https://notion.so/{page.replace('-', '')}",
+                },
                 request=req,
             )
         if f"/blocks/{_PAGE_A}/children" in url:
@@ -510,8 +508,7 @@ async def test_sync_notion_pages_nested_block_404_not_collected(monkeypatch):
                 200,
                 json={
                     "results": [
-                        {"id": nested_block_id, "type": "toggle",
-                         "has_children": True, "toggle": {"rich_text": []}}
+                        {"id": nested_block_id, "type": "toggle", "has_children": True, "toggle": {"rich_text": []}}
                     ],
                     "has_more": False,
                 },
@@ -522,9 +519,7 @@ async def test_sync_notion_pages_nested_block_404_not_collected(monkeypatch):
             resp = httpx.Response(404, request=req)
             raise httpx.HTTPStatusError("404 Not Found", request=req, response=resp)
         if f"/blocks/{_PAGE_B}/children" in url:
-            return httpx.Response(
-                200, json={"results": [], "has_more": False}, request=req
-            )
+            return httpx.Response(200, json={"results": [], "has_more": False}, request=req)
         raise AssertionError(f"Unexpected HTTP call: {method} {url}")
 
     with patch("app.services.kb_sync._NotionRequestController.request", new=_fake_request):
@@ -536,9 +531,7 @@ async def test_sync_notion_pages_nested_block_404_not_collected(monkeypatch):
             _not_found_pages_out=not_found,
         )
 
-    assert not_found == [], (
-        f"A nested block 404 must not quarantine the page, got: {not_found}"
-    )
+    assert not_found == [], f"A nested block 404 must not quarantine the page, got: {not_found}"
 
 
 @pytest.mark.asyncio
@@ -684,7 +677,9 @@ async def test_execute_sync_source_tracks_404_on_total_failure(monkeypatch):
     from app.services import kb_sync_scheduler
 
     db = SimpleNamespace(
-        flush=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock(),
+        flush=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
         refresh=AsyncMock(),
     )
     source = _make_scheduler_source({"page_ids": [_PAGE_A]})
@@ -704,9 +699,7 @@ async def test_execute_sync_source_tracks_404_on_total_failure(monkeypatch):
 
     # Counter must have been incremented even though the run failed.
     counts = source.config.get(_NOTION_CFG_NOT_FOUND_COUNTS) or {}
-    assert counts.get(_PAGE_A) == 1, (
-        f"Expected page_not_found_counts[{_PAGE_A!r}] == 1, got config={source.config!r}"
-    )
+    assert counts.get(_PAGE_A) == 1, f"Expected page_not_found_counts[{_PAGE_A!r}] == 1, got config={source.config!r}"
 
 
 @pytest.mark.asyncio
@@ -719,7 +712,9 @@ async def test_execute_sync_source_quarantines_page_on_total_failure_at_threshol
     from app.services import kb_sync_scheduler
 
     db = SimpleNamespace(
-        flush=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock(),
+        flush=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
         refresh=AsyncMock(),
     )
     source = _make_scheduler_source(
@@ -765,7 +760,9 @@ async def test_execute_sync_source_stale_tracking_error_does_not_mask_failure(
     from app.services import kb_sync_scheduler
 
     db = SimpleNamespace(
-        flush=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock(),
+        flush=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
         refresh=AsyncMock(),
     )
     source = _make_scheduler_source({"page_ids": [_PAGE_A]})
@@ -801,7 +798,9 @@ async def test_execute_sync_source_no_stale_tracking_on_non_notion_failure(
     from app.services import kb_sync_scheduler
 
     db = SimpleNamespace(
-        flush=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock(),
+        flush=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
         refresh=AsyncMock(),
     )
     source = SimpleNamespace(
@@ -858,7 +857,9 @@ async def test_execute_sync_source_failure_respects_refreshed_empty_config(
         obj.config = {}
 
     db = SimpleNamespace(
-        flush=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock(),
+        flush=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
         refresh=AsyncMock(side_effect=_fake_refresh),
     )
 
@@ -896,7 +897,9 @@ async def test_execute_sync_source_no_quarantine_alert_when_persistence_fails(
     # _handle_sync_failure fails, triggering its internal rollback path.
     db = SimpleNamespace(
         flush=AsyncMock(side_effect=[None, RuntimeError("db down")]),
-        commit=AsyncMock(), rollback=AsyncMock(), refresh=AsyncMock(),
+        commit=AsyncMock(),
+        rollback=AsyncMock(),
+        refresh=AsyncMock(),
     )
     source = _make_scheduler_source(
         {

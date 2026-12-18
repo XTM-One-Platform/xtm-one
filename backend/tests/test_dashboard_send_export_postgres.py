@@ -59,12 +59,20 @@ def outbox(monkeypatch) -> SimpleNamespace:
 
 
 async def _world(monkeypatch):
-    scratch_cm = scratch_database("dashboard_send", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True)
+    scratch_cm = scratch_database(
+        "dashboard_send", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    )
     scratch = await scratch_cm.__aenter__()
     monkeypatch.setattr("app.core.database.async_session", scratch.sessions)
     async with scratch.sessions() as db:
         people = {
-            name: User(email=f"{name}@example.com", hashed_password="x", full_name=name.title(), role="user", is_active=name != "gone")
+            name: User(
+                email=f"{name}@example.com",
+                hashed_password="x",
+                full_name=name.title(),
+                role="user",
+                is_active=name != "gone",
+            )
             for name in ("owner", "viewer", "stranger", "gone")
         }
         db.add_all(people.values())
@@ -86,7 +94,15 @@ async def test_each_reader_receives_their_own_render_and_nobody_else_receives_an
         report = await dashboard_export.send_dashboard_export(
             dashboard_id=ids.dashboard,
             sender_id=ids.owner,
-            recipients=["Viewer@Example.com", "owner@example.com", "stranger@example.com", "gone@example.com", "nobody@example.com", "not an address", "viewer@example.com"],
+            recipients=[
+                "Viewer@Example.com",
+                "owner@example.com",
+                "stranger@example.com",
+                "gone@example.com",
+                "nobody@example.com",
+                "not an address",
+                "viewer@example.com",
+            ],
             subject="Weekly\nops",
             message="Here is this week's view.",
         )
@@ -100,13 +116,18 @@ async def test_each_reader_receives_their_own_render_and_nobody_else_receives_an
         "nobody@example.com": "no_account",
     }
     # Each reader's file is rendered with their own access.
-    assert [(render["user_id"], render["export_format"]) for render in outbox.renders] == [(ids.viewer, "pdf"), (ids.owner, "pdf")]
+    assert [(render["user_id"], render["export_format"]) for render in outbox.renders] == [
+        (ids.viewer, "pdf"),
+        (ids.owner, "pdf"),
+    ]
     assert [(mail["to"], mail["subject"]) for mail in outbox.emails] == [
         ("viewer@example.com", "Weekly ops"),
         ("owner@example.com", "Weekly ops"),
     ]
     first = outbox.emails[0]
-    assert [(a.filename, a.content_type, a.data) for a in first["attachments"]] == [("ops.pdf", "application/pdf", f"pdf for {ids.viewer}".encode())]
+    assert [(a.filename, a.content_type, a.data) for a in first["attachments"]] == [
+        ("ops.pdf", "application/pdf", f"pdf for {ids.viewer}".encode())
+    ]
     assert "Here is this week&#x27;s view." in first["html"]
     assert f"/dashboards/{ids.dashboard}" in first["text"]
 
@@ -115,7 +136,9 @@ async def test_a_sender_who_cannot_open_the_dashboard_sends_nothing(monkeypatch,
     scratch_cm, ids = await _world(monkeypatch)
     try:
         with pytest.raises(LookupError):
-            await dashboard_export.send_dashboard_export(dashboard_id=ids.dashboard, sender_id=ids.stranger, recipients=["viewer@example.com"])
+            await dashboard_export.send_dashboard_export(
+                dashboard_id=ids.dashboard, sender_id=ids.stranger, recipients=["viewer@example.com"]
+            )
     finally:
         await scratch_cm.__aexit__(None, None, None)
     assert (outbox.renders, outbox.emails) == ([], [])
@@ -124,7 +147,9 @@ async def test_a_sender_who_cannot_open_the_dashboard_sends_nothing(monkeypatch,
 async def test_without_email_nothing_is_rendered(monkeypatch, outbox) -> None:
     monkeypatch.setattr(email, "is_email_configured", lambda: False)
     with pytest.raises(RuntimeError):
-        await dashboard_export.send_dashboard_export(dashboard_id=uuid.uuid4(), sender_id=uuid.uuid4(), recipients=["a@example.com"])
+        await dashboard_export.send_dashboard_export(
+            dashboard_id=uuid.uuid4(), sender_id=uuid.uuid4(), recipients=["a@example.com"]
+        )
     assert outbox.renders == []
 
 
@@ -132,7 +157,9 @@ async def test_at_most_ten_people_are_sent_to(monkeypatch, outbox) -> None:
     scratch_cm, ids = await _world(monkeypatch)
     try:
         many = [f"x{n}@example.com" for n in range(12)]
-        report = await dashboard_export.send_dashboard_export(dashboard_id=ids.dashboard, sender_id=ids.owner, recipients=many)
+        report = await dashboard_export.send_dashboard_export(
+            dashboard_id=ids.dashboard, sender_id=ids.owner, recipients=many
+        )
     finally:
         await scratch_cm.__aexit__(None, None, None)
     assert [report.not_sent[a] for a in many] == ["no_account"] * 10 + ["too_many"] * 2

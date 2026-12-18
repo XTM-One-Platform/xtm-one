@@ -45,8 +45,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -56,10 +55,7 @@ def _has_table(conn, table: str) -> bool:
 def _has_constraint(conn, name: str) -> bool:
     return bool(
         conn.execute(
-            sa.text(
-                "SELECT 1 FROM pg_constraint WHERE conname = :n "
-                "AND connamespace = current_schema()::regnamespace"
-            ),
+            sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n AND connamespace = current_schema()::regnamespace"),
             {"n": name},
         ).scalar()
     )
@@ -71,9 +67,7 @@ def upgrade() -> None:
     if not _has_table(conn, _TABLE):
         op.create_table(
             _TABLE,
-            sa.Column(
-                "id", sa.dialects.postgresql.UUID(as_uuid=True), primary_key=True
-            ),
+            sa.Column("id", sa.dialects.postgresql.UUID(as_uuid=True), primary_key=True),
             sa.Column("client_id", sa.String(255), nullable=False),
             sa.Column(
                 "responsible_agent_id",
@@ -87,20 +81,12 @@ def upgrade() -> None:
                 sa.ForeignKey("a2a_exposures.id", ondelete="CASCADE"),
                 nullable=False,
             ),
-            sa.Column(
-                "created_at", sa.DateTime(timezone=True), server_default=sa.func.now()
-            ),
-            sa.Column(
-                "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()
-            ),
+            sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+            sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         )
-        op.create_index(
-            "ix_a2a_contexts_client_id_ctx", _TABLE, ["client_id", "id"]
-        )
+        op.create_index("ix_a2a_contexts_client_id_ctx", _TABLE, ["client_id", "id"])
         op.create_index("ix_a2a_contexts_client_id", _TABLE, ["client_id"])
-        op.create_index(
-            "ix_a2a_contexts_responsible_agent_id", _TABLE, ["responsible_agent_id"]
-        )
+        op.create_index("ix_a2a_contexts_responsible_agent_id", _TABLE, ["responsible_agent_id"])
         op.create_index("ix_a2a_contexts_exposure_id", _TABLE, ["exposure_id"])
 
     if not _has_table(conn, _TASKS):

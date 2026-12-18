@@ -25,31 +25,21 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _PROVIDER, _SOURCE, clamp, client, csv_list, dt, trunc
 
-_LIST_ACTIONS = frozenset(
-    {"create", "search", "info", "status", "entities", "add", "remove"}
-)
+_LIST_ACTIONS = frozenset({"create", "search", "info", "status", "entities", "add", "remove"})
 # List API entity types eligible for type+name auto-resolution on add/remove.
-_RESOLVABLE_TYPES = frozenset(
-    {"IpAddress", "InternetDomainName", "Hash", "CyberVulnerability"}
-)
+_RESOLVABLE_TYPES = frozenset({"IpAddress", "InternetDomainName", "Hash", "CyberVulnerability"})
 _IOC_TYPES = frozenset({"ip", "domain", "hash", "url", "vulnerability"})
 _DETECTION_TYPES = frozenset({"detection_rule", "correlation", "playbook", "sandbox"})
 _DOMAIN_TYPES = frozenset({"Email", "Authorization"})
 # Password hash algorithms accepted by the Identity password lookup.
-_HASH_ALGORITHMS = frozenset(
-    {"SHA1", "SHA256", "MD5", "NTLM", "BCRYPT"}
-)
+_HASH_ALGORITHMS = frozenset({"SHA1", "SHA256", "MD5", "NTLM", "BCRYPT"})
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register list / collective-insights / identity tools and return defs."""
 
     # ── consolidated list management ──────────────────────────────────────
-    def _entity_payload(
-        entity_id: str, entity_type: str, entity_name: str
-    ) -> dict[str, Any] | str:
+    def _entity_payload(entity_id: str, entity_type: str, entity_name: str) -> dict[str, Any] | str:
         if entity_id.strip():
             return {"id": entity_id.strip()}
         if entity_type.strip() and entity_name.strip():
@@ -137,9 +127,7 @@ def register(
                         f"(type {li.get('type', '?')}, updated {dt(li.get('updated'))})"
                     )
 
-                return format_entity_list(
-                    lists, _fmt, noun="list", empty_msg="No lists found."
-                )
+                return format_entity_list(lists, _fmt, noun="list", empty_msg="No lists found.")
 
             if action in ("info", "status"):
                 if not list_id.strip():
@@ -187,9 +175,7 @@ def register(
                     ent = it.get("entity") or it
                     return f"  {ent.get('name', ent.get('id', '?'))} ({ent.get('type', '?')})"
 
-                return format_entity_list(
-                    shown, _fmt, noun="list entity", total=len(items), empty_msg="List is empty."
-                )
+                return format_entity_list(shown, _fmt, noun="list entity", total=len(items), empty_msg="List is empty.")
 
             # add / remove
             if not list_id.strip():
@@ -287,9 +273,7 @@ def register(
         )
 
     # ── identity intelligence ─────────────────────────────────────────────
-    async def search_rf_leaked_credentials(
-        domains: str, domain_types: str = "Email", limit: int = 50
-    ) -> str:
+    async def search_rf_leaked_credentials(domains: str, domain_types: str = "Email", limit: int = 50) -> str:
         """Find compromised identities for your domains (Identity Intelligence).
 
         Enumerates exposed identities across breach data and stealer-malware logs
@@ -309,10 +293,7 @@ def register(
         raw_types = csv_list(domain_types)
         dtypes = list(dict.fromkeys(_canon[t.lower()] for t in raw_types if t.lower() in _canon))
         if raw_types and not dtypes:
-            return (
-                "Error: domain_types must be a comma-separated subset of "
-                f"{', '.join(sorted(_DOMAIN_TYPES))}."
-            )
+            return f"Error: domain_types must be a comma-separated subset of {', '.join(sorted(_DOMAIN_TYPES))}."
         dtypes = dtypes or ["Email"]
         body = {
             "domains": doms[:100],
@@ -385,12 +366,7 @@ def register(
             threats["threat_actor"] = {"id": actors}
         mitre = csv_list(mitre_codes)
         if mitre:
-            threats["mitre_code"] = {
-                "id": [
-                    c if c.lower().startswith("mitre:") else f"mitre:{c}"
-                    for c in mitre
-                ]
-            }
+            threats["mitre_code"] = {"id": [c if c.lower().startswith("mitre:") else f"mitre:{c}" for c in mitre]}
         if threats:
             filters["associated_threats"] = threats
         try:
@@ -424,9 +400,11 @@ def register(
             ioc = ev.get("ioc") or {}
             detection = ev.get("detection") or {}
             risk = ev.get("risk") or {}
-            score = (risk.get("at_detection") or {}).get("score") if isinstance(
-                risk.get("at_detection"), dict
-            ) else risk.get("score")
+            score = (
+                (risk.get("at_detection") or {}).get("score")
+                if isinstance(risk.get("at_detection"), dict)
+                else risk.get("score")
+            )
             score_part = f" | risk at detection: {score}" if score is not None else ""
             return (
                 f"  {ioc.get('type', '?')} {ioc.get('value', '?')} - "
@@ -485,9 +463,7 @@ def register(
             if not isinstance(ident, dict):
                 continue
             subject = ident.get("identity") or {}
-            label = (
-                subject.get("subjects") if isinstance(subject, dict) else None
-            ) or ident.get("subject") or "?"
+            label = (subject.get("subjects") if isinstance(subject, dict) else None) or ident.get("subject") or "?"
             if isinstance(label, list):
                 label = ", ".join(str(x) for x in label[:3])
             creds = ident.get("credentials") or []
@@ -496,18 +472,14 @@ def register(
                 if not isinstance(cred, dict):
                     continue
                 dumps = cred.get("dumps") or []
-                dump_names = ", ".join(
-                    d.get("name", "?") for d in dumps[:3] if isinstance(d, dict)
-                )
+                dump_names = ", ".join(d.get("name", "?") for d in dumps[:3] if isinstance(d, dict))
                 secret = cred.get("exposed_secret") or {}
                 details = secret.get("details") or {}
                 stype = details.get("type") or secret.get("type") or ""
                 svc = cred.get("authorization_service") or {}
                 svc_part = f" @ {svc.get('domain')}" if svc.get("domain") else ""
                 malware = cred.get("malware_family") or {}
-                mal_part = (
-                    f" [stealer: {malware.get('name')}]" if malware.get("name") else ""
-                )
+                mal_part = f" [stealer: {malware.get('name')}]" if malware.get("name") else ""
                 lines.append(
                     f"  - {stype or 'credential'}{svc_part}"
                     + (f" | dumps: {dump_names}" if dump_names else "")
@@ -520,9 +492,7 @@ def register(
         return "\n".join(lines)
 
     # ── identity intelligence: password exposure check ────────────────────
-    async def check_rf_password_exposure(
-        hashes: str, algorithm: str = "SHA256"
-    ) -> str:
+    async def check_rf_password_exposure(hashes: str, algorithm: str = "SHA256") -> str:
         """Check whether password hashes have appeared in breaches or stealer logs.
 
         ``hashes`` is a comma-separated list of password hashes (max 100).
@@ -775,8 +745,7 @@ def register(
                     "hashes": {
                         "type": "string",
                         "description": (
-                            "Comma-separated password hashes, or 5-char hash "
-                            "prefixes for k-anonymity lookups (max 100)"
+                            "Comma-separated password hashes, or 5-char hash prefixes for k-anonymity lookups (max 100)"
                         ),
                     },
                     "algorithm": {

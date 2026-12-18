@@ -204,7 +204,9 @@ def test_a_thread_is_its_conversation_else_its_subject_and_recipients():
     by_conversation = mail_send_guard.thread_key(CONVERSATION, subject="x", recipients=["a@x.example"])
     assert by_conversation == mail_send_guard.thread_key(CONVERSATION)
     assert by_conversation.startswith("conversation:")
-    by_subject = mail_send_guard.thread_key(None, subject="Re: Weekly  digest", recipients=["B@x.example", "a@x.example"])
+    by_subject = mail_send_guard.thread_key(
+        None, subject="Re: Weekly  digest", recipients=["B@x.example", "a@x.example"]
+    )
     assert by_subject == mail_send_guard.thread_fingerprint("weekly digest", ["a@x.example", "b@x.example"])
     assert by_subject == mail_send_guard.thread_fingerprint("FWD: Weekly digest", ["b@x.example", "A@x.example"])
     assert by_subject != mail_send_guard.thread_fingerprint("Weekly digest", ["a@x.example"])
@@ -217,18 +219,40 @@ def test_a_sent_items_copy_counts_only_within_the_window():
         sent_at="2026-10-30T19:58:30Z", subject="Re: Q", recipients=["a@x.example"], message_id="m", now=now, window=300
     )
     assert inside is not None and inside.source == "sent_items" and inside.message_id == "m"
-    assert mail_send_guard.recent_send(sent_at="2026-10-30T19:50:00Z", subject="Re: Q", recipients=[], now=now, window=300) is None
-    assert mail_send_guard.recent_send(sent_at="not a date", subject="Re: Q", recipients=[], now=now, window=300) is None
-    assert mail_send_guard.recent_send(sent_at="2026-10-30T19:58:30Z", subject="Re: Q", recipients=[], now=now, window=0) is None
+    assert (
+        mail_send_guard.recent_send(sent_at="2026-10-30T19:50:00Z", subject="Re: Q", recipients=[], now=now, window=300)
+        is None
+    )
+    assert (
+        mail_send_guard.recent_send(sent_at="not a date", subject="Re: Q", recipients=[], now=now, window=300) is None
+    )
+    assert (
+        mail_send_guard.recent_send(sent_at="2026-10-30T19:58:30Z", subject="Re: Q", recipients=[], now=now, window=0)
+        is None
+    )
 
 
 def test_the_refusal_names_the_earlier_message_and_the_escape():
     earlier = mail_send_guard.EarlierSend(
-        sent_at=1000.0, subject="Re: Q", recipients=("a@x.example",), message_id="m-1", web_link="https://o/1", source="sent_items"
+        sent_at=1000.0,
+        subject="Re: Q",
+        recipients=("a@x.example",),
+        message_id="m-1",
+        web_link="https://o/1",
+        source="sent_items",
     )
     text = mail_send_guard.refusal(earlier, window=300, tool="send_microsoft_draft", now=1003.0)
     assert text.startswith("Not sent:")
-    for part in ("300 s", "sent 3 s ago", "Re: Q", "a@x.example", "m-1", "https://o/1", "Sent Items", "force_duplicate=true"):
+    for part in (
+        "300 s",
+        "sent 3 s ago",
+        "Re: Q",
+        "a@x.example",
+        "m-1",
+        "https://o/1",
+        "Sent Items",
+        "force_duplicate=true",
+    ):
         assert part in text
     assert "send_microsoft_draft" in text
 
@@ -242,11 +266,16 @@ def test_an_inbound_message_counts_only_after_the_send_and_from_someone_else():
     assert inbound_after([_inbound("b@x.example", received_at=later)], after=after, own_address=own) is True
     assert inbound_after([_inbound("b@x.example", received_at=earlier)], after=after, own_address=own) is False
     assert inbound_after([_inbound("Agent@Mailbox.example", received_at=later)], after=after, own_address=own) is False
-    assert inbound_after([_inbound("b@x.example", received_at=later, draft=True)], after=after, own_address=own) is False
+    assert (
+        inbound_after([_inbound("b@x.example", received_at=later, draft=True)], after=after, own_address=own) is False
+    )
     assert inbound_after([], after=after, own_address=own) is False
     # A later message whose origin cannot be told keeps the refusal.
     assert inbound_after([_inbound("b@x.example", received_at=later)], after=after, own_address="") is None
-    assert inbound_after([{"receivedDateTime": later.strftime("%Y-%m-%dT%H:%M:%SZ")}], after=after, own_address=own) is None
+    assert (
+        inbound_after([{"receivedDateTime": later.strftime("%Y-%m-%dT%H:%M:%SZ")}], after=after, own_address=own)
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -575,7 +604,11 @@ async def test_a_reply_draft_warns_when_the_conversation_was_already_answered(re
     graph = _Graph(draft=_reply_draft())
     handlers, _ = _tools(monkeypatch, graph, integration_id=MAILBOX, agent_id=AGENT)
     assert "has been sent" in await handlers["send_microsoft_draft"](draft_id=DRAFT_ID)
-    created = {"id": "reply-draft-2", "conversationId": CONVERSATION, "body": {"content": "<html><body><hr>q</body></html>"}}
+    created = {
+        "id": "reply-draft-2",
+        "conversationId": CONVERSATION,
+        "body": {"content": "<html><body><hr>q</body></html>"},
+    }
     graph.draft = created
     result = await handlers["create_microsoft_draft_reply"](message_id=DRAFT_ID, body="Thanks")
     assert "Draft reply created" in result

@@ -80,7 +80,11 @@ async def remove_duplicate_file_attachments(
     that cannot be read leaves the message as it is.
     """
     resp, err = await request(
-        client, "get", f"{message_url}/attachments", provider, "list attachments",
+        client,
+        "get",
+        f"{message_url}/attachments",
+        provider,
+        "list attachments",
         params={"$select": "id,name,size,isInline,lastModifiedDateTime"},
     )
     if err or resp is None:

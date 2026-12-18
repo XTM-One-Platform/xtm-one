@@ -123,16 +123,10 @@ def supported_output_kinds(family: str) -> frozenset[str]:
 def validate_output_kind_for_family(output_kind: str, family: str | None) -> str | None:
     """Return an error message, or ``None`` when the pair is supported in v1."""
     if not family:
-        return (
-            "an output extractor needs the evaluation to declare a family; "
-            "set one before configuring extraction"
-        )
+        return "an output extractor needs the evaluation to declare a family; set one before configuring extraction"
     allowed = supported_output_kinds(family)
     if not allowed:
-        return (
-            f"output extraction is not supported in this version for the "
-            f"{family} family"
-        )
+        return f"output extraction is not supported in this version for the {family} family"
     if output_kind not in allowed:
         return (
             f"output_kind {output_kind!r} is not supported in this version for the "
@@ -164,17 +158,12 @@ def _source_problem(source: Any) -> str | None:
     return None
 
 
-def _operation_problem(
-    operation: Any, index: int, limits: ExtractionLimits
-) -> str | None:
+def _operation_problem(operation: Any, index: int, limits: ExtractionLimits) -> str | None:
     if not isinstance(operation, dict):
         return f"operations[{index}] must be an object"
     op = operation.get("op")
     if op not in _CATALOG:
-        return (
-            f"operations[{index}]: unknown operation {op!r}; "
-            f"expected one of {list(OPERATIONS)}"
-        )
+        return f"operations[{index}]: unknown operation {op!r}; expected one of {list(OPERATIONS)}"
     allowed_keys = {"op", "path"} if op in PATH_OPERATIONS else {"op"}
     unknown = sorted(set(operation) - allowed_keys)
     if unknown:
@@ -190,10 +179,7 @@ def _operation_problem(
             )
         for segment in path:
             if not isinstance(segment, str) or not segment:
-                return (
-                    f"operations[{index}] ({op}): every path segment must be "
-                    "a non-empty string"
-                )
+                return f"operations[{index}] ({op}): every path segment must be a non-empty string"
     return None
 
 
@@ -222,10 +208,7 @@ def validate_extractor_chain(
 
     output_kind = extractor.get("output_kind")
     if output_kind not in OUTPUT_KINDS:
-        return (
-            f"unknown output_kind {output_kind!r}; "
-            f"expected one of {list(OUTPUT_KINDS)}"
-        )
+        return f"unknown output_kind {output_kind!r}; expected one of {list(OUTPUT_KINDS)}"
 
     operations = extractor.get("operations")
     if not isinstance(operations, list):
@@ -237,10 +220,7 @@ def validate_extractor_chain(
             "expresses"
         )
     if len(operations) > active.max_operations:
-        return (
-            f"operations has {len(operations)} entries, at most "
-            f"{active.max_operations} are allowed"
-        )
+        return f"operations has {len(operations)} entries, at most {active.max_operations} are allowed"
 
     for index, operation in enumerate(operations):
         problem = _operation_problem(operation, index, active)
@@ -255,16 +235,11 @@ def validate_extractor_chain(
         op = str(operation["op"])
         accepts, produces = _CATALOG[op]
         if current is not None and current != accepts:
-            return (
-                f"operations[{index}] ({op}) accepts {accepts} but receives "
-                f"{current}"
-            )
+            return f"operations[{index}] ({op}) accepts {accepts} but receives {current}"
         current = produces
 
     if current is not None and current != output_kind:
-        return (
-            f"the chain produces {current} but output_kind declares {output_kind}"
-        )
+        return f"the chain produces {current} but output_kind declares {output_kind}"
 
     if family is not None:
         return validate_output_kind_for_family(str(output_kind), family)

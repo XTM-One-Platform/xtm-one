@@ -25,9 +25,7 @@ def test_the_page_checks_the_bundle_against_its_hash():
     # rewrite silently stops applying: this is what notices.
     page = _page()
     scripts = re.findall(r"<script[^>]*\bsrc=[^>]*>", page)
-    assert scripts == [
-        f'<script src="{SCALAR_JS_URL}" integrity="{SCALAR_JS_INTEGRITY}" crossorigin="anonymous">'
-    ]
+    assert scripts == [f'<script src="{SCALAR_JS_URL}" integrity="{SCALAR_JS_INTEGRITY}" crossorigin="anonymous">']
 
 
 def test_telemetry_is_off():

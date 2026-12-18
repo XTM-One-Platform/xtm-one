@@ -32,9 +32,7 @@ class _RequestRecorder:
         self.calls: list[dict[str, Any]] = []
 
     async def __call__(self, _client, method, url, provider, op, **kwargs):
-        self.calls.append(
-            {"method": method, "url": url, "provider": provider, "op": op, **kwargs}
-        )
+        self.calls.append({"method": method, "url": url, "provider": provider, "op": op, **kwargs})
         return _StubResponse({"value": []}), None
 
 
@@ -97,10 +95,7 @@ async def test_list_alerts_escapes_service_source_quote(monkeypatch):
     )
 
     assert not result.is_error
-    assert (
-        recorder.calls[0]["params"]["$filter"]
-        == "status eq 'new' and serviceSource eq 'Acme''s EDR'"
-    )
+    assert recorder.calls[0]["params"]["$filter"] == "status eq 'new' and serviceSource eq 'Acme''s EDR'"
 
 
 async def _async_token() -> str:

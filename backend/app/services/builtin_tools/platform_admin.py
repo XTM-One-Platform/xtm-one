@@ -330,9 +330,7 @@ def build_platform_admin_tools(
                 )
                 model = getattr(ps, "agent_default_model", None)
                 serving = (
-                    _serving_providers(configs, model, getattr(ps, "agent_default_provider_id", None))
-                    if model
-                    else []
+                    _serving_providers(configs, model, getattr(ps, "agent_default_provider_id", None)) if model else []
                 )
                 routes = _default_routes(ps, configs, _locked_fields())
                 return json.dumps(_snapshot(ps, serving, routes), ensure_ascii=False, default=str)
@@ -359,14 +357,11 @@ def build_platform_admin_tools(
                 return "Error: change the default routes in a call of their own, without the other settings."
             return await _set_default_routes(routes)
         # null on these leaves the default as it is, like a switch.
-        default_model_fields = {
-            f: v for f in _DEFAULT_MODEL_FIELDS if (v := body.pop(f, None)) is not None
-        }
+        default_model_fields = {f: v for f in _DEFAULT_MODEL_FIELDS if (v := body.pop(f, None)) is not None}
         if default_model_fields:
             if body:
                 return (
-                    "Error: change the default model and provider in a call of their own, without the other "
-                    "settings."
+                    "Error: change the default model and provider in a call of their own, without the other settings."
                 )
             return await _set_default_model(default_model_fields)
         # null on a switch leaves it as it is: a switch has no "reset".
@@ -395,9 +390,13 @@ def build_platform_admin_tools(
                 if "default_reasoning_effort" in body:
                     effort = body["default_reasoning_effort"] or None
                     if effort is not None and effort not in _REASONING_EFFORTS:
-                        return f"Error: default_reasoning_effort must be one of {', '.join(_REASONING_EFFORTS)} or none."
+                        return (
+                            f"Error: default_reasoning_effort must be one of {', '.join(_REASONING_EFFORTS)} or none."
+                        )
                     if settings.default_reasoning_effort.strip():
-                        return "Error 403: default_reasoning_effort is set by DEFAULT_REASONING_EFFORT and is read-only."
+                        return (
+                            "Error 403: default_reasoning_effort is set by DEFAULT_REASONING_EFFORT and is read-only."
+                        )
                     if ps.default_reasoning_effort != effort:
                         ps.default_reasoning_effort = effort
                         changes["default_reasoning_effort"] = effort
@@ -427,9 +426,7 @@ def build_platform_admin_tools(
                     )
                 if changes:
                     await db.commit()
-                return json.dumps(
-                    {"changed": changes, "settings": _snapshot(ps)}, ensure_ascii=False, default=str
-                )
+                return json.dumps({"changed": changes, "settings": _snapshot(ps)}, ensure_ascii=False, default=str)
         except Exception as exc:
             logger.error("update_platform_ai_settings failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the platform AI settings could not be changed right now."

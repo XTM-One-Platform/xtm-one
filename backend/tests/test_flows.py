@@ -122,8 +122,7 @@ def test_catalog_fields_are_renderable():
             assert cfg.type in FIELD_TYPES, f"{nk.kind}.{cfg.name}: {cfg.type}"
             if cfg.type == FIELD_SELECT:
                 assert cfg.options or cfg.source, (
-                    f"{nk.kind}.{cfg.name} is a select with neither options "
-                    "nor a dynamic source"
+                    f"{nk.kind}.{cfg.name} is a select with neither options nor a dynamic source"
                 )
             if cfg.source:
                 assert cfg.source in DYNAMIC_SOURCES
@@ -138,9 +137,7 @@ def test_catalog_ports_use_known_types():
             for port_type in port.types:
                 # PORT_PARAM is a data affordance: legal on a port, but
                 # deliberately absent from the edge matrix (no edge kind).
-                assert (
-                    port_type in EDGE_KIND_BY_PORT_TYPE or port_type == PORT_PARAM
-                )
+                assert port_type in EDGE_KIND_BY_PORT_TYPE or port_type == PORT_PARAM
 
 
 def test_annotation_nodes_have_no_ports():
@@ -222,15 +219,11 @@ def test_agent_behind_chat_trigger_warns_when_chat_toggle_is_off():
     }
     result = validate_graph(graph)
     assert result.is_valid, "a warning, never a save blocker"
-    assert "agent.chat_disabled_behind_chat_trigger" in {
-        i.code for i in result.issues
-    }
+    assert "agent.chat_disabled_behind_chat_trigger" in {i.code for i in result.issues}
 
     graph["nodes"][1]["config"]["chat_enabled"] = True
     result = validate_graph(graph)
-    assert "agent.chat_disabled_behind_chat_trigger" not in {
-        i.code for i in result.issues
-    }
+    assert "agent.chat_disabled_behind_chat_trigger" not in {i.code for i in result.issues}
 
 
 def test_edge_without_handles_validates_as_default_ports():
@@ -284,21 +277,39 @@ def test_handover_delegate_warning_is_contextual():
     def graph_with(label, call_config=None, extra_nodes=(), extra_edges=()):
         return {
             "nodes": [
-                {"id": "t1", "kind": "trigger.manual",
-                 "position": {"x": 0, "y": 0}, "config": {}},
-                {"id": "ag", "kind": "agent", "position": {"x": 200, "y": 0},
-                 "config": {"agent_id": str(_uuid.uuid4()), "prompt": "go"}},
-                {"id": "c1", "kind": "flow.call",
-                 "position": {"x": 400, "y": 0},
-                 "config": call_config or {"flow_id": str(_uuid.uuid4())}},
+                {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0}, "config": {}},
+                {
+                    "id": "ag",
+                    "kind": "agent",
+                    "position": {"x": 200, "y": 0},
+                    "config": {"agent_id": str(_uuid.uuid4()), "prompt": "go"},
+                },
+                {
+                    "id": "c1",
+                    "kind": "flow.call",
+                    "position": {"x": 400, "y": 0},
+                    "config": call_config or {"flow_id": str(_uuid.uuid4())},
+                },
                 *extra_nodes,
             ],
             "edges": [
-                {"id": "e1", "source": "t1", "source_handle": "out",
-                 "target": "ag", "target_handle": "in", "kind": "data"},
-                {"id": "e2", "source": "ag", "source_handle": "handover",
-                 "target": "c1", "target_handle": "in", "kind": "handover",
-                 "label": label},
+                {
+                    "id": "e1",
+                    "source": "t1",
+                    "source_handle": "out",
+                    "target": "ag",
+                    "target_handle": "in",
+                    "kind": "data",
+                },
+                {
+                    "id": "e2",
+                    "source": "ag",
+                    "source_handle": "handover",
+                    "target": "c1",
+                    "target_handle": "in",
+                    "kind": "handover",
+                    "label": label,
+                },
                 *extra_edges,
             ],
         }
@@ -306,61 +317,89 @@ def test_handover_delegate_warning_is_contextual():
     def delegate_warnings(graph):
         result = validate_graph(graph)
         assert result.is_valid, "a warning, never a save blocker"
-        return [i for i in result.issues
-                if i.code == "handover.delegate_not_awaited"]
+        return [i for i in result.issues if i.code == "handover.delegate_not_awaited"]
 
     # Trace-only branch (task/handovers referenced, answer untouched) — silent.
-    assert not delegate_warnings(graph_with(
-        "delegate",
-        call_config={"flow_id": str(_uuid.uuid4()),
-                     "arguments": {"task": "{{ag.handover.task}}",
-                                   "all": "{{ag.handovers}}"}},
-    ))
+    assert not delegate_warnings(
+        graph_with(
+            "delegate",
+            call_config={
+                "flow_id": str(_uuid.uuid4()),
+                "arguments": {"task": "{{ag.handover.task}}", "all": "{{ag.handovers}}"},
+            },
+        )
+    )
 
     # Direct answer reference (nested in flow.call arguments) — warned.
-    warns = delegate_warnings(graph_with(
-        "delegate",
-        call_config={"flow_id": str(_uuid.uuid4()),
-                     "arguments": {"res": "{{ag.handover.answer}}"}},
-    ))
+    warns = delegate_warnings(
+        graph_with(
+            "delegate",
+            call_config={"flow_id": str(_uuid.uuid4()), "arguments": {"res": "{{ag.handover.answer}}"}},
+        )
+    )
     assert len(warns) == 1
     assert warns[0].severity == "warning"
     assert warns[0].node_id == "ag"
 
     # Answer read further downstream (through an intermediate node) — warned.
-    assert delegate_warnings(graph_with(
-        "delegate",
-        extra_nodes=(
-            {"id": "c2", "kind": "util.cast", "position": {"x": 600, "y": 0},
-             "config": {"value": "{{ag.handover.answer}}", "to": "text"}},
-        ),
-        extra_edges=(
-            {"id": "e3", "source": "c1", "source_handle": "out",
-             "target": "c2", "target_handle": "in", "kind": "data"},
-        ),
-    ))
+    assert delegate_warnings(
+        graph_with(
+            "delegate",
+            extra_nodes=(
+                {
+                    "id": "c2",
+                    "kind": "util.cast",
+                    "position": {"x": 600, "y": 0},
+                    "config": {"value": "{{ag.handover.answer}}", "to": "text"},
+                },
+            ),
+            extra_edges=(
+                {
+                    "id": "e3",
+                    "source": "c1",
+                    "source_handle": "out",
+                    "target": "c2",
+                    "target_handle": "in",
+                    "kind": "data",
+                },
+            ),
+        )
+    )
 
     # An answer read OUTSIDE the branch (on the out path) — silent: the
     # warning is about THIS branch, not the flow at large.
-    assert not delegate_warnings(graph_with(
-        "delegate",
-        extra_nodes=(
-            {"id": "c2", "kind": "util.cast", "position": {"x": 400, "y": 200},
-             "config": {"value": "{{ag.handover.answer}}", "to": "text"}},
-        ),
-        extra_edges=(
-            {"id": "e3", "source": "ag", "source_handle": "out",
-             "target": "c2", "target_handle": "in", "kind": "data"},
-        ),
-    ))
+    assert not delegate_warnings(
+        graph_with(
+            "delegate",
+            extra_nodes=(
+                {
+                    "id": "c2",
+                    "kind": "util.cast",
+                    "position": {"x": 400, "y": 200},
+                    "config": {"value": "{{ag.handover.answer}}", "to": "text"},
+                },
+            ),
+            extra_edges=(
+                {
+                    "id": "e3",
+                    "source": "ag",
+                    "source_handle": "out",
+                    "target": "c2",
+                    "target_handle": "in",
+                    "kind": "data",
+                },
+            ),
+        )
+    )
 
     # The other labels never carry the warning, answer reference or not.
     for silent in ("consult", "transfer", "mandatory_transfer"):
-        issues = validate_graph(graph_with(
-            silent,
-            call_config={"flow_id": str(_uuid.uuid4()),
-                         "arguments": {"res": "{{ag.handover.answer}}"}},
-        )).issues
+        issues = validate_graph(
+            graph_with(
+                silent,
+                call_config={"flow_id": str(_uuid.uuid4()), "arguments": {"res": "{{ag.handover.answer}}"}},
+            )
+        ).issues
         assert not any(i.code.startswith("handover.") for i in issues), silent
 
 
@@ -374,20 +413,32 @@ def test_static_select_values_are_validated_against_their_options():
     def graph_with(operator):
         return {
             "nodes": [
-                {"id": "t1", "kind": "trigger.manual",
-                 "position": {"x": 0, "y": 0}, "config": {}},
-                {"id": "cond", "kind": "condition.if",
-                 "position": {"x": 200, "y": 0},
-                 "config": {"left": "a", "operator": operator, "right": "a"}},
-                {"id": "yes", "kind": "util.stop",
-                 "position": {"x": 400, "y": 0}, "config": {"result": "ok"}},
+                {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0}, "config": {}},
+                {
+                    "id": "cond",
+                    "kind": "condition.if",
+                    "position": {"x": 200, "y": 0},
+                    "config": {"left": "a", "operator": operator, "right": "a"},
+                },
+                {"id": "yes", "kind": "util.stop", "position": {"x": 400, "y": 0}, "config": {"result": "ok"}},
             ],
             "edges": [
-                {"id": "e1", "source": "t1", "source_handle": "out",
-                 "target": "cond", "target_handle": "in", "kind": "data"},
-                {"id": "e2", "source": "cond", "source_handle": "true",
-                 "target": "yes", "target_handle": "in",
-                 "kind": "condition_branch"},
+                {
+                    "id": "e1",
+                    "source": "t1",
+                    "source_handle": "out",
+                    "target": "cond",
+                    "target_handle": "in",
+                    "kind": "data",
+                },
+                {
+                    "id": "e2",
+                    "source": "cond",
+                    "source_handle": "true",
+                    "target": "yes",
+                    "target_handle": "in",
+                    "kind": "condition_branch",
+                },
             ],
         }
 
@@ -400,28 +451,25 @@ def test_static_select_values_are_validated_against_their_options():
 
     # The declared member passes.
     result_ok = validate_graph(graph_with("equals"))
-    assert not any(
-        i.code == "node.invalid_option" for i in result_ok.issues
-    )
+    assert not any(i.code == "node.invalid_option" for i in result_ok.issues)
 
     # Dynamic selects (source=...) are out of scope: a bogus agent_id is
     # its resolver's problem, not an enum mismatch.
     agent_graph = {
         "nodes": [
-            {"id": "t1", "kind": "trigger.manual",
-             "position": {"x": 0, "y": 0}, "config": {}},
-            {"id": "ag", "kind": "agent", "position": {"x": 200, "y": 0},
-             "config": {"agent_id": str(_uuid.uuid4()), "prompt": "go"}},
+            {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0}, "config": {}},
+            {
+                "id": "ag",
+                "kind": "agent",
+                "position": {"x": 200, "y": 0},
+                "config": {"agent_id": str(_uuid.uuid4()), "prompt": "go"},
+            },
         ],
         "edges": [
-            {"id": "e1", "source": "t1", "source_handle": "out",
-             "target": "ag", "target_handle": "in", "kind": "data"},
+            {"id": "e1", "source": "t1", "source_handle": "out", "target": "ag", "target_handle": "in", "kind": "data"},
         ],
     }
-    assert not any(
-        i.code == "node.invalid_option"
-        for i in validate_graph(agent_graph).issues
-    )
+    assert not any(i.code == "node.invalid_option" for i in validate_graph(agent_graph).issues)
 
 
 def test_flow_lint_code_mirrors_the_code_interpreter_gate(monkeypatch):
@@ -440,9 +488,7 @@ def test_flow_lint_code_mirrors_the_code_interpreter_gate(monkeypatch):
         assert bad.json()["status"] == "error" and bad.json()["line"] == 1
 
         monkeypatch.setattr(_settings, "disable_code_interpreter", True)
-        refused = client.post(
-            "/api/v1/flows/lint-code", json={"code": "print(1)"}
-        )
+        refused = client.post("/api/v1/flows/lint-code", json={"code": "print(1)"})
         assert refused.status_code == 403
 
 
@@ -604,12 +650,8 @@ def test_agent_has_coordination_sockets():
 
 
 def test_coordination_nodes_plug_into_their_own_sockets_only():
-    assert _pair("capability.shared_state", "provides", "agent", "shared_state") == {
-        EDGE_CAPABILITY
-    }
-    assert _pair("capability.work_items", "provides", "agent", "work_items") == {
-        EDGE_CAPABILITY
-    }
+    assert _pair("capability.shared_state", "provides", "agent", "shared_state") == {EDGE_CAPABILITY}
+    assert _pair("capability.work_items", "provides", "agent", "work_items") == {EDGE_CAPABILITY}
     # The port matrix itself refuses a cross-plug.
     assert _pair("capability.shared_state", "provides", "agent", "work_items") == set()
 
@@ -664,9 +706,7 @@ def _if_graph(*, wire_llm: bool, config: dict) -> dict:
         }
     ]
     if wire_llm:
-        nodes.append(
-            {"id": "m1", "kind": "capability.llm", "position": {"x": 1, "y": 1}}
-        )
+        nodes.append({"id": "m1", "kind": "capability.llm", "position": {"x": 1, "y": 1}})
         edges.append(
             {
                 "id": "e2",
@@ -681,11 +721,7 @@ def _if_graph(*, wire_llm: bool, config: dict) -> dict:
 
 
 def _missing_fields(graph: dict) -> set[str]:
-    return {
-        i.field
-        for i in validate_graph(graph).issues
-        if i.code == "node.missing_field" and i.node_id == "c1"
-    }
+    return {i.field for i in validate_graph(graph).issues if i.code == "node.missing_field" and i.node_id == "c1"}
 
 
 def _call_tool_graph(*, wire_llm: bool, config: dict, llm_nodes: int = 1) -> dict:
@@ -738,9 +774,7 @@ def test_call_tool_required_fields_follow_the_wired_mode():
     the model picks for a static `tool_name` would be noise, and the reverse
     would break every flow authored before the socket existed.
     """
-    assert _missing_fields(_call_tool_graph(wire_llm=False, config={})) == {
-        "tool_name"
-    }
+    assert _missing_fields(_call_tool_graph(wire_llm=False, config={})) == {"tool_name"}
     assert _missing_fields(_call_tool_graph(wire_llm=True, config={})) == {
         "objective",
         "candidate_tools",
@@ -787,9 +821,7 @@ def test_one_wired_llm_does_not_warn():
         wire_llm=True,
         config={"objective": "Fetch it", "candidate_tools": ["web_fetch"]},
     )
-    assert "node.multiple_llms" not in [
-        w.code for w in validate_graph(graph).warnings
-    ]
+    assert "node.multiple_llms" not in [w.code for w in validate_graph(graph).warnings]
 
 
 def test_switch_per_case_handles_validate_and_warn_when_stale():
@@ -848,10 +880,7 @@ def test_wiring_an_llm_switches_which_fields_are_required():
     # LLM mode: only the question is — the string test no longer applies.
     assert _missing_fields(_if_graph(wire_llm=True, config={})) == {"question"}
     # And a filled-in question satisfies it.
-    assert (
-        _missing_fields(_if_graph(wire_llm=True, config={"question": "Is it urgent?"}))
-        == set()
-    )
+    assert _missing_fields(_if_graph(wire_llm=True, config={"question": "Is it urgent?"})) == set()
 
 
 # ── Structural validation ─────────────────────────────────────────────────────
@@ -1006,9 +1035,7 @@ def test_platform_variable_and_trigger_prefixes_are_left_alone():
     node references would reject every prompt that uses a platform variable.
     """
     graph = _straight_flow()
-    graph["nodes"][1]["config"]["prompt"] = (
-        "{{var_id.7b1e6a93-0000-0000-0000-000000000000}} and {{trigger.body}}"
-    )
+    graph["nodes"][1]["config"]["prompt"] = "{{var_id.7b1e6a93-0000-0000-0000-000000000000}} and {{trigger.body}}"
     result = validate_graph(graph)
     assert result.is_valid
     assert not [c for c in _codes(result) if c.startswith("ref.")]
@@ -1128,9 +1155,7 @@ def _lf_node(node_id, component_type, *, template=None, description=""):
 
 
 def test_detect_format_native_envelope():
-    assert detect_format({"format": "native", "graph": {"nodes": [], "edges": []}}) == (
-        "native"
-    )
+    assert detect_format({"format": "native", "graph": {"nodes": [], "edges": []}}) == ("native")
 
 
 def test_detect_format_bare_native_graph():
@@ -1138,9 +1163,7 @@ def test_detect_format_bare_native_graph():
 
 
 def test_detect_format_langflow():
-    assert detect_format(_langflow_doc([_lf_node("ChatInput-a1", "ChatInput")])) == (
-        "langflow"
-    )
+    assert detect_format(_langflow_doc([_lf_node("ChatInput-a1", "ChatInput")])) == ("langflow")
 
 
 def test_detect_format_rejects_anything_else():
@@ -1212,9 +1235,7 @@ def test_langflow_edge_into_a_note_is_dropped_and_counted():
 
 
 def test_langflow_ids_are_sanitised_and_stay_unique():
-    doc = _langflow_doc(
-        [_lf_node("weird.id!", "Chroma"), _lf_node("weird?id@", "Chroma")]
-    )
+    doc = _langflow_doc([_lf_node("weird.id!", "Chroma"), _lf_node("weird?id@", "Chroma")])
     ids = [n["id"] for n in import_flow_document(doc)["graph"]["nodes"]]
     # `.` `!` `?` `@` all become `_`, trailing separators are trimmed, and the
     # collision the two ids now share is broken with a numeric suffix.
@@ -1257,9 +1278,7 @@ def test_native_export_round_trips():
 
 
 def test_import_refuses_a_graph_over_the_node_cap():
-    doc = _langflow_doc(
-        [_lf_node(f"Chroma-{i}", "Chroma") for i in range(MAX_NODES + 1)]
-    )
+    doc = _langflow_doc([_lf_node(f"Chroma-{i}", "Chroma") for i in range(MAX_NODES + 1)])
     with pytest.raises(FlowImportError):
         import_flow_document(doc)
 
@@ -1325,9 +1344,7 @@ def test_normalize_commit_message():
 async def test_create_version_numbers_from_the_current_max():
     db = _FakeDb()
     db.scalar_value = 7
-    version = await versioning.create_flow_version(
-        db, flow_id=uuid.uuid4(), graph={"nodes": []}, author_id=None
-    )
+    version = await versioning.create_flow_version(db, flow_id=uuid.uuid4(), graph={"nodes": []}, author_id=None)
     assert version.version_number == 8
 
 
@@ -1335,9 +1352,7 @@ async def test_create_version_numbers_from_the_current_max():
 async def test_create_version_starts_at_one_on_an_empty_history():
     db = _FakeDb()
     db.scalar_value = None
-    version = await versioning.create_flow_version(
-        db, flow_id=uuid.uuid4(), graph={"nodes": []}, author_id=None
-    )
+    version = await versioning.create_flow_version(db, flow_id=uuid.uuid4(), graph={"nodes": []}, author_id=None)
     assert version.version_number == 1
 
 
@@ -1354,9 +1369,7 @@ async def test_restore_snapshots_the_target_graph_as_a_new_version():
     db = _FakeDb(execute_values=[[_version_row(3, graph=old_graph)], []])
     db.scalar_value = 9
 
-    version = await versioning.restore_flow_version(
-        db, flow=flow, version_number=3, author_id=None
-    )
+    version = await versioning.restore_flow_version(db, flow=flow, version_number=3, author_id=None)
 
     assert version is not None
     assert version.version_number == 10, "restore creates a NEW version"
@@ -1369,12 +1382,7 @@ async def test_restore_snapshots_the_target_graph_as_a_new_version():
 async def test_restore_of_a_missing_version_returns_none():
     db = _FakeDb(execute_values=[[]])
     flow = SimpleNamespace(id=uuid.uuid4(), graph={}, version_number=1)
-    assert (
-        await versioning.restore_flow_version(
-            db, flow=flow, version_number=42, author_id=None
-        )
-        is None
-    )
+    assert await versioning.restore_flow_version(db, flow=flow, version_number=42, author_id=None) is None
 
 
 # ── API surface ───────────────────────────────────────────────────────────────
@@ -1537,8 +1545,7 @@ def _detach_fixture():
             _node("t1", "trigger.manual"),
             _node("a1", "agent", agent_id="x", prompt="Do the thing"),
             _node("a2", "agent", agent_id="y", prompt="Refine {{a1.output}} now"),
-            _node("s1", "action.send_message", channel="slack", target="#ops",
-                  message="{{a2.output}}"),
+            _node("s1", "action.send_message", channel="slack", target="#ops", message="{{a2.output}}"),
         ],
         "edges": [
             _edge("e1", "t1", "a1"),
@@ -1647,8 +1654,7 @@ def test_the_called_flow_publishes_an_output_to_reference():
     graph = {
         "nodes": [
             _call_node("f1", "11111111-1111-1111-1111-111111111111"),
-            _node("s1", "action.send_message", channel="slack", target="#ops",
-                  message="{{f1.output}}"),
+            _node("s1", "action.send_message", channel="slack", target="#ops", message="{{f1.output}}"),
         ],
         "edges": [_edge("e1", "f1", "s1")],
     }
@@ -1685,8 +1691,7 @@ def _reference_db(rows: dict[str, list[str]]):
             id=uuid.UUID(fid),
             graph={
                 "nodes": [
-                    {"id": f"c{i}", "kind": "flow.call", "config": {"flow_id": t}}
-                    for i, t in enumerate(targets)
+                    {"id": f"c{i}", "kind": "flow.call", "config": {"flow_id": t}} for i, t in enumerate(targets)
                 ],
                 "edges": [],
             },
@@ -1716,9 +1721,7 @@ def _reference_db(rows: dict[str, list[str]]):
 async def test_a_flow_calling_itself_is_refused():
     me = uuid.UUID("11111111-1111-1111-1111-111111111111")
     graph = {"nodes": [_call_node("f1", str(me))], "edges": []}
-    issues = await check_flow_references(
-        _reference_db({str(me): [str(me)]}), _user(True), flow_id=me, graph=graph
-    )
+    issues = await check_flow_references(_reference_db({str(me): [str(me)]}), _user(True), flow_id=me, graph=graph)
     assert [i["code"] for i in issues] == ["flow.call_cycle"]
     # A warning, not an error: the fleet genuinely hands work both ways, and
     # refusing would stop the builder describing the platform it models.
@@ -1733,9 +1736,7 @@ async def test_an_indirect_cycle_is_refused():
     a = uuid.UUID("11111111-1111-1111-1111-111111111111")
     b = uuid.UUID("22222222-2222-2222-2222-222222222222")
     graph = {"nodes": [_call_node("f1", str(b))], "edges": []}
-    issues = await check_flow_references(
-        _reference_db({str(b): [str(a)]}), _user(True), flow_id=a, graph=graph
-    )
+    issues = await check_flow_references(_reference_db({str(b): [str(a)]}), _user(True), flow_id=a, graph=graph)
     assert [i["code"] for i in issues] == ["flow.call_cycle"]
 
 
@@ -1755,16 +1756,11 @@ async def test_a_deep_chain_without_a_cycle_is_allowed():
 async def test_calling_a_flow_that_is_gone_warns_rather_than_blocks():
     """Refusing would strand a flow whose callee was deleted under it."""
     a = uuid.UUID("11111111-1111-1111-1111-111111111111")
-    graph = {"nodes": [_call_node("f1", "44444444-4444-4444-4444-444444444444")],
-             "edges": []}
-    issues = await check_flow_references(
-        _reference_db({}), _user(True), flow_id=a, graph=graph
-    )
+    graph = {"nodes": [_call_node("f1", "44444444-4444-4444-4444-444444444444")], "edges": []}
+    issues = await check_flow_references(_reference_db({}), _user(True), flow_id=a, graph=graph)
     assert [i["code"] for i in issues] == ["flow.call_missing"]
     assert issues[0]["severity"] == "warning"
     assert issues[0]["field"] == "flow_id"
-
-
 
 
 # ── Capability wiring validation ─────────────────────────────────────────────
@@ -1780,7 +1776,11 @@ def _capability_graph():
         "edges": [
             _edge("e1", "t1", "a1"),
             _edge(
-                "e2", "cap1", "a1", sh="provides", th="tools",
+                "e2",
+                "cap1",
+                "a1",
+                sh="provides",
+                th="tools",
                 kind="capability",
             ),
         ],
@@ -1821,9 +1821,7 @@ def test_unwired_capability_warns():
     graph = _capability_graph()
     graph["edges"] = [graph["edges"][0]]  # drop the capability edge
     result = validate_graph(graph)
-    warning = next(
-        i for i in result.warnings if i.code == "capability.unwired"
-    )
+    warning = next(i for i in result.warnings if i.code == "capability.unwired")
     assert warning.node_id == "cap1"
     assert result.is_valid, "unwired is a warning, not an error"
 
@@ -1834,7 +1832,11 @@ def test_capability_sharing_one_node_two_agents_is_legal():
     graph["edges"].append(_edge("e3", "a1", "a2"))
     graph["edges"].append(
         _edge(
-            "e4", "cap1", "a2", sh="provides", th="tools",
+            "e4",
+            "cap1",
+            "a2",
+            sh="provides",
+            th="tools",
             kind="capability",
         )
     )
@@ -1856,7 +1858,12 @@ def test_structured_output_edge_into_the_output_socket_is_legal():
         "edges": [
             _edge("e1", "t1", "a1"),
             _edge(
-                "e2", "so", "a1", sh="provides", th="output", kind="capability",
+                "e2",
+                "so",
+                "a1",
+                sh="provides",
+                th="output",
+                kind="capability",
             ),
         ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
@@ -2021,20 +2028,14 @@ def test_integration_operations_endpoint_serves_tool_definitions(monkeypatch):
             None,
         )
 
-    monkeypatch.setattr(
-        "app.services.integration_tools.build_integration_tools", _fake_build
-    )
+    monkeypatch.setattr("app.services.integration_tools.build_integration_tools", _fake_build)
     user = _user()
     with _client(user) as client:
         app = client.app
         # First execute() feeds get_user_group_ids (no groups), the second
         # the integration lookup itself.
-        app.dependency_overrides[get_db] = lambda: _FakeDb(
-            execute_values=[[], [integration]]
-        )
-        resp = client.get(
-            f"/api/v1/flows/integration-operations/{integration.id}"
-        )
+        app.dependency_overrides[get_db] = lambda: _FakeDb(execute_values=[[], [integration]])
+        resp = client.get(f"/api/v1/flows/integration-operations/{integration.id}")
     assert resp.status_code == 200
     body = resp.json()
     assert body[0]["name"] == "github_create_issue"
@@ -2047,16 +2048,22 @@ def test_primitive_is_exempt_from_upstream_and_reachability_checks():
     graph = {
         "nodes": [
             {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0}, "config": {}},
-            {"id": "p1", "kind": "util.primitive", "position": {"x": 0, "y": 200},
-             "config": {"value_type": "text", "value": "constante"}},
-            {"id": "p2", "kind": "util.primitive", "position": {"x": 0, "y": 400},
-             "config": {"value_type": "text"}},
-            {"id": "a1", "kind": "condition.if", "position": {"x": 300, "y": 0},
-             "config": {"left": "{{p1.value}}", "operator": "is_not_empty"}},
+            {
+                "id": "p1",
+                "kind": "util.primitive",
+                "position": {"x": 0, "y": 200},
+                "config": {"value_type": "text", "value": "constante"},
+            },
+            {"id": "p2", "kind": "util.primitive", "position": {"x": 0, "y": 400}, "config": {"value_type": "text"}},
+            {
+                "id": "a1",
+                "kind": "condition.if",
+                "position": {"x": 300, "y": 0},
+                "config": {"left": "{{p1.value}}", "operator": "is_not_empty"},
+            },
         ],
         "edges": [
-            {"id": "e1", "source": "t1", "source_handle": "out",
-             "target": "a1", "target_handle": "in", "kind": "data"},
+            {"id": "e1", "source": "t1", "source_handle": "out", "target": "a1", "target_handle": "in", "kind": "data"},
         ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }
@@ -2074,26 +2081,59 @@ def test_value_edges_wire_primitives_without_granting_execution():
     a declared parameter pin does too — and neither makes a node reachable."""
     graph = {
         "nodes": [
-            {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0},
-             "config": {"parameters": [{"name": "sujet", "type": "string"}]}},
-            {"id": "p1", "kind": "util.primitive", "position": {"x": 0, "y": 200},
-             "config": {"value_type": "number", "value": "3"}},
-            {"id": "p2", "kind": "util.primitive", "position": {"x": 0, "y": 300},
-             "config": {"value_type": "text", "value": "abc"}},
-            {"id": "c1", "kind": "util.cast", "position": {"x": 300, "y": 0},
-             "config": {"value": "{{p1.value}}", "to": "text"}},
+            {
+                "id": "t1",
+                "kind": "trigger.manual",
+                "position": {"x": 0, "y": 0},
+                "config": {"parameters": [{"name": "sujet", "type": "string"}]},
+            },
+            {
+                "id": "p1",
+                "kind": "util.primitive",
+                "position": {"x": 0, "y": 200},
+                "config": {"value_type": "number", "value": "3"},
+            },
+            {
+                "id": "p2",
+                "kind": "util.primitive",
+                "position": {"x": 0, "y": 300},
+                "config": {"value_type": "text", "value": "abc"},
+            },
+            {
+                "id": "c1",
+                "kind": "util.cast",
+                "position": {"x": 300, "y": 0},
+                "config": {"value": "{{p1.value}}", "to": "text"},
+            },
         ],
         "edges": [
             # Exec chain.
-            {"id": "e0", "source": "t1", "source_handle": "out",
-             "target": "c1", "target_handle": "in", "kind": "data"},
+            {"id": "e0", "source": "t1", "source_handle": "out", "target": "c1", "target_handle": "in", "kind": "data"},
             # TWO primitives into the same values socket + a parameter pin.
-            {"id": "e1", "source": "p1", "source_handle": "value",
-             "target": "c1", "target_handle": "values", "kind": "value"},
-            {"id": "e2", "source": "p2", "source_handle": "value",
-             "target": "c1", "target_handle": "values", "kind": "value"},
-            {"id": "e3", "source": "t1", "source_handle": "param:sujet",
-             "target": "c1", "target_handle": "values", "kind": "value"},
+            {
+                "id": "e1",
+                "source": "p1",
+                "source_handle": "value",
+                "target": "c1",
+                "target_handle": "values",
+                "kind": "value",
+            },
+            {
+                "id": "e2",
+                "source": "p2",
+                "source_handle": "value",
+                "target": "c1",
+                "target_handle": "values",
+                "kind": "value",
+            },
+            {
+                "id": "e3",
+                "source": "t1",
+                "source_handle": "param:sujet",
+                "target": "c1",
+                "target_handle": "values",
+                "kind": "value",
+            },
         ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }
@@ -2104,14 +2144,23 @@ def test_value_edges_wire_primitives_without_granting_execution():
     # A node fed ONLY by a value edge stays unreachable — data is not exec.
     orphan = {
         "nodes": [
-            {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0},
-             "config": {"parameters": [{"name": "s", "type": "string"}]}},
-            {"id": "c1", "kind": "util.cast", "position": {"x": 300, "y": 0},
-             "config": {"value": "x", "to": "text"}},
+            {
+                "id": "t1",
+                "kind": "trigger.manual",
+                "position": {"x": 0, "y": 0},
+                "config": {"parameters": [{"name": "s", "type": "string"}]},
+            },
+            {"id": "c1", "kind": "util.cast", "position": {"x": 300, "y": 0}, "config": {"value": "x", "to": "text"}},
         ],
         "edges": [
-            {"id": "e1", "source": "t1", "source_handle": "param:s",
-             "target": "c1", "target_handle": "values", "kind": "value"},
+            {
+                "id": "e1",
+                "source": "t1",
+                "source_handle": "param:s",
+                "target": "c1",
+                "target_handle": "values",
+                "kind": "value",
+            },
         ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }
@@ -2135,14 +2184,16 @@ def test_ref_unknown_output_flags_typos():
     graph = {
         "nodes": [
             {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0}, "config": {}},
-            {"id": "a1", "kind": "condition.if", "position": {"x": 300, "y": 0},
-             # `outupt` is the classic typo; `payload` on t1 is legal.
-             "config": {"left": "{{t1.outupt}}", "operator": "is_not_empty",
-                        "right": "{{t1.payload.x}}"}},
+            {
+                "id": "a1",
+                "kind": "condition.if",
+                "position": {"x": 300, "y": 0},
+                # `outupt` is the classic typo; `payload` on t1 is legal.
+                "config": {"left": "{{t1.outupt}}", "operator": "is_not_empty", "right": "{{t1.payload.x}}"},
+            },
         ],
         "edges": [
-            {"id": "e1", "source": "t1", "source_handle": "out",
-             "target": "a1", "target_handle": "in", "kind": "data"},
+            {"id": "e1", "source": "t1", "source_handle": "out", "target": "a1", "target_handle": "in", "kind": "data"},
         ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }
@@ -2161,20 +2212,64 @@ def test_collapse_graph_leaves_a_wired_flow_call():
     graph = {
         "nodes": [
             {"id": "t1", "kind": "trigger.manual", "position": {"x": 0, "y": 0}, "config": {}},
-            {"id": "pre", "kind": "util.cast", "position": {"x": 200, "y": 0},
-             "config": {"value": "contexte", "to": "text"}},
-            {"id": "a", "kind": "util.cast", "position": {"x": 400, "y": 0},
-             "config": {"value": "A:{{pre.value}}", "to": "text"}},
-            {"id": "b", "kind": "util.cast", "position": {"x": 600, "y": 0},
-             "config": {"value": "B:{{a.value}}", "to": "text"}},
-            {"id": "post", "kind": "util.cast", "position": {"x": 800, "y": 0},
-             "config": {"value": "fin:{{b.value}}", "to": "text"}},
+            {
+                "id": "pre",
+                "kind": "util.cast",
+                "position": {"x": 200, "y": 0},
+                "config": {"value": "contexte", "to": "text"},
+            },
+            {
+                "id": "a",
+                "kind": "util.cast",
+                "position": {"x": 400, "y": 0},
+                "config": {"value": "A:{{pre.value}}", "to": "text"},
+            },
+            {
+                "id": "b",
+                "kind": "util.cast",
+                "position": {"x": 600, "y": 0},
+                "config": {"value": "B:{{a.value}}", "to": "text"},
+            },
+            {
+                "id": "post",
+                "kind": "util.cast",
+                "position": {"x": 800, "y": 0},
+                "config": {"value": "fin:{{b.value}}", "to": "text"},
+            },
         ],
         "edges": [
-            {"id": "e1", "source": "t1", "source_handle": "out", "target": "pre", "target_handle": "in", "kind": "data"},
-            {"id": "e2", "source": "pre", "source_handle": "ok", "target": "a", "target_handle": "in", "kind": "condition_branch"},
-            {"id": "e3", "source": "a", "source_handle": "ok", "target": "b", "target_handle": "in", "kind": "condition_branch"},
-            {"id": "e4", "source": "b", "source_handle": "ok", "target": "post", "target_handle": "in", "kind": "condition_branch"},
+            {
+                "id": "e1",
+                "source": "t1",
+                "source_handle": "out",
+                "target": "pre",
+                "target_handle": "in",
+                "kind": "data",
+            },
+            {
+                "id": "e2",
+                "source": "pre",
+                "source_handle": "ok",
+                "target": "a",
+                "target_handle": "in",
+                "kind": "condition_branch",
+            },
+            {
+                "id": "e3",
+                "source": "a",
+                "source_handle": "ok",
+                "target": "b",
+                "target_handle": "in",
+                "kind": "condition_branch",
+            },
+            {
+                "id": "e4",
+                "source": "b",
+                "source_handle": "ok",
+                "target": "post",
+                "target_handle": "in",
+                "kind": "condition_branch",
+            },
         ],
         "viewport": {"x": 0, "y": 0, "zoom": 1},
     }
@@ -2197,20 +2292,17 @@ def test_collapse_graph_leaves_a_wired_flow_call():
     # Child: a Manual trigger with the minted parameter, refs rewritten.
     trigger = child["nodes"][0]
     assert trigger["kind"] == "trigger.manual"
-    assert trigger["config"]["parameters"] == [
-        {"name": "pre_value", "type": "string", "required": False}
-    ]
+    assert trigger["config"]["parameters"] == [{"name": "pre_value", "type": "string", "required": False}]
     a_node = next(n for n in child["nodes"] if n["id"] == "a")
     assert a_node["config"]["value"] == "A:{{t_in.payload.pre_value}}"
-    assert any(
-        e["source"] == "t_in" and e["target"] == "a" for e in child["edges"]
-    )
+    assert any(e["source"] == "t_in" and e["target"] == "a" for e in child["edges"])
     assert report["nodes_detached"] == 2
 
     # Both halves validate clean (no dangling refs / ports).
     parent["nodes"] = [
         {**n, "config": {**n["config"], "flow_id": "0" * 8 + "-0000-0000-0000-" + "0" * 12}}
-        if n["id"] == "subflow" else n
+        if n["id"] == "subflow"
+        else n
         for n in parent["nodes"]
     ]
     assert not [i for i in validate_graph(parent).issues if i.severity == "error"]

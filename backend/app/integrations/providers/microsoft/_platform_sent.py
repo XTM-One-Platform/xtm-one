@@ -58,6 +58,9 @@ def is_platform_sent(message: dict[str, Any]) -> bool:
     for prop in message.get("singleValueExtendedProperties") or []:
         if not isinstance(prop, dict):
             continue
-        if str(prop.get("id") or "").lower() == PLATFORM_SENT_PROPERTY_ID.lower() and str(prop.get("value") or "").strip():
+        if (
+            str(prop.get("id") or "").lower() == PLATFORM_SENT_PROPERTY_ID.lower()
+            and str(prop.get("value") or "").strip()
+        ):
             return True
     return False

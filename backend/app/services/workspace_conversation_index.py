@@ -453,9 +453,7 @@ async def _write(
     document_id: uuid.UUID | None = None
     async with async_session() as db:
         # One write for a conversation at a time, fleet-wide.
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"wsconv:{conv_id}"}
-        )
+        await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"wsconv:{conv_id}"})
         conversation = (
             await db.execute(select(Conversation).where(Conversation.id == conv_id, eligible_clause()))
         ).scalar_one_or_none()
@@ -662,11 +660,7 @@ async def run_tick(db: AsyncSession, *, pick: bool) -> tuple[int, int]:
 async def index_counts(db: AsyncSession, workspace_id: uuid.UUID) -> dict[str, int]:
     """``{indexed, pending}`` for a workspace's panel: eligible conversations
     with a current document, and those waiting (never indexed or behind)."""
-    eligible = (
-        select(Conversation.id)
-        .where(Conversation.workspace_id == workspace_id, eligible_clause())
-        .subquery()
-    )
+    eligible = select(Conversation.id).where(Conversation.workspace_id == workspace_id, eligible_clause()).subquery()
     total = (await db.execute(select(func.count()).select_from(eligible))).scalar() or 0
 
     async def _rows(*statuses: str) -> int:

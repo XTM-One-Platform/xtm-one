@@ -240,8 +240,7 @@ def _owner_pickup_line(owner: str, state: str | None, not_before: str | None) ->
         )
     if state == "waiting_until_due":
         return (
-            f"  - owner agent `{owner}` has a work-item inbox that will pick it up "
-            f"from its not_before ({not_before})."
+            f"  - owner agent `{owner}` has a work-item inbox that will pick it up from its not_before ({not_before})."
         )
     if state == "filtered_out":
         return (
@@ -255,10 +254,7 @@ def _owner_pickup_line(owner: str, state: str | None, not_before: str | None) ->
             "drains its queue), so nothing will pick it up automatically: it waits "
             f"until that agent is asked to process its queue. To have it done, {act_now}."
         )
-    return (
-        f"  - owner agent `{owner}` will pick it up if a work-item inbox drains its "
-        f"queue; {act_now}."
-    )
+    return f"  - owner agent `{owner}` will pick it up if a work-item inbox drains its queue; {act_now}."
 
 
 def _indented(text: str, prefix: str = "    ") -> str:
@@ -319,10 +315,7 @@ def _description_view(
             return None, ["Description:", description]
         head = bound * DESCRIPTION_HEAD_CHARS // (DESCRIPTION_HEAD_CHARS + DESCRIPTION_TAIL_CHARS)
         cut_end = total - (bound - head)
-        where = (
-            f"characters {head:,} to {cut_end:,} left out: get_work_item with offset={head} "
-            "reads them"
-        )
+        where = f"characters {head:,} to {cut_end:,} left out: get_work_item with offset={head} reads them"
         return (
             f"  - description: {total:,} characters, the newest {head:,} and the last "
             f"{total - cut_end:,} shown below; {where}",
@@ -457,16 +450,12 @@ def _full_item_text(
     if offset is not None or max_chars is not None:
         # A window reads the description alone: no other field, however
         # large, takes its room or pushes it past the loop's cut.
-        lines.append(
-            "  - claim, payload, result and files: get_work_item without offset/max_chars shows them"
-        )
+        lines.append("  - claim, payload, result and files: get_work_item without offset/max_chars shows them")
         return _with_description(lines, status_end, it, offset, max_chars)
     lines.append(f"  - owner agent: {it.get('owner_agent_id') or 'unassigned'}")
     lines.append(f"  - created by agent: {it.get('created_by_agent_id') or 'none'}")
     if it.get("claimed_by_agent_id"):
-        lines.append(
-            f"  - claimed by agent: {it['claimed_by_agent_id']} at {it.get('claimed_at')}"
-        )
+        lines.append(f"  - claimed by agent: {it['claimed_by_agent_id']} at {it.get('claimed_at')}")
     share = _answer_budget() // _FIELD_SHARE_DIVISOR
     notes = "\n".join(f"  - claim note: {note.get('text')}" for note in it.get("claim_notes") or [])
     if notes:
@@ -499,7 +488,7 @@ def _full_item_text(
         lines.append("")
         if len(result_text) > share:
             lines.append(
-                f"Result ({len(result_text):,} characters; get_work_item with field=\"result\" "
+                f'Result ({len(result_text):,} characters; get_work_item with field="result" '
                 "and offset/max_chars reads it whole, by window):"
             )
         else:
@@ -534,7 +523,7 @@ def _with_result_window(
     # Verbatim, never stripped: the offsets count the stored text.
     result = str(it.get("result") or "")
     budget = _answer_budget()
-    lines.append("  - description, claim, payload and files: get_work_item without field=\"result\" shows them")
+    lines.append('  - description, claim, payload and files: get_work_item without field="result" shows them')
     lines.append("")
     if not result:
         lines.append("Result: (none)")
@@ -810,8 +799,7 @@ def _terminal_create_refusal(
     ]
     if waits:
         return (
-            f"Error: an item created done or cancelled waits for nothing; drop {', '.join(waits)}. "
-            "Nothing was created."
+            f"Error: an item created done or cancelled waits for nothing; drop {', '.join(waits)}. Nothing was created."
         )
     return None
 
@@ -857,9 +845,7 @@ def _cited_files_line(item: dict[str, object], cited: list[str], refused: list[s
     over_cap = [f for f in cited if f not in carried]
     parts: list[str] = []
     if kept:
-        parts.append(
-            f" {len(kept)} file(s) the result cites attached too: a later run opens them by file_id."
-        )
+        parts.append(f" {len(kept)} file(s) the result cites attached too: a later run opens them by file_id.")
     if over_cap:
         parts.append(
             f" Warning: {', '.join(over_cap)} cited but not attached: the item already carries "
@@ -1016,10 +1002,7 @@ def build_work_item_tools(
         match = _peer_by_key.get(o.lower())
         if match is not None:
             return match, None
-        names = ", ".join(
-            f"{p.get('name') or p.get('id')} ({p.get('slug') or p.get('id')})"
-            for p in peers
-        )
+        names = ", ".join(f"{p.get('name') or p.get('id')} ({p.get('slug') or p.get('id')})" for p in peers)
         return None, (
             f"Error: '{owner}' is not one of this agent's work-item peers. "
             f"You can assign work items to: {names}. Use the agent id or slug, "
@@ -1030,9 +1013,7 @@ def build_work_item_tools(
     # knows its assignable peers up front (awareness), not just at error time.
     if peers:
         _roster = "; ".join(
-            f"{p.get('name') or p.get('id')} (slug: {p.get('slug') or 'n/a'}, "
-            f"id: {p.get('id')})"
-            for p in peers
+            f"{p.get('name') or p.get('id')} (slug: {p.get('slug') or 'n/a'}, id: {p.get('id')})" for p in peers
         )
         _owner_help = (
             " Assign this item to one of your peer agents via owner_agent_id "
@@ -1041,8 +1022,7 @@ def build_work_item_tools(
         )
     else:
         _owner_help = (
-            " No peer roster: owner_agent_id is not validated; your own id "
-            "keeps the item in your own backlog."
+            " No peer roster: owner_agent_id is not validated; your own id keeps the item in your own backlog."
         )
     _owner_help += " With no owner and no needs_human, nobody takes it."
 
@@ -1282,7 +1262,7 @@ def build_work_item_tools(
         elif held:
             lines.append(
                 "  - Held by this run: no inbox picks it up until you release it with "
-                "update_work_item(status=\"open\"); if this run ends first, it goes back "
+                'update_work_item(status="open"); if this run ends first, it goes back '
                 "to the queue by itself."
             )
         elif item.get("owner_agent_id"):
@@ -1339,8 +1319,7 @@ def build_work_item_tools(
             done = None
         if done is None:
             return item, (
-                f"Error: work item `{item['id']}` was created but not completed; "
-                "call complete_work_item on it."
+                f"Error: work item `{item['id']}` was created but not completed; call complete_work_item on it."
             )
         return done, None
 
@@ -1570,10 +1549,7 @@ def build_work_item_tools(
             return f"Error: {exc}. Nothing was listed."
         text = (query or "").strip()
         if len(text) > LIST_QUERY_MAX_CHARS:
-            return (
-                f"Error: query is at most {LIST_QUERY_MAX_CHARS} characters, got {len(text)}. "
-                "Nothing was listed."
-            )
+            return f"Error: query is at most {LIST_QUERY_MAX_CHARS} characters, got {len(text)}. Nothing was listed."
         note_prefix = (newest_note_prefix or "").strip()
         if len(note_prefix) > LIST_QUERY_MAX_CHARS:
             return (
@@ -1661,9 +1637,7 @@ def build_work_item_tools(
             items = await list_work_items(**filters, sort=order, limit=size, offset=start)
             # A short page is the end: its total is known without a COUNT.
             total = (
-                await count_work_items(**filters)
-                if len(items) >= size or (start and not items)
-                else start + len(items)
+                await count_work_items(**filters) if len(items) >= size or (start and not items) else start + len(items)
             )
         except Exception as exc:
             logger.error("list_work_items tool failed: %s", format_exception_message(exc), exc_info=True)
@@ -2224,10 +2198,7 @@ def build_work_item_tools(
         if not programs:
             return ToolResult(
                 tool_call_id="",
-                content=(
-                    "No program root (a work item keyed program:NAME) is visible. "
-                    f"{resolved.label()}"
-                ),
+                content=(f"No program root (a work item keyed program:NAME) is visible. {resolved.label()}"),
                 structured=[],
             )
         lines = [f"{len(programs)} program(s), computed live from their work items. {resolved.label()}"]
@@ -2303,7 +2274,10 @@ def build_work_item_tools(
                 lines.append(
                     f"- {pr['repo']}#{pr['number']}: {state} (items {', '.join(pr['item_ids'])}; read {pr['read_at']})"
                 )
-        lines.append("Next steps (open, nothing blocking): " + (", ".join(f"`{n['id']}`" for n in status["next_steps"]) or "none"))
+        lines.append(
+            "Next steps (open, nothing blocking): "
+            + (", ".join(f"`{n['id']}`" for n in status["next_steps"]) or "none")
+        )
         lines.append(
             "Owed to the user: "
             + (", ".join(f"`{o['id']}` ({o['age_hours']} h)" for o in status["owed_to_user"]) or "none")
@@ -2367,14 +2341,34 @@ def build_work_item_tools(
                 "properties": {
                     "title": {"type": "string", "description": "Short, stable label of the work (no status in it)"},
                     "description": {"type": "string", "description": "Full instructions / context for the owner"},
-                    "owner_agent_id": {"type": "string", "description": "UUID of the agent expected to act (a routing label; does not auto-trigger)"},
-                    "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"], "description": "Priority (default medium)"},
-                    "correlation_key": {"type": "string", "description": "Exact-match key grouping related items (e.g. a ticket id)"},
+                    "owner_agent_id": {
+                        "type": "string",
+                        "description": "UUID of the agent expected to act (a routing label; does not auto-trigger)",
+                    },
+                    "priority": {
+                        "type": "string",
+                        "enum": ["low", "medium", "high", "urgent"],
+                        "description": "Priority (default medium)",
+                    },
+                    "correlation_key": {
+                        "type": "string",
+                        "description": "Exact-match key grouping related items (e.g. a ticket id)",
+                    },
                     "due_at": {"type": "string", "description": "ISO-8601 deadline (optional); does not defer pickup"},
-                    "not_before": {"type": "string", "description": "ISO-8601 time no inbox picks it up before (default now)"},
-                    "status": {"type": "string", "enum": ["open", "claimed", "in_progress", "blocked", "done", "cancelled"], "description": "Initial status (default open). done/cancelled: created finished in one call (a fleet_impact carrier), never dispatched"},
+                    "not_before": {
+                        "type": "string",
+                        "description": "ISO-8601 time no inbox picks it up before (default now)",
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": ["open", "claimed", "in_progress", "blocked", "done", "cancelled"],
+                        "description": "Initial status (default open). done/cancelled: created finished in one call (a fleet_impact carrier), never dispatched",
+                    },
                     "result": {"type": "string", "description": "With status done/cancelled: the outcome"},
-                    "payload_json": {"type": "string", "description": "Optional JSON object, the payload. 'main_red' {repo, check, test|sha}: one carrier per red on main. A 'notify' key ({\"channel\", \"user\": recipient email, or \"chat_id\": an existing chat (48:notes: the sending account's own), or \"team_id\" and \"channel_id\": a channel, \"integration\": the sending integration's id or name, \"message\"?: the exact text sent, \"include_result\"?: true to add the item's result}) makes the platform send that message itself when the item is done or cancelled"},
+                    "payload_json": {
+                        "type": "string",
+                        "description": 'Optional JSON object, the payload. \'main_red\' {repo, check, test|sha}: one carrier per red on main. A \'notify\' key ({"channel", "user": recipient email, or "chat_id": an existing chat (48:notes: the sending account\'s own), or "team_id" and "channel_id": a channel, "integration": the sending integration\'s id or name, "message"?: the exact text sent, "include_result"?: true to add the item\'s result}) makes the platform send that message itself when the item is done or cancelled',
+                    },
                     "attachment_file_ids": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -2435,14 +2429,32 @@ def build_work_item_tools(
                 "type": "object",
                 "properties": {
                     "work_item_id": {"type": "string", "description": "UUID of the work item"},
-                    "status": {"type": "string", "enum": ["open", "claimed", "in_progress", "blocked", "done", "cancelled"]},
+                    "status": {
+                        "type": "string",
+                        "enum": ["open", "claimed", "in_progress", "blocked", "done", "cancelled"],
+                    },
                     "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]},
-                    "description": {"type": "string", "description": "Replaces the WHOLE text (a progress note: `note`)"},
-                    "note": {"type": "string", "description": "Note put on top, rest kept, platform-stamped. Not with `description`."},
-                    "owner_agent_id": {"type": "string", "description": "Routing label for the agent expected to act (does not auto-trigger)"},
+                    "description": {
+                        "type": "string",
+                        "description": "Replaces the WHOLE text (a progress note: `note`)",
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "Note put on top, rest kept, platform-stamped. Not with `description`.",
+                    },
+                    "owner_agent_id": {
+                        "type": "string",
+                        "description": "Routing label for the agent expected to act (does not auto-trigger)",
+                    },
                     "correlation_key": {"type": "string"},
-                    "due_at": {"type": ["string", "null"], "description": "ISO-8601 deadline; null clears it; does not defer pickup"},
-                    "not_before": {"type": ["string", "null"], "description": "ISO-8601 time no inbox picks it up before; null clears it"},
+                    "due_at": {
+                        "type": ["string", "null"],
+                        "description": "ISO-8601 deadline; null clears it; does not defer pickup",
+                    },
+                    "not_before": {
+                        "type": ["string", "null"],
+                        "description": "ISO-8601 time no inbox picks it up before; null clears it",
+                    },
                     "title": {"type": "string", "description": "Stable label; never encode status in it"},
                     "blocked_on": {
                         "type": "array",
@@ -2508,9 +2520,7 @@ def build_work_item_tools(
                     "correlation_key": {"type": "string", "description": "Exact correlation key"},
                     "correlation_key_prefix": {
                         "type": "string",
-                        "description": (
-                            "Key prefix, literal and case-sensitive (e.g. 'mail:')"
-                        ),
+                        "description": ("Key prefix, literal and case-sensitive (e.g. 'mail:')"),
                     },
                     "open_only": {"type": "boolean", "description": "Only non-terminal items"},
                     "stale_only": {"type": "boolean", "description": "Only stale (past-due / quiet) items"},
@@ -2532,9 +2542,7 @@ def build_work_item_tools(
                     },
                     "compact": {
                         "type": "boolean",
-                        "description": (
-                            "One line per item (id, key, status, title), no preview or flags"
-                        ),
+                        "description": ("One line per item (id, key, status, title), no preview or flags"),
                     },
                     "newest_note_prefix": {
                         "type": "string",
@@ -2648,7 +2656,11 @@ def build_work_item_tools(
                 "properties": {
                     "work_item_id": {"type": "string", "description": "UUID of the work item"},
                     "result": {"type": "string", "description": "Summary of the outcome"},
-                    "status": {"type": "string", "enum": ["done", "cancelled"], "description": "Terminal status (default done)"},
+                    "status": {
+                        "type": "string",
+                        "enum": ["done", "cancelled"],
+                        "description": "Terminal status (default done)",
+                    },
                     "verdict": {
                         "type": "string",
                         "enum": ["PASS", "FAIL", "INCONCLUSIVE"],
@@ -2756,8 +2768,7 @@ def _delegate_refusal_message(refusal, assignment) -> str:
     """Word a shared ``ManualTriggerRefusal`` for ``delegate_to_assignment``."""
     active = refusal.active_run
     try_again = (
-        f" {active.describe()} Wait for that run (its id is what `until` takes) "
-        "instead of delegating again."
+        f" {active.describe()} Wait for that run (its id is what `until` takes) instead of delegating again."
         if active is not None
         else " Try again once it finishes."
     )
@@ -2771,8 +2782,7 @@ def _delegate_refusal_message(refusal, assignment) -> str:
             f"progress - skipped to avoid overlap.{try_again}"
         ),
         "run_active": (
-            f"Assignment '{assignment.name}' already has an active run - "
-            f"skipped to avoid overlap.{try_again}"
+            f"Assignment '{assignment.name}' already has an active run - skipped to avoid overlap.{try_again}"
         ),
     }.get(refusal.reason, f"{refusal.detail}.")
 
@@ -2891,38 +2901,26 @@ async def _run_delegate_to_assignment(
             )
 
             caller = (
-                (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
-                if uid is not None
-                else None
+                (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none() if uid is not None else None
             )
             is_admin = caller is not None and caller.is_admin
             # The parent agent's visibility, every assignment for an admin, as
             # on the REST trigger route (unless AGENT_TOOLS_STRICT_ADMIN_ACCESS).
             # A caller with no account gets the company-wide tier alone.
-            assignment = await find_user_assignment(
-                db, uid, aid, is_admin=agent_tool_admin_bypass(caller)
-            )
+            assignment = await find_user_assignment(db, uid, aid, is_admin=agent_tool_admin_bypass(caller))
             if assignment is None:
-                return (
-                    f"Assignment `{assignment_id}` not found or not accessible."
-                )
+                return f"Assignment `{assignment_id}` not found or not accessible."
             from app.services.assignment_pause import (
                 OWNER_DEACTIVATED_MESSAGE,
                 AssignmentOwnerDeactivatedError,
                 is_paused_by_deactivated_owner,
             )
 
-            agent = (
-                await db.execute(
-                    select(Agent).where(Agent.id == assignment.agent_id)
-                )
-            ).scalar_one_or_none()
+            agent = (await db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
             # The REST manual-trigger gate, shared: enabled assignment and
             # agent, company-managed admin-only unless it runs per user, then
             # the active-run guard (the caller's own run for a per-user one).
-            refusal = manual_trigger_refusal(
-                assignment, agent, is_admin=is_admin, action="delegate to"
-            )
+            refusal = manual_trigger_refusal(assignment, agent, is_admin=is_admin, action="delegate to")
             if refusal is None and uid is None and assignment.is_company_managed:
                 # A caller with no account has no run of its own to start, so
                 # a company-managed assignment stays admin-only even when it
@@ -2931,10 +2929,7 @@ async def _run_delegate_to_assignment(
             # Paused while its owner is deactivated, like the REST
             # trigger route: after the shared gate, before the overlap guard.
             if refusal is None and await is_paused_by_deactivated_owner(db, assignment):
-                return (
-                    f"Assignment '{assignment.name}' was not delegated to. "
-                    f"{OWNER_DEACTIVATED_MESSAGE}"
-                )
+                return f"Assignment '{assignment.name}' was not delegated to. {OWNER_DEACTIVATED_MESSAGE}"
             if refusal is None and uid is not None:
                 refusal = await manual_trigger_overlap(db, assignment, agent, uid)
             if refusal is not None:
@@ -2981,10 +2976,7 @@ async def _run_delegate_to_assignment(
             except HTTPException as exc:
                 refusal = refusal_code(exc)
                 if refusal == AI_DISABLED_CODE:
-                    return (
-                        "AI is disabled on this platform, so the assignment "
-                        "cannot be delegated."
-                    )
+                    return "AI is disabled on this platform, so the assignment cannot be delegated."
                 if refusal is not None:
                     # Not licensed - Community Edition.
                     return (
@@ -2993,10 +2985,7 @@ async def _run_delegate_to_assignment(
                     )
                 if isinstance(exc, AssignmentOwnerDeactivatedError):
                     # Deactivated since the check above.
-                    return (
-                        f"Assignment '{assignment.name}' was not delegated to. "
-                        f"{OWNER_DEACTIVATED_MESSAGE}"
-                    )
+                    return f"Assignment '{assignment.name}' was not delegated to. {OWNER_DEACTIVATED_MESSAGE}"
                 raise
         if run_id is None:
             async with async_session() as db:
@@ -3023,9 +3012,7 @@ async def _run_delegate_to_assignment(
         return "Error: failed to delegate to the assignment. Please try again."
 
 
-async def load_work_item_peers(
-    *, owner_agent_ids: list | None, user_id: str | None
-) -> list[dict]:
+async def load_work_item_peers(*, owner_agent_ids: list | None, user_id: str | None) -> list[dict]:
     """Resolve the configured work-item peer roster to ``{id, name, slug}`` dicts.
 
     Only agents that are BOTH in ``owner_agent_ids`` AND visible to the acting
@@ -3058,17 +3045,9 @@ async def load_work_item_peers(
         else:
             group_ids = await get_user_group_ids(db, uid)
             clause = user_visible_filter(Agent, uid, group_ids)
-        rows = (
-            await db.execute(
-                select(Agent.id, Agent.name, Agent.slug).where(
-                    Agent.id.in_(uuid_ids), clause
-                )
-            )
-        ).all()
+        rows = (await db.execute(select(Agent.id, Agent.name, Agent.slug).where(Agent.id.in_(uuid_ids), clause))).all()
 
-    by_id = {
-        str(r[0]): {"id": str(r[0]), "name": r[1], "slug": r[2]} for r in rows
-    }
+    by_id = {str(r[0]): {"id": str(r[0]), "name": r[1], "slug": r[2]} for r in rows}
     for skipped in (i for i in ids if i not in by_id):
         logger.debug(
             "Work-item peer %s skipped: the acting person does not reach it (deleted, or "

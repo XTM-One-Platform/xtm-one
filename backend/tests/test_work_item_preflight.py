@@ -296,14 +296,10 @@ async def test_an_item_held_by_another_live_run_gives_the_answer():
 async def test_the_holding_run_and_an_ended_holder_let_the_task_run():
     with patch("app.services.work_item.get_work_item", new=AsyncMock(return_value=_held())):
         assert (
-            await finished_work_item_answer(
-                f"work_item_id: {ITEM}", user_id="u-1", own_run_ids=(None, INBOX_RUN)
-            )
+            await finished_work_item_answer(f"work_item_id: {ITEM}", user_id="u-1", own_run_ids=(None, INBOX_RUN))
             is None
         )
-    with patch(
-        "app.services.work_item.get_work_item", new=AsyncMock(return_value=_held(alive=False))
-    ):
+    with patch("app.services.work_item.get_work_item", new=AsyncMock(return_value=_held(alive=False))):
         assert await finished_work_item_answer(f"work_item_id: {ITEM}", user_id="u-1") is None
 
 

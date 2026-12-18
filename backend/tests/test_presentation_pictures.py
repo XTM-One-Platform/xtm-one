@@ -813,7 +813,10 @@ def _edit_recording_lookups(monkeypatch, operations: list[dict]):
     monkeypatch.setattr(presentations_module, "verify_file_references", _verify)
     monkeypatch.setattr(presentation_pictures, "load_picture_facts", _load)
     executor = _tools(monkeypatch, user_id, _FakeSession(_deck_lookup(existing)))
-    ops = [{key: (ids.get(value, value) if isinstance(value, str) else value) for key, value in op.items()} for op in operations]
+    ops = [
+        {key: (ids.get(value, value) if isinstance(value, str) else value) for key, value in op.items()}
+        for op in operations
+    ]
     result = _run(executor, "edit_presentation", {"presentation_id": str(existing.id), "operations": ops})
     return result, asked, ids
 
@@ -960,7 +963,10 @@ def test_the_gone_line_names_every_place_of_the_gone_files():
 
     ids = _ids()
     spec = _picture_deck(ids)
-    gone = [("slides.1.blocks.1.file_id", "content", ids["shot"]), ("slides.2.blocks.0.items.0.file_id", "content", ids["acme"])]
+    gone = [
+        ("slides.1.blocks.1.file_id", "content", ids["shot"]),
+        ("slides.2.blocks.0.items.0.file_id", "content", ids["acme"]),
+    ]
     line = gone_pictures_line(spec, gone)
     assert line.startswith("2 pictures are no longer on the platform")
     assert "slide 2 block 2 (image)" in line and "slide 3 block 1 (logo_grid) item 1" in line
@@ -1192,7 +1198,10 @@ def test_a_list_over_several_slides_names_the_slides_whose_pictures_it_left_out(
     spec, ids = _logo_wall_deck([10, 10, 10])
     listed = format_picture_list(picture_placements(spec), {}, spec=spec, scope="this deck")
     assert listed.count("\n- `") == 16, "the first sixteen files are described"
-    assert '- and 14 more file(s), on slides 2, 3: get_presentation(slides="2") lists every picture of one slide.' in listed
+    assert (
+        '- and 14 more file(s), on slides 2, 3: get_presentation(slides="2") lists every picture of one slide.'
+        in listed
+    )
     assert ids[2][9] not in listed
 
 
@@ -1533,7 +1542,8 @@ def test_the_rest_deck_response_takes_the_admin_bypass_for_its_pictures_and_the_
         node
         for node in ast.walk(tools)
         if isinstance(node, ast.Call)
-        and getattr(node.func, "id", getattr(node.func, "attr", None)) in {"load_picture_facts", "load_quote_picture_labels"}
+        and getattr(node.func, "id", getattr(node.func, "attr", None))
+        in {"load_picture_facts", "load_quote_picture_labels"}
     ]
     assert calls
     assert all(keyword.arg != "is_admin" for call in calls for keyword in call.keywords)

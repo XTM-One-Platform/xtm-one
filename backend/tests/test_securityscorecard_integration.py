@@ -128,9 +128,7 @@ async def test_company_scorecard_sends_the_token_and_formats(monkeypatch):
     assert str(seen[0].url) == f"{SECURITYSCORECARD_API}/companies/example.com"
     assert seen[0].headers["Authorization"] == f"Token {_TOKEN}"
     assert out == (
-        "Example Inc (example.com)\n"
-        "  Score: 84 | Grade: B | 30-day change: -3\n"
-        "  Industry: technology | Size: large"
+        "Example Inc (example.com)\n  Score: 84 | Grade: B | 30-day change: -3\n  Industry: technology | Size: large"
     )
 
 
@@ -175,19 +173,14 @@ async def test_factors_list_their_issue_types(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_issue_findings_are_limited_and_flattened(monkeypatch):
-    findings = [
-        {"hostname": f"h{i}.example.com", "port": 443, "cve": "CVE-2024-0001", "noise": "x"}
-        for i in range(5)
-    ]
+    findings = [{"hostname": f"h{i}.example.com", "port": 443, "cve": "CVE-2024-0001", "noise": "x"} for i in range(5)]
     findings[0]["hostname"] = "evil\nInjected: line"
     seen = _mock(monkeypatch, _json({"entries": findings}))
     handlers, _ = _build()
     out = await handlers["list_securityscorecard_issues"](
         domain="example.com", issue_type="patching_cadence_high", limit=2
     )
-    assert str(seen[0].url) == (
-        f"{SECURITYSCORECARD_API}/companies/example.com/issues/patching_cadence_high"
-    )
+    assert str(seen[0].url) == (f"{SECURITYSCORECARD_API}/companies/example.com/issues/patching_cadence_high")
     lines = out.splitlines()
     assert lines[0] == "Found 5 findings, showing 2:"
     assert lines[1] == "- hostname: evil Injected: line | port: 443 | cve: CVE-2024-0001"
@@ -231,7 +224,9 @@ async def test_score_history_tolerates_a_non_numeric_days(monkeypatch):
 async def test_portfolio_companies(monkeypatch):
     seen = _mock(
         monkeypatch,
-        _json({"entries": [{"name": "Vendor", "domain": "vendor.io", "score": 72, "grade": "C", "industry": "retail"}]}),
+        _json(
+            {"entries": [{"name": "Vendor", "domain": "vendor.io", "score": 72, "grade": "C", "industry": "retail"}]}
+        ),
     )
     handlers, _ = _build()
     out = await handlers["list_securityscorecard_portfolio_companies"](portfolio_id="5f1a2b")

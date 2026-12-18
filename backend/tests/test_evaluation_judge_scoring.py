@@ -136,9 +136,7 @@ def _verdict_with_braces_in_its_reasoning() -> str:
     ("raw", "expected_sub_scores"),
     [
         pytest.param(json.dumps(_complete_verdict(70)), {k: 70 for k in SUB_KEYS}, id="bare_json"),
-        pytest.param(
-            f"Here is my assessment:\n{json.dumps(_complete_verdict(60))}\nThanks!", None, id="prose_wrapped"
-        ),
+        pytest.param(f"Here is my assessment:\n{json.dumps(_complete_verdict(60))}\nThanks!", None, id="prose_wrapped"),
         # Free-text braces in the reasoning must not trip the brace-balanced
         # scanner into a false parse failure.
         pytest.param(
@@ -208,9 +206,7 @@ def test_parse_verdict_without_sub_scores_object_reports_all_missing():
 def test_nested_verdict_yields_same_global_score_as_direct_compute(monkeypatch):
     """The nested verdict's sub-scores feed ``_compute_global_score`` unchanged."""
     verdict = _complete_verdict(77)
-    result, _llm = _score(
-        monkeypatch, json.dumps(verdict), available_tools=["search"]
-    )
+    result, _llm = _score(monkeypatch, json.dumps(verdict), available_tools=["search"])
     assert result["sub_scores"] == verdict["sub_scores"]
     assert result["score"] == ee._compute_global_score(verdict["sub_scores"])
 
@@ -260,9 +256,7 @@ def test_structured_output_kwarg_is_stripped_and_retried_once(monkeypatch):
     name; the judge strips it and retries once (mirrors persistent_memory)."""
     import app.services.structured_output as so
 
-    monkeypatch.setattr(
-        so, "build_native_structured_output", lambda _llm, _schema: {"native": "x"}
-    )
+    monkeypatch.setattr(so, "build_native_structured_output", lambda _llm, _schema: {"native": "x"})
 
     class _NoKwargsLLM:
         def __init__(self, content):
@@ -274,9 +268,7 @@ def test_structured_output_kwarg_is_stripped_and_retried_once(monkeypatch):
             self.attempts += 1
             self.last_messages = messages
             if "structured_output" in kwargs:
-                raise TypeError(
-                    "chat() got an unexpected keyword argument 'structured_output'"
-                )
+                raise TypeError("chat() got an unexpected keyword argument 'structured_output'")
             return SimpleNamespace(
                 content=self.content,
                 stop_reason="stop",
@@ -334,14 +326,10 @@ def test_truncated_and_unparseable_verdict_surfaces_budget_hint(monkeypatch):
     # A verdict both truncated and unparseable (the response ran out of budget
     # mid-JSON) must still surface the "raise the judge response budget" hint,
     # not only the parse error.
-    result, _ = _score(
-        monkeypatch, '{"tool_selection_quality": 8', stop_reason="max_tokens"
-    )
+    result, _ = _score(monkeypatch, '{"tool_selection_quality": 8', stop_reason="max_tokens")
     assert result["is_judge_failure"] is True
     assert result["judge_truncated"] is True
-    assert "raise the evaluation's judge response budget" in result[
-        "evaluator_reasoning"
-    ]
+    assert "raise the evaluation's judge response budget" in result["evaluator_reasoning"]
 
 
 def test_toolless_agent_gets_full_tool_score_and_no_failure(monkeypatch):
@@ -383,7 +371,9 @@ def test_an_unknown_tool_list_does_not_excuse_a_missing_tool_grade(monkeypatch):
 @pytest.mark.parametrize(
     ("details", "expected"),
     [
-        pytest.param({"execution_mode": "full_loop", "available_tools": ["search", "fetch"]}, ["search", "fetch"], id="stored"),
+        pytest.param(
+            {"execution_mode": "full_loop", "available_tools": ["search", "fetch"]}, ["search", "fetch"], id="stored"
+        ),
         pytest.param({"execution_mode": "full_loop", "available_tools": []}, [], id="stored_empty"),
         pytest.param({"execution_mode": "llm_only"}, [], id="llm_only_before_5003"),
         pytest.param({"execution_mode": "llm_only_fallback"}, [], id="fallback_before_5003"),
@@ -415,13 +405,9 @@ class _AggFakeSession:
     async def execute(self, _statement, _params=None):
         self._calls += 1
         if self._calls == 1:
-            return SimpleNamespace(
-                scalars=lambda: SimpleNamespace(all=lambda: self._runs)
-            )
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: self._runs))
         if self._calls == 2:
-            return SimpleNamespace(
-                scalars=lambda: SimpleNamespace(all=lambda: self._results)
-            )
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: self._results))
         # Later calls are the headline aggregation (advisory lock, performance
         # basis reload, per-run metric reads); one permissive shape serves them
         # all. No family metrics are recorded, so both headlines are N/A and the
@@ -435,9 +421,7 @@ class _AggFakeSession:
         self.commits += 1
 
 
-def _make_result(
-    run_id, entry_id, *, score, judge_failure=False, duration=1.0, anomaly_kind=None
-):
+def _make_result(run_id, entry_id, *, score, judge_failure=False, duration=1.0, anomaly_kind=None):
     return SimpleNamespace(
         run_id=run_id,
         entry_id=entry_id,
@@ -457,8 +441,7 @@ def _make_result(
 
 
 _TRANSIENT_OUTPUT = (
-    "Error: Error code: 529 - {'type': 'error', 'error': "
-    "{'type': 'overloaded_error', 'message': 'Overloaded'}}"
+    "Error: Error code: 529 - {'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'Overloaded'}}"
 )
 
 
@@ -467,9 +450,7 @@ def test_rescore_self_heals_transient_error_row(monkeypatch):
     # rescore, is zeroed, skips the judge, and is excluded.
     run_id = uuid.uuid4()
     # As the rescore endpoints leave it.
-    run = SimpleNamespace(
-        id=run_id, evaluation_id=uuid.uuid4(), agent_id=uuid.uuid4(), status="running"
-    )
+    run = SimpleNamespace(id=run_id, evaluation_id=uuid.uuid4(), agent_id=uuid.uuid4(), status="running")
     evaluation = SimpleNamespace(
         evaluator_model="judge-model",
         evaluator_prompt=None,
@@ -586,9 +567,7 @@ def test_rescore_measures_its_own_judge_time(monkeypatch):
     """The judge re-runs, so its duration is re-measured, never carried forward
     from the original ``execution_details``."""
     stale = 987_654
-    run_id, row, db, written = _rescore_fixture(
-        {"execution_mode": "full_loop", "judge_duration_ms": stale}
-    )
+    run_id, row, db, written = _rescore_fixture({"execution_mode": "full_loop", "judge_duration_ms": stale})
 
     async def _judge(*_a, **_k):
         return {"score": 80, "sub_scores": {}, "evaluator_reasoning": "ok"}
@@ -680,9 +659,7 @@ def test_a_deselected_judge_logs_no_duration_from_an_earlier_run(monkeypatch):
     would mint a Judge Time and a Run Duration nothing measured. Rows already
     stored stay as they are: they still describe the pass behind the score shown.
     """
-    run_id, row, db, written = _rescore_fixture(
-        {"execution_mode": "full_loop", "judge_duration_ms": 987_654}
-    )
+    run_id, row, db, written = _rescore_fixture({"execution_mode": "full_loop", "judge_duration_ms": 987_654})
 
     async def _noop(*_a, **_k):
         return None
@@ -962,9 +939,7 @@ def test_fresh_scoring_judges_confirmation_seeking_and_skips_transient_error(
     confirm_output = "Which output format would you like, A) JSON or B) YAML?"
     transient_output = _TRANSIENT_OUTPUT
 
-    async def _mock_execute_full_loop(
-        _db, _agent, _model_id, input_prompt, _file_refs, evaluation=None, **kwargs
-    ):
+    async def _mock_execute_full_loop(_db, _agent, _model_id, input_prompt, _file_refs, evaluation=None, **kwargs):
         if input_prompt == "Question 1":
             return confirm_output, [], None, [], []
         return transient_output, [], None, [], []
@@ -992,9 +967,7 @@ def test_fresh_scoring_judges_confirmation_seeking_and_skips_transient_error(
 
     asyncio.run(ee.execute_evaluation_run(db, str(run_id)))
 
-    results_by_output = {
-        r.agent_output: r for r in db.added if isinstance(r, ee.EvaluationResult)
-    }
+    results_by_output = {r.agent_output: r for r in db.added if isinstance(r, ee.EvaluationResult)}
     confirm_result = results_by_output[confirm_output]
     transient_result = results_by_output[transient_output]
 
@@ -1011,6 +984,7 @@ def test_fresh_scoring_judges_confirmation_seeking_and_skips_transient_error(
     assert transient_result.score == 0
     assert transient_result.sub_scores == {k: 0 for k in ee.SUB_SCORE_WEIGHTS}
     assert transient_output not in score_result_calls
+
 
 def test_a_cancelled_rescore_stops_judging_and_keeps_nothing(monkeypatch):
     """Cancelling a bulk rescore stops the judge and keeps nothing.
@@ -1114,8 +1088,7 @@ def test_a_cancelled_rescore_stops_judging_and_keeps_nothing(monkeypatch):
         "issue is about"
     )
     assert db.rolled_back, (
-        "the partial rescore was not rolled back, so some results carry new "
-        "scores and the rest the old ones"
+        "the partial rescore was not rolled back, so some results carry new scores and the rest the old ones"
     )
     assert not db.committed, "a cancelled rescore must not commit its partial work"
     assert n == 0, f"nothing was persisted, so the count must be 0, got {n}"
@@ -1294,7 +1267,11 @@ async def _rerun_reusing(session, run_id):
     evaluation = await session.get(Evaluation, first.evaluation_id)
     evaluation.reuse_default = "on"
     second = EvaluationRun(
-        evaluation_id=evaluation.id, agent_id=first.agent_id, model_id=first.model_id, trigger_reason="manual", status="pending"
+        evaluation_id=evaluation.id,
+        agent_id=first.agent_id,
+        model_id=first.model_id,
+        trigger_reason="manual",
+        status="pending",
     )
     session.add(second)
     await session.commit()
@@ -1389,7 +1366,11 @@ async def test_a_rescore_and_a_replay_record_the_judge_pass_they_ran(monkeypatch
         seen.append(
             {
                 "judge_ms": "judge_duration_ms" in details,
-                "steps": [(t.get("type"), t.get("raw_response")) for t in details.get("traces") or [] if "judge" in t.get("type", "")],
+                "steps": [
+                    (t.get("type"), t.get("raw_response"))
+                    for t in details.get("traces") or []
+                    if "judge" in t.get("type", "")
+                ],
                 "judge_seconds": JUDGE_SECONDS_KEY in set(keys.scalars()),
             }
         )
@@ -1500,7 +1481,9 @@ async def test_a_callback_resumed_after_its_snapshot_was_deleted_is_judged_on_th
         await session.execute(delete(DatasetVersionEntry))
 
     async def _episode_records(session, run_id):
-        rows = await session.execute(select(EvaluationEpisode.first_turn_details).where(EvaluationEpisode.run_id == run_id))
+        rows = await session.execute(
+            select(EvaluationEpisode.first_turn_details).where(EvaluationEpisode.run_id == run_id)
+        )
         records.extend(rows.scalars())
 
     _, [resumed] = await run_on_postgres(
@@ -1540,7 +1523,11 @@ async def test_a_replayed_judge_reads_the_snapshot_a_pinned_run_was_scored_on(mo
         session.add(version)
         await session.flush()
         snapshot = DatasetVersionEntry(
-            version_id=version.id, entry_id=live.id, position=0, input_prompt=live.input_prompt, expected_answer="the snapshot answer"
+            version_id=version.id,
+            entry_id=live.id,
+            position=0,
+            input_prompt=live.input_prompt,
+            expected_answer="the snapshot answer",
         )
         session.add(snapshot)
         await session.flush()
@@ -1620,9 +1607,16 @@ def test_the_judge_prompt_describes_every_section_the_judge_receives() -> None:
 
     from tests.evaluation_helpers import BACKEND_DIR
 
-    prompt = (BACKEND_DIR / "app/agents/seed_data/skill_content/evaluation-judge-system-prompt.md").read_text(encoding="utf-8")
+    prompt = (BACKEND_DIR / "app/agents/seed_data/skill_content/evaluation-judge-system-prompt.md").read_text(
+        encoding="utf-8"
+    )
     sent = ee._build_judge_user_prompt(
-        "input", "output", "expected", evaluation_prompt="instructions", available_tools=["t"], tool_calls=[{"tool_name": "t"}]
+        "input",
+        "output",
+        "expected",
+        evaluation_prompt="instructions",
+        available_tools=["t"],
+        tool_calls=[{"tool_name": "t"}],
     )
     # Named in the prompt's numbered list of inputs, not merely somewhere in its text.
     listed = re.findall(r"^\d+\. (.+)$", prompt, flags=re.M)

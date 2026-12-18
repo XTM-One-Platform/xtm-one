@@ -124,7 +124,9 @@ async def export_artifact(
         raise HTTPException(status_code=404, detail="File not found") from None
     text = data.decode("utf-8", errors="replace")
     if len(text) > ARTIFACT_MAX_CHARS:
-        raise HTTPException(status_code=413, detail="This artifact is too large to render. Download its source instead.")
+        raise HTTPException(
+            status_code=413, detail="This artifact is too large to render. Download its source instead."
+        )
     title = filename.rsplit(".", 1)[0] if "." in filename else filename
     try:
         if format == "pdf":
@@ -137,7 +139,8 @@ async def export_artifact(
             rendered = await render_text_to_docx(text, title=title)
     except Exception as exc:
         raise HTTPException(
-            status_code=503, detail="The platform could not render the document. Try again later, or download its source."
+            status_code=503,
+            detail="The platform could not render the document. Try again later, or download its source.",
         ) from exc
     headers = {
         "Content-Disposition": build_content_disposition(artifact_export_filename(filename, format)),

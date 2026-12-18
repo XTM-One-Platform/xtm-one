@@ -93,7 +93,6 @@ def test_scope_all_reads_enrolled_targets_only(monkeypatch) -> None:
     assert scope.allows_metrics(flow_id=uuid.uuid4()) is False
 
 
-
 def test_every_registered_handler_runs_once_in_order_and_a_failure_propagates(monkeypatch) -> None:
     import asyncio
 

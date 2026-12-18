@@ -237,9 +237,7 @@ async def _fetch_verdict(integration: Any, target: Any, *, trigger: str) -> tupl
         if integration.provider in _CARD_NEEDS_CREDENTIALS:
             try:
                 # An operator's Verify tests the credential, not a cached token.
-                headers = await outbound_headers(
-                    integration, client, fresh=trigger == "manual"
-                )
+                headers = await outbound_headers(integration, client, fresh=trigger == "manual")
             except CredentialError as exc:
                 verdict = Verdict(
                     usability=USABILITY_UNUSABLE,
@@ -254,10 +252,7 @@ async def _fetch_verdict(integration: Any, target: Any, *, trigger: str) -> tupl
                 verdict = Verdict(
                     usability=USABILITY_UNUSABLE,
                     unusable_reason=UNUSABLE_CARD_UNFETCHABLE,
-                    error_detail=(
-                        "Could not mint a token to fetch the card — "
-                        f"{type(exc).__name__}: {exc}"
-                    ),
+                    error_detail=(f"Could not mint a token to fetch the card — {type(exc).__name__}: {exc}"),
                 )
 
         if verdict is None:
@@ -342,7 +337,6 @@ def verdict_is_stale(target) -> bool:
 #: Process-local like any cache: losing it on restart costs one probe.
 _UNSUPPORTED: dict[str, float] = {}
 _UNSUPPORTED_BACKOFF_SECONDS = 600.0
-
 
 
 def _discovery_path(targets: list) -> str | None:
@@ -446,9 +440,7 @@ async def discover_partner_agents(db, integration) -> tuple[int, int]:
     except Exception:
         return (0, 0)
 
-    async with httpx.AsyncClient(
-        timeout=_CARD_TIMEOUT_SECONDS, follow_redirects=False
-    ) as client:
+    async with httpx.AsyncClient(timeout=_CARD_TIMEOUT_SECONDS, follow_redirects=False) as client:
         try:
             headers = await outbound_headers(integration, client)
             response = await client.get(f"{origin}{path}", headers=headers)
@@ -465,10 +457,7 @@ async def discover_partner_agents(db, integration) -> tuple[int, int]:
                 now = time.monotonic()
                 _UNSUPPORTED[key] = now
                 # Bounded: an entry past its backoff is dead weight.
-                for stale in [
-                    k for k, t in _UNSUPPORTED.items()
-                    if now - t >= _UNSUPPORTED_BACKOFF_SECONDS
-                ]:
+                for stale in [k for k, t in _UNSUPPORTED.items() if now - t >= _UNSUPPORTED_BACKOFF_SECONDS]:
                     del _UNSUPPORTED[stale]
             return (0, 0)
         # It answered: a partner that once implemented this is no longer
@@ -515,9 +504,5 @@ async def discover_partner_agents(db, integration) -> tuple[int, int]:
     # the operator's own card URLs are merged in rather than replaced by what
     # the partner enumerates — one the partner does not list would otherwise
     # lose its verdict, pin and fingerprint on every page load.
-    merged = list(
-        dict.fromkeys(
-            [*urls, *(u.strip() for u in configured_card_urls(integration) if u and u.strip())]
-        )
-    )
+    merged = list(dict.fromkeys([*urls, *(u.strip() for u in configured_card_urls(integration) if u and u.strip())]))
     return await sync_targets(db, integration.id, merged)

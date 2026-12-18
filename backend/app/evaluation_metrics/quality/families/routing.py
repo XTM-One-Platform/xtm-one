@@ -140,9 +140,7 @@ class FamilyConfig(BaseModel):
 
 def _require[T](value: T | None, family: Family, name: str) -> T:
     if value is None:
-        raise ConfigurationError(
-            f"family {family.value} requires {name!r} in FamilyConfig"
-        )
+        raise ConfigurationError(f"family {family.value} requires {name!r} in FamilyConfig")
     return value
 
 
@@ -158,9 +156,7 @@ def _parse_json_reference(reference: object) -> object:
     try:
         return json.loads(reference)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise ConfigurationError(
-            f"family {Family.STRUCTURED_JSON.value} reference is not valid JSON: {exc}"
-        ) from exc
+        raise ConfigurationError(f"family {Family.STRUCTURED_JSON.value} reference is not valid JSON: {exc}") from exc
 
 
 def _ill_formed(expected: ScoreResult, error: MetricError, *, limited: bool = False) -> ScoreResult:
@@ -184,9 +180,7 @@ def _ill_formed(expected: ScoreResult, error: MetricError, *, limited: bool = Fa
     )
 
 
-def _run_structured_json(
-    reference: object, prediction: object, config: FamilyConfig
-) -> dict[str, ScoreResult]:
+def _run_structured_json(reference: object, prediction: object, config: FamilyConfig) -> dict[str, ScoreResult]:
     schema = _require(config.json_schema, Family.STRUCTURED_JSON, "json_schema")
     policy = config.comparison_policy or ComparisonPolicy()
     # Parsed eagerly so a malformed reference raises instead of being silently mis-scored.
@@ -217,24 +211,18 @@ def _run_structured_json(
     # right. Conformance is carried by `json.schema_validity` alone.
     results[_JSON_SCHEMA_META.key] = json_schema_validity(parsed_prediction, schema)
 
-    results[_JSON_FIELD_META.key] = json_field_accuracy(
-        parsed_reference, parsed_prediction, policy, schema
-    )
+    results[_JSON_FIELD_META.key] = json_field_accuracy(parsed_reference, parsed_prediction, policy, schema)
     return results
 
 
-def _run_classification(
-    reference: object, prediction: object, config: FamilyConfig
-) -> dict[str, ScoreResult]:
+def _run_classification(reference: object, prediction: object, config: FamilyConfig) -> dict[str, ScoreResult]:
     vocabulary = _require(config.vocabulary, Family.CLASSIFICATION, "vocabulary")
     references: Sequence[AbstractSet[str]] = reference  # type: ignore[assignment]
     predictions: Sequence[AbstractSet[str]] = prediction  # type: ignore[assignment]
     return dict(classification_dataset(references, predictions, vocabulary))
 
 
-def _run_stix_bundle(
-    reference: object, prediction: object, config: FamilyConfig
-) -> dict[str, ScoreResult]:
+def _run_stix_bundle(reference: object, prediction: object, config: FamilyConfig) -> dict[str, ScoreResult]:
     canonicalizer = _require(config.canonicalizer, Family.STIX_BUNDLE, "canonicalizer")
     results: dict[str, ScoreResult] = {}
 
@@ -249,22 +237,16 @@ def _run_stix_bundle(
     # gate's reason for their zero and count as the expected answer would.
     if envelope.status is MetricStatus.scored and envelope.value == 0.0:
         reason = {
-            key: value
-            for key, value in envelope.detail.items()
-            if key not in (POOLED_NUMERATOR, POOLED_DENOMINATOR)
+            key: value for key, value in envelope.detail.items() if key not in (POOLED_NUMERATOR, POOLED_DENOMINATOR)
         }
         expectations = list(stix_expected_scores(reference, canonicalizer, config.selection).values())
         if config.reference_types:
             expectations += _closed_expected(reference, canonicalizer, config)
         for expectation in expectations:
-            results[expectation.metadata.key] = unreadable_answer(
-                expectation, reason, limited=_too_large(expectation)
-            )
+            results[expectation.metadata.key] = unreadable_answer(expectation, reason, limited=_too_large(expectation))
         return results
 
-    results.update(
-        stix_entity_scores(reference, prediction, canonicalizer, config.selection)
-    )
+    results.update(stix_entity_scores(reference, prediction, canonicalizer, config.selection))
     relationship = stix_relationship_scores(reference, prediction, canonicalizer)
     results[relationship.metadata.key] = relationship
     try:
@@ -288,7 +270,9 @@ def _run_stix_bundle(
 def _closed_expected(reference: object, canonicalizer: Canonicalizer, config: FamilyConfig) -> list[ScoreResult]:
     """The closed-world scores of the reference given as the answer."""
     return list(
-        stix_closed_world_scores(reference, reference, config.reference_types or frozenset(), canonicalizer, config.selection).values()
+        stix_closed_world_scores(
+            reference, reference, config.reference_types or frozenset(), canonicalizer, config.selection
+        ).values()
     )
 
 
@@ -299,9 +283,7 @@ def _too_large(expected: ScoreResult) -> bool:
     return expected.status is MetricStatus.skipped and expected.detail.get("reason") == "too_many_objects"
 
 
-def _run_prose(
-    reference: object, prediction: object, config: ProseConfig
-) -> dict[str, ScoreResult]:
+def _run_prose(reference: object, prediction: object, config: ProseConfig) -> dict[str, ScoreResult]:
     """Forward the prose configuration to the five metrics, adding no logic of its own.
 
     Keys follow the fixed documented order, and every ``skipped`` or ``invalid`` decision
@@ -313,12 +295,8 @@ def _run_prose(
         _PROSE_EXACT_META.key: prose_exact_match(reference, prediction, policy),
         _PROSE_TOKEN_PRF_META.key: prose_token_prf(reference, prediction, policy),
         _PROSE_ROUGE_L_META.key: prose_rouge_l(reference, prediction, policy),
-        _PROSE_REQUIRED_META.key: prose_required_phrase_coverage(
-            prediction, config.required_phrases, policy
-        ),
-        _PROSE_FORBIDDEN_META.key: prose_forbidden_phrase_absence(
-            prediction, config.forbidden_phrases, policy
-        ),
+        _PROSE_REQUIRED_META.key: prose_required_phrase_coverage(prediction, config.required_phrases, policy),
+        _PROSE_FORBIDDEN_META.key: prose_forbidden_phrase_absence(prediction, config.forbidden_phrases, policy),
     }
 
 
@@ -347,8 +325,7 @@ def run_for_family(
         resolved = Family(family)
     except ValueError as exc:
         raise ConfigurationError(
-            f"unknown Family: {family!r}; expected one of "
-            f"{sorted(member.value for member in Family)}"
+            f"unknown Family: {family!r}; expected one of {sorted(member.value for member in Family)}"
         ) from exc
 
     if resolved is Family.PROSE:

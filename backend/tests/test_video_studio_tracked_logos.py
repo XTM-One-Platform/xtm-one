@@ -73,7 +73,9 @@ def _reference() -> Image.Image:
     return _card(_logo()).resize((CARD[0] * 3, CARD[1] * 3), Image.Resampling.LANCZOS)
 
 
-def _walk(index: int, *, enter: int = 0, speed: float = 10.0, start_x: float = -180.0, y: float = 130.0) -> tuple[int, int]:
+def _walk(
+    index: int, *, enter: int = 0, speed: float = 10.0, start_x: float = -180.0, y: float = 130.0
+) -> tuple[int, int]:
     """Where the card's top left corner is in frame *index*: walking right from *start_x*, a little down."""
     return round(start_x + speed * (index - enter)), round(y + 1.5 * index)
 
@@ -90,7 +92,9 @@ def _sighting(at: tuple[int, int]) -> tracked_logos.Sighting:
     return tracked_logos.Sighting((x / W, y / H, (x + CARD[0]) / W, (y + CARD[1]) / H), _surface(at))
 
 
-def _footage(count: int, cards: list[list[tuple[int, int] | None]], *, background: Image.Image | None = None) -> list[Image.Image]:
+def _footage(
+    count: int, cards: list[list[tuple[int, int] | None]], *, background: Image.Image | None = None
+) -> list[Image.Image]:
     """*count* frames of the table, each card of *cards* (its position per frame, ``None`` off the take) with the redraw."""
     table = background or _shoot(_world(seed=9), _box(0, pan=0, zoom=0))
     drawn = _card(_garbled(_logo()))
@@ -193,7 +197,9 @@ def _covered(frames: list[Image.Image], positions: list, window: range) -> list[
     for index in window:
         x, y = positions[index]
         picture = out[index].copy()
-        ImageDraw.Draw(picture).rectangle([x - CARD[0], y - CARD[1], x + 2 * CARD[0], y + 2 * CARD[1]], fill=(196, 150, 120))
+        ImageDraw.Draw(picture).rectangle(
+            [x - CARD[0], y - CARD[1], x + 2 * CARD[0], y + 2 * CARD[1]], fill=(196, 150, 120)
+        )
         out[index] = picture
     return out
 
@@ -203,7 +209,9 @@ def test_a_surface_covered_while_the_subject_stays_fails_the_take_with_that_fram
     count = 36
     positions = [(120 + 3 * i, 100 + i) for i in range(count)]
     video = _encode(tmp_path, _covered(_footage(count, [positions]), positions, range(20, 24)))
-    with pytest.raises(tracked_logos.SurfaceLostError, match=r"^ingredient surface lost at t=0\.83 s \(frame 20\) of the shot") as lost:
+    with pytest.raises(
+        tracked_logos.SurfaceLostError, match=r"^ingredient surface lost at t=0\.83 s \(frame 20\) of the shot"
+    ) as lost:
         asyncio.run(tracked_logos.composite(video, str(tmp_path / "lost.mp4"), [_item()], _truth([positions], count)))
     assert lost.value.frame == 20 and lost.value.frame_jpeg.startswith(b"\xff\xd8")
     assert "the card" in str(lost.value) and "generate the shot again" in str(lost.value)
@@ -235,7 +243,10 @@ def test_a_subject_never_seen_fails_as_not_found(tmp_path, monkeypatch):
 
     monkeypatch.setattr(encoder, "probe", probe)
     monkeypatch.setattr(encoder, "iter_rgb_frames", frames)
-    with pytest.raises(tracked_logos.SubjectNotFoundError, match=r"^ingredient subject not found: the card, which the brand logo sits on, is seen in none of the 5 frames sampled"):
+    with pytest.raises(
+        tracked_logos.SubjectNotFoundError,
+        match=r"^ingredient subject not found: the card, which the brand logo sits on, is seen in none of the 5 frames sampled",
+    ):
         asyncio.run(tracked_logos.composite("v.mp4", str(tmp_path / "o.mp4"), [_item()], nothing))
 
     async def unusable(_item, _frames, _reference, _outlined):
@@ -257,7 +268,10 @@ def test_a_subject_seen_for_a_flicker_only_is_not_found(tmp_path):
         names = list(frames)
         return {name: ([_sighting((150, 120))] if name == names[1] else []) for name in names}
 
-    with pytest.raises(tracked_logos.SubjectNotFoundError, match=r"seen in 1 of the \d frames sampled but followed for \d consecutive frames? at most, under 6"):
+    with pytest.raises(
+        tracked_logos.SubjectNotFoundError,
+        match=r"seen in 1 of the \d frames sampled but followed for \d consecutive frames? at most, under 6",
+    ):
         asyncio.run(tracked_logos.composite(video, str(tmp_path / "flicker.mp4"), [_item()], once))
 
 
@@ -322,10 +336,14 @@ def test_the_native_check_finds_the_logo_as_given_and_misses_the_models_redraw(t
         frame = table.copy()
         frame.paste(given, positions[index])
         kept.append(frame)
-    native = asyncio.run(tracked_logos.native_check(_encode(tmp_path, kept, "given.mp4"), [(_logo(), "the brand logo")]))
+    native = asyncio.run(
+        tracked_logos.native_check(_encode(tmp_path, kept, "given.mp4"), [(_logo(), "the brand logo")])
+    )
     assert native.passed and native.sampled == 5 and native.found == {"the brand logo": 5}
     redrawn = asyncio.run(
-        tracked_logos.native_check(_encode(tmp_path, _footage(count, [positions]), "redrawn.mp4"), [(_logo(), "the brand logo")])
+        tracked_logos.native_check(
+            _encode(tmp_path, _footage(count, [positions]), "redrawn.mp4"), [(_logo(), "the brand logo")]
+        )
     )
     assert not redrawn.passed and redrawn.found == {"the brand logo": 0}
     assert redrawn.reason() == "the brand logo was found as given in none of the 5 frames sampled of the model's take"
@@ -336,7 +354,14 @@ def test_the_native_check_finds_the_logo_as_given_and_misses_the_models_redraw(t
 
 def test_a_logo_names_its_subject_and_nothing_else_may():
     [logo] = clips.parse_ingredients(
-        [{"file_id": LOGO_FILE, "role": "logo", "label": "the brand logo", "subject": {"file_id": SUBJECT_FILE, "label": "  the cow  in the navy blanket "}}]
+        [
+            {
+                "file_id": LOGO_FILE,
+                "role": "logo",
+                "label": "the brand logo",
+                "subject": {"file_id": SUBJECT_FILE, "label": "  the cow  in the navy blanket "},
+            }
+        ]
     )
     assert logo.tracked and logo.subject == clips.Subject(SUBJECT_FILE, "the cow in the navy blanket")
     assert logo.as_dict()["subject"] == {"file_id": SUBJECT_FILE, "label": "the cow in the navy blanket"}
@@ -347,7 +372,9 @@ def test_a_logo_names_its_subject_and_nothing_else_may():
         clips.parse_ingredients([{"file_id": LOGO_FILE, "role": "logo", "subject": "the cow"}])
     square = [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]]
     with pytest.raises(clips.ClipError, match="give quad or subject, not both"):
-        clips.parse_ingredients([{"file_id": LOGO_FILE, "role": "logo", "quad": square, "subject": {"file_id": SUBJECT_FILE}}])
+        clips.parse_ingredients(
+            [{"file_id": LOGO_FILE, "role": "logo", "quad": square, "subject": {"file_id": SUBJECT_FILE}}]
+        )
     with pytest.raises(clips.ClipError, match="Give every logo its subject, or none"):
         clips.parse_ingredients(
             [
@@ -378,7 +405,10 @@ def test_a_logo_with_a_subject_takes_the_tracked_path_on_a_model_without_referen
             return True
 
     for start_frame in (True, False):
-        assert clips.ingredient_path(_None(), "m", 1, start_frame=start_frame, logos=True, tracked=True) == clips.PATH_TRACKED
+        assert (
+            clips.ingredient_path(_None(), "m", 1, start_frame=start_frame, logos=True, tracked=True)
+            == clips.PATH_TRACKED
+        )
     assert clips.ingredient_path(_Three(), "m", 1, start_frame=True, logos=True, tracked=True) == clips.PATH_NATIVE
     tracked = clips.Ingredient(LOGO_FILE, "logo", "the brand logo", subject=clips.Subject(SUBJECT_FILE, "the cow"))
     product = clips.Ingredient(START, "product")
@@ -391,7 +421,9 @@ def test_a_logo_with_a_subject_takes_the_tracked_path_on_a_model_without_referen
     assert clips.tracked_logos({**params, clips.INGREDIENTS_PATH: clips.PATH_COMPOSITED}) == []
     assert clips.composited_logos(params) == []
     # The prompt names the product the start frame shows, never the logo drawn onto its subject.
-    assert clips.with_ingredients("A street.", params) == "A street. Keep the product exactly as in the reference image."
+    assert (
+        clips.with_ingredients("A street.", params) == "A street. Keep the product exactly as in the reference image."
+    )
     assert clips.reference_note(params) == (
         "Ingredients (the brand logo, the product) drawn with their own pixels onto their subject (the cow) wherever "
         "the take shows it, once the shot is made: the model takes no picture of them with this shot."
@@ -417,9 +449,22 @@ def test_a_tracked_logo_alone_needs_no_start_frame(monkeypatch):
 
     monkeypatch.setattr(file_access, "can_read_file", can_read)
     monkeypatch.setattr(clips, "check_start_picture", fine)
-    _resolving(monkeypatch, SimpleNamespace(max_reference_images=lambda _m: 0, reference_images_with_start_frame=lambda _m: False), start_frame=False)
-    asked = [{"file_id": LOGO_FILE, "role": "logo", "label": "the brand logo", "subject": {"file_id": SUBJECT_FILE, "label": "the cow"}}]
-    clip, _label = asyncio.run(clips.start_clip(_Files(), PERSON, prompt="A street the cow walks into", ingredients=asked))
+    _resolving(
+        monkeypatch,
+        SimpleNamespace(max_reference_images=lambda _m: 0, reference_images_with_start_frame=lambda _m: False),
+        start_frame=False,
+    )
+    asked = [
+        {
+            "file_id": LOGO_FILE,
+            "role": "logo",
+            "label": "the brand logo",
+            "subject": {"file_id": SUBJECT_FILE, "label": "the cow"},
+        }
+    ]
+    clip, _label = asyncio.run(
+        clips.start_clip(_Files(), PERSON, prompt="A street the cow walks into", ingredients=asked)
+    )
     assert clip.params[clips.INGREDIENTS_PATH] == clips.PATH_TRACKED and clips.REFERENCE_IMAGES not in clip.params
     assert clip.params[clips.INGREDIENTS][0]["subject"] == {"file_id": SUBJECT_FILE, "label": "the cow"}
     assert clip.prompt == "A street the cow walks into"
@@ -465,7 +510,12 @@ def test_run_clip_draws_the_logo_onto_its_subject_and_reports_the_tracked_path(t
     take.row.params.update(
         {
             clips.INGREDIENTS: [
-                {"file_id": LOGO_FILE, "role": "logo", "label": "the brand logo", "subject": {"file_id": SUBJECT_FILE, "label": "the card"}}
+                {
+                    "file_id": LOGO_FILE,
+                    "role": "logo",
+                    "label": "the brand logo",
+                    "subject": {"file_id": SUBJECT_FILE, "label": "the card"},
+                }
             ],
             clips.INGREDIENTS_PATH: clips.PATH_TRACKED,
         }
@@ -479,7 +529,9 @@ def test_run_clip_draws_the_logo_onto_its_subject_and_reports_the_tracked_path(t
     assert record["subjects"] == ["the card"] and "fell_back_from" not in record
     assert frame_qc.summary(row.params)["logo_tracked"] == record
     assert row.params[clips.INGREDIENTS_PATH] == clips.PATH_TRACKED
-    assert any(note.startswith("The brand logo drawn with its own pixels onto the card") for note in row.params["notes"])
+    assert any(
+        note.startswith("The brand logo drawn with its own pixels onto the card") for note in row.params["notes"]
+    )
     kept = take.tmp / "kept.mp4"
     kept.write_bytes(take.files[str(row.file_id)])
     x, y = positions[30]
@@ -499,7 +551,9 @@ def test_run_clip_falls_back_to_the_tracked_path_when_the_native_take_fails_the_
     monkeypatch.setattr(tracked_logos, "detector", lambda _user_id: _truth([positions], count))
     take.row.params.update(
         {
-            clips.INGREDIENTS: [{"file_id": LOGO_FILE, "role": "logo", "label": "the brand logo", "subject": {"file_id": SUBJECT_FILE}}],
+            clips.INGREDIENTS: [
+                {"file_id": LOGO_FILE, "role": "logo", "label": "the brand logo", "subject": {"file_id": SUBJECT_FILE}}
+            ],
             clips.INGREDIENTS_PATH: clips.PATH_NATIVE,
             clips.REFERENCE_IMAGES: [LOGO_FILE],
         }
@@ -511,8 +565,15 @@ def test_run_clip_falls_back_to_the_tracked_path_when_the_native_take_fails_the_
     assert row.params[clips.INGREDIENTS_PATH] == clips.PATH_TRACKED
     assert [step["step"] for step in row.params[runners._TAKE_STEPS]] == ["tracked"]
     record = frame_qc.logo_tracked(row.params[frame_qc.QC_KEY])
-    assert record["fell_back_from"] == clips.PATH_NATIVE and record["share"] > 0.9 and record["subjects"] == ["the subject"]
-    assert any(note.startswith("The model's take failed the logo check (the brand logo was found as given in none") for note in row.params["notes"])
+    assert (
+        record["fell_back_from"] == clips.PATH_NATIVE
+        and record["share"] > 0.9
+        and record["subjects"] == ["the subject"]
+    )
+    assert any(
+        note.startswith("The model's take failed the logo check (the brand logo was found as given in none")
+        for note in row.params["notes"]
+    )
 
 
 @FFMPEG
@@ -526,22 +587,34 @@ def test_run_clip_fails_a_take_whose_surface_is_lost_and_keeps_the_frame(take, t
     monkeypatch.setattr(tracked_logos, "detector", lambda _user_id: _truth([positions], count))
     take.row.params.update(
         {
-            clips.INGREDIENTS: [{"file_id": LOGO_FILE, "role": "logo", "subject": {"file_id": SUBJECT_FILE, "label": "the card"}}],
+            clips.INGREDIENTS: [
+                {"file_id": LOGO_FILE, "role": "logo", "subject": {"file_id": SUBJECT_FILE, "label": "the card"}}
+            ],
             clips.INGREDIENTS_PATH: clips.PATH_TRACKED,
         }
     )
     asyncio.run(runners.run_clip(str(take.row.id)))
     row = take.row
-    assert row.status == JOB_FAILED and row.error.startswith("ingredient surface lost at t=0.83 s (frame 20) of the shot")
+    assert row.status == JOB_FAILED and row.error.startswith(
+        "ingredient surface lost at t=0.83 s (frame 20) of the shot"
+    )
     assert row.file_id is not None and str(row.file_id) not in take.deleted
-    lost = next(qc for qc in [row.params.get(frame_qc.QC_KEY), *(a.get("frame_qc") for a in row.params.get(clips.ATTEMPTS) or [])] if qc)
+    lost = next(
+        qc
+        for qc in [row.params.get(frame_qc.QC_KEY), *(a.get("frame_qc") for a in row.params.get(clips.ATTEMPTS) or [])]
+        if qc
+    )
     frame_id = lost[frame_qc.LOST_FRAME]
     assert row.error.endswith(f"(frame: file `{frame_id}`)") and take.files[frame_id].startswith(b"\xff\xd8")
     assert frame_id in frame_qc.frame_file_ids({frame_qc.QC_KEY: lost})
 
 
 def test_the_tool_answer_shape_carries_the_tracked_record():
-    params = {frame_qc.QC_KEY: {frame_qc.LOGO_TRACKED: tracked_logos.Tracked(10, 7, 1, 3, 2, ["the brand logo"], ["the cow"]).record()}}
+    params = {
+        frame_qc.QC_KEY: {
+            frame_qc.LOGO_TRACKED: tracked_logos.Tracked(10, 7, 1, 3, 2, ["the brand logo"], ["the cow"]).record()
+        }
+    }
     summary = frame_qc.summary(params)
     assert summary["logo_tracked"]["share"] == 0.7 and summary["logo_tracked"]["labels"] == ["the brand logo"]
     assert frame_qc.summary({})["logo_tracked"] is None and frame_qc.summary({})["text_check"] is None

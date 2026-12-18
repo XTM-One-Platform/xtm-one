@@ -165,8 +165,7 @@ def build_tools(
 
     if not base_url:
         logger.debug(
-            "OpenCTI base_url is empty - returning no tools. Edit the "
-            "integration and ensure the base URL is set."
+            "OpenCTI base_url is empty - returning no tools. Edit the integration and ensure the base URL is set."
         )
         return []
 

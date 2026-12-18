@@ -224,23 +224,15 @@ def test_provider_routing_skips_a_sibling_event():
     routing = _routing(pr, review)
 
     assert _match_provider_assignments(routing, "github", "pull_request.opened") == [pr]
-    assert _match_provider_assignments(
-        routing, "github", "pull_request_review_comment.created"
-    ) == []
-    assert _match_provider_assignments(
-        routing, "github", "pull_request_review.submitted"
-    ) == [review]
+    assert _match_provider_assignments(routing, "github", "pull_request_review_comment.created") == []
+    assert _match_provider_assignments(routing, "github", "pull_request_review.submitted") == [review]
 
 
 def test_provider_routing_events_filter_requires_the_boundary():
-    legacy = _matcher(
-        trigger_type="webhook", provider=None, path="github", events_filter=("pull_request",)
-    )
+    legacy = _matcher(trigger_type="webhook", provider=None, path="github", events_filter=("pull_request",))
     routing = _routing(legacy)
     assert _match_provider_assignments(routing, "github", "pull_request.closed") == [legacy]
-    assert _match_provider_assignments(
-        routing, "github", "pull_request_review.submitted"
-    ) == []
+    assert _match_provider_assignments(routing, "github", "pull_request_review.submitted") == []
 
 
 class _LoaderResult:
@@ -301,10 +293,7 @@ async def test_routing_loader_reads_the_events_allow_list_like_the_live_paths(mo
     assert str(not_a_list) not in by_id
 
     def matched(event_key: str) -> set[str]:
-        return {
-            m.assignment_id
-            for m in _match_provider_assignments(routing, "github", event_key)
-        }
+        return {m.assignment_id for m in _match_provider_assignments(routing, "github", event_key)}
 
     assert matched("pull_request.opened") == {str(as_string), str(unfiltered)}
     assert matched("pull_request_review.submitted") == {str(unfiltered)}
@@ -374,14 +363,10 @@ def test_the_routing_snapshot_takes_the_deliveries_the_live_receivers_take(confi
     row = Assignment(trigger_type="integration_event", trigger_config=dict(config))
     _load_trigger_config(row, None)
     live_config = row.trigger_config
-    matcher = webhooks._assignment_matcher(
-        "github", uuid.uuid4(), uuid.uuid4(), "integration_event", config
-    )
+    matcher = webhooks._assignment_matcher("github", uuid.uuid4(), uuid.uuid4(), "integration_event", config)
 
     for event_key in _PARITY_KEYS:
-        live = live_config.get("provider") == "github" and webhooks._event_selected(
-            event_key, live_config.get("event")
-        )
+        live = live_config.get("provider") == "github" and webhooks._event_selected(event_key, live_config.get("event"))
         cached = matcher is not None and webhooks._matcher_admits(matcher, "github", event_key)
         assert cached is live, (config, event_key)
 
@@ -426,9 +411,7 @@ class _Request(SimpleNamespace):
 
 
 def _install_per_assignment_fakes(monkeypatch, *, provider: str, trigger_config: dict):
-    integration = SimpleNamespace(
-        id=uuid.uuid4(), provider=provider, extra_config_enc=None
-    )
+    integration = SimpleNamespace(id=uuid.uuid4(), provider=provider, extra_config_enc=None)
     assignment = SimpleNamespace(
         id=uuid.uuid4(),
         agent_id=uuid.uuid4(),
@@ -469,9 +452,7 @@ def _install_per_assignment_fakes(monkeypatch, *, provider: str, trigger_config:
 
     monkeypatch.setattr(webhooks, "async_session", lambda: _SessionCtx())
     monkeypatch.setattr(webhooks, "enforce_rate_limit", AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None))
-    )
+    monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None)))
     monkeypatch.setattr(webhooks, "_try_verify_webhook_signature", lambda *a, **kw: None)
     trigger = AsyncMock(return_value="run-1")
     monkeypatch.setattr(webhooks, "trigger_assignment", trigger)
@@ -531,9 +512,7 @@ async def test_per_assignment_github_webhook_runs_the_selected_event(monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("events", "runs"), [(False, False), (0, False), ({}, False), ([], True)])
-async def test_per_assignment_webhook_reads_a_falsy_events_value_like_every_path(
-    monkeypatch, events, runs
-):
+async def test_per_assignment_webhook_reads_a_falsy_events_value_like_every_path(monkeypatch, events, runs):
     """The per-assignment receiver asks the shared reader whether ``events``
     filters: on an exact trigger a falsy malformed value admits nothing here
     too, while the empty list (the handlers' own default) still filters
@@ -604,9 +583,7 @@ async def test_integration_webhook_skips_a_malformed_selection_and_runs_the_rest
     """``trigger_config`` is free JSON: one assignment whose ``event`` is not a
     string must not fail the delivery for every other assignment bound to
     the integration."""
-    integration = SimpleNamespace(
-        id=uuid.uuid4(), provider="github", extra_config_enc=None
-    )
+    integration = SimpleNamespace(id=uuid.uuid4(), provider="github", extra_config_enc=None)
     agent = SimpleNamespace(id=uuid.uuid4(), name="Reviewer", enabled=True)
 
     def _assignment(name: str, event: object) -> SimpleNamespace:
@@ -642,9 +619,7 @@ async def test_integration_webhook_skips_a_malformed_selection_and_runs_the_rest
             return False
 
     monkeypatch.setattr(webhooks, "async_session", lambda: _SessionCtx())
-    monkeypatch.setattr(
-        webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None))
-    )
+    monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, None)))
     monkeypatch.setattr(webhooks, "_try_verify_webhook_signature", lambda *a, **kw: None)
     trigger = AsyncMock(return_value="run-1")
     monkeypatch.setattr(webhooks, "trigger_assignment", trigger)

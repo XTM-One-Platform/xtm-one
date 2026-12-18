@@ -324,8 +324,7 @@ _FIXED_BOXES_JS = (
     document.adoptedStyleSheets = before;
   }
   return boxes;
-}"""
-    .replace("__WALK__", str(_FIXED_WALK_LIMIT))
+}""".replace("__WALK__", str(_FIXED_WALK_LIMIT))
     .replace("__BOXES__", str(_FIXED_BOX_LIMIT))
     .replace("__POINTS__", str(_FIXED_HIT_POINTS))
     .replace("__ROWS__", str(_FIXED_HIT_ROWS))
@@ -619,7 +618,8 @@ _MOTION_WATCH_JS = (
 #: *looping* the same of the elements shown running an animation that never ends (a spinner or a skeleton drawn
 #: by CSS changes no DOM; ``page_settle`` reads whether it moves on the frame).
 _SETTLE_WATCH_JS = (
-    """(() => {
+    (
+        """(() => {
   if (window.__xtmSettle || window.top !== window) return;
   const clock = () => performance.timeOrigin + performance.now();
   const name = __NAME__;
@@ -680,8 +680,11 @@ _SETTLE_WATCH_JS = (
     return { t: clock(), changed: watch.changed, busy, canvases: canvases.slice(0, __MOST__), looping };
   };
 })()"""
-).replace("__NAME__", _NAME_JS).replace("__SIDE__", str(page_settle.MIN_CANVAS_SIDE)).replace("__MOST__", str(page_settle.MOST_CANVASES)).replace(
-    "__LOOPING__", str(page_settle.MOST_LOOPING)
+    )
+    .replace("__NAME__", _NAME_JS)
+    .replace("__SIDE__", str(page_settle.MIN_CANVAS_SIDE))
+    .replace("__MOST__", str(page_settle.MOST_CANVASES))
+    .replace("__LOOPING__", str(page_settle.MOST_LOOPING))
 )
 _SETTLE_READ_JS = "() => window.__xtmSettle ? window.__xtmSettle.read() : null"
 #: Whether a clicked element is a tab, or inside one: a ``wait`` after it holds until its page settled.
@@ -1105,7 +1108,12 @@ def drives_pointer(step: TakeStep) -> bool:
     """Whether a pointer step plays as one (``_Recorder._pointer_step``): on a point or a node, a right-click, a
     drag or a wheel, or with keys held or a rest asked for; a plain click, double-click or hover on an element plays as
     it always did."""
-    return step.on_canvas or step.action in ("right_click", "drag", "wheel") or bool(step.modifiers) or step.hover_ms is not None
+    return (
+        step.on_canvas
+        or step.action in ("right_click", "drag", "wheel")
+        or bool(step.modifiers)
+        or step.hover_ms is not None
+    )
 
 
 def scroll_seconds(pixels: float, pace: str) -> float:
@@ -1425,7 +1433,11 @@ class _Recorder:
                 return None
             if not isinstance(read, list):
                 return None
-            return [[round(float(v), 1) for v in box[:4]] + [str(box[4])] for box in read if isinstance(box, list) and len(box) == 5]
+            return [
+                [round(float(v), 1) for v in box[:4]] + [str(box[4])]
+                for box in read
+                if isinstance(box, list) and len(box) == 5
+            ]
 
         started = self.now()
         await sample()
@@ -1533,7 +1545,9 @@ class _Recorder:
             return None
         started = self.now()
         async with self.scroll_log(locator=locator):
-            await locator.evaluate("(el) => el.scrollIntoView({behavior: 'smooth', block: 'center', inline: 'nearest'})")
+            await locator.evaluate(
+                "(el) => el.scrollIntoView({behavior: 'smooth', block: 'center', inline: 'nearest'})"
+            )
             await self._wait_scroll_end()
         return [round(started, 4), round(self.now(), 4)]
 
@@ -1592,7 +1606,9 @@ class _Recorder:
         """What moved on the page since *since* (its clock, ms) as a step changed it (:data:`_MOTION_WATCH_JS`):
         ``[start, end, element]`` in seconds of the take - what ``transition_pacing`` draws again at the take's rate."""
         try:
-            read = await self.page.evaluate("(since) => window.__xtmMotion ? window.__xtmMotion.take(since) : []", since)
+            read = await self.page.evaluate(
+                "(since) => window.__xtmMotion ? window.__xtmMotion.take(since) : []", since
+            )
         except Exception as exc:  # navigating: what it noted goes with the page
             logger.debug("Motion not read: %s", format_exception_message(exc))
             return []
@@ -2066,7 +2082,11 @@ class _Recorder:
                 )
             elif end is not None:
                 moves = await self._drag(end.point, float(step.seconds) if step.seconds is not None else DRAG_SECONDS)
-                logged = {"to_point": {"x": end.point[0], "y": end.point[1]}, "to_box": _box_payload(end.box), "moves": moves}
+                logged = {
+                    "to_point": {"x": end.point[0], "y": end.point[1]},
+                    "to_box": _box_payload(end.box),
+                    "moves": moves,
+                }
                 if end.logged:
                     logged["to"] = end.logged
                 if end.located:
@@ -2078,7 +2098,9 @@ class _Recorder:
         t1 = self.now()
         wrong_menu = None
         if action == "right_click":
-            logged["menu"] = await pointer.read_menu(page, step.timeout if step.timeout is not None else pointer.MENU_WAIT_SECONDS)
+            logged["menu"] = await pointer.read_menu(
+                page, step.timeout if step.timeout is not None else pointer.MENU_WAIT_SECONDS
+            )
             if target is not None and target.located is not None:
                 # The menu a node's right-click opened is headed with the node: else the point was not on it.
                 checked, wrong_menu = pointer.node_menu_check(logged["menu"], target, point)
@@ -2094,9 +2116,13 @@ class _Recorder:
                     await self._hover(step.hover_ms if step.hover_ms is not None else pointer.HOVER_MS)
                     point = (self.x, self.y)
                     await page.mouse.click(*point, button="right", delay=70)
-                    menu = await pointer.read_menu(page, step.timeout if step.timeout is not None else pointer.MENU_WAIT_SECONDS)
+                    menu = await pointer.read_menu(
+                        page, step.timeout if step.timeout is not None else pointer.MENU_WAIT_SECONDS
+                    )
                     checked, wrong_menu = pointer.node_menu_check(menu, target, point)
-                    tried.append({"x": round(other[0], 1), "y": round(other[1], 1), "title": (checked or {}).get("title")})
+                    tried.append(
+                        {"x": round(other[0], 1), "y": round(other[1], 1), "title": (checked or {}).get("title")}
+                    )
                     logged["menu"] = menu
                     if checked is not None:
                         logged["menu_check"] = checked
@@ -2139,7 +2165,12 @@ class _Recorder:
         if step.modifiers:
             logged["modifiers"] = list(step.modifiers)
         logged.update(box=_box_payload(box), point={"x": round(point[0], 1), "y": round(point[1], 1)})
-        if label is not None and action == "right_click" and wrong_menu is None and (logged.get("menu_check") or {}).get("node"):
+        if (
+            label is not None
+            and action == "right_click"
+            and wrong_menu is None
+            and (logged.get("menu_check") or {}).get("node")
+        ):
             self.confirmed[label] = (point, index)
         if wrong_menu is not None and target is not None:
             # The take's failure logs the step with what it read (``record_take``).
@@ -2291,7 +2322,9 @@ class _Recorder:
         try:
             read = await self.page.evaluate(_CANVAS_TICK_JS)
             t = float(read[0]) / 1000 - self.t_start
-            transform = [round(float(v), 5) for v in read[1]] if isinstance(read[1], list) and len(read[1]) == 6 else None
+            transform = (
+                [round(float(v), 5) for v in read[1]] if isinstance(read[1], list) and len(read[1]) == 6 else None
+            )
         except Exception:  # navigating: the turn is logged on the recorder's clock
             t, transform = self.now(), None
         return [round(t, 4), sent, transform]
@@ -2600,7 +2633,9 @@ async def reset_page(rb: ProfileBrowser, url: str, reset: PageReset, keep: tuple
 
 
 def _cleared_any(cleared: dict) -> bool:
-    return bool(cleared.get("unread") or any(cleared.get(key) for key in ("local_storage", "session_storage", "indexed_db")))
+    return bool(
+        cleared.get("unread") or any(cleared.get(key) for key in ("local_storage", "session_storage", "indexed_db"))
+    )
 
 
 @dataclass
@@ -2639,7 +2674,11 @@ async def preflight(script: TakeScript, *, progress: Any = None, lane: Any = Non
         await progress(4, "Measuring the worker's capture rate")
     async with lane.measuring() if lane is not None else contextlib.nullcontext():
         planned = await capture_rate.plan(
-            script, viewport, ratio, beside=lane.beside if lane is not None else None, may_wait=bool(lane and lane.may_wait)
+            script,
+            viewport,
+            ratio,
+            beside=lane.beside if lane is not None else None,
+            may_wait=bool(lane and lane.may_wait),
         )
     if planned.waits:
         raise WorkerBusyError(planned, float(script.fps))
@@ -3087,7 +3126,8 @@ LAYOUT_VERSION = 2
 #: Marks the page's layout blocks at the recorded width (``true``) or reads them again (``false``): their boxes in
 #: CSS pixels (``null``: no longer shown), and how far the document and its main container overflow their width
 #: (``spill``, ``main_spill``): a page whose minimum width is wider than the viewport.
-_LAYOUT_JS = """(mark) => {
+_LAYOUT_JS = (
+    """(mark) => {
   const W = innerWidth, H = innerHeight;
   if (mark) {
     const found = [];
@@ -3111,8 +3151,10 @@ _LAYOUT_JS = """(mark) => {
   const main = document.querySelector('main, [role="main"]');
   const mainSpill = main ? Math.max(0, main.scrollWidth - main.clientWidth) : 0;
   return {width: W, overflow: spill > __TOLERANCE__, spill, main_spill: mainSpill, boxes};
-}""".replace("__SHARE__", str(_BLOCK_SHARE)).replace("__HEIGHT__", str(_BLOCK_HEIGHT)).replace("__MOST__", str(_MAX_BLOCKS)).replace(
-    "__TOLERANCE__", str(SPILL_TOLERANCE)
+}""".replace("__SHARE__", str(_BLOCK_SHARE))
+    .replace("__HEIGHT__", str(_BLOCK_HEIGHT))
+    .replace("__MOST__", str(_MAX_BLOCKS))
+    .replace("__TOLERANCE__", str(SPILL_TOLERANCE))
 )
 
 
@@ -3382,7 +3424,11 @@ def interactive_names(aria: str, *, limit: int = MAX_PAGE_NAMES) -> list[dict]:
         if not name or (match["role"], name) in found:
             continue
         quoted = name.replace('"', '\\"')
-        found[(match["role"], name)] = {"role": match["role"], "name": name, "selector": f'role={match["role"]}[name="{quoted}"]'}
+        found[(match["role"], name)] = {
+            "role": match["role"],
+            "name": name,
+            "selector": f'role={match["role"]}[name="{quoted}"]',
+        }
         if len(found) >= limit:
             break
     return list(found.values())
@@ -3468,7 +3514,9 @@ def filters_words(held: dict | None) -> str:
     query = [entry for entry in held.get("query") or [] if isinstance(entry, list) and len(entry) == 2]
     parts = []
     if fields:
-        parts.append(", ".join(f'its field "{label}" "{value}"' if label else f'a field "{value}"' for label, value in fields))
+        parts.append(
+            ", ".join(f'its field "{label}" "{value}"' if label else f'a field "{value}"' for label, value in fields)
+        )
     if query:
         parts.append("its address " + ", ".join(f"{name}={value}" for name, value in query))
     return "; ".join(parts)
@@ -3700,7 +3748,9 @@ def _frame_at(frames: list[tuple[float, str]], t: float) -> str:
     return frames[i][1]
 
 
-def sheet_frames(frames: list[tuple[float, str]], events: list[dict], duration: float, count: int = 6) -> list[tuple[float, str, str]]:
+def sheet_frames(
+    frames: list[tuple[float, str]], events: list[dict], duration: float, count: int = 6
+) -> list[tuple[float, str, str]]:
     """Frames right after the main actions (else evenly spread), with what happened, and the frame where each skipped
     step gave up (:data:`SHEET_SKIPPED` at most): the page it missed its element on."""
     if not frames:
@@ -3711,7 +3761,9 @@ def sheet_frames(frames: list[tuple[float, str]], events: list[dict], duration: 
         step = max(1, len(actions) // count)
         for event in actions[::step][:count]:
             t = step_result_seconds(event, duration)
-            picks.append((t, _frame_at(frames, t), f"step {event.get('step')} {event.get('action')}: {event.get('label') or ''}"))
+            picks.append(
+                (t, _frame_at(frames, t), f"step {event.get('step')} {event.get('action')}: {event.get('label') or ''}")
+            )
     if len(picks) < 2:
         picks = [(duration * i / (count - 1), _frame_at(frames, duration * i / (count - 1)), "") for i in range(count)]
     for event in [e for e in events if not e.get("ok", True)][:SHEET_SKIPPED]:

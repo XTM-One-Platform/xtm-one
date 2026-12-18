@@ -59,7 +59,11 @@ def world(monkeypatch):
     versions: dict[str, str] = {}
 
     def _record(worker: str) -> dict:
-        return {"worker_id": worker, "state": presence[worker], **({"version": versions[worker]} if worker in versions else {})}
+        return {
+            "worker_id": worker,
+            "state": presence[worker],
+            **({"version": versions[worker]} if worker in versions else {}),
+        }
 
     class _ClockedDatetime(datetime):
         @classmethod
@@ -109,7 +113,12 @@ async def _claim(scratch, worker: str, limit: int) -> list[uuid.UUID]:
         return []
     async with scratch.sessions() as db:
         rows = await engine.claim_due(
-            db, adapter=_RENDERS, worker_id=worker, limit=available, lease_seconds=jobs.RENDER_LEASE_SECONDS, keep_slot=True
+            db,
+            adapter=_RENDERS,
+            worker_id=worker,
+            limit=available,
+            lease_seconds=jobs.RENDER_LEASE_SECONDS,
+            keep_slot=True,
         )
         claimed = {row.id: engine.slot_since(row) for row in rows}
         await db.commit()
@@ -123,7 +132,9 @@ async def _claim(scratch, worker: str, limit: int) -> list[uuid.UUID]:
 async def _draws(scratch, execution_id: uuid.UUID, worker: str) -> None:
     """*worker*'s heartbeat on the render it draws: its lease renewed."""
     async with scratch.sessions() as db:
-        await engine.extend_lease(db, execution_id=execution_id, worker_id=worker, lease_seconds=jobs.RENDER_LEASE_SECONDS)
+        await engine.extend_lease(
+            db, execution_id=execution_id, worker_id=worker, lease_seconds=jobs.RENDER_LEASE_SECONDS
+        )
         await db.commit()
 
 
@@ -131,7 +142,9 @@ async def _stamped(scratch, clock: _Clock) -> None:
     """Every row's last write at the test's clock: a write flushed twice gets the model's ``onupdate``, real time."""
     async with scratch.sessions() as db:
         await db.execute(
-            update(OrchestrationExecution).where(OrchestrationExecution.updated_at > clock.now).values(updated_at=clock.now)
+            update(OrchestrationExecution)
+            .where(OrchestrationExecution.updated_at > clock.now)
+            .values(updated_at=clock.now)
         )
         await db.commit()
 
@@ -155,7 +168,9 @@ async def _row(scratch, execution_id: uuid.UUID) -> OrchestrationExecution:
         return await db.get(OrchestrationExecution, execution_id)
 
 
-async def test_a_render_at_80_percent_survives_a_sigterm_its_slot_kept_and_resumes_within_60_seconds(world, monkeypatch):
+async def test_a_render_at_80_percent_survives_a_sigterm_its_slot_kept_and_resumes_within_60_seconds(
+    world, monkeypatch
+):
     clock, presence = world.clock, world.presence
     async with _executions() as scratch:
         monkeypatch.setattr(reconciler, "async_session", scratch.sessions)
@@ -249,7 +264,13 @@ async def test_two_renders_on_stopping_workers_are_kept_a_slot_each_one_on_each_
         presence[OLD] = worker_presence.STATE_RUNNING
         one, two = await _queue(scratch, clock), await _queue(scratch, clock)
         assert await _claim(scratch, OLD, 2) == [one, two]
-        presence.update({OLD: worker_presence.STATE_DRAINING, NEW: worker_presence.STATE_RUNNING, OTHER: worker_presence.STATE_RUNNING})
+        presence.update(
+            {
+                OLD: worker_presence.STATE_DRAINING,
+                NEW: worker_presence.STATE_RUNNING,
+                OTHER: worker_presence.STATE_RUNNING,
+            }
+        )
         assert await reconciler._slots_kept_elsewhere(_LANE, NEW) == 1
         assert await reconciler._slots_kept_elsewhere(_LANE, OTHER) == 1
         assert await reconciler._claimable_slots(_LANE, NEW, 2) == 1
@@ -267,7 +288,13 @@ async def test_the_slots_kept_for_a_draining_worker_are_kept_on_the_incoming_rel
         presence[OLD] = worker_presence.STATE_RUNNING
         one, two = await _queue(scratch, clock), await _queue(scratch, clock)
         assert await _claim(scratch, OLD, 2) == [one, two]
-        presence.update({OLD: worker_presence.STATE_DRAINING, NEW: worker_presence.STATE_RUNNING, OTHER: worker_presence.STATE_RUNNING})
+        presence.update(
+            {
+                OLD: worker_presence.STATE_DRAINING,
+                NEW: worker_presence.STATE_RUNNING,
+                OTHER: worker_presence.STATE_RUNNING,
+            }
+        )
         versions.update({OLD: "1.0.0-old", OTHER: "1.0.0-old", NEW: "1.0.1-new"})
         monkeypatch.setattr(settings, "app_version", "1.0.1-new")
         assert await reconciler._slots_kept_elsewhere(_LANE, NEW) == 2
