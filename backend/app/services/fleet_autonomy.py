@@ -328,6 +328,13 @@ def effective_gates(
 FLEET_GATED_TOOLS_CONTEXT_KEY = "fleet_gated_tools"
 #: The integration context key holding :func:`waiting_gate_keys` of the run's fleet (#2102).
 FLEET_WAITING_GATES_CONTEXT_KEY = "fleet_waiting_gates"
+#: The integration context key holding every gate key of the run's fleet, waiting or not (#6167).
+FLEET_GATE_KEYS_CONTEXT_KEY = "fleet_gate_keys"
+
+
+def fleet_gate_keys(gates: Iterable[Mapping[str, Any]] | None) -> frozenset[str]:
+    """Every gate key the fleet declares (#6167): a tool that derives its gate from content reads which rows exist."""
+    return frozenset(str(g.get("key")) for g in gates or () if g.get("key"))
 
 
 def waiting_gate_keys(level: Any, gates: Iterable[Mapping[str, Any]] | None) -> frozenset[str]:
