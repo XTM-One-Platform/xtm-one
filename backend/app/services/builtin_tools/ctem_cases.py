@@ -4979,10 +4979,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "state": state_enum,
                     "decision_item_id": {"type": "string"},
-                    "reason_by": {
-                        "type": "string",
-                        "description": "reason without state: edits accepted_risk reason, this person's words",
-                    },
+                    # #6126: a reason alone without reason_by is answered in unchanged_why (REASON_BY_NEEDED).
+                    "reason_by": {"type": "string"},
                     "owner_user_id": {"type": "string"},
                     "owner_group_id": {"type": "string"},
                     "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset"},
