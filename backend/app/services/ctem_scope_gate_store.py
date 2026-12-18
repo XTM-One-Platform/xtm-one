@@ -1629,10 +1629,57 @@ async def _prepare_rows(
         stats=stats,
         measure=row_seconds is not None,
     )
+    # #6010 third reopen: the head rows' reads sit in the cache once the bulk prefetch answered, yet the loop below
+    # read the window before every row and returned at index 1 (rows_bulk 5-7, rows_prepared 1 on a production
+    # platform). The lookup retry now prepares its head rows until :data:`HEAD_PREPARE_GRACE_SECONDS` past the
+    # window, inside the decision reserve: a cached read and a memoized resolve cost milliseconds, and a read that
+    # still goes to OpenCTI ends by that bound. The rows behind the head keep the window.
+    head_by = deadline
+    if row_seconds is not None and deadline is not None and head:
+        head_by = deadline + HEAD_PREPARE_GRACE_SECONDS
+    done = await _prepare_each(
+        db,
+        rows,
+        len(head),
+        profiles=profiles,
+        links=links,
+        release=release,
+        deadline=deadline,
+        head_by=head_by,
+        states=states,
+        row_seconds=row_seconds,
+    )
+    if stats is not None and row_seconds is not None:
+        # The marker of this fix in the pass phases: the head rows prepared, past the window or not.
+        stats["head_prepared"] = round(stats.get("head_prepared", 0.0) + min(done, len(head)), 3)
+    return done
+
+
+#: #6010 third reopen: the seconds past its read window the lookup retry keeps preparing the head rows its bulk
+#: prefetch read (:func:`_prepare_rows`); taken from the decision reserve (:data:`DECIDE_RESERVE_SECONDS`, 5 s),
+#: which keeps the rest to decide them.
+HEAD_PREPARE_GRACE_SECONDS = 2.0
+
+
+async def _prepare_each(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    head: int,
+    *,
+    profiles: dict[uuid.UUID, Any] | None,
+    links: dict[uuid.UUID, Any] | None,
+    release: bool,
+    deadline: float | None,
+    head_by: float | None,
+    states: tuple[str, ...],
+    row_seconds: float | None,
+) -> int:
+    """:func:`_prepare_rows`' per-row reads: the first *head* rows end by *head_by*, the others by *deadline*."""
     for index, row in enumerate(rows):
+        bound = head_by if index < head else deadline
         # #4409: the deadline is read before every row; only the first row is read whatever the clock
         # (#3044), so a pass always decides something.
-        if index and deadline is not None and time.monotonic() >= deadline:
+        if index and bound is not None and time.monotonic() >= bound:
             return index
         if row.state not in states:
             continue
@@ -1651,9 +1698,9 @@ async def _prepare_rows(
                 primary_assets = links[org]
             else:
                 primary_assets = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
-            # #5972: one row's reads end by *row_seconds* too (never past *deadline*): a heavy row's reads
+            # #5972: one row's reads end by *row_seconds* too (never past its bound): a heavy row's reads
             # are cut like a failed read and the rows behind it are still prepared within the window.
-            with _row_read_deadline(row_seconds, deadline):
+            with _row_read_deadline(row_seconds, bound):
                 # Release the connection during the OpenCTI I/O (#2518 review), never under an open savepoint:
                 # the release commits the session and would close the transaction a caller's savepoint runs in (#2781).
                 read = await _with_remote_software(
@@ -1668,7 +1715,7 @@ async def _prepare_rows(
             pass
         except Exception:
             logger.warning("CTEM scope gate: CVE read not prepared for %s", getattr(row, "id", "?"), exc_info=True)
-        if index and deadline is not None and time.monotonic() >= deadline:
+        if index and bound is not None and time.monotonic() >= bound:
             # #4409: a row the deadline cut mid-read is not prepared: deciding it would record the reads
             # the deadline refused as failed. Its reads that answered stay in the kept cache for the next pass.
             return index
