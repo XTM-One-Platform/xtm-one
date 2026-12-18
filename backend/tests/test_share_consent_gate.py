@@ -92,9 +92,7 @@ def test_who_may_consent(actor, is_admin, expected):
     [(None, True), (None, False)],
     ids=["a_share", "an_edit_of_a_shared_row_holding_a_token"],
 )
-def test_a_grantee_s_implicit_write_never_turns_the_consent_on(
-    share_credentials, sharing_changed
-):
+def test_a_grantee_s_implicit_write_never_turns_the_consent_on(share_credentials, sharing_changed):
     row = _row()
     apply_oauth_share_consent(
         row,
@@ -109,9 +107,7 @@ def test_a_grantee_s_implicit_write_never_turns_the_consent_on(
 def test_a_grantee_s_explicit_consent_is_refused_with_who_may_give_it():
     row = _row()
     with pytest.raises(ShareConsentRefusedError) as exc:
-        apply_oauth_share_consent(
-            row, share_credentials=True, sharing_changed=False, may_consent=False
-        )
+        apply_oauth_share_consent(row, share_credentials=True, sharing_changed=False, may_consent=False)
     assert str(exc.value) == SHARE_CONSENT_REFUSED_DETAIL
     assert "owner" in SHARE_CONSENT_REFUSED_DETAIL and "admin" in SHARE_CONSENT_REFUSED_DETAIL
     assert row.oauth_share_acknowledged is False
@@ -124,9 +120,7 @@ def test_worked_on_main_a_grantee_keeps_an_existing_consent_and_may_opt_out():
     assert acked.oauth_share_acknowledged is True
 
     opted_out = _row(oauth_share_acknowledged=True)
-    apply_oauth_share_consent(
-        opted_out, share_credentials=False, sharing_changed=False, may_consent=False
-    )
+    apply_oauth_share_consent(opted_out, share_credentials=False, sharing_changed=False, may_consent=False)
     assert opted_out.oauth_share_acknowledged is False
     # The opt-out keeps the owner's own account, never lent.
     assert opted_out.credential_mode == "per_user"
@@ -171,9 +165,7 @@ def _put(monkeypatch, actor, integ, payload):
     fake_db = _RestDb()
     fake_db.integrations[str(integ.id)] = integ
     with _build_client(fake_db, actor, monkeypatch, group_ids=[GROUP]) as client:
-        return client.put(
-            f"/api/v1/integrations/{integ.id}", json={"id": str(integ.id), **payload}
-        )
+        return client.put(f"/api/v1/integrations/{integ.id}", json={"id": str(integ.id), **payload})
 
 
 def test_rest_a_grantee_asking_for_the_consent_is_refused(monkeypatch):
@@ -190,9 +182,7 @@ def test_rest_a_grantee_asking_for_the_consent_is_refused(monkeypatch):
         pytest.param({"name": "Renamed"}, "secret-token", id="rename"),
         # A share that makes no choice keeps the baseline meaning: the unconsented account is not shared - it stays its
         # owner's, and everyone else authorizes their own.
-        pytest.param(
-            {"shared_group_ids": [GROUP, OTHER_GROUP]}, "secret-token", id="share_with_another_group"
-        ),
+        pytest.param({"shared_group_ids": [GROUP, OTHER_GROUP]}, "secret-token", id="share_with_another_group"),
     ],
 )
 def test_rest_a_grantee_s_edit_saves_without_the_consent(monkeypatch, payload, token):
@@ -248,9 +238,7 @@ async def test_a_builder_edit_consents_only_for_the_account_holder(monkeypatch, 
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = builtin_tools_module.build_agent_builder_tool(SimpleNamespace(), str(caller))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integration.id), name="Acme (renamed)"
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integration.id), name="Acme (renamed)")
 
     assert not result.is_error, result.content
     assert integration.name == "Acme (renamed)"

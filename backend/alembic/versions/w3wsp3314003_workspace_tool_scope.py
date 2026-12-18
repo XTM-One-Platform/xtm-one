@@ -181,9 +181,7 @@ def upgrade() -> None:
     if not _constraint_validated(conn, "ck_worksets_workspace_scope"):
         # SHARE UPDATE EXCLUSIVE only: readers and writers keep working, so no
         # lock_timeout belt is needed and none is set.
-        op.execute(
-            "ALTER TABLE worksets VALIDATE CONSTRAINT ck_worksets_workspace_scope"
-        )
+        op.execute("ALTER TABLE worksets VALIDATE CONSTRAINT ck_worksets_workspace_scope")
 
     # Autocommit: each build releases its SHARE lock the moment it commits.
     with op.get_context().autocommit_block():
@@ -201,9 +199,7 @@ def downgrade() -> None:
     if _has_constraint(conn, "ck_worksets_workspace_scope"):
         terminate_lock_holders(conn, "worksets")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE worksets DROP CONSTRAINT ck_worksets_workspace_scope"
-        )
+        op.execute("ALTER TABLE worksets DROP CONSTRAINT ck_worksets_workspace_scope")
 
     # Narrow `scope` back. Safe only because nothing longer than the old
     # ceiling can be stored: 'workspace' is 9 characters, and the rows that
@@ -223,9 +219,7 @@ def downgrade() -> None:
         if _has_constraint(conn, _fk_name(table)):
             terminate_lock_holders(conn, table)
             set_lock_timeout(conn)
-            op.execute(
-                f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {_fk_name(table)}"
-            )
+            op.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {_fk_name(table)}")
         if not _has_column(conn, table, "workspace_id"):
             continue
         terminate_lock_holders(conn, table)

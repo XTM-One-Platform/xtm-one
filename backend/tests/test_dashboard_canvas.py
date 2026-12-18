@@ -20,13 +20,19 @@ def _canvas(**overrides) -> dict:
         "version": 2,
         "title": "Ops room",
         "visualizations": {
-            "box": {"type": "xtm.shape.rectangle", "options": {"fillColor": "#1a2b3c", "rx": 12, "strokeDashStyle": "dashed"}},
+            "box": {
+                "type": "xtm.shape.rectangle",
+                "options": {"fillColor": "#1a2b3c", "rx": 12, "strokeDashStyle": "dashed"},
+            },
             "dot": {"type": "xtm.shape.ellipse", "options": {"fillColor": "#ff0000", "fillOpacity": 0.5}},
             "arrow": {"type": "xtm.shape.line", "options": {"toArrow": True, "strokeWidth": 3}},
             "shield": {"type": "xtm.icon", "options": {"icon": "shield-check", "color": "#00ff00"}},
             "logo": {"type": "xtm.icon", "options": {"fileId": _SVG}},
             "map": {"type": "xtm.image", "options": {"fileId": _IMAGE, "alt": "The network", "fit": "cover"}},
-            "notes": {"type": "xtm.markdown", "options": {"markdown": "# Ops", "fontSize": "large", "textAlign": "center"}},
+            "notes": {
+                "type": "xtm.markdown",
+                "options": {"markdown": "# Ops", "fontSize": "large", "textAlign": "center"},
+            },
             "brief": {"type": "xtm.text", "options": {"body": "Hello"}},
         },
         "layout": {
@@ -44,14 +50,21 @@ def _canvas(**overrides) -> dict:
                     "structure": [
                         {"item": "box", "position": {"x": 10, "y": 20, "w": 200, "h": 100}},
                         {"item": "dot", "position": {"x": 400, "y": 20, "w": 80, "h": 80}},
-                        {"item": "arrow", "type": "line", "position": {"from": {"item": "box", "port": "e"}, "to": {"item": "dot", "port": "w"}}},
+                        {
+                            "item": "arrow",
+                            "type": "line",
+                            "position": {"from": {"item": "box", "port": "e"}, "to": {"item": "dot", "port": "w"}},
+                        },
                         {"item": "shield", "position": {"x": 600, "y": 20, "w": 48, "h": 48}},
                         {"item": "logo", "position": {"x": 700, "y": 20, "w": 48, "h": 48}},
                         {"item": "map", "position": {"x": 10, "y": 300, "w": 640, "h": 360}},
                         {"item": "notes", "position": {"x": 700, "y": 300, "w": 400, "h": 200}},
                     ],
                 },
-                "grid": {"type": "grid", "structure": [{"item": "brief", "position": {"x": 0, "y": 0, "w": 12, "h": 4}}]},
+                "grid": {
+                    "type": "grid",
+                    "structure": [{"item": "brief", "position": {"x": 0, "y": 0, "w": 12, "h": 4}}],
+                },
             },
         },
     }
@@ -169,7 +182,10 @@ def test_a_line_is_placed_by_a_line_entry_and_only_a_line_is() -> None:
 
 def test_a_line_end_holds_to_a_block_of_its_own_layout() -> None:
     definition = _canvas()
-    definition["layout"]["layoutDefinitions"]["canvas"]["structure"][2]["position"]["to"] = {"item": "brief", "port": "n"}
+    definition["layout"]["layoutDefinitions"]["canvas"]["structure"][2]["position"]["to"] = {
+        "item": "brief",
+        "port": "n",
+    }
     assert "'brief' is no block of this layout" in _invalid(definition)
     bad_port = _canvas()
     bad_port["layout"]["layoutDefinitions"]["canvas"]["structure"][2]["position"]["to"] = {"item": "dot", "port": "ne"}
@@ -298,7 +314,9 @@ def test_deleting_the_last_visualization_is_refused_like_removing_it() -> None:
     lone["visualizations"] = {"box": lone["visualizations"]["box"]}
     lone["layout"]["tabs"]["items"].pop()
     lone["layout"]["layoutDefinitions"].pop("grid")
-    lone["layout"]["layoutDefinitions"]["canvas"]["structure"] = [{"item": "box", "position": {"x": 0, "y": 0, "w": 10, "h": 10}}]
+    lone["layout"]["layoutDefinitions"]["canvas"]["structure"] = [
+        {"item": "box", "position": {"x": 0, "y": 0, "w": 10, "h": 10}}
+    ]
     stored = validate_definition(lone)
     with pytest.raises(DefinitionError, match="keeps at least one widget"):
         apply_definition_operations(stored, [{"op": "delete", "path": "visualizations.box"}])

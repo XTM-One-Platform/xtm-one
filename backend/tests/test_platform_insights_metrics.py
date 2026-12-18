@@ -18,9 +18,7 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 @pytest.fixture
 def registry() -> CollectorRegistry:
     reg = CollectorRegistry()
-    resumes = Counter(
-        "xtmone_run_resumes_total", "Resumes", ["entry", "cause", "graceful", "version"], registry=reg
-    )
+    resumes = Counter("xtmone_run_resumes_total", "Resumes", ["entry", "cause", "graceful", "version"], registry=reg)
     resumes.labels(entry="assignment_run", cause="rollout", graceful="true", version="f474aac6").inc(3)
     resumes.labels(entry="background_task", cause="lease_lost", graceful="false", version="f474aac6").inc()
     orphaned = Counter("xtmone_tasks_orphaned_total", "Orphaned", ["version"], registry=reg)

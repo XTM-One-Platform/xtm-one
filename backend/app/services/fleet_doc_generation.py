@@ -1011,7 +1011,9 @@ def derived_prerequisites(context: dict[str, Any], notes: list[dict[str, Any]] |
     for key in providers:
         entry = PROVIDER_CATALOG.get(key)
         brand = str(entry.get("name") or key) if isinstance(entry, dict) else key
-        out.append({"check": f"integration:{key}", "label": f"{brand} connected"[:200], "fix_route": INTEGRATIONS_ROUTE})
+        out.append(
+            {"check": f"integration:{key}", "label": f"{brand} connected"[:200], "fix_route": INTEGRATIONS_ROUTE}
+        )
     off = sum(1 for a in context.get("automations") or [] if isinstance(a, dict) and not a.get("enabled"))
     manual = (
         [
@@ -1042,9 +1044,7 @@ def derived_prerequisites(context: dict[str, Any], notes: list[dict[str, Any]] |
     return out + manual
 
 
-def with_derived_parts(
-    parts: dict[str, Any], context: dict[str, Any], notes: list[dict[str, Any]]
-) -> dict[str, Any]:
+def with_derived_parts(parts: dict[str, Any], context: dict[str, Any], notes: list[dict[str, Any]]) -> dict[str, Any]:
     """*parts* with the triggers, steps, gates and prerequisites derived from the configuration where the model gave none.
 
     A section with a structured kind always draws its block (#9979): the page

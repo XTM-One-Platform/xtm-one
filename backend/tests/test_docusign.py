@@ -73,7 +73,7 @@ def _api(request: httpx.Request) -> httpx.Response:
                         "is_default": True,
                         "base_uri": "https://demo.docusign.net",
                     },
-                ]
+                ],
             },
         )
     if url == "https://account-d.docusign.com/oauth/token":
@@ -110,9 +110,7 @@ def _api(request: httpx.Request) -> httpx.Response:
             },
         )
     if url == f"{_BASE}/envelopes/env-1" and request.method == "PUT":
-        return httpx.Response(
-            200, json={"envelopeId": "env-1", "status": json.loads(request.content)["status"]}
-        )
+        return httpx.Response(200, json={"envelopeId": "env-1", "status": json.loads(request.content)["status"]})
     if url == f"{_BASE}/envelopes/env-1/recipients" and request.method == "GET":
         return httpx.Response(
             200,
@@ -166,9 +164,7 @@ def _api(request: httpx.Request) -> httpx.Response:
                 ]
             },
         )
-    return httpx.Response(
-        404, json={"errorCode": "NOT_FOUND", "message": f"no route for {request.method} {url}"}
-    )
+    return httpx.Response(404, json={"errorCode": "NOT_FOUND", "message": f"no route for {request.method} {url}"})
 
 
 # ---------------------------------------------------------------------------
@@ -210,9 +206,12 @@ def test_the_compound_credential_is_assembled_the_same_way_for_runs_and_the_test
     assert docusign.compound_credential("", {**jwt_extra, "integration_key": "ik"}, jwt_grant=True) == ""
     assert docusign.compound_credential(key, jwt_extra, jwt_grant=True) == ""
     assert docusign.compound_credential(key, {"integration_key": "ik"}, jwt_grant=True) == ""
-    assert docusign.parse_token(docusign.compound_credential(key, jwt_extra, jwt_grant=True, integration_key="cid"))[
-        "private_key"
-    ] == key
+    assert (
+        docusign.parse_token(docusign.compound_credential(key, jwt_extra, jwt_grant=True, integration_key="cid"))[
+            "private_key"
+        ]
+        == key
+    )
 
 
 def test_a_one_line_pem_key_gets_its_newlines_back():
@@ -225,9 +224,7 @@ def test_a_one_line_pem_key_gets_its_newlines_back():
 
 
 def test_the_oauth_token_request_sends_basic_auth_with_a_form_body():
-    kwargs = build_token_request(
-        "docusign", "ik", "secret", {"grant_type": "authorization_code", "code": "c"}
-    )
+    kwargs = build_token_request("docusign", "ik", "secret", {"grant_type": "authorization_code", "code": "c"})
     assert kwargs["data"] == {"grant_type": "authorization_code", "code": "c"}
     assert "json" not in kwargs
     assert kwargs["headers"]["Authorization"] == "Basic " + base64.b64encode(b"ik:secret").decode()
@@ -241,9 +238,7 @@ async def test_the_jwt_grant_signs_an_assertion_and_caches_the_token():
         serialization.PrivateFormat.TraditionalOpenSSL,
         serialization.NoEncryption(),
     ).decode()
-    public = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
+    public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     with fake_api(_api) as sent:
         token, err = await docusign.jwt_grant_token("demo", "ik", "uid", pem)
         again, _ = await docusign.jwt_grant_token("demo", "ik", "uid", pem)
@@ -251,9 +246,7 @@ async def test_the_jwt_grant_signs_an_assertion_and_caches_the_token():
     (grant,) = sent  # the second call came from the cache
     form = parse_qs(grant.content.decode())
     assert form["grant_type"] == ["urn:ietf:params:oauth:grant-type:jwt-bearer"]
-    claims = jwt.decode(
-        form["assertion"][0], public, algorithms=["RS256"], audience="account-d.docusign.com"
-    )
+    claims = jwt.decode(form["assertion"][0], public, algorithms=["RS256"], audience="account-d.docusign.com")
     assert (claims["iss"], claims["sub"], claims["scope"]) == ("ik", "uid", "signature impersonation")
     assert claims["exp"] - claims["iat"] == 3600
 
@@ -648,17 +641,85 @@ async def test_listing_filters_by_status_and_date_newest_first():
 
 
 @pytest.mark.asyncio
-async def test_listing_reaches_the_envelopes_shared_with_the_user() -> None:
+async def test_user_filter_takes_the_documented_values_only() -> None:
     executor = _executor()
     with fake_api(_api) as sent:
-        result = await call(executor, "list_docusign_envelopes", status="completed", user_filter="Shared_With_Me")
-        bad = await call(executor, "list_docusign_envelopes", user_filter="everyone")
+        result = await call(executor, "list_docusign_envelopes", status="completed", user_filter="Sender")
+        old = await call(executor, "list_docusign_envelopes", user_filter="shared_with_me")
     assert "Envelope env-1 - NDA - status: completed" in result.content
-    assert bad.content == "Error: user_filter must be one of all, owned_by_me, sent_by_me, shared_with_me."
+    assert old.content == "Error: user_filter must be one of recipient, recipient_only, sender."
     listings = [r for r in sent if r.url.path.endswith("/envelopes")]
     assert len(listings) == 1
-    assert listings[0].url.params["user_filter"] == "shared_with_me"
+    assert listings[0].url.params["user_filter"] == "sender"
     assert listings[0].url.params["status"] == "completed"
+
+
+_COLLEAGUE = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+def _api_with_users(request: httpx.Request) -> httpx.Response:
+    if str(request.url).split("?")[0] == f"{_BASE}/users":
+        email = request.url.params.get("email")
+        users = [{"userId": _COLLEAGUE, "email": email}] if email == "lea@example.com" else []
+        return httpx.Response(200, json={"users": users})
+    return _api(request)
+
+
+@pytest.mark.asyncio
+async def test_sent_by_a_user_id_lists_that_users_envelopes() -> None:
+    with fake_api(_api) as sent:
+        result = await call(_executor(), "list_docusign_envelopes", sent_by=_COLLEAGUE)
+    assert "Envelope env-1" in result.content
+    listing = next(r for r in sent if r.url.path.endswith("/envelopes"))
+    assert listing.url.params["user_id"] == _COLLEAGUE
+    assert "user_filter" not in listing.url.params
+
+
+@pytest.mark.asyncio
+async def test_sent_by_an_email_resolves_the_account_user() -> None:
+    executor = _executor()
+    with fake_api(_api_with_users) as sent:
+        result = await call(executor, "list_docusign_envelopes", sent_by="lea@example.com")
+        unknown = await call(executor, "list_docusign_envelopes", sent_by="nobody@example.com")
+        bad = await call(executor, "list_docusign_envelopes", sent_by="Lea")
+    assert "Envelope env-1" in result.content
+    assert unknown.content == "Error: no user of this DocuSign account has the email nobody@example.com."
+    assert bad.content == "Error: sent_by must be an account user id (GUID) or an email."
+    lookup = next(r for r in sent if r.url.path.endswith("/users"))
+    assert lookup.url.params["email"] == "lea@example.com"
+    listings = [r for r in sent if r.url.path.endswith("/envelopes")]
+    assert len(listings) == 1
+    assert listings[0].url.params["user_id"] == _COLLEAGUE
+
+
+@pytest.mark.asyncio
+async def test_folder_ids_scope_the_listing() -> None:
+    executor = _executor()
+    with fake_api(_api) as sent:
+        await call(executor, "list_docusign_envelopes", folder_ids=" sentitems , inbox ")
+        bad = await call(executor, "list_docusign_envelopes", folder_ids="a/b")
+    assert bad.content == "Error: folder_ids must be folder ids separated by commas."
+    listings = [r for r in sent if r.url.path.endswith("/envelopes")]
+    assert len(listings) == 1
+    assert listings[0].url.params["folder_ids"] == "sentitems,inbox"
+
+
+@pytest.mark.asyncio
+async def test_a_docusign_refusal_keeps_its_error_text() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        if str(request.url).split("?")[0] == f"{_BASE}/envelopes":
+            return httpx.Response(
+                400,
+                json={
+                    "errorCode": "INVALID_REQUEST_PARAMETER",
+                    "message": "Invalid value for query string parameter 'user_id'",
+                },
+            )
+        return _api(request)
+
+    with fake_api(refuse):
+        result = await call(_executor(), "list_docusign_envelopes", sent_by=_COLLEAGUE)
+    assert "Invalid value for query string parameter 'user_id'" in result.content
 
 
 @pytest.mark.asyncio

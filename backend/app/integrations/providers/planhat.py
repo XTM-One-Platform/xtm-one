@@ -48,14 +48,10 @@ _BASE_URL = "https://api.planhat.com"
 # Placeholder values LLM agents pass when they never resolved a real _id.
 # Sending them to Planhat wastes a round-trip on a guaranteed 400/404
 # (a 600s assignment budget burned on failing lookups).
-_INVALID_ID_PLACEHOLDERS = frozenset(
-    {"n/a", "na", "none", "null", "unknown", "undefined", "-"}
-)
+_INVALID_ID_PLACEHOLDERS = frozenset({"n/a", "na", "none", "null", "unknown", "undefined", "-"})
 
 
-def _validate_planhat_id(
-    raw_id: Any, entity: str, lookup_hint: str, tool: str
-) -> tuple[str, str | None]:
+def _validate_planhat_id(raw_id: Any, entity: str, lookup_hint: str, tool: str) -> tuple[str, str | None]:
     """Normalize an agent-supplied Planhat ``_id`` and fail fast on placeholders.
 
     Returns ``(normalized_id, None)`` when the ID is usable, or
@@ -192,7 +188,9 @@ def _fmt_conversation(c: dict) -> str:
     snippet = (c.get("snippet") or c.get("description") or "")[:200]
     sentiment = c.get("sentiment", "")
     sent_tag = f" [{sentiment}]" if sentiment else ""
-    return f"[{c.get('type', '?')}] {date} — {subj}{': ' + snippet if snippet else ''}{sent_tag} | ID: {c.get('_id', '')}"
+    return (
+        f"[{c.get('type', '?')}] {date} — {subj}{': ' + snippet if snippet else ''}{sent_tag} | ID: {c.get('_id', '')}"
+    )
 
 
 def _fmt_task(t: dict) -> str:
@@ -270,10 +268,7 @@ def _fmt_conversation_detail(c: dict) -> str:
     body = c.get("description") or c.get("snippet") or ""
     users = c.get("users") or []
     names = [
-        str(u.get("name") or u.get("email") or u.get("id") or "")
-        if isinstance(u, dict)
-        else str(u)
-        for u in users
+        str(u.get("name") or u.get("email") or u.get("id") or "") if isinstance(u, dict) else str(u) for u in users
     ]
     return (
         f"Subject: {c.get('subject', '')}\n"
@@ -342,9 +337,7 @@ def _pick(entity: dict, key: str) -> Any:
     return entity.get(key)
 
 
-def _fmt_record(
-    entity: Any, show: tuple[_Show, ...], *, detail: bool, extra: str = ""
-) -> str:
+def _fmt_record(entity: Any, show: tuple[_Show, ...], *, detail: bool, extra: str = "") -> str:
     """A one-line (list) or multi-line (detail) view of a Planhat record."""
     if not isinstance(entity, dict):
         return str(entity)
@@ -456,10 +449,7 @@ class _Resource:
 
 def _deal_needs_a_key(payload: dict[str, Any]) -> str | None:
     if not any(payload.get(k) for k in ("name", "externalId", "sourceId")):
-        return (
-            "Error: a Planhat deal needs a name, an external_id or a source_id "
-            "besides its company_id."
-        )
+        return "Error: a Planhat deal needs a name, an external_id or a source_id besides its company_id."
     return None
 
 
@@ -501,18 +491,14 @@ _RESOURCES: tuple[_Resource, ...] = (
             ("Source ID", "sourceId", "t"),
             ("Comment", "comment", "t"),
         ),
-        list_desc=(
-            "List deals with name, stage, owner, MRR/ARR and close date. "
-            "Filter by company."
-        ),
+        list_desc=("List deals with name, stage, owner, MRR/ARR and close date. Filter by company."),
         get_desc=(
             "Get one deal by ID (or 'extid-EXTERNAL_ID' / 'srcid-SOURCE_ID'): "
             "stage, owner, amounts, dates calculated from its line items, number "
             "of line items, company and custom fields."
         ),
         create_desc=(
-            "Create a deal for a company. Requires the company ID plus a name, "
-            "an external ID or a source ID."
+            "Create a deal for a company. Requires the company ID plus a name, an external ID or a source ID."
         ),
         update_fields=(
             "name, stage, ownerId, closeDate, comment, custom fields. The start "
@@ -656,10 +642,7 @@ _RESOURCES: tuple[_Resource, ...] = (
             ("External ID", "externalId", "t"),
             ("Source ID", "sourceId", "t"),
         ),
-        list_desc=(
-            "List the products of the Product Catalog with name, type, default "
-            "MRR or value and currency."
-        ),
+        list_desc=("List the products of the Product Catalog with name, type, default MRR or value and currency."),
         get_desc=(
             "Get one product by ID (or 'extid-EXTERNAL_ID' / "
             "'srcid-SOURCE_ID'): name, type, default pricing and custom fields."
@@ -715,17 +698,13 @@ _RESOURCES: tuple[_Resource, ...] = (
         ),
         detail_extra=_fmt_invoice_lines,
         list_desc=(
-            "List invoices with number, status, total, currency, invoice, due "
-            "and paid dates. Filter by company."
+            "List invoices with number, status, total, currency, invoice, due and paid dates. Filter by company."
         ),
         get_desc=(
             "Get one invoice by ID: total, status, dates, paid date, invoice "
             "lines (product, amount, period) and custom fields."
         ),
-        create_desc=(
-            "Create an invoice for a company with its dates (YYYY-MM-DD), "
-            "currency, total and invoice lines."
-        ),
+        create_desc=("Create an invoice for a company with its dates (YYYY-MM-DD), currency, total and invoice lines."),
         update_fields="status, paidDate, amountTotal, dueDate, custom fields (dates are days since 1970-01-01)",
         update_example='{"status": "paid", "paidDate": 20800}',
         create=(
@@ -774,10 +753,7 @@ _RESOURCES: tuple[_Resource, ...] = (
             ("External ID", "externalId", "t"),
             ("Source ID", "sourceId", "t"),
         ),
-        list_desc=(
-            "List one-off sales (non-recurring revenue) with value, currency, "
-            "date, product and company."
-        ),
+        list_desc=("List one-off sales (non-recurring revenue) with value, currency, date, product and company."),
         get_desc="Get one sale by ID: value, currency, date, product, company and custom fields.",
         create_desc="Create a one-off sale for a company: value, currency, date and product.",
         update_fields="value, _currency, salesDate, product, custom fields",
@@ -823,10 +799,7 @@ _RESOURCES: tuple[_Resource, ...] = (
             ("Products", "products", "l"),
             ("Comment", "comment", "t"),
         ),
-        list_desc=(
-            "List churn records with churn date, reasons, value, currency and "
-            "comment. Filter by company."
-        ),
+        list_desc=("List churn records with churn date, reasons, value, currency and comment. Filter by company."),
         get_desc="Get one churn record by ID: date, reasons, value, products, comment and custom fields.",
         create_desc="Log a churn record for a company: date, reasons, value, currency and comment.",
         update_fields="churnDate, reasons, value, currency, comment, custom fields",
@@ -979,13 +952,9 @@ _RESOURCES: tuple[_Resource, ...] = (
             "List product issues (bugs, feature requests, e.g. from Jira) with "
             "title, status, priority and linked companies. Filter by company."
         ),
-        get_desc=(
-            "Get one issue by ID: title, description, status, linked companies, "
-            "end users and conversations."
-        ),
+        get_desc=("Get one issue by ID: title, description, status, linked companies, end users and conversations."),
         create_desc=(
-            "Create an issue and link it to companies and end users. Requires a "
-            "title; company IDs are recommended."
+            "Create an issue and link it to companies and end users. Requires a title; company IDs are recommended."
         ),
         update_fields="title, description, status, priority, companyIds, enduserIds, custom fields",
         update_example='{"status": "Closed", "companyIds": ["61006bc89a3e0b702ed8ea49"]}',
@@ -1026,8 +995,7 @@ _RESOURCES: tuple[_Resource, ...] = (
             ("Source ID", "sourceId", "t"),
         ),
         list_desc=(
-            "List projects (e.g. onboarding, implementation) with name, company, "
-            "dates and MRR. Filter by company."
+            "List projects (e.g. onboarding, implementation) with name, company, dates and MRR. Filter by company."
         ),
         get_desc="Get one project by ID: name, company, dates, revenue and custom fields.",
         create_desc="Create a project for a company: name, start and end dates.",
@@ -1067,10 +1035,7 @@ _RESOURCES: tuple[_Resource, ...] = (
             ("External ID", "externalId", "t"),
             ("Source ID", "sourceId", "t"),
         ),
-        list_desc=(
-            "List customer objectives (success plan goals) with name, health "
-            "and company. Filter by company."
-        ),
+        list_desc=("List customer objectives (success plan goals) with name, health and company. Filter by company."),
         get_desc="Get one objective by ID: name, health, company and custom fields.",
         create_desc="Create an objective (success plan goal) for a company.",
         update_fields="name, health, custom fields",
@@ -1205,14 +1170,10 @@ _RESOURCES: tuple[_Resource, ...] = (
             ("Approval Date", "dateOfApproval", "d"),
             ("Entries", "timeEntries", "l"),
         ),
-        list_desc=(
-            "List timesheets with assignee, period and status "
-            "(submitted, approved, returned)."
-        ),
+        list_desc=("List timesheets with assignee, period and status (submitted, approved, returned)."),
         get_desc="Get one timesheet by ID with its period, status and time entry IDs.",
         create_desc=(
-            "Create a timesheet for a user over a period, from existing time "
-            "entries. It starts as submitted."
+            "Create a timesheet for a user over a period, from existing time entries. It starts as submitted."
         ),
         update_fields="status (submitted, approved, returned), dateFrom, dateTo, timeEntries (dates are days since 1970-01-01)",
         update_example='{"status": "approved"}',
@@ -1254,9 +1215,7 @@ _RESOURCES: tuple[_Resource, ...] = (
             "nickname, roles and active status. Use it to turn owner IDs into names."
         ),
         get_desc="Get one team member by ID: name, email, roles, teams and managers.",
-        create_desc=(
-            "Create a team member. Requires first name, last name, nickname and email."
-        ),
+        create_desc=("Create a team member. Requires first name, last name, nickname and email."),
         update_fields="firstName, lastName, nickName, roles, inactive",
         update_example='{"inactive": true}',
         create=(
@@ -1356,8 +1315,7 @@ _RESOURCES: tuple[_Resource, ...] = (
             "fixed period, renewal status, company and custom fields."
         ),
         create_desc=(
-            "Create a license (subscription) for a company: product, MRR or "
-            "value, from and to dates, fixed period."
+            "Create a license (subscription) for a company: product, MRR or value, from and to dates, fixed period."
         ),
         update_fields="product, mrr, value, fromDate, toDate, renewalStatus, custom fields",
         update_example='{"toDate": "2027-07-27", "renewalStatus": "renewed"}',
@@ -1605,9 +1563,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
                 for arg, key, _ in res.local_filters
                 if isinstance(kwargs.get(arg), str) and kwargs[arg].strip()
             }
-            params: dict[str, str] = {
-                "limit": str(min(max(count * 10, 200), res.max_count) if local else count)
-            }
+            params: dict[str, str] = {"limit": str(min(max(count * 10, 200), res.max_count) if local else count)}
             if res.sort:
                 params["sort"] = res.sort
             company_id = kwargs.get("company_id")
@@ -1636,8 +1592,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
                 items = [
                     it
                     for it in items
-                    if isinstance(it, dict)
-                    and all(str(it.get(k) or "").lower() == v for k, v in local.items())
+                    if isinstance(it, dict) and all(str(it.get(k) or "").lower() == v for k, v in local.items())
                 ][:count]
             return format_entity_list(
                 items,
@@ -1830,9 +1785,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         tools.append(
             ToolDefinition(
                 name=name,
-                description=(
-                    f"Update a {res.text}'s fields via a JSON object: {res.update_fields}."
-                ),
+                description=(f"Update a {res.text}'s fields via a JSON object: {res.update_fields}."),
                 input_schema={
                     "type": "object",
                     "properties": {
@@ -1899,9 +1852,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         count: int = 100,
     ) -> str:
         """Read the time-series values (usage, telemetry) of a company."""
-        company, id_error = _validate_planhat_id(
-            company_id, "company", _PH_COMPANY_HINT, "get_planhat_metrics"
-        )
+        company, id_error = _validate_planhat_id(company_id, "company", _PH_COMPANY_HINT, "get_planhat_metrics")
         if id_error:
             return id_error
         params: dict[str, str] = {"cId": company, "limit": str(max(1, min(int(count), 5000)))}
@@ -1946,9 +1897,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         source_id: str = "",
     ) -> str:
         """Create a support ticket through Planhat's ticket bulk upsert."""
-        company, id_error = _validate_planhat_id(
-            company_id, "company", _PH_COMPANY_HINT, "create_planhat_ticket"
-        )
+        company, id_error = _validate_planhat_id(company_id, "company", _PH_COMPANY_HINT, "create_planhat_ticket")
         if id_error:
             return id_error
         if not isinstance(email, str) or not email.strip():
@@ -1962,9 +1911,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
             "source": source.strip() if isinstance(source, str) and source.strip() else "XTM One",
             # Planhat matches a ticket on its source id: a new one each time.
             "sourceId": (
-                source_id.strip()
-                if isinstance(source_id, str) and source_id.strip()
-                else f"xtm-one-{uuid4().hex}"
+                source_id.strip() if isinstance(source_id, str) and source_id.strip() else f"xtm-one-{uuid4().hex}"
             ),
         }
         for key, value in (("description", description), ("status", status), ("severity", severity)):
@@ -1992,9 +1939,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
 
     async def update_planhat_ticket(ticket_id: str, data_json: str) -> str:
         """Update a ticket through Planhat's ticket bulk upsert, matched on its _id."""
-        ticket, id_error = _validate_planhat_id(
-            ticket_id, "ticket", "list_planhat_tickets", "update_planhat_ticket"
-        )
+        ticket, id_error = _validate_planhat_id(ticket_id, "ticket", "list_planhat_tickets", "update_planhat_ticket")
         if id_error:
             return id_error
         data, err = _load_json(data_json, "data_json", dict)
@@ -2053,7 +1998,10 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         if route is None:
             return f"Error: model must be one of {', '.join(sorted(_DELETE_MODELS))}."
         record, id_error = _validate_planhat_id(
-            record_id, model.strip().lower().replace("_", " "), "the matching list_planhat_* tool", "delete_planhat_record"
+            record_id,
+            model.strip().lower().replace("_", " "),
+            "the matching list_planhat_* tool",
+            "delete_planhat_record",
         )
         if id_error:
             return id_error
@@ -2266,9 +2214,7 @@ _METRIC_LINE: tuple[_Show, ...] = (
 )
 
 
-def _only(
-    handler: Callable[..., Any], known: set[str]
-) -> Callable[..., Any]:
+def _only(handler: Callable[..., Any], known: set[str]) -> Callable[..., Any]:
     """Drop the arguments a tool does not declare (a model sometimes invents one)."""
 
     async def call(**kwargs: Any) -> Any:
@@ -2280,9 +2226,7 @@ def _only(
 # ── Tool builder ──────────────────────────────────────────────────────────
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
     # ── Company tools ─────────────────────────────────────────────────────
@@ -2327,9 +2271,7 @@ def build_tools(
                 return err
             return _fmt_company_detail(resp.json())
 
-    async def search_planhat_companies(
-        query: str, count: int = 15, **_kwargs: Any
-    ) -> str:
+    async def search_planhat_companies(query: str, count: int = 15, **_kwargs: Any) -> str:
         """Search companies by name. Uses the lean list endpoint for efficient lookup."""
         async with egress_client(timeout=30) as client:
             resp, err = await safe_request(
@@ -2521,13 +2463,9 @@ def build_tools(
             )
             if err:
                 return err
-            return format_entity_list(
-                resp.json(), _fmt_conversation, noun="conversation"
-            )
+            return format_entity_list(resp.json(), _fmt_conversation, noun="conversation")
 
-    async def create_planhat_note(
-        company_id: str, description: str, subject: str = "", note_type: str = "note"
-    ) -> str:
+    async def create_planhat_note(company_id: str, description: str, subject: str = "", note_type: str = "note") -> str:
         """Create a conversation/note for a company. Type can be 'note' or a custom touch type."""
         payload: dict[str, Any] = {
             "companyId": company_id,
@@ -2577,9 +2515,7 @@ def build_tools(
                 return err
             return format_entity_list(resp.json(), _fmt_task, noun="task")
 
-    async def list_all_planhat_tasks(
-        include_done: bool = False, count: int = 500
-    ) -> str:
+    async def list_all_planhat_tasks(include_done: bool = False, count: int = 500) -> str:
         """Fetch ALL Planhat tasks across all companies in a single call.
 
         Use this instead of calling ``list_planhat_tasks`` per company — that
@@ -2641,9 +2577,7 @@ def build_tools(
             header = f"{company} ({len(ctasks)} task{'s' if len(ctasks) != 1 else ''}):"
             # Re-inject the resolved company label so _fmt_task never renders
             # "Company: ?" for tasks that only carry a companyId.
-            body = "\n".join(
-                f"  {_fmt_task({**t, 'companyName': company})}" for t in ctasks
-            )
+            body = "\n".join(f"  {_fmt_task({**t, 'companyName': company})}" for t in ctasks)
             sections.append(f"{header}\n{body}")
 
         label = "open" if not include_done else "total"
@@ -2833,9 +2767,7 @@ def build_tools(
 
     # ── Ticket tools ──────────────────────────────────────────────────────
 
-    async def list_planhat_tickets(
-        company_id: str = "", status: str = "", count: int = 20
-    ) -> str:
+    async def list_planhat_tickets(company_id: str = "", status: str = "", count: int = 20) -> str:
         """List support tickets. Optionally filter by company and/or status.
 
         The /tickets endpoint ignores a ``status`` query parameter, so the
@@ -2860,11 +2792,7 @@ def build_tools(
                 return err
             tickets = resp.json()
             if wanted and isinstance(tickets, list):
-                tickets = [
-                    t
-                    for t in tickets
-                    if isinstance(t, dict) and _ticket_matches_status(t, wanted)
-                ][:count]
+                tickets = [t for t in tickets if isinstance(t, dict) and _ticket_matches_status(t, wanted)][:count]
             return format_entity_list(tickets, _fmt_ticket, noun="ticket")
 
     async def get_planhat_ticket(ticket_id: str) -> str:

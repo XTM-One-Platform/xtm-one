@@ -163,11 +163,19 @@ def _skip_without_chromium(exc: Exception) -> None:
 async def _record(start_url: str, workdir: str, steps: list[dict]) -> capture.CaptureResult:
     script = spec.parse_take_script(
         spec.validate_take_script(
-            {"viewport": {"width": 1600, "height": 900}, "pixel_ratio": 1, "settle_ms": 0, "end_hold_ms": 300, "steps": steps}
+            {
+                "viewport": {"width": 1600, "height": 900},
+                "pixel_ratio": 1,
+                "settle_ms": 0,
+                "end_hold_ms": 300,
+                "steps": steps,
+            }
         )
     )
     try:
-        return await capture.record_take(script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60)
+        return await capture.record_take(
+            script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), max_seconds=60
+        )
     except Exception as exc:
         _skip_without_chromium(exc)
         raise
@@ -180,7 +188,9 @@ def _step(result: capture.CaptureResult, index: int) -> dict:
 async def test_a_wait_after_a_tab_click_holds_until_its_progress_bar_cleared(site):
     with tempfile.TemporaryDirectory() as workdir:
         result = await _record(
-            f"{site}/entity", workdir, [{"action": "click", "role": "tab", "name": "Knowledge"}, {"action": "wait", "seconds": 2}]
+            f"{site}/entity",
+            workdir,
+            [{"action": "click", "role": "tab", "name": "Knowledge"}, {"action": "wait", "seconds": 2}],
         )
     click, wait = _step(result, 0), _step(result, 1)
     assert click.get("tab") is True and click["url"] == click["url_before"]
@@ -200,9 +210,14 @@ async def test_a_wait_after_a_tab_click_holds_until_its_progress_bar_cleared(sit
     # Held at least until the page stood still, and released within a few reads of the first instant it could be judged
     # settled: the read that saw the bar gone, or the still time after the clear, whichever came later.
     ready = max(observed, settled["at"] + page_settle.STILL_SECONDS)
-    assert settled["at"] + page_settle.STILL_SECONDS - 0.05 <= wait["t1"] <= ready + 4 * page_settle.SAMPLE_SECONDS, (wait, span)
+    assert settled["at"] + page_settle.STILL_SECONDS - 0.05 <= wait["t1"] <= ready + 4 * page_settle.SAMPLE_SECONDS, (
+        wait,
+        span,
+    )
     assert page_settle.loading_hold(wait) is None
-    assert "until settled: settled at" in page_settle.settled_words(settled) and "past its 2 s" in page_settle.settled_words(settled)
+    assert "until settled: settled at" in page_settle.settled_words(
+        settled
+    ) and "past its 2 s" in page_settle.settled_words(settled)
 
 
 async def test_a_wait_with_until_settled_off_ends_on_its_seconds_and_is_flagged(site):
@@ -210,7 +225,10 @@ async def test_a_wait_with_until_settled_off_ends_on_its_seconds_and_is_flagged(
         result = await _record(
             f"{site}/entity",
             workdir,
-            [{"action": "click", "role": "tab", "name": "Knowledge"}, {"action": "wait", "seconds": 2, "until_settled": False}],
+            [
+                {"action": "click", "role": "tab", "name": "Knowledge"},
+                {"action": "wait", "seconds": 2, "until_settled": False},
+            ],
         )
     wait = _step(result, 1)
     assert "until_settled" not in wait and 1.9 <= wait["t1"] - wait["t0"] <= 2.4, wait
@@ -253,14 +271,22 @@ async def test_a_canvas_repainting_is_settled_once_its_pixels_stop_changing(
     elif paint_fps is not None:
         monkeypatch.setattr(capture._Screencast, "_on_frame", _painting_at(paint_fps))
     with tempfile.TemporaryDirectory() as workdir:
-        result = await _record(f"{site}/entity", workdir, [{"action": "click", "role": "tab", "name": "Graph"}, {"action": "wait", "seconds": 1}])
+        result = await _record(
+            f"{site}/entity",
+            workdir,
+            [{"action": "click", "role": "tab", "name": "Graph"}, {"action": "wait", "seconds": 1}],
+        )
     click, wait = _step(result, 0), _step(result, 1)
     stopped = click["ta"] + MOVE_MS / 1000
     settled = wait["settled"]
     # Never settled while it moved; settled within a paint of it stopping, though it is still drawn on every frame. The
     # click lands its delay after ``ta``, and a frame is stamped once composited.
     late = 0.6 if paint_fps is None else 1.0 / paint_fps + 0.6
-    assert settled["at"] is not None and stopped - 0.25 <= settled["at"] <= stopped + late, (settled, click["ta"], paint_fps)
+    assert settled["at"] is not None and stopped - 0.25 <= settled["at"] <= stopped + late, (
+        settled,
+        click["ta"],
+        paint_fps,
+    )
     assert wait["t1"] >= settled["at"] + page_settle.STILL_SECONDS - 0.05
     assert wait["t1"] - wait["t0"] < 1 + page_settle.TIMEOUT_SECONDS
     assert page_settle.loading_hold(wait) is None, wait
@@ -312,7 +338,11 @@ async def test_a_pause_on_a_panel_still_loading_is_flagged_in_the_take_s_answer(
     monkeypatch.setattr(tool, "async_session", session)
     _definitions, executor = tool.build_video_studio_tools(None, str(user_id))
     answer = await executor.execute_tool(
-        ToolCall(id="c1", name="get_video_recording", arguments={"recording_id": str(take.id), "include_contact_sheet": False})
+        ToolCall(
+            id="c1",
+            name="get_video_recording",
+            arguments={"recording_id": str(take.id), "include_contact_sheet": False},
+        )
     )
     assert f"Holds on a loading page: step 1 (pause) holds on a loading page for {bar.seconds:.1f} s" in answer.content
     assert f"step 3 (pause) holds on a loading page for {empty.seconds:.1f} s" in answer.content
@@ -325,7 +355,10 @@ async def test_a_wait_holds_until_a_css_spinner_stops_moving(site):
         result = await _record(
             f"{site}/spinner",
             workdir,
-            [{"action": "click", "role": "button", "name": "Load"}, {"action": "wait", "seconds": 1, "until_settled": True}],
+            [
+                {"action": "click", "role": "button", "name": "Load"},
+                {"action": "wait", "seconds": 1, "until_settled": True},
+            ],
         )
     click, wait = _step(result, 0), _step(result, 1)
     settled = wait["settled"]

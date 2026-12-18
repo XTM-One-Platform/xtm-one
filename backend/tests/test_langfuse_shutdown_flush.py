@@ -130,9 +130,7 @@ def test_app_lifespan_shutdown_flushes_langfuse():
     # call lives after the yield (not that the *first* one does) so a future
     # startup-phase flush before the yield cannot mask the shutdown flush
     # this test pins.
-    yield_lines = [
-        sub.lineno for sub in ast.walk(lifespan) if isinstance(sub, ast.Yield)
-    ]
+    yield_lines = [sub.lineno for sub in ast.walk(lifespan) if isinstance(sub, ast.Yield)]
     assert yield_lines, "lifespan must contain a yield statement"
     yield_line = min(yield_lines)
     assert any(line > yield_line for line in flush_lines), (
@@ -170,8 +168,7 @@ def test_worker_shutdown_drains_tracing_dispatcher():
     # cannot keep the call but move it after the executor teardown.
     executor_lines = _call_lines(shutdown, "shutdown_default_executor")
     assert executor_lines, (
-        "worker shutdown hook must call shutdown_default_executor() "
-        "(expected by the ordering assertion below)"
+        "worker shutdown hook must call shutdown_default_executor() (expected by the ordering assertion below)"
     )
     assert max(dispatcher_lines) < min(executor_lines), (
         "shutdown_tracing_dispatcher() must run BEFORE "

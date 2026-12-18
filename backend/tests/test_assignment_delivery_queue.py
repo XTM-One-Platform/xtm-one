@@ -225,16 +225,12 @@ def test_awaiting_human_holds_the_queue_by_default(monkeypatch):
     releasing the queue past it would reintroduce the parallel-run race the
     overlap guard exists to prevent. What changed is that the hold is now
     bounded and visible instead of a silent, unbounded loss of intake."""
-    monkeypatch.setattr(
-        ae.settings, "assignment_queue_hold_on_awaiting_human", True
-    )
+    monkeypatch.setattr(ae.settings, "assignment_queue_hold_on_awaiting_human", True)
     assert "awaiting_human" in ae._queue_blocking_statuses()
 
 
 def test_awaiting_human_hold_is_configurable(monkeypatch):
-    monkeypatch.setattr(
-        ae.settings, "assignment_queue_hold_on_awaiting_human", False
-    )
+    monkeypatch.setattr(ae.settings, "assignment_queue_hold_on_awaiting_human", False)
     blocking = ae._queue_blocking_statuses()
     assert "awaiting_human" not in blocking
     # Every other active status still holds — only the HITL pause is released.
@@ -313,9 +309,7 @@ async def test_queues_behind_an_existing_backlog_even_when_idle(monkeypatch):
     _patch_queue_state(monkeypatch, busy=False, depth=3)
     session = _FakeSession()
 
-    result = await ae.trigger_or_queue_assignment(
-        assignment=assignment, agent=agent, db=session
-    )
+    result = await ae.trigger_or_queue_assignment(assignment=assignment, agent=agent, db=session)
 
     assert result.status == "queued"
     assert result.queue_depth == 4
@@ -595,7 +589,6 @@ async def test_a_platform_event_delivery_queues_behind_a_resuming_run(monkeypatc
     assert session.added[0].status == ae.QUEUED_RUN_STATUS
 
 
-
 def _patch_skip_probes(monkeypatch, *, queued: bool) -> list[str]:
     probes: list[str] = []
 
@@ -721,9 +714,7 @@ async def test_decision_is_made_under_the_advisory_lock(monkeypatch):
     monkeypatch.setattr(ae, "_slot_usage", _slots)
     monkeypatch.setattr(ae, "count_queued_runs", _count)
 
-    await ae.trigger_or_queue_assignment(
-        assignment=assignment, agent=agent, db=session
-    )
+    await ae.trigger_or_queue_assignment(assignment=assignment, agent=agent, db=session)
 
     assert locks_at_probe == [1]
 
@@ -745,9 +736,7 @@ async def test_full_queue_rejects_with_retry_after(monkeypatch):
     _patch_queue_state(monkeypatch, busy=True, depth=5)
     session = _FakeSession()
 
-    result = await ae.trigger_or_queue_assignment(
-        assignment=assignment, agent=agent, db=session
-    )
+    result = await ae.trigger_or_queue_assignment(assignment=assignment, agent=agent, db=session)
 
     assert result.status == "queue_full"
     assert result.run_id is None
@@ -765,15 +754,11 @@ async def test_full_queue_drop_newest_creates_nothing(monkeypatch):
     assignment = _build_assignment(agent.id)
     _patch_engine(monkeypatch)
     monkeypatch.setattr(ae.settings, "assignment_queue_max_depth", 2)
-    monkeypatch.setattr(
-        ae.settings, "assignment_queue_overflow_policy", "drop_newest"
-    )
+    monkeypatch.setattr(ae.settings, "assignment_queue_overflow_policy", "drop_newest")
     _patch_queue_state(monkeypatch, busy=True, depth=2)
     session = _FakeSession()
 
-    result = await ae.trigger_or_queue_assignment(
-        assignment=assignment, agent=agent, db=session
-    )
+    result = await ae.trigger_or_queue_assignment(assignment=assignment, agent=agent, db=session)
 
     assert result.status == "dropped"
     assert result.run_id is None
@@ -788,9 +773,7 @@ async def test_full_queue_drop_oldest_evicts_the_head(monkeypatch, caplog):
     assignment = _build_assignment(agent.id)
     _patch_engine(monkeypatch)
     monkeypatch.setattr(ae.settings, "assignment_queue_max_depth", 2)
-    monkeypatch.setattr(
-        ae.settings, "assignment_queue_overflow_policy", "drop_oldest"
-    )
+    monkeypatch.setattr(ae.settings, "assignment_queue_overflow_policy", "drop_oldest")
 
     oldest = _build_queued_run(assignment.id)
     depths = iter([2, 1])
@@ -805,9 +788,7 @@ async def test_full_queue_drop_oldest_evicts_the_head(monkeypatch, caplog):
     session = _FakeSession(results=[oldest])
 
     with caplog.at_level("WARNING"):
-        result = await ae.trigger_or_queue_assignment(
-            assignment=assignment, agent=agent, db=session
-        )
+        result = await ae.trigger_or_queue_assignment(assignment=assignment, agent=agent, db=session)
 
     assert result.status == "queued"
     assert result.dropped_run_id == str(oldest.id)
@@ -1212,9 +1193,7 @@ def _state_rows(assignment_id, *, depth, unordered, free_keys, active, awaiting_
 @pytest.mark.asyncio
 async def test_a_queue_counts_as_startable_its_unordered_runs_and_its_free_keys():
     assignment_id = uuid.uuid4()
-    session = _FakeSession(
-        results=_state_rows(assignment_id, depth=12, unordered=2, free_keys=3, active=4)
-    )
+    session = _FakeSession(results=_state_rows(assignment_id, depth=12, unordered=2, free_keys=3, active=4))
 
     (state,) = await ae._load_queue_states(session, only_integration_events=False)
 
@@ -1334,15 +1313,11 @@ async def test_endpoint_reports_a_queued_delivery_with_its_run_id(monkeypatch):
     queued_run_id = str(uuid.uuid4())
 
     async def _queue(**_kwargs):
-        return ae.QueuedTriggerResult(
-            status="queued", run_id=queued_run_id, queue_depth=3
-        )
+        return ae.QueuedTriggerResult(status="queued", run_id=queued_run_id, queue_depth=3)
 
     monkeypatch.setattr(webhooks, "trigger_or_queue_assignment", _queue)
 
-    response = await webhooks.receive_direct_assignment_webhook(
-        str(assignment.id), _WebhookRequest()
-    )
+    response = await webhooks.receive_direct_assignment_webhook(str(assignment.id), _WebhookRequest())
 
     assert response["status"] == "queued"
     assert response["run_id"] == queued_run_id
@@ -1372,16 +1347,12 @@ async def test_endpoint_answers_429_with_retry_after_when_the_queue_is_full(
     monkeypatch.setattr(webhooks, "_release_webhook_dedup_slot", _release)
 
     async def _queue(**_kwargs):
-        return ae.QueuedTriggerResult(
-            status="queue_full", queue_depth=20, retry_after_seconds=30
-        )
+        return ae.QueuedTriggerResult(status="queue_full", queue_depth=20, retry_after_seconds=30)
 
     monkeypatch.setattr(webhooks, "trigger_or_queue_assignment", _queue)
 
     with pytest.raises(HTTPException) as exc:
-        await webhooks.receive_direct_assignment_webhook(
-            str(assignment.id), _WebhookRequest()
-        )
+        await webhooks.receive_direct_assignment_webhook(str(assignment.id), _WebhookRequest())
 
     assert exc.value.status_code == 429
     assert exc.value.headers["Retry-After"] == "30"
@@ -1404,9 +1375,7 @@ async def test_endpoint_marks_a_dropped_delivery_explicitly(monkeypatch):
 
     monkeypatch.setattr(webhooks, "trigger_or_queue_assignment", _queue)
 
-    response = await webhooks.receive_direct_assignment_webhook(
-        str(assignment.id), _WebhookRequest()
-    )
+    response = await webhooks.receive_direct_assignment_webhook(str(assignment.id), _WebhookRequest())
 
     assert response["status"] == "dropped"
     assert "will not run" in response["reason"]
@@ -1427,9 +1396,7 @@ async def test_endpoint_keeps_the_legacy_shape_when_a_run_starts(monkeypatch):
 
     monkeypatch.setattr(webhooks, "trigger_or_queue_assignment", _queue)
 
-    response = await webhooks.receive_direct_assignment_webhook(
-        str(assignment.id), _WebhookRequest()
-    )
+    response = await webhooks.receive_direct_assignment_webhook(str(assignment.id), _WebhookRequest())
 
     assert response == {
         "status": "ok",
@@ -1462,9 +1429,7 @@ async def test_endpoint_falls_back_to_the_legacy_drop_when_disabled(monkeypatch)
     monkeypatch.setattr(webhooks, "trigger_or_queue_assignment", _must_not_queue)
     monkeypatch.setattr(webhooks, "trigger_assignment", _skip)
 
-    response = await webhooks.receive_direct_assignment_webhook(
-        str(assignment.id), _WebhookRequest()
-    )
+    response = await webhooks.receive_direct_assignment_webhook(str(assignment.id), _WebhookRequest())
 
     assert response["status"] == "skipped"
     assert response["reason"] == "assignment already has an active run"

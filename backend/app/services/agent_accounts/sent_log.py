@@ -59,8 +59,9 @@ def origin_of(context: dict[str, Any] | None) -> dict[str, str]:
     origin: dict[str, str] = {}
     for key, value in (context or {}).items():
         if key == "assignment" and value is not None:
-            key, value = "assignment_id", getattr(value, "id", None) or (
-                value.get("id") if isinstance(value, dict) else None
+            key, value = (
+                "assignment_id",
+                getattr(value, "id", None) or (value.get("id") if isinstance(value, dict) else None),
             )
         if key in _ORIGIN_KEYS and value not in (None, ""):
             origin[key] = str(value)[:_ORIGIN_CHARS]

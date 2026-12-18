@@ -306,10 +306,7 @@ def parse_run_agent_ids(values: list[str] | None) -> list[uuid.UUID] | None:
     if len(ids) > MAX_RUN_FILTER_AGENT_IDS:
         raise HTTPException(
             status_code=422,
-            detail=(
-                f"agent_ids accepts at most {MAX_RUN_FILTER_AGENT_IDS} agents, "
-                f"got {len(ids)}."
-            ),
+            detail=(f"agent_ids accepts at most {MAX_RUN_FILTER_AGENT_IDS} agents, got {len(ids)}."),
         )
     return ids
 
@@ -455,9 +452,7 @@ def _filtered_runs_query(
         )
 
     if review == "unreviewed":
-        unreviewed = select(RoiRunRecord.run_id).where(
-            RoiRunRecord.run_id.is_not(None), RoiRunRecord.outcome.is_(None)
-        )
+        unreviewed = select(RoiRunRecord.run_id).where(RoiRunRecord.run_id.is_not(None), RoiRunRecord.outcome.is_(None))
         if fleet_uuid is not None:
             # The unreviewed records of the fleet: exactly what the review rate
             # counts, and inside the fleet population above.
@@ -587,9 +582,7 @@ async def _a2a_scope_for(
     from app.a2a.providers import A2A_PROVIDERS, partner_client_ids
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, a2a_integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, a2a_integration_id, user_group_ids, is_admin=user.is_admin)
     if integration.provider not in A2A_PROVIDERS:
         raise HTTPException(
             status_code=422,
@@ -622,9 +615,7 @@ async def list_assignments(
         Assignment,
         # Read with the row, so the list stays one statement.
         (~owner_not_deactivated()).label("owner_paused"),
-    ).where(
-        assignment_visible_filter(user.id, user_group_ids, is_admin=admin_bypass)
-    )
+    ).where(assignment_visible_filter(user.id, user_group_ids, is_admin=admin_bypass))
     if agent_id:
         query = query.where(Assignment.agent_id == agent_id)
     result = await db.execute(query.order_by(Assignment.created_at.desc()))
@@ -648,9 +639,7 @@ async def list_assignments(
             and w.user_id != user.id
         }
         if check_agent_ids:
-            agent_rows = await db.execute(
-                select(Agent).where(Agent.id.in_(check_agent_ids))
-            )
+            agent_rows = await db.execute(select(Agent).where(Agent.id.in_(check_agent_ids)))
             agents_by_id = {a.id: a for a in agent_rows.scalars().all()}
 
     return [
@@ -682,9 +671,7 @@ async def create_assignment(
     # + company-managed) so admins and group ``config``-tier members can also
     # add assignments — then verify the user can actually mutate it.
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, body.agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, body.agent_id, user_group_ids, is_admin=user.is_admin)
     # Mirror the UI gates: built-in agents are read-only in XTM One mode,
     # company-managed agents require admin, group-shared agents require
     # ``config`` permission. Without this check the API silently bypassed
@@ -841,11 +828,7 @@ async def create_assignment(
         # null = inherit (agent override -> platform default). A real value is
         # clamped to the shared ceiling so a direct API call can't exceed the
         # UI slider.
-        max_iterations=(
-            clamp_max_iterations(body.max_iterations)
-            if body.max_iterations is not None
-            else None
-        ),
+        max_iterations=(clamp_max_iterations(body.max_iterations) if body.max_iterations is not None else None),
         wait_policy=checked_wait_policy_override(body.wait_policy),
         organization_context_mode=body.organization_context_mode or "inherit",
         timeout_seconds=body.timeout_seconds,
@@ -979,11 +962,7 @@ def _visible_descendants(root_ids: list[uuid.UUID], user: User):
         .where(AssignmentRun.parent_run_id.in_(root_ids))
         .cte("descendant_tree", recursive=True)
     )
-    tree = tree.union(
-        select(tree.c.root_id, AssignmentRun.id).join(
-            tree, AssignmentRun.parent_run_id == tree.c.id
-        )
-    )
+    tree = tree.union(select(tree.c.root_id, AssignmentRun.id).join(tree, AssignmentRun.parent_run_id == tree.c.id))
     query = (
         select(tree.c.root_id, tree.c.id)
         .join(AssignmentRun, AssignmentRun.id == tree.c.id)
@@ -1103,9 +1082,7 @@ async def list_all_runs(
 
     wfs_map: dict = {}
     if wf_ids:
-        wfs_result = await db.execute(
-            select(Assignment).where(Assignment.id.in_(wf_ids))
-        )
+        wfs_result = await db.execute(select(Assignment).where(Assignment.id.in_(wf_ids)))
         wfs_map = {w.id: w for w in wfs_result.scalars().all()}
 
     # Total descendant counts (the whole chain, not just direct children) for
@@ -1114,9 +1091,7 @@ async def list_all_runs(
     child_counts: dict[uuid.UUID, int] = {}
     if run_ids:
         visible = _visible_descendants(run_ids, user).subquery()
-        desc_count_result = await db.execute(
-            select(visible.c.root_id, func.count()).group_by(visible.c.root_id)
-        )
+        desc_count_result = await db.execute(select(visible.c.root_id, func.count()).group_by(visible.c.root_id))
         for root_id, count in desc_count_result.all():
             child_counts[root_id] = count
 
@@ -1133,21 +1108,15 @@ async def list_all_runs(
         # Load the agents for those parent runs
         extra_agent_ids = set(parent_run_agent_ids.values()) - set(agents_map.keys())
         if extra_agent_ids:
-            extra_result = await db.execute(
-                select(Agent).where(Agent.id.in_(extra_agent_ids))
-            )
+            extra_result = await db.execute(select(Agent).where(Agent.id.in_(extra_agent_ids)))
             for a in extra_result.scalars().all():
                 agents_map[a.id] = a
         for pr_id, pr_agent_id in parent_run_agent_ids.items():
             if pr_agent_id in agents_map:
                 parent_agent_map[pr_id] = agents_map[pr_agent_id]
 
-    a2a_providers = await resolve_submitter_providers(
-        db, {r.id: r.trigger_context for r in runs}
-    )
-    a2a_exchanges = await run_exchanges(
-        db, runs, user_id=user.id, is_admin=user.is_admin
-    )
+    a2a_providers = await resolve_submitter_providers(db, {r.id: r.trigger_context for r in runs})
+    a2a_exchanges = await run_exchanges(db, runs, user_id=user.id, is_admin=user.is_admin)
 
     items: list[AssignmentRunDetailResponse] = []
     for r in runs:
@@ -1367,9 +1336,7 @@ async def get_active_agent_ids(
     agent with a live run, so a colleague's agent they open shows its status.
     """
     # 1) Assignment-based activity (DB)
-    active_runs = select(AssignmentRun.agent_id).where(
-        AssignmentRun.status.in_(["running", "pending", "delayed"])
-    )
+    active_runs = select(AssignmentRun.agent_id).where(AssignmentRun.status.in_(["running", "pending", "delayed"]))
     if not user.is_admin:
         active_runs = active_runs.where(run_visible_filter(user.id))
     result = await db.execute(active_runs.group_by(AssignmentRun.agent_id))
@@ -1390,9 +1357,7 @@ async def get_active_agent_ids(
     return list(active_ids)
 
 
-@router.get(
-    "/runs/{run_id}/descendants", response_model=list[AssignmentRunDetailResponse]
-)
+@router.get("/runs/{run_id}/descendants", response_model=list[AssignmentRunDetailResponse])
 async def get_run_descendants(
     run_id: str,
     user: User = Depends(get_current_user),
@@ -1423,9 +1388,7 @@ async def get_run_descendants(
     # the root, ``orderRunTree``).
     visible = _visible_descendants([root_uuid], user).subquery()
     runs_result = await db.execute(
-        select(AssignmentRun)
-        .join(visible, visible.c.id == AssignmentRun.id)
-        .order_by(AssignmentRun.created_at.asc())
+        select(AssignmentRun).join(visible, visible.c.id == AssignmentRun.id).order_by(AssignmentRun.created_at.asc())
     )
     runs = list(runs_result.scalars().all())
     if not runs:
@@ -1439,29 +1402,20 @@ async def get_run_descendants(
     wf_ids = {r.assignment_id for r in runs if r.assignment_id}
     wfs_map: dict[uuid.UUID, Assignment] = {}
     if wf_ids:
-        wf_result = await db.execute(
-            select(Assignment).where(Assignment.id.in_(wf_ids))
-        )
+        wf_result = await db.execute(select(Assignment).where(Assignment.id.in_(wf_ids)))
         wfs_map = {w.id: w for w in wf_result.scalars().all()}
 
     # A parent the caller could not open is not named: its id, agent name and
     # icon are left out, and the row hangs under the root (``orderRunTree``).
     openable_ids = {r.id for r in runs} | {root_uuid}
     shown_parent: dict[uuid.UUID, uuid.UUID | None] = {
-        r.id: (
-            r.parent_run_id
-            if user.is_admin or r.parent_run_id in openable_ids
-            else None
-        )
-        for r in runs
+        r.id: (r.parent_run_id if user.is_admin or r.parent_run_id in openable_ids else None) for r in runs
     }
     parent_run_ids = {pid for pid in shown_parent.values() if pid}
     parent_agent_map: dict[uuid.UUID, Agent] = {}
     if parent_run_ids:
         pr_result = await db.execute(
-            select(AssignmentRun.id, AssignmentRun.agent_id).where(
-                AssignmentRun.id.in_(parent_run_ids)
-            )
+            select(AssignmentRun.id, AssignmentRun.agent_id).where(AssignmentRun.id.in_(parent_run_ids))
         )
         pr_agent_ids: dict[uuid.UUID, uuid.UUID] = {}
         for pr_id, pr_agent_id in pr_result.all():
@@ -1475,12 +1429,8 @@ async def get_run_descendants(
             if paid in agents_map:
                 parent_agent_map[prid] = agents_map[paid]
 
-    a2a_providers = await resolve_submitter_providers(
-        db, {r.id: r.trigger_context for r in runs}
-    )
-    a2a_exchanges = await run_exchanges(
-        db, runs, user_id=user.id, is_admin=user.is_admin
-    )
+    a2a_providers = await resolve_submitter_providers(db, {r.id: r.trigger_context for r in runs})
+    a2a_exchanges = await run_exchanges(db, runs, user_id=user.id, is_admin=user.is_admin)
 
     responses = []
     for r in runs:
@@ -1559,9 +1509,7 @@ async def get_run_detail(
     ag = agent_result.scalar_one_or_none()
     wf = None
     if r.assignment_id:
-        wf_result = await db.execute(
-            select(Assignment).where(Assignment.id == r.assignment_id)
-        )
+        wf_result = await db.execute(select(Assignment).where(Assignment.id == r.assignment_id))
         wf = wf_result.scalar_one_or_none()
 
     # Load parent agent info for delegation runs, for a parent the caller may
@@ -1570,9 +1518,7 @@ async def get_run_detail(
     parent_id = None
     openable: dict[uuid.UUID, uuid.UUID] = {}
     if r.parent_run_id:
-        openable = await openable_parent_runs(
-            db, {r.parent_run_id}, user.id, is_admin=user.is_admin
-        )
+        openable = await openable_parent_runs(db, {r.parent_run_id}, user.id, is_admin=user.is_admin)
         if r.parent_run_id in openable:
             parent_id = r.parent_run_id
             pa_result = await db.execute(select(Agent).where(Agent.id == openable[parent_id]))
@@ -1580,9 +1526,7 @@ async def get_run_detail(
 
     # Every descendant (the whole chain, not just direct children) the
     # Sub-Runs list shows the caller.
-    desc_count = await db.execute(
-        select(func.count()).select_from(_visible_descendants([r.id], user).subquery())
-    )
+    desc_count = await db.execute(select(func.count()).select_from(_visible_descendants([r.id], user).subquery()))
     child_run_count = desc_count.scalar_one()
 
     # Extract the rendered prompt from the stored messages (first user-role message)
@@ -1685,9 +1629,7 @@ async def get_run_detail(
                         # frontend ``FileChip`` uses so working files render as
                         # compact chips instead of prominent download cards.
                         "file_tag": (
-                            "working_file"
-                            if is_working_file_source(getattr(att, "source", None))
-                            else "download_file"
+                            "working_file" if is_working_file_source(getattr(att, "source", None)) else "download_file"
                         ),
                         "created_at": _isoformat_or_none(getattr(att, "created_at", None)),
                         "sha256": getattr(att, "sha256", None) or None,
@@ -1706,8 +1648,7 @@ async def get_run_detail(
             # the API — log with ``exc_info`` so the failure surfaces in
             # audit tooling alongside every other unhandled error.
             logger.exception(
-                "Failed to load attachments for assignment run %s; falling "
-                "back to attachments=None on the response",
+                "Failed to load attachments for assignment run %s; falling back to attachments=None on the response",
                 r.id,
             )
             _attachments = None
@@ -1750,12 +1691,8 @@ async def get_run_detail(
             parent_is_shown(r, openable, is_admin=user.is_admin),
         ),
         trigger_context=r.trigger_context,
-        a2a_provider=(
-            await resolve_submitter_providers(db, {r.id: r.trigger_context})
-        ).get(r.id),
-        a2a_exchange=(
-            await run_exchanges(db, [r], user_id=user.id, is_admin=user.is_admin)
-        ).get(r.id),
+        a2a_provider=(await resolve_submitter_providers(db, {r.id: r.trigger_context})).get(r.id),
+        a2a_exchange=(await run_exchanges(db, [r], user_id=user.id, is_admin=user.is_admin)).get(r.id),
         actions_taken=r.actions_taken,
         result_summary=r.result_summary,
         rendered_prompt=rendered_prompt,
@@ -1799,9 +1736,7 @@ async def purge_all_runs(
     from app.a2a.tasks import lock_tasks_before_deletion
     from app.services.run_retention import cascade_before_run_delete
 
-    run_ids_result = await db.execute(
-        select(AssignmentRun.id).where(run_visible_filter(user.id))
-    )
+    run_ids_result = await db.execute(select(AssignmentRun.id).where(run_visible_filter(user.id)))
     purged_run_ids = [row[0] for row in run_ids_result.all()]
     visible_runs = select(AssignmentRun.id).where(run_visible_filter(user.id))
     # Before the first write: the tasks mirroring these runs are the first rows
@@ -1814,14 +1749,10 @@ async def purge_all_runs(
     # Again in the statement before the DELETE, which also removes the runs
     # created since the first lock: their tasks must be held first too.
     await lock_tasks_before_deletion(db, run_ids=visible_runs)
-    await db.execute(
-        sql_delete(AssignmentRun).where(run_visible_filter(user.id))
-    )
+    await db.execute(sql_delete(AssignmentRun).where(run_visible_filter(user.id)))
     # Reset execution_count on all affected assignments
     wf_result = await db.execute(
-        select(Assignment).where(
-            or_(Assignment.user_id == user.id, Assignment.is_company_managed.is_(True))
-        )
+        select(Assignment).where(or_(Assignment.user_id == user.id, Assignment.is_company_managed.is_(True)))
     )
     for wf in wf_result.scalars().all():
         wf.execution_count = 0
@@ -1933,11 +1864,7 @@ async def bulk_cancel_runs(
     try:
         filters = BulkCancelFilter(
             agent_id=parse_uuid(body.agent_id, label="agent_id") if body.agent_id else None,
-            assignment_id=(
-                parse_uuid(body.assignment_id, label="assignment_id")
-                if body.assignment_id
-                else None
-            ),
+            assignment_id=(parse_uuid(body.assignment_id, label="assignment_id") if body.assignment_id else None),
             statuses=tuple(dict.fromkeys(body.status)),
             created_before=body.created_before,
         )
@@ -1992,9 +1919,7 @@ async def bulk_delete_runs(
         try:
             uuid_ids = [uuid.UUID(rid) for rid in body.run_ids]
         except ValueError as exc:
-            raise HTTPException(
-                status_code=400, detail="Invalid run ID format"
-            ) from exc
+            raise HTTPException(status_code=400, detail="Invalid run ID format") from exc
 
         # Fetch matching runs with ownership check. Non-admins are scoped to
         # runs they own AND that are not company-managed: a company-managed
@@ -2073,9 +1998,7 @@ async def delete_run(
     Company-managed runs (``is_company_managed``) can only be deleted by admins.
     """
     result = await db.execute(
-        select(AssignmentRun).where(
-            AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found")
-        )
+        select(AssignmentRun).where(AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found"))
     )
     run = result.scalar_one_or_none()
     if not run:
@@ -2289,18 +2212,14 @@ async def _grant_standing_approvals(db, run, decisions, user) -> None:
     beneficiary_id = getattr(run, "user_id", None)
     if beneficiary_id is None and getattr(run, "agent_id", None) is not None:
         # Only for an owner-less run, so the common path pays nothing.
-        beneficiary_id = await db.scalar(
-            select(Agent.user_id).where(Agent.id == run.agent_id)
-        )
+        beneficiary_id = await db.scalar(select(Agent.user_id).where(Agent.id == run.agent_id))
     # Last resort: an owner-less run on an owner-less agent leaves nobody for
     # the gate to find either, so attributing it to the clicker at least keeps
     # the preference visible to whoever made it.
     beneficiary_id = beneficiary_id or user.id
     # An impersonated session already names its administrator; otherwise one is
     # named only when the click lands on someone else's account.
-    acting_admin_id = getattr(user, "impersonated_by", None) or (
-        user.id if beneficiary_id != user.id else None
-    )
+    acting_admin_id = getattr(user, "impersonated_by", None) or (user.id if beneficiary_id != user.id else None)
 
     by_id = {p.get("tool_call_id"): p for p in (run.pending_approvals or [])}
     for decision in decisions:
@@ -2320,9 +2239,7 @@ async def _grant_standing_approvals(db, run, decisions, user) -> None:
             # ``impersonated_by`` is a JWT claim, so it arrives as a string
             # where the column is a UUID. Both chat call sites already convert;
             # this one relied on the driver coercing it.
-            granted_by_admin_id=(
-                uuid.UUID(str(acting_admin_id)) if acting_admin_id else None
-            ),
+            granted_by_admin_id=(uuid.UUID(str(acting_admin_id)) if acting_admin_id else None),
         )
 
 
@@ -2339,9 +2256,7 @@ async def get_pending_approvals(
     assuming one shape, since both resolve through the same endpoint.
     """
     result = await db.execute(
-        select(AssignmentRun).where(
-            AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found")
-        )
+        select(AssignmentRun).where(AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found"))
     )
     run = result.scalar_one_or_none()
     if not run:
@@ -2422,10 +2337,7 @@ def _refuse_already_answered(run) -> None:
     if run.approval_decisions:
         raise HTTPException(
             status_code=409,
-            detail=(
-                "This run has already been answered, most likely on another "
-                "surface. It is waiting to resume."
-            ),
+            detail=("This run has already been answered, most likely on another surface. It is waiting to resume."),
         )
 
 
@@ -2448,9 +2360,7 @@ async def _locked_run(db, run_id: uuid.UUID):
     ).scalar_one_or_none()
 
 
-async def _answerable_pending_runs(
-    db, user, agent_id: uuid.UUID | None = None, own_only: bool = False
-) -> list:
+async def _answerable_pending_runs(db, user, agent_id: uuid.UUID | None = None, own_only: bool = False) -> list:
     """Every paused run carrying proposals that *user* may decide.
 
     Selected with ``run_answerable_filter`` and then authorised row by row with
@@ -2548,9 +2458,7 @@ async def release_covered_runs(
     # user. Checking the caller's would promise coverage the gate never sees.
     # Each value is the approvals, the tool each was granted to, and the
     # connection (an MCP tool's server) each was granted on.
-    by_owner: dict[
-        uuid.UUID | None, tuple[dict[str, str], dict[str, str], dict[str, str]]
-    ] = {}
+    by_owner: dict[uuid.UUID | None, tuple[dict[str, str], dict[str, str], dict[str, str]]] = {}
 
     async def _covered_for(
         target: AssignmentRun,
@@ -2560,21 +2468,16 @@ async def release_covered_runs(
         # it will actually be gated against.
         owner_id = target.user_id
         if owner_id is None:
-            owner_id = (
-                await db.execute(
-                    select(Agent.user_id).where(Agent.id == target.agent_id)
-                )
-            ).scalar_one_or_none()
+            owner_id = (await db.execute(select(Agent.user_id).where(Agent.id == target.agent_id))).scalar_one_or_none()
         if owner_id not in by_owner:
             granted_to: dict[str, str] = {}
             granted_on: dict[str, str] = {}
-            approvals = await list_active_exceptions(
-                db, owner_id, sources=granted_to, entity_ids=granted_on
-            )
+            approvals = await list_active_exceptions(db, owner_id, sources=granted_to, entity_ids=granted_on)
             by_owner[owner_id] = (approvals, granted_to, granted_on)
         return by_owner[owner_id]
 
     for raw_id in body.run_ids:
+
         def _refuse(reason: str, detail: str, *, _run=raw_id, _calls=None) -> None:
             # One row per pending call when we know them, so the caller can tell
             # which calls did not move; one bare row when we cannot.
@@ -2647,8 +2550,7 @@ async def release_covered_runs(
             logger.exception("Could not resolve approvals for run %s", raw_id)
             _refuse(
                 "rejected_by_applier",
-                "This run's standing approvals could not be read. Nothing was "
-                "changed for it.",
+                "This run's standing approvals could not be read. Nothing was changed for it.",
                 _calls=call_ids,
             )
             continue
@@ -2664,8 +2566,7 @@ async def release_covered_runs(
             {
                 str(p.get("tool_name") or "?")
                 for p in proposals
-                if covered.get(str(p.get("tool_name") or "?"))
-                != fingerprint(p.get("input_schema"))
+                if covered.get(str(p.get("tool_name") or "?")) != fingerprint(p.get("input_schema"))
                 or not standing_approval_covers(
                     p.get("source"),
                     granted_to.get(str(p.get("tool_name") or "?")),
@@ -2690,10 +2591,7 @@ async def release_covered_runs(
         try:
             _apply_decisions_to_run(
                 run,
-                [
-                    ApprovalDecision(tool_call_id=call_id, decision="approve")
-                    for call_id in call_ids
-                ],
+                [ApprovalDecision(tool_call_id=call_id, decision="approve") for call_id in call_ids],
                 user,
             )
             await record_approval_decision(db, run=run, user=user, surface="assignment_release_covered")
@@ -2710,10 +2608,7 @@ async def release_covered_runs(
             )
             continue
         results.extend(
-            BatchApprovalResult(
-                run_id=raw_id, tool_call_id=call_id, status="applied"
-            )
-            for call_id in call_ids
+            BatchApprovalResult(run_id=raw_id, tool_call_id=call_id, status="applied") for call_id in call_ids
         )
 
     # Commit before answering: the get_db teardown only commits after the response is sent.
@@ -2766,25 +2661,17 @@ async def pending_approvals_by_tool(
             entry = by_tool.setdefault(names.pop(), {"run_count": 0, "call_count": 0})
         else:
             # Sorted so one combination has one key regardless of call order.
-            entry = by_combination.setdefault(
-                tuple(sorted(names)), {"run_count": 0, "call_count": 0}
-            )
+            entry = by_combination.setdefault(tuple(sorted(names)), {"run_count": 0, "call_count": 0})
         entry["run_count"] += 1
         entry["call_count"] += len(run.pending_approvals)
 
     mixed = sorted(
-        (
-            PendingMixedGroup(tool_names=list(combination), **counts)
-            for combination, counts in by_combination.items()
-        ),
+        (PendingMixedGroup(tool_names=list(combination), **counts) for combination, counts in by_combination.items()),
         key=lambda g: (-g.run_count, g.tool_names),
     )
     return PendingByToolResponse(
         tools=sorted(
-            (
-                PendingToolSummary(tool_name=n, **counts)
-                for n, counts in by_tool.items()
-            ),
+            (PendingToolSummary(tool_name=n, **counts) for n, counts in by_tool.items()),
             key=lambda t: (-t.run_count, t.tool_name),
         ),
         mixed=mixed,
@@ -2825,9 +2712,7 @@ async def approve_by_tool(
         raise HTTPException(status_code=400, detail="Name at least one tool.")
 
     results: list[BatchApprovalResult] = []
-    for candidate in await _answerable_pending_runs(
-        db, user, body.agent_id, body.own_only
-    ):
+    for candidate in await _answerable_pending_runs(db, user, body.agent_id, body.own_only):
         names = {p.get("tool_name") for p in candidate.pending_approvals}
         if not names <= wanted:
             continue
@@ -2841,8 +2726,7 @@ async def approve_by_tool(
             run is None
             or run.status != "awaiting_human"
             or run.approval_decisions
-            or not {p.get("tool_name") for p in (run.pending_approvals or [])}
-            <= wanted
+            or not {p.get("tool_name") for p in (run.pending_approvals or [])} <= wanted
         ):
             # Answered, dismissed or re-proposed since the select. The caller
             # named tools, not runs, so this one leaves the sweep silently —
@@ -2888,10 +2772,7 @@ async def approve_by_tool(
             continue
 
         results.extend(
-            BatchApprovalResult(
-                run_id=str(run.id), tool_call_id=d.tool_call_id, status="applied"
-            )
-            for d in applied
+            BatchApprovalResult(run_id=str(run.id), tool_call_id=d.tool_call_id, status="applied") for d in applied
         )
 
     # Commit before answering: the get_db teardown only commits after the response is sent.
@@ -2931,6 +2812,7 @@ async def batch_respond_to_approvals(
     results: list[BatchApprovalResult] = []
 
     for run_id, decisions in by_run.items():
+
         def _refuse(reason: str, detail: str, *, _run=run_id, _ds=decisions) -> None:
             # Loop variables bound at definition: without the defaults every
             # refusal in the batch would report the LAST run's id (B023).
@@ -2998,9 +2880,7 @@ async def batch_respond_to_approvals(
         # call leaves a ``tool_use`` block without its ``tool_result`` and every
         # provider rejects the next request outright. Caught here rather than
         # left to raise so one under-specified run does not fail the batch.
-        pending_ids = {
-            p.get("tool_call_id") for p in (run.pending_approvals or [])
-        }
+        pending_ids = {p.get("tool_call_id") for p in (run.pending_approvals or [])}
         answered_ids = {d.tool_call_id for d in decisions}
         if pending_ids - answered_ids:
             _refuse(
@@ -3032,11 +2912,11 @@ async def batch_respond_to_approvals(
         try:
             _apply_decisions_to_run(run, applied, user)
             await record_approval_decision(db, run=run, user=user, surface="assignment_batch")
-        # Composed, not reimplemented: a second grant path is exactly how the
-        # two surfaces would drift (FR-029, FR-038b). ``approve_always`` reaches
-        # a batch since FR-032's revision, and it grants here through the very
-        # same helper the run page uses, to the same identity, with the same
-        # fingerprint — so an exception cannot mean one thing per surface.
+            # Composed, not reimplemented: a second grant path is exactly how the
+            # two surfaces would drift (FR-029, FR-038b). ``approve_always`` reaches
+            # a batch since FR-032's revision, and it grants here through the very
+            # same helper the run page uses, to the same identity, with the same
+            # fingerprint — so an exception cannot mean one thing per surface.
             await _grant_standing_approvals(db, run, applied, user)
             await resume_assignment_run(db, run)
         except HTTPException as exc:
@@ -3048,10 +2928,7 @@ async def batch_respond_to_approvals(
             continue
 
         results.extend(
-            BatchApprovalResult(
-                run_id=run_id, tool_call_id=d.tool_call_id, status="applied"
-            )
-            for d in decisions
+            BatchApprovalResult(run_id=run_id, tool_call_id=d.tool_call_id, status="applied") for d in decisions
         )
 
     # Commit before answering: the get_db teardown only commits after the response is sent.
@@ -3106,11 +2983,7 @@ async def answer_paused_run(
     # the same pause cannot both write a verdict. The lock only serialises
     # them — answering leaves the status at ``awaiting_human``, so it is
     # ``_refuse_already_answered`` below that turns the second one away.
-    result = await db.execute(
-        select(AssignmentRun)
-        .where(AssignmentRun.id == run_id)
-        .with_for_update(key_share=True)
-    )
+    result = await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_id).with_for_update(key_share=True))
     run = result.scalar_one_or_none()
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -3287,9 +3160,7 @@ async def dismiss_run(
 
     # Send notification if configured — a dismissed HITL run is still a
     # completed run and the user should be notified.
-    wf_result = await db.execute(
-        select(Assignment).where(Assignment.id == run.assignment_id)
-    )
+    wf_result = await db.execute(select(Assignment).where(Assignment.id == run.assignment_id))
     assignment = wf_result.scalar_one_or_none()
     if assignment and assignment.notify_on_complete:
         run.notification_sent = True
@@ -3334,9 +3205,7 @@ async def followup_run(
 
     # Load parent run
     result = await db.execute(
-        select(AssignmentRun).where(
-            AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found")
-        )
+        select(AssignmentRun).where(AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found"))
     )
     parent_run = result.scalar_one_or_none()
     if not parent_run:
@@ -3352,9 +3221,7 @@ async def followup_run(
         )
 
     # Load assignment and agent
-    wf_result = await db.execute(
-        select(Assignment).where(Assignment.id == parent_run.assignment_id)
-    )
+    wf_result = await db.execute(select(Assignment).where(Assignment.id == parent_run.assignment_id))
     assignment = wf_result.scalar_one_or_none()
     if not assignment:
         raise HTTPException(status_code=404, detail="Assignment not found")
@@ -3362,9 +3229,7 @@ async def followup_run(
         raise HTTPException(status_code=400, detail="Assignment is disabled")
     await refuse_if_owner_deactivated(db, assignment)
 
-    agent_result = await db.execute(
-        select(Agent).where(Agent.id == parent_run.agent_id)
-    )
+    agent_result = await db.execute(select(Agent).where(Agent.id == parent_run.agent_id))
     agent = agent_result.scalar_one_or_none()
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
@@ -3420,17 +3285,13 @@ async def followup_run(
             "agent_id": str(agent.id),
             "agent_name": agent.name,
             "assignment_id": str(assignment.id),
-            "prompt_preview": (
-                (body.prompt[:200] + "...") if len(body.prompt) > 200 else body.prompt
-            ),
+            "prompt_preview": ((body.prompt[:200] + "...") if len(body.prompt) > 200 else body.prompt),
         },
         request=request,
     )
 
     # Return the new run
-    run_result = await db.execute(
-        select(AssignmentRun).where(AssignmentRun.id == new_run_id)
-    )
+    run_result = await db.execute(select(AssignmentRun).where(AssignmentRun.id == new_run_id))
     new_run = run_result.scalar_one()
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
@@ -3534,9 +3395,7 @@ async def followup_run_chat(
 
     # Load parent run
     result = await db.execute(
-        select(AssignmentRun).where(
-            AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found")
-        )
+        select(AssignmentRun).where(AssignmentRun.id == parse_path_id(run_id, not_found_detail="Run not found"))
     )
     parent_run = result.scalar_one_or_none()
     if not parent_run:
@@ -3547,15 +3406,10 @@ async def followup_run_chat(
     if parent_run.status not in ("completed", "failed", "skipped"):
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Can only follow up on completed, failed, or skipped runs "
-                f"(status: {parent_run.status})"
-            ),
+            detail=(f"Can only follow up on completed, failed, or skipped runs (status: {parent_run.status})"),
         )
 
-    agent_result = await db.execute(
-        select(Agent).where(Agent.id == parent_run.agent_id)
-    )
+    agent_result = await db.execute(select(Agent).where(Agent.id == parent_run.agent_id))
     agent = agent_result.scalar_one_or_none()
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
@@ -3564,9 +3418,7 @@ async def followup_run_chat(
 
     assignment: Assignment | None = None
     if parent_run.assignment_id:
-        wf_result = await db.execute(
-            select(Assignment).where(Assignment.id == parent_run.assignment_id)
-        )
+        wf_result = await db.execute(select(Assignment).where(Assignment.id == parent_run.assignment_id))
         assignment = wf_result.scalar_one_or_none()
 
     assignment_name = assignment.name if assignment else (agent.name or "this run")
@@ -3591,9 +3443,7 @@ async def followup_run_chat(
         f"given for this run:\n\n{task or '(no task recorded)'}"
     )
 
-    result_text = (
-        parent_run.result_summary or parent_run.error or "(no result was produced)"
-    )
+    result_text = parent_run.result_summary or parent_run.error or "(no result was produced)"
     trace = _build_run_execution_trace(parent_run)
     seed_assistant = f"{result_text}\n\n---\n\n{trace}" if trace else result_text
 
@@ -3742,11 +3592,7 @@ async def list_assignment_schedule(
     agent_ids = {w.agent_id for w in assignments}
     agents_result = await db.execute(select(Agent).where(Agent.id.in_(agent_ids)))
     agents_map = {a.id: a for a in agents_result.scalars().all()}
-    assignments = [
-        w
-        for w in assignments
-        if agents_map.get(w.agent_id) is not None and agents_map[w.agent_id].enabled
-    ]
+    assignments = [w for w in assignments if agents_map.get(w.agent_id) is not None and agents_map[w.agent_id].enabled]
     if not assignments:
         return []
 
@@ -3812,9 +3658,7 @@ async def list_assignment_schedule(
         last_finished_query = last_finished_query.where(run_visible_filter(user.id))
     last_finished: dict[uuid.UUID, tuple[str, datetime | None]] = {
         run_assignment_id: (run_status, run_completed_at)
-        for run_assignment_id, run_status, run_completed_at in (
-            await db.execute(last_finished_query)
-        ).all()
+        for run_assignment_id, run_status, run_completed_at in (await db.execute(last_finished_query)).all()
     }
 
     now = datetime.now(UTC)
@@ -3848,19 +3692,11 @@ async def list_assignment_schedule(
     for w in assignments:
         agent = agents_map.get(w.agent_id)
         config = w.trigger_config if isinstance(w.trigger_config, dict) else {}
-        cron = (
-            _trigger_config_str(config.get("cron"))
-            if w.trigger_type == "schedule"
-            else None
-        )
+        cron = _trigger_config_str(config.get("cron")) if w.trigger_type == "schedule" else None
         # The cron is read in ``trigger_config.timezone`` (UTC when absent or
         # unknown), with the scheduler's own ``next_cron_run``; the next run is
         # shown in UTC and in that zone, with the unknown-zone warning.
-        schedule = (
-            describe_schedule_next_run(config, schedule_base(w), now)
-            if w.trigger_type == "schedule"
-            else {}
-        )
+        schedule = describe_schedule_next_run(config, schedule_base(w), now) if w.trigger_type == "schedule" else {}
 
         webhook_url = None
         provider = None
@@ -3875,10 +3711,7 @@ async def list_assignment_schedule(
             if event:
                 poll_interval = POLL_INTERVALS.get(event)
             if integration_id and provider in _PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS:
-                webhook_url = (
-                    f"{settings.base_url}/api/hooks/integrations/"
-                    f"{integration_id}/assignments/{w.id}"
-                )
+                webhook_url = f"{settings.base_url}/api/hooks/integrations/{integration_id}/assignments/{w.id}"
 
         pending_at = pending_map.get(w.id)
         items.append(
@@ -3896,14 +3729,11 @@ async def list_assignment_schedule(
                 next_run_local=schedule.get("next_run_local"),
                 timezone_warning=schedule.get("timezone_warning"),
                 delay_seconds=parse_delay(w.delay),
-                last_triggered_at=(
-                    w.last_triggered_at.isoformat() if w.last_triggered_at else None
-                ),
+                last_triggered_at=(w.last_triggered_at.isoformat() if w.last_triggered_at else None),
                 last_run_status=last_finished[w.id][0] if w.id in last_finished else None,
                 last_run_finished_at=(
                     finished_at.isoformat()
-                    if w.id in last_finished
-                    and (finished_at := last_finished[w.id][1]) is not None
+                    if w.id in last_finished and (finished_at := last_finished[w.id][1]) is not None
                     else None
                 ),
                 has_active_run=w.id in active_assignment_ids,
@@ -4014,9 +3844,7 @@ async def get_assignment(
     # bypasses visibility entirely and the response serializer short-circuits
     # on admin before consulting group tiers — skip the DB roundtrip.
     user_group_ids = [] if user.is_admin else await get_user_group_ids(db, user.id)
-    assignment = await get_user_assignment(
-        db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin
-    )
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
     # ``webhook_secret`` visibility depends on the parent agent's group-share
     # permission tier — load the agent only when the check is actually needed
     # (a secret is present and the viewer is not admin/owner of a personal
@@ -4029,9 +3857,7 @@ async def get_assignment(
         and not assignment.is_company_managed
         and assignment.user_id != user.id
     ):
-        agent_row = await db.execute(
-            select(Agent).where(Agent.id == assignment.agent_id)
-        )
+        agent_row = await db.execute(select(Agent).where(Agent.id == assignment.agent_id))
         agent = agent_row.scalar_one_or_none()
     return _to_response(
         assignment,
@@ -4120,15 +3946,18 @@ async def reset_assignment_override(
     }
 
 
-def _builtin_allowed_or_422(value):
-    """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions."""
+def _builtin_allowed_or_422(value, stored=None):
+    """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions.
+
+    *stored* is the row's value before the write: names it already holds pass (#6120).
+    """
     from app.services.builtin_allowed_tools import (
         BuiltinAllowedToolsError,
         normalize_builtin_allowed_tools,
     )
 
     try:
-        return normalize_builtin_allowed_tools(value)
+        return normalize_builtin_allowed_tools(value, stored)
     except BuiltinAllowedToolsError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -4252,9 +4081,7 @@ async def update_assignment(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     user_group_ids = await get_user_group_ids(db, user.id)
-    assignment = await get_user_assignment(
-        db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin
-    )
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
     # Locked and re-read in place until the commit: the stored cron carried
     # forward below is read from this row, so a concurrent update must not
     # change it in between.
@@ -4265,9 +4092,7 @@ async def update_assignment(
         .execution_options(populate_existing=True)
     )
 
-    parent_agent = await db.execute(
-        select(Agent).where(Agent.id == assignment.agent_id)
-    )
+    parent_agent = await db.execute(select(Agent).where(Agent.id == assignment.agent_id))
     agent_row = parent_agent.scalar_one_or_none()
     if not agent_row:
         raise HTTPException(status_code=404, detail="Parent agent not found")
@@ -4411,6 +4236,11 @@ async def update_assignment(
     if "activation_check" in body.model_fields_set and body.activation_check is not None:
         await _gate_fleet_or_422(db, body.activation_check)
 
+    # The allow list as stored before this write: names it holds pass (#6120).
+    # Read only when the write carries the field.
+    builtin_allowed_before_write = (
+        assignment.builtin_allowed_tools if "builtin_allowed_tools" in body.model_fields_set else None
+    )
     for field in _UPDATE_LOOP_FIELDS:
         if field not in body.model_fields_set:
             continue
@@ -4442,9 +4272,7 @@ async def update_assignment(
     # ceiling so a direct API call can't exceed the UI slider.
     if "max_iterations" in body.model_fields_set:
         assignment.max_iterations = (
-            clamp_max_iterations(body.max_iterations)
-            if body.max_iterations is not None
-            else None
+            clamp_max_iterations(body.max_iterations) if body.max_iterations is not None else None
         )
     elif assignment.max_iterations is not None:
         # Defensively pull a legacy out-of-range value back under the ceiling
@@ -4463,16 +4291,10 @@ async def update_assignment(
     # secretless assignment to signature-required and breaks its sender.
     # A trigger field sent as an explicit ``null`` was skipped by the loop
     # above, so it is not a trigger edit either.
-    _trigger_type_edited = (
-        "trigger_type" in body.model_fields_set and body.trigger_type is not None
-    )
-    _trigger_config_edited = (
-        "trigger_config" in body.model_fields_set and body.trigger_config is not None
-    )
+    _trigger_type_edited = "trigger_type" in body.model_fields_set and body.trigger_type is not None
+    _trigger_config_edited = "trigger_config" in body.model_fields_set and body.trigger_config is not None
     if _trigger_type_edited or _trigger_config_edited:
-        assignment.trigger_config = ensure_webhook_secret(
-            assignment.trigger_type, assignment.trigger_config
-        )
+        assignment.trigger_config = ensure_webhook_secret(assignment.trigger_type, assignment.trigger_config)
 
     # Smart default: switching an assignment TO the work_item trigger
     # auto-enables the agent's ``work_items`` built-in tool (opt-out) so the
@@ -4492,7 +4314,7 @@ async def update_assignment(
     # functions (a 422 names them), null-valued groups dropped, {} -> None.
     if "builtin_allowed_tools" in body.model_fields_set:
         assignment.builtin_allowed_tools = _builtin_allowed_or_422(
-            assignment.builtin_allowed_tools
+            assignment.builtin_allowed_tools, builtin_allowed_before_write
         )
 
     # Normalize integration_allowed_tools: strip null-valued keys, empty dict → None,
@@ -4523,17 +4345,13 @@ async def update_assignment(
             assignment.integration_allowed_tools = await per_integration_tool_scopes(
                 db,
                 allowed,
-                openapi_integration_ids(
-                    assignment.integration_bindings or agent_row.integration_bindings
-                ),
+                openapi_integration_ids(assignment.integration_bindings or agent_row.integration_bindings),
             )
 
     # Normalize an empty read selection to NULL — read has no "none" state, an
     # empty list always means "inherit all agent KBs". This keeps the column
     # clean and prevents an assignment from getting stuck showing "None".
-    if "read_knowledge_base_ids" in body.model_fields_set and not (
-        assignment.read_knowledge_base_ids
-    ):
+    if "read_knowledge_base_ids" in body.model_fields_set and not (assignment.read_knowledge_base_ids):
         assignment.read_knowledge_base_ids = None
 
     # "Run as" identity — only meaningful for company-managed agents. The
@@ -4541,9 +4359,7 @@ async def update_assignment(
     # company-managed assignments, so only admins can reach this for them.
     _run_as_before = assignment.run_as_user_id
     if "run_as_user_id" in body.model_fields_set:
-        assignment.run_as_user_id = await _resolve_run_as_user_id(
-            db, agent_row, body.run_as_user_id
-        )
+        assignment.run_as_user_id = await _resolve_run_as_user_id(db, agent_row, body.run_as_user_id)
     # A seeded fleet automation runs as the administrator who switches it on,
     # never the seed owner, and only with the module connected for them (#9188).
     from app.services.fleet_run_as import apply_fleet_run_as
@@ -4590,9 +4406,7 @@ async def update_assignment(
         )
     elif resumed_now:
         # Clears the stamp and audits the resume — ``enabled`` is already True.
-        await resume_assignment(
-            db, assignment=assignment, user=user, request=request
-        )
+        await resume_assignment(db, assignment=assignment, user=user, request=request)
 
     if override_values:
         from app.services.builtin_overrides import write_override
@@ -4653,13 +4467,9 @@ async def delete_assignment(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     user_group_ids = await get_user_group_ids(db, user.id)
-    assignment = await get_user_assignment(
-        db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin
-    )
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
 
-    parent_agent_del = await db.execute(
-        select(Agent).where(Agent.id == assignment.agent_id)
-    )
+    parent_agent_del = await db.execute(select(Agent).where(Agent.id == assignment.agent_id))
     agent_row_del = parent_agent_del.scalar_one_or_none()
     if not agent_row_del:
         raise HTTPException(status_code=404, detail="Parent agent not found")
@@ -4715,12 +4525,8 @@ async def trigger_assignment_manual(
     """Manually trigger a assignment execution."""
     from app.services.assignment_engine import trigger_assignment as do_trigger
 
-    assignment = await get_user_assignment(
-        db, user.id, assignment_id, is_admin=user.is_admin
-    )
-    agent_result = await db.execute(
-        select(Agent).where(Agent.id == assignment.agent_id)
-    )
+    assignment = await get_user_assignment(db, user.id, assignment_id, is_admin=user.is_admin)
+    agent_result = await db.execute(select(Agent).where(Agent.id == assignment.agent_id))
     agent = agent_result.scalar_one_or_none()
     # One gate with the agent tools that start a run as their caller
     # (agent-builder ``trigger_assignment``, work-items delegation).
@@ -4778,9 +4584,7 @@ async def trigger_assignment_manual(
     )
 
     # Return the run
-    run_result = await db.execute(
-        select(AssignmentRun).where(AssignmentRun.id == run_id)
-    )
+    run_result = await db.execute(select(AssignmentRun).where(AssignmentRun.id == run_id))
     run = run_result.scalar_one()
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
@@ -4815,9 +4619,7 @@ async def list_assignment_runs(
         scope="all",
         review=review,
     )
-    result = await db.execute(
-        query.order_by(*_run_order(sort)).offset(offset).limit(limit)
-    )
+    result = await db.execute(query.order_by(*_run_order(sort)).offset(offset).limit(limit))
     runs = result.scalars().all()
     openable = await openable_parent_runs(
         db,
@@ -4826,10 +4628,7 @@ async def list_assignment_runs(
         is_admin=user.is_admin,
     )
     return [
-        _run_to_response(
-            r, user=user, parent_shown=parent_is_shown(r, openable, is_admin=user.is_admin)
-        )
-        for r in runs
+        _run_to_response(r, user=user, parent_shown=parent_is_shown(r, openable, is_admin=user.is_admin)) for r in runs
     ]
 
 
@@ -4842,15 +4641,11 @@ async def purge_assignment_runs(
 ):
     """Delete all runs for a specific assignment."""
     user_group_ids = [] if user.is_admin else await get_user_group_ids(db, user.id)
-    assignment = await get_user_assignment(
-        db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin
-    )
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
     # Every run goes, other users' private runs included: the tier that may
     # delete the assignment (and its runs with it) - an admin for a
     # company-managed one - never a read-only grant.
-    parent_agent = await db.execute(
-        select(Agent).where(Agent.id == assignment.agent_id)
-    )
+    parent_agent = await db.execute(select(Agent).where(Agent.id == assignment.agent_id))
     agent_row = parent_agent.scalar_one_or_none()
     if not agent_row:
         raise HTTPException(status_code=404, detail="Parent agent not found")
@@ -4875,9 +4670,7 @@ async def purge_assignment_runs(
     )
     from app.services.run_retention import delete_runs_cascade
 
-    run_ids_result = await db.execute(
-        select(AssignmentRun.id).where(AssignmentRun.assignment_id == assignment.id)
-    )
+    run_ids_result = await db.execute(select(AssignmentRun.id).where(AssignmentRun.assignment_id == assignment.id))
     purged_run_ids = [row[0] for row in run_ids_result.all()]
     # The cascade every deletion of runs shares, A2A task locks included.
     await delete_runs_cascade(db, purged_run_ids)
@@ -4921,9 +4714,7 @@ async def _assert_channel_override_additions(
         agent_bound=channel_bot_ids(agent.channel_config),
         user_group_ids=user_group_ids,
     )
-    assert_whitelist_bypass_not_added(
-        value, user=user, baseline=baseline, agent_config=agent.channel_config
-    )
+    assert_whitelist_bypass_not_added(value, user=user, baseline=baseline, agent_config=agent.channel_config)
     if added:
         from app.services.agent_bindings import validate_channel_config
 
@@ -4978,9 +4769,7 @@ def _to_response(
         integration_id = config.get("integration_id", "")
         if integration_id:
             # Generic integration-level URL (fans out to all matching assignments)
-            integration_webhook_url = (
-                f"{settings.base_url}/api/hooks/integrations/{integration_id}"
-            )
+            integration_webhook_url = f"{settings.base_url}/api/hooks/integrations/{integration_id}"
             # Per-assignment URL — only for providers that support it
             if provider in _PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS:
                 webhook_url = f"{settings.base_url}/api/hooks/integrations/{integration_id}/assignments/{w.id}"
@@ -5004,9 +4793,7 @@ def _to_response(
             else None
         ),
         activation_prompt=w.activation_prompt,
-        activation_check=(
-            w.activation_check if isinstance(getattr(w, "activation_check", None), dict) else None
-        ),
+        activation_check=(w.activation_check if isinstance(getattr(w, "activation_check", None), dict) else None),
         prompt=w.prompt,
         delay=w.delay,
         tool_sources=w.tool_sources,
@@ -5041,9 +4828,7 @@ def _to_response(
         # badge without a second request or a join.
         paused_at=w.paused_at.isoformat() if w.paused_at else None,
         paused_reason=w.paused_reason,
-        paused_by_user_id=(
-            str(w.paused_by_user_id) if w.paused_by_user_id else None
-        ),
+        paused_by_user_id=(str(w.paused_by_user_id) if w.paused_by_user_id else None),
         paused_by_label=w.paused_by_label,
         paused_details=w.paused_details,
         paused_by_owner_deactivation=owner_paused,
@@ -5051,9 +4836,7 @@ def _to_response(
         events_filtered_count=(
             w.events_filtered_count if isinstance(getattr(w, "events_filtered_count", None), int) else 0
         ),
-        last_triggered_at=(
-            w.last_triggered_at.isoformat() if w.last_triggered_at else None
-        ),
+        last_triggered_at=(w.last_triggered_at.isoformat() if w.last_triggered_at else None),
         webhook_url=webhook_url,
         integration_webhook_url=integration_webhook_url,
         created_at=w.created_at.isoformat(),

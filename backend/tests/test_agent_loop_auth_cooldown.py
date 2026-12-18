@@ -224,21 +224,15 @@ _AUTH_FAILURES = {
     ),
     "opencti_graphql_logged_out": _returning(
         _SafeIntegrationExecutor,
-        _describe_graphql_failure(
-            [{"message": "You must be logged in to do this."}], *_operation_names(_READ), _READ
-        ),
+        _describe_graphql_failure([{"message": "You must be logged in to do this."}], *_operation_names(_READ), _READ),
     ),
     "json_bad_credentials": _returning(
         _SafeIntegrationExecutor,
         {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest"},
     ),
     "json_error_unauthorized": _returning(_SafeIntegrationExecutor, {"error": "Unauthorized"}),
-    "raised_github_api_401": _raising(
-        CallableToolExecutor, Exception("GitHub API error: 401 Unauthorized")
-    ),
-    "raised_in_integration_executor": _raising(
-        _SafeIntegrationExecutor, PermissionError("401 Unauthorized")
-    ),
+    "raised_github_api_401": _raising(CallableToolExecutor, Exception("GitHub API error: 401 Unauthorized")),
+    "raised_in_integration_executor": _raising(_SafeIntegrationExecutor, PermissionError("401 Unauthorized")),
     "raised_http_status_401": _raising(_SafeIntegrationExecutor, _http_status_error(401)),
     "mcp_unauthorized": _returning(CallableToolExecutor, _mcp_error("401 Unauthorized")),
     "mcp_client_error_401": _returning(
@@ -307,9 +301,7 @@ _NON_AUTH_ERRORS = {
 async def test_real_auth_failures_keep_the_auth_cooldown(build):
     offered = await _offered_after_one_failure(build)
     for iteration in range(1, _COOLDOWN + 1):
-        assert "broken" not in offered[iteration], (
-            f"iteration {iteration} must not offer the auth-broken tool"
-        )
+        assert "broken" not in offered[iteration], f"iteration {iteration} must not offer the auth-broken tool"
     assert "broken" in offered[_COOLDOWN + 1], "the cooldown must expire"
 
 
@@ -338,6 +330,4 @@ async def test_a_secondary_rate_limit_quoted_in_a_403_detail_keeps_the_rate_limi
 @pytest.mark.parametrize("build", _NON_AUTH_ERRORS.values(), ids=_NON_AUTH_ERRORS.keys())
 async def test_a_non_auth_error_quoting_an_auth_word_gets_no_auth_cooldown(build):
     offered = await _offered_after_one_failure(build)
-    assert "broken" in offered[1], (
-        "a single non-auth failure must leave the tool available on the next iteration"
-    )
+    assert "broken" in offered[1], "a single non-auth failure must leave the tool available on the next iteration"

@@ -88,7 +88,7 @@ def test_inputs_are_named_as_the_executor_binds_them():
     )
 
     _, js = _messages("javascript", *params)
-    assert "`$my_query` (string, required) - parameter \"my-query\": the search text" in js
+    assert '`$my_query` (string, required) - parameter "my-query": the search text' in js
     assert "`$class` (integer, optional)" in js
     assert "`$_files` (array, always passed" in js
 

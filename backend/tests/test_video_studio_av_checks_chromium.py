@@ -145,7 +145,9 @@ async def _render(tmp_path, extend_mode: str, *, heard_back: bool = False):
 
     spec = _spec(extend_mode)
     clip = tmp_path / "clip.mp4"
-    await encoder.ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24", "-t", "2", "-pix_fmt", "yuv420p", str(clip)])
+    await encoder.ffmpeg(
+        ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24", "-t", "2", "-pix_fmt", "yuv420p", str(clip)]
+    )
     info = await encoder.probe(str(clip))
     media = render._Media()
     media.plan.clips["shot"] = timeline.ClipMedia(

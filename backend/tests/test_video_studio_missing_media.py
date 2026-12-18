@@ -349,7 +349,13 @@ def test_a_recording_a_repair_is_made_from_is_refused_even_forced(_delete_client
     """A queued or running repair needs its source; force=true does not lift that refusal."""
     env = _delete_client
     row = env.rows["take"]
-    env.state["refusal"] = {"code": "media_in_use", "message": "repair", "videos": [], "others": 0, "force_allowed": False}
+    env.state["refusal"] = {
+        "code": "media_in_use",
+        "message": "repair",
+        "videos": [],
+        "others": 0,
+        "force_allowed": False,
+    }
     forced = env.client.delete(f"/api/v1/video-studio/takes/{row.id}", params={"force": "true"})
     assert forced.status_code == 409 and forced.json()["detail"]["force_allowed"] is False
     assert env.db.deleted == [] and not env.db.committed and env.audits == [] and env.removed == []

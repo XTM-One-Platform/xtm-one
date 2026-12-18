@@ -25,7 +25,10 @@ def _cells(spec: dict) -> list[tuple[str, dict]]:
 
 def test_widgets_without_a_layout_are_placed_in_rows_by_their_width():
     spec = validate_spec(
-        {"title": "T", "widgets": [_text("a", width="half"), _text("b", width="third"), _text("c", width="third"), _text("d")]}
+        {
+            "title": "T",
+            "widgets": [_text("a", width="half"), _text("b", width="third"), _text("c", width="third"), _text("d")],
+        }
     )
     assert _cells(spec) == [
         ("a", {"x": 0, "y": 0, "w": 6, "h": 2}),
@@ -37,7 +40,10 @@ def test_widgets_without_a_layout_are_placed_in_rows_by_their_width():
 
 def test_a_new_widget_without_a_layout_goes_below_the_placed_ones():
     widgets = [_text("a", layout={"x": 6, "y": 2, "w": 6, "h": 5}), _text("b", width="half")]
-    assert [w["layout"] for w in fill_layouts(widgets)] == [{"x": 6, "y": 2, "w": 6, "h": 5}, {"x": 0, "y": 7, "w": 6, "h": 2}]
+    assert [w["layout"] for w in fill_layouts(widgets)] == [
+        {"x": 6, "y": 2, "w": 6, "h": 5},
+        {"x": 0, "y": 7, "w": 6, "h": 2},
+    ]
 
 
 def test_a_platform_widget_is_as_tall_as_its_view():
@@ -50,7 +56,13 @@ def test_a_platform_widget_is_as_tall_as_its_view():
 
 def test_widgets_are_stored_in_reading_order():
     spec = validate_spec(
-        {"title": "T", "widgets": [_text("low", layout={"x": 0, "y": 9, "w": 12, "h": 2}), _text("top", layout={"x": 3, "y": 0, "w": 3, "h": 2})]}
+        {
+            "title": "T",
+            "widgets": [
+                _text("low", layout={"x": 0, "y": 9, "w": 12, "h": 2}),
+                _text("top", layout={"x": 3, "y": 0, "w": 3, "h": 2}),
+            ],
+        }
     )
     assert [w["id"] for w in spec["widgets"]] == ["top", "low"]
 
@@ -58,7 +70,13 @@ def test_widgets_are_stored_in_reading_order():
 def test_a_layout_edit_places_the_widgets_it_names():
     spec = validate_spec({"title": "T", "widgets": [_text("a", width="half"), _text("b", width="half")]})
     edited = apply_operations(
-        spec, [{"op": "layout", "items": [{"id": "a", "x": 6, "y": 0, "w": 6, "h": 6}, {"id": "b", "x": 0, "y": 0, "w": 6, "h": 3}]}]
+        spec,
+        [
+            {
+                "op": "layout",
+                "items": [{"id": "a", "x": 6, "y": 0, "w": 6, "h": 6}, {"id": "b", "x": 0, "y": 0, "w": 6, "h": 3}],
+            }
+        ],
     )
     assert _cells(edited) == [("b", {"x": 0, "y": 0, "w": 6, "h": 3}), ("a", {"x": 6, "y": 0, "w": 6, "h": 6})]
 
@@ -126,5 +144,11 @@ def test_an_older_dashboard_is_shown_placed_without_changing_what_is_stored():
 
 
 def test_reflow_places_every_widget_in_list_order():
-    widgets = [_text("a", layout={"x": 6, "y": 9, "w": 6, "h": 2}), _text("b", layout={"x": 0, "y": 0, "w": 12, "h": 3})]
-    assert [w["layout"] for w in reflow(widgets)] == [{"x": 0, "y": 0, "w": 6, "h": 2}, {"x": 0, "y": 2, "w": 12, "h": 3}]
+    widgets = [
+        _text("a", layout={"x": 6, "y": 9, "w": 6, "h": 2}),
+        _text("b", layout={"x": 0, "y": 0, "w": 12, "h": 3}),
+    ]
+    assert [w["layout"] for w in reflow(widgets)] == [
+        {"x": 0, "y": 0, "w": 6, "h": 2},
+        {"x": 0, "y": 2, "w": 12, "h": 3},
+    ]

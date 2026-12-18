@@ -66,8 +66,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -105,9 +104,7 @@ def upgrade() -> None:
             set_lock_timeout(conn)
             for column, ddl_type in _PS_COLUMN_TYPES:
                 if column in ps_missing:
-                    op.execute(
-                        f"ALTER TABLE {_PS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-                    )
+                    op.execute(f"ALTER TABLE {_PS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
 
 def downgrade() -> None:
@@ -133,9 +130,7 @@ def downgrade() -> None:
             )
             """
         )
-    op.execute(
-        f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_user_id ON {_TABLE} (user_id)"
-    )
+    op.execute(f"CREATE INDEX IF NOT EXISTS ix_{_TABLE}_user_id ON {_TABLE} (user_id)")
 
     # 2. Recreate the denormalised per-user columns (NULL = never accepted).
     if sa.inspect(conn).has_table(_USERS):
@@ -148,9 +143,7 @@ def downgrade() -> None:
                 ("tou_accepted_at", "TIMESTAMPTZ"),
             ):
                 if column in missing:
-                    op.execute(
-                        f"ALTER TABLE {_USERS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-                    )
+                    op.execute(f"ALTER TABLE {_USERS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
     # 3. Drop the platform-wide acceptance columns.
     if sa.inspect(conn).has_table(_PS):

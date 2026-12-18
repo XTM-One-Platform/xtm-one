@@ -35,7 +35,10 @@ def test_no_menu_on_a_located_node_fails_the_step():
 
 def test_a_menu_naming_the_node_passes_and_a_wrong_one_fails_as_before():
     named = {"items": ["Expand"], "titles": ["Intrusion Set Storm-1567"]}
-    assert pointer.node_menu_check(named, _target(), (1.0, 1.0)) == ({"title": "Intrusion Set Storm-1567", "node": True}, None)
+    assert pointer.node_menu_check(named, _target(), (1.0, 1.0)) == (
+        {"title": "Intrusion Set Storm-1567", "node": True},
+        None,
+    )
     wrong = {"items": ["Expand"], "titles": ["targets"]}
     assert pointer.node_menu_check(wrong, _target(), (1.0, 1.0)) == pointer.menu_check(wrong, _target())
 
@@ -59,7 +62,10 @@ def test_cards_of_other_things_at_every_place_stop_the_button():
 def test_a_card_naming_the_node_or_no_card_at_all_lets_the_button_go():
     assert pointer.hover_missed([], _target()) is None
     assert pointer.hover_missed([{"x": 1.0, "y": 1.0, "title": None, "node": False}], _target()) is None
-    named = [{"x": 1.0, "y": 1.0, "title": "targets", "node": False}, {"x": 2.0, "y": 2.0, "title": "Storm-1567", "node": True}]
+    named = [
+        {"x": 1.0, "y": 1.0, "title": "targets", "node": False},
+        {"x": 2.0, "y": 2.0, "title": "Storm-1567", "node": True},
+    ]
     assert pointer.hover_missed(named, _target()) is None
 
 
@@ -92,7 +98,9 @@ def test_a_canvas_moving_anyhow_is_read_within_the_bound():
     assert node_locate.HIGHLIGHT_AFTER < 5.0 < 15.0
 
 
-async def test_ocr_is_not_repeated_on_a_canvas_nearly_still_since_a_miss_and_drift_is_measured_from_the_read(monkeypatch):
+async def test_ocr_is_not_repeated_on_a_canvas_nearly_still_since_a_miss_and_drift_is_measured_from_the_read(
+    monkeypatch,
+):
     base = np.zeros((100, 100), dtype=np.uint8)
     shots = []
     for share in (0.0, 0.01, 0.015, 0.03):

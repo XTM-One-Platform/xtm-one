@@ -160,7 +160,8 @@ def _lab_namespace(*names: str, env: dict[str, str] | None = None, **extra) -> d
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     nodes = [
-        n for n in tree.body
+        n
+        for n in tree.body
         if (isinstance(n, ast.FunctionDef) and n.name in names)
         or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets))
     ]
@@ -185,8 +186,14 @@ def test_lab_edition_community_blanks_the_licence_and_the_default_keeps_it():
     assert "**edition_env()" in _lab_source("backend_env")
 
 
-_LICENCE_NAMES = ("LAB_EDITIONS", "LAB_LICENSE_SOURCES", "lab_switch", "edition_env", "stores_database_licence",
-                  "seed_database_licence")
+_LICENCE_NAMES = (
+    "LAB_EDITIONS",
+    "LAB_LICENSE_SOURCES",
+    "lab_switch",
+    "edition_env",
+    "stores_database_licence",
+    "seed_database_licence",
+)
 
 
 def test_lab_license_source_database_blanks_the_env_licence_on_an_enterprise_lab_only():
@@ -214,7 +221,9 @@ def test_the_database_licence_is_installed_through_the_settings_api_and_read_bac
         return answers.get((method, path), {})
 
     base = "http://localhost:3100"
-    seed = _lab_namespace(*_LICENCE_NAMES, api=api, env={"LAB_LICENSE_SOURCE": "database", "ENTERPRISE_LICENSE": " pem "})
+    seed = _lab_namespace(
+        *_LICENCE_NAMES, api=api, env={"LAB_LICENSE_SOURCE": "database", "ENTERPRISE_LICENSE": " pem "}
+    )
     assert seed["seed_database_licence"]("t", base) == {"id": "database", "url": f"{base}/settings/platform"}
     assert calls[0] == ("PUT", "/settings/platform", {"enterprise_license": "pem"})
 
@@ -234,8 +243,15 @@ def test_the_database_licence_is_installed_through_the_settings_api_and_read_bac
     assert entities.index("seed_database_licence(token, base)") < entities.index("seed_theme(token)")
 
 
-_LANGFUSE_NAMES = ("LAB_LANGFUSE_STATES", "LAB_LANGFUSE_PUBLIC_KEY", "LAB_LANGFUSE_SECRET_KEY", "LAB_LANGFUSE_HOST",
-                   "lab_switch", "langfuse_env", "seed_langfuse_states")
+_LANGFUSE_NAMES = (
+    "LAB_LANGFUSE_STATES",
+    "LAB_LANGFUSE_PUBLIC_KEY",
+    "LAB_LANGFUSE_SECRET_KEY",
+    "LAB_LANGFUSE_HOST",
+    "lab_switch",
+    "langfuse_env",
+    "seed_langfuse_states",
+)
 
 
 def test_lab_langfuse_env_hands_the_lab_keys_to_the_backend_and_the_default_does_not():
@@ -284,8 +300,12 @@ def test_the_langfuse_states_are_saved_and_read_back():
     stored = _lab_namespace(*_LANGFUSE_NAMES, api=api)
     assert stored["seed_langfuse_states"]("t", base) == ({"Langfuse stored keys": {"id": "stored", "url": url}}, {})
     put = next(body for method, path, body in calls if method == "PUT")
-    assert put == {"enabled": True, "host": stored["LAB_LANGFUSE_HOST"],
-                   "public_key": stored["LAB_LANGFUSE_PUBLIC_KEY"], "secret_key": stored["LAB_LANGFUSE_SECRET_KEY"]}
+    assert put == {
+        "enabled": True,
+        "host": stored["LAB_LANGFUSE_HOST"],
+        "public_key": stored["LAB_LANGFUSE_PUBLIC_KEY"],
+        "secret_key": stored["LAB_LANGFUSE_SECRET_KEY"],
+    }
     # No connection test: nothing is sent to a Langfuse.
     assert all(path != "/settings/langfuse/test" for _, path, _ in calls)
 
@@ -302,7 +322,9 @@ def test_the_langfuse_states_are_saved_and_read_back():
     assert "is_from_env true" in env["seed_langfuse_states"]("t", base)[1]["Langfuse env-managed"]
 
     calls.clear()
-    assert _lab_namespace(*_LANGFUSE_NAMES, api=api, env={"LAB_LANGFUSE": "off"})["seed_langfuse_states"]("t", base) == ({}, {})
+    assert _lab_namespace(*_LANGFUSE_NAMES, api=api, env={"LAB_LANGFUSE": "off"})["seed_langfuse_states"](
+        "t", base
+    ) == ({}, {})
     assert calls == []
     # Before the AI switches, which would not refuse it but come last by contract.
     seed = _lab_source("seed_entities")
@@ -321,16 +343,24 @@ def test_the_home_states_are_read_back_and_logged_only_when_switched_on():
             {"id": "r3", "status": "pending", "trigger_context": {}},
         ],
         ("GET", "/ctem-metrics/briefing"): {"status": "no_model"},
-        **{("GET", f"/ctem-metrics/stages/{s}/assessment"): {"status": "no_model"}
-           for s in ("scoping", "discovery", "prioritization", "validation")},
+        **{
+            ("GET", f"/ctem-metrics/stages/{s}/assessment"): {"status": "no_model"}
+            for s in ("scoping", "discovery", "prioritization", "validation")
+        },
     }
 
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
         return answers.get((method, path), {})
 
-    names = ("LAB_EDITIONS", "LAB_DEFAULT_MODELS", "CTEM_LOCK_STAGES", "lab_switch", "seed_home_states",
-             "seed_ctem_no_model_lock")
+    names = (
+        "LAB_EDITIONS",
+        "LAB_DEFAULT_MODELS",
+        "CTEM_LOCK_STAGES",
+        "lab_switch",
+        "seed_home_states",
+        "seed_ctem_no_model_lock",
+    )
     base = "http://localhost:3100"
     assert _lab_namespace(*names, api=api)["seed_home_states"]("t", base) == ({}, {})
     assert calls == []
@@ -371,8 +401,17 @@ def test_the_ai_lock_states_are_read_back_and_logged_only_when_switched_on():
         calls.append((method, path, token, body))
         return answers.get((method, path), {})
 
-    names = ("LAB_AI_STATES", "LAB_PEER_GROUP_AI_STATES", "LAB_AI_OFF_GROUP", "lab_switch", "seed_ai_lock_states",
-             "signed_in_url", "_created", "PEER_EMAIL", "PEER_PASSWORD")
+    names = (
+        "LAB_AI_STATES",
+        "LAB_PEER_GROUP_AI_STATES",
+        "LAB_AI_OFF_GROUP",
+        "lab_switch",
+        "seed_ai_lock_states",
+        "signed_in_url",
+        "_created",
+        "PEER_EMAIL",
+        "PEER_PASSWORD",
+    )
     base = "http://localhost:3100"
     assert _lab_namespace(*names, api=api)["seed_ai_lock_states"]("t", base, "peer") == ({}, {})
     assert calls == []
@@ -443,8 +482,13 @@ def test_lab_theme_sets_the_administrators_preference_before_the_rows():
     assert "'LAB_THEME'" in theme and "'/settings/preferences'" in theme and "except Exception" in theme
     seed = ast.unparse(functions["seed_entities"])
     assert seed.index("seed_theme(token)") < seed.index("for entity, route, create in SEEDS")
-    assignments = {t.id: node.value for node in tree.body if isinstance(node, ast.Assign) for t in node.targets
-                   if isinstance(t, ast.Name)}
+    assignments = {
+        t.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for t in node.targets
+        if isinstance(t, ast.Name)
+    }
     assert ast.literal_eval(assignments["LAB_THEMES"]) == ("light", "dark")
 
 
@@ -452,11 +496,19 @@ def test_the_lab_seeds_one_fleet_with_an_orchestrator_and_a_handover_back():
     """A fresh lab answers ``GET /fleets`` with one fleet whose Graph tab renders."""
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    assignments = {t.id: node.value for node in tree.body if isinstance(node, ast.Assign) for t in node.targets
-                   if isinstance(t, ast.Name)}
+    assignments = {
+        t.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for t in node.targets
+        if isinstance(t, ast.Name)
+    }
     assert len(ast.literal_eval(assignments["FLEET_MEMBERS"])) == 3
-    seeds = ast.unparse(next(node for node in tree.body if isinstance(node, ast.AnnAssign)
-                             and getattr(node.target, "id", "") == "SEEDS"))
+    seeds = ast.unparse(
+        next(
+            node for node in tree.body if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "SEEDS"
+        )
+    )
     assert "('fleet', '/fleets/{id}', _seed_fleet)" in seeds
     fleet = ast.unparse(functions["_seed_fleet"])
     for call in ("'/fleets'", "/members'", "'orchestrator_agent_id'", "'parent_member_id'", "'consult'", "'delegate'"):
@@ -467,8 +519,13 @@ def test_the_lab_seeds_a_large_fleet_with_a_nested_parent_and_a_locked_fleet_for
     """A dense Graph tab (7 nodes, one nested level) and the locked state render on real rows."""
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    members = ast.literal_eval(next(node.value for node in tree.body if isinstance(node, ast.AnnAssign)
-                                    and getattr(node.target, "id", "") == "LARGE_FLEET_MEMBERS"))
+    members = ast.literal_eval(
+        next(
+            node.value
+            for node in tree.body
+            if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "LARGE_FLEET_MEMBERS"
+        )
+    )
     assert len(members) + 1 >= 6
     parents = [parent for parent in members.values() if parent]
     assert parents and all(parent in members and members[parent] is None for parent in parents)
@@ -515,8 +572,13 @@ def test_the_lab_seeds_an_archived_fork_of_the_sample_fleet_found_again_on_a_res
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     archived = ast.unparse(functions["seed_archived_fleet"])
-    for call in ("include_archived=true", "_fork(token, fleet, ARCHIVED_FORK)", "{'is_archived': True}",
-                 "'archived fleet'", "/fleets/"):
+    for call in (
+        "include_archived=true",
+        "_fork(token, fleet, ARCHIVED_FORK)",
+        "{'is_archived': True}",
+        "'archived fleet'",
+        "/fleets/",
+    ):
         assert call in archived, call
     # Found by name first, so a restarted lab does not fork a second archived copy.
     assert archived.index("include_archived=true") < archived.index("_fork(")
@@ -530,10 +592,19 @@ def test_the_lab_seeds_a_not_set_up_fleet_the_peer_reads_with_its_members_but_ca
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_peer_not_set_up_fleet"])
-    for part in ("'shared_user_ids': [peer]", "'read_only'", "/agents/", "{member: 'delegate'}",
-                 "'orchestrator_agent_id'", "'parent_member_id'", "'GET', '/fleets'", "can_manage",
-                 "('administrator', token, True)", "('peer', peer_token, False)",
-                 "'peer read-only not set up fleet'"):
+    for part in (
+        "'shared_user_ids': [peer]",
+        "'read_only'",
+        "/agents/",
+        "{member: 'delegate'}",
+        "'orchestrator_agent_id'",
+        "'parent_member_id'",
+        "'GET', '/fleets'",
+        "can_manage",
+        "('administrator', token, True)",
+        "('peer', peer_token, False)",
+        "'peer read-only not set up fleet'",
+    ):
         assert part in helper, part
     # No automation is created: the fleet reads Not set up.
     assert "/assignments" not in helper and "/automations" not in helper
@@ -547,15 +618,29 @@ def test_the_lab_seeds_a_fleet_whose_prerequisites_the_peer_cannot_read():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_prerequisites_unreadable_fleet"])
-    for part in ("'/integrations'", "'/knowledge-bases'", "'integration_bindings'", "'knowledge_base_ids'",
-                 "'shared_user_ids': [peer]", "'read_only'", "/documentation", "'live_prerequisites'",
-                 "'unreadable'", "'can_fix'", "'fleet prerequisites unreadable for the peer'"):
+    for part in (
+        "'/integrations'",
+        "'/knowledge-bases'",
+        "'integration_bindings'",
+        "'knowledge_base_ids'",
+        "'shared_user_ids': [peer]",
+        "'read_only'",
+        "/documentation",
+        "'live_prerequisites'",
+        "'unreadable'",
+        "'can_fix'",
+        "'fleet prerequisites unreadable for the peer'",
+    ):
         assert part in helper, part
     # Neither the integration nor the knowledge base is shared: only the fleet and its agents are.
-    integration_body = helper[helper.index("'/integrations'"):helper.index("'/knowledge-bases'")]
+    integration_body = helper[helper.index("'/integrations'") : helper.index("'/knowledge-bases'")]
     assert "shared_user_ids" not in integration_body
     seed = ast.unparse(functions["seed_entities"])
-    assert seed.index("seed_peer(token, base)") < seed.index("seed_prerequisites_unreadable_fleet(") < seed.index("seeded.json")
+    assert (
+        seed.index("seed_peer(token, base)")
+        < seed.index("seed_prerequisites_unreadable_fleet(")
+        < seed.index("seeded.json")
+    )
     assert "skipped['fleet prerequisites unreadable for the peer']" in seed
 
 
@@ -592,15 +677,27 @@ def test_the_lab_seeds_manual_prerequisites_in_each_confirmation_state():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_fleet_manual_prerequisites"])
-    for part in ("'seed_fleet_manual_prerequisites.py'", "sys.executable", "env=seed_script_env()",
-                 "stderr_summary(process.stderr)", "/documentation", "'live_prerequisites'", "'can_confirm'",
-                 "('peer', peer_token, False)", "'fleet manual prerequisites'",
-                 "'fleet manual prerequisites to confirm'"):
+    for part in (
+        "'seed_fleet_manual_prerequisites.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "stderr_summary(process.stderr)",
+        "/documentation",
+        "'live_prerequisites'",
+        "'can_confirm'",
+        "('peer', peer_token, False)",
+        "'fleet manual prerequisites'",
+        "'fleet manual prerequisites to confirm'",
+    ):
         assert part in helper, part
     assert "'shared_user_ids': [peer]" in helper and "'read_only'" in helper
     assert "token, read_only)" in ast.unparse(functions["_manual_fleet"])
     seed = ast.unparse(functions["seed_entities"])
-    assert seed.index("seed_peer(token, base)") < seed.index("seed_fleet_manual_prerequisites(") < seed.index("seeded.json")
+    assert (
+        seed.index("seed_peer(token, base)")
+        < seed.index("seed_fleet_manual_prerequisites(")
+        < seed.index("seeded.json")
+    )
     assert "skipped['fleet manual prerequisites']" in seed
 
 
@@ -609,10 +706,22 @@ def test_the_lab_seeds_a_fleet_the_peer_manages_with_two_automations_off_to_enab
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_peer_managed_fleet_enable"])
-    for part in ("PEER_EMAIL", "'POST', '/fleets', peer_token", "'orchestrator_agent_id'", "'parent_member_id'",
-                 "'POST', '/assignments', peer_token", "'enabled': False", "'schedule'", "'integration_event'",
-                 "'provider': 'opencti'", "/enable", "{'dry_run': True}", "plan.get('changed') != len(automations)",
-                 "plan.get('missing')", "'peer-managed fleet to enable'"):
+    for part in (
+        "PEER_EMAIL",
+        "'POST', '/fleets', peer_token",
+        "'orchestrator_agent_id'",
+        "'parent_member_id'",
+        "'POST', '/assignments', peer_token",
+        "'enabled': False",
+        "'schedule'",
+        "'integration_event'",
+        "'provider': 'opencti'",
+        "/enable",
+        "{'dry_run': True}",
+        "plan.get('changed') != len(automations)",
+        "plan.get('missing')",
+        "'peer-managed fleet to enable'",
+    ):
         assert part in helper, part
     # The peer's own session: no administrator token, no other run-as user.
     assert "token," not in helper.replace("peer_token", "") and "run_as_user_id':" not in helper
@@ -627,9 +736,20 @@ def test_the_lab_seeds_a_fleet_whose_enable_dry_run_misses_a_module_for_a_lab_on
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_fleet_enable_missing_module"])
-    for part in ("'POST', '/users'", "NO_CRQ_EMAIL", "'access_restricted': True", "'shared_group_ids': [group]",
-                 "/members", "u.get('role') != 'admin'", "/enable", "'dry_run': True", "'run_as_user_id': user",
-                 "plan.get('missing')", "'fleet enable missing module'", "(run as {NO_CRQ_EMAIL})"):
+    for part in (
+        "'POST', '/users'",
+        "NO_CRQ_EMAIL",
+        "'access_restricted': True",
+        "'shared_group_ids': [group]",
+        "/members",
+        "u.get('role') != 'admin'",
+        "/enable",
+        "'dry_run': True",
+        "'run_as_user_id': user",
+        "plan.get('missing')",
+        "'fleet enable missing module'",
+        "(run as {NO_CRQ_EMAIL})",
+    ):
         assert part in helper, part
     # A new lab-only user: the peer's integrations, used by other reviews, are untouched.
     assert "PEER_EMAIL" not in helper
@@ -645,14 +765,24 @@ def test_the_lab_connects_four_members_to_the_sample_fleet_one_with_an_override(
     """The Members view lists connected rows, inherited and overridden, and its bulk bar can select them."""
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    assignments = {t.id: node.value for node in tree.body if isinstance(node, ast.Assign) for t in node.targets
-                   if isinstance(t, ast.Name)}
+    assignments = {
+        t.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for t in node.targets
+        if isinstance(t, ast.Name)
+    }
     assert len(ast.literal_eval(assignments["CONNECTED_MEMBERS"])) >= 4
     override = ast.literal_eval(assignments["CONNECTED_OVERRIDE"])
     assert override["collaboration_instruction"] and override["context_inclusion"] in ("none", "summary", "full")
     helper = ast.unparse(functions["seed_connected_members"])
-    for part in ("/members'", "'role': 'connected'", "CONNECTED_OVERRIDE if index == 0",
-                 "'seeded connected members: ", "/fleets/{fleet}/members'"):
+    for part in (
+        "/members'",
+        "'role': 'connected'",
+        "CONNECTED_OVERRIDE if index == 0",
+        "'seeded connected members: ",
+        "/fleets/{fleet}/members'",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_connected_members(token, base, ids['fleet'])" in seed
@@ -664,24 +794,39 @@ def test_the_lab_seeds_two_company_presets_and_a_fleet_the_peer_reads_but_cannot
     """5 presets in the picker and the Members view's reader state on real rows (#9428)."""
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    presets = next(node.value for node in tree.body if isinstance(node, ast.AnnAssign)
-                   and getattr(node.target, "id", "") == "FLEET_MEMBER_PRESETS")
+    presets = next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "FLEET_MEMBER_PRESETS"
+    )
     names = [ast.unparse(item.elts[0]) for item in presets.elts]
     values = [ast.literal_eval(item.elts[1]) for item in presets.elts]
     assert len(values) == 2
     # One preset sets the three member settings with a list scope.
-    assert any(set(v) == {"context_inclusion", "collaboration_instruction", "organization_scope"}
-               and v["organization_scope"]["mode"] == "list" for v in values)
+    assert any(
+        set(v) == {"context_inclusion", "collaboration_instruction", "organization_scope"}
+        and v["organization_scope"]["mode"] == "list"
+        for v in values
+    )
     # One name over 100 characters, under the 120 a preset name allows (f-string: SEED_NAME is 10).
-    lengths = [len("".join(part.value for part in item.elts[0].values if isinstance(part, ast.Constant))) + 10
-               for item in presets.elts if isinstance(item.elts[0], ast.JoinedStr)]
+    lengths = [
+        len("".join(part.value for part in item.elts[0].values if isinstance(part, ast.Constant))) + 10
+        for item in presets.elts
+        if isinstance(item.elts[0], ast.JoinedStr)
+    ]
     assert any(100 < length <= 120 for length in lengths), (names, lengths)
     helper = ast.unparse(functions["seed_fleet_member_presets"])
     for part in ("'/fleet-member-presets'", "organizations.json", "'mode': 'list'", "'seeded fleet member presets: "):
         assert part in helper, part
     reader = ast.unparse(functions["seed_reader_fleet"])
-    for part in ("'shared_user_ids': [peer]", "'read_only'", "/agents/", "/fleets/", "/fleets/{fleet}/members'",
-                 "'fleet read-only for the peer'"):
+    for part in (
+        "'shared_user_ids': [peer]",
+        "'read_only'",
+        "/agents/",
+        "/fleets/",
+        "/fleets/{fleet}/members'",
+        "'fleet read-only for the peer'",
+    ):
         assert part in reader, part
     seed = ast.unparse(functions["seed_entities"])
     assert seed.index("seed_organizations(base)") < seed.index("seed_fleet_member_presets(token, base)")
@@ -716,27 +861,47 @@ def test_the_lab_seeds_a_non_admin_peer_and_rows_shared_between_the_two_owners()
     """Two accounts, so "Shared by" and Read-only render on real rows with no fetch override."""
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    assignments = {t.id: node.value for node in tree.body if isinstance(node, ast.Assign) for t in node.targets
-                   if isinstance(t, ast.Name)}
+    assignments = {
+        t.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for t in node.targets
+        if isinstance(t, ast.Name)
+    }
     assert ast.literal_eval(assignments["PEER_EMAIL"]) == "lab-peer@filigran.io"
     peer = ast.unparse(functions["seed_peer"])
-    for call in ("'/users'", "'role': 'user'", "'/auth/login'", "'/auth/me'", "'/work-items'", "'/shared-state'",
-                 "except Exception"):
+    for call in (
+        "'/users'",
+        "'role': 'user'",
+        "'/auth/login'",
+        "'/auth/me'",
+        "'/work-items'",
+        "'/shared-state'",
+        "except Exception",
+    ):
         assert call in peer, call
     # One workspace each way: the administrator reads the peer's, the peer reads the administrator's.
     assert "_shared_workspace(peer_token, admin" in peer and "_shared_workspace(token, peer" in peer
     share = ast.unparse(functions["_share_read_only"])
     assert "'shared_user_ids'" in share and "'read_only'" in share
     seed = ast.unparse(functions["seed_entities"])
-    assert seed.index("for entity, route, create in SEEDS") < seed.index("seed_peer(token, base)") < seed.index(
-        "seeded.json")
+    assert (
+        seed.index("for entity, route, create in SEEDS")
+        < seed.index("seed_peer(token, base)")
+        < seed.index("seeded.json")
+    )
 
 
 def test_the_lab_totp_code_matches_the_rfc_6238_vectors_and_the_backend():
     """The lab's stdlib TOTP answers the RFC 6238 SHA1 vectors (6 digits) and the backend's own pyotp."""
     ns = _lab_namespace("totp_code")
-    ns.update(base64=__import__("base64"), hmac=__import__("hmac"), hashlib=__import__("hashlib"),
-              struct=__import__("struct"), time=__import__("time"))
+    ns.update(
+        base64=__import__("base64"),
+        hmac=__import__("hmac"),
+        hashlib=__import__("hashlib"),
+        struct=__import__("struct"),
+        time=__import__("time"),
+    )
     # The RFC 6238 SHA1 seed, encoded here: a base32 literal reads as a key to the secret scan.
     secret = __import__("base64").b32encode(b"12345678901234567890").decode()
     for at, code in ((59, "287082"), (1111111109, "081804"), (1234567890, "005924"), (2000000000, "279037")):
@@ -763,9 +928,16 @@ def test_the_lab_seeds_a_non_admin_user_with_two_factor_enrolled_and_never_logs_
 
     base = "http://localhost:3100"
     ns = _lab_namespace("seed_mfa_user", "totp_code", "_created", "MFA_EMAIL", "MFA_PASSWORD", "MFA_NAME", api=api)
-    ns.update(base64=__import__("base64"), hmac=__import__("hmac"), hashlib=__import__("hashlib"),
-              struct=__import__("struct"), time=__import__("time"))
-    assert ns["seed_mfa_user"]("admin-token", base) == {"two-factor user": {"id": "u1", "url": f"{base}/users-and-groups/users/u1"}}
+    ns.update(
+        base64=__import__("base64"),
+        hmac=__import__("hmac"),
+        hashlib=__import__("hashlib"),
+        struct=__import__("struct"),
+        time=__import__("time"),
+    )
+    assert ns["seed_mfa_user"]("admin-token", base) == {
+        "two-factor user": {"id": "u1", "url": f"{base}/users-and-groups/users/u1"}
+    }
     assert [(c[0], c[1], c[2]) for c in calls] == [
         ("POST", "/users", "admin-token"),
         ("POST", "/auth/login", None),
@@ -870,8 +1042,16 @@ def test_the_lab_seeds_the_friction_runs_through_the_backends_interpreter_and_lo
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_frictions"])
-    for part in ("'/work-items'", "'seed_frictions.py'", "sys.executable", "env=seed_script_env()", "/operations/executions/",
-                 "'run with frictions'", "'run with a live friction ledger'", "stderr_summary(process.stderr)"):
+    for part in (
+        "'/work-items'",
+        "'seed_frictions.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "/operations/executions/",
+        "'run with frictions'",
+        "'run with a live friction ledger'",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     # Started by path, the script has .xtm-one/lab on sys.path, not its cwd: ``app`` comes from PYTHONPATH.
     env = ast.unparse(functions["seed_script_env"])
@@ -897,7 +1077,7 @@ def test_the_lab_names_one_signed_in_url_per_seeded_account():
     """One browser ``navigate`` lands signed in: the SSO callback fragment ``Login.tsx`` consumes and scrubs."""
     signed_in = _lab_function("signed_in_url")
     assert signed_in("http://localhost:3100", "a.b.c") == "http://localhost:3100/login#token=a.b.c"
-    login = (ROOT / "frontend" / "src" / "pages" / "Login.tsx")
+    login = ROOT / "frontend" / "src" / "pages" / "Login.tsx"
     if login.is_file():
         page = login.read_text(encoding="utf-8")
         assert "function consumeSsoCallback" in page and '"token"' in page
@@ -949,22 +1129,27 @@ def test_a_failed_backend_startup_stops_the_lab_at_once():
     assert failure(b'{"status": "starting", "startup_error": null}') == ""
     assert failure(b"<html>bad gateway</html>") == ""
     assert failure(b'["not", "an", "object"]') == ""
-    wait = ast.unparse(next(
-        n for n in ast.parse(LAB.read_text(encoding="utf-8")).body
-        if isinstance(n, ast.FunctionDef) and n.name == "wait_http"
-    ))
+    wait = ast.unparse(
+        next(
+            n
+            for n in ast.parse(LAB.read_text(encoding="utf-8")).body
+            if isinstance(n, ast.FunctionDef) and n.name == "wait_http"
+        )
+    )
     assert "startup_failure(body)" in wait and "startup failed" in wait
 
 
 def test_a_failed_seed_script_is_logged_by_its_exception_line():
     summary = _lab_function("stderr_summary")
-    traceback = "\n".join([
-        "Traceback (most recent call last):",
-        *[f'  File "/tmp/frame_{i}.py", line {i}, in step_{i}' for i in range(40)],
-        '  File "/tmp/workspace/xtm-one/.xtm-one/lab/seed_frictions.py", line 34, in seed',
-        "    import app.models",
-        "ModuleNotFoundError: No module named 'app'",
-    ])
+    traceback = "\n".join(
+        [
+            "Traceback (most recent call last):",
+            *[f'  File "/tmp/frame_{i}.py", line {i}, in step_{i}' for i in range(40)],
+            '  File "/tmp/workspace/xtm-one/.xtm-one/lab/seed_frictions.py", line 34, in seed',
+            "    import app.models",
+            "ModuleNotFoundError: No module named 'app'",
+        ]
+    )
     text = summary(traceback)
     assert text.startswith("ModuleNotFoundError: No module named 'app'")
     assert "seed_frictions.py" in text and len(text) <= 520
@@ -1014,8 +1199,19 @@ def test_the_friction_seed_writes_a_settled_run_of_four_rows_and_a_live_run(monk
 
     async def record_friction(scope, *, kind, tool="", evidence=""):
         key = f"{scope.run_id}|{kind}|{tool}|{evidence}"
-        row = rows.setdefault(key, {"id": str(uuid.uuid4()), "run_id": scope.run_id, "kind": kind, "tool": tool,
-                                    "evidence": evidence, "count": 0, "class": "unclassified", "disposition": None})
+        row = rows.setdefault(
+            key,
+            {
+                "id": str(uuid.uuid4()),
+                "run_id": scope.run_id,
+                "kind": kind,
+                "tool": tool,
+                "evidence": evidence,
+                "count": 0,
+                "class": "unclassified",
+                "disposition": None,
+            },
+        )
         row["count"] += 1
         return dict(row), row["count"] == 1
 
@@ -1082,8 +1278,15 @@ def test_the_lab_seeds_a_builtin_fleet_through_the_platforms_own_seed_and_logs_i
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_builtin_fleet"])
-    for part in ("'seed_builtin_fleet.py'", "sys.executable", "env=seed_script_env()", "'PLATFORM_MODE'",
-                 "'built-in fleet'", "/fleets/", "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_builtin_fleet.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'PLATFORM_MODE'",
+        "'built-in fleet'",
+        "/fleets/",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_builtin_fleet(base)" in seed and "skipped['built-in fleet']" in seed
@@ -1116,8 +1319,11 @@ def test_the_lab_seeds_three_forks_whose_source_changed_and_logs_only_those_read
 
     calls: list[tuple[str, str, dict | None]] = []
     diff = {"custom": True, "built-in": True, "older": False}
-    ids = {"Lab sample fork of the fleet": "custom", "Lab sample older fork of the fleet": "older",
-           "Lab sample fork of the built-in fleet": "built-in"}
+    ids = {
+        "Lab sample fork of the fleet": "custom",
+        "Lab sample older fork of the fleet": "older",
+        "Lab sample fork of the built-in fleet": "built-in",
+    }
 
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
@@ -1127,7 +1333,8 @@ def test_the_lab_seeds_three_forks_whose_source_changed_and_logs_only_those_read
             return [
                 {"id": "m0", "role": "member", "is_orchestrator": True},
                 {"id": "m1", "role": "member", "is_orchestrator": False},
-                {"id": "c1", "role": "connected"}, {"id": "c2", "role": "connected"},
+                {"id": "c1", "role": "connected"},
+                {"id": "c2", "role": "connected"},
             ]
         if path.endswith("/source-changes"):
             fork = path.split("/")[2]
@@ -1141,9 +1348,18 @@ def test_the_lab_seeds_three_forks_whose_source_changed_and_logs_only_those_read
         return types.SimpleNamespace(returncode=0, stderr="")
 
     namespace = _lab_namespace(
-        "_created", "_fork", "seed_fork_source_changes", "FORK_SOURCE_CHANGES", "SEED_NAME",
-        api=api, subprocess=types.SimpleNamespace(run=run), sys=types.SimpleNamespace(executable="python"),
-        ROOT=tmp_path, CHECKOUT=tmp_path, seed_script_env=dict, stderr_summary=str,
+        "_created",
+        "_fork",
+        "seed_fork_source_changes",
+        "FORK_SOURCE_CHANGES",
+        "SEED_NAME",
+        api=api,
+        subprocess=types.SimpleNamespace(run=run),
+        sys=types.SimpleNamespace(executable="python"),
+        ROOT=tmp_path,
+        CHECKOUT=tmp_path,
+        seed_script_env=dict,
+        stderr_summary=str,
     )
     seeded, skipped = namespace["seed_fork_source_changes"]("tok", "http://lab", "sample", "builtin")
     assert skipped == {}
@@ -1152,7 +1368,11 @@ def test_the_lab_seeds_three_forks_whose_source_changed_and_logs_only_those_read
     }
     # The custom source moves through the API: a member relabelled, a connected agent changed, one removed.
     assert ("PATCH", "/fleets/sample/members/m1", {"role_label": "Lead analyst"}) in calls
-    assert ("PATCH", "/fleets/sample/members/c1", {"collaboration_instruction": "Answer the fleet in three bullets."}) in calls
+    assert (
+        "PATCH",
+        "/fleets/sample/members/c1",
+        {"collaboration_instruction": "Answer the fleet in three bullets."},
+    ) in calls
     assert ("DELETE", "/fleets/sample/members/c2", None) in calls
     assert calls.index(("DELETE", "/fleets/sample/members/c2", None)) > max(
         i for i, c in enumerate(calls) if c[1] == "/fleets/sample/fork"
@@ -1212,8 +1432,15 @@ def test_the_handover_seed_plans_live_recent_and_old_rows_along_configured_edges
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_handovers"])
-    for part in ("'seed_handovers.py'", "sys.executable", "env=seed_script_env()", "/flows/map?vis=all",
-                 "'handovers (", "stderr_summary(process.stderr)", "Triage=triage"):
+    for part in (
+        "'seed_handovers.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "/flows/map?vis=all",
+        "'handovers (",
+        "stderr_summary(process.stderr)",
+        "Triage=triage",
+    ):
         assert part in helper, part
     assert "LAB_AGENTS.update(" in ast.unparse(functions["_seed_fleet"])
     seed = ast.unparse(functions["seed_entities"])
@@ -1256,8 +1483,14 @@ def test_the_organizations_seed_plans_a_primary_and_three_tracked_rows():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_organizations"])
-    for part in ("'seed_organizations.py'", "sys.executable", "env=seed_script_env()", "/settings/organization",
-                 "organizations (primary and ", "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_organizations.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "/settings/organization",
+        "organizations (primary and ",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_organizations(base)" in seed and "skipped['organizations']" in seed
@@ -1285,7 +1518,13 @@ def test_the_fleet_run_seed_covers_every_trigger_source_and_outcome_on_the_fleet
     rows = module.plan(agents, now)
     contexts = [r["trigger_context"] for r in rows]
     assert {c["type"] for c in contexts} == {
-        "integration_event", "webhook", "work_item", "chat_handover", "chain", "schedule", "manual",
+        "integration_event",
+        "webhook",
+        "work_item",
+        "chat_handover",
+        "chain",
+        "schedule",
+        "manual",
     }
     events = [c for c in contexts if c["type"] == "integration_event"]
     assert {c["provider"] for c in events} == {"opencti", "openaev", "opencrq", "github"}
@@ -1299,8 +1538,14 @@ def test_the_fleet_run_seed_covers_every_trigger_source_and_outcome_on_the_fleet
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_fleet_runs"])
-    for part in ("'seed_fleet_runs.py'", "sys.executable", "env=seed_script_env()", "'fleet runs by trigger'",
-                 "stderr_summary(process.stderr)", "json.dumps(LAB_AGENTS)"):
+    for part in (
+        "'seed_fleet_runs.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'fleet runs by trigger'",
+        "stderr_summary(process.stderr)",
+        "json.dumps(LAB_AGENTS)",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_fleet_runs(token, base)" in seed and "skipped['fleet runs by trigger']" in seed
@@ -1329,17 +1574,38 @@ def test_the_ctem_fleet_event_run_reads_its_trigger_from_the_fleets_own_assignme
     for slug in module.FLEETS:
         members = {fleets[slug]["orchestrator"], *(m["agent"] for m in fleets[slug].get("members", []))}
         rows = [
-            {"id": a["name"], "name": a["name"], "agent_id": a["agent_slug"], "trigger_type": a["trigger_type"],
-             "trigger_config": a.get("trigger_config")}
-            for a in BUILTIN_ASSIGNMENTS if a.get("agent_slug") in members
+            {
+                "id": a["name"],
+                "name": a["name"],
+                "agent_id": a["agent_slug"],
+                "trigger_type": a["trigger_type"],
+                "trigger_config": a.get("trigger_config"),
+            }
+            for a in BUILTIN_ASSIGNMENTS
+            if a.get("agent_slug") in members
         ]
         trigger = module.pick_trigger(rows)
         assert trigger is not None, slug
         source = next(r for r in rows if r["id"] == trigger["id"])
         assert trigger["event"] == module.event_name(source["trigger_type"], source["trigger_config"]), slug
-    assert module.pick_trigger([{"id": "a", "name": "a", "agent_id": "x", "trigger_type": "schedule",
-                                 "trigger_config": {"cron": "0 6 * * *"}}]) is None
-    assert module.event_name("integration_event", {"provider": "opencti", "provision": {"event_types": ["create"]}}) == "create"
+    assert (
+        module.pick_trigger(
+            [
+                {
+                    "id": "a",
+                    "name": "a",
+                    "agent_id": "x",
+                    "trigger_type": "schedule",
+                    "trigger_config": {"cron": "0 6 * * *"},
+                }
+            ]
+        )
+        is None
+    )
+    assert (
+        module.event_name("integration_event", {"provider": "opencti", "provision": {"event_types": ["create"]}})
+        == "create"
+    )
 
 
 def test_the_ctem_fleet_event_run_carries_a_trace_and_its_handovers():
@@ -1347,14 +1613,24 @@ def test_the_ctem_fleet_event_run_carries_a_trace_and_its_handovers():
     from datetime import UTC, datetime
 
     module = _seed_ctem_fleet_event_runs_module()
-    trigger = {"id": "asg", "name": "New relevant threat", "trigger_type": "integration_event",
-               "provider": "opencti", "event": "create"}
-    rows = module.plan("Fleet", trigger, "orch", [("m1", "One"), ("m2", "Two"), ("m3", "Three")],
-                       datetime(2026, 11, 10, tzinfo=UTC))
+    trigger = {
+        "id": "asg",
+        "name": "New relevant threat",
+        "trigger_type": "integration_event",
+        "provider": "opencti",
+        "event": "create",
+    }
+    rows = module.plan(
+        "Fleet", trigger, "orch", [("m1", "One"), ("m2", "Two"), ("m3", "Three")], datetime(2026, 11, 10, tzinfo=UTC)
+    )
     run = rows["run"]
     assert run["status"] == "completed" and run["assignment_id"] == "asg" and run["agent_id"] == "orch"
-    assert run["trigger_context"] == {"type": "integration_event", "provider": "opencti", "event": "create",
-                                      "seeded_by": "lab"}
+    assert run["trigger_context"] == {
+        "type": "integration_event",
+        "provider": "opencti",
+        "event": "create",
+        "seeded_by": "lab",
+    }
     roles = [m["role"] for m in run["messages"]]
     assert roles == ["user", "assistant", "tool", "tool", "assistant"]
     assert [c["name"] for c in run["messages"][1]["tool_calls"]] == ["consult_agent", "consult_agent"]
@@ -1373,8 +1649,16 @@ def test_the_lab_seeds_the_ctem_fleet_event_runs_and_logs_each_fleet():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_ctem_fleet_event_runs"])
-    for part in ("'seed_ctem_fleet_event_runs.py'", "sys.executable", "env=seed_script_env()",
-                 "CTEM fleet event run: ", "/assignments/runs/", "/activity", "agentic_steps", "/operations/executions/"):
+    for part in (
+        "'seed_ctem_fleet_event_runs.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "CTEM fleet event run: ",
+        "/assignments/runs/",
+        "/activity",
+        "agentic_steps",
+        "/operations/executions/",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_ctem_fleet_event_runs(token, base)" in seed and "skipped['CTEM fleet event run']" in seed
@@ -1430,9 +1714,16 @@ def test_the_awaiting_human_seed_pauses_runs_on_approvals_and_a_question_on_two_
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_awaiting_human_runs"])
-    for part in ("'seed_awaiting_human_runs.py'", "sys.executable", "env=seed_script_env()", "'awaiting-human runs'",
-                 "stderr_summary(process.stderr)", "status=awaiting_human&fleet=", "/approval\"",
-                 "approval_answered"):
+    for part in (
+        "'seed_awaiting_human_runs.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'awaiting-human runs'",
+        "stderr_summary(process.stderr)",
+        "status=awaiting_human&fleet=",
+        '/approval"',
+        "approval_answered",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "skipped['awaiting-human runs']" in seed
@@ -1609,8 +1900,17 @@ def test_the_roi_seed_plans_one_run_per_review_outcome_and_a_work_item_record():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_roi_records"])
-    for part in ("'seed_roi_records.py'", "sys.executable", "env=seed_script_env()", "'/assignments'",
-                 "'/work-items'", "/complete", "stderr_summary(process.stderr)", "ROI review run", "/operations/executions/"):
+    for part in (
+        "'seed_roi_records.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'/assignments'",
+        "'/work-items'",
+        "/complete",
+        "stderr_summary(process.stderr)",
+        "ROI review run",
+        "/operations/executions/",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_roi_records(token, base)" in seed and "skipped['ROI review runs']" in seed
@@ -1707,7 +2007,7 @@ def _seed_roi_fleet_module():
 
 
 def test_the_roi_fleet_seed_declares_a_unit_and_records_counted_runs_inside_the_window():
-    """"Lab sample fleet" declares a built-in unit and has accepted runs in the 30-day window (#9734)."""
+    """ "Lab sample fleet" declares a built-in unit and has accepted runs in the 30-day window (#9734)."""
     from datetime import UTC, datetime, timedelta
 
     from app.services import roi
@@ -1724,8 +2024,17 @@ def test_the_roi_fleet_seed_declares_a_unit_and_records_counted_runs_inside_the_
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_roi_fleet"])
-    for part in ("'seed_roi_fleet.py'", "sys.executable", "env=seed_script_env()", "/roi/declarations?subject_type=fleet",
-                 "'per_run'", "'/assignments'", "stderr_summary(process.stderr)", "'ROI fleet'", "/observability/outcomes"):
+    for part in (
+        "'seed_roi_fleet.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "/roi/declarations?subject_type=fleet",
+        "'per_run'",
+        "'/assignments'",
+        "stderr_summary(process.stderr)",
+        "'ROI fleet'",
+        "/observability/outcomes",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_roi_fleet(token, base, ids['fleet'])" in seed and "skipped['ROI fleet']" in seed
@@ -1802,7 +2111,7 @@ def test_the_roi_chat_seed_covers_every_state_of_the_from_chat_card():
 
 
 def test_the_peer_manages_a_seeded_group():
-    """"Lab managed group" has the peer as manager, so the peer's Analytics shows the manager view (#9734)."""
+    """ "Lab managed group" has the peer as manager, so the peer's Analytics shows the manager view (#9734)."""
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_group_manager"])
@@ -1849,8 +2158,15 @@ def test_the_feedback_seed_fills_three_pages_of_commented_feedback_on_one_agent(
     assert functions["seed_analytics_traces"] is not None
     assert "range(1, ANALYTICS_AGENTS + 1)" in ast.unparse(functions["seed_analytics_traces"])
     helper = ast.unparse(functions["seed_feedback_comments"])
-    for part in ("'seed_feedback_comments.py'", "sys.executable", "env=seed_script_env()", "analytics_ids.json",
-                 "stderr_summary(process.stderr)", "'feedback comments'", "/observability"):
+    for part in (
+        "'seed_feedback_comments.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "analytics_ids.json",
+        "stderr_summary(process.stderr)",
+        "'feedback comments'",
+        "/observability",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_feedback_comments(base)" in seed and "skipped['feedback comments']" in seed
@@ -1920,7 +2236,8 @@ def test_the_analytics_seed_fills_every_breakdown_past_one_page_and_aggregates()
     constants = {
         node.targets[0].id: ast.literal_eval(node.value)
         for node in tree.body
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
         and node.targets[0].id.startswith("ANALYTICS_")
     }
     agents = [f"agent-{n}" for n in range(constants["ANALYTICS_AGENTS"])]
@@ -1948,8 +2265,17 @@ def test_the_analytics_seed_fills_every_breakdown_past_one_page_and_aggregates()
 
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_analytics_traces"])
-    for part in ("'seed_analytics_traces.py'", "sys.executable", "env=seed_script_env()", "'/users'", "'/groups'",
-                 "/members", "stderr_summary(process.stderr)", "'analytics traces'", "/observability"):
+    for part in (
+        "'seed_analytics_traces.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'/users'",
+        "'/groups'",
+        "/members",
+        "stderr_summary(process.stderr)",
+        "'analytics traces'",
+        "/observability",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_analytics_traces(token, base)" in seed and "skipped['analytics traces']" in seed
@@ -2007,8 +2333,15 @@ def test_the_trace_sessions_seed_fills_two_pages_that_sort_on_every_column():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_trace_sessions"])
-    for part in ("'seed_trace_sessions.py'", "sys.executable", "env=seed_script_env()", "analytics_ids.json",
-                 "stderr_summary(process.stderr)", "'trace sessions'", "/observability/sessions"):
+    for part in (
+        "'seed_trace_sessions.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "analytics_ids.json",
+        "stderr_summary(process.stderr)",
+        "'trace sessions'",
+        "/observability/sessions",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_trace_sessions(base, peer_id)" in seed and "skipped['trace sessions']" in seed
@@ -2059,8 +2392,16 @@ def test_the_video_seed_carries_every_labelled_finding_kind_in_both_severities()
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_video_findings"])
-    for part in ("'/video-studio/projects'", "'seed_video_findings.py'", "sys.executable", "env=seed_script_env()",
-                 "'video render findings'", "/videos/", "stderr_summary(process.stderr)", "written.get('renders')"):
+    for part in (
+        "'/video-studio/projects'",
+        "'seed_video_findings.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'video render findings'",
+        "/videos/",
+        "stderr_summary(process.stderr)",
+        "written.get('renders')",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_video_findings(token, base)" in seed and "skipped['video render findings']" in seed
@@ -2098,7 +2439,12 @@ def test_the_video_media_seed_fills_two_pages_used_and_unused_inside_the_retenti
     assert [r["created_at"] for r in rows] == sorted((r["created_at"] for r in rows), reverse=True)
     # Spread over several days, never past the unused retention.
     oldest = now - rows[-1]["created_at"]
-    assert 1 < oldest.days + oldest.seconds / 86400 <= module.SPREAD_DAYS < settings.video_studio_unused_media_retention_days
+    assert (
+        1
+        < oldest.days + oldest.seconds / 86400
+        <= module.SPREAD_DAYS
+        < settings.video_studio_unused_media_retention_days
+    )
     assert len({r["name"] for r in rows}) == len(rows)
     assert all(r["name"].startswith(module.SEED_PREFIX) and len(r["name"]) <= 200 for r in rows)
     assert max(len(r["name"]) for r in rows) >= 100
@@ -2112,8 +2458,14 @@ def test_the_video_media_seed_fills_two_pages_used_and_unused_inside_the_retenti
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_video_media"])
-    for part in ("'seed_video_media.py'", "sys.executable", "env=seed_script_env()", "'video media library'",
-                 "/videos/media", "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_video_media.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'video media library'",
+        "/videos/media",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_video_media(token, base)" in seed and "skipped['video media library']" in seed
@@ -2146,8 +2498,16 @@ def test_the_video_gate_seed_refuses_the_next_render_on_every_picture_kind():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_video_render_gate"])
-    for part in ("'/video-studio/projects'", "'seed_video_findings.py'", "'--gate'", "'LAB_VIDEO_GATE_KINDS'",
-                 "env=seed_script_env()", "'video render gate'", "/videos/", "stderr_summary(process.stderr)"):
+    for part in (
+        "'/video-studio/projects'",
+        "'seed_video_findings.py'",
+        "'--gate'",
+        "'LAB_VIDEO_GATE_KINDS'",
+        "env=seed_script_env()",
+        "'video render gate'",
+        "/videos/",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_video_render_gate(token, base)" in seed and "skipped['video render gate']" in seed
@@ -2324,8 +2684,16 @@ def test_the_provisioning_seed_writes_one_assignment_per_kind_of_the_trigger_car
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_provisioning_states"])
-    for part in ("'seed_provisioning.py'", "sys.executable", "env=seed_script_env()", "'/assignments'",
-                 "'integration_event'", "f'provisioning {kind}'", "/assignments/", "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_provisioning.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'/assignments'",
+        "'integration_event'",
+        "f'provisioning {kind}'",
+        "/assignments/",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     assert "'LAB_FREEZE_TRIGGER_PROVISIONING': '1'" in ast.unparse(functions["backend_env"])
     seed = ast.unparse(functions["seed_entities"])
@@ -2408,9 +2776,9 @@ def test_the_lab_answers_the_opencti_organization_search_from_its_fixture(monkey
         raise AssertionError("an unknown id must read as no Organization")
     assert len(real_calls) == 1  # the read by id is the fixture's
     try:
-        asyncio.run(organization_opencti.link_identity(
-            gql, name="x", relationship="", identity_id=module.LAB_OPENCTI_ERROR_ID
-        ))
+        asyncio.run(
+            organization_opencti.link_identity(gql, name="x", relationship="", identity_id=module.LAB_OPENCTI_ERROR_ID)
+        )
     except RuntimeError as exc:
         assert "Could not connect" in str(exc)
     else:
@@ -2569,9 +2937,13 @@ def test_the_lab_answers_the_opencrq_sync_plan_from_its_fixture(monkeypatch):
     admin = types.SimpleNamespace(id="admin")
 
     def sync(apply: bool):
-        return asyncio.run(route.sync_organization_context_with_opencrq(
-            body=route.OpenCrqSyncRequest(apply=apply), db=Db(), admin=admin,
-        ))
+        return asyncio.run(
+            route.sync_organization_context_with_opencrq(
+                body=route.OpenCrqSyncRequest(apply=apply),
+                db=Db(),
+                admin=admin,
+            )
+        )
 
     kinds = ("linked", "pulled_from_opencrq", "ambiguous", "not_in_opencrq")
     dry = sync(False)
@@ -2637,7 +3009,9 @@ def test_the_lab_seeds_a_fleet_run_estimate_with_a_figure_and_a_per_assignment_e
     gql = asyncio.run(organization_opencti.opencti_gql(None, "admin"))
 
     assignment = SimpleNamespace(
-        id="a1", name="Lab sample run estimate", enabled=True,
+        id="a1",
+        name="Lab sample run estimate",
+        enabled=True,
         trigger_config={"provider": "opencti", "provision": seed.PROVISION},
     )
 
@@ -2653,8 +3027,9 @@ def test_the_lab_seeds_a_fleet_run_estimate_with_a_figure_and_a_per_assignment_e
             return _Rows()
 
     def org(identity):
-        return SimpleNamespace(id="o", relationship="partner", monitoring="on", daily_run_cap=5,
-                               opencti_organization_id=identity)
+        return SimpleNamespace(
+            id="o", relationship="partner", monitoring="on", daily_run_cap=5, opencti_organization_id=identity
+        )
 
     assert serves(provision, org(None))
     linked = asyncio.run(estimate_runs(_Db(), gql, org(seed.IDENTITY), agent_ids=["m"]))
@@ -2670,8 +3045,15 @@ def test_the_lab_seeds_a_fleet_run_estimate_with_a_figure_and_a_per_assignment_e
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_fleet_run_estimate"])
-    for part in ("'seed_run_estimate.py'", "sys.executable", "env=seed_script_env()", "'/assignments'",
-                 "/run-estimate?", "/fleets/{fleet}/members'", "'fleet run estimate'"):
+    for part in (
+        "'seed_run_estimate.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'/assignments'",
+        "/run-estimate?",
+        "/fleets/{fleet}/members'",
+        "'fleet run estimate'",
+    ):
         assert part in helper, part
     seeded = ast.unparse(functions["seed_entities"])
     call = "seed_fleet_run_estimate(token, base, ids['fleet'], suite['opencti'])"
@@ -2684,8 +3066,17 @@ def test_the_lab_seeds_a_connected_github_integration_served_by_lab_asgi():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_github_integration"])
-    for part in ("'/integrations'", "'provider': 'github'", "'auth_type': 'api_key'", "LAB_GITHUB_INTEGRATION_ID",
-                 "'connected'", "/github-webhooks", "element_type=repository", "'GitHub integration'", "/config"):
+    for part in (
+        "'/integrations'",
+        "'provider': 'github'",
+        "'auth_type': 'api_key'",
+        "LAB_GITHUB_INTEGRATION_ID",
+        "'connected'",
+        "/github-webhooks",
+        "element_type=repository",
+        "'GitHub integration'",
+        "/config",
+    ):
         assert part in helper, part
     assert "'LAB_GITHUB_INTEGRATION_ID': LAB_GITHUB_INTEGRATION_ID" in ast.unparse(functions["backend_env"])
     assert "'lab_asgi:application'" in ast.unparse(functions["backend_argv"])
@@ -2699,9 +3090,19 @@ def test_the_lab_seeds_one_sync_source_per_type_and_a_nova_rule_source_with_a_la
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_kb_sync_sources"])
-    for part in ("'/integrations'", "'provider': 'nova'", "'is_company_managed': True", "seed_kb_sync_sources.py",
-                 "/sync-sources", "'sync_interval': 'manual'", "/nova-rules/sources", "last_synced_at",
-                 "'KB sync sources'", "'Nova rule source'", "/rules"):
+    for part in (
+        "'/integrations'",
+        "'provider': 'nova'",
+        "'is_company_managed': True",
+        "seed_kb_sync_sources.py",
+        "/sync-sources",
+        "'sync_interval': 'manual'",
+        "/nova-rules/sources",
+        "last_synced_at",
+        "'KB sync sources'",
+        "'Nova rule source'",
+        "/rules",
+    ):
         assert part in helper, part
     source = LAB.read_text(encoding="utf-8")
     for source_type in ("website", "microsoft-drive", "google-drive", "github", "drata"):
@@ -2710,10 +3111,18 @@ def test_the_lab_seeds_one_sync_source_per_type_and_a_nova_rule_source_with_a_la
         assert f'"{provider}": {{"auth_type"' in source, provider
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_kb_sync_sources(token, base)" in seed and "skipped['KB sync sources']" in seed
-    assert seed.index("seed_prerequisites_unreadable_fleet(token, base, peer_id)") < seed.index("seed_kb_sync_sources(token, base)")
+    assert seed.index("seed_prerequisites_unreadable_fleet(token, base, peer_id)") < seed.index(
+        "seed_kb_sync_sources(token, base)"
+    )
     script = (LAB.parent / "seed_kb_sync_sources.py").read_text(encoding="utf-8")
-    for part in ("access_token_enc", "refresh_token_enc = None", 'status = "connected"',
-                 'sync_interval = "manual"', 'last_sync_status = "ok"', "NovaRuleSource"):
+    for part in (
+        "access_token_enc",
+        "refresh_token_enc = None",
+        'status = "connected"',
+        'sync_interval = "manual"',
+        'last_sync_status = "ok"',
+        "NovaRuleSource",
+    ):
         assert part in script, part
     ast.parse(script)
 
@@ -2724,14 +3133,24 @@ def test_the_lab_answers_the_nova_engine_status_as_available_over_the_route(monk
     import json as json_module
 
     module, _ = _lab_asgi_module(monkeypatch)
-    route = {"engine_available": False, "tiers": ["keywords"], "llm_model": "lab/model", "semantic_model": None,
-             "semantic_calibration": {"calibrated": True}}
+    route = {
+        "engine_available": False,
+        "tiers": ["keywords"],
+        "llm_model": "lab/model",
+        "semantic_model": None,
+        "semantic_calibration": {"calibrated": True},
+    }
     status_code = [200]
 
     async def backend(scope, receive, send):
         body = json_module.dumps(route).encode()
-        await send({"type": "http.response.start", "status": status_code[0],
-                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status_code[0],
+                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+            }
+        )
         await send({"type": "http.response.body", "body": body[:10], "more_body": True})
         await send({"type": "http.response.body", "body": body[10:]})
 
@@ -2799,7 +3218,8 @@ def test_the_lab_seeds_a_connected_teams_bot_whose_edit_form_carries_a_client_id
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
-        node.value for node in tree.body
+        node.value
+        for node in tree.body
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "LAB_TEAMS_BOT_BODY"
     )
     body = ast.literal_eval(declared)
@@ -2811,8 +3231,14 @@ def test_the_lab_seeds_a_connected_teams_bot_whose_edit_form_carries_a_client_id
     assert all(value.startswith("lab-only-") for value in body["extra_config"].values())
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_teams_channel_bot"])
-    for part in ("'/channel-bots'", "**LAB_TEAMS_BOT_BODY", "'connected'", "'has_client_id'", "'connected Teams bot'",
-                 "/settings/integrations/channels"):
+    for part in (
+        "'/channel-bots'",
+        "**LAB_TEAMS_BOT_BODY",
+        "'connected'",
+        "'has_client_id'",
+        "'connected Teams bot'",
+        "/settings/integrations/channels",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     call = "seed_teams_channel_bot(token, base)"
@@ -2829,11 +3255,12 @@ def test_the_lab_teams_bot_answers_its_channel_list_and_every_other_teams_bot_re
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
-        node.value for node in tree.body
+        node.value
+        for node in tree.body
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "LAB_TEAMS_BOT_BODY"
     )
     lab_client_id = ast.literal_eval(declared)["client_id"]
-    assert "\"LAB_TEAMS_BOT_CLIENT_ID\": str(LAB_TEAMS_BOT_BODY[\"client_id\"])" in LAB.read_text(encoding="utf-8")
+    assert '"LAB_TEAMS_BOT_CLIENT_ID": str(LAB_TEAMS_BOT_BODY["client_id"])' in LAB.read_text(encoding="utf-8")
 
     original = channel_bots._list_teams_channels
     module, _ = _lab_asgi_module(monkeypatch)
@@ -2869,17 +3296,29 @@ def test_the_lab_seeds_a_saveable_agent_account_bound_to_an_agent_and_the_lab_mi
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_agent_account_activity"])
-    for part in ("'/integrations'", "'provider': 'microsoft'", "LAB_AGENT_ACCOUNT_INTEGRATION_ID", "_seed_agent(",
-                 "*saveable", "'agent account (saveable)'"):
+    for part in (
+        "'/integrations'",
+        "'provider': 'microsoft'",
+        "LAB_AGENT_ACCOUNT_INTEGRATION_ID",
+        "_seed_agent(",
+        "*saveable",
+        "'agent account (saveable)'",
+    ):
         assert part in helper, part
-    assert "'LAB_AGENT_ACCOUNT_INTEGRATION_ID': LAB_AGENT_ACCOUNT_INTEGRATION_ID" in ast.unparse(functions["backend_env"])
+    assert "'LAB_AGENT_ACCOUNT_INTEGRATION_ID': LAB_AGENT_ACCOUNT_INTEGRATION_ID" in ast.unparse(
+        functions["backend_env"]
+    )
 
     script = (LAB.parent / "seed_agent_account_activity.py").read_text(encoding="utf-8")
     seeds = {node.name: node for node in ast.parse(script).body if isinstance(node, ast.AsyncFunctionDef)}
     seed = ast.unparse(seeds["seed"])
     # Bound to both at every start (the integration id is new each time), and written disabled like the others.
-    for part in ("account.agent_id = uuid.UUID(agent_id)", "account.integration_id = uuid.UUID(integration_id)",
-                 "enabled=False", "if key == 'saveable' and (not (agent_id and integration_id))"):
+    for part in (
+        "account.agent_id = uuid.UUID(agent_id)",
+        "account.integration_id = uuid.UUID(integration_id)",
+        "enabled=False",
+        "if key == 'saveable' and (not (agent_id and integration_id))",
+    ):
         assert part in seed, part
 
 
@@ -2935,18 +3374,34 @@ def test_the_lab_seeds_an_openrouter_and_an_lmstudio_integration_whose_models_ta
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_model_catalog_integrations"])
-    for part in ("'provider': 'openrouter'", "LAB_OPENROUTER_API_KEY", "/openrouter/models?kind=",
-                 "'provider': 'lmstudio'", "LAB_LMSTUDIO_BASE_URL", "'relay_group_id': relay_group",
-                 "/lmstudio/models", "'model catalog integration (openrouter)'",
-                 "'model catalog integration (lmstudio)'", "/models'"):
+    for part in (
+        "'provider': 'openrouter'",
+        "LAB_OPENROUTER_API_KEY",
+        "/openrouter/models?kind=",
+        "'provider': 'lmstudio'",
+        "LAB_LMSTUDIO_BASE_URL",
+        "'relay_group_id': relay_group",
+        "/lmstudio/models",
+        "'model catalog integration (openrouter)'",
+        "'model catalog integration (lmstudio)'",
+        "/models'",
+    ):
         assert part in helper, part
     env = ast.unparse(functions["backend_env"])
     assert "'LAB_OPENROUTER_API_KEY': LAB_OPENROUTER_API_KEY" in env
     assert "'LAB_LMSTUDIO_BASE_URL': LAB_LMSTUDIO_BASE_URL" in env
     assert "'LAB_OPENROUTER_MANAGEMENT_KEY': LAB_OPENROUTER_MANAGEMENT_KEY" in env
-    for part in ("'extra_config': {'management_key': LAB_OPENROUTER_MANAGEMENT_KEY}", "/openrouter/overview",
-                 "/openrouter/activity", "'OpenRouter usage activity'", "/usage'",
-                 "/openrouter/llm-provider", "/openrouter/keys", "'OpenRouter keys'", "/keys'"):
+    for part in (
+        "'extra_config': {'management_key': LAB_OPENROUTER_MANAGEMENT_KEY}",
+        "/openrouter/overview",
+        "/openrouter/activity",
+        "'OpenRouter usage activity'",
+        "/usage'",
+        "/openrouter/llm-provider",
+        "/openrouter/keys",
+        "'OpenRouter keys'",
+        "/keys'",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     call = "seed_model_catalog_integrations(token, base, ids.get('relay group'))"
@@ -2989,9 +3444,11 @@ def test_the_lab_model_catalogs_answer_the_lab_key_and_server_and_nothing_else(m
     monkeypatch.setattr(openrouter, "list_model_endpoints", real_endpoints)
     monkeypatch.setattr(lmstudio, "list_models", real_list)
     lab_key, lab_server = "sk-or-lab-only-test", "http://lmstudio.lab.invalid:1234"
-    assert module.stub_model_catalogs(
-        {"LAB_OPENROUTER_API_KEY": lab_key, "LAB_LMSTUDIO_BASE_URL": lab_server}
-    ) == {"openrouter": True, "openrouter_management": False, "lmstudio": True}
+    assert module.stub_model_catalogs({"LAB_OPENROUTER_API_KEY": lab_key, "LAB_LMSTUDIO_BASE_URL": lab_server}) == {
+        "openrouter": True,
+        "openrouter_management": False,
+        "lmstudio": True,
+    }
 
     chat = asyncio.run(openrouter.cached_models(lab_key, kind="chat"))
     embeddings = asyncio.run(openrouter.cached_models(lab_key, kind="embeddings"))
@@ -3015,8 +3472,10 @@ def test_the_lab_model_catalogs_answer_the_lab_key_and_server_and_nothing_else(m
     asyncio.run(openrouter.list_model_endpoints("sk-or-a-real-key", "openai/gpt-lab-mini"))
     asyncio.run(lmstudio.list_models(lmstudio.make_connection("http://gpu-host:1234", None)))
     assert real_calls == [
-        ("models", "sk-or-a-real-key", "chat"), ("key", "sk-or-a-real-key"),
-        ("endpoints", "sk-or-a-real-key", "openai/gpt-lab-mini"), ("lmstudio", "http://gpu-host:1234"),
+        ("models", "sk-or-a-real-key", "chat"),
+        ("key", "sk-or-a-real-key"),
+        ("endpoints", "sk-or-a-real-key", "openai/gpt-lab-mini"),
+        ("lmstudio", "http://gpu-host:1234"),
     ]
 
 
@@ -3044,7 +3503,9 @@ def test_the_lab_openrouter_management_key_answers_credits_and_30_days_of_activi
         monkeypatch.setattr(openrouter, name, getattr(openrouter, name))
     lab_key = "sk-or-lab-only-management-test"
     assert module.stub_model_catalogs({"LAB_OPENROUTER_MANAGEMENT_KEY": lab_key}) == {
-        "openrouter": False, "openrouter_management": True, "lmstudio": False,
+        "openrouter": False,
+        "openrouter_management": True,
+        "lmstudio": False,
     }
 
     credits = asyncio.run(openrouter.get_credits(lab_key))
@@ -3094,8 +3555,15 @@ def test_the_lab_openrouter_management_key_lists_five_keys_and_edits_them_in_mem
         real_calls.append(("delete", management_key, hash_))
 
     # Every attribute the stub replaces is registered first, so the teardown puts the real client back.
-    for name in ("get_credits", "get_activity", "create_api_key", "update_api_key", "cached_models",
-                 "get_key_info", "list_model_endpoints"):
+    for name in (
+        "get_credits",
+        "get_activity",
+        "create_api_key",
+        "update_api_key",
+        "cached_models",
+        "get_key_info",
+        "list_model_endpoints",
+    ):
         monkeypatch.setattr(openrouter, name, getattr(openrouter, name))
     monkeypatch.setattr(openrouter, "list_api_keys", real_list)
     monkeypatch.setattr(openrouter, "delete_api_key", real_delete)
@@ -3140,7 +3608,8 @@ def test_the_lab_seeds_one_assignment_whose_agent_receives_and_publishes_on_slac
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
-        node.value for node in tree.body
+        node.value
+        for node in tree.body
         if isinstance(node, ast.AnnAssign | ast.Assign)
         and getattr(getattr(node, "target", None) or node.targets[0], "id", "") == "LAB_CHANNEL_ASSIGNMENT_BOTS"
     )
@@ -3148,12 +3617,24 @@ def test_the_lab_seeds_one_assignment_whose_agent_receives_and_publishes_on_slac
     assert bots == {"slack": "connected channel bot", "teams": "connected Teams bot"}
     assert set(bots) <= set(CHANNEL_TO_BOT_PROVIDER)
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    for entity, helper in (("connected channel bot", "seed_channel_bot"), ("connected Teams bot", "seed_teams_channel_bot")):
+    for entity, helper in (
+        ("connected channel bot", "seed_channel_bot"),
+        ("connected Teams bot", "seed_teams_channel_bot"),
+    ):
         assert f"'{entity}'" in ast.unparse(functions[helper]), helper
     helper = ast.unparse(functions["seed_channel_assignment"])
-    for part in ("'receive_enabled': True", "'publish_enabled': True", "'receive_channels': [first]",
-                 "'publish_channels': [first]", "'channel_config': config", "'/channel-bots/{bot}/channels'",
-                 "f'/agents/{agent}'", "'/assignments'", "/agents/assignments/{assignment}", "receive and publish"):
+    for part in (
+        "'receive_enabled': True",
+        "'publish_enabled': True",
+        "'receive_channels': [first]",
+        "'publish_channels': [first]",
+        "'channel_config': config",
+        "'/channel-bots/{bot}/channels'",
+        "f'/agents/{agent}'",
+        "'/assignments'",
+        "/agents/assignments/{assignment}",
+        "receive and publish",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     call = "seed_channel_assignment(token, base, seeded)"
@@ -3167,7 +3648,8 @@ def test_the_lab_seeds_a_polling_and_a_hybrid_integration_with_one_event_assignm
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
-        node.value for node in tree.body
+        node.value
+        for node in tree.body
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "LAB_EVENT_INTEGRATIONS"
     )
     integrations = ast.literal_eval(declared)
@@ -3183,12 +3665,23 @@ def test_the_lab_seeds_a_polling_and_a_hybrid_integration_with_one_event_assignm
     assert mechanisms == {"Gmail": "polling", "DocuSign": "hybrid"}
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_event_integrations"])
-    for part in ("'/integrations'", "'/assignments'", "'integration_event'", "'integration_id': integration", "/config"):
+    for part in (
+        "'/integrations'",
+        "'/assignments'",
+        "'integration_event'",
+        "'integration_id': integration",
+        "/config",
+    ):
         assert part in helper, part
     # #11180: the Trigger card lists only the agent's bound integrations, so the agent is bound
     # to the integrations it holds assignments on, read back, and the Gmail one is logged.
-    for part in ("f'/agents/{agent}'", "'integration_bindings': bindings", "bound != bindings",
-                 "'new_email'", "seeded['email event trigger']"):
+    for part in (
+        "f'/agents/{agent}'",
+        "'integration_bindings': bindings",
+        "bound != bindings",
+        "'new_email'",
+        "seeded['email event trigger']",
+    ):
         assert part in helper, part
     assert helper.index("'integration_bindings': bindings") < helper.index("'/assignments'")
     seed = ast.unparse(functions["seed_entities"])
@@ -3203,7 +3696,13 @@ def test_the_lab_seeds_a_fleet_whose_data_flow_holds_every_greyed_and_dense_stat
     calls: list[tuple[str, str, dict | None]] = []
     flow = {
         "nodes": [
-            {"lane": "source", "kind": "integration", "name": "Gmail", "reason": "not connected", "events": ["new_email"]},
+            {
+                "lane": "source",
+                "kind": "integration",
+                "name": "Gmail",
+                "reason": "not connected",
+                "events": ["new_email"],
+            },
             {"lane": "source", "kind": "platform_event", "events": ["a", "b", "c", "d", "e", "f"]},
             {"lane": "output", "kind": "integration", "name": "GitHub"},
         ],
@@ -3216,9 +3715,14 @@ def test_the_lab_seeds_a_fleet_whose_data_flow_holds_every_greyed_and_dense_stat
         return flow if path.endswith("/flow") else {"id": next(ids)}
 
     names = ("seed_fleet_flow_states", "_seed_agent", "_created", "SEED_NAME", "FLOW_STATES_PLATFORM_EVENTS")
-    ns = _lab_namespace(*names, api=api, LAB_AGENTS={}, LAB_EVENT_INTEGRATIONS={
-        "Gmail": {"event": "new_email", "body": {"provider": "google", "auth_type": "oauth"}},
-    })
+    ns = _lab_namespace(
+        *names,
+        api=api,
+        LAB_AGENTS={},
+        LAB_EVENT_INTEGRATIONS={
+            "Gmail": {"event": "new_email", "body": {"provider": "google", "auth_type": "oauth"}},
+        },
+    )
     base = "http://localhost:3100"
     seeded = ns["seed_fleet_flow_states"]("token", base, "gh")
     fleet = seeded["fleet data flow states"]["id"]
@@ -3230,7 +3734,9 @@ def test_the_lab_seeds_a_fleet_whose_data_flow_holds_every_greyed_and_dense_stat
     assert kinds.count(("integration_event", True)) == 2 and ("schedule", False) in kinds
     assert len({a["agent_id"] for a in assignments if a["trigger_type"] == "integration_event"}) == 2
     assert any(
-        body and body.get("integration_read_only") == {"github": ["gh"]} and body.get("integration_bindings") == {"github": ["gh"]}
+        body
+        and body.get("integration_read_only") == {"github": ["gh"]}
+        and body.get("integration_bindings") == {"github": ["gh"]}
         for _, _, body in calls
     )
     assert calls[-1][:2] == ("GET", f"/fleets/{fleet}/flow")
@@ -3243,7 +3749,11 @@ def test_the_lab_seeds_a_fleet_whose_data_flow_holds_every_greyed_and_dense_stat
     seed = _lab_source("seed_entities")
     assert "seed_fleet_flow_states(token, base, seeded['GitHub integration']['id'])" in seed
     assert "skipped['fleet data flow states']" in seed
-    assert seed.index("seed_github_integration(token, base)") < seed.index("seed_fleet_flow_states(") < seed.index("seeded.json")
+    assert (
+        seed.index("seed_github_integration(token, base)")
+        < seed.index("seed_fleet_flow_states(")
+        < seed.index("seeded.json")
+    )
 
 
 def test_the_lab_seeds_a_corporate_sized_fleet_data_flow_that_cannot_start_a_run():
@@ -3265,9 +3775,17 @@ def test_the_lab_seeds_a_corporate_sized_fleet_data_flow_that_cannot_start_a_run
         return flow if path.endswith("/flow") else {"id": next(ids)}
 
     names = (
-        "seed_corporate_flow_fleet", "_seed_agent", "_created", "SEED_NAME", "CORPORATE_FLEET_AGENTS",
-        "CORPORATE_EVENT_SOURCES", "CORPORATE_PLATFORM_TRIGGERS", "CORPORATE_NEVER_KEY", "CORPORATE_SCHEDULES",
-        "CORPORATE_INBOXES", "CORPORATE_OUTPUTS",
+        "seed_corporate_flow_fleet",
+        "_seed_agent",
+        "_created",
+        "SEED_NAME",
+        "CORPORATE_FLEET_AGENTS",
+        "CORPORATE_EVENT_SOURCES",
+        "CORPORATE_PLATFORM_TRIGGERS",
+        "CORPORATE_NEVER_KEY",
+        "CORPORATE_SCHEDULES",
+        "CORPORATE_INBOXES",
+        "CORPORATE_OUTPUTS",
     )
     ns = _lab_namespace(*names, api=api)
     base = "http://localhost:3100"
@@ -3332,7 +3850,9 @@ def test_the_lab_seeds_an_oauth_integration_whose_token_lacks_one_requested_scop
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.integrations.granted_scopes import missing_scopes, split_scopes
 
-    spec = importlib.util.spec_from_file_location("lab_seed_oauth_missing_scopes", LAB.parent / "seed_oauth_missing_scopes.py")
+    spec = importlib.util.spec_from_file_location(
+        "lab_seed_oauth_missing_scopes", LAB.parent / "seed_oauth_missing_scopes.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     requested = split_scopes(PROVIDER_CATALOG["google"]["scopes"])
@@ -3342,12 +3862,18 @@ def test_the_lab_seeds_an_oauth_integration_whose_token_lacks_one_requested_scop
     assert module.granted_without_one(["openid", "a", "email"]) == (["openid", "email"], "a")
 
     script = ast.unparse(ast.parse((LAB.parent / "seed_oauth_missing_scopes.py").read_text(encoding="utf-8")))
-    for part in ("encrypt_value(LAB_ACCESS_TOKEN)", "row.granted_scopes", "row.status = 'connected'",
-                 "row.refresh_token_enc = None", "missing_scopes(requested"):
+    for part in (
+        "encrypt_value(LAB_ACCESS_TOKEN)",
+        "row.granted_scopes",
+        "row.status = 'connected'",
+        "row.refresh_token_enc = None",
+        "missing_scopes(requested",
+    ):
         assert part in script, part
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
-        node.value for node in tree.body
+        node.value
+        for node in tree.body
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "LAB_OAUTH_MISSING_SCOPES_BODY"
     )
     body = ast.literal_eval(declared)
@@ -3355,8 +3881,15 @@ def test_the_lab_seeds_an_oauth_integration_whose_token_lacks_one_requested_scop
     assert body["client_id"].startswith("lab-only-") and body["client_secret"].startswith("lab-only-")
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_oauth_missing_scopes"])
-    for part in ("'seed_oauth_missing_scopes.py'", "sys.executable", "env=seed_script_env()", "'/integrations'",
-                 "'missing_scopes'", "'OAuth missing scopes'", "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_oauth_missing_scopes.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'/integrations'",
+        "'missing_scopes'",
+        "'OAuth missing scopes'",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     call = "seed_oauth_missing_scopes(token, base)"
@@ -3372,7 +3905,8 @@ def test_the_lab_seeds_disabled_mcp_servers_one_of_them_oauth_connected():
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
-        node.value for node in tree.body
+        node.value
+        for node in tree.body
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "LAB_MCP_SERVER_BODIES"
     )
     bodies = ast.literal_eval(declared)
@@ -3392,19 +3926,34 @@ def test_the_lab_seeds_disabled_mcp_servers_one_of_them_oauth_connected():
     values += [bodies["OAuth connected"]["client_id"], bodies["OAuth connected"]["client_secret"]]
     assert values and all("lab-only-" in value for value in values)
 
-    spec = importlib.util.spec_from_file_location("lab_seed_mcp_oauth_connected", LAB.parent / "seed_mcp_oauth_connected.py")
+    spec = importlib.util.spec_from_file_location(
+        "lab_seed_mcp_oauth_connected", LAB.parent / "seed_mcp_oauth_connected.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.LAB_ACCESS_TOKEN.startswith("lab-only-")
     script = ast.unparse(ast.parse((LAB.parent / "seed_mcp_oauth_connected.py").read_text(encoding="utf-8")))
-    for part in ("encrypt_value(LAB_ACCESS_TOKEN)", "row.refresh_token_enc = None", "row.oauth_status = 'connected'",
-                 "row.auth_mode != 'oauth' or row.enabled", "timedelta(days=365)"):
+    for part in (
+        "encrypt_value(LAB_ACCESS_TOKEN)",
+        "row.refresh_token_enc = None",
+        "row.oauth_status = 'connected'",
+        "row.auth_mode != 'oauth' or row.enabled",
+        "timedelta(days=365)",
+    ):
         assert part in script, part
 
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_mcp_servers"])
-    for part in ("'seed_mcp_oauth_connected.py'", "sys.executable", "env=seed_script_env()", "'/mcp-servers'",
-                 "'oauth_status'", "'connected'", "/mcp-servers/{server}", "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_mcp_oauth_connected.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'/mcp-servers'",
+        "'oauth_status'",
+        "'connected'",
+        "/mcp-servers/{server}",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     call = "seed_mcp_servers(token, base)"
@@ -3420,7 +3969,8 @@ def test_the_lab_seeds_one_stored_credential_secret_vault():
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
-        node.value for node in tree.body
+        node.value
+        for node in tree.body
         if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "LAB_SECRET_VAULT_BODY"
     )
     body = ast.literal_eval(ast.unparse(declared).replace("f'{SEED_NAME} vault'", "'Lab sample vault'"))
@@ -3432,15 +3982,30 @@ def test_the_lab_seeds_one_stored_credential_secret_vault():
     assert created.settings["address"].startswith("https://") and ".lab.invalid:" in created.settings["address"]
     assert all("lab-only-" in value for value in (created.settings["role_id"], created.credentials["secret_id"]))
     config = database_config(
-        name=created.name, type=created.type, settings=created.settings, credentials=created.credentials,
-        display_name=created.display_name, enabled=True, grants=[], browsable=False, cache_seconds=None,
+        name=created.name,
+        type=created.type,
+        settings=created.settings,
+        credentials=created.credentials,
+        display_name=created.display_name,
+        enabled=True,
+        grants=[],
+        browsable=False,
+        cache_seconds=None,
     )
     build_provider(config)
 
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_secret_vault"])
-    for part in ("'/settings/secret-vaults'", "'POST'", "'GET'", "'database'", "'credentials_set'", "'secret_id'",
-                 "'lab-only-vault-secret-id' in json.dumps(row)", "/settings/security/vaults"):
+    for part in (
+        "'/settings/secret-vaults'",
+        "'POST'",
+        "'GET'",
+        "'database'",
+        "'credentials_set'",
+        "'secret_id'",
+        "'lab-only-vault-secret-id' in json.dumps(row)",
+        "/settings/security/vaults",
+    ):
         assert part in helper, part
     assert helper.index("if listed() is None") < helper.index("'POST'")
     seed = ast.unparse(functions["seed_entities"])
@@ -3459,26 +4024,45 @@ def test_the_lab_serves_an_openapi_spec_listing_every_auth_kind_and_seeds_an_int
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
 
     def declared(name: str):
-        return ast.literal_eval(next(
-            node.value for node in tree.body
-            if (isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == name)
-            or (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets))
-        ))
+        return ast.literal_eval(
+            next(
+                node.value
+                for node in tree.body
+                if (isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == name)
+                or (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets))
+            )
+        )
 
     spec, kinds = declared("LAB_OPENAPI_SPEC"), declared("LAB_OPENAPI_KINDS")
     analysis = analyze_spec(parse_spec_document(json.dumps(spec)))
     listed = {option.kind for option in analysis.auth_options}
     assert set(kinds) <= listed, set(kinds) - listed
-    assert {"api_key", "bearer", "oauth2_client_credentials", "oauth2_password", "oauth2_authorization_code",
-            "oauth2_implicit", "unsupported"} <= set(kinds)
+    assert {
+        "api_key",
+        "bearer",
+        "oauth2_client_credentials",
+        "oauth2_password",
+        "oauth2_authorization_code",
+        "oauth2_implicit",
+        "unsupported",
+    } <= set(kinds)
     assert analysis.auth_option("ApiKeyHeader").kind == "api_key"
     assert analysis.default_server_url == "https://api.lab.invalid/v1"
 
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_openapi_spec"])
-    for part in ("lab_private_address()", "'/integrations/openapi/preview'", "'/integrations'", "'provider': 'openapi'",
-                 "'auth_option': 'ApiKeyHeader'", "'lab-only-openapi-key'", "'OpenAPI spec'", "'OpenAPI integration'",
-                 "/config", "LAB_OPENAPI_KINDS"):
+    for part in (
+        "lab_private_address()",
+        "'/integrations/openapi/preview'",
+        "'/integrations'",
+        "'provider': 'openapi'",
+        "'auth_option': 'ApiKeyHeader'",
+        "'lab-only-openapi-key'",
+        "'OpenAPI spec'",
+        "'OpenAPI integration'",
+        "/config",
+        "LAB_OPENAPI_KINDS",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     call = "seed_openapi_spec(token, base)"
@@ -3488,12 +4072,25 @@ def test_the_lab_serves_an_openapi_spec_listing_every_auth_kind_and_seeds_an_int
 
 def test_the_seeded_routes_are_routes_of_the_frontend():
     app = (ROOT / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
-    for route in ("/operations/executions/:id", "/fleets/:fleetId", "/tools/:id", "/templates/:id", "/investigation-packs/:id",
-                  "/connections/relays/:id",
-                  "/evaluations/datasets/:id", "/evaluations/:evaluationId/compare", "/evaluations/:id", "/ctem/:stage",
-                  "/tasks/workspaces/:workspaceId", "/tasks/work-items/:itemId", "/tasks/value", "/users-and-groups/users/:id",
-                  "/operations/shared-state", "/videos/:id",
-                  "/integrations/:id/:tab?"):
+    for route in (
+        "/operations/executions/:id",
+        "/fleets/:fleetId",
+        "/tools/:id",
+        "/templates/:id",
+        "/investigation-packs/:id",
+        "/connections/relays/:id",
+        "/evaluations/datasets/:id",
+        "/evaluations/:evaluationId/compare",
+        "/evaluations/:id",
+        "/ctem/:stage",
+        "/tasks/workspaces/:workspaceId",
+        "/tasks/work-items/:itemId",
+        "/tasks/value",
+        "/users-and-groups/users/:id",
+        "/operations/shared-state",
+        "/videos/:id",
+        "/integrations/:id/:tab?",
+    ):
         assert f'path="{route}' in app, route
 
 
@@ -3549,8 +4146,9 @@ def test_the_ctem_history_seed_plans_the_recorded_days_before_today(monkeypatch)
     rows = module.plan(today)
     assert [r["snapshot_date"] for r in rows] == [date(2026, 11, 3), date(2026, 11, 4), date(2026, 11, 5)]
     assert all(r["vertical"] == "cyber" and r["posture_score"] is not None for r in rows)
-    assert all(set(r["stage_metrics"]) == {"scoping", "discovery", "prioritization", "validation", "remediation"}
-               for r in rows)
+    assert all(
+        set(r["stage_metrics"]) == {"scoping", "discovery", "prioritization", "validation", "remediation"} for r in rows
+    )
     assert rows[0]["stage_metrics"]["validation"]["score"] is None
     assert rows[0]["stage_metrics"]["scoping"]["scope_completeness_pct"] == 55
 
@@ -3604,8 +4202,13 @@ def test_the_lab_seeds_the_ctem_posture_history_outside_the_ctem_sample_labs():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_ctem_posture_history"])
-    for part in ("'seed_ctem_posture_history.py'", "sys.executable", "env=seed_script_env()",
-                 "stderr_summary(process.stderr)", "/ctem/discovery"):
+    for part in (
+        "'seed_ctem_posture_history.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "stderr_summary(process.stderr)",
+        "/ctem/discovery",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seeded['CTEM posture history'] = seed_ctem_posture_history(token, base)" in seed
@@ -3831,7 +4434,11 @@ def test_the_lab_seeds_a_company_dashboard_of_large_figures():
     namespace: dict = {}
     for node in tree.body:
         if isinstance(node, ast.Assign | ast.AnnAssign):
-            names = [t.id for t in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(t, ast.Name)]
+            names = [
+                t.id
+                for t in (node.targets if isinstance(node, ast.Assign) else [node.target])
+                if isinstance(t, ast.Name)
+            ]
             if set(names) & {"LAB_DASHBOARD_FIGURES_TITLE", "LAB_DASHBOARD_FIGURES"}:
                 exec(compile(ast.Module(body=[node], type_ignores=[]), "lab.py", "exec"), namespace)  # noqa: S102
     definition = validate_definition(namespace["LAB_DASHBOARD_FIGURES"])
@@ -3846,7 +4453,13 @@ def test_the_lab_seeds_a_company_dashboard_of_large_figures():
 
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_dashboard_figures"])
-    for part in ("'POST', '/custom-dashboards'", "/definition", "/sharing", "'is_company_managed': True", "/dashboards/"):
+    for part in (
+        "'POST', '/custom-dashboards'",
+        "/definition",
+        "/sharing",
+        "'is_company_managed': True",
+        "/dashboards/",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seeded['dashboard figures'] = seed_dashboard_figures(token, base)" in seed
@@ -3879,8 +4492,13 @@ def test_the_lab_seeds_the_ctem_history_and_leaves_openaev_unregistered_only_und
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_ctem_sample"])
-    for part in ("'seed_ctem_history.py'", "sys.executable", "env=seed_script_env()", "'CTEM coverage and history'",
-                 "stderr_summary(process.stderr)"):
+    for part in (
+        "'seed_ctem_history.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'CTEM coverage and history'",
+        "stderr_summary(process.stderr)",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_ctem_sample(token, base)" in seed and "skipped['CTEM coverage and history']" in seed
@@ -3969,10 +4587,16 @@ def test_the_ctem_sample_state_is_read_back_after_the_fan_out_runs_are_deleted()
 
     gaps = ns["ctem_sample_state_gaps"]
     assert gaps(sample_posture, {"status": "pending", "generating": False}) == []
-    live = {**sample_posture, "posture_score": 61, "products": {"opencti": {"present": True}},
-            "stages": [{"key": "scoping", "covered": True}]}
+    live = {
+        **sample_posture,
+        "posture_score": 61,
+        "products": {"opencti": {"present": True}},
+        "stages": [{"key": "scoping", "covered": True}],
+    }
     assert gaps(live, {"status": "generating", "generating": True}) == [
-        "posture_score is 61, not null", "products present: opencti", "stages covered: scoping",
+        "posture_score is 61, not null",
+        "products present: opencti",
+        "stages covered: scoping",
         "the briefing answers status 'generating', generating True",
     ]
     answers[("GET", "/ctem-metrics/briefing")] = {"status": "generating", "generating": True}
@@ -3998,7 +4622,9 @@ def test_the_ctem_findings_labs_are_the_same_lab_with_the_switch_and_ai_off():
         assert {k: v for k, v in service.items() if k not in ("env", "description")} == {
             k: v for k, v in lab.items() if k not in ("env", "description")
         }, name
-    assert not any("LAB_CTEM_FINDINGS" in s.get("env", {}) for n, s in services.items() if not n.startswith("lab-ctem-findings"))
+    assert not any(
+        "LAB_CTEM_FINDINGS" in s.get("env", {}) for n, s in services.items() if not n.startswith("lab-ctem-findings")
+    )
 
 
 def test_the_ctem_fleets_off_lab_is_the_same_lab_with_the_opt_in_switch_off_and_the_default_sets_none():
@@ -4236,9 +4862,16 @@ def test_the_ctem_findings_are_read_back_with_the_briefing_locked():
         "products": {"opencti": {"present": True}, "openaev": {"present": True}},
         "stages": [
             {"key": "scoping", "covered": False, "products_present": ["opencti", "openaev"]},
-            {"key": "validation", "covered": True, "products_present": ["opencti", "openaev"],
-             "viz": {"expectation_buckets": {t: {"FAILED": 1} for t in
-                                             ("PREVENTION", "DETECTION", "VULNERABILITY", "HUMAN_RESPONSE")}}},
+            {
+                "key": "validation",
+                "covered": True,
+                "products_present": ["opencti", "openaev"],
+                "viz": {
+                    "expectation_buckets": {
+                        t: {"FAILED": 1} for t in ("PREVENTION", "DETECTION", "VULNERABILITY", "HUMAN_RESPONSE")
+                    }
+                },
+            },
         ],
         "headline": {"kev_count": 7, "detection_coverage_pct": 42},
     }
@@ -4265,12 +4898,17 @@ def test_the_ctem_findings_are_read_back_with_the_briefing_locked():
     assert sleeps == []
 
     gaps = ns["ctem_findings_gaps"]
-    sample = {"products": {}, "stages": [{"key": "scoping", "covered": True, "products_present": ["opencti"]}],
-              "headline": {"kev_count": 0, "detection_coverage_pct": None}}
+    sample = {
+        "products": {},
+        "stages": [{"key": "scoping", "covered": True, "products_present": ["opencti"]}],
+        "headline": {"kev_count": 0, "detection_coverage_pct": None},
+    }
     assert gaps(sample, {"status": "ready"}) == [
-        "opencti is not present", "openaev is not present",
+        "opencti is not present",
+        "openaev is not present",
         "no failed expectation on PREVENTION, DETECTION, VULNERABILITY, HUMAN_RESPONSE",
-        "no stage is connected with no data", "headline kev_count is 0",
+        "no stage is connected with no data",
+        "headline kev_count is 0",
         "headline detection_coverage_pct is None, not under 60",
         "the briefing answers 'ready': its next steps replace the rule-based rows",
     ]
@@ -4412,10 +5050,17 @@ def test_the_ctem_actions_are_read_back_ready_after_the_active_runs_are_deleted(
     names = ("LAB_CTEM_ACTIONS_STAGES", "ctem_actions_gaps", "seed_ctem_actions")
     sleeps: list[int] = []
     ns = _lab_namespace(
-        *names, api=api, time=types.SimpleNamespace(sleep=sleeps.append), json=__import__("json"),
-        _created=lambda row: row["id"], ROOT=Root(), CHECKOUT=LAB.parent.parent.parent,
-        subprocess=types.SimpleNamespace(run=run), sys=types.SimpleNamespace(executable="python"),
-        seed_script_env=dict, stderr_summary=str,
+        *names,
+        api=api,
+        time=types.SimpleNamespace(sleep=sleeps.append),
+        json=__import__("json"),
+        _created=lambda row: row["id"],
+        ROOT=Root(),
+        CHECKOUT=LAB.parent.parent.parent,
+        subprocess=types.SimpleNamespace(run=run),
+        sys=types.SimpleNamespace(executable="python"),
+        seed_script_env=dict,
+        stderr_summary=str,
     )
     base = "http://localhost:3100"
     assert ns["seed_ctem_actions"]("t", base) == {"id": "scoping,briefing", "url": f"{base}/"}
@@ -4425,8 +5070,10 @@ def test_the_ctem_actions_are_read_back_ready_after_the_active_runs_are_deleted(
 
     gaps = ns["ctem_actions_gaps"]
     assert gaps({}, {"status": "generating"}, {"headline": {"kev_count": 0}}) == [
-        *(f"the {s} assessment answers status None, recommended_action None"
-          for s in ("scoping", "discovery", "prioritization", "validation", "remediation")),
+        *(
+            f"the {s} assessment answers status None, recommended_action None"
+            for s in ("scoping", "discovery", "prioritization", "validation", "remediation")
+        ),
         "the briefing answers status 'generating' with 0 next steps",
         "headline kev_count is 0",
         "headline detection_coverage_pct is None, not under 60",
@@ -4548,7 +5195,10 @@ def test_the_ctem_activity_labs_are_the_ce_lab_with_the_switch_and_ai_off():
     for name, switches in {
         "lab-ctem-activity": {"LAB_EDITION": "community", "LAB_CTEM_ACTIVITY": "on", "LAB_AI": "off"},
         "lab-ctem-activity-light": {
-            "LAB_EDITION": "community", "LAB_CTEM_ACTIVITY": "on", "LAB_AI": "off", "LAB_THEME": "light",
+            "LAB_EDITION": "community",
+            "LAB_CTEM_ACTIVITY": "on",
+            "LAB_AI": "off",
+            "LAB_THEME": "light",
         },
     }.items():
         service = services[name]
@@ -4556,7 +5206,9 @@ def test_the_ctem_activity_labs_are_the_ce_lab_with_the_switch_and_ai_off():
         assert {k: v for k, v in service.items() if k not in ("env", "description")} == {
             k: v for k, v in lab.items() if k not in ("env", "description")
         }, name
-    assert not any("LAB_CTEM_ACTIVITY" in s.get("env", {}) for n, s in services.items() if not n.startswith("lab-ctem-activity"))
+    assert not any(
+        "LAB_CTEM_ACTIVITY" in s.get("env", {}) for n, s in services.items() if not n.startswith("lab-ctem-activity")
+    )
 
 
 def test_the_ctem_activity_stamps_a_sync_time_on_each_connected_product_only_when_asked(monkeypatch):
@@ -4574,11 +5226,13 @@ def test_the_ctem_activity_stamps_a_sync_time_on_each_connected_product_only_whe
     assert ctem_metrics.build_posture_for_user is original_collect
 
     async def build(db, user, vertical):
-        return {"products": {
-            "opencti": {"present": True, "last_sync": None},
-            "openaev": {"present": True, "last_sync": None},
-            "opencrq": {"present": False, "last_sync": None, "coming_soon": True},
-        }}, {"facts": vertical}
+        return {
+            "products": {
+                "opencti": {"present": True, "last_sync": None},
+                "openaev": {"present": True, "last_sync": None},
+                "opencrq": {"present": False, "last_sync": None, "coming_soon": True},
+            }
+        }, {"facts": vertical}
 
     monkeypatch.setattr(ctem_metrics, "_build_posture_payload", build)
     monkeypatch.setattr(ctem_metrics, "build_posture_for_user", original_collect)
@@ -4586,8 +5240,10 @@ def test_the_ctem_activity_stamps_a_sync_time_on_each_connected_product_only_whe
     # The findings collection answers the cyber vertical (validation buckets with every result).
     facts, present = asyncio.run(ctem_metrics.build_posture_for_user(None, "u", "cyber"))
     assert present == {"opencti", "openaev"}
-    totals = {r: sum(b.get(r, 0) for b in facts["validation"]["expectation_buckets"].values())
-              for r in ("SUCCESS", "FAILED", "PARTIAL")}
+    totals = {
+        r: sum(b.get(r, 0) for b in facts["validation"]["expectation_buckets"].values())
+        for r in ("SUCCESS", "FAILED", "PARTIAL")
+    }
     assert all(totals.values()), totals
     payload, stage_facts = asyncio.run(ctem_metrics._build_posture_payload(None, None, "cyber"))
     assert stage_facts == {"facts": "cyber"}
@@ -4625,14 +5281,28 @@ def test_the_ctem_activity_is_read_back_with_no_run_left():
 
     feed = {
         "generated_at": "2026-11-07T09:00:00+00:00",
-        "products": {"opencti": {"present": True, "last_sync": "2026-11-07T08:57:00+00:00"},
-                     "openaev": {"present": True, "last_sync": "2026-11-07T08:53:00+00:00"}},
-        "stages": [{"key": "validation", "viz": {"expectation_buckets": {
-            "PREVENTION": {"SUCCESS": 3, "FAILED": 1, "PARTIAL": 1}}}}],
+        "products": {
+            "opencti": {"present": True, "last_sync": "2026-11-07T08:57:00+00:00"},
+            "openaev": {"present": True, "last_sync": "2026-11-07T08:53:00+00:00"},
+        },
+        "stages": [
+            {
+                "key": "validation",
+                "viz": {"expectation_buckets": {"PREVENTION": {"SUCCESS": 3, "FAILED": 1, "PARTIAL": 1}}},
+            }
+        ],
     }
     registrations = [
-        {"registered_at": "2026-11-07T08:00:00+00:00", "healthy": True, "last_heartbeat_at": "2026-11-07T09:00:00+00:00"},
-        {"registered_at": "2026-11-07T08:00:00+00:00", "healthy": False, "last_heartbeat_at": "2026-11-07T07:00:00+00:00"},
+        {
+            "registered_at": "2026-11-07T08:00:00+00:00",
+            "healthy": True,
+            "last_heartbeat_at": "2026-11-07T09:00:00+00:00",
+        },
+        {
+            "registered_at": "2026-11-07T08:00:00+00:00",
+            "healthy": False,
+            "last_heartbeat_at": "2026-11-07T07:00:00+00:00",
+        },
     ]
     calls: list[tuple[str, str]] = []
     listed = [[{"id": "r1"}, {"id": "r2"}], []]
@@ -4654,9 +5324,15 @@ def test_the_ctem_activity_is_read_back_with_no_run_left():
     from pathlib import Path
 
     ns = _lab_namespace(
-        *names, api=api, time=types.SimpleNamespace(sleep=sleeps.append),
-        subprocess=types.SimpleNamespace(run=run), sys=types.SimpleNamespace(executable="python"),
-        ROOT=Path("lab-root"), CHECKOUT=Path("/checkout"), seed_script_env=dict, stderr_summary=str,
+        *names,
+        api=api,
+        time=types.SimpleNamespace(sleep=sleeps.append),
+        subprocess=types.SimpleNamespace(run=run),
+        sys=types.SimpleNamespace(executable="python"),
+        ROOT=Path("lab-root"),
+        CHECKOUT=Path("/checkout"),
+        seed_script_env=dict,
+        stderr_summary=str,
     )
     base = "http://localhost:3100"
     assert ns["seed_ctem_activity"]("t", base) == {"id": "ctem-activity-feed", "url": f"{base}/dashboard"}
@@ -4666,15 +5342,27 @@ def test_the_ctem_activity_is_read_back_with_no_run_left():
 
     gaps = ns["ctem_activity_gaps"]
     assert gaps({"stages": [], "products": {}}, [{"healthy": True}], [{"id": "r"}]) == [
-        "the posture answers no generated_at", "opencti has no last_sync", "openaev has no last_sync",
-        "no SUCCESS expectation in the validation buckets", "no FAILED expectation in the validation buckets",
-        "no PARTIAL expectation in the validation buckets", "no registration with registered_at",
-        "no unhealthy registration with a last_heartbeat_at", "1 assignment run(s) listed",
+        "the posture answers no generated_at",
+        "opencti has no last_sync",
+        "openaev has no last_sync",
+        "no SUCCESS expectation in the validation buckets",
+        "no FAILED expectation in the validation buckets",
+        "no PARTIAL expectation in the validation buckets",
+        "no registration with registered_at",
+        "no unhealthy registration with a last_heartbeat_at",
+        "1 assignment run(s) listed",
     ]
     # #9677: a "registered" row at or after the validation row (OpenAEV's last_sync) is a gap, so a lab whose
     # registrations are stamped at its start never comes up with the validation row out of the 4-row card.
-    fresh = [*registrations, {"platform_identifier": "opencti", "registered_at": "2026-11-07T08:53:00Z",
-                              "healthy": True, "last_heartbeat_at": "2026-11-07T09:00:00+00:00"}]
+    fresh = [
+        *registrations,
+        {
+            "platform_identifier": "opencti",
+            "registered_at": "2026-11-07T08:53:00Z",
+            "healthy": True,
+            "last_heartbeat_at": "2026-11-07T09:00:00+00:00",
+        },
+    ]
     assert gaps(feed, fresh, []) == ["opencti registered_at is not older than the validation row"]
     assert gaps(feed, registrations, []) == []
     # No OpenAEV sync: the validation row is dated by the posture's generated_at, as in deterministicActivity.
@@ -4693,12 +5381,15 @@ def test_the_lab_suite_registrations_declare_platform_intents_with_one_unbound()
     """#9826: the Suite registrations declare intents so /intents shows platforms and an Unbound row."""
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
-        n for n in tree.body
+        n
+        for n in tree.body
         if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == "SUITE_INTENTS"
     )
     unbound_name = next(
-        n for n in tree.body
-        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "LAB_UNBOUND_INTENT" for t in n.targets)
+        n
+        for n in tree.body
+        if isinstance(n, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "LAB_UNBOUND_INTENT" for t in n.targets)
     ).value.value
     intents = ast.literal_eval(ast.unparse(declared.value).replace("LAB_UNBOUND_INTENT", repr(unbound_name)))
     assert set(intents) == {"opencti", "openaev", "opencrq"}
@@ -4714,7 +5405,8 @@ def test_the_lab_suite_registrations_declare_platform_intents_with_one_unbound()
     ]
     ns = _lab_namespace("seed_platform_intents_check", "LAB_UNBOUND_INTENT", api=lambda *a, **k: rows)
     assert ns["seed_platform_intents_check"]("t", "http://localhost:3100") == {
-        "id": "openaev,opencrq,opencti", "url": "http://localhost:3100/intents",
+        "id": "openaev,opencrq,opencti",
+        "url": "http://localhost:3100/intents",
     }
     bound = [{**r, "bindings": [{"id": "b"}]} if r["platforms"] else r for r in rows]
     ns = _lab_namespace("seed_platform_intents_check", "LAB_UNBOUND_INTENT", api=lambda *a, **k: bound)
@@ -4822,8 +5514,15 @@ def test_the_health_findings_seed_covers_every_severity_module_and_status():
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_health_findings"])
-    for part in ("'seed_health_findings.py'", "sys.executable", "env=seed_script_env()", "'/health/overview'",
-                 "'/health/findings?limit=200'", "stderr_summary(process.stderr)", "'xtm_one'"):
+    for part in (
+        "'seed_health_findings.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'/health/overview'",
+        "'/health/findings?limit=200'",
+        "stderr_summary(process.stderr)",
+        "'xtm_one'",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_health_findings(token, base)" in seed and "skipped['health findings']" in seed
@@ -4866,16 +5565,29 @@ def test_the_lab_seeds_the_administrators_profile_and_agent_memory_and_reads_the
     spec.loader.exec_module(module)
     assert module.LAB_PROFILE_STATEMENT.startswith("Lab sample") and module.LAB_AGENT_MEMORY.startswith("Lab sample")
     script = ast.unparse(ast.parse((LAB.parent / "seed_profile_memory.py").read_text(encoding="utf-8")))
-    for part in ("update_entries(redis, user_id, add_statement)", "new_entry(LAB_PROFILE_STATEMENT",
-                 "store_short_term_memory(agent_id", "scope_id=user_id", "load_user_memory(user_id)"):
+    for part in (
+        "update_entries(redis, user_id, add_statement)",
+        "new_entry(LAB_PROFILE_STATEMENT",
+        "store_short_term_memory(agent_id",
+        "scope_id=user_id",
+        "load_user_memory(user_id)",
+    ):
         assert part in script, part
     assert "chat(" not in script and "consolidate" not in script
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     helper = ast.unparse(functions["seed_profile_memory"])
-    for part in ("'seed_profile_memory.py'", "sys.executable", "env=seed_script_env()", "'/settings/me/memory'",
-                 "'medium_term'", "'agent_id'", "stderr_summary(process.stderr)", "/profile/memory"):
+    for part in (
+        "'seed_profile_memory.py'",
+        "sys.executable",
+        "env=seed_script_env()",
+        "'/settings/me/memory'",
+        "'medium_term'",
+        "'agent_id'",
+        "stderr_summary(process.stderr)",
+        "/profile/memory",
+    ):
         assert part in helper, part
     seed = ast.unparse(functions["seed_entities"])
     call = "seed_profile_memory(token, ids['agent'], base)"
@@ -4918,10 +5630,12 @@ def test_the_profile_memory_seed_adds_its_statement_once_and_its_agent_memory_on
 
     fakes = {
         "app.core.redis": types.SimpleNamespace(redis_client=redis_client),
-        "app.services.agent_memory": types.SimpleNamespace(load_memory=load_memory,
-                                                           store_short_term_memory=store_short_term_memory),
-        "app.services.user_memory": types.SimpleNamespace(load_user_memory=load_user_memory,
-                                                          update_entries=update_entries),
+        "app.services.agent_memory": types.SimpleNamespace(
+            load_memory=load_memory, store_short_term_memory=store_short_term_memory
+        ),
+        "app.services.user_memory": types.SimpleNamespace(
+            load_user_memory=load_user_memory, update_entries=update_entries
+        ),
         "app.services.user_memory_entries": types.SimpleNamespace(new_entry=new_entry),
     }
     spec = importlib.util.spec_from_file_location("lab_seed_profile_memory_run", LAB.parent / "seed_profile_memory.py")

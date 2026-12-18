@@ -115,11 +115,7 @@ _REPLACEMENTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 
 
 def _has_constraint(conn, name: str) -> bool:
-    return bool(
-        conn.execute(
-            sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}
-        ).scalar()
-    )
+    return bool(conn.execute(sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar())
 
 
 def _index_validity(conn, name: str) -> bool | None:
@@ -146,9 +142,7 @@ def _index_validity(conn, name: str) -> bool | None:
     ).scalar()
 
 
-def _duplicate_groups(
-    conn, table: str, columns: tuple[str, ...], predicate: str
-) -> list[tuple]:
+def _duplicate_groups(conn, table: str, columns: tuple[str, ...], predicate: str) -> list[tuple]:
     """Groups that would violate the unique index described by *columns*.
 
     The index's own predicate is not enough to reproduce its semantics: a
@@ -182,9 +176,7 @@ def upgrade() -> None:
         for _suffix, columns, predicate in _REPLACEMENTS:
             for group in _duplicate_groups(conn, table, columns, predicate):
                 *values, count = group
-                pairs = ", ".join(
-                    f"{c}={v!r}" for c, v in zip(columns, values, strict=True)
-                )
+                pairs = ", ".join(f"{c}={v!r}" for c, v in zip(columns, values, strict=True))
                 conflicts.append(f"{table}: {pairs} ({count} rows)")
 
     if conflicts:
@@ -195,8 +187,7 @@ def upgrade() -> None:
             "acting in one shared workspace — and one of each group has to "
             "be kept deliberately, because a `worksets` row owns a knowledge "
             "base, its documents and its vectors. Reconcile them, then "
-            "re-run this migration:\n  "
-            + "\n  ".join(conflicts)
+            "re-run this migration:\n  " + "\n  ".join(conflicts)
         )
 
     # ── 1. Build both replacements before anything is dropped ────────────
@@ -267,9 +258,7 @@ def downgrade() -> None:
             continue
         terminate_lock_holders(conn, table)
         set_lock_timeout(conn)
-        op.execute(
-            f"ALTER TABLE {table} ADD CONSTRAINT {name} UNIQUE (user_id, key)"
-        )
+        op.execute(f"ALTER TABLE {table} ADD CONSTRAINT {name} UNIQUE (user_id, key)")
 
     # Dropped only after the constraint is back, and only then: an invalid
     # leftover is dropped by the same statement, since IF EXISTS matches on
@@ -277,6 +266,4 @@ def downgrade() -> None:
     with op.get_context().autocommit_block():
         for table in _TABLES:
             for suffix, _, _ in _REPLACEMENTS:
-                op.execute(
-                    f"DROP INDEX CONCURRENTLY IF EXISTS uq_{table}_{suffix}"
-                )
+                op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS uq_{table}_{suffix}")

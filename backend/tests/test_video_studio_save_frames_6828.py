@@ -186,7 +186,10 @@ def tool(video, monkeypatch):
 
     async def persist(**saved):
         row = SimpleNamespace(
-            id=uuid.uuid4(), size=len(saved["raw_bytes"]), s3_object_name="s3", **{k: v for k, v in saved.items() if k != "raw_bytes"}
+            id=uuid.uuid4(),
+            size=len(saved["raw_bytes"]),
+            s3_object_name="s3",
+            **{k: v for k, v in saved.items() if k != "raw_bytes"},
         )
         stored.append(row)
         return row
@@ -234,7 +237,9 @@ def test_the_tool_attaches_one_sheet_and_names_every_frame(tool):
 
 
 def test_the_tool_cuts_a_region_and_says_its_box(tool):
-    result = _call(tool, file_id=RENDER_FILE, at_seconds=[1, 2], region={"box": [0.25, 0.5, 0.75, 1.0]}, keep_frames=True)
+    result = _call(
+        tool, file_id=RENDER_FILE, at_seconds=[1, 2], region={"box": [0.25, 0.5, 0.75, 1.0]}, keep_frames=True
+    )
     assert not result.is_error, result.content
     assert "cut at 100% (960x540 px of the 1920x1080 frame)" in result.content
     assert tool.stored[0].filename.endswith(" - region.png")

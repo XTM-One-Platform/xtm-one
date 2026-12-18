@@ -302,8 +302,16 @@ _CHAT_ROUTES = {
     "get-conversation": lambda cid: ("GET", _conversation_url(cid), {}),
     "page-messages": lambda cid: ("GET", _conversation_url(cid, "/messages"), {}),
     "rename": lambda cid: ("PATCH", _conversation_url(cid), {"json": {"title": "Renamed"}}),
-    "bind-presentation": lambda cid: ("PUT", _conversation_url(cid, "/presentation"), {"json": {"presentation_id": None}}),
-    "bind-dashboard": lambda cid: ("PUT", _conversation_url(cid, "/dashboard"), {"json": {"custom_dashboard_id": None}}),
+    "bind-presentation": lambda cid: (
+        "PUT",
+        _conversation_url(cid, "/presentation"),
+        {"json": {"presentation_id": None}},
+    ),
+    "bind-dashboard": lambda cid: (
+        "PUT",
+        _conversation_url(cid, "/dashboard"),
+        {"json": {"custom_dashboard_id": None}},
+    ),
     "archive": lambda cid: ("DELETE", _conversation_url(cid), {}),
     "return-to-source": lambda cid: ("POST", _conversation_url(cid, "/return-to-source"), {}),
     "upload": lambda cid: (
@@ -937,9 +945,7 @@ def test_evaluation_run_detail_skips_a_malformed_stored_file_id(monkeypatch):
         completed_entries=0,
         headline_details=None,
     )
-    result_flags = SimpleNamespace(
-        sub_scores={}, is_reused=False, is_judge_failure=False, execution_anomaly_kind=None
-    )
+    result_flags = SimpleNamespace(sub_scores={}, is_reused=False, is_judge_failure=False, execution_anomaly_kind=None)
     db = _FakeDB(run, result_row, None, headline, result_flags, result_row, None, known)
     client = _client(evaluations_api.router, "/api/v1/evaluations", db, _ADMIN)
     client.app.dependency_overrides[deps.require_admin] = lambda: _ADMIN
@@ -959,7 +965,11 @@ def test_dataset_export_skips_a_malformed_stored_file_id(monkeypatch):
     dataset = _dataset()
     entry = _entry([str(_KNOWN_FILE_ID), MALFORMED_ID])
     known = SimpleNamespace(
-        id=_KNOWN_FILE_ID, filename="spec.pdf", size=3, content_type="application/pdf", s3_object_name="dataset/spec.pdf"
+        id=_KNOWN_FILE_ID,
+        filename="spec.pdf",
+        size=3,
+        content_type="application/pdf",
+        s3_object_name="dataset/spec.pdf",
     )
 
     async def _get_user_dataset(*_args, **_kwargs):

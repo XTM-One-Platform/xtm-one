@@ -117,7 +117,9 @@ async def _world(sessions) -> dict:
     return world
 
 
-async def _account(sessions, world, *, name: str = "Teams AI", agent_key: str = "agent", integration_key: str = "integration") -> AgentAccount:
+async def _account(
+    sessions, world, *, name: str = "Teams AI", agent_key: str = "agent", integration_key: str = "integration"
+) -> AgentAccount:
     async with sessions() as db:
         account = await management.create_account(
             db,
@@ -182,8 +184,14 @@ async def test_the_owner_creates_reads_changes_and_deletes_an_account_from_chat(
         assert await _stored(scratch.sessions, account.id) is None
         async with scratch.sessions() as db:
             rows = (
-                await db.execute(select(AuditLog).where(AuditLog.entity_type == "agent_account").order_by(AuditLog.created_at))
-            ).scalars().all()
+                (
+                    await db.execute(
+                        select(AuditLog).where(AuditLog.entity_type == "agent_account").order_by(AuditLog.created_at)
+                    )
+                )
+                .scalars()
+                .all()
+            )
         assert [r.action for r in rows] == ["create", "update", "update", "delete"]
         assert all((r.details or {}).get("via") == "agent" for r in rows)
 
@@ -207,7 +215,9 @@ async def test_another_users_account_answers_like_an_unknown_one():
             assert "No agent account named" in by_name, (name, by_name)
         assert "No agent account yet" in await _tool(other, "list_agent_accounts", scope="all")
         stored = await _stored(scratch.sessions, account.id)
-        assert stored is not None and stored.enabled is True and [r["id"] for r in stored.rules] == ["direct", "mentions"]
+        assert (
+            stored is not None and stored.enabled is True and [r["id"] for r in stored.rules] == ["direct", "mentions"]
+        )
 
 
 async def test_the_bindings_are_the_owners_even_for_an_administrators_agent():
@@ -231,7 +241,9 @@ async def test_the_bindings_are_the_owners_even_for_an_administrators_agent():
         assert str(account.id) in await _tool(admin, "list_agent_accounts", scope="all")
         assert str(account.id) not in await _tool(admin, "list_agent_accounts")
         assert "**Teams AI**" in await _tool(admin, "get_agent_account", account_id=str(account.id))
-        rebound = await _tool(admin, "update_agent_account", account_id=str(account.id), agent_id=str(world["admin_agent"].id))
+        rebound = await _tool(
+            admin, "update_agent_account", account_id=str(account.id), agent_id=str(world["admin_agent"].id)
+        )
         assert rebound.startswith("Nothing was changed") and "owner can see" in rebound
         assert (await _stored(scratch.sessions, account.id)).agent_id == world["agent"].id
 
@@ -248,8 +260,13 @@ async def test_one_rule_is_edited_at_a_time_through_the_engine():
             account_id=ref,
             operation="add",
             position=1,
-            rule={"id": "general", "name": "Never in #general", "action": "ignore", "conversation_types": ["channel"],
-                  "conversations": [{"id": "19:general", "name": "General", "type": "channel"}]},
+            rule={
+                "id": "general",
+                "name": "Never in #general",
+                "action": "ignore",
+                "conversation_types": ["channel"],
+                "conversations": [{"id": "19:general", "name": "General", "type": "channel"}],
+            },
         )
         assert "saved (rule added)" in added, added
         rules = (await _stored(scratch.sessions, account.id)).rules
@@ -257,15 +274,27 @@ async def test_one_rule_is_edited_at_a_time_through_the_engine():
         # Normalized by the engine: every field present.
         assert rules[0]["trigger"] == "mention" and rules[0]["enabled"] is True and rules[0]["access"] is None
 
-        await _tool(owner, "edit_agent_account_rule", account_id=ref, operation="update", rule_id="direct",
-                    rule={"reply": "decide"})
+        await _tool(
+            owner,
+            "edit_agent_account_rule",
+            account_id=ref,
+            operation="update",
+            rule_id="direct",
+            rule={"reply": "decide"},
+        )
         await _tool(owner, "edit_agent_account_rule", account_id=ref, operation="move", rule_id="general", position=3)
         rules = (await _stored(scratch.sessions, account.id)).rules
         assert [r["id"] for r in rules] == ["direct", "mentions", "general"]
         assert rules[0]["reply"] == "decide" and rules[0]["trigger"] == "any"
 
-        faulty = await _tool(owner, "edit_agent_account_rule", account_id=ref, operation="update", rule_id="mentions",
-                             rule={"trigger": "sometimes"})
+        faulty = await _tool(
+            owner,
+            "edit_agent_account_rule",
+            account_id=ref,
+            operation="update",
+            rule_id="mentions",
+            rule={"trigger": "sometimes"},
+        )
         assert faulty.startswith("Nothing was changed") and "trigger" in faulty
         await _tool(owner, "edit_agent_account_rule", account_id=ref, operation="remove", rule_id="general")
         assert [r["id"] for r in (await _stored(scratch.sessions, account.id)).rules] == ["direct", "mentions"]
@@ -328,7 +357,9 @@ async def test_the_preview_reads_the_saved_or_the_proposed_rules_and_saves_nothi
         assert "would answer this message, under rule 'Direct messages' (id `direct`)" in answered, answered
         assert "must reply" in answered
 
-        unaddressed = await _tool(owner, "preview_agent_account_decision", account_id="Teams AI", conversation_type="channel")
+        unaddressed = await _tool(
+            owner, "preview_agent_account_decision", account_id="Teams AI", conversation_type="channel"
+        )
         assert "would leave this message: reason `not_addressed`" in unaddressed
 
         proposed = await _tool(
@@ -353,17 +384,23 @@ async def test_an_agent_configuring_itself_reaches_the_accounts_it_operates_only
         listed = await _tool(owner, "list_agent_accounts", as_agent=agent_id, scope="all")
         assert "**Mine**" in listed and "Support desk" not in listed
         assert "not found" in await _tool(owner, "get_agent_account", as_agent=agent_id, account_id=str(theirs.id))
-        assert "No agent account named" in await _tool(owner, "get_agent_account", as_agent=agent_id, account_id="Support desk")
+        assert "No agent account named" in await _tool(
+            owner, "get_agent_account", as_agent=agent_id, account_id="Support desk"
+        )
         assert "Unknown tool" in await _tool(owner, "create_agent_account", as_agent=agent_id, name="x")
         assert "not found" in await _tool(owner, "delete_agent_account", as_agent=agent_id, account_id=str(theirs.id))
         assert await _stored(scratch.sessions, theirs.id) is not None
 
-        updated = await _tool(owner, "update_agent_account", as_agent=agent_id, account_id="Mine", max_replies_per_hour=5)
+        updated = await _tool(
+            owner, "update_agent_account", as_agent=agent_id, account_id="Mine", max_replies_per_hour=5
+        )
         assert "updated" in updated
         assert (await _stored(scratch.sessions, mine.id)).max_replies_per_hour == 5
         # Someone else talking to the same agent manages nothing of the owner's.
         assert "You operate no agent account" in await _tool(world["other"], "list_agent_accounts", as_agent=agent_id)
-        assert "not found" in await _tool(world["other"], "get_agent_account", as_agent=agent_id, account_id=str(mine.id))
+        assert "not found" in await _tool(
+            world["other"], "get_agent_account", as_agent=agent_id, account_id=str(mine.id)
+        )
         async with scratch.sessions() as db:
             assert await management.operated_by(db, world["agent"].id, owner.id) is True
             assert await management.operated_by(db, world["agent"].id, world["other"].id) is False
@@ -404,4 +441,6 @@ async def test_the_activity_log_is_read_with_the_messages_quoted_as_data():
         assert "-> answered (sent), rule 'Direct messages'" in log and "-> left (not_addressed)" in log
         answered = await _tool(owner, "list_agent_account_decisions", account_id="Teams AI", group="answered")
         assert "1-1 of 1" in answered and "share the report" in answered
-        assert "group must be one of" in await _tool(owner, "list_agent_account_decisions", account_id="Teams AI", group="x")
+        assert "group must be one of" in await _tool(
+            owner, "list_agent_account_decisions", account_id="Teams AI", group="x"
+        )

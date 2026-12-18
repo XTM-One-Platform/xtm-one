@@ -46,9 +46,7 @@ logger = logging.getLogger(__name__)
 #: source's ``last_sync_error``: the stored text is the exception of the
 #: failed run - an HTTP client message with the request URL, a driver message -
 #: kept for the people who fix the source.
-READER_SYNC_ERROR_MESSAGE = (
-    "The error details are visible only to people who can manage this integration."
-)
+READER_SYNC_ERROR_MESSAGE = "The error details are visible only to people who can manage this integration."
 
 
 def served_sync_error(stored: str | None, *, can_manage: bool) -> str | None:
@@ -61,6 +59,7 @@ def served_sync_error(stored: str | None, *, can_manage: bool) -> str | None:
     if can_manage or not stored:
         return stored
     return READER_SYNC_ERROR_MESSAGE
+
 
 _GITHUB_API = "https://api.github.com"
 _MAX_FILE_BYTES = 500_000
@@ -85,9 +84,7 @@ def _aware(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
-async def _list_nov_files(
-    client: httpx.AsyncClient, repo: str, branch: str, path: str
-) -> list[str]:
+async def _list_nov_files(client: httpx.AsyncClient, repo: str, branch: str, path: str) -> list[str]:
     url = f"{_GITHUB_API}/repos/{repo}/git/trees/{branch}?recursive=1"
     resp = await client.get(url)
     if resp.status_code == 409:  # empty repo
@@ -109,9 +106,7 @@ async def _list_nov_files(
     return files
 
 
-async def _fetch_file(
-    client: httpx.AsyncClient, repo: str, branch: str, fpath: str
-) -> str | None:
+async def _fetch_file(client: httpx.AsyncClient, repo: str, branch: str, fpath: str) -> str | None:
     """Raw file content from the public repo, or ``None`` on a non-200."""
     raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{fpath}"
     resp = await client.get(raw_url)
@@ -134,15 +129,7 @@ async def sync_nova_rule_source(db: AsyncSession, source: NovaRuleSource) -> int
     tag = _sync_tag(source.id)
     branch = source.branch or "main"
 
-    existing = (
-        (
-            await db.execute(
-                select(NovaRule).where(NovaRule.is_company_managed.is_(True))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    existing = (await db.execute(select(NovaRule).where(NovaRule.is_company_managed.is_(True)))).scalars().all()
     by_name = {r.name: r for r in existing if tag in (r.tags or [])}
     # Company rules this source does NOT own — either hand-made by an admin or
     # owned by another source. Used to avoid creating a same-named duplicate.
@@ -153,9 +140,7 @@ async def sync_nova_rule_source(db: AsyncSession, source: NovaRuleSource) -> int
 
     async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
         files = await _list_nov_files(client, source.repo, branch, source.path or "")
-        logger.info(
-            "Nova sync: %d .nov files in %s@%s", len(files), source.repo, branch
-        )
+        logger.info("Nova sync: %d .nov files in %s@%s", len(files), source.repo, branch)
         for fpath in files:
             content = await _fetch_file(client, source.repo, branch, fpath)
             if content is None:
@@ -312,7 +297,7 @@ async def _run_one(db: AsyncSession, source: NovaRuleSource, now: datetime) -> N
             format_exception_message(exc),
         )
         source.sync_failure_count = (source.sync_failure_count or 0) + 1
-        backoff = min(2 ** source.sync_failure_count * 5, _MAX_BACKOFF_MINUTES)
+        backoff = min(2**source.sync_failure_count * 5, _MAX_BACKOFF_MINUTES)
         source.sync_next_retry_at = now + timedelta(minutes=backoff)
         source.last_sync_status = "error"
         source.last_sync_error = str(exc)[:500]

@@ -30,12 +30,36 @@ from app.services.template_containers import validate_theme_config, validate_the
 #: their tints at 80 / 60 / 40 % and two shades each.
 _EXTENDED_PALETTE: frozenset[str] = frozenset(
     {
-        "#00020c", "#071578", "#001bda", "#0fbcff", "#00f1bd",
-        "#33353d", "#394493", "#3349e1", "#3fc9ff", "#33f4ca",
-        "#66676d", "#6a73ae", "#6676e9", "#6fd7ff", "#66f7d7",
-        "#999a9e", "#9ca1c9", "#99a4f0", "#9fe4ff", "#99f9e5",
-        "#0f1e38", "#05105a", "#0014a3", "#0b8dbf", "#00b58e",
-        "#070d19", "#040b3c", "#000e6d", "#085e80", "#00795f",
+        "#00020c",
+        "#071578",
+        "#001bda",
+        "#0fbcff",
+        "#00f1bd",
+        "#33353d",
+        "#394493",
+        "#3349e1",
+        "#3fc9ff",
+        "#33f4ca",
+        "#66676d",
+        "#6a73ae",
+        "#6676e9",
+        "#6fd7ff",
+        "#66f7d7",
+        "#999a9e",
+        "#9ca1c9",
+        "#99a4f0",
+        "#9fe4ff",
+        "#99f9e5",
+        "#0f1e38",
+        "#05105a",
+        "#0014a3",
+        "#0b8dbf",
+        "#00b58e",
+        "#070d19",
+        "#040b3c",
+        "#000e6d",
+        "#085e80",
+        "#00795f",
     }
 )
 
@@ -232,7 +256,9 @@ def _scheme_palettes() -> list[tuple[str, str, dict[str, str]]]:
     return out
 
 
-@pytest.mark.parametrize(("slug", "scheme", "palette"), _scheme_palettes(), ids=lambda v: v if isinstance(v, str) else "")
+@pytest.mark.parametrize(
+    ("slug", "scheme", "palette"), _scheme_palettes(), ids=lambda v: v if isinstance(v, str) else ""
+)
 def test_org_chart_initials_read_on_their_tile_in_every_scheme(slug: str, scheme: str, palette: dict[str, str]):
     """The initials (20 px / 600, body text) paint the text
     tone mixed 75% with the ink, on the 16% tile of the tone: 4.5:1 at least
@@ -262,7 +288,9 @@ _BADGE_INK = {
 }
 
 
-@pytest.mark.parametrize(("slug", "scheme", "palette"), _scheme_palettes(), ids=lambda v: v if isinstance(v, str) else "")
+@pytest.mark.parametrize(
+    ("slug", "scheme", "palette"), _scheme_palettes(), ids=lambda v: v if isinstance(v, str) else ""
+)
 def test_org_chart_badge_text_reads_on_its_filled_tone(slug: str, scheme: str, palette: dict[str, str]):
     """The vacant seat's "Open" pill on light painted
     #E6F7FF on #F9A825 (1.79:1); the badge text now takes ``--tone-ink``."""
@@ -291,9 +319,9 @@ def test_the_thin_badge_ratios_keep_their_margin(slug: str, scheme: str, tone: s
 
 def test_the_badge_ink_tokens_follow_the_scheme():
     css = _PRESENTATION_CSS.read_text(encoding="utf-8")
-    dark = css[css.index(".deck-root [data-scheme=\"dark\"] {") :]
+    dark = css[css.index('.deck-root [data-scheme="dark"] {') :]
     dark = dark[: dark.index("}")]
-    light = css[css.index(".deck-root [data-scheme=\"light\"] {") :]
+    light = css[css.index('.deck-root [data-scheme="light"] {') :]
     light = light[: light.index("}")]
     for tone in ("success", "warning"):
         assert f"--deck-{tone}-ink: var(--deck-bg);" in dark
@@ -376,9 +404,9 @@ def test_the_chrome_reads_title_event_classification_with_the_emblem_and_no_wate
     assert read is not None and read.emblem is True and read.watermark is False
     pattern = canonical["footer"]
     # Each part optional, the separator dropped with an empty part.
-    assert render_chrome_pattern(pattern, {"title": "Q3 Review", "event": "THREAD 2026", "classification": "Internal"}) == (
-        "Q3 Review \u00b7 THREAD 2026 \u00b7 Internal"
-    )
+    assert render_chrome_pattern(
+        pattern, {"title": "Q3 Review", "event": "THREAD 2026", "classification": "Internal"}
+    ) == ("Q3 Review \u00b7 THREAD 2026 \u00b7 Internal")
     assert render_chrome_pattern(pattern, {"title": "Q3 Review", "event": "", "classification": "Internal"}) == (
         "Q3 Review \u00b7 Internal"
     )

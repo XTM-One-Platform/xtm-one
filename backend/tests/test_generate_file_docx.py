@@ -115,9 +115,7 @@ async def test_generate_file_renders_docx_via_renderer(monkeypatch):
         f"  {DOCX_MIME}  ",
     ],
 )
-async def test_generate_file_normalizes_docx_content_type(
-    monkeypatch, raw_content_type
-):
+async def test_generate_file_normalizes_docx_content_type(monkeypatch, raw_content_type):
     """Mixed-case / parameterized DOCX content types must still route
     through the renderer and persist the normalized base MIME — mirroring
     the PDF normalization contract."""
@@ -157,9 +155,7 @@ async def test_generate_file_normalizes_docx_content_type(
     )
 
     assert result.is_error is False
-    assert docx_calls, (
-        f"content_type={raw_content_type!r} must route to the DOCX renderer"
-    )
+    assert docx_calls, f"content_type={raw_content_type!r} must route to the DOCX renderer"
     assert persisted["raw_bytes"].startswith(b"PK")
     assert persisted["content_type"] == DOCX_MIME
 
@@ -192,9 +188,7 @@ async def test_generate_file_docx_render_failure_returns_friendly_error(monkeypa
 
     assert result.is_error is True
     assert "DOCX rendering failed" in result.content
-    assert persist_called["v"] is False, (
-        "Failed DOCX render must NOT persist a FileAttachment row"
-    )
+    assert persist_called["v"] is False, "Failed DOCX render must NOT persist a FileAttachment row"
 
 
 @pytest.mark.asyncio
@@ -239,9 +233,7 @@ async def test_generate_file_docx_base64_path_bypasses_renderer(monkeypatch):
     )
 
     assert result.is_error is False
-    assert render_called["v"] is False, (
-        "base64-encoded DOCX input MUST bypass the renderer"
-    )
+    assert render_called["v"] is False, "base64-encoded DOCX input MUST bypass the renderer"
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -274,25 +266,17 @@ async def test_render_text_to_docx_produces_valid_word_document():
 
     raw = await render_text_to_docx(md, title="FIMI Trend Report")
 
-    assert raw.startswith(b"PK"), (
-        f"DOCX must be an OOXML ZIP container; got leading bytes {raw[:8]!r}"
-    )
+    assert raw.startswith(b"PK"), f"DOCX must be an OOXML ZIP container; got leading bytes {raw[:8]!r}"
 
     doc = Document(io.BytesIO(raw))
     texts = [p.text for p in doc.paragraphs]
 
-    heading_styles = {
-        p.style.name for p in doc.paragraphs if p.text == "FIMI Trend Report"
-    }
-    assert "Heading 1" in heading_styles, (
-        f"H1 must map to the Heading 1 style; paragraphs: {texts[:5]}"
-    )
+    heading_styles = {p.style.name for p in doc.paragraphs if p.text == "FIMI Trend Report"}
+    assert "Heading 1" in heading_styles, f"H1 must map to the Heading 1 style; paragraphs: {texts[:5]}"
     assert any("Executive Summary" in t for t in texts)
     assert any("Storm-1516" in t for t in texts)
 
-    bullet_styles = {
-        p.style.name for p in doc.paragraphs if "Trend 1" in p.text
-    }
+    bullet_styles = {p.style.name for p in doc.paragraphs if "Trend 1" in p.text}
     assert any(s.startswith("List Bullet") for s in bullet_styles), bullet_styles
 
     assert len(doc.tables) == 1, "pipe table must become a real Word table"
@@ -324,9 +308,7 @@ async def test_render_text_to_docx_renders_html_input():
     assert any("Observations" in t for t in texts)
     para = next(p for p in doc.paragraphs if "Storm-1516" in p.text)
     bold_runs = [r.text for r in para.runs if r.bold]
-    assert "Storm-1516" in "".join(bold_runs), (
-        f"<strong> must map to a bold run; runs: {[r.text for r in para.runs]}"
-    )
+    assert "Storm-1516" in "".join(bold_runs), f"<strong> must map to a bold run; runs: {[r.text for r in para.runs]}"
     number_styles = {p.style.name for p in doc.paragraphs if p.text == "first"}
     assert any(s.startswith("List Number") for s in number_styles), number_styles
     # No literal markup may survive in the document text.
@@ -385,11 +367,7 @@ async def test_render_text_to_docx_embeds_live_hyperlink():
         "See [incident filter](https://platform.example/incidents?window=14d).",
     )
     doc = Document(io.BytesIO(raw))
-    rels = [
-        rel
-        for rel in doc.part.rels.values()
-        if rel.reltype == RELATIONSHIP_TYPE.HYPERLINK
-    ]
+    rels = [rel for rel in doc.part.rels.values() if rel.reltype == RELATIONSHIP_TYPE.HYPERLINK]
     assert rels, "document must carry an external hyperlink relationship"
     assert rels[0].target_ref == "https://platform.example/incidents?window=14d"
 
@@ -419,11 +397,7 @@ async def test_render_text_to_docx_unsafe_link_schemes_degrade_to_text(url):
     raw = await render_text_to_docx(f"Open [the target]({url}) now.")
     doc = Document(io.BytesIO(raw))
 
-    rels = [
-        rel
-        for rel in doc.part.rels.values()
-        if rel.reltype == RELATIONSHIP_TYPE.HYPERLINK
-    ]
+    rels = [rel for rel in doc.part.rels.values() if rel.reltype == RELATIONSHIP_TYPE.HYPERLINK]
     assert not rels, f"unsafe target {url!r} must not produce a hyperlink rel"
     para = next(p for p in doc.paragraphs if "the target" in p.text)
     assert url in para.text, "the raw target must survive as visible plain text"

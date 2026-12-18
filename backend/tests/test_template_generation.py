@@ -189,8 +189,7 @@ def test_deck_defaults_keep_the_per_cover_objects_through_the_one_whitelist():
     # An entry dropped INSIDE a kept object is named too, with its reason: the
     # agent must not believe the closing's cover landed with the title's.
     assert (
-        "deck_defaults.hero_defaults.closing = 'neon' is not one of plain, gradient, split, spotlight; "
-        "it was dropped."
+        "deck_defaults.hero_defaults.closing = 'neon' is not one of plain, gradient, split, spotlight; it was dropped."
     ) in joined
     assert "deck_defaults.hero_defaults.content is not a cover layout (title / closing only); it was dropped." in joined
     assert "hero_defaults.title" not in joined and "hero_tones.title" not in joined

@@ -36,8 +36,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -85,9 +84,7 @@ def upgrade() -> None:
         sa.Column("note", sa.Text(), nullable=True),
         sa.UniqueConstraint("code_id", name="uq_support_code_redemptions_code_id"),
     )
-    op.create_index(
-        "ix_support_code_redemptions_code_id", _TABLE, ["code_id"]
-    )
+    op.create_index("ix_support_code_redemptions_code_id", _TABLE, ["code_id"])
     op.create_index(
         "ix_support_code_redemptions_redeemed_by_user_id",
         _TABLE,

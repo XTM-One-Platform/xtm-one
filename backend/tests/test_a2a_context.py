@@ -83,9 +83,7 @@ class TestMintingAContext:
         agent answers it, and the card is the contract a follow-up honours."""
         _agent, _exposure = agent(), exposure()
         db = FakeDb()
-        ctx = await contexts.mint(
-            db, client_id="partner-1", agent_id=_agent.id, exposure_id=_exposure.id
-        )
+        ctx = await contexts.mint(db, client_id="partner-1", agent_id=_agent.id, exposure_id=_exposure.id)
         assert ctx.client_id == "partner-1"
         assert ctx.responsible_agent_id == _agent.id
         assert ctx.exposure_id == _exposure.id
@@ -179,12 +177,7 @@ class TestWhoAnswersNext:
 class TestRefusals:
     async def test_a_deleted_responsible_agent_refuses(self):
         """The agent row is gone; there is nothing to answer with."""
-        assert (
-            await contexts.responsible_agent_if_reachable(
-                FakeDb(None), _context(), "partner-1"
-            )
-            is None
-        )
+        assert await contexts.responsible_agent_if_reachable(FakeDb(None), _context(), "partner-1") is None
 
     async def test_an_agent_this_partner_no_longer_reaches_refuses(self, monkeypatch):
         """FR-013. Responsibility recorded once is not consent forever: the
@@ -192,18 +185,14 @@ class TestRefusals:
         ctx = _context()
         _agent = agent(id=ctx.responsible_agent_id)
         _bind(monkeypatch, reachable=[])
-        got = await contexts.responsible_agent_if_reachable(
-            FakeDb(_agent, _integration()), ctx, "partner-1"
-        )
+        got = await contexts.responsible_agent_if_reachable(FakeDb(_agent, _integration()), ctx, "partner-1")
         assert got is None
 
     async def test_a_still_reachable_agent_answers(self, monkeypatch):
         ctx = _context()
         _agent = agent(id=ctx.responsible_agent_id)
         _bind(monkeypatch, reachable=[_agent])
-        got = await contexts.responsible_agent_if_reachable(
-            FakeDb(_agent, _integration()), ctx, "partner-1"
-        )
+        got = await contexts.responsible_agent_if_reachable(FakeDb(_agent, _integration()), ctx, "partner-1")
         assert got is _agent
 
 
@@ -318,9 +307,7 @@ class TestTheContinuationRoute:
     def test_an_unreachable_responsible_agent_is_refused(self, monkeypatch):
         """FR-013, and not as not-found: the context exists, the reach does
         not, and a partner that cannot tell them apart cannot act."""
-        body = self._send(
-            monkeypatch, resolve=_context(), reachable=None
-        ).json()
+        body = self._send(monkeypatch, resolve=_context(), reachable=None).json()
         assert body["error"]["code"] != -32001
         assert "no longer available" in body["error"]["message"]
 

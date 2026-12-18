@@ -112,9 +112,7 @@ def _agent_and_db(*, company_managed: bool, **sharing):
     """An agent bound to everything a non-manager must not receive, next to
     what they still get; plus the ids ``bindable_ids`` reports visible."""
     owner = uuid.uuid4()
-    variable = Variable(
-        id=uuid.uuid4(), user_id=owner, name="REGION", value="emea-private", is_secret=False
-    )
+    variable = Variable(id=uuid.uuid4(), user_id=owner, name="REGION", value="emea-private", is_secret=False)
     narrowed = {"is_company_managed": True, "access_restricted": True}
     personal_tool = CustomTool(
         id=uuid.uuid4(),
@@ -123,12 +121,8 @@ def _agent_and_db(*, company_managed: bool, **sharing):
         js_function="return 'owner-only code'",
         is_company_managed=False,
     )
-    open_tool = CustomTool(
-        id=uuid.uuid4(), name="Company lookup", js_function="return 1", is_company_managed=True
-    )
-    narrowed_tool = CustomTool(
-        id=uuid.uuid4(), name="Audience tool", js_function="return 'audience code'", **narrowed
-    )
+    open_tool = CustomTool(id=uuid.uuid4(), name="Company lookup", js_function="return 1", is_company_managed=True)
+    narrowed_tool = CustomTool(id=uuid.uuid4(), name="Audience tool", js_function="return 'audience code'", **narrowed)
     server = _server()
     narrowed_server = MCPServer(
         id=uuid.uuid4(),
@@ -137,13 +131,9 @@ def _agent_and_db(*, company_managed: bool, **sharing):
         url="https://audience.invalid/mcp",
         **narrowed,
     )
-    narrowed_skill = AgentSkill(
-        id=uuid.uuid4(), name="Audience skill", content="audience playbook", **narrowed
-    )
+    narrowed_skill = AgentSkill(id=uuid.uuid4(), name="Audience skill", content="audience playbook", **narrowed)
     open_prompt = Prompt(id=uuid.uuid4(), name="Tone", content="Be brief", is_company_managed=True)
-    narrowed_prompt = Prompt(
-        id=uuid.uuid4(), name="Audience prompt", content="audience tone", **narrowed
-    )
+    narrowed_prompt = Prompt(id=uuid.uuid4(), name="Audience prompt", content="audience tone", **narrowed)
     agent = Agent(
         id=uuid.uuid4(),
         user_id=owner,
@@ -197,9 +187,7 @@ async def _export(monkeypatch, agent, db, user, *, fmt: str = "native"):
 
     monkeypatch.setattr(agents_api, "log_audit", _log_audit)
     monkeypatch.setattr(agent_bundle_projection, "datetime", _FrozenDatetime)
-    response = await agents_api.export_agent(
-        agent_id=str(agent.id), request=None, format=fmt, user=user, db=db
-    )
+    response = await agents_api.export_agent(agent_id=str(agent.id), request=None, format=fmt, user=user, db=db)
     return response, audit
 
 
@@ -207,9 +195,7 @@ async def _export(monkeypatch, agent, db, user, *, fmt: str = "native"):
 
 
 @pytest.mark.parametrize("case", ["company_managed", "read_only_share"])
-async def test_a_caller_who_cannot_manage_the_agent_exports_the_catalog_projection(
-    monkeypatch, case
-):
+async def test_a_caller_who_cannot_manage_the_agent_exports_the_catalog_projection(monkeypatch, case):
     reader = _user()
     if case == "company_managed":
         agent, db, visible = _agent_and_db(company_managed=True)
@@ -294,12 +280,8 @@ async def test_the_portability_preview_reads_the_bundle_the_caller_exports(monke
 # --- An agent export by a caller who manages it ------------------------------
 
 
-@pytest.mark.parametrize(
-    "case", ["admin_company_managed", "admin_colleague_private", "owner", "config_grantee"]
-)
-async def test_a_caller_who_manages_the_agent_keeps_the_full_bundle_byte_for_byte(
-    monkeypatch, case
-):
+@pytest.mark.parametrize("case", ["admin_company_managed", "admin_colleague_private", "owner", "config_grantee"])
+async def test_a_caller_who_manages_the_agent_keeps_the_full_bundle_byte_for_byte(monkeypatch, case):
     """An admin reaching a colleague's private agent by navigation keeps what
     ``main`` gives an admin (decision 9), like every other manager."""
     user = _user(role="admin" if case.startswith("admin") else "user")
@@ -374,12 +356,8 @@ async def test_a_caller_who_cannot_manage_the_server_exports_it_masked(monkeypat
     assert exported["token_url"] == server.token_url
 
 
-@pytest.mark.parametrize(
-    "case", ["admin_company_managed", "admin_colleague_private", "owner", "config_grantee"]
-)
-async def test_a_caller_who_manages_the_server_keeps_the_full_bundle_byte_for_byte(
-    monkeypatch, case
-):
+@pytest.mark.parametrize("case", ["admin_company_managed", "admin_colleague_private", "owner", "config_grantee"])
+async def test_a_caller_who_manages_the_server_keeps_the_full_bundle_byte_for_byte(monkeypatch, case):
     user = _user(role="admin" if case.startswith("admin") else "user")
     if case == "admin_company_managed":
         server = _server()

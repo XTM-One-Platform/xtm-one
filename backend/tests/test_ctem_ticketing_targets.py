@@ -22,7 +22,12 @@ TEAM_CLOUD = str(uuid.uuid4())
 
 def _behaviors() -> tb.TicketBehaviors:
     default = tb.Behavior(
-        id=tb.DEFAULT_ID, row_id=uuid.uuid4(), name=tb.DEFAULT_NAME, is_default=True, integration="jira-1", project="SEC"
+        id=tb.DEFAULT_ID,
+        row_id=uuid.uuid4(),
+        name=tb.DEFAULT_NAME,
+        is_default=True,
+        integration="jira-1",
+        project="SEC",
     )
     cloud = tb.Behavior(
         id="cloud",

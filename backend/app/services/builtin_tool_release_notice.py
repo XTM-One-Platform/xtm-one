@@ -305,6 +305,19 @@ def notice(release: str, agents: list[AgentLeftOut]) -> tuple[str, str, dict[str
     return title, summary, extra
 
 
+def offered_new_functions(added: Mapping[str, list[str]]) -> dict[str, list[str]]:
+    """*added* less the groups this deployment does not offer (the CTEM-gated ones in the Copilot modes, #6123).
+
+    The snapshot keeps the whole registry, so a mode switch never reads as a
+    release of new functions; only the notice and the implicit grant skip a
+    group that grants nothing here.
+    """
+    from app.services.builtin_tool_catalog import withheld_ctem_groups
+
+    withheld = withheld_ctem_groups()
+    return {group: list(names) for group, names in added.items() if group not in withheld}
+
+
 def _catalog() -> dict[str, list[str]]:
     from app.tools.builtin_suites import builtin_suite_catalog
 
@@ -428,7 +441,7 @@ async def on_release_deployed(release: dict[str, Any]) -> int:
                 await db.rollback()
                 return 0
             previous = await _previous_snapshot(db, release.get("previous_version"), release.get("previous_git_sha"))
-            added = new_functions(previous, catalog)
+            added = offered_new_functions(new_functions(previous, catalog))
             scoped = await _scoped_agents(db) if added else []
             granted = await grant_implicit(db, added, scoped)
             owners = by_owner(agents_left_out(added, scoped)) if added else {}

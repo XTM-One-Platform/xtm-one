@@ -125,8 +125,7 @@ EXPIRED_KEY_DETAIL = "API key expired"
 DISABLED_OWNER_DETAIL = "User account disabled"
 AGENT_RESTRICTED_DETAIL = "This API key is restricted to selected agents."
 QUOTA_UNAVAILABLE_DETAIL = (
-    "Unable to verify this API key's quota because the quota store is unavailable. "
-    "Please try again later."
+    "Unable to verify this API key's quota because the quota store is unavailable. Please try again later."
 )
 
 #: The REST routes an agent-restricted key may reach, as FastAPI route templates.
@@ -392,9 +391,7 @@ async def _enforce_key_rate_limit(principal: ApiKeyPrincipal, request: Request |
     if not limit or limit <= 0:
         return
     try:
-        await enforce_rate_limit(
-            request, RATE_LIMIT_NAME, limit=limit, window_seconds=60, bucket=str(principal.key_id)
-        )
+        await enforce_rate_limit(request, RATE_LIMIT_NAME, limit=limit, window_seconds=60, bucket=str(principal.key_id))
     except HTTPException as exc:
         if exc.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
             raise
@@ -660,10 +657,7 @@ def require_within_caller_key(
         (caller.surfaces is not None and (surfaces is None or not set(surfaces) <= caller.surfaces))
         or (caller.read_only and not read_only)
         or (caller.agent_ids is not None and (agent_ids is None or not set(agent_ids) <= caller.agent_ids))
-        or (
-            caller.expires_at is not None
-            and (expires_at is None or _aware(expires_at) > caller.expires_at)
-        )
+        or (caller.expires_at is not None and (expires_at is None or _aware(expires_at) > caller.expires_at))
         or (
             caller.rate_limit_per_minute is not None
             and (rate_limit_per_minute is None or rate_limit_per_minute > caller.rate_limit_per_minute)

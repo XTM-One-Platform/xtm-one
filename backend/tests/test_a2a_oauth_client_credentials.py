@@ -159,9 +159,7 @@ class TestRejections:
 
     async def test_non_a2a_client_is_refused(self, ok_bcrypt):
         """A DCR-registered MCP client must not be able to use this grant."""
-        r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client()])
-        )
+        r = await a2a_grants.handle_client_credentials(DATA, _DB([_Client()]))
         assert r.status_code == 401
 
     async def test_revoked_exposure_revokes_the_credential(self, ok_bcrypt):
@@ -206,29 +204,21 @@ class TestSuccess:
 
         run_as_user = uuid.uuid4()
         exposure = _Exposure(run_as_user_id=run_as_user)
-        r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
-        )
+        r = await a2a_grants.handle_client_credentials(DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure]))
         token = json.loads(r.body)["access_token"]
-        claims = jwt.decode(
-            token, settings.secret_key, algorithms=[settings.jwt_algorithm]
-        )
+        claims = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
         assert claims["sub"] == str(run_as_user)
 
     async def test_response_is_not_cacheable(self, ok_bcrypt):
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
-        r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
-        )
+        r = await a2a_grants.handle_client_credentials(DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure]))
         assert r.headers.get("cache-control") == "no-store"
 
     async def test_granted_scope_is_reported(self, ok_bcrypt):
         import json
 
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
-        r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
-        )
+        r = await a2a_grants.handle_client_credentials(DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure]))
         assert json.loads(r.body)["scope"] == a2a_tokens.A2A_TOKEN_SCOPE
 
 
@@ -255,9 +245,7 @@ class TestTheTokenCannotLeaveTheA2ASurface:
         from app.core.security import decode_access_token
 
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
-        r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
-        )
+        r = await a2a_grants.handle_client_credentials(DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure]))
         return decode_access_token(json.loads(r.body)["access_token"])
 
     async def test_type_is_not_the_mcp_resource_credential_type(self, claims):
@@ -288,9 +276,7 @@ class TestTheTokenCannotLeaveTheA2ASurface:
         from fastapi import HTTPException
 
         exposure = _Exposure(run_as_user_id=uuid.uuid4())
-        r = await a2a_grants.handle_client_credentials(
-            DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure])
-        )
+        r = await a2a_grants.handle_client_credentials(DATA, _DB([_Client(integration_id=uuid.uuid4()), exposure]))
         token = json.loads(r.body)["access_token"]
         with pytest.raises(HTTPException) as exc:
             await mcp_oauth._resolve_session_user(_Request(token), _DB([]))
@@ -313,20 +299,12 @@ class TestTheTokenCannotLeaveTheA2ASurface:
 
         monkeypatch.setattr(a2a_server, "_client_covers_exposure", _covers)
 
-        a2a_token = a2a_tokens.create_a2a_access_token(
-            str(exposure.run_as_user_id), client_id=client.client_id
-        )
-        mcp_token = mcp_oauth._create_mcp_access_token(
-            str(exposure.run_as_user_id), client_id=client.client_id
-        )
+        a2a_token = a2a_tokens.create_a2a_access_token(str(exposure.run_as_user_id), client_id=client.client_id)
+        mcp_token = mcp_oauth._create_mcp_access_token(str(exposure.run_as_user_id), client_id=client.client_id)
 
-        accepted, _, _provider = await a2a_server._authenticate(
-            _Request(a2a_token), _DB([client]), exposure
-        )
+        accepted, _, _provider = await a2a_server._authenticate(_Request(a2a_token), _DB([client]), exposure)
         assert accepted == client.client_id
-        refused, reason, _provider = await a2a_server._authenticate(
-            _Request(mcp_token), _DB([client]), exposure
-        )
+        refused, reason, _provider = await a2a_server._authenticate(_Request(mcp_token), _DB([client]), exposure)
         assert refused is None
         # A wrong KIND is a plain refusal, not the platform-key signal — that
         # label is reserved for fcp-/mcp- API keys, the migration tell.
@@ -340,9 +318,7 @@ class TestTheTwoMintersStaySeparate:
         """No DCR-registered MCP client is affected by the A2A grant existing."""
         from app.core.security import decode_access_token
 
-        claims = decode_access_token(
-            mcp_oauth._create_mcp_access_token(str(uuid.uuid4()), client_id="c")
-        )
+        claims = decode_access_token(mcp_oauth._create_mcp_access_token(str(uuid.uuid4()), client_id="c"))
         assert claims["type"] == mcp_oauth.MCP_OAUTH_TOKEN_TYPE
         assert "scope" not in claims
 
@@ -373,9 +349,7 @@ class TestTheTwoMintersStaySeparate:
 
         from app.core.security import decode_access_token
 
-        claims = decode_access_token(
-            a2a_tokens.create_a2a_access_token(str(uuid.uuid4()), client_id="c")
-        )
+        claims = decode_access_token(a2a_tokens.create_a2a_access_token(str(uuid.uuid4()), client_id="c"))
         assert claims["type"] == a2a_tokens.A2A_TOKEN_TYPE
         assert claims["scope"] == a2a_tokens.A2A_TOKEN_SCOPE
 

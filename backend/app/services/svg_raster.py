@@ -251,7 +251,17 @@ _PIL_FORMATS = {"png": "PNG", "jpeg": "JPEG", "jpg": "JPEG", "gif": "GIF", "webp
 #: arc is drawn as up to four cubic segments, one per quadrant of its sweep,
 #: each ending on a vertex. ``Z`` draws the marker back at the subpath start.
 _PATH_COMMAND = re.compile(r"([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)")
-_PATH_SET = {"m": (2, 1), "l": (2, 1), "h": (1, 1), "v": (1, 1), "c": (6, 1), "s": (4, 1), "q": (4, 1), "t": (2, 1), "a": (7, 4)}
+_PATH_SET = {
+    "m": (2, 1),
+    "l": (2, 1),
+    "h": (1, 1),
+    "v": (1, 1),
+    "c": (6, 1),
+    "s": (4, 1),
+    "q": (4, 1),
+    "t": (2, 1),
+    "a": (7, 4),
+}
 #: One entity declaration of a DOCTYPE's internal subset: a parameter mark, its
 #: name, then an external id (``SYSTEM`` / ``PUBLIC``) or its quoted replacement text.
 _ENTITY_DECL = re.compile(
@@ -356,10 +366,7 @@ def _external_url(value: str) -> bool:
     """
     if "url(" not in value.lower():
         return False
-    return any(
-        not target.startswith("#") and not target.lower().startswith("data:")
-        for target in _url_targets(value)
-    )
+    return any(not target.startswith("#") and not target.lower().startswith("data:") for target in _url_targets(value))
 
 
 class _StrictRefusalError(Exception):
@@ -1115,7 +1122,14 @@ def _expanded_total(
         variants = [(own, primitives)]
         if not primitives and key not in chain_active:
             chain_active.add(key)
-            href = next((v.strip()[1:] for n, v in target.attrib.items() if _local_name(n) == "href" and v.strip().startswith("#")), "")
+            href = next(
+                (
+                    v.strip()[1:]
+                    for n, v in target.attrib.items()
+                    if _local_name(n) == "href" and v.strip().startswith("#")
+                ),
+                "",
+            )
             inherited = [
                 ({**attrs, **own}, parent_primitives)
                 for parent in by_id.get(href, ())
@@ -1542,11 +1556,22 @@ _CSS_BOUND_SAFE = frozenset(
     }
 )  # fmt: skip
 #: The families of HTML-only and animation properties resvg ignores (``padding-top``...).
-_CSS_BOUND_SAFE_PREFIXES = ("padding", "margin", "border", "background", "outline", "animation", "transition", "font-variant-")
+_CSS_BOUND_SAFE_PREFIXES = (
+    "padding",
+    "margin",
+    "border",
+    "background",
+    "outline",
+    "animation",
+    "transition",
+    "font-variant-",
+)
 #: A ``font-size`` / ``stroke-width`` value this reads: px, unitless or pt.
 _CSS_LENGTH = re.compile(rf"{_WS}*({_NUM})(px|pt)?{_WS}*(?:!{_WS}*important{_WS}*)?", re.IGNORECASE)
 #: The size of a ``font`` shorthand: a px / pt length, before an optional ``/line-height``.
-_CSS_FONT_SHORTHAND_SIZE = re.compile(rf"(?<![\w.#-])({_NUM})(px|pt)(?:{_WS}*/{_WS}*[^ \t\n\r,]+)?(?={_WS}|$)", re.IGNORECASE)
+_CSS_FONT_SHORTHAND_SIZE = re.compile(
+    rf"(?<![\w.#-])({_NUM})(px|pt)(?:{_WS}*/{_WS}*[^ \t\n\r,]+)?(?={_WS}|$)", re.IGNORECASE
+)
 
 
 def _css_px(match: re.Match[str] | None) -> float | None:
@@ -1595,6 +1620,8 @@ def _css_bound(root: Any) -> _CssBound | None:
         else:
             font = max(font, length)
     return _CssBound(font, stroke, " ".join(markers))
+
+
 #: A number list that carries a unit other than px (``%``, ``em``...).
 _NOT_PX_LIST = re.compile(r"[^0-9eE.+\-\s,px]")
 _Affine = tuple[float, float, float, float, float, float]
@@ -1605,7 +1632,14 @@ def _multiply(m: _Affine, n: _Affine) -> _Affine:
     """The matrix ``m x n`` (SVG's ``a b c d e f``): *n* applied first, then *m*."""
     a, b, c, d, e, f = m
     a2, b2, c2, d2, e2, f2 = n
-    return (a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e, b * e2 + d * f2 + f)
+    return (
+        a * a2 + c * b2,
+        b * a2 + d * b2,
+        a * c2 + c * d2,
+        b * c2 + d * d2,
+        a * e2 + c * f2 + e,
+        b * e2 + d * f2 + f,
+    )
 
 
 def _transform_matrix(value: str | None) -> _Affine | None:
@@ -1758,13 +1792,18 @@ def _extent_walk(root: Any) -> tuple[tuple[float, float], dict[int, float]] | No
                     continue
                 if (marker.get("overflow") or "hidden").strip() not in ("hidden", "scroll"):
                     return None
-                width, height = _user_length(marker.get("markerWidth"), 3.0), _user_length(marker.get("markerHeight"), 3.0)
+                width, height = (
+                    _user_length(marker.get("markerWidth"), 3.0),
+                    _user_length(marker.get("markerHeight"), 3.0),
+                )
                 ref_x, ref_y = _user_length(marker.get("refX")), _user_length(marker.get("refY"))
                 if None in (width, height, ref_x, ref_y):
                     return None
                 view = _view_box_size(marker.get("viewBox"))
                 factor = max(1.0, width / view[0], height / view[1]) if view else 1.0  # type: ignore[operator]
-                units = max(stroke, css.stroke) if (marker.get("markerUnits") or "strokeWidth") != "userSpaceOnUse" else 1.0
+                units = (
+                    max(stroke, css.stroke) if (marker.get("markerUnits") or "strokeWidth") != "userSpaceOnUse" else 1.0
+                )
                 reach = max(
                     reach,
                     (2 * math.hypot(width, height) + math.hypot(ref_x, ref_y) * factor) * units,  # type: ignore[arg-type]
@@ -1790,7 +1829,12 @@ def _extent_walk(root: Any) -> tuple[tuple[float, float], dict[int, float]] | No
     def shape_points(element: Any, tag: str, font: float) -> list[tuple[float, float]] | None:
         get = element.get
         if tag in ("rect", "image", "foreignobject", "svg"):
-            x, y, w, h = _user_length(get("x")), _user_length(get("y")), _user_length(get("width"), None), _user_length(get("height"), None)
+            x, y, w, h = (
+                _user_length(get("x")),
+                _user_length(get("y")),
+                _user_length(get("width"), None),
+                _user_length(get("height"), None),
+            )
             if None in (x, y, w, h):
                 return None
             return [(x, y), (x + w, y + h)]  # type: ignore[operator]
@@ -1819,7 +1863,10 @@ def _extent_walk(root: Any) -> tuple[tuple[float, float], dict[int, float]] | No
         if tag == "path":
             return _path_points(get("d") or "") if get("d") else [(0.0, 0.0)]
         if tag == "text":
-            if any(_local_tag(n) == "textpath" or any(n.get(k) is not None for k in ("dx", "dy", "rotate", "textLength")) for n in element.iter()):
+            if any(
+                _local_tag(n) == "textpath" or any(n.get(k) is not None for k in ("dx", "dy", "rotate", "textLength"))
+                for n in element.iter()
+            ):
                 return None
             chars = "".join(element.itertext())
             if not any(n.get(_XML_SPACE) == "preserve" for n in element.iter()):
@@ -1830,7 +1877,13 @@ def _extent_walk(root: Any) -> tuple[tuple[float, float], dict[int, float]] | No
             if None in sizes or any(_number_list(n.get(k)) is None for n in element.iter() for k in ("x", "y")):
                 return None
             em = max(*sizes, css.font)  # type: ignore[type-var]
-            narrow = all(ord(c) < 0x0590 or 0x2E80 <= ord(c) <= 0x9FFF or 0xAC00 <= ord(c) <= 0xD7AF or 0xFF00 <= ord(c) <= 0xFFEF for c in chars)
+            narrow = all(
+                ord(c) < 0x0590
+                or 0x2E80 <= ord(c) <= 0x9FFF
+                or 0xAC00 <= ord(c) <= 0xD7AF
+                or 0xFF00 <= ord(c) <= 0xFFEF
+                for c in chars
+            )
             width = len(chars) * em * (_NARROW_GLYPH_EM if narrow else _WIDE_GLYPH_EM)
             height = em * _GLYPH_HEIGHT_EM
             xs, ys = xs or [0.0], ys or [0.0]
@@ -1853,7 +1906,9 @@ def _extent_walk(root: Any) -> tuple[tuple[float, float], dict[int, float]] | No
 
     def walk(element: Any, matrix: _Affine, font: float, stroke: float, markers: tuple[str, ...], depth: int) -> bool:
         """Grow ``far`` and the open container boxes by what *element* draws; ``False`` when unbounded."""
-        if not isinstance(element.tag, str) or (element.tag.startswith("{") and not element.tag.startswith(_SVG_TAG_PREFIX)):
+        if not isinstance(element.tag, str) or (
+            element.tag.startswith("{") and not element.tag.startswith(_SVG_TAG_PREFIX)
+        ):
             return True  # another namespace's element: resvg draws nothing of it (an un-namespaced one it draws)
         if depth > MAX_SVG_DEPTH or id(element) in active:
             return False
@@ -1868,14 +1923,27 @@ def _extent_walk(root: Any) -> tuple[tuple[float, float], dict[int, float]] | No
         # Markers are inherited (a group's marker-end is drawn on every shape in
         # it, a <use>'s on its copy): every candidate is kept, an upper bound.
         shorthand = element.get("marker") or ""
-        markers = tuple(f"{inherited} {shorthand} {element.get(prop) or ''}" for prop, inherited in zip(_MARKER_LONGHANDS, markers, strict=True))
+        markers = tuple(
+            f"{inherited} {shorthand} {element.get(prop) or ''}"
+            for prop, inherited in zip(_MARKER_LONGHANDS, markers, strict=True)
+        )
         here = _multiply(matrix, own)
         if tag in _CONTAINERS or (tag == "svg" and depth == 0):
             return enter_container(
-                element, lambda: all(walk(child, here, font_size, stroke_width, markers, depth + 1) for child in element)
+                element,
+                lambda: all(walk(child, here, font_size, stroke_width, markers, depth + 1) for child in element),
             )
         if tag == "use":
-            target = by_id.get(next((v.strip()[1:] for n, v in element.attrib.items() if _local_name(n) == "href" and v.strip().startswith("#")), ""))
+            target = by_id.get(
+                next(
+                    (
+                        v.strip()[1:]
+                        for n, v in element.attrib.items()
+                        if _local_name(n) == "href" and v.strip().startswith("#")
+                    ),
+                    "",
+                )
+            )
             if target is None:
                 return True  # a reference to nothing draws nothing
             x, y = _user_length(element.get("x")), _user_length(element.get("y"))
@@ -1930,7 +1998,9 @@ def _png_size(png: bytes) -> tuple[int, int]:
     return int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
 
 
-def _content_size(root: Any, render_text: str, render_dpi: int, extent: tuple[float, float]) -> tuple[float, float] | None:
+def _content_size(
+    root: Any, render_text: str, render_dpi: int, extent: tuple[float, float]
+) -> tuple[float, float] | None:
     """The size resvg gives a content-sized *root* (a lower bound of it, so the
     fitted scale read from it is never too small), from a render at that size -
     inside *extent*, its filters charged at 1:1 first - or ``None``."""
@@ -2292,7 +2362,9 @@ async def render_svg_async(
             await gate.acquire()
     except TimeoutError:
         logger.warning("SVG render skipped: still queued after %.0fs", RASTER_QUEUE_TIMEOUT_SECONDS)
-        return SvgRender(None, f"it was still queued behind other SVG renders after {RASTER_QUEUE_TIMEOUT_SECONDS:.0f} s")
+        return SvgRender(
+            None, f"it was still queued behind other SVG renders after {RASTER_QUEUE_TIMEOUT_SECONDS:.0f} s"
+        )
     try:
         cached = _cache_get(key)
         if cached is not _CACHE_MISS:

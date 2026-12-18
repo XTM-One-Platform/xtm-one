@@ -70,6 +70,32 @@ def withhold_health_tools(catalog: dict[str, list[dict]]) -> dict[str, list[dict
     return catalog
 
 
+def withheld_ctem_groups() -> frozenset[str]:
+    """The groups gated on the CTEM loop (``gate="ctem"``) while this deployment runs none: the Copilot modes.
+
+    No function of such a group is wired there (``offers_ctem_tools``,
+    ``offers_inventory_tile``), so no surface offers it (#6123). Read from the
+    registry's gate, never a list of names.
+    """
+    from app.core.config import settings
+    from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
+
+    if not settings.is_copilot_like:
+        return frozenset()
+    return frozenset(group.id for group in BUILTIN_TOOL_GROUPS if group.gate == "ctem")
+
+
+def withhold_ctem_tools(catalog: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """Drop every CTEM-gated group (:func:`withheld_ctem_groups`) from what an endpoint offers.
+
+    The registry itself keeps them, so an agent already carrying one stays
+    valid and saves; the group grants nothing in this mode.
+    """
+    for group_id in withheld_ctem_groups():
+        catalog.pop(group_id, None)
+    return catalog
+
+
 def withhold_flow_builder_tools(catalog: dict[str, list[dict]]) -> dict[str, list[dict]]:
     """Drop the flow functions from the ``platform`` group while "FLOW_BUILDER" is off.
 
@@ -171,8 +197,7 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
         {
             "name": "generate_image",
             "description": (
-                "Generate an image from a text description using AI. "
-                "Returns the generated image to the user."
+                "Generate an image from a text description using AI. Returns the generated image to the user."
             ),
             "input_schema": {
                 "type": "object",

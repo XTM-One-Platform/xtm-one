@@ -70,7 +70,9 @@ class FakeRedis:
         return int(self.zsets.get(key, {}).pop(member, None) is not None)
 
     async def zrangebyscore(self, key, low, high, start=0, num=None):
-        members = sorted((m for m, s in self.zsets.get(key, {}).items() if low <= s <= high), key=lambda m: self.zsets[key][m])
+        members = sorted(
+            (m for m, s in self.zsets.get(key, {}).items() if low <= s <= high), key=lambda m: self.zsets[key][m]
+        )
         return members[start : start + num if num else None]
 
 
@@ -212,9 +214,7 @@ def answers(monkeypatch, redis):
     monkeypatch.setattr(activity, "record_turn_trace", _turn_trace)
     monkeypatch.setattr(agentic_gate, "agentic_refusal", _allowed)
     monkeypatch.setattr(pipeline.settings, "chat_event_coalesce_window_seconds", 0)
-    return SimpleNamespace(
-        answered=answered, outcomes=outcomes, gate=gate, absorbed_by=absorbed_by, traces=traces
-    )
+    return SimpleNamespace(answered=answered, outcomes=outcomes, gate=gate, absorbed_by=absorbed_by, traces=traces)
 
 
 ACCOUNT = "00000000-0000-0000-0000-000000000001"

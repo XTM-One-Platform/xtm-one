@@ -260,9 +260,7 @@ def mine_files_filter(user_id: uuid.UUID):
         ),
         and_(
             FileAttachment.assignment_run_id.is_not(None),
-            FileAttachment.assignment_run_id.in_(
-                select(AssignmentRun.id).where(AssignmentRun.user_id == user_id)
-            ),
+            FileAttachment.assignment_run_id.in_(select(AssignmentRun.id).where(AssignmentRun.user_id == user_id)),
         ),
     )
 

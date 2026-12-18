@@ -200,9 +200,7 @@ def visible_to(entries: Iterable[MemoryEntry], *, agent_id: object, now: datetim
     return [entry for entry in entries if entry.is_live(now) and (entry.is_global or _owned_by(entry, agent))]
 
 
-def split_visible(
-    entries: Sequence[MemoryEntry], *, agent_id: object
-) -> tuple[list[MemoryEntry], list[MemoryEntry]]:
+def split_visible(entries: Sequence[MemoryEntry], *, agent_id: object) -> tuple[list[MemoryEntry], list[MemoryEntry]]:
     """*entries* (already :func:`visible_to`) as (profile, the agent's own notes)."""
     agent = str(agent_id) if agent_id else None
     return (

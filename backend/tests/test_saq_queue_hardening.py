@@ -171,9 +171,7 @@ async def test_queue_disconnect_swallows_teardown_race_errors(monkeypatch, caplo
         RedisConnectionError("cannot schedule new futures after shutdown"),
         RuntimeError("Event loop is closed"),
     ):
-        monkeypatch.setattr(
-            "saq.queue.redis.RedisQueue.disconnect", AsyncMock(side_effect=exc)
-        )
+        monkeypatch.setattr("saq.queue.redis.RedisQueue.disconnect", AsyncMock(side_effect=exc))
         q = _make_safe_queue()
         with caplog.at_level(logging.DEBUG, logger="app.core.queue"):
             caplog.clear()
@@ -186,9 +184,7 @@ async def test_queue_disconnect_swallows_teardown_race_errors(monkeypatch, caplo
 
 
 @pytest.mark.asyncio
-async def test_queue_disconnect_logs_unknown_connection_errors_at_warning(
-    monkeypatch, caplog
-):
+async def test_queue_disconnect_logs_unknown_connection_errors_at_warning(monkeypatch, caplog):
     """A ``ConnectionError`` WITHOUT a teardown-race signature (e.g. a
     genuine network failure surfacing during disconnect) is still swallowed —
     raising during a disconnect would only recreate the unhandled traceback —

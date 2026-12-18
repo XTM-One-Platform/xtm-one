@@ -95,14 +95,10 @@ class _Transport:
         self.requests.append((method, url))
         if self.fail:
             return None, self.fail
-        return _Resp(
-            {"content": [], "totalElements": 0, "scenario_id": "s1", "exercise_id": "e1"}
-        ), None
+        return _Resp({"content": [], "totalElements": 0, "scenario_id": "s1", "exercise_id": "e1"}), None
 
 
-def _install(
-    monkeypatch, *, tenant_id: str = "", **kwargs
-) -> tuple[_Transport, CallableToolExecutor]:
+def _install(monkeypatch, *, tenant_id: str = "", **kwargs) -> tuple[_Transport, CallableToolExecutor]:
     transport = _Transport(**kwargs)
     monkeypatch.setattr(_common, "safe_request", transport)
     executor = CallableToolExecutor()
@@ -111,9 +107,7 @@ def _install(
 
 
 async def _run(executor, name, arguments):
-    return await executor.execute_tool(
-        ToolCall(id=f"call-{name}", name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=f"call-{name}", name=name, arguments=arguments))
 
 
 # ── _scope_path (contracts/path-scoping.md) ─────────────────────────────
@@ -208,9 +202,7 @@ async def test_scope_path_reports_a_failed_lookup_hint():
 # ── PlatformCapabilities tri-state (data-model.md) ──────────────────────
 
 
-def _caps(
-    monkeypatch, *, tenant_id: str = "", **kwargs
-) -> tuple[PlatformCapabilities, _Transport]:
+def _caps(monkeypatch, *, tenant_id: str = "", **kwargs) -> tuple[PlatformCapabilities, _Transport]:
     transport = _Transport(**kwargs)
     monkeypatch.setattr(_common, "safe_request", transport)
     caps = PlatformCapabilities(BASE, _common._headers("tok"), configured_tenant_id=tenant_id)
@@ -277,12 +269,8 @@ async def test_scenario_inject_and_launch_target_the_default_tenant(monkeypatch)
         "add_openaev_inject_to_scenario",
         {"scenario_id": "s1", "title": "I", "injector_contract_id": "c1"},
     )
-    await _run(
-        executor, "manage_openaev_scenario", {"action": "launch", "scenario_id": "s1"}
-    )
-    await _run(
-        executor, "manage_openaev_simulation", {"action": "list"}
-    )
+    await _run(executor, "manage_openaev_scenario", {"action": "launch", "scenario_id": "s1"})
+    await _run(executor, "manage_openaev_simulation", {"action": "list"})
 
     assert transport.urls == [
         f"{BASE}/api/tenants/t1/scenarios",
@@ -307,14 +295,38 @@ _READS = [
     ("assets", "manage_openaev_asset_group", {"action": "list"}, "post", "/asset_groups/search"),
     ("content", "manage_openaev_document", {"action": "list"}, "post", "/documents/search"),
     ("dashboards", "manage_openaev_dashboard", {"action": "list"}, "post", "/custom-dashboards/search"),
-    ("expectations", "manage_openaev_expectation", {"action": "simulation_results", "exercise_id": "e1"}, "get", "/exercises/e1/results"),
+    (
+        "expectations",
+        "manage_openaev_expectation",
+        {"action": "simulation_results", "exercise_id": "e1"},
+        "get",
+        "/exercises/e1/results",
+    ),
     ("findings", "manage_openaev_vulnerability", {"action": "list"}, "post", "/vulnerabilities/search"),
     ("findings", "manage_openaev_finding", {"action": "summary", "finding_id": "f1"}, "get", "/findings/f1/summary"),
-    ("injects", "manage_openaev_inject", {"action": "list", "scope": "scenario", "parent_id": "s1"}, "post", "/scenarios/s1/injects/simple"),
+    (
+        "injects",
+        "manage_openaev_inject",
+        {"action": "list", "scope": "scenario", "parent_id": "s1"},
+        "post",
+        "/scenarios/s1/injects/simple",
+    ),
     ("lessons_reports", "manage_openaev_reporting", {"action": "list"}, "post", "/reportings/search"),
-    ("notifications", "manage_openaev_notification", {"action": "list_triggers"}, "post", "/notification-triggers/search"),
+    (
+        "notifications",
+        "manage_openaev_notification",
+        {"action": "list_triggers"},
+        "post",
+        "/notification-triggers/search",
+    ),
     ("phishing", "manage_openaev_phishing", {"action": "list"}, "post", "/phishing/landing-pages/search"),
-    ("platform", "manage_openaev_connector_instance", {"action": "get", "connector_instance_id": "ci1"}, "get", "/connector-instances/ci1"),
+    (
+        "platform",
+        "manage_openaev_connector_instance",
+        {"action": "get", "connector_instance_id": "ci1"},
+        "get",
+        "/connector-instances/ci1",
+    ),
     # export_openaev_scenario streams through fetch_file (not safe_request): see
     # test_scenario_export_is_scoped_too.
     ("taxonomy", "manage_openaev_tag", {"action": "list"}, "post", "/tags/search"),
@@ -324,19 +336,79 @@ _READS = [
 _WRITES = [
     ("access", "manage_openaev_organization", {"action": "create", "name": "Org"}, "post", "/organizations"),
     ("assets", "manage_openaev_asset_group", {"action": "create", "name": "G"}, "post", "/asset_groups"),
-    ("content", "manage_openaev_channel", {"action": "create", "channel_type": "email", "name": "n", "description": "d"}, "post", "/channels"),
+    (
+        "content",
+        "manage_openaev_channel",
+        {"action": "create", "channel_type": "email", "name": "n", "description": "d"},
+        "post",
+        "/channels",
+    ),
     ("dashboards", "manage_openaev_dashboard", {"action": "create", "name": "D"}, "post", "/custom-dashboards"),
-    ("expectations", "manage_openaev_expectation", {"action": "validate", "expectation_id": "x1", "score": 1}, "put", "/expectations/x1"),
-    ("findings", "manage_openaev_vulnerability", {"action": "create", "external_id": "CVE-2024-0001", "cvss": 5.0}, "post", "/vulnerabilities"),
-    ("injects", "manage_openaev_inject", {"action": "create", "scope": "scenario", "parent_id": "s1", "title": "T", "injector_contract_id": "c1"}, "post", "/scenarios/s1/injects"),
-    ("lessons_reports", "manage_openaev_reporting", {"action": "create", "name": "R", "context_type": "PLATFORM"}, "post", "/reportings"),
-    ("notifications", "manage_openaev_notification", {"action": "create_notifier", "name": "N", "notifier_type": "UI"}, "post", "/notifiers"),
+    (
+        "expectations",
+        "manage_openaev_expectation",
+        {"action": "validate", "expectation_id": "x1", "score": 1},
+        "put",
+        "/expectations/x1",
+    ),
+    (
+        "findings",
+        "manage_openaev_vulnerability",
+        {"action": "create", "external_id": "CVE-2024-0001", "cvss": 5.0},
+        "post",
+        "/vulnerabilities",
+    ),
+    (
+        "injects",
+        "manage_openaev_inject",
+        {"action": "create", "scope": "scenario", "parent_id": "s1", "title": "T", "injector_contract_id": "c1"},
+        "post",
+        "/scenarios/s1/injects",
+    ),
+    (
+        "lessons_reports",
+        "manage_openaev_reporting",
+        {"action": "create", "name": "R", "context_type": "PLATFORM"},
+        "post",
+        "/reportings",
+    ),
+    (
+        "notifications",
+        "manage_openaev_notification",
+        {"action": "create_notifier", "name": "N", "notifier_type": "UI"},
+        "post",
+        "/notifiers",
+    ),
     ("phishing", "manage_openaev_phishing", {"action": "create", "name": "P"}, "post", "/phishing/landing-pages"),
-    ("platform", "manage_openaev_connector_instance", {"action": "delete", "connector_instance_id": "ci1"}, "delete", "/connector-instances/ci1"),
+    (
+        "platform",
+        "manage_openaev_connector_instance",
+        {"action": "delete", "connector_instance_id": "ci1"},
+        "delete",
+        "/connector-instances/ci1",
+    ),
     ("taxonomy", "manage_openaev_tag", {"action": "create", "name": "t", "color": "#ffffff"}, "post", "/tags"),
     ("teams", "manage_openaev_team", {"action": "create", "name": "T"}, "post", "/teams"),
-    ("testing", "manage_openaev_atomic_testing", {"action": "create", "title": "T", "injector_contract_id": "c1"}, "post", "/atomic-testings"),
+    (
+        "testing",
+        "manage_openaev_atomic_testing",
+        {"action": "create", "title": "T", "injector_contract_id": "c1"},
+        "post",
+        "/atomic-testings",
+    ),
 ]
+
+
+def _without_contract_read(requests: list[tuple[str, str]], api: str) -> list[tuple[str, str]]:
+    """Drop the contract read a scenario inject create makes first (#6171).
+
+    The create reads its injector contract to default the expectations to the
+    registered security platforms; that read must carry the same scope as the
+    write, so it is asserted here before it is left out.
+    """
+    if requests[:1] == [("get", f"{api}/injector_contracts/c1")]:
+        return requests[1:]
+    return requests
 
 
 @pytest.mark.parametrize(
@@ -344,12 +416,12 @@ _WRITES = [
     _READS + _WRITES,
     ids=[f"read-{r[0]}" for r in _READS] + [f"write-{w[0]}" for w in _WRITES],
 )
-async def test_every_module_requests_the_default_tenant(
-    monkeypatch, module, tool, arguments, method, suffix
-):
+async def test_every_module_requests_the_default_tenant(monkeypatch, module, tool, arguments, method, suffix):
     transport, executor = _install(monkeypatch, settings=MT)
     await _run(executor, tool, arguments)
-    assert transport.requests[:1] == [(method, f"{BASE}/api/tenants/t1{suffix}")]
+    assert _without_contract_read(transport.requests, f"{BASE}/api/tenants/t1")[:1] == [
+        (method, f"{BASE}/api/tenants/t1{suffix}")
+    ]
 
 
 async def test_document_upload_is_scoped_too(monkeypatch):
@@ -442,9 +514,7 @@ def _import_executor(monkeypatch, response, *, piped=None, **install):
         return response
 
     async def fake_pipe(file_context, file_id, *, max_bytes, target):
-        return piped if piped is not None else (
-            b"PK\x03\x04-scenario-zip", "scenario.zip", "application/zip"
-        )
+        return piped if piped is not None else (b"PK\x03\x04-scenario-zip", "scenario.zip", "application/zip")
 
     _, executor = _install(monkeypatch, **install)
     monkeypatch.setattr(simulations, "safe_request", fake)
@@ -503,18 +573,14 @@ async def test_import_unreadable_body_is_not_a_failure(monkeypatch):
 
 
 async def test_import_pipe_error_sends_nothing_and_is_an_error(monkeypatch):
-    executor, sent = _import_executor(
-        monkeypatch, (_Resp({}), None), piped="Error: the attached file is not a .zip."
-    )
+    executor, sent = _import_executor(monkeypatch, (_Resp({}), None), piped="Error: the attached file is not a .zip.")
     result = await _run(executor, "import_openaev_scenario", {"file_id": "f1"})
     assert result.is_error
     assert sent == []  # the import POST is never reached
 
 
 async def test_import_appends_the_scope_hint_on_a_tenant_rejection(monkeypatch):
-    executor, _ = _import_executor(
-        monkeypatch, (None, _REJECTED), settings_error="HTTP 403: denied"
-    )
+    executor, _ = _import_executor(monkeypatch, (None, _REJECTED), settings_error="HTTP 403: denied")
     result = await _run(executor, "import_openaev_scenario", {"file_id": "f1"})
     assert _REJECTED in result.content
     assert _HINT in result.content
@@ -561,9 +627,7 @@ def _fetched(data=b"PK\x03\x04-zip", filename="whatever.zip"):
 async def test_export_over_the_cap_is_returned_as_is(monkeypatch):
     from app.integrations.file_delivery import FetchError
 
-    err = FetchError(
-        "Error: the scenario export is over the 25 MB download limit.", too_large=True
-    )
+    err = FetchError("Error: the scenario export is over the 25 MB download limit.", too_large=True)
     executor, _ = _export_executor(monkeypatch, err)
     result = await _run(executor, "export_openaev_scenario", {"scenario_id": "s1"})
     assert "25 MB download limit" in result.content
@@ -586,9 +650,7 @@ async def test_export_ignores_the_content_disposition_name(monkeypatch):
 
 async def test_export_quotes_a_path_traversal_scenario_id(monkeypatch):
     executor, seen = _export_executor(monkeypatch, _fetched())
-    await _run(
-        executor, "export_openaev_scenario", {"scenario_id": "a/../../exercises/b"}
-    )
+    await _run(executor, "export_openaev_scenario", {"scenario_id": "a/../../exercises/b"})
     url = seen[0][0]
     assert "a%2F..%2F..%2Fexercises%2Fb" in url
     assert "/exercises/" not in url  # the traversal cannot re-target another route
@@ -674,9 +736,7 @@ def test_no_tool_module_bypasses_the_scoped_helpers():
     for path in sorted(pkg.glob("*.py")):
         if path.name == "_common.py":
             continue  # defines the scoped wrapper
-        offenders += [
-            f"{path.name}:{n}" for n in _unscoped_lines(path.read_text(encoding="utf-8"))
-        ]
+        offenders += [f"{path.name}:{n}" for n in _unscoped_lines(path.read_text(encoding="utf-8"))]
     assert not offenders, f"unscoped requests: {offenders}"
 
 
@@ -705,20 +765,16 @@ def test_unscoped_call_pattern(line, flagged):
     _READS + _WRITES,
     ids=[f"read-{r[0]}" for r in _READS] + [f"write-{w[0]}" for w in _WRITES],
 )
-async def test_single_tenant_requests_are_unchanged(
-    monkeypatch, module, tool, arguments, method, suffix
-):
+async def test_single_tenant_requests_are_unchanged(monkeypatch, module, tool, arguments, method, suffix):
     transport, executor = _install(monkeypatch, settings={"platform_version": "2.3"})
     await _run(executor, tool, arguments)
-    assert transport.requests[:1] == [(method, f"{BASE}/api{suffix}")]
+    assert _without_contract_read(transport.requests, f"{BASE}/api")[:1] == [(method, f"{BASE}/api{suffix}")]
 
 
 async def test_single_tenant_scenario_flow_is_unchanged(monkeypatch):
     transport, executor = _install(monkeypatch, settings={})
     await _run(executor, "create_openaev_scenario", {"name": "S"})
-    await _run(
-        executor, "manage_openaev_scenario", {"action": "launch", "scenario_id": "s1"}
-    )
+    await _run(executor, "manage_openaev_scenario", {"action": "launch", "scenario_id": "s1"})
     assert transport.urls == [
         f"{BASE}/api/scenarios",
         f"{BASE}/api/scenarios/s1/exercise/running",
@@ -762,9 +818,7 @@ async def test_failed_lookup_leaves_a_succeeding_request_untouched(monkeypatch):
     ],
 )
 async def test_failed_lookup_is_named_when_the_request_fails(monkeypatch, tool, arguments):
-    transport, executor = _install(
-        monkeypatch, settings_error="HTTP 403: denied", fail=_REJECTED
-    )
+    transport, executor = _install(monkeypatch, settings_error="HTTP 403: denied", fail=_REJECTED)
     result = await _run(executor, tool, arguments)
     assert _REJECTED in result.content
     assert _HINT in result.content
@@ -845,9 +899,7 @@ async def test_settings_probe_retries_a_transient_failure(monkeypatch):
 
 
 async def test_hint_is_only_added_to_tenant_scope_rejections(monkeypatch):
-    _, executor = _install(
-        monkeypatch, settings_error="HTTP 403: denied", fail="OpenAEV error (HTTP 404): Not Found"
-    )
+    _, executor = _install(monkeypatch, settings_error="HTTP 403: denied", fail="OpenAEV error (HTTP 404): Not Found")
     for tool, arguments in (
         ("create_openaev_scenario", {"name": "S"}),
         ("manage_openaev_organization", {"action": "create", "name": "O"}),
@@ -917,9 +969,7 @@ def test_tenant_id_is_quoted_into_the_path():
 
 def test_a_hand_scoped_marker_covers_only_the_call_below_it():
     text = (
-        "# tenant-scoped by hand: path\n"
-        "await safe_request(c, 'post', u, p, a)\n"
-        "await safe_request(c, 'get', u, p, a)\n"
+        "# tenant-scoped by hand: path\nawait safe_request(c, 'post', u, p, a)\nawait safe_request(c, 'get', u, p, a)\n"
     )
     assert _unscoped_lines(text) == [3]
 
@@ -975,9 +1025,7 @@ async def test_a_member_of_several_tenants_with_the_default_targets_the_default(
 async def test_several_tenants_without_the_default_stay_unscoped_and_say_why(
     monkeypatch,
 ):
-    transport, executor = _install(
-        monkeypatch, settings=MT, memberships=["tB", "tC"], fail=_REJECTED
-    )
+    transport, executor = _install(monkeypatch, settings=MT, memberships=["tB", "tC"], fail=_REJECTED)
     result = await _run(executor, "create_openaev_scenario", {"name": "S"})
     assert transport.urls == [f"{BASE}/api/scenarios"]
     assert _HINT in result.content
@@ -1005,9 +1053,7 @@ async def test_threat_arsenal_explicit_tenant_is_the_callers_tenant(monkeypatch)
 async def test_an_unresolved_tenant_is_not_a_settings_failure(monkeypatch):
     # Feature gating lets calls through on a settings failure; a tenant that
     # needs an explicit choice must not switch that gating off.
-    caps, _ = _caps(
-        monkeypatch, settings={**MT, "enabled_dev_features": []}, memberships=["tB", "tC"]
-    )
+    caps, _ = _caps(monkeypatch, settings={**MT, "enabled_dev_features": []}, memberships=["tB", "tC"])
     assert (await caps.tenant_scope()).error
     assert await caps.require_feature("CHAINING", "Chaining")
 
@@ -1021,9 +1067,7 @@ _DENIED = (
 
 
 async def test_the_tenant_field_wins_over_the_memberships(monkeypatch):
-    transport, executor = _install(
-        monkeypatch, tenant_id=" tC ", settings=MT, memberships=["tB", "t1"]
-    )
+    transport, executor = _install(monkeypatch, tenant_id=" tC ", settings=MT, memberships=["tB", "t1"])
     await _run(executor, "create_openaev_scenario", {"name": "S"})
     await _run(executor, "manage_openaev_team", {"action": "list"})
     assert transport.urls[0] == f"{BASE}/api/tenants/tC/scenarios"
@@ -1032,9 +1076,7 @@ async def test_the_tenant_field_wins_over_the_memberships(monkeypatch):
 
 
 async def test_the_tenant_field_holds_when_the_settings_are_unreadable(monkeypatch):
-    transport, executor = _install(
-        monkeypatch, tenant_id="tC", settings_error="HTTP 403: denied"
-    )
+    transport, executor = _install(monkeypatch, tenant_id="tC", settings_error="HTTP 403: denied")
     await _run(executor, "create_openaev_scenario", {"name": "S"})
     assert transport.urls == [f"{BASE}/api/tenants/tC/scenarios"]
 
@@ -1073,9 +1115,7 @@ async def test_a_succeeding_request_carries_no_tenant_note(monkeypatch):
 
 
 async def test_several_tenants_without_the_default_point_to_the_tenant_field(monkeypatch):
-    _, executor = _install(
-        monkeypatch, settings=MT, memberships=["tB", "tC"], fail=_REJECTED
-    )
+    _, executor = _install(monkeypatch, settings=MT, memberships=["tB", "tC"], fail=_REJECTED)
     result = await _run(executor, "create_openaev_scenario", {"name": "S"})
     assert "set the OpenAEV integration's Tenant field" in result.content
 
@@ -1093,9 +1133,7 @@ async def _builder_kwargs(monkeypatch, provider: str, auth_type: str, value: str
     import app.services.integration_tools as integration_tools
 
     integration_id = str(uuid.uuid4())
-    row = SimpleNamespace(
-        id=uuid.UUID(integration_id), name="I", description=None, auth_type=auth_type
-    )
+    row = SimpleNamespace(id=uuid.UUID(integration_id), name="I", description=None, auth_type=auth_type)
 
     class _Db:
         async def execute(self, *_args, **_kwargs):
@@ -1117,7 +1155,9 @@ async def _builder_kwargs(monkeypatch, provider: str, auth_type: str, value: str
 
     monkeypatch.setitem(integration_tools.PROVIDER_TOOLS, provider, _record)
     await integration_tools.build_integration_tools(
-        _Db(), ToolBindings({provider: [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "test"}
+        _Db(),
+        ToolBindings({provider: [integration_id]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context={"source": "test"},
     )
     [kwargs] = seen
     return kwargs, lookup, integration_id
@@ -1125,9 +1165,7 @@ async def _builder_kwargs(monkeypatch, provider: str, auth_type: str, value: str
 
 @pytest.mark.parametrize("auth_type", ["api_key", "oauth"])
 async def test_the_tool_build_hands_the_tenant_field_to_openaev(monkeypatch, auth_type):
-    kwargs, lookup, integration_id = await _builder_kwargs(
-        monkeypatch, "openaev", auth_type, "tC"
-    )
+    kwargs, lookup, integration_id = await _builder_kwargs(monkeypatch, "openaev", auth_type, "tC")
     assert kwargs["tenant_id"] == "tC"
     assert lookup.await_args.args[1:] == (integration_id, "tenant_id")
     assert "token_acquirer" not in kwargs
@@ -1135,9 +1173,7 @@ async def test_the_tool_build_hands_the_tenant_field_to_openaev(monkeypatch, aut
 
 async def test_the_tool_build_keeps_purview_oauth_token_acquirer(monkeypatch):
     # Regression: the OpenAEV branch once captured Purview's OAuth wiring.
-    kwargs, lookup, integration_id = await _builder_kwargs(
-        monkeypatch, "purview", "oauth", "acme"
-    )
+    kwargs, lookup, integration_id = await _builder_kwargs(monkeypatch, "purview", "oauth", "acme")
     assert kwargs["account_name"] == "acme"
     assert lookup.await_args.args[1:] == (integration_id, "account_name")
     assert callable(kwargs.get("token_acquirer"))

@@ -126,9 +126,7 @@ def _quiet_worker_liveness_probe(monkeypatch):
     dedicated tests in ``test_document_job_queue.py`` and a sweeper
     integration test below that re-patches it with a recording mock.
     """
-    monkeypatch.setattr(
-        kb_helpers, "warn_if_no_active_workers", AsyncMock(return_value=False)
-    )
+    monkeypatch.setattr(kb_helpers, "warn_if_no_active_workers", AsyncMock(return_value=False))
 
 
 def _make_doc(
@@ -236,9 +234,7 @@ async def test_recover_stuck_documents_resets_processing_to_pending(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_recover_stuck_documents_short_circuits_without_embedding(
-    monkeypatch, caplog
-):
+async def test_recover_stuck_documents_short_circuits_without_embedding(monkeypatch, caplog):
     """When embedding isn't configured the sweeper MUST NOT touch docs.
 
     Re-enqueueing into a queue whose worker has no embedding provider
@@ -307,9 +303,7 @@ async def test_recover_stuck_documents_returns_zero_when_nothing_stuck(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_recover_stuck_documents_counts_actual_enqueues_not_attempts(
-    monkeypatch, caplog
-):
+async def test_recover_stuck_documents_counts_actual_enqueues_not_attempts(monkeypatch, caplog):
     """The sweeper used to count every ``enqueue_document_processing``
     *call* as a success — first by ignoring the return value entirely
     (overstated recovery, hid Redis outages from dashboards), and then
@@ -357,9 +351,9 @@ async def test_recover_stuck_documents_counts_actual_enqueues_not_attempts(
         "a single Redis hiccup must not abort the rest of the batch"
     )
     assert "re-enqueued 2 of 3 document(s)" in caplog.text
-    assert (
-        "Stuck-document sweeper failed to re-enqueue document" in caplog.text
-    ), "the failing doc must emit a sweep-context WARNING"
+    assert "Stuck-document sweeper failed to re-enqueue document" in caplog.text, (
+        "the failing doc must emit a sweep-context WARNING"
+    )
 
 
 @pytest.mark.asyncio
@@ -385,10 +379,7 @@ async def test_recover_stuck_documents_commits_updates_in_chunks_before_enqueue(
     skip_locked`` pins.  The per-statement assertions below trip on a
     regression back to the slice-one-big-SELECT shape.
     """
-    docs = [
-        _make_doc(status="pending", updated_minutes_ago=10 + i)
-        for i in range(5)
-    ]
+    docs = [_make_doc(status="pending", updated_minutes_ago=10 + i) for i in range(5)]
     session = _FakeSession(docs)
     monkeypatch.setattr(kb_helpers, "_STUCK_UPDATE_COMMIT_CHUNK_SIZE", 2)
     monkeypatch.setattr(
@@ -439,8 +430,7 @@ async def test_recover_stuck_documents_commits_updates_in_chunks_before_enqueue(
             f"chunking exists to prevent; got: {compiled}"
         )
         assert "FOR UPDATE" in compiled and "SKIP LOCKED" in compiled, (
-            "every chunk claim must re-acquire FOR UPDATE SKIP LOCKED "
-            f"row locks; got: {compiled}"
+            f"every chunk claim must re-acquire FOR UPDATE SKIP LOCKED row locks; got: {compiled}"
         )
 
 
@@ -489,8 +479,7 @@ async def test_recover_stuck_documents_locks_rows_with_for_update_skip_locked(
     # clause is present.  The chunked-commit test above extends this
     # contract to every per-chunk claim.
     assert len(session.executed_statements) == 1, (
-        f"sweeper should issue exactly one claim SELECT for a "
-        f"single-doc drain; got {len(session.executed_statements)}"
+        f"sweeper should issue exactly one claim SELECT for a single-doc drain; got {len(session.executed_statements)}"
     )
     statement = session.executed_statements[0]
     # The PostgreSQL dialect renders ``with_for_update(skip_locked=True)``
@@ -508,9 +497,7 @@ async def test_recover_stuck_documents_locks_rows_with_for_update_skip_locked(
 
 
 @pytest.mark.asyncio
-async def test_recover_stuck_documents_does_not_repeat_precheck_when_batch_precheck_fails(
-    monkeypatch, caplog
-):
+async def test_recover_stuck_documents_does_not_repeat_precheck_when_batch_precheck_fails(monkeypatch, caplog):
     """The sweeper must NOT cause N per-doc pre-check re-runs when the
     batch-level pre-check returns ``(None, reason)``.
 
@@ -562,9 +549,7 @@ async def test_recover_stuck_documents_does_not_repeat_precheck_when_batch_prech
     # re-check anyway, and ``False`` short-circuits the sweep before
     # the loop.
     resolver = AsyncMock(return_value=(None, "provider config probe failed"))
-    monkeypatch.setattr(
-        kb_helpers, "_resolve_embedding_enqueue_state", resolver
-    )
+    monkeypatch.setattr(kb_helpers, "_resolve_embedding_enqueue_state", resolver)
 
     with caplog.at_level("WARNING"):
         recovered = await kb_helpers.recover_stuck_documents(session)
@@ -614,8 +599,7 @@ async def test_recover_stuck_documents_does_not_repeat_precheck_when_batch_prech
     batch_warnings = [
         rec
         for rec in caplog.records
-        if rec.levelname == "WARNING"
-        and "Stuck-document sweep batch pre-check failed" in rec.getMessage()
+        if rec.levelname == "WARNING" and "Stuck-document sweep batch pre-check failed" in rec.getMessage()
     ]
     assert len(batch_warnings) == 1, (
         "sweeper MUST emit exactly one batch WARNING when the "
@@ -638,8 +622,7 @@ async def test_recover_stuck_documents_does_not_repeat_precheck_when_batch_prech
     per_doc_warnings = [
         rec
         for rec in caplog.records
-        if rec.levelname == "WARNING"
-        and "Embedding configuration pre-check failed for" in rec.getMessage()
+        if rec.levelname == "WARNING" and "Embedding configuration pre-check failed for" in rec.getMessage()
     ]
     assert per_doc_warnings == [], (
         "no per-doc WARNINGs about the pre-check should fire — the "
@@ -649,9 +632,7 @@ async def test_recover_stuck_documents_does_not_repeat_precheck_when_batch_prech
 
 
 @pytest.mark.asyncio
-async def test_recover_stuck_documents_warns_on_resolver_failure(
-    monkeypatch, caplog
-):
+async def test_recover_stuck_documents_warns_on_resolver_failure(monkeypatch, caplog):
     """Dedicated regression: when ``_resolve_embedding_enqueue_state``
     returns ``(None, reason)`` (the resolver itself raised
     unexpectedly), the sweeper MUST emit a single batch-level
@@ -685,15 +666,13 @@ async def test_recover_stuck_documents_warns_on_resolver_failure(
         recovered = await kb_helpers.recover_stuck_documents(session)
 
     assert recovered == 1, (
-        "sweeper MUST still proceed best-effort on resolver failure — "
-        "the WARNING is the signal, not a hard stop"
+        "sweeper MUST still proceed best-effort on resolver failure — the WARNING is the signal, not a hard stop"
     )
 
     matches = [
         rec
         for rec in caplog.records
-        if rec.levelname == "WARNING"
-        and "Stuck-document sweep batch pre-check failed" in rec.getMessage()
+        if rec.levelname == "WARNING" and "Stuck-document sweep batch pre-check failed" in rec.getMessage()
     ]
     assert len(matches) == 1, (
         f"sweeper MUST emit exactly one batch WARNING when the "
@@ -730,9 +709,7 @@ async def test_recover_stuck_documents_probes_worker_liveness_after_reenqueue(
     """
     stuck = _make_doc(status="pending", updated_minutes_ago=10)
     session = _FakeSession([stuck])
-    monkeypatch.setattr(
-        kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True))
     monkeypatch.setattr(
         kb_helpers,
         "_resolve_embedding_enqueue_state",
@@ -755,9 +732,7 @@ async def test_recover_stuck_documents_skips_liveness_probe_when_nothing_reenque
     Redis is the problem and already screams elsewhere)."""
     stuck = _make_doc(status="pending", updated_minutes_ago=10)
     session = _FakeSession([stuck])
-    monkeypatch.setattr(
-        kb_helpers, "enqueue_document_processing", AsyncMock(return_value=False)
-    )
+    monkeypatch.setattr(kb_helpers, "enqueue_document_processing", AsyncMock(return_value=False))
     monkeypatch.setattr(
         kb_helpers,
         "_resolve_embedding_enqueue_state",
@@ -792,30 +767,21 @@ def _make_cache_invalidation_dbapi_error() -> DBAPIError:
     return DBAPIError(
         "SELECT ... FOR UPDATE SKIP LOCKED",
         None,
-        _FakeInvalidCachedError(
-            "cached statement plan is invalid due to a database schema "
-            "or configuration change"
-        ),
+        _FakeInvalidCachedError("cached statement plan is invalid due to a database schema or configuration change"),
     )
 
 
 def test_is_invalid_cached_statement_error_detects_wrapped_orig():
-    assert kb_helpers._is_invalid_cached_statement_error(
-        _make_cache_invalidation_dbapi_error()
-    )
+    assert kb_helpers._is_invalid_cached_statement_error(_make_cache_invalidation_dbapi_error())
 
 
 def test_is_invalid_cached_statement_error_detects_by_message():
-    exc = RuntimeError(
-        "cached statement plan is invalid due to a database schema change"
-    )
+    exc = RuntimeError("cached statement plan is invalid due to a database schema change")
     assert kb_helpers._is_invalid_cached_statement_error(exc)
 
 
 def test_is_invalid_cached_statement_error_rejects_unrelated():
-    assert not kb_helpers._is_invalid_cached_statement_error(
-        RuntimeError("some other failure")
-    )
+    assert not kb_helpers._is_invalid_cached_statement_error(RuntimeError("some other failure"))
     assert not kb_helpers._is_invalid_cached_statement_error(
         DBAPIError("SELECT 1", None, RuntimeError("connection reset"))
     )
@@ -844,9 +810,7 @@ async def test_recover_stuck_documents_retries_on_cache_invalidation(monkeypatch
     ``InvalidCachedStatementError``, then succeed — not crash the tick."""
     stuck = _make_doc(status="pending", updated_minutes_ago=10)
     session = _CacheInvalidationSession([stuck], fail_times=1)
-    monkeypatch.setattr(
-        kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True))
     monkeypatch.setattr(
         kb_helpers,
         "_resolve_embedding_enqueue_state",
@@ -880,9 +844,7 @@ async def test_recover_stuck_documents_does_not_retry_unrelated_dbapi_error(
             raise DBAPIError("SELECT 1", None, RuntimeError("connection reset"))
 
     session = _BoomSession([])
-    monkeypatch.setattr(
-        kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True))
 
     with pytest.raises(DBAPIError):
         await kb_helpers.recover_stuck_documents(session)
@@ -917,9 +879,7 @@ async def test_the_sweeper_claims_only_pending_and_processing_documents(monkeypa
 
     session = _FakeSession([_make_doc(status="pending", updated_minutes_ago=60)])
     monkeypatch.setattr(kb_helpers, "enqueue_document_processing", AsyncMock(return_value=True))
-    monkeypatch.setattr(
-        kb_helpers, "_resolve_embedding_enqueue_state", AsyncMock(return_value=(True, None))
-    )
+    monkeypatch.setattr(kb_helpers, "_resolve_embedding_enqueue_state", AsyncMock(return_value=(True, None)))
 
     await kb_helpers.recover_stuck_documents(session)
 
@@ -927,7 +887,6 @@ async def test_the_sweeper_claims_only_pending_and_processing_documents(monkeypa
     claimed = sorted(
         node.right.value
         for node in visitors.iterate(session.executed_statements[0].whereclause)
-        if getattr(node, "operator", None) is operators.eq
-        and getattr(node.left, "key", None) == "status"
+        if getattr(node, "operator", None) is operators.eq and getattr(node.left, "key", None) == "status"
     )
     assert claimed == ["pending", "processing"]

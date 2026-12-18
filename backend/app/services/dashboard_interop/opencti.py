@@ -79,7 +79,6 @@ _VERSION_RE = re.compile(r"^(\d{1,4})\.(\d{1,9})\.(\d{1,9})")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
-
 def parse_version(value: object) -> tuple[int, int, int] | None:
     if not isinstance(value, str):
         return None
@@ -178,7 +177,10 @@ def period_from_config(config: object) -> str | None:
     relative = config.get("relativeDate")
     if isinstance(relative, str) and relative:
         return RELATIVE_DATES.get(relative)
-    ends = [str(config.get(k))[:10] if isinstance(config.get(k), str) and config.get(k) else "" for k in ("startDate", "endDate")]
+    ends = [
+        str(config.get(k))[:10] if isinstance(config.get(k), str) and config.get(k) else ""
+        for k in ("startDate", "endDate")
+    ]
     value = "/".join(ends)
     return value if fixed_period(value) else None
 
@@ -264,7 +266,9 @@ def _variables_as_inputs(manifest: object, report: ConversionReport) -> tuple[ob
             token, n = base, 2
             while token in tokens or token == CUSTOM_VIEW_TOKEN:
                 token, n = f"{base}_{n}", n + 1
-            types = [t for t in variable.get("entityTypes") or [] if isinstance(t, str) and _ENTITY_TYPE_RE.match(t)][:10]
+            types = [t for t in variable.get("entityTypes") or [] if isinstance(t, str) and _ENTITY_TYPE_RE.match(t)][
+                :10
+            ]
             entry = {"type": "input.entity", "title": name[:120], "token": token,
                      "options": {"source": "opencti", "entityTypes": types or ["Stix-Core-Object"]}}  # fmt: skip
             checked = Input.model_validate(entry).model_dump(mode="json", by_alias=True, exclude_none=True)
@@ -281,13 +285,21 @@ def _variables_as_inputs(manifest: object, report: ConversionReport) -> tuple[ob
                 f"its widgets read its default value, {default}."
             )
         else:
-            report.note(f"The dashboard variable '{name}' ({variable.get('type')}) has no input here and no default value.")
+            report.note(
+                f"The dashboard variable '{name}' ({variable.get('type')}) has no input here and no default value."
+            )
     read = rewrite_filter_values(manifest, mapping)
     widgets = read.get("widgets") if isinstance(read.get("widgets"), dict) else {}
     for wid, widget in list(widgets.items()):
         if "$var:" in json.dumps(widget):
-            params = widget.get("parameters") if isinstance(widget, dict) and isinstance(widget.get("parameters"), dict) else {}
-            report.note(f"Widget '{params.get('title') or wid}' reads a dashboard variable that has no value here and was left out.")
+            params = (
+                widget.get("parameters")
+                if isinstance(widget, dict) and isinstance(widget.get("parameters"), dict)
+                else {}
+            )
+            report.note(
+                f"Widget '{params.get('title') or wid}' reads a dashboard variable that has no value here and was left out."
+            )
             del widgets[wid]
     return read, inputs
 
@@ -390,7 +402,9 @@ def _config_of(widgets: list[dict], report: ConversionReport) -> dict:
     periods = [w.get("range") for w in widgets if w.get("kind") == "platform" and w.get("range")]
     fixed = [p for p in periods if "$" not in p]
     if len(fixed) < len(periods):
-        report.note("Some widgets read the period of a dashboard input; OpenCTI dashboards have none, so they read its own.")
+        report.note(
+            "Some widgets read the period of a dashboard input; OpenCTI dashboards have none, so they read its own."
+        )
     if not fixed:
         return {}
     chosen = max(set(fixed), key=fixed.count)
@@ -419,7 +433,9 @@ def _opencti_widgets(
     kept: list[dict] = []
     for widget in widgets:
         label = widget.get("title") or widget.get("id")
-        if not (widget.get("kind") == "text" or (widget.get("kind") == "platform" and widget.get("source") == "opencti")):
+        if not (
+            widget.get("kind") == "text" or (widget.get("kind") == "platform" and widget.get("source") == "opencti")
+        ):
             what = widget.get("source") if widget.get("kind") == "platform" else widget.get("kind")
             report.note(f"Widget '{label}' ({what}) has no OpenCTI equivalent and was left out.")
             continue
@@ -481,7 +497,9 @@ def build_dashboard_export(
     from app.services.dashboard_native import opencti_variable
 
     variables = {
-        v["name"]: v for iid, item in (inputs or {}).items() if isinstance(item, dict) and (v := opencti_variable(iid, item))
+        v["name"]: v
+        for iid, item in (inputs or {}).items()
+        if isinstance(item, dict) and (v := opencti_variable(iid, item))
     }
     report = ConversionReport()
     kept = _opencti_widgets(widgets, report, variables=variables)
@@ -509,7 +527,11 @@ def build_custom_view_export(
     kept = _opencti_widgets(widgets, report, token=token)
     if not kept:
         raise InteropError("This dashboard has no widget an OpenCTI custom view can draw (OpenCTI widgets or text).")
-    configuration: dict = {"name": name[:MAX_TITLE_CHARS], "manifest": _manifest(kept, report, token=token), "target_entity_type": target_type}
+    configuration: dict = {
+        "name": name[:MAX_TITLE_CHARS],
+        "manifest": _manifest(kept, report, token=token),
+        "target_entity_type": target_type,
+    }
     if description:
         configuration["description"] = description
     return {"openCTI_version": _version(version), "type": "custom-view", "configuration": configuration}, report

@@ -48,8 +48,7 @@ def _table_exists(conn) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": _TABLE},
         ).scalar()

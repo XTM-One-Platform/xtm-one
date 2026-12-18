@@ -54,10 +54,7 @@ _CHECK = "ck_workspaces_default_not_company_managed"
 def _constraint_state(conn) -> str | None:
     """``valid``, ``not_valid`` or ``None`` (absent) for the check."""
     row = conn.execute(
-        sa.text(
-            "SELECT convalidated FROM pg_constraint "
-            "WHERE conname = :name AND conrelid = to_regclass(:table)"
-        ),
+        sa.text("SELECT convalidated FROM pg_constraint WHERE conname = :name AND conrelid = to_regclass(:table)"),
         {"name": _CHECK, "table": _TABLE},
     ).first()
     if row is None:
@@ -83,12 +80,7 @@ def upgrade() -> None:
                 "END IF; END $$;"
             )
         )
-    conn.execute(
-        sa.text(
-            "UPDATE workspaces SET is_default = false "
-            "WHERE is_default AND is_company_managed"
-        )
-    )
+    conn.execute(sa.text("UPDATE workspaces SET is_default = false WHERE is_default AND is_company_managed"))
     conn.execute(sa.text(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {_CHECK}"))
 
 

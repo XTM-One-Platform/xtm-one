@@ -48,9 +48,7 @@ async def _seed(sessions) -> tuple[User, Agent]:
         agent = Agent(user_id=owner.id, name="Mail Desk")
         db.add(agent)
         await db.flush()
-        db.add_all(
-            Conversation(user_id=owner.id, agent_id=agent.id, channel="web") for _ in range(2)
-        )
+        db.add_all(Conversation(user_id=owner.id, agent_id=agent.id, channel="web") for _ in range(2))
         await db.commit()
     return owner, agent
 
@@ -74,9 +72,7 @@ async def _state(sessions, agent: Agent) -> tuple[int, list[AuditLog]]:
 
 
 async def test_clearing_an_agents_chats_answers_204_and_writes_an_audit_row():
-    async with scratch_database(
-        "clear_agent_chats", tables=ALL_TABLES, extensions=("vector",)
-    ) as scratch:
+    async with scratch_database("clear_agent_chats", tables=ALL_TABLES, extensions=("vector",)) as scratch:
         owner, agent = await _seed(scratch.sessions)
 
         response = await _clear(owner, agent)
@@ -103,9 +99,7 @@ async def test_a_failed_audit_write_keeps_the_chats(monkeypatch):
         raise RuntimeError("audit write failed")
 
     monkeypatch.setattr(agent_chats, "log_audit", _fail)
-    async with scratch_database(
-        "clear_agent_chats", tables=ALL_TABLES, extensions=("vector",)
-    ) as scratch:
+    async with scratch_database("clear_agent_chats", tables=ALL_TABLES, extensions=("vector",)) as scratch:
         owner, agent = await _seed(scratch.sessions)
 
         response = await _clear(owner, agent)

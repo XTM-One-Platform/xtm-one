@@ -25,8 +25,9 @@ plans it in (the scene and the ones around it, the look, the music where the
 window starts in the whole video, ``render.scene_window``), what it shows
 beside its neighbours (``render_checks.digest_scenes``: the takes, the shots,
 the decks it plays), the narrations it speaks (``reuse_index.voice_digests``),
-the template it wears, its quality, the person it is drawn for and the release
-that draws it. A preview asked with the same inputs (:func:`kept`: a ready
+the template it wears, its quality, the person it is drawn for and how the
+release draws it (:func:`drawing_release`, never the build string: #6131).
+A preview asked with the same inputs (:func:`kept`: a ready
 preview of the scene whose files are there) has every frame cached:
 :func:`serve` makes it on the worker that asked - the kept MP4 encoded into
 the new preview's own file (``encoder.remux``), its frames and the files its
@@ -40,6 +41,7 @@ at once (``render.run_render`` returns for a finished row).
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import logging
@@ -55,7 +57,8 @@ from app.core.utils import format_exception_message, safe_uuid
 logger = logging.getLogger(__name__)
 
 #: Moved when what :func:`inputs` hashes changes: a preview recorded under another version is never served again.
-INPUTS_VERSION = 1
+#: 2: the drawing release (:func:`drawing_release`) instead of the build string (#6131).
+INPUTS_VERSION = 2
 #: How long the job of a preview being served waits before a worker may draw it: past it, the serve did not finish.
 SERVE_GRACE_SECONDS = 180.0
 #: The ready previews of a scene read for one made from the same inputs, newest first (the retention keeps 5).
@@ -138,16 +141,42 @@ async def shared(db: Any, effective: dict[str, Any], template: Any, *, user: Any
     )
 
 
-async def inputs(db: Any, effective: dict, template: Any, *, scene_id: str, quality: str, user: Any) -> KeptInputs | None:
+async def inputs(
+    db: Any, effective: dict, template: Any, *, scene_id: str, quality: str, user: Any
+) -> KeptInputs | None:
     """What a preview of *scene_id* at *quality* drawn for *user* from the *effective* spec, wearing *template*
     (``templates.VideoTemplate``), is made from, before anything is drawn; ``None`` for a scene the video does not
     have or whose drawing cannot be read."""
     return inputs_from(await shared(db, effective, template, user=user), scene_id=scene_id, quality=quality)
 
 
+@functools.cache
+def drawing_release() -> str:
+    """How this build draws and judges a scene preview, as one digest: the compositor's drawing
+    (``compositor.drawing_release``: its page, the screen inserts' drawing and build, Playwright), how figures are
+    drawn (``figures.RENDER_VERSION``), the music bed and the voice chain, and the checks a preview carries
+    (``quality.QUALITY_REPORT_VERSION``, ``render_checks.CHECKS_VERSION`` and ``DIGEST_VERSION``).
+
+    What :func:`inputs_from` hashes instead of the build string (#6131): a deploy that changes none of them draws
+    the same frames, so the scene previews made before it are served after it; with the build string, every deploy
+    (dozens a day) made every kept preview stale and an editor left open queued a preview of every scene again.
+    """
+    from app.services.video_studio import compositor, encoder, figures, music, quality, render_checks
+
+    parts = {
+        "compositor": compositor.drawing_release(),
+        "figures": figures.RENDER_VERSION,
+        "music bed": music.BED_VERSION,
+        "voice chain": encoder.VOICE_CHAIN_VERSION,
+        "quality report": quality.QUALITY_REPORT_VERSION,
+        "checks": render_checks.CHECKS_VERSION,
+        "scene digests": render_checks.DIGEST_VERSION,
+    }
+    return hashlib.sha256(_dumped(parts).encode("utf-8")).hexdigest()[:40]
+
+
 def inputs_from(context: Shared, *, scene_id: str, quality: str) -> KeptInputs | None:
     """:func:`inputs` of *scene_id* at *quality*, from what every scene of the video shares (:func:`shared`)."""
-    from app.core.config import settings
     from app.services.video_studio import timeline
     from app.services.video_studio.render import scene_window
 
@@ -158,7 +187,7 @@ def inputs_from(context: Shared, *, scene_id: str, quality: str) -> KeptInputs |
     first, end = timeline.preview_window(len(ids), ids.index(scene_id))
     parts = [
         f"kept-preview-v{INPUTS_VERSION}",
-        str(settings.app_version),
+        drawing_release(),
         str(quality),
         context.user_id,
         context.template_part,
@@ -218,7 +247,7 @@ async def kept(db: Any, project_id: object, *, scene_id: str, quality: str, made
 COMPARED = (
     "the scene and its neighbours as specified (each overlay's text, subtext, position, start and duration included), "
     "the recordings, shots and decks they play, the narrations heard and their voice, the look, the template, the "
-    "quality, the person and the release"
+    "quality, the person and how the release draws and judges a preview"
 )
 
 
@@ -293,7 +322,9 @@ async def serve(render_id: str, source: Kept) -> bool:
     try:
         served = await _serve(render_id, source)
     except Exception as exc:  # drawn by its job instead
-        logger.warning("Video preview %s not served from %s: %s", render_id, source.render_id, format_exception_message(exc))
+        logger.warning(
+            "Video preview %s not served from %s: %s", render_id, source.render_id, format_exception_message(exc)
+        )
     if not served:
         await _give_back(render_id)
     return served
@@ -368,7 +399,12 @@ async def _serve(render_id: str, source: Kept) -> bool:
             stored.append(video.id)
             frames = []
             for index, file_id in enumerate(made_from["frame_file_ids"]):
-                copied = await _copy(str(file_id), folder, user_id=user_id, name=f"{base}-{('first', 'mid', 'last', 'frame')[min(index, 3)]}.jpg")
+                copied = await _copy(
+                    str(file_id),
+                    folder,
+                    user_id=user_id,
+                    name=f"{base}-{('first', 'mid', 'last', 'frame')[min(index, 3)]}.jpg",
+                )
                 if copied is not None:
                     frames.append(copied)
                     stored.append(copied.id)

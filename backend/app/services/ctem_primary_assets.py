@@ -688,11 +688,13 @@ OS_COMPONENT_WORDS: frozenset[str] = frozenset(
 )
 
 
+@lru_cache(maxsize=65536)
 def is_os_reference(product: str) -> bool:
     """Whether reference *product* names one operating system release (``windows 10``, ``macos sonoma``, #5321).
 
     An OS family word followed by more words, after an optional vendor word: a bare family
     (``windows``, :func:`is_family_word`) is handled by its own rules and answers False.
+    #6118: memoised (pure): the version recheck reached it once per product and reference pair.
     """
     text = " ".join(_TOKEN.findall(_needle(str(product or ""))))
     for vendor in ("microsoft ", "apple "):
@@ -1028,16 +1030,16 @@ def names_product(ref: str, label: str) -> bool:
     (``Cisco AnyConnect Secure Mobility Client``). It also carries it when its own words, two or more,
     open *ref*, alone or after one vendor word: the label that opens a long title (``Microsoft Edge`` for
     ``Microsoft Edge (Chromium-based)``, ``Windows 10`` for ``Windows 10 Version 1607``), unless the
-    label is a bare vendor or OS family or a generic word (``Microsoft Windows``). A CPE keeps the
-    rules of #4212 (its structured vendor and product already scope the match): it is not narrowed
-    here. One shared word never does: ``Automator`` is not ``Uncanny Automator``, ``ninja`` not
-    ``invoice ninja``, ``http`` not ``mattn http-server``.
+    label is a bare vendor or OS family or a generic word (``Microsoft Windows``). A CPE is named as
+    :func:`cpe_label_names_product` says (#6075). One shared word never does: ``Automator`` is not
+    ``Uncanny Automator``, ``ninja`` not ``invoice ninja``, ``http`` not ``mattn http-server``,
+    ``Console`` not ``cpe:2.3:a:veeam:veeam_service_provider_console``.
     """
     text = str(ref or "").strip()
     if not text or not label:
         return False
     if text.lower().startswith("cpe:"):
-        return True
+        return cpe_label_names_product(text, str(label))
     # #5792: the release number is part of an OS product name (``Windows 10`` is not ``Windows 11``),
     # and a label whose OS words follow ``for`` (``Dell Command | Update for Windows 10``) never names the OS.
     family = software_family(text)
@@ -1055,6 +1057,39 @@ def names_product(ref: str, label: str) -> bool:
     if not rest or not all(w in label_words for w in rest):
         return False
     return lead in FAMILY_WORDS or lead in PACKAGE_PREFIXES or len(rest) >= 2
+
+
+def cpe_label_names_product(ref: str, label: str) -> bool:
+    """Whether *label* carries the product of the CPE *ref*, so a version may be compared (#6075).
+
+    The #4212 rule first (:func:`cpe_names_label`: the label names the vendor and every product word,
+    ``Mozilla Firefox`` for ``mozilla:firefox``, ``Veeam Service Provider Console 9.2``). Without the
+    vendor, the label still carries the product when it holds every product word but a leading one
+    that is the vendor (``Service Provider Console`` for ``veeam:veeam_service_provider_console``,
+    two words or more left) or a token of two characters at most (``VirtualBox`` for
+    ``oracle:vm_virtualbox``), unless the words left are only generic ones (``Agent``). A product of
+    one word is the whole product: a label holding it carries it (``Firefox`` for ``mozilla:firefox``),
+    unless that word is generic. One product word of several never does: ``Console`` is not
+    ``veeam_service_provider_console``, ``events`` not ``i/o_events``.
+    """
+    if cpe_names_label(ref, label):
+        return True
+    parsed = cpe_vendor_product(ref)
+    if parsed is None:
+        return False
+    vendor, product = parsed
+    product_words = _TOKEN.findall(product)
+    label_words = set(_TOKEN.findall(str(label or "").lower()))
+    if len(product_words) == 1:
+        word = product_words[0]
+        return word in label_words and word not in GENERIC_PRODUCT_WORDS
+    if not product_words:
+        return False
+    lead, rest = product_words[0], product_words[1:]
+    if not all(w in label_words for w in rest) or all(w in GENERIC_PRODUCT_WORDS for w in rest):
+        return False
+    vendor_words = set(_TOKEN.findall(vendor))
+    return (lead in vendor_words and len(rest) >= 2) or len(lead) <= 2
 
 
 _FOR_PHRASE = re.compile(r"\s+for\s+")
@@ -1436,7 +1471,18 @@ class PrimaryAssetIndex:
             ):
                 # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
                 continue
-            basis = "" if matched in generic else running_version_basis(reacher, matched, fixed_version=fixed_version)
+            label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
+            # #6075: a name hop whose label does not carry the reference's product (one shared word, as
+            # ``Console`` for a multi-word CPE) never takes a version verdict from an installed row; the
+            # #5700 endpoint-finding basis on the same CVE and asset still may verify it.
+            installed_ok = not (
+                matched and not family and match_kind(matched, label) == "name" and not names_product(matched, label)
+            )
+            basis = (
+                running_version_basis(reacher, matched, fixed_version=fixed_version)
+                if installed_ok and matched not in generic
+                else ""
+            )
             if not basis and not family and matched not in generic:
                 basis = finding_version_basis(reacher, cve_ids, fixed_version=fixed_version)
             verified = bool(basis)
@@ -1444,13 +1490,13 @@ class PrimaryAssetIndex:
             # its fix, outside its range): not affected, apart from an unknown version.
             not_affected = (
                 not verified
+                and installed_ok
                 and not family
                 and matched not in generic
                 and running_version_not_affected(reacher, matched, fixed_version=fixed_version)
             )
             # #4282: a family reference the device's OS build verified below the fix is a running product.
             family_only = family and not verified
-            label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
                 if key in found:

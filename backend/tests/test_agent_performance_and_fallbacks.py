@@ -37,9 +37,7 @@ def test_parse_tool_arguments_logs_warning_on_malformed_json(
     from app.llm.base import parse_tool_arguments
 
     caplog.set_level(logging.WARNING, logger="app.llm.base")
-    result = parse_tool_arguments(
-        '{"title": "broken', tool_name="github_create_issue"
-    )
+    result = parse_tool_arguments('{"title": "broken', tool_name="github_create_issue")
     assert result == {"raw": '{"title": "broken'}, (
         "Fallback must still return the raw payload under 'raw' so the "
         "tool executor receives *something* and can fail explicitly."
@@ -51,8 +49,7 @@ def test_parse_tool_arguments_logs_warning_on_malformed_json(
     )
     msg = " ".join(r.getMessage() for r in warnings)
     assert "github_create_issue" in msg, (
-        "WARNING must include the tool name so operators can diagnose "
-        "*which* tool the LLM is mis-emitting JSON for."
+        "WARNING must include the tool name so operators can diagnose *which* tool the LLM is mis-emitting JSON for."
     )
 
 
@@ -69,9 +66,7 @@ def test_parse_tool_arguments_empty_returns_empty_dict_without_warning(
     assert parse_tool_arguments("", tool_name="ping") == {}
     assert parse_tool_arguments("{}", tool_name="ping") == {}
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert not warnings, (
-        f"Empty / valid args must be silent; got warnings: {warnings}"
-    )
+    assert not warnings, f"Empty / valid args must be silent; got warnings: {warnings}"
 
 
 def test_parse_tool_arguments_warning_does_not_leak_raw_payload(
@@ -98,15 +93,13 @@ def test_parse_tool_arguments_warning_does_not_leak_raw_payload(
     # restores the raw snippet log would let this leak into the log.
     sensitive_raw = (
         '{"email_body": "Hi John, the password is hunter2 '
-        'and the api_key is sk-secret-NEVER-LOG-ME-please ' + "x" * 50 + '"}'
+        "and the api_key is sk-secret-NEVER-LOG-ME-please " + "x" * 50 + '"}'
     )
     # Truncate to force a JSON decode failure (closing quote + brace gone).
     sensitive_raw_truncated = sensitive_raw[:120]
 
     caplog.set_level(logging.WARNING, logger="app.llm.base")
-    result = parse_tool_arguments(
-        sensitive_raw_truncated, tool_name="send_email"
-    )
+    result = parse_tool_arguments(sensitive_raw_truncated, tool_name="send_email")
     # Fallback contract unchanged: the raw payload still reaches the
     # tool executor under the "raw" key. ONLY the logging changed.
     assert result == {"raw": sensitive_raw_truncated}
@@ -117,9 +110,7 @@ def test_parse_tool_arguments_warning_does_not_leak_raw_payload(
     full_log = " ".join(r.getMessage() for r in warnings)
 
     # The redacted shape must contain the diagnostic signals.
-    assert "tool=send_email" in full_log, (
-        "WARNING must name the tool that broke."
-    )
+    assert "tool=send_email" in full_log, "WARNING must name the tool that broke."
     assert "raw_len=" in full_log, (
         "WARNING must include the raw payload length so operators can "
         "triage 'tiny invalid payload' vs 'truncated mid-stream'."
@@ -128,9 +119,7 @@ def test_parse_tool_arguments_warning_does_not_leak_raw_payload(
         "WARNING must include a 16-char SHA-256 correlation hash so "
         "operators can count duplicates without seeing payload content."
     )
-    assert "pos=" in full_log, (
-        "WARNING must include the JSON error byte offset for triage."
-    )
+    assert "pos=" in full_log, "WARNING must include the JSON error byte offset for triage."
 
     # AND it must NOT contain payload bytes. A regression that restores
     # the ``raw[:200]`` snippet log would fail every one of these.
@@ -206,9 +195,7 @@ async def test_load_custom_tools_db_failure_logs_error(
         composite,
     )
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
-    assert errors, (
-        "Total custom-tool load failure must produce an ERROR log."
-    )
+    assert errors, "Total custom-tool load failure must produce an ERROR log."
     assert "custom tools" in errors[0].getMessage()
 
 
@@ -316,9 +303,7 @@ async def test_reconcile_embeds_facts_in_parallel(monkeypatch):
     async def _no_related(*args, **kwargs):
         return []
 
-    monkeypatch.setattr(
-        persistent_memory, "_find_related_facts", _no_related
-    )
+    monkeypatch.setattr(persistent_memory, "_find_related_facts", _no_related)
 
     # Stub persist_memory so we don't touch the DB.
     async def _fake_persist(*args, **kwargs):
@@ -351,9 +336,7 @@ async def test_reconcile_embeds_facts_in_parallel(monkeypatch):
             is_company_managed=False,
         )
 
-    assert call_count == len(fake_facts), (
-        f"All {len(fake_facts)} facts must be embedded; got {call_count}"
-    )
+    assert call_count == len(fake_facts), f"All {len(fake_facts)} facts must be embedded; got {call_count}"
     # The deterministic concurrency assertion: with ``asyncio.gather``,
     # all 5 facts enter ``embed_text`` before any of them finish, so
     # ``max_concurrent`` reaches exactly ``len(fake_facts)``. With a
@@ -409,12 +392,10 @@ async def test_stream_text_chunked_empty_payload_emits_nothing(monkeypatch):
     await agent_loop._stream_text_chunked(_capture, "")
 
     assert received_chunks == [], (
-        f"Empty payload must NOT produce any token event — "
-        f"observed chunks: {received_chunks!r}"
+        f"Empty payload must NOT produce any token event — observed chunks: {received_chunks!r}"
     )
     assert sleep_mock.await_count == 0, (
-        f"Empty payload must NOT trigger any sleep — "
-        f"observed {sleep_mock.await_count} await(s)."
+        f"Empty payload must NOT trigger any sleep — observed {sleep_mock.await_count} await(s)."
     )
 
 
@@ -440,9 +421,7 @@ async def test_stream_text_chunked_short_payload_skips_sleep(monkeypatch):
     short_text = "ok"  # well under _SIMULATED_CHUNK_SIZE
     await agent_loop._stream_text_chunked(_capture, short_text)
 
-    assert received_chunks == [short_text], (
-        "Short payload must be delivered as a single chunk."
-    )
+    assert received_chunks == [short_text], "Short payload must be delivered as a single chunk."
     assert sleep_mock.await_count == 0, (
         f"Short payload must NOT trigger any ``asyncio.sleep`` call — "
         f"observed {sleep_mock.await_count} await(s). The pre-fix shape "
@@ -477,13 +456,8 @@ async def test_stream_text_chunked_long_payload_chunks_with_minimal_sleep(
     long_text = "x" * 1024
     await agent_loop._stream_text_chunked(_capture, long_text)
 
-    assert len(received_chunks) >= 4, (
-        f"Long payload must be split into multiple chunks; got "
-        f"{len(received_chunks)}"
-    )
-    assert "".join(received_chunks) == long_text, (
-        "Chunks must reconstruct the original text exactly."
-    )
+    assert len(received_chunks) >= 4, f"Long payload must be split into multiple chunks; got {len(received_chunks)}"
+    assert "".join(received_chunks) == long_text, "Chunks must reconstruct the original text exactly."
     # One sleep between two chunks. A regression to the pre-fix 64-char
     # chunks would produce 1024/64 = 16 chunks and 15 sleeps, which would
     # trip this assertion deterministically.
@@ -497,8 +471,7 @@ async def test_stream_text_chunked_long_payload_chunks_with_minimal_sleep(
     for call in sleep_mock.await_args_list:
         delay = call.args[0] if call.args else call.kwargs.get("delay")
         assert delay == pytest.approx(0.002, abs=1e-6), (
-            f"Per-chunk sleep must be 2 ms — observed {delay!r}. "
-            f"Pre-fix shape used 10 ms."
+            f"Per-chunk sleep must be 2 ms — observed {delay!r}. Pre-fix shape used 10 ms."
         )
 
 
@@ -535,9 +508,7 @@ async def test_assignment_large_system_prompt_logs_warning(
         prompt="Process the payload",
     )
 
-    caplog.set_level(
-        logging.WARNING, logger="app.services.assignment_helpers"
-    )
+    caplog.set_level(logging.WARNING, logger="app.services.assignment_helpers")
 
     class _FakeScalarResult:
         def scalar_one_or_none(self):
@@ -558,14 +529,10 @@ async def test_assignment_large_system_prompt_logs_warning(
     )
 
     warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING
-        and "Large assignment system prompt" in r.getMessage()
+        r for r in caplog.records if r.levelno == logging.WARNING and "Large assignment system prompt" in r.getMessage()
     ]
     assert warnings, (
-        "Oversized assignment system prompt must produce a WARNING so "
-        "operators can diagnose accumulating prompt bloat."
+        "Oversized assignment system prompt must produce a WARNING so operators can diagnose accumulating prompt bloat."
     )
     msg = warnings[0].getMessage()
     assert "Bloated agent" in msg
@@ -608,11 +575,7 @@ def test_format_memory_for_prompt_truncates_oversized_medium_term(
     # A WARNING must have been logged, attributed to the agent so operators
     # can correlate the transient truncation with the automatic compression
     # that follows (write-time clamp / self-heal pass).
-    warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING and "medium-term memory" in r.getMessage()
-    ]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "medium-term memory" in r.getMessage()]
     assert warnings, "Oversized medium-term memory must produce a WARNING"
     assert "BloatedAgent" in warnings[0].getMessage()
 
@@ -704,13 +667,10 @@ async def test_load_memory_context_truncates_combined_oversized_memory(
     assert "truncated" in agent_mem_text
 
     warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING and "combined memory context" in r.getMessage()
+        r for r in caplog.records if r.levelno == logging.WARNING and "combined memory context" in r.getMessage()
     ]
     assert warnings, (
-        "Oversized combined agent memory must produce a WARNING so operators "
-        "can diagnose accumulating memory bloat."
+        "Oversized combined agent memory must produce a WARNING so operators can diagnose accumulating memory bloat."
     )
     assert "BigMemory" in warnings[0].getMessage()
 
@@ -742,12 +702,7 @@ async def test_openai_list_models_fallback_logs_warning(
     models = await provider.list_models()
 
     assert models, "Fallback list must be returned for UI compatibility."
-    warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING
-        and "list_models" in r.getMessage()
-    ]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "list_models" in r.getMessage()]
     assert warnings, (
         "list_models endpoint failure must produce a WARNING — silent "
         "hardcoded-list fallback hides the upstream outage."
@@ -795,9 +750,7 @@ def test_openai_tool_args_pass_tool_name_for_diagnostics():
                 ("#", "from ", "import ", "def ", "sig.")
             ):
                 # Collect the next ~6 lines as the call may span multiple.
-                call_block = "\n".join(
-                    text.splitlines()[idx - 1 : idx + 6]
-                )
+                call_block = "\n".join(text.splitlines()[idx - 1 : idx + 6])
                 assert "tool_name" in call_block, (
                     f"{fp.name}:{idx} calls parse_tool_arguments without "
                     f"`tool_name=` — malformed-JSON warnings will be "
@@ -823,8 +776,7 @@ def test_agent_chat_keeps_strong_refs_to_background_memory_tasks():
         "agent_chat must hold a strong ref to background memory tasks."
     )
     assert isinstance(agent_chat._BACKGROUND_MEMORY_TASKS, set), (
-        "Strong-ref container should be a set so completed tasks "
-        "can be ``discard``ed by the done_callback."
+        "Strong-ref container should be a set so completed tasks can be ``discard``ed by the done_callback."
     )
 
 
@@ -835,12 +787,9 @@ def test_assignment_engine_uses_existing_background_task_set():
     from app.services import assignment_engine
 
     assert hasattr(assignment_engine, "_background_tasks"), (
-        "assignment_engine must have a background-task set for "
-        "fire-and-forget memory writes."
+        "assignment_engine must have a background-task set for fire-and-forget memory writes."
     )
-    assert isinstance(
-        assignment_engine._background_tasks, set
-    )
+    assert isinstance(assignment_engine._background_tasks, set)
 
 
 # ---------------------------------------------------------------------------
@@ -867,9 +816,7 @@ def test_assignment_engine_uses_existing_background_task_set():
 def _read(name: str) -> str:
     from pathlib import Path
 
-    return (
-        Path(__file__).parent.parent / "app" / "services" / name
-    ).read_text(encoding="utf-8")
+    return (Path(__file__).parent.parent / "app" / "services" / name).read_text(encoding="utf-8")
 
 
 def test_agent_chat_does_not_gather_load_custom_and_load_mcp_concurrently():
@@ -986,12 +933,7 @@ def test_persistent_memory_falls_back_to_sequential_when_provider_lookup_fails()
     """
     from pathlib import Path
 
-    src = (
-        Path(__file__).parent.parent
-        / "app"
-        / "services"
-        / "persistent_memory.py"
-    )
+    src = Path(__file__).parent.parent / "app" / "services" / "persistent_memory.py"
     text = src.read_text(encoding="utf-8")
     # The guarded shape must exist:
     assert "if _pm is not None:" in text, (
@@ -1031,14 +973,8 @@ def test_providers_still_expose_chat_after_parse_tool_arguments_refactor():
         bedrock_provider,
     ):
         # All providers must define a class with a ``chat`` method.
-        provider_classes = [
-            v
-            for v in vars(mod).values()
-            if isinstance(v, type) and hasattr(v, "chat")
-        ]
-        assert provider_classes, (
-            f"{mod.__name__} must still expose a provider class with chat()."
-        )
+        provider_classes = [v for v in vars(mod).values() if isinstance(v, type) and hasattr(v, "chat")]
+        assert provider_classes, f"{mod.__name__} must still expose a provider class with chat()."
 
 
 # ---------------------------------------------------------------------------
@@ -1070,11 +1006,7 @@ def _awaited_preload_modules(node) -> list[str] | None:
     name = getattr(func, "id", None) or getattr(func, "attr", None)
     if name != "ensure_hot_path_imports":
         return None
-    return [
-        arg.value
-        for arg in node.value.args
-        if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-    ]
+    return [arg.value for arg in node.value.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
 
 
 def _assert_inline_imports_preloaded(func, label: str, hot_modules: tuple[str, ...]):
@@ -1107,12 +1039,10 @@ def _assert_inline_imports_preloaded(func, label: str, hot_modules: tuple[str, .
     )
     for module, import_lineno in inline_imports:
         assert module in preload_linenos, (
-            f"{label}: inline import of {module} (line {import_lineno}) has "
-            f"no ensure_hot_path_imports preload"
+            f"{label}: inline import of {module} (line {import_lineno}) has no ensure_hot_path_imports preload"
         )
         assert preload_linenos[module] < import_lineno, (
-            f"{label}: ensure_hot_path_imports({module!r}) must run before "
-            f"the inline import at line {import_lineno}"
+            f"{label}: ensure_hot_path_imports({module!r}) must run before the inline import at line {import_lineno}"
         )
 
     # The hot path must actually await the preload helper.
@@ -1133,19 +1063,16 @@ def test_hot_import_helper_offloads_to_thread():
     from app.core import hot_imports
 
     ensure_tree = ast.parse(inspect.getsource(hot_imports.ensure_hot_path_imports))
-    assert any(
-        isinstance(n, ast.Attribute) and n.attr == "to_thread"
-        for n in ast.walk(ensure_tree)
-    ), "ensure_hot_path_imports must offload via asyncio.to_thread"
-    assert any(
-        isinstance(n, ast.Name) and n.id == "_hot_path_modules_loaded"
-        for n in ast.walk(ensure_tree)
-    ), "ensure_hot_path_imports must short-circuit via _hot_path_modules_loaded"
+    assert any(isinstance(n, ast.Attribute) and n.attr == "to_thread" for n in ast.walk(ensure_tree)), (
+        "ensure_hot_path_imports must offload via asyncio.to_thread"
+    )
+    assert any(isinstance(n, ast.Name) and n.id == "_hot_path_modules_loaded" for n in ast.walk(ensure_tree)), (
+        "ensure_hot_path_imports must short-circuit via _hot_path_modules_loaded"
+    )
     loader_tree = ast.parse(inspect.getsource(hot_imports._import_modules_sync))
-    assert any(
-        isinstance(n, ast.Attribute) and n.attr == "import_module"
-        for n in ast.walk(loader_tree)
-    ), "_import_modules_sync must use importlib.import_module"
+    assert any(isinstance(n, ast.Attribute) and n.attr == "import_module" for n in ast.walk(loader_tree)), (
+        "_import_modules_sync must use importlib.import_module"
+    )
 
 
 def test_assignment_engine_offloads_hot_imports_from_event_loop():
@@ -1188,4 +1115,3 @@ def test_document_processor_offloads_hot_imports_from_event_loop():
         "_process_document_impl",
         ("app.llm.router",),
     )
-

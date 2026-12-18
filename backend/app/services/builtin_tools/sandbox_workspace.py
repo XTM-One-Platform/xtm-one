@@ -1107,9 +1107,7 @@ def build_sandbox_workspace_tools(
         chosen = [
             rel
             for rel in sorted(entries)
-            if reading.selected(rel, prefix, globs)
-            and not is_record_name(rel)
-            and not reading.unread_binary(rel)
+            if reading.selected(rel, prefix, globs) and not is_record_name(rel) and not reading.unread_binary(rel)
         ]
         # The budget of sandbox_grep: a file it searches is a file a replace changes, and every
         # file left out is named with its reason, never folded into a "No match".
@@ -2611,7 +2609,7 @@ def build_sandbox_workspace_tools(
             return _error(text.removeprefix("Error: ")) if is_error else text
         if status == "running":
             return (
-                f"Rebase {job_id} ({text}) is still running. Call sandbox_checkout_rebase(run_id=\"{job_id}\") again "
+                f'Rebase {job_id} ({text}) is still running. Call sandbox_checkout_rebase(run_id="{job_id}") again '
                 "to wait for it; do not start another rebase of this checkout.\n"
             )
         if status == "lost":
@@ -3101,7 +3099,9 @@ def build_sandbox_workspace_tools(
             )
         if not check and not argv:
             metrics.operation("run_command", "refused")
-            return _error("with service_id, check names the check to run in the lab (sandbox_run_command without a check lists them).")
+            return _error(
+                "with service_id, check names the check to run in the lab (sandbox_run_command without a check lists them)."
+            )
         try:
             command = await commands.resolve(
                 session,
@@ -3435,7 +3435,9 @@ def build_sandbox_workspace_tools(
             outcome = await services.start_service(resolved, workspace=session, user_id=owner, db=db)
         metrics.operation(
             "start_service",
-            "refused" if outcome.refused else ("ok" if outcome.ready else ("starting" if outcome.starting else "failed")),
+            "refused"
+            if outcome.refused
+            else ("ok" if outcome.ready else ("starting" if outcome.starting else "failed")),
         )
         if outcome.refused and not outcome.service_id:
             return _error(outcome.text.removeprefix("Error: "))

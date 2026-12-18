@@ -76,9 +76,7 @@ def test_extract_candidate_facts_forwards_model() -> None:
 def test_compact_messages_forwards_model() -> None:
     from app.services.conversation_memory import _compact_messages
 
-    llm = _RecordingLLM(
-        reply='{"directives": ["use subregion"], "summary": "- discussed dashboards"}'
-    )
+    llm = _RecordingLLM(reply='{"directives": ["use subregion"], "summary": "- discussed dashboards"}')
     messages = [
         ChatMessage(role="user", content="use the subregion filter"),
         ChatMessage(role="assistant", content="understood"),

@@ -54,9 +54,7 @@ class _Page:
 
     @property
     def landed(self) -> bool:
-        return (
-            self.opened_at is not None and self.after is not None and time.monotonic() - self.opened_at >= self.after
-        )
+        return self.opened_at is not None and self.after is not None and time.monotonic() - self.opened_at >= self.after
 
     @property
     def url(self) -> str:

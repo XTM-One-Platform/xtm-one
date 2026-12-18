@@ -231,9 +231,7 @@ def parse_google_pins(extra_config: dict[str, Any] | None) -> GooglePins:
     return GooglePins(audience=audience, caller=caller)
 
 
-async def load_google_pins(
-    db: AsyncSession, integration_id: uuid.UUID
-) -> GooglePins | None:
+async def load_google_pins(db: AsyncSession, integration_id: uuid.UUID) -> GooglePins | None:
     """Resolve one bound integration into its pins, for the auth path.
 
     Fail-closed and silent: a deleted row, a row of some other provider, an
@@ -257,15 +255,10 @@ async def load_google_pins(
     from app.models.integration import Integration
     from app.services.vault import reveal_json_field
 
-    integration = (
-        await db.execute(
-            select(Integration).where(Integration.id == integration_id)
-        )
-    ).scalar_one_or_none()
+    integration = (await db.execute(select(Integration).where(Integration.id == integration_id))).scalar_one_or_none()
     if integration is None or integration.provider != providers.GOOGLE_A2A_PROVIDER:
         logger.warning(
-            "A2A Google federation binding %s does not resolve to a %s "
-            "integration; skipping",
+            "A2A Google federation binding %s does not resolve to a %s integration; skipping",
             integration_id,
             providers.GOOGLE_A2A_PROVIDER,
         )
@@ -274,8 +267,7 @@ async def load_google_pins(
     settings_row = await providers.get_settings(db, integration_id)
     if settings_row is None or settings_row.direction != DIRECTION_INBOUND:
         logger.warning(
-            "A2A Google federation binding %s is not an inbound registration; "
-            "skipping",
+            "A2A Google federation binding %s is not an inbound registration; skipping",
             integration_id,
         )
         return None
@@ -293,16 +285,13 @@ async def load_google_pins(
         return None
     except Exception:
         logger.warning(
-            "A2A Google federation integration %s has an unreadable config; "
-            "refusing",
+            "A2A Google federation integration %s has an unreadable config; refusing",
             integration_id,
         )
         return None
 
 
-async def load_agent_google_pins(
-    db: AsyncSession, agent_id: uuid.UUID
-) -> list[GooglePins]:
+async def load_agent_google_pins(db: AsyncSession, agent_id: uuid.UUID) -> list[GooglePins]:
     """Resolve every usable inbound Google config bound to *agent_id*.
 
     Reads the agent's ordinary ``integration_bindings`` under the
@@ -316,9 +305,7 @@ async def load_agent_google_pins(
 
     from app.models.agent import Agent
 
-    agent = (
-        await db.execute(select(Agent).where(Agent.id == agent_id))
-    ).scalar_one_or_none()
+    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
     if agent is None:
         return []
     ids = providers.bound_integration_ids(agent, providers.GOOGLE_A2A_PROVIDER)
@@ -376,9 +363,7 @@ def _matches_caller(payload: dict[str, Any], caller: str) -> bool:
     return bool(payload.get("email_verified"))
 
 
-async def verify_google_token(
-    token: str, pins: list[GooglePins]
-) -> tuple[dict[str, Any], GooglePins] | None:
+async def verify_google_token(token: str, pins: list[GooglePins]) -> tuple[dict[str, Any], GooglePins] | None:
     """Verify a Google-issued bearer against the configs bound to one agent.
 
     Returns ``(claims, the pins that admitted it)``, or ``None`` on any

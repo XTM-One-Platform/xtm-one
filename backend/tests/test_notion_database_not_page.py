@@ -39,10 +39,7 @@ _DS_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 
 def _db_not_page_msg(db_id: str) -> str:
     """Notion's exact error message when a database ID is used as a page ID."""
-    return (
-        f"Provided ID {db_id} is a database, not a page. "
-        "Use the retrieve database API instead."
-    )
+    return f"Provided ID {db_id} is a database, not a page. Use the retrieve database API instead."
 
 
 def _db_not_page_400(db_id: str = _DB_ID) -> tuple[httpx.Response, str]:
@@ -76,9 +73,7 @@ def test_detector_matches_notion_message():
 
 
 def test_detector_rejects_other_400():
-    resp = httpx.Response(
-        400, json={"object": "error", "status": 400, "message": "Some other error."}
-    )
+    resp = httpx.Response(400, json={"object": "error", "status": 400, "message": "Some other error."})
     assert not _is_database_not_page_400(resp)
 
 
@@ -168,10 +163,7 @@ async def test_get_notion_page_other_400_returns_original_error():
                 400,
                 json={"object": "error", "status": 400, "message": "Invalid UUID."},
             )
-            return resp, (
-                "Error: Notion rejected the request to read page — "
-                "bad request. Invalid UUID."
-            )
+            return resp, ("Error: Notion rejected the request to read page — bad request. Invalid UUID.")
         raise AssertionError(f"Unexpected: {method} {url}")
 
     with patch(

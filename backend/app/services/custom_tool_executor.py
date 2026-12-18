@@ -290,7 +290,9 @@ def _build_js_script(
     # The network cause of a failed fetch ("fetch failed" says nothing): its
     # code lets the executor name a denied egress (_explain_network_failure).
     lines.append("    const cause = err && err.cause ? (err.cause.code || err.cause.message || '') : '';")
-    lines.append("    process.stderr.write(JSON.stringify({ error: (err && err.message) || String(err), cause: String(cause) }));")
+    lines.append(
+        "    process.stderr.write(JSON.stringify({ error: (err && err.message) || String(err), cause: String(cause) }));"
+    )
     lines.append("    process.exit(1);")
     lines.append("  }")
     # The tool has returned: exit now. A handle left open (a keep-alive socket,
@@ -304,7 +306,9 @@ def _build_js_script(
     lines.append("})().then((value) => {")
     lines.append("  if (value !== undefined && !__xtmWrote) {")
     lines.append("    let out;")
-    lines.append("    try { out = typeof value === 'string' ? value : JSON.stringify(value); } catch (e) { out = String(value); }")
+    lines.append(
+        "    try { out = typeof value === 'string' ? value : JSON.stringify(value); } catch (e) { out = String(value); }"
+    )
     lines.append("    if (out !== undefined) __xtmWrite(out);")
     lines.append("  }")
     lines.append("  __xtmWrite('', () => process.exit(process.exitCode ?? 0));")
@@ -697,8 +701,6 @@ async def _resolve_node_permission_flags() -> tuple[str, ...]:
                 "fallback run without it (Node 24+ required)."
             )
         return _node_permission_flags
-
-
 
 
 async def node_permission_active() -> bool:
@@ -1573,9 +1575,7 @@ async def _bounded_stage(
             # The kill fits in the margin, so a short timeout is not overrun
             # by cleanup; the sandbox's TTL is the backstop.
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(
-                    kill_sandbox_best_effort(sandbox), timeout=max(1, _deadline_margin(timeout))
-                )
+                await asyncio.wait_for(kill_sandbox_best_effort(sandbox), timeout=max(1, _deadline_margin(timeout)))
         elapsed = time.monotonic() - lifetime_started
         raise _StageTimeoutError(
             f"Tool execution timed out after {int(deadline)}s (stage {stage}, {elapsed:.0f}s into the "
@@ -1606,9 +1606,7 @@ async def _run_bounded(
     remaining = _command_deadline(timeout, lifetime_started, time.monotonic())
     if remaining < 1:
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(
-                kill_sandbox_best_effort(sandbox), timeout=max(1, _deadline_margin(timeout))
-            )
+            await asyncio.wait_for(kill_sandbox_best_effort(sandbox), timeout=max(1, _deadline_margin(timeout)))
         elapsed = time.monotonic() - lifetime_started
         raise _StageTimeoutError(
             f"Tool execution timed out (stage setup, {elapsed:.0f}s into the call, timeout "
@@ -1854,6 +1852,7 @@ async def execute_python_tool_opensandbox(
         log_execution_errors,
         log_sandbox_call,
     )
+
     # Combined agentic+sandbox quota check — see the identical block (and its
     # rationale comment) in execute_js_tool_opensandbox above. Called
     # unconditionally — see that same block's comment on why.

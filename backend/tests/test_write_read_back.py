@@ -94,8 +94,11 @@ def _ok(content: str = "Event updated.") -> ToolResult:
 async def test_an_event_write_is_read_back_with_a_body_hash():
     execute, calls = _reader()
     block = await read_back.build(
-        _EVENT_SPEC, ToolCall(id="c1", name="update_event", arguments={"event_id": "E1"}), _ok(),
-        read_back.ReadBackLedger(), execute,
+        _EVENT_SPEC,
+        ToolCall(id="c1", name="update_event", arguments={"event_id": "E1"}),
+        _ok(),
+        read_back.ReadBackLedger(),
+        execute,
     )
     assert calls[0] == ("get_event", {"event_id": "E1"})
     assert "read_back:" in block and "id: E1" in block
@@ -111,8 +114,11 @@ async def test_a_created_object_takes_its_id_from_the_result():
     execute, calls = _reader()
     spec = WriteReadBack(kind="event", identity=("event_id",), id_pattern=r"(?m)^ID: (\S+)", read_tool="get_event")
     await read_back.build(
-        spec, ToolCall(id="c1", name="create_event", arguments={"subject": "x"}),
-        _ok("Calendar event created: 'x'\nID: E9\n"), read_back.ReadBackLedger(), execute,
+        spec,
+        ToolCall(id="c1", name="create_event", arguments={"subject": "x"}),
+        _ok("Calendar event created: 'x'\nID: E9\n"),
+        read_back.ReadBackLedger(),
+        execute,
     )
     assert calls[0] == ("get_event", {"event_id": "E9"})
 
@@ -122,8 +128,12 @@ async def test_a_slow_read_is_skipped_within_the_budget():
     execute, _ = _reader(delay=1.0)
     started = time.monotonic()
     block = await read_back.build(
-        _EVENT_SPEC, ToolCall(id="c1", name="update_event", arguments={"event_id": "E1"}), _ok(),
-        read_back.ReadBackLedger(), execute, timeout=0.05,
+        _EVENT_SPEC,
+        ToolCall(id="c1", name="update_event", arguments={"event_id": "E1"}),
+        _ok(),
+        read_back.ReadBackLedger(),
+        execute,
+        timeout=0.05,
     )
     assert time.monotonic() - started < 0.5
     assert "was skipped" in block
@@ -133,8 +143,11 @@ async def test_a_slow_read_is_skipped_within_the_budget():
 async def test_a_failed_read_fails_open():
     execute, _ = _reader(fail=True)
     block = await read_back.build(
-        _EVENT_SPEC, ToolCall(id="c1", name="update_event", arguments={"event_id": "E1"}), _ok(),
-        read_back.ReadBackLedger(), execute,
+        _EVENT_SPEC,
+        ToolCall(id="c1", name="update_event", arguments={"event_id": "E1"}),
+        _ok(),
+        read_back.ReadBackLedger(),
+        execute,
     )
     assert "the read-back failed" in block and "consistency:" in block
 
@@ -178,15 +191,39 @@ def test_near_duplicate_message():
 @pytest.mark.asyncio
 async def test_invite_overlapping_another_event_of_the_organizer():
     events = [
-        {"id": "E1", "subject": "Board", "start": {"dateTime": "2026-11-03T10:00:00"}, "end": {"dateTime": "2026-11-03T11:00:00"}},
-        {"id": "E2", "subject": "1:1 Ann", "start": {"dateTime": "2026-11-03T10:30:00"}, "end": {"dateTime": "2026-11-03T11:30:00"}},
-        {"id": "E3", "subject": "Free slot", "showAs": "free", "start": {"dateTime": "2026-11-03T10:00:00"}, "end": {"dateTime": "2026-11-03T11:00:00"}},
-        {"id": "E4", "subject": "After", "start": {"dateTime": "2026-11-03T11:00:00"}, "end": {"dateTime": "2026-11-03T12:00:00"}},
+        {
+            "id": "E1",
+            "subject": "Board",
+            "start": {"dateTime": "2026-11-03T10:00:00"},
+            "end": {"dateTime": "2026-11-03T11:00:00"},
+        },
+        {
+            "id": "E2",
+            "subject": "1:1 Ann",
+            "start": {"dateTime": "2026-11-03T10:30:00"},
+            "end": {"dateTime": "2026-11-03T11:30:00"},
+        },
+        {
+            "id": "E3",
+            "subject": "Free slot",
+            "showAs": "free",
+            "start": {"dateTime": "2026-11-03T10:00:00"},
+            "end": {"dateTime": "2026-11-03T11:00:00"},
+        },
+        {
+            "id": "E4",
+            "subject": "After",
+            "start": {"dateTime": "2026-11-03T11:00:00"},
+            "end": {"dateTime": "2026-11-03T12:00:00"},
+        },
     ]
     execute, calls = _reader(events=events)
     block = await read_back.build(
-        _EVENT_SPEC, ToolCall(id="c1", name="update_event", arguments={"event_id": "E1"}), _ok(),
-        read_back.ReadBackLedger(), execute,
+        _EVENT_SPEC,
+        ToolCall(id="c1", name="update_event", arguments={"event_id": "E1"}),
+        _ok(),
+        read_back.ReadBackLedger(),
+        execute,
     )
     assert calls[1][0] == "list_events"
     assert "overlap: the invitation overlaps 1:1 Ann" in block
@@ -267,9 +304,7 @@ def _messenger() -> tuple[CompositeToolExecutor, list[dict]]:
 async def _run(composite, rounds):
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
     llm = _ScriptedLLM([*[_tool_call_response(*r) for r in rounds], ChatResponse(content="Done.", model="stub")])
-    await al.run_agent_loop(
-        llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=6
-    )
+    await al.run_agent_loop(llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=6)
     return messages
 
 

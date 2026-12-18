@@ -66,8 +66,7 @@ def test_expand_findings_builds_nested_dto_with_is_finding_true():
     assert element["contract_output_element_name"]
     assert element["contract_output_element_key"]
     groups = {
-        g["regex_group_field"]: g["regex_group_index_values"]
-        for g in element["contract_output_element_regex_groups"]
+        g["regex_group_field"]: g["regex_group_index_values"] for g in element["contract_output_element_regex_groups"]
     }
     assert groups == {"username": "$1$", "password": "$2$"}
     # And the expanded shape is accepted by the strict normalizer unchanged.
@@ -164,17 +163,14 @@ def test_normalizer_lifts_legacy_flat_parser_into_nested_element():
         ]
     }
     assert _normalize_output_parsers(body) is None
-    elements = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ]
+    elements = body["action_output_parsers"][0]["output_parser_contract_output_elements"]
     assert len(elements) == 1
     element = elements[0]
     assert element["contract_output_element_type"] == "credentials"
     assert element["contract_output_element_rule"] == "([^:]+):(.+)"
     assert element["contract_output_element_is_finding"] is True
     groups = {
-        g["regex_group_field"]: g["regex_group_index_values"]
-        for g in element["contract_output_element_regex_groups"]
+        g["regex_group_field"]: g["regex_group_index_values"] for g in element["contract_output_element_regex_groups"]
     }
     assert groups == {"username": "$1$", "password": "$2$"}
     # The consumed flat regex is dropped so OpenAEV never sees a stale field.
@@ -185,11 +181,7 @@ def test_normalizer_rejects_element_less_parser_with_actionable_error():
     # Neither a nested element nor a flat rule+type to build one -> would store an
     # action with NO findings. Must REJECT (not silently drop) and point at the
     # easy `findings` param.
-    body = {
-        "action_output_parsers": [
-            {"output_parser_type": "REGEX", "output_parser_mode": "STDOUT"}
-        ]
-    }
+    body = {"action_output_parsers": [{"output_parser_type": "REGEX", "output_parser_mode": "STDOUT"}]}
     err = _normalize_output_parsers(body)
     assert err is not None
     assert "no finding element" in err.lower()
@@ -225,9 +217,7 @@ def test_normalizer_forces_is_finding_and_derives_labels_on_nested_element():
         ]
     }
     assert _normalize_output_parsers(body) is None
-    element = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = body["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     assert element["contract_output_element_is_finding"] is True
     assert element["contract_output_element_name"]
     assert element["contract_output_element_key"]
@@ -254,9 +244,7 @@ def test_normalizer_coerces_none_is_finding_to_true():
         ]
     }
     assert _normalize_output_parsers(body) is None
-    element = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = body["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     assert element["contract_output_element_is_finding"] is True
 
 
@@ -304,9 +292,7 @@ def test_normalizer_preserves_explicit_false_is_finding():
         ]
     }
     assert _normalize_output_parsers(body) is None
-    element = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = body["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     assert element["contract_output_element_is_finding"] is False
 
 
@@ -422,11 +408,7 @@ def test_action_findings_count_ignores_action_providing():
     action = {
         "action_providing": ["credentials", "username"],
         "action_output_parsers": [
-            {
-                "output_parser_contract_output_elements": [
-                    {"contract_output_element_is_finding": False}
-                ]
-            }
+            {"output_parser_contract_output_elements": [{"contract_output_element_is_finding": False}]}
         ],
     }
     assert _action_findings_count(action) == 0
@@ -440,9 +422,7 @@ def test_action_findings_count_requires_boolean_true_not_truthy():
     # NOT a finding - locks the strict identity check the verify relies on.
     action = {
         "action_output_parsers": [
-            {"output_parser_contract_output_elements": [
-                {"contract_output_element_is_finding": 1}
-            ]}
+            {"output_parser_contract_output_elements": [{"contract_output_element_is_finding": 1}]}
         ]
     }
     assert _action_findings_count(action) == 0

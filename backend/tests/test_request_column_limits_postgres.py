@@ -184,17 +184,24 @@ class EntityRoute:
 
 ENTITY_ROUTES = [
     EntityRoute("agent", Agent, "/api/v1/agents", {"persona": "p"}),
-    EntityRoute("agent template", AgentTemplate, "/api/v1/agents/templates", {"slug": "digest"},
-                update="{create}/{slug}", key="slug", by_admin=True),
-    EntityRoute("knowledge base", KnowledgeBase, "/api/v1/knowledge-bases",
-                {"embedding_model": "text-embedding-3-small"}),
+    EntityRoute(
+        "agent template",
+        AgentTemplate,
+        "/api/v1/agents/templates",
+        {"slug": "digest"},
+        update="{create}/{slug}",
+        key="slug",
+        by_admin=True,
+    ),
+    EntityRoute(
+        "knowledge base", KnowledgeBase, "/api/v1/knowledge-bases", {"embedding_model": "text-embedding-3-small"}
+    ),
     EntityRoute("prompt", Prompt, "/api/v1/prompts", {"content": "Summarise."}),
     EntityRoute("skill", AgentSkill, "/api/v1/skills", {"content": "# Skill"}),
     EntityRoute("custom tool", CustomTool, "/api/v1/custom-tools", {"js_function": "return 1;"}),
     EntityRoute("MCP server", MCPServer, "/api/v1/mcp-servers", {"transport": "stdio", "command": "docs"}),
     EntityRoute("integration", Integration, "/api/v1/integrations", {"provider": "drata"}),
-    EntityRoute("channel bot", ChannelBot, "/api/v1/channel-bots", {"provider": "telegram_bot"},
-                by_admin=True),
+    EntityRoute("channel bot", ChannelBot, "/api/v1/channel-bots", {"provider": "telegram_bot"}, by_admin=True),
     EntityRoute("group", Group, "/api/v1/groups", by_admin=True),
     EntityRoute("variable", Variable, "/api/v1/variables", {"value": "eu"}),
     EntityRoute("intent", Intent, "/api/v1/intents", by_admin=True),
@@ -254,11 +261,9 @@ async def test_padding_the_route_strips_still_fits():
     ("route", "body", "field_name", "column"),
     [
         ("/api/v1/agents", {"name": "Digest", "persona": "p"}, "icon", Agent.__table__.c.icon),
-        ("/api/v1/agents", {"name": "Digest", "persona": "p"}, "output_format",
-         Agent.__table__.c.output_format),
+        ("/api/v1/agents", {"name": "Digest", "persona": "p"}, "output_format", Agent.__table__.c.output_format),
         ("/api/v1/custom-tools", {"name": "Lookup"}, "icon_url", CustomTool.__table__.c.icon_url),
-        ("/api/v1/mcp-servers", {"name": "Docs", "transport": "stdio"}, "command",
-         MCPServer.__table__.c.command),
+        ("/api/v1/mcp-servers", {"name": "Docs", "transport": "stdio"}, "command", MCPServer.__table__.c.command),
         ("/api/v1/mcp-servers", {"name": "Docs", "transport": "sse"}, "url", MCPServer.__table__.c.url),
     ],
     ids=["agent icon", "agent output format", "tool icon", "MCP command", "MCP url"],
@@ -286,9 +291,7 @@ async def test_a_profile_field_its_column_cannot_hold_is_refused():
     async with _temp_database("typed_len") as sessions:
         user, _admin = await _users(sessions)
         async with _client(sessions, user) as client:
-            refused = await client.put(
-                "/api/v1/settings/preferences", json={"full_name": "f" * (limit + 1)}
-            )
+            refused = await client.put("/api/v1/settings/preferences", json={"full_name": "f" * (limit + 1)})
         saved = await _put_and_read_on_send(
             _app(sessions, user),
             sessions,
@@ -352,9 +355,7 @@ async def _rename(new_name: str) -> tuple[httpx.Response, KnowledgeBase]:
             kb = KnowledgeBase(user_id=user.id, name=f"Digest{KB_SUFFIX}", is_system_managed=True)
             db.add(kb)
             await db.flush()
-            agent = Agent(
-                user_id=user.id, name="Digest", slug="digest", knowledge_base_ids=[str(kb.id)]
-            )
+            agent = Agent(user_id=user.id, name="Digest", slug="digest", knowledge_base_ids=[str(kb.id)])
             db.add(agent)
             await db.commit()
         async with _client(sessions, user) as client:
@@ -395,9 +396,7 @@ SKILL_LIMIT = AgentSkill.__table__.c.name.type.length
 def _skill_package(*stems: str, manifest: dict | None = None) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(
-            "demo/SKILL.md", "---\nname: demo\ndescription: A demo skill.\n---\n# Demo\n"
-        )
+        archive.writestr("demo/SKILL.md", "---\nname: demo\ndescription: A demo skill.\n---\n# Demo\n")
         for stem in stems:
             archive.writestr(f"demo/scripts/{stem}.py", "print(1)\n")
         if manifest is not None:
@@ -437,9 +436,7 @@ async def test_the_renamed_copy_of_an_at_limit_tool_name_is_shortened():
             second = await _import_package(client, _skill_package(stem), on_collision="as_new")
 
         assert (first.status_code, second.status_code) == (201, 201), second.text
-        assert await _names(sessions, CustomTool) == sorted(
-            [f"demo-{stem}", f"demo-imported-{stem}"[:TOOL_LIMIT]]
-        )
+        assert await _names(sessions, CustomTool) == sorted([f"demo-{stem}", f"demo-imported-{stem}"[:TOOL_LIMIT]])
         assert await _names(sessions, AgentSkill) == ["demo", "demo-imported"]
 
 
@@ -457,9 +454,7 @@ async def test_a_second_import_keeps_its_counter_inside_the_column():
             second = await _import_package(client, package, on_collision="as_new")
 
         assert (first.status_code, second.status_code) == (201, 201), second.text
-        assert await _names(sessions, CustomTool) == sorted(
-            [name, f"{name[: TOOL_LIMIT - 11]}-imported-2"]
-        )
+        assert await _names(sessions, CustomTool) == sorted([name, f"{name[: TOOL_LIMIT - 11]}-imported-2"])
 
 
 @pytest.mark.asyncio
@@ -516,9 +511,7 @@ async def test_a_new_name_its_column_cannot_hold_is_refused():
         assert renamed.status_code == 201, renamed.text
         assert await _names(sessions, AgentSkill) == sorted(["demo", "n" * SKILL_LIMIT])
         # The renamed skill's default tool name is derived from the new name, fitted.
-        assert await _names(sessions, CustomTool) == sorted(
-            ["demo-run", f"{'n' * SKILL_LIMIT}-run"[:TOOL_LIMIT]]
-        )
+        assert await _names(sessions, CustomTool) == sorted(["demo-run", f"{'n' * SKILL_LIMIT}-run"[:TOOL_LIMIT]])
 
 
 # ---------------------------------------------------------------------------

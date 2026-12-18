@@ -656,8 +656,7 @@ _STIX_METADATA_PROPS: dict[str, Any] = {
     "created_by": {
         "type": "string",
         "description": (
-            "Author identity ID (createdBy) — the OpenCTI internal/STIX id of "
-            "the authoring identity. ID, not a name."
+            "Author identity ID (createdBy) — the OpenCTI internal/STIX id of the authoring identity. ID, not a name."
         ),
         "default": "",
     },
@@ -670,8 +669,7 @@ _STIX_METADATA_PROPS: dict[str, Any] = {
         "type": "array",
         "items": {"type": "string"},
         "description": (
-            "Label IDs to attach. IDs, not names — use add_opencti_label for "
-            "name-based (auto-creating) labelling."
+            "Label IDs to attach. IDs, not names — use add_opencti_label for name-based (auto-creating) labelling."
         ),
     },
     "external_references": {
@@ -940,10 +938,7 @@ def _missing_mandatory(fields: dict[str, dict[str, Any]], input_data: dict[str, 
     return [
         f
         for name, f in fields.items()
-        if f.get("mandatory")
-        and name not in given
-        and name not in _FILLED_AT_CREATION
-        and not f.get("defaultValues")
+        if f.get("mandatory") and name not in given and name not in _FILLED_AT_CREATION and not f.get("defaultValues")
     ]
 
 
@@ -963,9 +958,7 @@ def _schema_attribute(raw: dict[str, Any]) -> dict[str, Any]:
         "mandatory": bool(raw.get("mandatory")),
         "multiple": bool(raw.get("multiple")),
         "default_values": [
-            {"id": d.get("id"), "name": d.get("name")}
-            for d in raw.get("defaultValues") or []
-            if isinstance(d, dict)
+            {"id": d.get("id"), "name": d.get("name")} for d in raw.get("defaultValues") or [] if isinstance(d, dict)
         ],
         "custom_field": name.startswith(_CUSTOM_FIELD_PREFIX),
     }
@@ -1005,10 +998,7 @@ def _schema_attributes_answer(
     """
     mandatory = [a for a in attributes if a["mandatory"]]
     optional = [] if mandatory_only else [a for a in attributes if not a["mandatory"]]
-    lines = [
-        f"Fields of {entity_type} on this OpenCTI: {len(attributes)}, "
-        f"{len(mandatory)} mandatory at creation."
-    ]
+    lines = [f"Fields of {entity_type} on this OpenCTI: {len(attributes)}, {len(mandatory)} mandatory at creation."]
     if note:
         lines.append(note)
     lines.append("Mandatory:" if mandatory else "Mandatory: none.")
@@ -1035,6 +1025,7 @@ def _schema_attributes_answer(
             "stix_filter_keys": list(stix_filter_keys or []),
         },
     )
+
 
 # STIX 2.1 ``standard_id`` pattern — ``<type>--<uuid>`` (e.g.
 # ``intrusion-set--7e3b...``). Widget ``id`` / ``layout.i`` are bare UUIDs
@@ -1096,10 +1087,7 @@ def _merge_cap_refusal(participants: int) -> str:
 # JavaScript's ``String.prototype.trim()`` set (WhiteSpace + LineTerminator).
 # Python's ``str.strip()`` differs: it also drops U+001C-U+001F and U+0085 and
 # keeps U+FEFF.
-_JS_TRIM_CHARS = (
-    "\t\n\v\f\r \xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff"
-    + "".join(map(chr, range(0x2000, 0x200B)))
-)
+_JS_TRIM_CHARS = "\t\n\v\f\r \xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr, range(0x2000, 0x200B)))
 
 
 def _label_identity(value: str) -> str:
@@ -1176,9 +1164,7 @@ async def _find_label(
     # ``live`` only when asked: the knowledge tools' lookups keep the call
     # shape their test doubles and the draft path expect.
     live_kw: dict[str, Any] = {"live": True} if live else {}
-    data, err = await _graphql(
-        client, base_url, headers, _LABEL_BY_NAME_QUERY, {"id": label_name}, **live_kw
-    )
+    data, err = await _graphql(client, base_url, headers, _LABEL_BY_NAME_QUERY, {"id": label_name}, **live_kw)
     if err:
         return None, [], err
     label = data.get("label")
@@ -1195,9 +1181,7 @@ async def _find_label(
         "filters": [{"key": "value", "values": [label_name]}],
         "filterGroups": [],
     }
-    data, err = await _graphql(
-        client, base_url, headers, _LABEL_BY_VALUE_QUERY, {"filters": value_filter}, **live_kw
-    )
+    data, err = await _graphql(client, base_url, headers, _LABEL_BY_VALUE_QUERY, {"filters": value_filter}, **live_kw)
     if err:
         return None, [], err
     edges = _edges(data, "labels")
@@ -1321,6 +1305,18 @@ query DraftWorkspaces($first: Int, $filters: FilterGroup, $search: String) {
 #: ``hasNextPage`` is false, one root field per document (the #3918 armor rule),
 #: within an overall bound per part and a deadline for the whole read.
 _DRAFT_CHECK_PAGE = 500
+#: #6073: what a draft holds, read for the fingerprint its approval card discloses.
+_DRAFT_CONTENT_ENTITIES_QUERY = (
+    "query DraftContentEntities($id: String!, $first: Int, $after: ID) {"
+    " draftWorkspaceEntities(draftId: $id, first: $first, after: $after) { " + "pageInfo { hasNextPage endCursor }"
+    " edges { node { id entity_type ... on StixObject { representative { main } }"
+    " ... on StixCoreObject { objectMarking { definition definition_type } } } } } }"
+)
+_DRAFT_CONTENT_RELATIONSHIPS_QUERY = (
+    "query DraftContentRelationships($id: String!, $first: Int, $after: ID) {"
+    " draftWorkspaceRelationships(draftId: $id, first: $first, after: $after) { " + "pageInfo { hasNextPage endCursor }"
+    " edges { node { id ... on StixCoreRelationship { objectMarking { definition definition_type } } } } } }"
+)
 _DRAFT_CHECK_MAX_OBJECTS = 20_000
 _DRAFT_CHECK_DEADLINE_S = 150.0
 _DRAFT_PAGE_INFO = "pageInfo { hasNextPage endCursor globalCount }"
@@ -1427,16 +1423,13 @@ async def _resolve_ref_target(
     refusals never echo *element_id*: the draft gate reads an error naming a
     "locked" draft as a dead one, and a model may pass a name as the id.
     """
-    data, err = await _graphql(
-        client, base_url, headers, _REF_TARGET_QUERY, {"id": element_id}
-    )
+    data, err = await _graphql(client, base_url, headers, _REF_TARGET_QUERY, {"id": element_id})
     if err:
         return "", err
     element = data.get("stixObjectOrStixRelationship")
     if not isinstance(element, dict) or not element.get("id"):
         return "", (
-            "Error: no entity, observable, relationship or sighting has this ID "
-            "in OpenCTI. Nothing was changed."
+            "Error: no entity, observable, relationship or sighting has this ID in OpenCTI. Nothing was changed."
         )
     if element_out is not None:
         element_out.update(element)
@@ -1444,11 +1437,7 @@ async def _resolve_ref_target(
     if root is None:
         # OpenCTI's own value: shown only when it is a plain type name.
         entity_type = str(element.get("entity_type") or "")
-        kind = (
-            f" (type {entity_type})"
-            if _ENTITY_TYPE_NAME_RE.fullmatch(entity_type)
-            else ""
-        )
+        kind = f" (type {entity_type})" if _ENTITY_TYPE_NAME_RE.fullmatch(entity_type) else ""
         return "", (
             f"Error: this element{kind} cannot carry {what}: only entities, "
             "observables, relationships and sightings can. Nothing was changed."
@@ -1546,9 +1535,7 @@ async def _get_available_keys(
     timeout: int = 30,
 ) -> set[str]:
     async with _client(headers, timeout=timeout) as client:
-        data, err = await _graphql(
-            client, base_url, headers, _filter_keys_schema_query_validation
-        )
+        data, err = await _graphql(client, base_url, headers, _filter_keys_schema_query_validation)
     if err:
         raise RuntimeError(f"Failed to fetch filterKeysSchema: {err}")
 
@@ -1605,10 +1592,7 @@ async def _filter_key_hint(err: str, base_url: str, headers: dict[str, str]) -> 
         return err
     close = {k: _close_keys(k, available) for k in rejected}
     hints = " ".join(f"{k} -> {', '.join(m)}." for k, m in close.items() if m)
-    examples = [
-        k for k in ("objectLabel", "createdBy", "workflow_id", "x_opencti_cvss_base_score")
-        if k in available
-    ]
+    examples = [k for k in ("objectLabel", "createdBy", "workflow_id", "x_opencti_cvss_base_score") if k in available]
     e_g = f" (e.g. {', '.join(examples)})" if examples else ""
     parts = [f"Hint: OpenCTI filter keys include{e_g}."]
     if hints:
@@ -1629,6 +1613,9 @@ def register_knowledge(
     live_writes: bool = False,
     gated_draft_validation: bool = False,
     case_draft_fn: Callable[[str], Awaitable[bool]] | None = None,
+    draft_card_fn: Callable[[str], Awaitable[str | None]] | None = None,
+    draft_gate_keys: tuple[str, str] | None = None,
+    waiting_gates: frozenset[str] = frozenset(),
 ) -> list[ToolDefinition]:
     """Build the OpenCTI STIX knowledge, draft, NLQ-filter and dev tools.
 
@@ -1670,6 +1657,17 @@ def register_knowledge(
     package a CTEM case records: with ``gated_draft_validation`` and Live
     writes off, ``delete_opencti_draft`` may discard that draft (a refused
     review) besides the drafts this build created, and no other.
+
+    ``draft_card_fn`` (#6073) answers the approval card text a person was
+    shown for a draft (``None`` when no card gates it): ``apply_opencti_draft``
+    refuses a draft whose content no longer matches the fingerprint it names.
+
+    ``draft_gate_keys`` (#6167) is the ``(low, high)`` pair of the run's fleet
+    draft validation gates (the PIR desk's ``pir.draft_validation`` rows), and
+    ``waiting_gates`` the fleet's gate keys that wait at its level, pins
+    included: ``apply_opencti_draft`` derives the key from the draft's own
+    markings and rules, and refuses a draft whose derived key waits until a
+    person answered its approval card.
     """
     _draft_id = draft_id
     _offer_apply = live_writes or gated_draft_validation
@@ -1683,7 +1681,6 @@ def register_knowledge(
     # with Live writes on: what that gate reviews must sit in a draft until
     # it is answered, never in the live graph.
     _skip_gate = direct_mutations or (live_writes and not gated_draft_validation)
-
 
     async def validate_nlq_filter(
         filter_str: str,
@@ -1707,16 +1704,13 @@ def register_knowledge(
             except (ValueError, AttributeError):
                 return False
 
-
         def _is_not_empty(value: Any) -> bool:
             if value is None:
                 return False
             return not (isinstance(value, (list, str)) and len(value) == 0)
 
-
         def _is_filter_format_correct(f: dict) -> bool:
             return bool(f.get("key") and _is_not_empty(f["key"]))
-
 
         def _is_filter_group_format_correct(fg: dict) -> bool:
             mode = fg.get("mode")
@@ -1732,19 +1726,14 @@ def register_knowledge(
                 return False
             return all(_is_filter_group_format_correct(g) for g in filter_groups)
 
-
         def _check_filter_group_values_syntax(fg: dict) -> None:
             for f in fg.get("filters", []):
                 if f.get("operator") == "within":
                     values = f.get("values", [])
                     if len(values) != 2:
-                        raise ValueError(
-                            f'A filter with "within" operator must have 2 values: {f}'
-                        )
+                        raise ValueError(f'A filter with "within" operator must have 2 values: {f}')
                     if any(v is None or v == "" for v in values):
-                        raise ValueError(
-                            f'A filter with "within" operator must have 2 values: {f}'
-                        )
+                        raise ValueError(f'A filter with "within" operator must have 2 values: {f}')
                     for v in values:
                         if not RELATIVE_DATE_RE.match(str(v)) and not _is_valid_date(str(v)):
                             raise ValueError(
@@ -1754,14 +1743,12 @@ def register_knowledge(
             for sub in fg.get("filterGroups", []):
                 _check_filter_group_values_syntax(sub)
 
-
         def _is_filter_group_not_empty(fg: dict | None) -> bool:
             if fg is None:
                 return False
             filters = fg.get("filters") or []
             filter_groups = fg.get("filterGroups") or []
             return len(filters) > 0 or len(filter_groups) > 0
-
 
         def _extract_filter_keys(fg: dict) -> list[str]:
             keys: list[str] = []
@@ -1775,24 +1762,16 @@ def register_knowledge(
                 keys.extend(_extract_filter_keys(sub))
             return keys
 
-
         def _check_filter_keys(filter_group: dict, available_keys: set[str]) -> None:
             root_keys = [k.split(".")[0] for k in _extract_filter_keys(filter_group)]
-            incorrect = [
-                k for k in root_keys
-                if k not in available_keys and not k.startswith(RULE_PREFIX)
-            ]
+            incorrect = [k for k in root_keys if k not in available_keys and not k.startswith(RULE_PREFIX)]
             if incorrect:
-                raise ValueError(
-                    f"Incorrect filter keys not existing in any schema definition: {incorrect}"
-                )
-
+                raise ValueError(f"Incorrect filter keys not existing in any schema definition: {incorrect}")
 
         def check_filters_format(filter_group: dict) -> None:
             if not _is_filter_group_format_correct(filter_group):
                 raise ValueError(f"Incorrect filters format: {filter_group}")
             _check_filter_group_values_syntax(filter_group)
-
 
         async def check_filters_validity(
             filter_group: dict,
@@ -1811,8 +1790,6 @@ def register_knowledge(
         # Filters Entity IDs Extraction & Replacement Logic
         # ---------------------------------------------------------------------------
         # ---------------------------------------------------------------------------
-
-
 
         _filter_keys_schema_query_id_mapping = """
         query FilterKeysSchema {
@@ -1880,7 +1857,6 @@ def register_knowledge(
         }
         """
 
-
         async def _fetch_sub_types(
             base_url: str,
             headers: dict[str, str],
@@ -1888,17 +1864,15 @@ def register_knowledge(
         ) -> set[str]:
             async with _client(headers, timeout=30) as client:
                 data, err = await _graphql(
-                    client, base_url, headers,
+                    client,
+                    base_url,
+                    headers,
                     _sub_types_query,
                     {"type": abstract_type},
                 )
             if err:
                 raise RuntimeError(f"Failed to fetch subTypes for {abstract_type}: {err}")
-            return {
-                edge["node"]["id"]
-                for edge in data.get("subTypes", {}).get("edges", [])
-            }
-
+            return {edge["node"]["id"] for edge in data.get("subTypes", {}).get("edges", [])}
 
         async def _build_stix_core_object_types(
             base_url: str,
@@ -1906,12 +1880,15 @@ def register_knowledge(
         ) -> set[str]:
             sco_types = await _fetch_sub_types(base_url, headers, ABSTRACT_STIX_CYBER_OBSERVABLE)
             sdo_types = await _fetch_sub_types(base_url, headers, ABSTRACT_STIX_DOMAIN_OBJECT)
-            return sco_types | sdo_types | {
-                ABSTRACT_STIX_CORE_OBJECT,
-                ABSTRACT_STIX_DOMAIN_OBJECT,
-                ABSTRACT_STIX_CYBER_OBSERVABLE,
-            }
-
+            return (
+                sco_types
+                | sdo_types
+                | {
+                    ABSTRACT_STIX_CORE_OBJECT,
+                    ABSTRACT_STIX_DOMAIN_OBJECT,
+                    ABSTRACT_STIX_CYBER_OBSERVABLE,
+                }
+            )
 
         async def _build_stix_meta_object_types(
             base_url: str,
@@ -1921,21 +1898,17 @@ def register_knowledge(
             meta_types.add(ABSTRACT_STIX_META_OBJECT)
             return meta_types
 
-
         def _is_stix_core_object(entity_type: str, sco_types: set[str]) -> bool:
             return entity_type in sco_types
 
-
         def _is_stix_meta_object(entity_type: str, meta_types: set[str]) -> bool:
             return entity_type in meta_types
-
 
         def _filter_key_matches(f: dict, keys: list[str]) -> bool:
             f_keys = f.get("key", [])
             if isinstance(f_keys, str):
                 f_keys = [f_keys]
             return any(k in keys for k in f_keys)
-
 
         def _extract_filter_group_values(
             fg: dict,
@@ -1967,7 +1940,6 @@ def register_knowledge(
 
             return list(set(ids))
 
-
         def _filters_entity_ids_mapping_result(
             input_filters: dict,
             keys_to_replace: list[str],
@@ -1976,7 +1948,7 @@ def register_knowledge(
             filters: list[dict] = input_filters.get("filters", [])
             filter_groups: list[dict] = input_filters.get("filterGroups", [])
 
-            has_content = (len(filters) > 0 or len(filter_groups) > 0)
+            has_content = len(filters) > 0 or len(filter_groups) > 0
             if not has_content:
                 return dict(input_filters)
 
@@ -1994,18 +1966,14 @@ def register_knowledge(
 
                         resolved = [values_ids_map[v] for v in id_values if values_ids_map.get(v)]
                         non_id_values = [
-                            v for v in f.get("values", [])
-                            if not (isinstance(v, dict) and v.get("key") == "id")
+                            v for v in f.get("values", []) if not (isinstance(v, dict) and v.get("key") == "id")
                         ]
                         if resolved:
                             f = {**f, "values": [*non_id_values, {"key": "id", "values": resolved}]}
                         else:
                             f = {**f, "values": non_id_values}
                     else:
-                        resolved_values = [
-                            values_ids_map[v] for v in f.get("values", [])
-                            if values_ids_map.get(v)
-                        ]
+                        resolved_values = [values_ids_map[v] for v in f.get("values", []) if values_ids_map.get(v)]
                         f = {**f, "values": resolved_values}
 
                 operator = f.get("operator")
@@ -2014,12 +1982,10 @@ def register_knowledge(
                 new_filters.append(f)
 
             new_filter_groups = [
-                _filters_entity_ids_mapping_result(fg, keys_to_replace, values_ids_map)
-                for fg in filter_groups
+                _filters_entity_ids_mapping_result(fg, keys_to_replace, values_ids_map) for fg in filter_groups
             ]
 
             return {**input_filters, "filters": new_filters, "filterGroups": new_filter_groups}
-
 
         def _build_entity_types_filter(entity_types: list[str]) -> dict:
             return {
@@ -2034,7 +2000,6 @@ def register_knowledge(
                 ],
                 "filterGroups": [],
             }
-
 
         async def _resolve_values_ids_for_entity_types(
             base_url: str,
@@ -2054,33 +2019,33 @@ def register_knowledge(
                 if all(_is_stix_core_object(t, sco_types) for t in entity_types):
                     async with _client(headers, timeout=30) as client:
                         data, err = await _graphql(
-                            client, base_url, headers,
+                            client,
+                            base_url,
+                            headers,
                             _stix_core_objects_query,
                             {"filters": entity_types_filter, "search": value},
                         )
                     if not err:
-                        result_ids = [
-                            edge["node"]["id"]
-                            for edge in data.get("stixCoreObjects", {}).get("edges", [])
-                        ]
+                        result_ids = [edge["node"]["id"] for edge in data.get("stixCoreObjects", {}).get("edges", [])]
 
                 elif len(entity_types) == 1 and ENTITY_TYPE_USER in entity_types:
                     async with _client(headers, timeout=30) as client:
                         data, err = await _graphql(
-                            client, base_url, headers,
+                            client,
+                            base_url,
+                            headers,
                             _users_query,
                             {"filters": entity_types_filter, "search": value},
                         )
                     if not err:
-                        result_ids = [
-                            edge["node"]["id"]
-                            for edge in data.get("users", {}).get("edges", [])
-                        ]
+                        result_ids = [edge["node"]["id"] for edge in data.get("users", {}).get("edges", [])]
 
                 elif all(_is_stix_meta_object(t, meta_types) for t in entity_types):
                     async with _client(headers, timeout=30) as client:
                         data, err = await _graphql(
-                            client, base_url, headers,
+                            client,
+                            base_url,
+                            headers,
                             _stix_meta_objects_query,
                             {"filters": entity_types_filter, "search": value},
                         )
@@ -2098,7 +2063,6 @@ def register_knowledge(
                     map_content.append((value, None))
 
             return map_content, not_resolved
-
 
         async def filters_entity_ids_mapping(
             base_url: str,
@@ -2144,17 +2108,20 @@ def register_knowledge(
                 if any(not _is_stix_core_object(t, sco_types) for t in elements):
                     vals = _extract_filter_group_values(filters, [d["filterKey"]])
                     if vals:
-                        other_ids_resolutions.append({
-                            "filterKey": d["filterKey"],
-                            "entityTypes": elements,
-                            "valuesToResolve": vals,
-                        })
+                        other_ids_resolutions.append(
+                            {
+                                "filterKey": d["filterKey"],
+                                "entityTypes": elements,
+                                "valuesToResolve": vals,
+                            }
+                        )
 
             all_ids_filter_keys = sco_ids_filter_keys + [r["filterKey"] for r in other_ids_resolutions]
 
             # 03. Resolve values → IDs
             sco_map, not_resolved_scos = await _resolve_values_ids_for_entity_types(
-                base_url, headers,
+                base_url,
+                headers,
                 sco_values_to_resolve,
                 [ABSTRACT_STIX_CORE_OBJECT],
                 sco_types,
@@ -2166,7 +2133,8 @@ def register_knowledge(
 
             for resolution in other_ids_resolutions:
                 m, nr = await _resolve_values_ids_for_entity_types(
-                    base_url, headers,
+                    base_url,
+                    headers,
                     resolution["valuesToResolve"],
                     resolution["entityTypes"],
                     sco_types,
@@ -2179,9 +2147,7 @@ def register_knowledge(
             values_ids_map.update(dict(other_maps))
 
             # 04. Replace values in filters
-            resolved_filters = _filters_entity_ids_mapping_result(
-                filters, all_ids_filter_keys, values_ids_map
-            )
+            resolved_filters = _filters_entity_ids_mapping_result(filters, all_ids_filter_keys, values_ids_map)
 
             return {
                 "filters": resolved_filters,
@@ -2202,9 +2168,7 @@ def register_knowledge(
         try:
             repaired_filter_str = repair_json(filter_str, return_objects=False)
             if repaired_filter_str != filter_str:
-                logger.warning(
-                    "validate_nlq_filter: json_repair modified the input (repair workaround triggered)"
-                )
+                logger.warning("validate_nlq_filter: json_repair modified the input (repair workaround triggered)")
             filter = json.loads(repaired_filter_str)
         except (json.JSONDecodeError, TypeError) as exc:
             logger.warning("validate_nlq_filter: failed to normalize filter JSON: %s", format_exception_message(exc))
@@ -2247,9 +2211,7 @@ def register_knowledge(
         logger.debug("validate_nlq_filter: filter format and keys are valid")
 
         try:
-            filter, resolved_statuses, status_err = await resolve_status_names(
-                filter, make_gql(base_url, headers)
-            )
+            filter, resolved_statuses, status_err = await resolve_status_names(filter, make_gql(base_url, headers))
         except (RuntimeError, httpx.HTTPError, TypeError, AttributeError) as exc:
             logger.warning("validate_nlq_filter: status resolution failed: %s", format_exception_message(exc))
             resolved_statuses, status_err = {}, "Workflow status names could not be resolved."
@@ -2287,10 +2249,7 @@ def register_knowledge(
 
         logger.debug("validate_nlq_filter: returning resolved filter: %s", mapping_result["filters"])
 
-        final_output = {
-            "filters": mapping_result["filters"],
-            "notResolvedValues": not_resolved
-        }
+        final_output = {"filters": mapping_result["filters"], "notResolvedValues": not_resolved}
         if resolved_statuses:
             final_output["resolvedStatusNames"] = resolved_statuses
 
@@ -2371,6 +2330,7 @@ def register_knowledge(
         An OpenCTI without custom fields refuses ``customFieldValues``: the
         object is then read again without them.
         """
+
         def query(selection: str) -> str:
             # The operation names the tools always sent, which logs and errors cite.
             operation = "GetEntity" if root == "stixCoreObject" else "GetRelationship"
@@ -2561,11 +2521,7 @@ def register_knowledge(
         if err:
             return err
         nodes = _edges(data, "stixCyberObservables")
-        total = (
-            data.get("stixCyberObservables", {})
-            .get("pageInfo", {})
-            .get("globalCount", len(nodes))
-        )
+        total = data.get("stixCyberObservables", {}).get("pageInfo", {}).get("globalCount", len(nodes))
         return format_entity_list(
             nodes,
             partial(_format_entity, base_url=base_url),
@@ -2791,9 +2747,7 @@ def register_knowledge(
         )
         if refused := await _prepare_create_input(relationship_type, input_data, attributes):
             return refused
-        marking_ids, marking_names, floor_note = await _floor_to_sources(
-            marking_ids, marking_names, [from_id, to_id]
-        )
+        marking_ids, marking_names, floor_note = await _floor_to_sources(marking_ids, marking_names, [from_id, to_id])
         if marking_ids:
             input_data["objectMarking"] = marking_ids
         async with _client(headers, timeout=30) as client:
@@ -2809,16 +2763,8 @@ def register_knowledge(
         rel = data.get("stixCoreRelationshipAdd", {})
         from_obj = rel.get("from", {}) or {}
         to_obj = rel.get("to", {}) or {}
-        fn = (
-            from_obj.get("name")
-            or from_obj.get("observable_value")
-            or from_obj.get("id", "?")
-        )
-        tn = (
-            to_obj.get("name")
-            or to_obj.get("observable_value")
-            or to_obj.get("id", "?")
-        )
+        fn = from_obj.get("name") or from_obj.get("observable_value") or from_obj.get("id", "?")
+        tn = to_obj.get("name") or to_obj.get("observable_value") or to_obj.get("id", "?")
         if from_obj.get("x_mitre_id"):
             fn = f"{fn} ({from_obj['x_mitre_id']})"
         if to_obj.get("x_mitre_id"):
@@ -2849,9 +2795,7 @@ def register_knowledge(
         type_info = _OBSERVABLE_TYPES.get(type)
         if not type_info:
             supported = ", ".join(sorted(_OBSERVABLE_TYPES.keys()))
-            return (
-                f"Unsupported observable type: '{type}'. Supported types: {supported}"
-            )
+            return f"Unsupported observable type: '{type}'. Supported types: {supported}"
         var_name, input_type, field_name = type_info
         query = (
             f"mutation CreateObservable("
@@ -2882,9 +2826,7 @@ def register_knowledge(
         )
         variables: dict[str, Any] = {
             "type": type,
-            var_name: {
-                field_name: int(value) if type == "Autonomous-System" else value
-            },
+            var_name: {field_name: int(value) if type == "Autonomous-System" else value},
             "createIndicator": create_indicator,
         }
         if x_opencti_score is not None:
@@ -2982,9 +2924,7 @@ def register_knowledge(
 
     # ── 10. Update SDO field(s) ───────────────────────────────────────
 
-    async def _field_edit(
-        root: str, object_id: str, key: str, value: Any
-    ) -> tuple[dict[str, Any], str | None]:
+    async def _field_edit(root: str, object_id: str, key: str, value: Any) -> tuple[dict[str, Any], str | None]:
         """The ``EditInput`` setting *key* to *value* on an object, or why it is refused.
 
         A custom field (``x_opencti_cf_`` prefix) is no attribute OpenCTI edits
@@ -3017,7 +2957,11 @@ def register_knowledge(
                 f"get_opencti_schema_attributes(entity_type='{entity_type}') lists them."
             )
         if value is None or value == "" or value == []:
-            return {"key": "custom_field_values", "operation": "remove", "value": [{"field_name": definition.get("name")}]}, None
+            return {
+                "key": "custom_field_values",
+                "operation": "remove",
+                "value": [{"field_name": definition.get("name")}],
+            }, None
         values, problem = _coerce_custom_value(definition, value)
         if problem:
             return {}, f"Error: {problem}. Nothing was changed."
@@ -3474,10 +3418,7 @@ def register_knowledge(
                 if iid == target_iid:
                     dropped.append(f"'{sid}' is the target entity itself")
                 elif iid in source_iids.values():
-                    dropped.append(
-                        f"'{sid}' is the same entity as another source "
-                        f"({_merge_label(resolved[sid])})"
-                    )
+                    dropped.append(f"'{sid}' is the same entity as another source ({_merge_label(resolved[sid])})")
                 else:
                     source_iids[sid] = iid
             if not source_iids:
@@ -3490,15 +3431,10 @@ def register_knowledge(
             sources = list(source_iids)
             if len(sources) + 1 > _MERGE_MAX_PARTICIPANTS:
                 return _merge_cap_refusal(len(sources) + 1)
-            dropped_note = (
-                f"\nIgnored ids that duplicate a participant: {'; '.join(dropped)}."
-                if dropped
-                else ""
-            )
+            dropped_note = f"\nIgnored ids that duplicate a participant: {'; '.join(dropped)}." if dropped else ""
 
             mismatched = [
-                f"{_merge_label(resolved[sid])} is "
-                f"{resolved[sid].get('entity_type')}"
+                f"{_merge_label(resolved[sid])} is {resolved[sid].get('entity_type')}"
                 for sid in sources
                 if resolved[sid].get("entity_type") != target_type
             ]
@@ -3516,13 +3452,10 @@ def register_knowledge(
             # bound to an action code so an approval cannot be replayed for a
             # different set of entities.
             if autonomous and hitl_approval_fn is not None:
-                action_code = _merge_action_code(
-                    target_iid, list(source_iids.values())
-                )
+                action_code = _merge_action_code(target_iid, list(source_iids.values()))
                 if not await hitl_approval_fn(action_code):
                     plan = "\n".join(
-                        f"  - {_merge_label(resolved[sid])} "
-                        f"({resolved[sid].get('entity_type')}, {source_iids[sid]})"
+                        f"  - {_merge_label(resolved[sid])} ({resolved[sid].get('entity_type')}, {source_iids[sid]})"
                         for sid in sources
                     )
                     return (
@@ -3627,14 +3560,10 @@ def register_knowledge(
         """
         async with _client(headers, timeout=30) as client:
             # Step 1: Find the label OpenCTI holds as this name.
-            existing, label_edges, err = await _find_label(
-                client, base_url, headers, label_name
-            )
+            existing, label_edges, err = await _find_label(client, base_url, headers, label_name)
             if err:
                 return err
-            root, err = await _resolve_ref_target(
-                client, base_url, headers, entity_id, "a label"
-            )
+            root, err = await _resolve_ref_target(client, base_url, headers, entity_id, "a label")
             if err:
                 return err
             used_value = label_name
@@ -3653,23 +3582,11 @@ def register_knowledge(
                 if err:
                     if not _is_permission_failure(err):
                         return err
-                    near_data, near_err = await _graphql(
-                        client, base_url, headers, near_q, {"search": label_name}
-                    )
+                    near_data, near_err = await _graphql(client, base_url, headers, near_q, {"search": label_name})
                     # The lookup's own hits (accent-folded spellings) first.
-                    near_edges = label_edges + (
-                        [] if near_err else _edges(near_data, "labels")
-                    )
-                    near = list(
-                        dict.fromkeys(
-                            str(e.get("value")) for e in near_edges if e.get("value")
-                        )
-                    )[:5]
-                    hint = (
-                        f" Existing labels that look close: {', '.join(near)}."
-                        if near
-                        else ""
-                    )
+                    near_edges = label_edges + ([] if near_err else _edges(near_data, "labels"))
+                    near = list(dict.fromkeys(str(e.get("value")) for e in near_edges if e.get("value")))[:5]
+                    hint = f" Existing labels that look close: {', '.join(near)}." if near else ""
                     return (
                         f"Failed to add label '{label_name}': no such label exists "
                         "in OpenCTI and this account cannot create labels "
@@ -3707,9 +3624,7 @@ def register_knowledge(
                     client,
                     base_url,
                     headers,
-                    f"query ReadEntity($id: String!) {{  {read_field}(id: $id) {{"
-                    + read_fields
-                    + "}}",
+                    f"query ReadEntity($id: String!) {{  {read_field}(id: $id) {{" + read_fields + "}}",
                     {"id": entity_id},
                 )
                 if err:
@@ -3738,9 +3653,7 @@ def register_knowledge(
                 return f"Label '{label_name}' not found."
             label_id = existing["id"]
             removed_value = existing.get("value") or label_name
-            root, err = await _resolve_ref_target(
-                client, base_url, headers, entity_id, "a label"
-            )
+            root, err = await _resolve_ref_target(client, base_url, headers, entity_id, "a label")
             if err:
                 return err
             _, err = await _graphql(
@@ -3756,9 +3669,7 @@ def register_knowledge(
             )
         if err:
             return err
-        return (
-            f"Label '{removed_value}' removed from {_REF_TARGET_NOUN[root]} {entity_id}."
-        )
+        return f"Label '{removed_value}' removed from {_REF_TARGET_NOUN[root]} {entity_id}."
 
     # ── 16. Add marking definition to an entity or relationship ──────
 
@@ -3790,9 +3701,7 @@ def register_knowledge(
                 added = nodes[0]
                 marking_definition_id = added["id"]
             element: dict[str, Any] = {}
-            root, err = await _resolve_ref_target(
-                client, base_url, headers, entity_id, "a marking", element
-            )
+            root, err = await _resolve_ref_target(client, base_url, headers, entity_id, "a marking", element)
             if err:
                 return err
             held = [m for m in element.get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
@@ -3868,9 +3777,7 @@ def register_knowledge(
         """Remove a marking definition from an entity, observable, relationship
         or sighting."""
         async with _client(headers, timeout=30) as client:
-            root, err = await _resolve_ref_target(
-                client, base_url, headers, entity_id, "a marking"
-            )
+            root, err = await _resolve_ref_target(client, base_url, headers, entity_id, "a marking")
             if err:
                 return err
             _, err = await _graphql(
@@ -3886,10 +3793,7 @@ def register_knowledge(
             )
         if err:
             return err
-        return (
-            f"Marking definition {marking_definition_id} removed from "
-            f"{_REF_TARGET_NOUN[root]} {entity_id}."
-        )
+        return f"Marking definition {marking_definition_id} removed from {_REF_TARGET_NOUN[root]} {entity_id}."
 
     # ── 18. Get container with all objects ────────────────────────────
 
@@ -4019,39 +3923,24 @@ def register_knowledge(
             + " } } pageInfo { endCursor hasNextPage globalCount } }"
         )
         # Author resolution
-        cb = (
-            "createdBy { ... on Identity { id name entity_type } }"
-        )
+        cb = "createdBy { ... on Identity { id name entity_type } }"
         # Attached files
-        fi = (
-            "importFiles(first: 10) { edges { node { "
-            "id name uploadStatus lastModified "
-            "metaData { mimetype } "
-            "} } }"
-        )
+        fi = "importFiles(first: 10) { edges { node { id name uploadStatus lastModified metaData { mimetype } } } }"
         query = (
             "query ContainerFull($id: String!, $first: Int, $after: ID, $types: [String]) { "
             "stixDomainObject(id: $id) { "
             "id entity_type standard_id created_at "
             "... on Report { name description report_types published "
-            "report_content: content "
-            + cb + " " + fi + " " + oc + " } "
-            "... on Grouping { name description context "
-            + cb + " " + fi + " " + oc + " } "
-            "... on Note { attribute_abstract content note_types "
-            + cb + " " + fi + " " + oc + " } "
+            "report_content: content " + cb + " " + fi + " " + oc + " } "
+            "... on Grouping { name description context " + cb + " " + fi + " " + oc + " } "
+            "... on Note { attribute_abstract content note_types " + cb + " " + fi + " " + oc + " } "
             "... on ObservedData { first_observed last_observed "
             "number_observed " + cb + " " + fi + " " + oc + " } "
-            "... on Opinion { explanation opinion "
-            + cb + " " + fi + " " + oc + " } "
-            "... on CaseIncident { name description "
-            + cb + " " + fi + " " + oc + " } "
-            "... on CaseRfi { name description "
-            + cb + " " + fi + " " + oc + " } "
-            "... on CaseRft { name description "
-            + cb + " " + fi + " " + oc + " } "
-            "... on Feedback { name description "
-            + cb + " " + fi + " " + oc + " } "
+            "... on Opinion { explanation opinion " + cb + " " + fi + " " + oc + " } "
+            "... on CaseIncident { name description " + cb + " " + fi + " " + oc + " } "
+            "... on CaseRfi { name description " + cb + " " + fi + " " + oc + " } "
+            "... on CaseRft { name description " + cb + " " + fi + " " + oc + " } "
+            "... on Feedback { name description " + cb + " " + fi + " " + oc + " } "
             "} }"
         )
         first = min(max(limit, 1), _CONTAINER_PAGE_MAX)
@@ -4115,12 +4004,7 @@ def register_knowledge(
                 "Container types: " + ", ".join(sorted(container_types)) + "."
             )
         # ── Container header ──
-        cname = (
-            sdo.get("name")
-            or sdo.get("attribute_abstract")
-            or sdo.get("explanation")
-            or sdo.get("id", "Unknown")
-        )
+        cname = sdo.get("name") or sdo.get("attribute_abstract") or sdo.get("explanation") or sdo.get("id", "Unknown")
         lines: list[str] = [f"=== [{etype}] {cname} ==="]
         sdo_id = sdo.get("id", "")
         lines.append(f"ID: {sdo_id or 'N/A'}")
@@ -4181,9 +4065,7 @@ def register_knowledge(
                     line += f" - download: {_storage_url(base_url, 'get', fn['id'])}"
                 lines.append(line)
             if _offers_file_download(offered_tools()):
-                lines.append(
-                    f"  → Use {_DOWNLOAD_FILE_TOOL} with the file ID to read file contents."
-                )
+                lines.append(f"  → Use {_DOWNLOAD_FILE_TOOL} with the file ID to read file contents.")
 
         # ── Extract objects ──
         obj_data = sdo.get("objects") or {}
@@ -4207,10 +4089,7 @@ def register_knowledge(
         ent_list: list[dict] = []
         rel_list: list[dict] = []
         for n in nodes:
-            if (
-                n.get("relationship_type")
-                or "relationship" in (n.get("entity_type") or "").lower()
-            ):
+            if n.get("relationship_type") or "relationship" in (n.get("entity_type") or "").lower():
                 rel_list.append(n)
             else:
                 ent_list.append(n)
@@ -4234,12 +4113,7 @@ def register_knowledge(
             line = f"  [{et}] {en} (ID: {ent.get('id', 'N/A')})"
             if marked:
                 line += _draft_member_marker(ent)
-            ed = (
-                ent.get("description")
-                or ent.get("x_opencti_description")
-                or ent.get("content")
-                or ""
-            )
+            ed = ent.get("description") or ent.get("x_opencti_description") or ent.get("content") or ""
             if ed and not compact:
                 ed = clip_text(ed, LISTING_CONTAINER_ITEM_TEXT_LIMIT, _entity_read_call(ent))
                 line += f"\n    Description: {ed}"
@@ -4255,9 +4129,7 @@ def register_knowledge(
             to = rel.get("to") or {}
             fn = fr.get("name") or fr.get("observable_value") or fr.get("id", "?")
             tn = to.get("name") or to.get("observable_value") or to.get("id", "?")
-            line = (
-                f"  [{rel.get('relationship_type', '?')}] (ID: {rel.get('id', 'N/A')})"
-            )
+            line = f"  [{rel.get('relationship_type', '?')}] (ID: {rel.get('id', 'N/A')})"
             if marked:
                 line += _draft_member_marker(rel)
             line += f"\n    From: [{fr.get('entity_type', '?')}] {fn} (ID: {fr.get('id', 'N/A')})"
@@ -4499,9 +4371,7 @@ def register_knowledge(
         if ind.get("x_opencti_score") is not None:
             lines.append(f"  Score: {ind['x_opencti_score']}")
         if ind.get("valid_from"):
-            lines.append(
-                f"  Valid: {ind['valid_from']} → {ind.get('valid_until', 'ongoing')}"
-            )
+            lines.append(f"  Valid: {ind['valid_from']} → {ind.get('valid_until', 'ongoing')}")
         if create_observables:
             lines.append("  Observables created from pattern: Yes")
         if marking_names:
@@ -5615,8 +5485,7 @@ def register_knowledge(
         lines = [
             query,
             "",
-            "Custom-field filter keys of this OpenCTI (a filter key like any other; "
-            "filter on the field's own values):",
+            "Custom-field filter keys of this OpenCTI (a filter key like any other; filter on the field's own values):",
         ]
         for n in nodes:
             parts = [str(n.get("field_type") or "string") + (", multiple" if n.get("multiple") else "")]
@@ -5691,9 +5560,7 @@ def register_knowledge(
             _schema_cache[key] = (time.monotonic(), value)
         return value
 
-    async def _fields_of_type(
-        client: Any, entity_type: str
-    ) -> tuple[dict[str, dict[str, Any]], bool, str | None]:
+    async def _fields_of_type(client: Any, entity_type: str) -> tuple[dict[str, dict[str, Any]], bool, str | None]:
         """``(fields by name, legacy, error)`` of *entity_type* on this OpenCTI.
 
         *legacy* is an OpenCTI before 7.261124.0: it answers ``schemaAttributes``
@@ -5730,12 +5597,12 @@ def register_knowledge(
             fields = {str(a["name"]): a for a in maps[0].get("attributes") or [] if a.get("name")}
             return fields, legacy, None
 
-        result: tuple[dict[str, dict[str, Any]], bool, str | None] = await _cached(("fields", entity_type.lower()), read)
+        result: tuple[dict[str, dict[str, Any]], bool, str | None] = await _cached(
+            ("fields", entity_type.lower()), read
+        )
         return result
 
-    async def _custom_field_definitions(
-        client: Any, entity_type: str
-    ) -> tuple[dict[str, dict[str, Any]], str | None]:
+    async def _custom_field_definitions(client: Any, entity_type: str) -> tuple[dict[str, dict[str, Any]], str | None]:
         """The custom field definitions of *entity_type*, by name and alias, or an error."""
 
         async def read() -> tuple[dict[str, dict[str, Any]], str | None]:
@@ -5757,7 +5624,9 @@ def register_knowledge(
 
     async def _bypasses_mandatory(client: Any) -> bool:
         """Whether the acting user may create without mandatory fields (in the draft too)."""
-        data, err = await _graphql(client, base_url, headers, "query MeCapabilityNames { me { capabilities { name } } }")
+        data, err = await _graphql(
+            client, base_url, headers, "query MeCapabilityNames { me { capabilities { name } } }"
+        )
         names = {str(c.get("name")) for c in ((data.get("me") or {}).get("capabilities") or [])}
         if headers.get(_DRAFT_HEADER):
             draft, draft_err = await _graphql(
@@ -5854,9 +5723,7 @@ def register_knowledge(
             notes.append(f"markings of {len(unread)} source(s) not read: {_unread_by_reason(unread, reasons)}")
         return ids, names, (f" Markings check: {'; '.join(notes)}." if notes else "")
 
-    async def _prepare_create_input(
-        entity_type: str, input_data: dict[str, Any], attributes: Any
-    ) -> str | None:
+    async def _prepare_create_input(entity_type: str, input_data: dict[str, Any], attributes: Any) -> str | None:
         """Check a creation against the fields this OpenCTI gives *entity_type*, before sending.
 
         Returns an error string, and adds nothing, when the creation would fail
@@ -5893,8 +5760,7 @@ def register_knowledge(
                 ]
                 lines.extend(_schema_attribute_line(_schema_attribute(f)) for f in missing)
                 lines.append(
-                    "Pass each one (in 'attributes' when this tool has no parameter for it). "
-                    "Nothing was created."
+                    "Pass each one (in 'attributes' when this tool has no parameter for it). Nothing was created."
                 )
                 return "\n".join(lines)
         return None
@@ -5939,9 +5805,7 @@ def register_knowledge(
             input_data["customFieldValues"] = [*(input_data.get("customFieldValues") or []), *entries]
         return None
 
-    async def _legacy_schema_attributes(
-        client: Any, entity_type: str, mandatory_only: bool
-    ) -> str | ToolResult:
+    async def _legacy_schema_attributes(client: Any, entity_type: str, mandatory_only: bool) -> str | ToolResult:
         """The mandatory fields and default values of a type on an OpenCTI before 7.261124.0."""
         query = (
             "query EntitySettingFields($t: String!) {"
@@ -5954,16 +5818,11 @@ def register_knowledge(
         setting = data.get("entitySettingByType")
         if not setting:
             return f"Error: OpenCTI has no entity type '{entity_type}'."
-        defaults = {
-            d.get("name"): d.get("defaultValues") or []
-            for d in setting.get("defaultValuesAttributes") or []
-        }
+        defaults = {d.get("name"): d.get("defaultValues") or [] for d in setting.get("defaultValuesAttributes") or []}
         names = list(dict.fromkeys([*(setting.get("mandatoryAttributes") or []), *defaults]))
         mandatory = set(setting.get("mandatoryAttributes") or [])
         attributes = [
-            _schema_attribute(
-                {"name": name, "mandatory": name in mandatory, "defaultValues": defaults.get(name)}
-            )
+            _schema_attribute({"name": name, "mandatory": name in mandatory, "defaultValues": defaults.get(name)})
             for name in names
         ]
         return _schema_attributes_answer(
@@ -6082,9 +5941,7 @@ def register_knowledge(
                     errors.append(f"{eid}: {err}")
                 else:
                     removed.append(eid)
-        return format_bulk_outcome(
-            "Removed", "remove", f"from container {container_id}", removed, errors
-        )
+        return format_bulk_outcome("Removed", "remove", f"from container {container_id}", removed, errors)
 
     # ── 24. Promote observable to indicator ───────────────────────────
 
@@ -6094,11 +5951,7 @@ def register_knowledge(
         indicator_types: list[str] | None = None,
     ) -> str:
         """Lookup an observable by ID and create a corresponding indicator."""
-        read_q = (
-            "query ReadObs($id: String!) {  stixCoreObject(id: $id) {"
-            + _ENTITY_FIELDS
-            + "}}"
-        )
+        read_q = "query ReadObs($id: String!) {  stixCoreObject(id: $id) {" + _ENTITY_FIELDS + "}}"
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
                 client,
@@ -6115,10 +5968,7 @@ def register_knowledge(
 
             entity_type = entity.get("entity_type", "")
             parents = entity.get("parent_types") or []
-            if (
-                "Stix-Cyber-Observable" not in parents
-                and "StixCyberObservable" not in parents
-            ):
+            if "Stix-Cyber-Observable" not in parents and "StixCyberObservable" not in parents:
                 return (
                     f"Entity '{entity_id}' is a {entity_type}, not an "
                     "observable. This tool only works with STIX Cyber "
@@ -6126,10 +5976,7 @@ def register_knowledge(
                 )
 
             obs_value = (
-                entity.get("observable_value")
-                or entity.get("value")
-                or entity.get("sco_name")
-                or entity.get("name")
+                entity.get("observable_value") or entity.get("value") or entity.get("sco_name") or entity.get("name")
             )
             if not obs_value:
                 return f"Could not determine the value of observable '{entity_id}'."
@@ -6270,10 +6117,7 @@ def register_knowledge(
         if source_file_id and source_file_id.strip():
             # ── Forward a user-uploaded file as-is ────────────────────────
             if file_context is None:
-                return (
-                    "Error: no uploaded files are available to reference via "
-                    "source_file_id."
-                )
+                return "Error: no uploaded files are available to reference via source_file_id."
             try:
                 resolved = await file_context.resolve_upload(source_file_id.strip())
             except Exception:
@@ -6304,9 +6148,7 @@ def register_knowledge(
             # file_content path) so downstream UI/open behaviour is correct when
             # the agent renamed the file without an extension.
             final_mime = (mime_type or "").split(";", 1)[0].strip().lower()
-            if final_mime == "application/pdf" and not file_name.lower().endswith(
-                ".pdf"
-            ):
+            if final_mime == "application/pdf" and not file_name.lower().endswith(".pdf"):
                 file_name = f"{file_name}.pdf"
         else:
             base_mime = (mime_type or "").split(";", 1)[0].strip().lower()
@@ -6320,10 +6162,7 @@ def register_knowledge(
                     "Provide file_content (text / Markdown / HTML, or base64) "
                     "or source_file_id (a file the user uploaded)."
                 )
-            wants_pdf = (
-                base_mime == "application/pdf"
-                or file_name.lower().endswith(".pdf")
-            )
+            wants_pdf = base_mime == "application/pdf" or file_name.lower().endswith(".pdf")
 
             # Normalise the filename so a PDF always carries a ``.pdf``
             # extension — clients/UIs rely on it for correct download/open
@@ -6445,9 +6284,7 @@ def register_knowledge(
         url = _storage_url(base_url, "get", file_id)
         try:
             async with _client(headers, timeout=60, follow_redirects=True) as client:
-                resp = await client.get(
-                    url, headers=_request_headers(headers, headers.get(_DRAFT_HEADER))
-                )
+                resp = await client.get(url, headers=_request_headers(headers, headers.get(_DRAFT_HEADER)))
             if not resp.is_success:
                 return format_http_error(resp, _PROVIDER, "download_opencti_file")
         except httpx.HTTPError as exc:
@@ -6467,16 +6304,9 @@ def register_knowledge(
             except Exception as exc:  # pragma: no cover - defensive
                 logger.warning("OpenCTI file persistence failed: %s", format_exception_message(exc))
                 stored = None
-        header = (
-            f"File: {file_id}\n"
-            f"Content-Type: {content_type}\n"
-            f"Size: {file_size} bytes\n"
-            + "".join(
-                f"{line}\n"
-                for line in link_lines(
-                    [("Web URL", _storage_url(base_url, "view", file_id)), ("Download URL", url)]
-                )
-            )
+        header = f"File: {file_id}\nContent-Type: {content_type}\nSize: {file_size} bytes\n" + "".join(
+            f"{line}\n"
+            for line in link_lines([("Web URL", _storage_url(base_url, "view", file_id)), ("Download URL", url)])
         )
         if stored is not None:
             header += (
@@ -6647,10 +6477,7 @@ def register_knowledge(
 
         if str(file_id or "").strip():
             if dashboard_json:
-                return (
-                    "Error: provide only one configuration - dashboard_json or "
-                    "file_id, not both."
-                )
+                return "Error: provide only one configuration - dashboard_json or file_id, not both."
             piped = await read_pipe_file(
                 file_context,
                 file_id,
@@ -6667,11 +6494,7 @@ def register_knowledge(
             return "Error: provide dashboard_json or the file_id of a dashboard export."
 
         try:
-            config = (
-                json.loads(dashboard_json)
-                if isinstance(dashboard_json, str)
-                else dashboard_json
-            )
+            config = json.loads(dashboard_json) if isinstance(dashboard_json, str) else dashboard_json
         except (json.JSONDecodeError, TypeError) as exc:
             return f"Invalid JSON: {exc}"
 
@@ -6712,9 +6535,7 @@ def register_knowledge(
                     # The check itself failed (connectivity / GraphQL). Fail
                     # open so a transient verification error never blocks a
                     # legitimate import.
-                    logger.warning(
-                        "Dashboard STIX ID verification skipped (%s)", verify_err
-                    )
+                    logger.warning("Dashboard STIX ID verification skipped (%s)", verify_err)
                 elif missing:
                     bullet = "\n".join(f"  - {sid}" for sid in sorted(missing))
                     return (
@@ -6735,9 +6556,7 @@ def register_knowledge(
                 "widgets": widget_map,
                 "config": config.get("config", {}),
             }
-            manifest_b64 = _b64.b64encode(
-                json.dumps(manifest_obj, ensure_ascii=False).encode()
-            ).decode()
+            manifest_b64 = _b64.b64encode(json.dumps(manifest_obj, ensure_ascii=False).encode()).decode()
             config = {
                 "openCTI_version": config.get("openCTI_version", "7.260306.1"),
                 "type": "dashboard",
@@ -6772,9 +6591,7 @@ def register_knowledge(
         if err:
             return err
         workspace_id = data.get("workspaceConfigurationImport", "")
-        dash_name = config.get(
-            "name", config.get("configuration", {}).get("name", "N/A")
-        )
+        dash_name = config.get("name", config.get("configuration", {}).get("name", "N/A"))
         return (
             f"Dashboard imported successfully.\n"
             f"  Workspace ID: {workspace_id}\n"
@@ -6811,10 +6628,13 @@ def register_knowledge(
                 "mode": "and",
                 "filters": [
                     {"key": "entity_type", "values": ["Indicator"]},
-                    {"key": "regardingOf", "values": [
-                        {"key": "id", "values": [entity_id]},
-                        {"key": "relationship_type", "values": ["indicates"]},
-                    ]},
+                    {
+                        "key": "regardingOf",
+                        "values": [
+                            {"key": "id", "values": [entity_id]},
+                            {"key": "relationship_type", "values": ["indicates"]},
+                        ],
+                    },
                 ],
                 "filterGroups": [],
             }
@@ -6823,14 +6643,27 @@ def register_knowledge(
             filters = {
                 "mode": "and",
                 "filters": [
-                    {"key": "entity_type", "values": [
-                        "Identity", "Individual", "Organization", "Sector",
-                        "System", "Location", "Country", "Region", "City",
-                    ]},
-                    {"key": "regardingOf", "values": [
-                        {"key": "id", "values": [entity_id]},
-                        {"key": "relationship_type", "values": ["targets"]},
-                    ]},
+                    {
+                        "key": "entity_type",
+                        "values": [
+                            "Identity",
+                            "Individual",
+                            "Organization",
+                            "Sector",
+                            "System",
+                            "Location",
+                            "Country",
+                            "Region",
+                            "City",
+                        ],
+                    },
+                    {
+                        "key": "regardingOf",
+                        "values": [
+                            {"key": "id", "values": [entity_id]},
+                            {"key": "relationship_type", "values": ["targets"]},
+                        ],
+                    },
                 ],
                 "filterGroups": [],
             }
@@ -6839,9 +6672,16 @@ def register_knowledge(
             filters = {
                 "mode": "and",
                 "filters": [
-                    {"key": "entity_type", "values": [
-                        "Report", "Grouping", "Case-Incident", "Case-Rfi", "Case-Rft",
-                    ]},
+                    {
+                        "key": "entity_type",
+                        "values": [
+                            "Report",
+                            "Grouping",
+                            "Case-Incident",
+                            "Case-Rfi",
+                            "Case-Rft",
+                        ],
+                    },
                     {"key": "objects", "values": [entity_id]},
                 ],
                 "filterGroups": [],
@@ -6851,13 +6691,22 @@ def register_knowledge(
             filters = {
                 "mode": "and",
                 "filters": [
-                    {"key": "entity_type", "values": [
-                        "Threat-Actor", "Intrusion-Set", "Campaign", "Malware",
-                    ]},
-                    {"key": "regardingOf", "values": [
-                        {"key": "id", "values": [entity_id]},
-                        {"key": "relationship_type", "values": ["targets"]},
-                    ]},
+                    {
+                        "key": "entity_type",
+                        "values": [
+                            "Threat-Actor",
+                            "Intrusion-Set",
+                            "Campaign",
+                            "Malware",
+                        ],
+                    },
+                    {
+                        "key": "regardingOf",
+                        "values": [
+                            {"key": "id", "values": [entity_id]},
+                            {"key": "relationship_type", "values": ["targets"]},
+                        ],
+                    },
                 ],
                 "filterGroups": [],
             }
@@ -6932,14 +6781,23 @@ def register_knowledge(
         if related_type == "victims":
             rel_types = ["targets"]
             to_types = [
-                "Identity", "Individual", "Organization", "Sector",
-                "System", "Location", "Country", "Region", "City",
+                "Identity",
+                "Individual",
+                "Organization",
+                "Sector",
+                "System",
+                "Location",
+                "Country",
+                "Region",
+                "City",
             ]
             field = "internal_id"
         elif related_type == "threats":
             rel_types = ["targets"]
             to_types = [
-                "Threat-Actor", "Intrusion-Set", "Campaign",
+                "Threat-Actor",
+                "Intrusion-Set",
+                "Campaign",
             ]
             field = "internal_id"
         elif related_type == "techniques":
@@ -7002,10 +6860,7 @@ def register_knowledge(
         ]
         for i, item in enumerate(dist, 1):
             entity_data = item.get("entity") or {}
-            name = (
-                (entity_data.get("representative") or {}).get("main")
-                or item.get("label", "?")
-            )
+            name = (entity_data.get("representative") or {}).get("main") or item.get("label", "?")
             etype = entity_data.get("entity_type", "?")
             eid = entity_data.get("id", "")
             count = item.get("value", 0)
@@ -7034,9 +6889,7 @@ def register_knowledge(
             "filterGroups": [],
         }
         if types:
-            filters["filters"].append(
-                {"key": "event_type", "values": types, "operator": "eq"}
-            )
+            filters["filters"].append({"key": "event_type", "values": types, "operator": "eq"})
 
         query = (
             "query EntityLogs("
@@ -7104,11 +6957,7 @@ def register_knowledge(
                 line += f" on '{entity_name}'"
             if message:
                 line += f": {message}"
-            refs = [
-                _history_ref_text(ref)
-                for ref in (ctx.get("external_references") or [])
-                if isinstance(ref, dict)
-            ]
+            refs = [_history_ref_text(ref) for ref in (ctx.get("external_references") or []) if isinstance(ref, dict)]
             refs = [ref for ref in refs if ref]
             if refs:
                 shown = refs[:_HISTORY_MAX_REFS]
@@ -7131,9 +6980,7 @@ def register_knowledge(
     executor.register("create_opencti_observable", create_opencti_observable)
     executor.register("create_opencti_note", create_opencti_note)
     executor.register("update_opencti_field", update_opencti_field)
-    executor.register(
-        "update_opencti_relationship_field", update_opencti_relationship_field
-    )
+    executor.register("update_opencti_relationship_field", update_opencti_relationship_field)
     executor.register("delete_opencti_entity", delete_opencti_entity)
     executor.register("merge_opencti_entities", merge_opencti_entities)
     executor.register("delete_opencti_relationship", delete_opencti_relationship)
@@ -7248,6 +7095,7 @@ def register_knowledge(
     # before any mutation is allowed.
 
     if not _draft_id:
+
         async def use_opencti_draft(draft_id: str) -> str:
             """Select a draft to work in when the user is NOT viewing one in the UI.
 
@@ -7267,7 +7115,10 @@ def register_knowledge(
             """
             async with _client(headers, timeout=30) as client:
                 data, err = await _graphql(
-                    client, base_url, headers, check_query,
+                    client,
+                    base_url,
+                    headers,
+                    check_query,
                     {"id": draft_id},
                 )
             if err:
@@ -7295,9 +7146,7 @@ def register_knowledge(
             draft_name = draft_data.get("name", "Untitled Draft")
             _draft_names[draft_id] = draft_name
             draft_url = f"{base_url}/dashboard/data/import/draft/{draft_id}"
-            return (
-                f"✅ Draft activated: [{draft_name}]({draft_url}) (id: `{draft_id}`)"
-            )
+            return f"✅ Draft activated: [{draft_name}]({draft_url}) (id: `{draft_id}`)"
 
         executor.register("use_opencti_draft", use_opencti_draft)
 
@@ -7316,7 +7165,10 @@ def register_knowledge(
         """
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
-                client, base_url, headers, query,
+                client,
+                base_url,
+                headers,
+                query,
                 {"input": {"name": draft_name}},
             )
         if err:
@@ -7329,16 +7181,17 @@ def register_knowledge(
         _created_drafts.add(draft_id)
         _draft_names[draft_id] = draft_name
         draft_url = f"{base_url}/dashboard/data/import/draft/{draft_id}"
-        return (
-            f"✅ Draft created: [{draft_name}]({draft_url}) (id: `{draft_id}`)"
-        )
+        return f"✅ Draft created: [{draft_name}]({draft_url}) (id: `{draft_id}`)"
 
     executor.register("create_opencti_draft", create_opencti_draft)
 
-    async def get_opencti_draft_info(draft_id: str = "") -> str:
+    async def get_opencti_draft_info(draft_id: str = "", with_content: bool = False) -> str:
         """Get details about a draft workspace (name, status, link).
 
-        If no draft_id is provided, uses the currently active draft.
+        If no draft_id is provided, uses the currently active draft. With
+        *with_content* (#6073), also what it holds: counts by type, every
+        container, the rule count and the draft fingerprint an approval card
+        discloses.
         """
         did = (draft_id or "").strip() or headers.get("opencti-draft-id", "")
         if not did:
@@ -7350,7 +7203,10 @@ def register_knowledge(
         """
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(
-                client, base_url, headers, query,
+                client,
+                base_url,
+                headers,
+                query,
                 {"id": did},
             )
         if err:
@@ -7361,7 +7217,13 @@ def register_knowledge(
         draft_name = draft_data.get("name", "Untitled Draft")
         draft_status = draft_data.get("draft_status", "unknown")
         draft_url = f"{base_url}/dashboard/data/import/draft/{did}"
-        return f"Draft: [{draft_name}]({draft_url}) — status: {draft_status} (id: `{did}`)"
+        line = f"Draft: [{draft_name}]({draft_url}) — status: {draft_status} (id: `{did}`)"
+        if not with_content:
+            return line
+        content, content_err = await _draft_content(did)
+        if content_err:
+            return f"{line}\n❌ Its content was not read whole: {content_err}"
+        return "\n".join([line, *content.lines()])
 
     executor.register("get_opencti_draft_info", get_opencti_draft_info)
 
@@ -7560,7 +7422,9 @@ def register_knowledge(
         lines = [f"Draft `{did}`: {len(marked)} object(s) checked against {len(references)} reference(s)."]
         partial = bool(unread) or cut
         if found:
-            lines.append(f"{len(found)} downgrade(s): raise each object with add_opencti_marking, or drop the reference:")
+            lines.append(
+                f"{len(found)} downgrade(s): raise each object with add_opencti_marking, or drop the reference:"
+            )
             for obj, held, ref, node in found:
                 lines.append(
                     f"- {obj} is marked {marking_label(held) if held else 'with no ' + marking_type(node) + ' marking'}, "
@@ -7600,18 +7464,90 @@ def register_knowledge(
 
     async def _read_draft(client: httpx.AsyncClient, did: str) -> tuple[dict | None, str | None]:
         """The draft *did* as ``{id, name, draft_status}``, or an error."""
-        data, err = await _graphql(
-            client, base_url, headers, _DRAFT_READ_QUERY, {"id": did}
-        )
+        data, err = await _graphql(client, base_url, headers, _DRAFT_READ_QUERY, {"id": did})
         if err:
             return None, f"Error: could not read draft `{did}`: {err}"
         node = data.get("draftWorkspace")
         if not node:
-            return None, (
-                f"Error: draft `{did}` was not found: it may already be deleted. "
+            return None, (f"Error: draft `{did}` was not found: it may already be deleted. Nothing was changed.")
+        return node, None
+
+    async def _draft_content(did: str) -> tuple[Any, str | None]:
+        """Every entity and relationship of draft *did* as a :class:`DraftContent`, or why not (#6073).
+
+        Fails closed: a page not read, or a draft past the bound, is an error,
+        never a partial fingerprint.
+        """
+        from .draft_fingerprint import summarize
+
+        parts, err = await _draft_nodes(did)
+        if parts is None:
+            return None, err
+        return summarize(parts["entities"], parts["relationships"]), None
+
+    async def _draft_nodes(did: str) -> tuple[dict[str, list[dict[str, Any]]] | None, str | None]:
+        """Every entity and relationship node of draft *did* with its markings, or why not (#6073, #6167)."""
+        dh = with_draft(headers, did)
+        parts: dict[str, list[dict[str, Any]]] = {}
+        async with _client(dh, timeout=60) as client:
+            for part, query, root in (
+                ("entities", _DRAFT_CONTENT_ENTITIES_QUERY, "draftWorkspaceEntities"),
+                ("relationships", _DRAFT_CONTENT_RELATIONSHIPS_QUERY, "draftWorkspaceRelationships"),
+            ):
+                nodes: list[dict[str, Any]] = []
+                after: str | None = None
+                while True:
+                    if len(nodes) >= _DRAFT_CHECK_MAX_OBJECTS:
+                        return None, f"the draft holds more than {_DRAFT_CHECK_MAX_OBJECTS} {part}"
+                    page_vars = {"id": did, "first": _DRAFT_CHECK_PAGE, "after": after}
+                    data, err = await _graphql(client, base_url, dh, query, page_vars)
+                    if err:
+                        return None, f"its {part} were not read: {err}"
+                    conn = (data or {}).get(root) or {}
+                    edges = conn.get("edges") or []
+                    nodes.extend((edge or {}).get("node") or {} for edge in edges)
+                    info = conn.get("pageInfo") or {}
+                    after = info.get("endCursor")
+                    if not info.get("hasNextPage"):
+                        break
+                    if not edges or not after:
+                        return None, f"its {part} have no cursor to the next page"
+                parts[part] = nodes
+        return parts, None
+
+    async def _derived_gate_check(did: str) -> tuple[str, str | None]:
+        """The gate line of a validation and the refusal of a draft whose derived gate waits (#6167).
+
+        Without ``draft_gate_keys`` (a fleet with no PIR draft gate) nothing is
+        derived: ``("", None)``. Otherwise the draft is read whole and its key
+        derived from its markings and rules, never from the agent's claim; a
+        key that waits at the fleet's level (pins included) applies only once
+        a person answered the draft's approval card. Fails closed: a draft not
+        read whole is not validated.
+        """
+        if draft_gate_keys is None:
+            return "", None
+        from .draft_fingerprint import derived_gate
+
+        parts, err = await _draft_nodes(did)
+        if parts is None:
+            return "", (
+                f"Error: draft `{did}` was not validated: its gate key could not be derived ({err}). "
                 "Nothing was changed."
             )
-        return node, None
+        low, high = draft_gate_keys
+        key, why = derived_gate(parts["entities"], parts["relationships"], low, high)
+        waits = key in waiting_gates
+        answered = waits and draft_card_fn is not None and await draft_card_fn(did) is not None
+        if waits and not answered:
+            return "", (
+                f"Error: draft `{did}` was not validated: gate {key} waits for a person at this fleet's "
+                f"level (derived from the draft: {why}). Nothing was changed. File or refresh the draft's "
+                f"approval item naming gate {key}, with needs_human true, and validate it once a person "
+                "answers."
+            )
+        how = "approved by the person who answered its card" if waits else "runs without approval at this level"
+        return f" Gate {key} (derived from the draft: {why}; {how}).", None
 
     async def delete_opencti_draft(draft_id: str) -> str:
         """Delete a draft workspace and everything staged in it.
@@ -7639,14 +7575,10 @@ def register_knowledge(
                 return err or f"Error: draft `{did}` could not be read. Nothing was changed."
             name = node.get("name") or "Untitled Draft"
             status = str(node.get("draft_status") or "unknown").lower()
-            _, err = await _graphql(
-                client, base_url, headers, _DRAFT_DELETE_MUTATION, {"id": did}
-            )
+            _, err = await _graphql(client, base_url, headers, _DRAFT_DELETE_MUTATION, {"id": did})
             if err:
                 return f"Error: draft '{name}' (`{did}`, status `{status}`) was not deleted: {err}"
-            check, check_err = await _graphql(
-                client, base_url, headers, _DRAFT_READ_QUERY, {"id": did}
-            )
+            check, check_err = await _graphql(client, base_url, headers, _DRAFT_READ_QUERY, {"id": did})
         _created_drafts.discard(did)
         if headers.get(_DRAFT_HEADER) == did:
             headers.pop(_DRAFT_HEADER, None)
@@ -7672,6 +7604,12 @@ def register_knowledge(
             did = (draft_id or "").strip()
             if not did:
                 return "Error: `draft_id` is required."
+            refused = await _undisclosed_content(did)
+            if refused:
+                return refused
+            gate_line, refused = await _derived_gate_check(did)
+            if refused:
+                return refused
             async with _client(headers, timeout=60) as client:
                 node, err = await _read_draft(client, did)
                 if err:
@@ -7683,15 +7621,11 @@ def register_knowledge(
                         f"Error: draft '{name}' (`{did}`) has status `{status}` "
                         "and cannot be validated again. Nothing was changed."
                     )
-                data, err = await _graphql(
-                    client, base_url, headers, _DRAFT_VALIDATE_MUTATION, {"id": did}
-                )
+                data, err = await _graphql(client, base_url, headers, _DRAFT_VALIDATE_MUTATION, {"id": did})
                 if err:
                     return f"Error: draft '{name}' (`{did}`) was not validated: {err}"
                 work = data.get("draftWorkspaceValidate") or {}
-                after, after_err = await _graphql(
-                    client, base_url, headers, _DRAFT_READ_QUERY, {"id": did}
-                )
+                after, after_err = await _graphql(client, base_url, headers, _DRAFT_READ_QUERY, {"id": did})
             if headers.get(_DRAFT_HEADER) == did:
                 headers.pop(_DRAFT_HEADER, None)
             final = "unknown"
@@ -7702,9 +7636,40 @@ def register_knowledge(
                 f"✅ Draft '{name}' (`{did}`) validated: status `{final}`.{work_line} "
                 "Its changes are written to the live graph as OpenCTI processes "
                 "the work; later changes in this run need a new draft or live writes."
+                f"{gate_line}"
             )
 
         executor.register("apply_opencti_draft", apply_opencti_draft)
+
+    async def _undisclosed_content(did: str) -> str | None:
+        """The refusal of a draft whose approval card did not disclose what it holds now, else ``None`` (#6073).
+
+        ``draft_card_fn`` answers, for a draft whose approval card a person
+        answered, the text that person was shown; ``None`` when no card gates
+        it or the card still waits (a gate that runs without approval applies
+        it, no person approved its content: review of #6082). The draft is
+        read whole and compared with the fingerprint the card names: a change
+        since, or a card naming none, applies nothing.
+        """
+        if draft_card_fn is None:
+            return None
+        from .draft_fingerprint import disclosed, mismatch
+
+        shown = await draft_card_fn(did)
+        if shown is None:
+            return None
+        content, err = await _draft_content(did)
+        if err:
+            return f"Error: draft `{did}` was not validated: {err}. Nothing was changed."
+        why = mismatch(disclosed(shown), content)
+        if why is None:
+            return None
+        return (
+            f"Error: draft `{did}` was not validated: {why}. A person approved what the card showed, "
+            "not this content. Nothing was changed. Rewrite the draft's approval card from the draft "
+            "as it is now (every container and rule set below, what was added since) with needs_human "
+            "true, so a person decides again:\n" + "\n".join(content.lines())
+        )
 
     # ── Labels (read: always; create: only with the Live writes setting on) ─
 
@@ -7717,9 +7682,7 @@ def register_knowledge(
         if (after or "").strip():
             variables["after"] = after.strip()
         async with _client(headers, timeout=30) as client:
-            data, err = await _graphql(
-                client, base_url, headers, _LABELS_LIST_QUERY, variables, live=True
-            )
+            data, err = await _graphql(client, base_url, headers, _LABELS_LIST_QUERY, variables, live=True)
         if err:
             return err
         block = data.get("labels") or {}
@@ -7732,9 +7695,7 @@ def register_knowledge(
         head = f"{len(nodes)} label(s)" + (f" of {total}" if total is not None else "") + ":"
         lines = [head]
         for node in nodes:
-            lines.append(
-                f"- {node.get('value')} (id: `{node.get('id')}`, color: {node.get('color') or 'none'})"
-            )
+            lines.append(f"- {node.get('value')} (id: `{node.get('id')}`, color: {node.get('color') or 'none'})")
         if page.get("hasNextPage") and page.get("endCursor"):
             lines.append(f"More labels: call again with after=`{page['endCursor']}`.")
         return "\n".join(lines)
@@ -7757,14 +7718,9 @@ def register_knowledge(
             return "Error: `value` is required."
         label_color = str(color or "").strip()
         if label_color and not _LABEL_COLOR_RE.match(label_color):
-            return (
-                f"Error: color '{label_color}' is not a hex color such as #ff8800. "
-                "Nothing was created."
-            )
+            return f"Error: color '{label_color}' is not a hex color such as #ff8800. Nothing was created."
         async with _client(headers, timeout=30) as client:
-            existing, _edges_seen, err = await _find_label(
-                client, base_url, headers, label_value, live=True
-            )
+            existing, _edges_seen, err = await _find_label(client, base_url, headers, label_value, live=True)
             if err:
                 return err
             if existing:
@@ -7777,8 +7733,12 @@ def register_knowledge(
             if label_color:
                 label_input["color"] = label_color
             data, err = await _graphql(
-                client, base_url, headers, _LABEL_CREATE_MUTATION,
-                {"input": label_input}, live=True,
+                client,
+                base_url,
+                headers,
+                _LABEL_CREATE_MUTATION,
+                {"input": label_input},
+                live=True,
             )
         if err:
             return err
@@ -7925,17 +7885,13 @@ def register_knowledge(
 
     if not _skip_gate:
         _original_handlers: dict[str, Any] = {
-            tn: executor._handlers.get(tn)
-            for tn in _DRAFT_REQUIRED_TOOLS
-            if tn in executor._handlers
+            tn: executor._handlers.get(tn) for tn in _DRAFT_REQUIRED_TOOLS if tn in executor._handlers
         }
 
         for _tool_name in _DRAFT_REQUIRED_TOOLS:
             _captured_name = _tool_name
 
-            async def _draft_gate_wrapper(
-                _tn: str = _captured_name, **kwargs: Any
-            ) -> str:
+            async def _draft_gate_wrapper(_tn: str = _captured_name, **kwargs: Any) -> str:
                 auto_created = False
                 # No draft active yet for this turn.
                 if not headers.get("opencti-draft-id"):
@@ -7964,8 +7920,7 @@ def register_knowledge(
                         return created
                     auto_created = True
                     logger.info(
-                        "OpenCTI autonomous run: auto-created draft for "
-                        "gated mutation %s",
+                        "OpenCTI autonomous run: auto-created draft for gated mutation %s",
                         _tn,
                     )
                 # Draft is active (pre-existing or just auto-created).
@@ -7984,12 +7939,16 @@ def register_knowledge(
                     # Detect locked/deleted draft errors and provide recovery.
                     # Error-shaped results only: a successful one may well say
                     # "locked" (a label named "blocked-ips").
-                    if isinstance(result, str) and is_error_shaped_result(result) and (
-                        "locked" in result.lower()
-                        or "DRAFT_LOCKED" in result
-                        or "Could not find draft" in result
-                        or "draft workspace" in result.lower()
-                        or "not in an open state" in result.lower()
+                    if (
+                        isinstance(result, str)
+                        and is_error_shaped_result(result)
+                        and (
+                            "locked" in result.lower()
+                            or "DRAFT_LOCKED" in result
+                            or "Could not find draft" in result
+                            or "draft workspace" in result.lower()
+                            or "not in an open state" in result.lower()
+                        )
                     ):
                         headers.pop("opencti-draft-id", None)
                         if active_draft == _draft_id:
@@ -8058,9 +8017,7 @@ def register_knowledge(
             "need to call this. If you do, the name is optional (auto-generated "
             "when omitted) — never wait for user input."
         )
-        _create_draft_name_desc = (
-            "Optional name for the draft workspace. Auto-generated when omitted."
-        )
+        _create_draft_name_desc = "Optional name for the draft workspace. Auto-generated when omitted."
         _create_draft_required: list[str] = []
     else:
         _gate_suffix = _draft_suffix
@@ -8074,8 +8031,7 @@ def register_knowledge(
             "without asking first."
         )
         _create_draft_name_desc = (
-            "Name for the draft workspace. "
-            "MUST be provided by the user — ask them before calling this tool."
+            "Name for the draft workspace. MUST be provided by the user — ask them before calling this tool."
         )
         _create_draft_required = ["name"]
 
@@ -8131,7 +8087,9 @@ def register_knowledge(
             description=(
                 "Get the name and link of a draft workspace. "
                 "Call this to know the name of the current or any draft. "
-                "If no draft_id is provided, returns info about the active draft."
+                "If no draft_id is provided, returns info about the active draft. "
+                "with_content: also every container, counts by type, rules and the draft "
+                "fingerprint an approval card must name."
             ),
             input_schema={
                 "type": "object",
@@ -8140,6 +8098,7 @@ def register_knowledge(
                         "type": "string",
                         "description": "Draft ID to look up (optional — defaults to the currently active draft).",
                     },
+                    "with_content": {"type": "boolean", "description": "Read what the draft holds too."},
                 },
                 "required": [],
             },
@@ -8340,8 +8299,7 @@ def register_knowledge(
                 "Search for entities in OpenCTI by keyword. Returns STIX domain objects "
                 "(threat actors, malware, indicators, reports, incidents, etc.) and "
                 "STIX cyber observables (IPs, domains, URLs, hashes, etc.), best match "
-                "first. Use 'types' to filter by entity type."
-                + _ENTITY_LISTING_CUT_NOTE
+                "first. Use 'types' to filter by entity type." + _ENTITY_LISTING_CUT_NOTE
             ),
             input_schema={
                 "type": "object",
@@ -8420,8 +8378,7 @@ def register_knowledge(
             description=(
                 "List STIX domain objects from OpenCTI with optional type filter, search, "
                 "and ordering. Use this to browse threat actors, malware, indicators, "
-                "reports, incidents, campaigns, vulnerabilities, etc."
-                + _ENTITY_LISTING_CUT_NOTE
+                "reports, incidents, campaigns, vulnerabilities, etc." + _ENTITY_LISTING_CUT_NOTE
             ),
             input_schema={
                 "type": "object",
@@ -8484,8 +8441,7 @@ def register_knowledge(
             description=(
                 "List STIX cyber observables from OpenCTI with optional type filter and search. "
                 "Use this to browse IP addresses, domains, URLs, file hashes, etc. "
-                "Optionally create a report from the results."
-                + _ENTITY_LISTING_CUT_NOTE
+                "Optionally create a report from the results." + _ENTITY_LISTING_CUT_NOTE
             ),
             input_schema={
                 "type": "object",
@@ -8601,8 +8557,7 @@ def register_knowledge(
             description=(
                 "Create a STIX core relationship between two entities in OpenCTI. "
                 "The relationship connects a source entity (from) to a target entity (to) "
-                "with a specific relationship type (e.g. 'indicates', 'uses', 'targets')."
-                + _READ_FIELDS_FIRST
+                "with a specific relationship type (e.g. 'indicates', 'uses', 'targets')." + _READ_FIELDS_FIRST
             ),
             input_schema={
                 "type": "object",
@@ -8667,10 +8622,7 @@ def register_knowledge(
                 "properties": {
                     "type": {
                         "type": "string",
-                        "description": (
-                            "Observable type. Supported: "
-                            + ", ".join(sorted(_OBSERVABLE_TYPES.keys()))
-                        ),
+                        "description": ("Observable type. Supported: " + ", ".join(sorted(_OBSERVABLE_TYPES.keys()))),
                     },
                     "value": {
                         "type": "string",
@@ -8703,8 +8655,7 @@ def register_knowledge(
             description=(
                 "Create an analyst note in OpenCTI attached to one or more entities. "
                 "Use this to annotate findings, add context, or record analysis results. "
-                "Markdown is supported in the content field."
-                + _READ_FIELDS_FIRST
+                "Markdown is supported in the content field." + _READ_FIELDS_FIRST
             ),
             input_schema={
                 "type": "object",
@@ -8746,8 +8697,7 @@ def register_knowledge(
             description=(
                 "Update a field on a STIX domain object in OpenCTI. Use this to change "
                 "name, description, confidence, aliases, severity, and other fields. "
-                "The value is always passed as a string or array of strings."
-                + _CUSTOM_FIELD_EDIT_NOTE
+                "The value is always passed as a string or array of strings." + _CUSTOM_FIELD_EDIT_NOTE
             ),
             input_schema={
                 "type": "object",
@@ -8782,8 +8732,7 @@ def register_knowledge(
             name="update_opencti_relationship_field",
             description=(
                 "Update a field on a STIX core relationship in OpenCTI. Use this to "
-                "change description, confidence, start_time, stop_time, etc."
-                + _CUSTOM_FIELD_EDIT_NOTE
+                "change description, confidence, start_time, stop_time, etc." + _CUSTOM_FIELD_EDIT_NOTE
             ),
             input_schema={
                 "type": "object",
@@ -8915,10 +8864,7 @@ def register_knowledge(
                 "properties": {
                     "entity_id": {
                         "type": "string",
-                        "description": (
-                            "OpenCTI ID of the entity, observable, "
-                            "relationship or sighting"
-                        ),
+                        "description": ("OpenCTI ID of the entity, observable, relationship or sighting"),
                     },
                     "label_name": {
                         "type": "string",
@@ -8933,19 +8879,13 @@ def register_knowledge(
         ToolDefinition(
             name="remove_opencti_label",
             priority=2,
-            description=(
-                "Remove a label from an entity, observable, relationship or "
-                "sighting in OpenCTI."
-            ),
+            description=("Remove a label from an entity, observable, relationship or sighting in OpenCTI."),
             input_schema={
                 "type": "object",
                 "properties": {
                     "entity_id": {
                         "type": "string",
-                        "description": (
-                            "OpenCTI ID of the entity, observable, "
-                            "relationship or sighting"
-                        ),
+                        "description": ("OpenCTI ID of the entity, observable, relationship or sighting"),
                     },
                     "label_name": {
                         "type": "string",
@@ -8971,10 +8911,7 @@ def register_knowledge(
                 "properties": {
                     "entity_id": {
                         "type": "string",
-                        "description": (
-                            "OpenCTI ID of the entity, observable, "
-                            "relationship or sighting"
-                        ),
+                        "description": ("OpenCTI ID of the entity, observable, relationship or sighting"),
                     },
                     "marking_definition_id": {
                         "type": "string",
@@ -8990,18 +8927,14 @@ def register_knowledge(
             name="remove_opencti_marking",
             priority=2,
             description=(
-                "Remove a marking definition from an entity, observable, "
-                "relationship or sighting in OpenCTI."
+                "Remove a marking definition from an entity, observable, relationship or sighting in OpenCTI."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "entity_id": {
                         "type": "string",
-                        "description": (
-                            "OpenCTI ID of the entity, observable, "
-                            "relationship or sighting"
-                        ),
+                        "description": ("OpenCTI ID of the entity, observable, relationship or sighting"),
                     },
                     "marking_definition_id": {
                         "type": "string",
@@ -9019,9 +8952,7 @@ def register_knowledge(
             # Names the file tool only on a surface that offers it:
             # the loop and the MCP servers resolve it against their tools.
             description=_container_full_description(False),
-            describe_for_surface=lambda surface: _container_full_description(
-                _offers_file_download(surface)
-            ),
+            describe_for_surface=lambda surface: _container_full_description(_offers_file_download(surface)),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -9159,8 +9090,7 @@ def register_knowledge(
                 "x_opencti_detection=true to flag a detection rule, link observables "
                 "via based_on, attach markings/labels/author, and set "
                 "create_observables=true to also create the corresponding "
-                "observable(s)."
-                + _READ_FIELDS_FIRST
+                "observable(s)." + _READ_FIELDS_FIRST
             ),
             input_schema={
                 "type": "object",
@@ -9295,8 +9225,7 @@ def register_knowledge(
                 "Create a container in OpenCTI: Report, Case-Incident, Case-Rfi "
                 "(Request for Information), Case-Rft (Request for Takedown), or "
                 "Grouping. Containers hold references to other STIX objects. "
-                "Optionally pass object_ids to add entities/relationships at creation."
-                + _READ_FIELDS_FIRST
+                "Optionally pass object_ids to add entities/relationships at creation." + _READ_FIELDS_FIRST
             ),
             input_schema={
                 "type": "object",
@@ -9379,8 +9308,7 @@ def register_knowledge(
                 "Create a STIX domain object (entity) in OpenCTI. Supports: "
                 + ", ".join(sorted(_SDO_MUTATIONS.keys()))
                 + ". Use this for threat actors, malware, campaigns, incidents, "
-                "vulnerabilities, attack patterns, tools, intrusion sets, etc."
-                + _READ_FIELDS_FIRST
+                "vulnerabilities, attack patterns, tools, intrusion sets, etc." + _READ_FIELDS_FIRST
             ),
             input_schema={
                 "type": "object",
@@ -9689,8 +9617,7 @@ def register_knowledge(
                     "no_trigger_import": {
                         "type": "boolean",
                         "description": (
-                            "Skip triggering import connectors for this file "
-                            "(default: true — just attach the file)"
+                            "Skip triggering import connectors for this file (default: true — just attach the file)"
                         ),
                         "default": True,
                     },
@@ -9933,10 +9860,7 @@ def register_knowledge(
                     "types": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": (
-                            "Filter by event types (optional). "
-                            "Values: create, update, delete, merge"
-                        ),
+                        "description": ("Filter by event types (optional). Values: create, update, delete, merge"),
                     },
                 },
                 "required": ["entity_id"],
@@ -9968,9 +9892,7 @@ def register_knowledge(
         ]
     elif not _skip_gate:
         _tools = [
-            dataclasses.replace(t, description=t.description + _gate_suffix)
-            if t.name in _DRAFT_REQUIRED_TOOLS
-            else t
+            dataclasses.replace(t, description=t.description + _gate_suffix) if t.name in _DRAFT_REQUIRED_TOOLS else t
             for t in _tools
         ]
 
@@ -9996,7 +9918,7 @@ def register_knowledge(
                 name="dev_debug_json_wrap",
                 description=(
                     "Wraps the given text into a JSON object with an 'output' attribute. "
-                    "Returns '{\"output\": \"TEXT\"}'. Useful for post-processing."
+                    'Returns \'{"output": "TEXT"}\'. Useful for post-processing.'
                 ),
                 input_schema={
                     "type": "object",

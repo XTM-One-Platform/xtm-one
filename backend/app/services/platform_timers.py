@@ -134,7 +134,9 @@ def parse_due(value: Any, *, now: datetime | None = None) -> datetime:
     """``due_at`` as an aware UTC instant: ISO 8601 with its offset, ahead, within the horizon."""
     text = str(value or "").strip()
     if not text:
-        raise TimerError("due_at is required: an ISO 8601 date and time with its offset, e.g. 2026-11-10T09:00:00+01:00.")
+        raise TimerError(
+            "due_at is required: an ISO 8601 date and time with its offset, e.g. 2026-11-10T09:00:00+01:00."
+        )
     if text[-1] in "Zz":
         text = f"{text[:-1]}+00:00"
     try:
@@ -667,13 +669,17 @@ async def fire_due_timers(*, now: datetime | None = None, limit: int = 200) -> i
     fired = 0
     async with async_session() as db:
         ids = (
-            await db.execute(
-                select(PlatformTimer.id)
-                .where(PlatformTimer.state == TIMER_ARMED, PlatformTimer.due_at <= now)
-                .order_by(PlatformTimer.due_at.asc())
-                .limit(max(int(limit), 1))
+            (
+                await db.execute(
+                    select(PlatformTimer.id)
+                    .where(PlatformTimer.state == TIMER_ARMED, PlatformTimer.due_at <= now)
+                    .order_by(PlatformTimer.due_at.asc())
+                    .limit(max(int(limit), 1))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for timer_id in ids:
             try:
                 timer = (

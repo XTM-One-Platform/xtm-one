@@ -72,9 +72,7 @@ def _pipeline_tool_failed(execution_details: dict) -> bool:
         return False
     traces = execution_details.get("traces")
     return isinstance(traces, list) and any(
-        isinstance(step, dict)
-        and step.get("phase") in _PIPELINE_PHASES
-        and step.get("outcome") == "error"
+        isinstance(step, dict) and step.get("phase") in _PIPELINE_PHASES and step.get("outcome") == "error"
         for step in traces
     )
 

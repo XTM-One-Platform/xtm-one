@@ -116,13 +116,19 @@ def test_a_bad_service_is_refused_with_the_reason(text, message):
 def test_the_chain_puts_dependencies_first_and_refuses_cycles_mixed_images_and_shared_ports():
     specs = checks.load_services(SERVICES)
     assert [s.name for s in checks.service_chain(specs, "lab")] == ["db", "lab"]
-    cyclic = checks.load_services("[service.a]\nargv=['x']\nport=1\ndepends_on=['b']\n[service.b]\nargv=['x']\nport=2\ndepends_on=['a']\n")
+    cyclic = checks.load_services(
+        "[service.a]\nargv=['x']\nport=1\ndepends_on=['b']\n[service.b]\nargv=['x']\nport=2\ndepends_on=['a']\n"
+    )
     with pytest.raises(checks.ChecksError, match="cycle"):
         checks.service_chain(cyclic, "a")
-    mixed = checks.load_services("[service.a]\nargv=['x']\nport=1\nimage='p'\n[service.b]\nargv=['x']\nport=2\nimage='n'\ndepends_on=['a']\n")
+    mixed = checks.load_services(
+        "[service.a]\nargv=['x']\nport=1\nimage='p'\n[service.b]\nargv=['x']\nport=2\nimage='n'\ndepends_on=['a']\n"
+    )
     with pytest.raises(checks.ChecksError, match="same image"):
         checks.service_chain(mixed, "b")
-    shared = checks.load_services("[service.a]\nargv=['x']\nport=1\n[service.b]\nargv=['x']\nport=1\ndepends_on=['a']\n")
+    shared = checks.load_services(
+        "[service.a]\nargv=['x']\nport=1\n[service.b]\nargv=['x']\nport=1\ndepends_on=['a']\n"
+    )
     with pytest.raises(checks.ChecksError, match="different ports"):
         checks.service_chain(shared, "b")
 
@@ -245,7 +251,9 @@ def api(monkeypatch, redis):
 
 def _workspace() -> WorkspaceSession:
     scope = WorkspaceScope(user_id=uuid.UUID(int=7), conversation_id=uuid.uuid4())
-    return WorkspaceSession(scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200))
+    return WorkspaceSession(
+        scope, store=MemoryWorkspaceStore(), limits=Limits(quota_bytes=8 * 1024 * 1024, max_files=200)
+    )
 
 
 async def _no_sleep(_seconds):
@@ -260,7 +268,11 @@ async def _resolved(workspace, service="lab"):
 async def test_a_service_starts_after_its_dependencies_and_answers_a_preview_url(api, redis):
     workspace = _workspace()
     resolved = await _resolved(workspace)
-    assert [s.name for s in resolved.chain] == ["db", "lab"] and resolved.image == "python-dev" and resolved.key == "co:lab"
+    assert (
+        [s.name for s in resolved.chain] == ["db", "lab"]
+        and resolved.image == "python-dev"
+        and resolved.key == "co:lab"
+    )
     outcome = await services.start_service(resolved, workspace=workspace, sandbox_api=api, sleep=_no_sleep)
     assert outcome.ready and outcome.started == ["db", "lab"]
     (container,) = api.containers.values()
@@ -283,11 +295,17 @@ async def test_a_service_starts_after_its_dependencies_and_answers_a_preview_url
 
 async def test_a_running_service_is_answered_again_and_a_dead_one_restarted(api):
     workspace = _workspace()
-    first = await services.start_service(await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep)
-    again = await services.start_service(await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep)
+    first = await services.start_service(
+        await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep
+    )
+    again = await services.start_service(
+        await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep
+    )
     assert again.service_id == first.service_id and "already running" in again.text and len(api.containers) == 1
     await api.containers[first.service_id].kill()
-    third = await services.start_service(await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep)
+    third = await services.start_service(
+        await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep
+    )
     assert third.ready and third.service_id != first.service_id and len(api.containers) == 2
 
 
@@ -305,7 +323,11 @@ async def test_a_service_that_never_answers_is_reported_with_where_to_read_its_l
     (container,) = api.containers.values()
     assert not container.killed
     logs = await services.service_logs(workspace, outcome.service_id, sandbox_api=api)
-    assert "== db (last 200 lines" in logs.text and "db-server listening on 5432" in logs.text and "== lab: no output yet ==" in logs.text
+    assert (
+        "== db (last 200 lines" in logs.text
+        and "db-server listening on 5432" in logs.text
+        and "== lab: no output yet ==" in logs.text
+    )
     stopped = await services.stop_service(workspace, outcome.service_id, sandbox_api=api)
     assert "stopped" in stopped.text and container.killed
     assert "co:lab" not in (await workspace.record(create=False)).kernel_state["services"]
@@ -387,7 +409,9 @@ def test_start_window_left_counts_from_the_recorded_start():
 
 async def test_status_logs_and_stop_find_the_service_by_id(api):
     workspace = _workspace()
-    started = await services.start_service(await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep)
+    started = await services.start_service(
+        await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep
+    )
     status = await services.service_status(workspace, started.service_id, sandbox_api=api)
     assert status.ready and "answering on port 3100" in status.text and started.preview_url in status.text
     assert api.containers[started.service_id].renewed >= 1
@@ -396,7 +420,9 @@ async def test_status_logs_and_stop_find_the_service_by_id(api):
     bad = await services.service_logs(workspace, started.service_id, service="nope", sandbox_api=api)
     assert bad.refused
     missing = await services.service_status(workspace, "sbx-unknown", sandbox_api=api)
-    assert not missing.refused and missing.text == "sbx-unknown: not running (stopped or never started in this workspace)."
+    assert (
+        not missing.refused and missing.text == "sbx-unknown: not running (stopped or never started in this workspace)."
+    )
     await services.stop_service(workspace, started.service_id, sandbox_api=api)
     # The read-back after a stop is a normal state, never an error (#10589).
     after = await services.service_status(workspace, started.service_id, sandbox_api=api)
@@ -672,7 +698,8 @@ def test_the_log_tail_is_bounded():
 
 def test_a_log_pattern_keeps_only_the_matching_lines_and_counts_them():
     text = "\n".join(
-        ["dragonfly banner"] * 50 + ["[lab 40s] seeded 3 organizations", "yarn step", "[lab 41s] not seeded: kb sync 404"]
+        ["dragonfly banner"] * 50
+        + ["[lab 40s] seeded 3 organizations", "yarn step", "[lab 41s] not seeded: kb sync 404"]
     )
     regex = services.compile_log_pattern("seeded|NOT SEEDED", ignore_case=True)
     block = services.log_section("lab", "container svc-lab", text, 200, regex)
@@ -726,8 +753,12 @@ def test_an_invalid_or_oversized_log_pattern_is_refused_with_its_reason():
 
 async def test_service_logs_filters_by_pattern_and_refuses_an_invalid_one(api):
     workspace = _workspace()
-    started = await services.start_service(await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep)
-    hit = await services.service_logs(workspace, started.service_id, service="lab", pattern="listening", sandbox_api=api)
+    started = await services.start_service(
+        await _resolved(workspace), workspace=workspace, sandbox_api=api, sleep=_no_sleep
+    )
+    hit = await services.service_logs(
+        workspace, started.service_id, service="lab", pattern="listening", sandbox_api=api
+    )
     assert "start-lab listening on 3100" in hit.text and "match 'listening'" in hit.text
     bad = await services.service_logs(workspace, started.service_id, pattern="(", sandbox_api=api)
     assert bad.refused and "not a valid regular expression" in bad.text

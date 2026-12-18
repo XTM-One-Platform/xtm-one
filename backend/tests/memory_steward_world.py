@@ -73,7 +73,9 @@ async def world_database():
         yield db, session
 
 
-async def entry(world: World, content: str, *, user: uuid.UUID | None, days_old: float, memory_type="fact") -> uuid.UUID:
+async def entry(
+    world: World, content: str, *, user: uuid.UUID | None, days_old: float, memory_type="fact"
+) -> uuid.UUID:
     async with world.sessions() as session:
         row = AgentMemoryEntry(
             agent_id=world.agent,

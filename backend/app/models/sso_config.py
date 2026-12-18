@@ -19,9 +19,7 @@ from app.core.database import Base
 class SSOConfig(Base):
     __tablename__ = "sso_config"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # ── OpenID Connect ──────────────────────────────────────────────
     oidc_enabled: Mapped[bool] = mapped_column(Boolean, default=False)

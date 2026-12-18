@@ -87,10 +87,18 @@ def test_a_long_key_is_bounded_by_its_digest():
 
 def test_one_modification_seen_by_two_calendars_has_one_key():
     organizer = event_poller.calendar_event_payload(
-        {"id": "AAMk-org", "iCalUId": "040000008200E00074C5B7101A82E008", "lastModifiedDateTime": "2026-10-30T17:27:00Z"}
+        {
+            "id": "AAMk-org",
+            "iCalUId": "040000008200E00074C5B7101A82E008",
+            "lastModifiedDateTime": "2026-10-30T17:27:00Z",
+        }
     )
     attendee = event_poller.calendar_event_payload(
-        {"id": "AAMk-att", "iCalUId": "040000008200E00074C5B7101A82E008", "lastModifiedDateTime": "2026-10-30T17:27:00Z"}
+        {
+            "id": "AAMk-att",
+            "iCalUId": "040000008200E00074C5B7101A82E008",
+            "lastModifiedDateTime": "2026-10-30T17:27:00Z",
+        }
     )
     assert organizer["message_id"] != attendee["message_id"]
     assert dedup.calendar_dedup_key(organizer) == dedup.calendar_dedup_key(attendee)

@@ -68,9 +68,7 @@ def test_the_chat_inline_path_reads_the_same_tables():
     for a Word file."""
     data = _minutes()
 
-    assert extract_attachment_text(data, "minutes.docx", DOCX_MIME) == extract_text_from_file(
-        data, "minutes.docx"
-    )
+    assert extract_attachment_text(data, "minutes.docx", DOCX_MIME) == extract_text_from_file(data, "minutes.docx")
     assert "Deploy the connector" in extract_attachment_text(data, "minutes.docx", DOCX_MIME)
 
 

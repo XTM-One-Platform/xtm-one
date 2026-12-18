@@ -136,9 +136,7 @@ MAX_HTML_EXTERNAL_REFS = 20
 _OOXML_DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _OOXML_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _THEME_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme"
-_MASTER_REL_TYPE = (
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster"
-)
+_MASTER_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster"
 
 #: The colour-scheme slots of an OOXML theme, in the order PowerPoint lists
 #: them. ``dk1`` / ``lt1`` are the text-background pair a light deck is built
@@ -211,9 +209,7 @@ def _read_member(archive: Any, name: str, *, limit: int = MAX_ZIP_MEMBER_BYTES) 
     """
     info = archive.getinfo(name)  # KeyError when absent
     if info.file_size > limit:
-        logger.warning(
-            "Skipping %s: declared %d bytes, over the %d cap", name, info.file_size, limit
-        )
+        logger.warning("Skipping %s: declared %d bytes, over the %d cap", name, info.file_size, limit)
         raise KeyError(name)
     return archive.read(info)
 
@@ -333,36 +329,18 @@ def inspect_pptx_bytes(data: bytes) -> dict:
     with archive:
         names = archive.namelist()
         if "ppt/presentation.xml" not in names:
-            return {
-                "problem": (
-                    "this zip is not a PowerPoint package (no ppt/presentation.xml)"
-                )
-            }
+            return {"problem": ("this zip is not a PowerPoint package (no ppt/presentation.xml)")}
         out: dict[str, Any] = {
-            "slide_count": sum(
-                1 for name in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", name)
-            ),
-            "master_count": sum(
-                1
-                for name in names
-                if re.fullmatch(r"ppt/slideMasters/slideMaster\d+\.xml", name)
-            ),
-            "layout_count": sum(
-                1
-                for name in names
-                if re.fullmatch(r"ppt/slideLayouts/slideLayout\d+\.xml", name)
-            ),
+            "slide_count": sum(1 for name in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", name)),
+            "master_count": sum(1 for name in names if re.fullmatch(r"ppt/slideMasters/slideMaster\d+\.xml", name)),
+            "layout_count": sum(1 for name in names if re.fullmatch(r"ppt/slideLayouts/slideLayout\d+\.xml", name)),
         }
 
         try:
             presentation = ET.fromstring(_read_member(archive, "ppt/presentation.xml"))  # noqa: S314
-            size = presentation.find(
-                "{http://schemas.openxmlformats.org/presentationml/2006/main}sldSz"
-            )
+            size = presentation.find("{http://schemas.openxmlformats.org/presentationml/2006/main}sldSz")
             if size is not None:
-                out["aspect_ratio"] = _aspect_ratio_label(
-                    int(size.get("cx") or 0), int(size.get("cy") or 0)
-                )
+                out["aspect_ratio"] = _aspect_ratio_label(int(size.get("cx") or 0), int(size.get("cy") or 0))
         except (KeyError, ET.ParseError, ValueError):
             logger.debug("PPTX slide size unreadable", exc_info=True)
 
@@ -371,9 +349,7 @@ def inspect_pptx_bytes(data: bytes) -> dict:
         if theme_name:
             try:
                 theme = ET.fromstring(_read_member(archive, theme_name))  # noqa: S314
-                scheme = theme.find(
-                    f"{{{_OOXML_DRAWING_NS}}}themeElements/{{{_OOXML_DRAWING_NS}}}clrScheme"
-                )
+                scheme = theme.find(f"{{{_OOXML_DRAWING_NS}}}themeElements/{{{_OOXML_DRAWING_NS}}}clrScheme")
                 colors: dict[str, str] = {}
                 if scheme is not None:
                     for slot_name in _CLR_SLOTS:
@@ -384,14 +360,10 @@ def inspect_pptx_bytes(data: bytes) -> dict:
                                 colors[slot_name] = value
                 out["colors"] = colors
                 fonts: dict[str, str] = {}
-                font_scheme = theme.find(
-                    f"{{{_OOXML_DRAWING_NS}}}themeElements/{{{_OOXML_DRAWING_NS}}}fontScheme"
-                )
+                font_scheme = theme.find(f"{{{_OOXML_DRAWING_NS}}}themeElements/{{{_OOXML_DRAWING_NS}}}fontScheme")
                 if font_scheme is not None:
                     for role, tag in (("heading", "majorFont"), ("body", "minorFont")):
-                        latin = font_scheme.find(
-                            f"{{{_OOXML_DRAWING_NS}}}{tag}/{{{_OOXML_DRAWING_NS}}}latin"
-                        )
+                        latin = font_scheme.find(f"{{{_OOXML_DRAWING_NS}}}{tag}/{{{_OOXML_DRAWING_NS}}}latin")
                         if latin is not None and latin.get("typeface"):
                             fonts[role] = latin.get("typeface")
                 out["fonts"] = fonts
@@ -473,9 +445,7 @@ _CSS_DECL_RE = re.compile(
 #: A colour literal inside a declaration value: #rgb, #rrggbb, rgb()/rgba(),
 #: hsl()/hsla(). Named colours are deliberately not resolved — a template needs
 #: a value, and "red" is not one.
-_CSS_COLOR_RE = re.compile(
-    r"(#[0-9a-fA-F]{3,8}\b|rgba?\([^)]{1,80}\)|hsla?\([^)]{1,80}\))"
-)
+_CSS_COLOR_RE = re.compile(r"(#[0-9a-fA-F]{3,8}\b|rgba?\([^)]{1,80}\)|hsla?\([^)]{1,80}\))")
 
 #: ``url(...)`` inside CSS — inventoried, never fetched.
 _CSS_URL_RE = re.compile(r"url\(\s*['\"]?([^)'\"]{1,300})", re.IGNORECASE)
@@ -493,10 +463,7 @@ def _heading_selector_re(heading_classes: set[str]) -> re.Pattern[str]:
     tell the display face from the body face, not to implement the cascade.
     """
     alternatives = [r"h[1-3]\b"]
-    alternatives += [
-        r"\." + re.escape(name) + r"(?![\w-])"
-        for name in sorted(heading_classes)[:MAX_HEADING_CLASSES]
-    ]
+    alternatives += [r"\." + re.escape(name) + r"(?![\w-])" for name in sorted(heading_classes)[:MAX_HEADING_CLASSES]]
     return re.compile(r"(^|[\s,>+~])(" + "|".join(alternatives) + ")", re.IGNORECASE)
 
 
@@ -663,9 +630,7 @@ def inspect_html_bytes(data: bytes) -> dict:
         out["description"] = " ".join(str(description.get("content") or "").split())[:300]
 
     styles = "\n".join(tag.get_text() or "" for tag in soup.find_all("style"))
-    inline = "\n".join(
-        str(tag.get("style") or "") for tag in soup.find_all(attrs={"style": True})
-    )
+    inline = "\n".join(str(tag.get("style") or "") for tag in soup.find_all(attrs={"style": True}))
     css = f"{styles}\n{inline}"
 
     # Capped during collection, not after: the declaration loop below is
@@ -676,19 +641,13 @@ def inspect_html_bytes(data: bytes) -> dict:
             out["truncated"] = True
             break
         variables.setdefault(match.group(1), match.group(2).strip())
-    out["variables"] = {
-        name: _expand_css_var(value, variables) for name, value in variables.items()
-    }
+    out["variables"] = {name: _expand_css_var(value, variables) for name, value in variables.items()}
 
     colors: dict[str, int] = {}
     fonts: dict[str, int] = {}
     heading_fonts: dict[str, int] = {}
     heading_selector = _heading_selector_re(
-        {
-            str(name)
-            for tag in soup.find_all(["h1", "h2", "h3"])
-            for name in (tag.get("class") or [])
-        }
+        {str(name) for tag in soup.find_all(["h1", "h2", "h3"]) for name in (tag.get("class") or [])}
     )
     declarations = 0
     for match in _CSS_DECL_RE.finditer(css):
@@ -699,11 +658,7 @@ def inspect_html_bytes(data: bytes) -> dict:
         prop = match.group(1).lower()
         value = _expand_css_var(match.group(2), variables)
         if prop in ("font-family", "font"):
-            stack = (
-                _font_stack(value)
-                if prop == "font-family"
-                else _family_from_font_shorthand(value)
-            )
+            stack = _font_stack(value) if prop == "font-family" else _family_from_font_shorthand(value)
             if stack:
                 fonts[stack] = fonts.get(stack, 0) + 1
                 # The rule's selector is whatever precedes the brace this
@@ -763,7 +718,6 @@ def inspect_html_bytes(data: bytes) -> dict:
 # ---------------------------------------------------------------------------
 # PDF rasterization (runs on the parse executor)
 # ---------------------------------------------------------------------------
-
 
 
 def pdf_page_count(data: bytes) -> int:
@@ -862,7 +816,7 @@ def parse_page_numbers(value: object) -> tuple[list[int] | None, str | None]:
     if value is None or value == "":
         return None, None
     if isinstance(value, bool):
-        return None, "pages must be page numbers, e.g. \"1,4\" or \"2-4\"."
+        return None, 'pages must be page numbers, e.g. "1,4" or "2-4".'
     if isinstance(value, int):
         tokens = [str(value)]
     elif isinstance(value, str):
@@ -870,11 +824,9 @@ def parse_page_numbers(value: object) -> tuple[list[int] | None, str | None]:
     elif isinstance(value, list):
         tokens = []
         for item in value:
-            tokens.extend(
-                token for token in re.split(r"[,\s;]+", str(item).strip()) if token
-            )
+            tokens.extend(token for token in re.split(r"[,\s;]+", str(item).strip()) if token)
     else:
-        return None, "pages must be page numbers, e.g. \"1,4\" or \"2-4\"."
+        return None, 'pages must be page numbers, e.g. "1,4" or "2-4".'
 
     numbers: list[int] = []
 
@@ -937,16 +889,13 @@ def build_document_vision_tools(
     """Build the source-document inspection tools for an agent."""
     del db  # every operation opens its own short-lived session
 
-    async def _load_file(
-        file_context: FileContext | None, file_id: str
-    ) -> tuple[Any, bytes] | ToolResult:
+    async def _load_file(file_context: FileContext | None, file_id: str) -> tuple[Any, bytes] | ToolResult:
         ref = resolve_file_ref(file_context, file_id)
         if ref is None:
             return ToolResult(
                 tool_call_id="",
                 content=(
-                    f"Error: no file '{file_id}' is attached to this conversation. "
-                    f"{list_available_files(file_context)}"
+                    f"Error: no file '{file_id}' is attached to this conversation. {list_available_files(file_context)}"
                 ),
                 is_error=True,
             )
@@ -997,10 +946,7 @@ def build_document_vision_tools(
                 hint = ""
             return ToolResult(
                 tool_call_id="",
-                content=(
-                    f"'{ref.filename}' is {ref.content_type}, and this tool renders "
-                    f"PDF pages only.{hint}"
-                ),
+                content=(f"'{ref.filename}' is {ref.content_type}, and this tool renders PDF pages only.{hint}"),
                 is_error=True,
             )
 
@@ -1184,9 +1130,7 @@ def build_document_vision_tools(
             "",
             "Theme colours:",
         ]
-        lines.extend(
-            f"- {slot}: {colors[slot]}" for slot in _CLR_SLOTS if slot in colors
-        )
+        lines.extend(f"- {slot}: {colors[slot]}" for slot in _CLR_SLOTS if slot in colors)
         if not colors:
             lines.append("- (none readable — the deck carries no theme colour scheme)")
         if ratio_label not in PRESENTATION_ASPECT_RATIOS:
@@ -1203,11 +1147,7 @@ def build_document_vision_tools(
         lines.append("")
         lines.append(
             "Typefaces: "
-            + (
-                ", ".join(f"{role} = {family}" for role, family in fonts.items())
-                if fonts
-                else "(none declared)"
-            )
+            + (", ".join(f"{role} = {family}" for role, family in fonts.items()) if fonts else "(none declared)")
         )
 
         # The mapping an agent would otherwise have to guess. PowerPoint's lt1
@@ -1235,11 +1175,7 @@ def build_document_vision_tools(
                 )
                 if value
             }
-            charts = {
-                f"chart_{index}": colors[f"accent{index}"]
-                for index in range(1, 7)
-                if f"accent{index}" in colors
-            }
+            charts = {f"chart_{index}": colors[f"accent{index}"] for index in range(1, 7) if f"accent{index}" in colors}
             if fonts.get("heading"):
                 light["heading_font"] = dark["heading_font"] = fonts["heading"]
             if fonts.get("body"):
@@ -1307,14 +1243,10 @@ def build_document_vision_tools(
                     "which one is the logo. Bind it with attach_template_asset "
                     "(role 'logo') using its file id:"
                 )
-                lines.extend(
-                    f"- {file_ref.filename}: file_id={file_ref.file_id}"
-                    for file_ref in refs
-                )
+                lines.extend(f"- {file_ref.filename}: file_id={file_ref.file_id}" for file_ref in refs)
             else:
                 lines.append(
-                    "None could be extracted (each must be under "
-                    f"{MAX_EXTRACTED_MEDIA_BYTES // (1024 * 1024)} MB)."
+                    f"None could be extracted (each must be under {MAX_EXTRACTED_MEDIA_BYTES // (1024 * 1024)} MB)."
                 )
         elif media:
             lines.append(
@@ -1323,9 +1255,7 @@ def build_document_vision_tools(
                 "a logo you can bind to a template."
             )
 
-        return ToolResult(
-            tool_call_id="", content="\n".join(lines), files=refs or None
-        )
+        return ToolResult(tool_call_id="", content="\n".join(lines), files=refs or None)
 
     async def _inspect_html_identity(
         file_id: str,
@@ -1390,15 +1320,12 @@ def build_document_vision_tools(
         # stay outside the block. ``colors`` is genuinely a measurement —
         # ``_normalize_color`` is a strict whitelist — and stays outside too.
         if variables:
-            quarantined.append(
-                "css custom properties (the page's own names for its palette):"
-            )
+            quarantined.append("css custom properties (the page's own names for its palette):")
             quarantined.extend(f"  --{key}: {value}" for key, value in variables.items())
         if fonts:
             quarantined.append("font stacks, most used first:")
             quarantined.extend(
-                f"  {item['stack']} ({item['uses']}x)"
-                + (" - used on headings" if item["heading"] else "")
+                f"  {item['stack']} ({item['uses']}x)" + (" - used on headings" if item["heading"] else "")
                 for item in fonts
             )
         if identity.get("title"):
@@ -1407,14 +1334,9 @@ def build_document_vision_tools(
             quarantined.append(f"description: {identity['description']}")
         if headings:
             quarantined.append("outline:")
-            quarantined.extend(
-                f"  {item['level']}: {item['text']}" for item in headings
-            )
+            quarantined.extend(f"  {item['level']}: {item['text']}" for item in headings)
         if refs_out:
-            quarantined.append(
-                f"external references ({identity.get('external_ref_count', 0)} total, "
-                "NOT fetched):"
-            )
+            quarantined.append(f"external references ({identity.get('external_ref_count', 0)} total, NOT fetched):")
             quarantined.extend(f"  {url}" for url in refs_out)
 
         lines = [
@@ -1430,9 +1352,7 @@ def build_document_vision_tools(
         ]
         if colors:
             lines.append("Colours actually declared, most used first:")
-            lines.extend(
-                f"- {item['value']} ({item['uses']}x)" for item in colors
-            )
+            lines.extend(f"- {item['value']} ({item['uses']}x)" for item in colors)
             lines.append("")
         if variables or fonts:
             lines.append(
@@ -1454,8 +1374,7 @@ def build_document_vision_tools(
                     "NOT fetched — ask the user for that CSS, for a screenshot of "
                     "the page, or for the values."
                     if refs_out
-                    else "is not in its markup at all — ask the user for a "
-                    "screenshot or for the values."
+                    else "is not in its markup at all — ask the user for a screenshot or for the values."
                 )
             )
             lines.append("")
@@ -1476,16 +1395,10 @@ def build_document_vision_tools(
         )
         if quarantined:
             lines.append("")
-            lines.append(
-                wrap_untrusted(
-                    "\n".join(quarantined), source=f"uploaded HTML file {ref.filename}"
-                )
-            )
+            lines.append(wrap_untrusted("\n".join(quarantined), source=f"uploaded HTML file {ref.filename}"))
         return ToolResult(tool_call_id="", content="\n".join(lines))
 
-    async def _compare_palette(
-        template_id: str, colors: object = None, **_kw: object
-    ) -> str:
+    async def _compare_palette(template_id: str, colors: object = None, **_kw: object) -> str:
         from sqlalchemy import select
 
         from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
@@ -1514,22 +1427,12 @@ def build_document_vision_tools(
         user_uuid = safe_uuid(user_id)
         try:
             async with _own_session() as db_session:
-                group_ids = (
-                    await get_user_group_ids(db_session, user_uuid)
-                    if user_uuid is not None
-                    else []
-                )
-                query = select(TemplateContainer).where(
-                    caller_visible_filter(TemplateContainer, user_uuid, group_ids)
-                )
-                result = await db_session.execute(
-                    query.where(TemplateContainer.id == target_id)
-                )
+                group_ids = await get_user_group_ids(db_session, user_uuid) if user_uuid is not None else []
+                query = select(TemplateContainer).where(caller_visible_filter(TemplateContainer, user_uuid, group_ids))
+                result = await db_session.execute(query.where(TemplateContainer.id == target_id))
                 container = result.scalar_one_or_none()
         except Exception as exc:
-            logger.error(
-                "compare_palette failed: %s", format_exception_message(exc), exc_info=True
-            )
+            logger.error("compare_palette failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: the template could not be read. Please try again."
         if container is None:
             return (
@@ -1563,10 +1466,7 @@ def build_document_vision_tools(
             compared += 1
             if verdict == "DIFFERENT":
                 findings += 1
-            lines.append(
-                f"- {role}: template `{current}` vs source `{wanted}` — "
-                f"ΔE {distance:.1f} ({verdict})"
-            )
+            lines.append(f"- {role}: template `{current}` vs source `{wanted}` — ΔE {distance:.1f} ({verdict})")
         lines.append("")
         if findings:
             lines.append(
@@ -1619,8 +1519,7 @@ def build_document_vision_tools(
                     "pages": {
                         "type": "string",
                         "description": (
-                            "Which pages, 1-based: \"3\", \"1,4\" or \"2-4\". Omit "
-                            "for the first, middle and last page."
+                            'Which pages, 1-based: "3", "1,4" or "2-4". Omit for the first, middle and last page.'
                         ),
                     },
                 },
@@ -1648,8 +1547,7 @@ def build_document_vision_tools(
                     "file_id": {
                         "type": "string",
                         "description": (
-                            "The file id of the .pptx (a [[FILE:id]] marker or the "
-                            "exact filename also work)."
+                            "The file id of the .pptx (a [[FILE:id]] marker or the exact filename also work)."
                         ),
                     },
                     "extract_media": {
@@ -1692,8 +1590,7 @@ def build_document_vision_tools(
                     "file_id": {
                         "type": "string",
                         "description": (
-                            "The file id of the .html page (a [[FILE:id]] marker "
-                            "or the exact filename also work)."
+                            "The file id of the .html page (a [[FILE:id]] marker or the exact filename also work)."
                         ),
                     },
                 },

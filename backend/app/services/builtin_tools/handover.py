@@ -41,6 +41,7 @@ from app.services.sub_agent_files import (
     task_result_file_ids,
 )
 from app.services.sub_agent_result_text import DEFAULT_WINDOW_CHARS, answer_window
+from app.services.time_after_write import delegated_result_note
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.session_input import prompt_safe_task_text
 
@@ -762,9 +763,7 @@ def build_sub_agent_tools(
 
         def _merge_item(item: object) -> None:
             nonlocal _seq
-            raw = (
-                item.get("raw_configuration", item) if isinstance(item, dict) else item
-            )
+            raw = item.get("raw_configuration", item) if isinstance(item, dict) else item
             if not isinstance(raw, dict):
                 return
             key: str | None = None
@@ -889,7 +888,6 @@ def build_sub_agent_tools(
         if not merged:
             return "No items could be extracted from the provided task results."
 
-
         result_obj: dict = {}
         if extra_json and extra_json.strip():
             with contextlib.suppress(_json.JSONDecodeError, TypeError):
@@ -973,14 +971,12 @@ def build_sub_agent_tools(
         "for research, analysis, or any work that doesn't need an immediate "
         "response. "
     )
-    _agent_id_desc = (
-        "The ID or slug of the agent to delegate to (from the peer agents list)"
-    )
+    _agent_id_desc = "The ID or slug of the agent to delegate to (from the peer agents list)"
     if resolve_owned_target is not None:
         _agent_id_desc += ", or of any agent you own (an agent you created included)"
     if _self_enabled:
         _spawn_desc += (
-            'You can also run a parallel background copy of YOURSELF (agent_id '
+            "You can also run a parallel background copy of YOURSELF (agent_id "
             '"self") to split a genuinely large, independent workload into '
             "batches. Use this sparingly — for a single, normal, or small task, "
             "do the work yourself instead of spawning a sub-agent. "
@@ -1400,9 +1396,13 @@ def _register_task_result_readers(
                     if len(text) > DEFAULT_WINDOW_CHARS
                     else ""
                 )
+                # #6088: times the answer names after the run completed are marked, never relayed as seen.
+                late = delegated_result_note(text, result.get("completed_at"))
+                late_line = f"  {late}\n" if late else ""
                 parts.append(
                     f"{tid[:12]}: completed ({len(text):,} chars{files_note}){run_note}\n"
                     f"{_schema_violation_line(result)}"
+                    f"{late_line}"
                     f"  Preview: {preview}...{paging_note}"
                 )
                 finished_file_ids.extend(file_ids)
@@ -1463,6 +1463,10 @@ def _register_task_result_readers(
         violation = _schema_violation_line(result).strip() if offset <= 0 else ""
         if violation:
             text = f"{violation}\n\n{text}"
+        # #6088: a time later than the run's completion is named under the answer, on every window.
+        late = delegated_result_note(stored, result.get("completed_at"))
+        if late:
+            text = f"{text}\n\n{late}"
         return await _with_result_files(text, _result_file_ids(result))
 
     executor.register("check_task_status", _check_task_status)
@@ -1589,10 +1593,7 @@ def _other_type_reason(type_map: Mapping[str, str] | None, agent_id: str) -> str
     """Why a configured peer of another handover type is no background-task target."""
     h_type = peer_handover_type(type_map, agent_id)
     if h_type is None:
-        return (
-            "it is a mandatory-transfer peer of this agent, routed after the "
-            "answer and never by a tool call"
-        )
+        return "it is a mandatory-transfer peer of this agent, routed after the answer and never by a tool call"
     if h_type != "delegate":
         return (
             f"it is a {h_type} peer of this agent - use {HANDOVER_TOOL_NAMES[h_type]}, "
@@ -1625,15 +1626,16 @@ def consult_refusal(
     h_type = peer_handover_type(type_map, str(peer.id))
     if h_type is None:
         return (
-            f"{base}: it is a mandatory-transfer peer of this agent, routed after the "
-            "answer and never by a tool call."
+            f"{base}: it is a mandatory-transfer peer of this agent, routed after the answer and never by a tool call."
         )
     if h_type in (TOOL_HANDOVER_TYPES if offered is None else offered):
         return (
             f"{base}: it is a {h_type} peer of this agent - use {HANDOVER_TOOL_NAMES[h_type]}, "
             "or change its handover type to consult."
         )
-    return f"{base}: it is a {h_type} peer of this agent, and {HANDOVER_TOOL_NAMES[h_type]} is not offered on this turn."
+    return (
+        f"{base}: it is a {h_type} peer of this agent, and {HANDOVER_TOOL_NAMES[h_type]} is not offered on this turn."
+    )
 
 
 async def owned_consult_target(
@@ -1819,15 +1821,11 @@ async def resolve_owned_delegation_target(agent_id_or_slug: str, *, user_id: str
     if owner is None or not key:
         return None
     by_id = safe_uuid(key)
-    clauses = ([_Agent.id == by_id] if by_id is not None else []) + [
-        func.lower(_Agent.slug) == key.lower()
-    ]
+    clauses = ([_Agent.id == by_id] if by_id is not None else []) + [func.lower(_Agent.slug) == key.lower()]
     try:
         async with async_session() as db:
             for clause in clauses:
-                row = (
-                    await db.execute(select(_Agent).where(clause, _Agent.user_id == owner))
-                ).scalar_one_or_none()
+                row = (await db.execute(select(_Agent).where(clause, _Agent.user_id == owner))).scalar_one_or_none()
                 if row is not None:
                     db.expunge(row)
                     return row
@@ -2042,10 +2040,7 @@ def handover_peers_by_type(
     while a peer of a legacy map is accepted by every offered tool.
     """
     reach = {str(peer.id): peer_tool_types(type_map, str(peer.id), offered) for peer in peers}
-    return {
-        h_type: [peer for peer in peers if h_type in reach[str(peer.id)]]
-        for h_type in TOOL_HANDOVER_TYPES
-    }
+    return {h_type: [peer for peer in peers if h_type in reach[str(peer.id)]] for h_type in TOOL_HANDOVER_TYPES}
 
 
 def handover_tool_types(
@@ -2125,10 +2120,7 @@ def format_handover_context_prompt(handover_context: dict) -> list[str]:
     ho_question = prompt_safe_task_text(handover_context.get("original_question", ""))
 
     if ho_type == "consult":
-        ctx_line = (
-            f"\nConsulted by {ho_source} — answer the question, "
-            f"your response goes back to that agent."
-        )
+        ctx_line = f"\nConsulted by {ho_source} — answer the question, your response goes back to that agent."
     elif ho_type == "sub_agent_task":
         ctx_line = (
             "\nYou are running as a delegated background task — complete "
@@ -2259,9 +2251,7 @@ def extract_visited_agents(
         # ``transfer_chain`` instead of masking it.
         ctx_chain = normalize_visited_agents(handover_context.get("visited_agents"))
         if not ctx_chain:
-            ctx_chain = normalize_visited_agents(
-                handover_context.get("transfer_chain")
-            )
+            ctx_chain = normalize_visited_agents(handover_context.get("transfer_chain"))
         return ctx_chain
     return []
 
@@ -2293,9 +2283,7 @@ def handover_cycle_error(
     if str(target_agent_id) not in chain:
         return None
     names = agent_names or {}
-    target_label = target_name or names.get(
-        str(target_agent_id), str(target_agent_id)
-    )
+    target_label = target_name or names.get(str(target_agent_id), str(target_agent_id))
     chain_labels = " -> ".join(names.get(a, a) for a in chain)
     return (
         f"Handover rejected: agent {target_label} is already in this "

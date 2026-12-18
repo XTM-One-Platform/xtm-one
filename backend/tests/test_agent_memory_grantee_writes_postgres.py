@@ -97,12 +97,15 @@ async def test_a_manager_changes_the_memory(route: str, caller: str) -> None:
 
         await _call(route, world, acting, entry_id)
 
-        assert await _contents(world) == {
-            "clear": [],
-            "maintain": ["Runs every morning at 8"],
-            "update": ["Rewritten"],
-            "delete": [],
-        }[route]
+        assert (
+            await _contents(world)
+            == {
+                "clear": [],
+                "maintain": ["Runs every morning at 8"],
+                "update": ["Rewritten"],
+                "delete": [],
+            }[route]
+        )
 
 
 @pytest.mark.parametrize(

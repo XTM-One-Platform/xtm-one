@@ -38,7 +38,9 @@ async def _session(prefix: str) -> AsyncIterator[AsyncSession]:
 
 
 async def _fleet(session: AsyncSession, slug: str) -> tuple[Fleet, Agent, Agent]:
-    owner = User(id=uuid.uuid4(), email=f"{slug}-{uuid.uuid4().hex[:8]}@test.local", full_name=slug, hashed_password="x")
+    owner = User(
+        id=uuid.uuid4(), email=f"{slug}-{uuid.uuid4().hex[:8]}@test.local", full_name=slug, hashed_password="x"
+    )
     session.add(owner)
     await session.flush()
     lead = Agent(id=uuid.uuid4(), name=f"{slug} lead", user_id=owner.id)

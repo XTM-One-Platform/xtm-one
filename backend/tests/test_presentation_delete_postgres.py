@@ -72,7 +72,9 @@ async def _tool(user: User, name: str, **arguments):
 
 
 async def _rows(db, model, deck_id) -> int:
-    return (await db.execute(select(func.count()).select_from(model).where(model.presentation_id == deck_id))).scalar_one()
+    return (
+        await db.execute(select(func.count()).select_from(model).where(model.presentation_id == deck_id))
+    ).scalar_one()
 
 
 async def test_the_assistant_deletes_the_copy_it_made_and_nothing_else() -> None:

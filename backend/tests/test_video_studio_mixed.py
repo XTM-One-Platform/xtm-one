@@ -223,7 +223,13 @@ def test_accent_words_are_the_balanced_asterisks_and_a_lone_one_is_text(tmp_path
     assert words["loose"] == [["5*", []], ["rated,", []], ["4*", []], ["loved", ["hl"]]]
     assert words["plain"][-1] == ["threats", ["hl"]]
     # A line break the author typed breaks the line, and the accent starts on the new one.
-    assert words["two lines"] == [["Uncover", []], ["threats.", []], ["\n", []], ["Take", ["mark"]], ["action.", ["mark"]]]
+    assert words["two lines"] == [
+        ["Uncover", []],
+        ["threats.", []],
+        ["\n", []],
+        ["Take", ["mark"]],
+        ["action.", ["mark"]],
+    ]
 
 
 # ── AI shots never break a video ──────────────────────────────────────────
@@ -371,7 +377,10 @@ def test_a_failed_shot_is_generated_again_in_place(monkeypatch):
         asyncio.run(clips.restart_clip(_Session(), _user(), _clip(JOB_RUNNING)))
     # Each attempt is a paid generation: the retries of one prompt and start frame stop at a cap.
     spent = _clip(JOB_FAILED, params={"duration_seconds": 8, "attempt": clips.MAX_RETRIES})
-    spent.params[clips.REGENERATIONS] = {"key": clips.regeneration_key(spent.prompt, spent.params), "count": clips.MAX_RETRIES}
+    spent.params[clips.REGENERATIONS] = {
+        "key": clips.regeneration_key(spent.prompt, spent.params),
+        "count": clips.MAX_RETRIES,
+    }
     with pytest.raises(clips.ClipError, match=f"generated again {clips.MAX_RETRIES} times from the same prompt"):
         asyncio.run(clips.restart_clip(_Session(), _user(), spent))
 
@@ -775,7 +784,9 @@ def test_the_settings_answer_the_built_in_skills_and_refuse_a_skill_the_assistan
 
     monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", unset)
     # Never configured: the built-ins are named by slug, a constant - no query for them.
-    answer = asyncio.run(settings_api.get_general_assistant_config(user=SimpleNamespace(id=uuid.uuid4()), db=_OneRow(None)))
+    answer = asyncio.run(
+        settings_api.get_general_assistant_config(user=SimpleNamespace(id=uuid.uuid4()), db=_OneRow(None))
+    )
     assert answer.default_skill_slugs == list(general_assistant_skills.GENERAL_ASSISTANT_SKILL_SLUGS)
 
     refused_id, allowed_id = str(uuid.uuid4()), str(uuid.uuid4())

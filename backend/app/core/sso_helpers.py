@@ -52,7 +52,10 @@ def _oidc_secret(ciphertext: str | None, label: str) -> str | None:
     try:
         return decrypt_value(ciphertext)
     except SecretReferenceError:
-        logger.warning("The stored OIDC %s is a vault reference, which this field does not read: OIDC sign-in is off until it is replaced", label)
+        logger.warning(
+            "The stored OIDC %s is a vault reference, which this field does not read: OIDC sign-in is off until it is replaced",
+            label,
+        )
         return None
 
 
@@ -227,9 +230,7 @@ async def license_end_notice(db: AsyncSession) -> LicenseEndNotice | None:
         return None
     row = (await db.execute(select(SSOConfig).limit(1))).scalar_one_or_none()
     sso = row is not None and _stores_sso(row)
-    scim = (
-        await db.execute(select(ScimToken.id).where(ScimToken.revoked_at.is_(None)).limit(1))
-    ).first() is not None
+    scim = (await db.execute(select(ScimToken.id).where(ScimToken.revoked_at.is_(None)).limit(1))).first() is not None
     if not (sso or scim):
         return None
     return LicenseEndNotice(ends_at=ends_at, sso=sso, scim=scim)

@@ -372,7 +372,10 @@ async def run_take(take_id: str, *, cancel_event: asyncio.Event | None = None, l
             recorded = (captured.get("pixel_ratio") or {}).get("recorded")
             if recorded is not None and recorded != script.pixel_ratio:
                 # Recorded at the ratio the worker sustains: its script says the ratio its frames have.
-                take.script = {**(take.script or {}), "pixel_ratio": int(recorded) if float(recorded).is_integer() else recorded}
+                take.script = {
+                    **(take.script or {}),
+                    "pixel_ratio": int(recorded) if float(recorded).is_integer() else recorded,
+                }
             if played.viewport != script.viewport or played.fps != script.fps:
                 # Its fps_fallback's window or rate: every reader of its size or its pace quotes its script.
                 take.script = {**(take.script or {}), "viewport": played.viewport.model_dump(), "fps": played.fps}
@@ -902,7 +905,9 @@ async def _kept_take(
 
     async def encoding(done: int, total: int) -> None:
         share = done / total
-        await progress(84 + int(8 * share), f"Encoding the recording ({round(share * 100)} %, {done:,} of {total:,} frames)")
+        await progress(
+            84 + int(8 * share), f"Encoding the recording ({round(share * 100)} %, {done:,} of {total:,} frames)"
+        )
 
     # Captured in real time at the worker's priority; its encode takes the CPU a whole render leaves.
     await encoder.frames_to_mezzanine(
@@ -934,7 +939,9 @@ async def _kept_take(
     video = await assets.store_path(
         mezzanine, filename=f"{base}.mp4", user_id=user_id, source=assets.SOURCE_TAKE, content_type="video/mp4"
     )
-    poster = await assets.store_path(poster_path, filename=f"{base}-poster.jpg", user_id=user_id, source=assets.SOURCE_TAKE)
+    poster = await assets.store_path(
+        poster_path, filename=f"{base}-poster.jpg", user_id=user_id, source=assets.SOURCE_TAKE
+    )
     sheet = None
     if Path(sheet_path).exists():
         sheet = await assets.store_path(
@@ -1107,7 +1114,12 @@ async def run_repair(take_id: str, *, cancel_event: asyncio.Event | None = None)
             frames = take_repair.drop_faults(unpacked.frames, faults)
             events, alone = unpacked.events, unpacked.alone
             painted, recorded, cursor = unpacked.painted, unpacked.capture, unpacked.cursor
-            duration, pixel_ratio, viewport, fps = unpacked.duration, unpacked.pixel_ratio, unpacked.viewport, unpacked.fps
+            duration, pixel_ratio, viewport, fps = (
+                unpacked.duration,
+                unpacked.pixel_ratio,
+                unpacked.viewport,
+                unpacked.fps,
+            )
         else:
             mp4 = str(Path(workdir) / "source.mp4")
             if await assets.download_file(source.file_id, mp4) is None:
@@ -1361,7 +1373,10 @@ async def _camera_measured(clip_id: str, path: str, record: Any, params: dict) -
     """
     from app.services.video_studio import content_drift, frame_qc, stabilise
 
-    held = params.get(frame_qc.MAX_CAMERA_MOTION) is not None or content_drift.kept_camera(params) == content_drift.CAMERA_LOCKED
+    held = (
+        params.get(frame_qc.MAX_CAMERA_MOTION) is not None
+        or content_drift.kept_camera(params) == content_drift.CAMERA_LOCKED
+    )
     try:
         motion, _why = await stabilise.camera_of(path, record if isinstance(record, dict) else None, measure=held)
     except Exception as exc:  # advisory, like the frames
@@ -1474,9 +1489,13 @@ async def _logos_composited(
         try:
             start = await clips.start_frame(params, workdir, user_id=user_id, conversation_id=conversation_id)
         except Exception as exc:  # the prompt path still named the logo: it stays named only
-            return logos.Composited(0, [], [f"The logo was named in the prompt only: its start frame could not be read ({exc})."])
+            return logos.Composited(
+                0, [], [f"The logo was named in the prompt only: its start frame could not be read ({exc})."]
+            )
     if start is None:
-        return logos.Composited(0, [], ["The logo was named in the prompt only: the shot has no start frame to find it in."])
+        return logos.Composited(
+            0, [], ["The logo was named in the prompt only: the shot has no start frame to find it in."]
+        )
     pictures = []
     for index, item in enumerate(asked):
         picture = await _ingredient_picture(item.file_id, item.name, workdir, f"logo-{index}")
@@ -1513,7 +1532,9 @@ async def _tracked_items(asked: list, workdir: str) -> list:
     items = []
     for index, item in enumerate(asked):
         picture = await _ingredient_picture(item.file_id, item.name, workdir, f"logo-{index}")
-        subject = await _ingredient_picture(item.subject.file_id, f"the subject of {item.name}", workdir, f"subject-{index}")
+        subject = await _ingredient_picture(
+            item.subject.file_id, f"the subject of {item.name}", workdir, f"subject-{index}"
+        )
         items.append(tracked_logos.TrackedLogo(picture, item.name, tracked_logos.Subject(subject, item.subject.label)))
     return items
 
@@ -1560,7 +1581,9 @@ async def _record_logo_check(composited: Any, params: dict, *, base: str, user_i
         return
     record = dict(composited.check)
     if record.get("integration") is not None:
-        record["integration"] = await _integration_kept(composited.integration, record["integration"], base=base, user_id=user_id)
+        record["integration"] = await _integration_kept(
+            composited.integration, record["integration"], base=base, user_id=user_id
+        )
     shown = composited.duplicate.frame_jpeg if composited.duplicate is not None else None
     if shown:
         try:
@@ -1788,7 +1811,9 @@ async def _fall_back(clip_id: str, params: dict, reason: str, *, made: dict, lab
             return None
         if not clip.stage:
             # A provider that cools says why the shot waits instead (``provider_cooling.hold``).
-            clip.stage = f"Generating again with {following['model']}: the take of {tried[-1]['model']} failed its checks"[:200]
+            clip.stage = (
+                f"Generating again with {following['model']}: the take of {tried[-1]['model']} failed its checks"[:200]
+            )
         await db.commit()
     await jobs.wake()
     return JobOutcome("done")
@@ -1912,10 +1937,14 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
         )
         # The ingredients named, a screen asked flat, a screen insert's rectangle kept clear, the
         # terms the last takes kept drawing against the negative prompt asked in the prompt itself.
-        request.prompt, request.negative_prompt = clips.provider_prompts(params, request.prompt, request.negative_prompt)
+        request.prompt, request.negative_prompt = clips.provider_prompts(
+            params, request.prompt, request.negative_prompt
+        )
         request.guidance = clips.insisted_guidance(params, provider, model)
         direction = clips.directed(params) or {}
-        screen = screens.ScreenSpec.from_params(params[clips.SCREEN]) if isinstance(params.get(clips.SCREEN), dict) else None
+        screen = (
+            screens.ScreenSpec.from_params(params[clips.SCREEN]) if isinstance(params.get(clips.SCREEN), dict) else None
+        )
 
     async def ended(status: str, reason: str, **outcome: object) -> JobOutcome:
         """The attempt ends without a new take: failed, or ready on the take it kept (``clips.end_attempt``)."""
@@ -1963,7 +1992,9 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
         now = _now()
         wait = provider_waits.next_wait(provider_waits.tries(params) + 1, exc.retry_after, clip_id)
         until = now + timedelta(seconds=wait)
-        params[provider_waits.KEY] = provider_waits.waited(params, reason=str(exc), label=label, model=request.model, until=until, now=now)
+        params[provider_waits.KEY] = provider_waits.waited(
+            params, reason=str(exc), label=label, model=request.model, until=until, now=now
+        )
         await jobs.mark(
             "clip",
             clip_id,
@@ -2242,7 +2273,9 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
             # The still's words, where the model redraws them: drawn back before any check reads the take.
             await jobs.mark("clip", clip_id, stage="Keeping the start picture's regions")
             try:
-                still = first or await clips.start_frame(params, workdir, user_id=user_id, conversation_id=conversation_id)
+                still = first or await clips.start_frame(
+                    params, workdir, user_id=user_id, conversation_id=conversation_id
+                )
                 if still is None:
                     raise clips.ClipError("The shot has no start picture to keep regions from.")
                 first = still
@@ -2311,7 +2344,9 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
             except clips.ClipError as exc:
                 return await failed(str(exc), progress=100, stage=None, provider_eta_at=None, **made_media)
             except tracked_logos.IngredientLostError as exc:
-                reason = await _lost_logo_reason(exc, params, base=base, user_id=user_id, what="the logo's subject or surface")
+                reason = await _lost_logo_reason(
+                    exc, params, base=base, user_id=user_id, what="the logo's subject or surface"
+                )
                 return await take_failed(reason, made_media)
             # The detector giving no answer, or any other error, goes to the job's retry, which resumes from the
             # take stored: a take is never kept without the logo because drawing it failed once.
@@ -2341,7 +2376,9 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
                 result = await stabilise.stabilise(path, steadied, keep=[shown] if shown else None)
             except Exception as exc:  # advisory, like the frames: the take is then judged as the model made it
                 logger.warning("Video clip %s was not stabilised: %s", clip_id, format_exception_message(exc))
-                result = stabilise.Stabilised(False, reason=f"its frames could not be read ({format_exception_message(exc)[:160]})")
+                result = stabilise.Stabilised(
+                    False, reason=f"its frames could not be read ({format_exception_message(exc)[:160]})"
+                )
             record = result.as_params()
             if result.applied:
                 unstabilised = made_media["file_id"]
@@ -2403,7 +2440,8 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
                 steadied = (qc.get(frame_qc.STABILISATION) or {}) if qc else {}
                 change = frame_qc.frame_change(qc) if frame_qc.CAMERA_MOTION in qc else None
                 return await take_failed(
-                    frame_qc.motion_reason(motion, float(tolerance), change=change) + frame_qc.stabilised_clause(steadied),
+                    frame_qc.motion_reason(motion, float(tolerance), change=change)
+                    + frame_qc.stabilised_clause(steadied),
                     made_media,
                 )
             else:
@@ -2483,7 +2521,15 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
                         "drawn_file_id",
                     )
                     qc = await _keep_frames(
-                        clip_id, path, info.duration, workdir, picture, user_id=user_id, base=base, params=params, label=shot_label
+                        clip_id,
+                        path,
+                        info.duration,
+                        workdir,
+                        picture,
+                        user_id=user_id,
+                        base=base,
+                        params=params,
+                        label=shot_label,
                     )
                     await jobs.mark("clip", clip_id, stage="Checking the text of the shot again")
                     verdict = await text_drift.check(
@@ -2491,7 +2537,9 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
                     )
                     read_match(verdict, qc)
                     if verdict.failed:
-                        return await text_failure(verdict, " This is after its lettering was drawn back from the start picture.")
+                        return await text_failure(
+                            verdict, " This is after its lettering was drawn back from the start picture."
+                        )
                 if verdict.failed:
                     # The video stays on the row: the person can see it, and generating it again replaces it.
                     return await text_failure(verdict)
@@ -2564,12 +2612,22 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
                     reason = f"{content.reason(accept_minor=accept_minor)} The stray screens were not cleaned: {exc}."
                     return await failed(reason, progress=100, stage=None, provider_eta_at=None, **made_media)
                 except stray_screens.CleanupError as exc:
-                    return await drift_failed(f"{content.reason(accept_minor=accept_minor)} The stray screens were not cleaned: {exc}.")
+                    return await drift_failed(
+                        f"{content.reason(accept_minor=accept_minor)} The stray screens were not cleaned: {exc}."
+                    )
                 params[stray_screens.KEY] = {**cleanup, "cleaned": done.at_read_frames}
                 await swap_take("cleaned", done.notes, stray_screens.KEY, "cleaned_file_id")
                 cleaned = done.at_read_frames
                 await _keep_frames(
-                    clip_id, path, info.duration, workdir, picture, user_id=user_id, base=base, params=params, label=shot_label
+                    clip_id,
+                    path,
+                    info.duration,
+                    workdir,
+                    picture,
+                    user_id=user_id,
+                    base=base,
+                    params=params,
+                    label=shot_label,
                 )
                 # Read again: what is left on a cleaned screen is what the author chose; anything else still fails.
                 await jobs.mark("clip", clip_id, stage="Checking the cleaned shot against its prompt")
@@ -2663,7 +2721,13 @@ async def run_clip(clip_id: str, *, cancel_event: asyncio.Event | None = None) -
 
 #: Seconds over which a composition's progress estimate climbs (one request, no progress of its own).
 _MUSIC_PACE_SECONDS = 45.0
-_MUSIC_SUFFIXES = {"audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/flac": ".flac"}
+_MUSIC_SUFFIXES = {
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/flac": ".flac",
+}
 
 
 async def _extended(provider: Any, request: Any, take: dict, workdir: Path) -> tuple[str, Any]:
@@ -2833,7 +2897,11 @@ async def run_music(music_id: str, *, cancel_event: asyncio.Event | None = None)
             return JobOutcome("done")
         base = _slug(request.prompt[:60])
         stored = await assets.store_path(
-            path, filename=f"{base}{suffix if suffix != '.audio' else '.mp3'}", user_id=user_id, source=assets.SOURCE_MUSIC, content_type=mime
+            path,
+            filename=f"{base}{suffix if suffix != '.audio' else '.mp3'}",
+            user_id=user_id,
+            source=assets.SOURCE_MUSIC,
+            content_type=mime,
         )
         if params.pop(music.EXTENDED_FROM, None) is not None:
             # The extended take holds the kept take's head: the kept take's own file goes now.

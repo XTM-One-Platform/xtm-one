@@ -44,9 +44,7 @@ class TestBackfillShape:
         # what it meant on the day it ran: importing the constant would let a
         # later edit change what THIS revision did to a database it already
         # touched. The same reasoning governs ``a2a2intmodel1``'s predicate.
-        m = re.search(
-            r"_INBOUND_PROVIDERS_AT_THIS_REVISION\s*=\s*\(([^)]*)\)", source
-        )
+        m = re.search(r"_INBOUND_PROVIDERS_AT_THIS_REVISION\s*=\s*\(([^)]*)\)", source)
         assert m, "the provider list must stay a literal in the revision"
         assert "oauth_a2a" in m.group(1)
         assert "entra_a2a" in m.group(1)
@@ -81,9 +79,7 @@ class TestBackfillShape:
         # references the target it was sent to.
         for table in ("_DELEGATIONS", "_TARGETS", "_SETTINGS"):
             assert f"op.drop_table({table})" in source
-        assert source.index("op.drop_table(_DELEGATIONS)") < source.index(
-            "op.drop_table(_TARGETS)"
-        )
+        assert source.index("op.drop_table(_DELEGATIONS)") < source.index("op.drop_table(_TARGETS)")
 
 
 class TestRevisionChain:
@@ -130,7 +126,7 @@ class TestRevisionChain:
         # a2a1srv0001 and a2a2intmodel1 are merged history and must never be
         # edited; new work chains on top of whatever the head is.
         assert 'revision: str = "a2a3outbound1"' in source
-        assert 'down_revision' in source
+        assert "down_revision" in source
 
     def test_the_settings_row_carries_direction_and_nothing_per_card(self, source):
         """Per-card state lives on the targets table, direction on settings.
@@ -211,9 +207,7 @@ class TestItRunsOnAnExistingInstall:
 
             async with sm() as session:
                 rows = (await session.execute(select(A2AIntegrationSettings))).scalars().all()
-                assert [(r.integration_id, r.direction) for r in rows] == [
-                    (legacy_id, DIRECTION_INBOUND)
-                ]
+                assert [(r.integration_id, r.direction) for r in rows] == [(legacy_id, DIRECTION_INBOUND)]
 
             # Idempotent: a re-run stamps nothing twice.
             async with engine.begin() as conn:

@@ -45,9 +45,7 @@ BANNED_RICH_TEXT_TAGS: tuple[str, ...] = (
     "svg",
 )
 
-_BANNED_TAG_RE = re.compile(
-    r"<\s*/?\s*(" + "|".join(BANNED_RICH_TEXT_TAGS) + r")\b", re.IGNORECASE
-)
+_BANNED_TAG_RE = re.compile(r"<\s*/?\s*(" + "|".join(BANNED_RICH_TEXT_TAGS) + r")\b", re.IGNORECASE)
 #: ``on…=`` event handlers, plus the attributes that can smuggle a document in.
 _BANNED_ATTR_RE = re.compile(
     r"(?:\son[a-z]+\s*=)|(?:\bsrcdoc\s*=)|(?:javascript\s*:)|(?:data\s*:\s*text/html)",

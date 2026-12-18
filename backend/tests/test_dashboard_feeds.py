@@ -57,7 +57,10 @@ def test_each_mode_says_when_the_server_reads_it_again():
     assert dashboard_refresh._next_due(schedule, now) == datetime(2026, 11, 24, 7, 0, tzinfo=UTC)
     assert dashboard_refresh._next_due(event, now) == dashboard_refresh.NEVER
     assert dashboard_refresh.trigger_of(event) == f"integration:issues.opened:{KB}"
-    assert dashboard_refresh.trigger_of({"options": {"refreshMode": "event", "on": {"platformEvent": "run.completed"}}}) == "platform:run.completed"
+    assert (
+        dashboard_refresh.trigger_of({"options": {"refreshMode": "event", "on": {"platformEvent": "run.completed"}}})
+        == "platform:run.completed"
+    )
     assert dashboard_refresh.trigger_of(server) is None
 
 
@@ -69,7 +72,9 @@ async def test_an_integration_event_marks_the_sources_read_on_it(monkeypatch, da
         return 1
 
     monkeypatch.setattr(dashboard_refresh, "mark_event", _mark)
-    await dashboard_refresh.hear_integration_event({"type": "integration_event", "event": "issues.opened", "integration_id": KB})
+    await dashboard_refresh.hear_integration_event(
+        {"type": "integration_event", "event": "issues.opened", "integration_id": KB}
+    )
     await dashboard_refresh.hear_integration_event({"type": "webhook", "event_key": "push"})
     await dashboard_refresh.hear_integration_event({"type": "webhook"})
     assert marked == [["integration:issues.opened:*", f"integration:issues.opened:{KB}"], ["integration:push:*"]]
@@ -96,7 +101,9 @@ def test_an_assignment_s_trend_is_the_figure_of_each_run():
         })  # fmt: skip
 
 
-async def test_a_feed_is_an_assignment_made_by_the_agent_builder_and_a_widget_reading_it(monkeypatch, dashboard_studio_enabled):
+async def test_a_feed_is_an_assignment_made_by_the_agent_builder_and_a_widget_reading_it(
+    monkeypatch, dashboard_studio_enabled
+):
     from contextlib import asynccontextmanager
 
     import app.core.database as database

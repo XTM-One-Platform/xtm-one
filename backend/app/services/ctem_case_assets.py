@@ -322,9 +322,7 @@ async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
     except Exception:  # a read is served whatever the inventory answers
         logger.info("CTEM case asset owners unavailable", exc_info=True)
         return
-    people = {
-        str(asset_id): (str(owner or "").strip(), str(user or "").strip()) for asset_id, _o, owner, user in found
-    }
+    people = {str(asset_id): (str(owner or "").strip(), str(user or "").strip()) for asset_id, _o, owner, user in found}
     identities: dict[str, dict[str, Any]] = {}
     orgs = {org for _a, org, _o, _u in found if org is not None}
     names = [t for pair in people.values() for t in pair if t]
@@ -474,6 +472,24 @@ async def resolve_named_rows(
         row["source_ids"] = [dict(p) for p in hit.get("source_ids") or ()]
 
 
+async def resolve_case_rows(db: AsyncSession, case: Any, rows: Iterable[Any] | None) -> None:
+    """Resolve a case read's asset *rows* in place, the steps ``get_ctem_case`` runs (#2448, #2492, #5987).
+
+    Each attached host's module ids, then the issue-named rows to their inventory asset, a name two
+    inventory assets carry by the source device id a member signal carries. The validation gate's
+    target guard (``ctem_validation_targets``, #6172) resolves the case's rows with it, so it holds
+    the set the case page and ``validation_scopes`` count.
+    """
+    listed = [r for r in rows or () if isinstance(r, dict)]
+    await enrich_source_ids(db, listed)
+    await resolve_named_rows(
+        db,
+        getattr(case, "organization_id", None),
+        listed,
+        device_ids=await case_device_ids(db, getattr(case, "id", None)),
+    )
+
+
 def mark_inventory_rows(rows: Iterable[Any] | None) -> None:
     """Set ``in_inventory`` on affected-asset *rows* from the asset itself, not the product read (#4039, pure).
 
@@ -613,9 +629,7 @@ async def inventory_names(
     return out
 
 
-def fold_names(
-    names: Iterable[str], resolved: Mapping[str, tuple[str, str]]
-) -> tuple[list[str], dict[str, list[str]]]:
+def fold_names(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) -> tuple[list[str], dict[str, list[str]]]:
     """*names* with one entry per inventory asset, and the other names of each (#4295, pure).
 
     A name *resolved* maps to an inventory asset is replaced by that asset's name, the first time

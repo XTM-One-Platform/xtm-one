@@ -197,9 +197,7 @@ def test_a_non_ascii_pkce_verifier_never_passes_the_exchange(oauth_client, monke
         }
 
     monkeypatch.setattr(mcp_oauth, "_consume_auth_code", _code)
-    body = json.dumps(
-        {"grant_type": "authorization_code", "code": "k", "code_verifier": "\xe9" * 43, "client_id": "c"}
-    )
+    body = json.dumps({"grant_type": "authorization_code", "code": "k", "code_verifier": "\xe9" * 43, "client_id": "c"})
     resp = _post_json(oauth_client, "/mcp/oauth/token", body)
     assert (resp.status_code, resp.json()["error"]) == (400, "invalid_grant")
 
@@ -317,9 +315,7 @@ def test_mfa_verify_answers_a_lone_surrogate_challenge_with_401(auth_app):
 
 
 def test_a_reset_to_a_password_bcrypt_cannot_store_is_a_400(auth_app):
-    resp = _client(auth_app).post(
-        "/api/v1/auth/reset-password", json={"token": "t", "new_password": "aA1" * 25}
-    )
+    resp = _client(auth_app).post("/api/v1/auth/reset-password", json={"token": "t", "new_password": "aA1" * 25})
     assert resp.status_code == 400
 
 
@@ -398,17 +394,16 @@ def test_the_revocation_endpoint_never_raises_on_a_crafted_body(oauth_client, ra
 @pytest.mark.parametrize("secret", ["x" * 200, "\xe9" * 60, SURROGATE, 12345, None])
 async def test_a_crafted_client_secret_authenticates_no_client(secret):
     client = SimpleNamespace(client_secret_hash=RIGHT_HASH, grant_types=["client_credentials"])
-    result = await mcp_oauth.authenticate_client(
-        _OneClient(client), "client", secret, grant_type="client_credentials"
-    )
+    result = await mcp_oauth.authenticate_client(_OneClient(client), "client", secret, grant_type="client_credentials")
     assert result is None
 
 
 async def test_the_right_client_secret_still_authenticates():
     client = SimpleNamespace(client_secret_hash=RIGHT_HASH, grant_types=["client_credentials"])
-    assert await mcp_oauth.authenticate_client(
-        _OneClient(client), "client", RIGHT, grant_type="client_credentials"
-    ) is client
+    assert (
+        await mcp_oauth.authenticate_client(_OneClient(client), "client", RIGHT, grant_type="client_credentials")
+        is client
+    )
 
 
 # -- bcrypt-checked keys: /mcp/global, fcp- API keys, runner keys ---------------
@@ -443,9 +438,7 @@ async def test_the_global_mcp_endpoint_answers_a_crafted_key_with_401(monkeypatc
     monkeypatch.setattr(mcp_endpoint, "try_oauth_token", _no_oauth)
     monkeypatch.setattr(ps_helpers, "get_platform_settings", _settings)
     with pytest.raises(HTTPException) as exc_info:
-        await mcp_endpoint._authenticate_global_endpoint(
-            request=_bearer_request("/mcp/global", credential), db=None
-        )
+        await mcp_endpoint._authenticate_global_endpoint(request=_bearer_request("/mcp/global", credential), db=None)
     assert exc_info.value.status_code == 401
 
 

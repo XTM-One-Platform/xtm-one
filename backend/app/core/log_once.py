@@ -51,8 +51,7 @@ _REDIS_TIMEOUT_SECONDS = 2.0
 _MAX_TRACKED_KEYS = 4096
 
 _RELEASE_IF_OWNER_LUA = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] then "
-    "return redis.call('del', KEYS[1]) else return 0 end"
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 )
 
 #: Where the claims are made; ``None`` decides in this process alone.
@@ -134,7 +133,9 @@ async def _release(store: Callable[[], Awaitable[Any]], key: str, token: str) ->
     try:
         await asyncio.wait_for(_delete_if_owner(), _REDIS_TIMEOUT_SECONDS)
     except Exception as exc:
-        _log.debug("Could not release the notice %s (its claim expires on its own): %s", key, format_exception_message(exc))
+        _log.debug(
+            "Could not release the notice %s (its claim expires on its own): %s", key, format_exception_message(exc)
+        )
 
 
 def _emit(logger: logging.Logger, level: int, message: str, args: tuple[object, ...], held: int) -> None:
@@ -179,9 +180,7 @@ def _start(loop: asyncio.AbstractEventLoop, decision: Coroutine[Any, Any, bool])
     return task
 
 
-async def log_once(
-    logger: logging.Logger, level: int, key: str, message: str, *args: object, interval: float
-) -> bool:
+async def log_once(logger: logging.Logger, level: int, key: str, message: str, *args: object, interval: float) -> bool:
     """Log *message* at most once per *interval* for *key* across the platform; whether this call said it."""
     held = _take_turn(key, interval)
     if held is None:
@@ -196,9 +195,7 @@ async def log_once(
     return await asyncio.shield(decision)
 
 
-def log_once_soon(
-    logger: logging.Logger, level: int, key: str, message: str, *args: object, interval: float
-) -> None:
+def log_once_soon(logger: logging.Logger, level: int, key: str, message: str, *args: object, interval: float) -> None:
     """:func:`log_once` for a synchronous caller: the claim runs in a task, never on the caller's path.
 
     Outside an event loop the process decides alone.

@@ -23,7 +23,11 @@ def test_keyframes_round_trip(tmp_path: Path) -> None:
     src.mkdir()
     dst.mkdir()
     frames = [(0.0, _write(src, "f0.jpg", b"a")), (0.1, _write(src, "f1.jpg", b"b"))]
-    alone = [canvas_alone.AloneFrame(0.05, "1,2,3,4", "canvas#g", (1.0, 2.0, 3.0, 4.0), ((5.0, 6.0, 7.0, 8.0),), _write(src, "c0.png", b"c"))]
+    alone = [
+        canvas_alone.AloneFrame(
+            0.05, "1,2,3,4", "canvas#g", (1.0, 2.0, 3.0, 4.0), ((5.0, 6.0, 7.0, 8.0),), _write(src, "c0.png", b"c")
+        )
+    ]
     events = [{"step": 1, "scrolls": [{"t": [0.0, 0.1], "samples": [[0.0, 0, 0], [0.1, 40, 0]]}]}]
     packed = take_repair.pack_keyframes(
         tmp_path / "k.zip",
@@ -69,7 +73,14 @@ def test_unpack_refuses_unknown_version_and_paths(tmp_path: Path) -> None:
 
 def test_unpack_refuses_missing_keyframe(tmp_path: Path) -> None:
     path = tmp_path / "k.zip"
-    manifest = {"version": 1, "frames": [[0.0, "gone.jpg"]], "duration": 1, "pixel_ratio": 1, "viewport": [1, 1], "fps": 30}
+    manifest = {
+        "version": 1,
+        "frames": [[0.0, "gone.jpg"]],
+        "duration": 1,
+        "pixel_ratio": 1,
+        "viewport": [1, 1],
+        "fps": 30,
+    }
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr(take_repair.MANIFEST, json.dumps(manifest))
     with pytest.raises(take_repair.KeyframesError, match="missing"):
@@ -94,7 +105,13 @@ def test_raw_scroll_window_reads_back_as_the_kept_log() -> None:
 
 
 def test_raw_scroll_container_keeps_its_box_and_name() -> None:
-    kept = {"t": [0.0, 1.0], "scroller": "element", "element": "main#content", "box": [0, 100, 800, 300], "log": [[0.0, 0.0], [1.0, 120.0]]}
+    kept = {
+        "t": [0.0, 1.0],
+        "scroller": "element",
+        "element": "main#content",
+        "box": [0, 100, 800, 300],
+        "log": [[0.0, 0.0], [1.0, 120.0]],
+    }
     [scroll] = scroll_pacing.read_scrolls(take_repair.raw_scroll(kept) or {})
     assert (scroll.scroller, scroll.element, scroll.box) == ("element", "main#content", (0.0, 100.0, 800.0, 300.0))
     assert scroll.log[-1][1] == 120.0
@@ -102,7 +119,14 @@ def test_raw_scroll_container_keeps_its_box_and_name() -> None:
 
 def test_raw_scroll_canvas_zoom_keeps_its_progress() -> None:
     log = [[0.0, 0.0], [0.5, 0.3], [1.0, 0.6]]
-    kept = {"t": [0.0, 1.0], "scroller": "canvas", "box": [100, 50, 500, 300], "progress": "transform", "log": log, "anchor": [300, 200]}
+    kept = {
+        "t": [0.0, 1.0],
+        "scroller": "canvas",
+        "box": [100, 50, 500, 300],
+        "progress": "transform",
+        "log": log,
+        "anchor": [300, 200],
+    }
     [scroll] = scroll_pacing.read_scrolls(take_repair.raw_scroll(kept) or {})
     assert (scroll.scroller, scroll.progress, scroll.anchor) == ("canvas", "transform", (300.0, 200.0))
     assert [round(v, 4) for _t, v in scroll.log] == [0.0, 0.3, 0.6]

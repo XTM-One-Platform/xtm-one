@@ -138,9 +138,7 @@ async def test_session_override_keeps_only_tokens_the_chatting_user_may_use(
     rows = {case: make_integration(**overrides) for case, (overrides, _) in SHARING_CASES.items()}
     db = FakeSession({Integration: list(rows.values())})
 
-    bindings = await resolve_session_integration_bindings(
-        db, str(COLLEAGUE_ID), [str(r.id) for r in rows.values()]
-    )
+    bindings = await resolve_session_integration_bindings(db, str(COLLEAGUE_ID), [str(r.id) for r in rows.values()])
 
     resolved = {i for ids in bindings.values() for i in ids}
     expected = {str(rows[c].id) for c, (_, usable) in SHARING_CASES.items() if usable}
@@ -192,9 +190,7 @@ async def test_session_override_never_reports_an_integration_the_user_cannot_see
     async def _no_groups(*_a, **_k):
         return []
 
-    monkeypatch.setattr(
-        helpers, "user_visible_filter", lambda *_a, **_k: Integration.id != invisible.id
-    )
+    monkeypatch.setattr(helpers, "user_visible_filter", lambda *_a, **_k: Integration.id != invisible.id)
     monkeypatch.setattr(helpers, "get_user_group_ids", _no_groups)
     refused: list[dict] = []
 
@@ -215,9 +211,7 @@ async def test_session_override_looks_no_further_when_nothing_was_withheld(
     db = FakeSession({Integration: [mine]})
     refused: list[dict] = []
 
-    await resolve_session_integration_bindings(
-        db, str(COLLEAGUE_ID), [str(mine.id)], refused=refused
-    )
+    await resolve_session_integration_bindings(db, str(COLLEAGUE_ID), [str(mine.id)], refused=refused)
 
     assert refused == []
     assert len(db.statements) == 1
@@ -329,7 +323,9 @@ async def test_worked_on_main_every_binding_resolves_whatever_its_sharing(_slack
     context = {"source": "assignment", "user_id": str(COLLEAGUE_ID)}
 
     definitions, _executor = await integration_tools.build_integration_tools(
-        db, ToolBindings({"slack": [str(integration.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context=context
+        db,
+        ToolBindings({"slack": [str(integration.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context=context,
     )
 
     assert _slack_builder.built == ["plain:enc-access-token"]
@@ -357,14 +353,10 @@ def _agent(owner, **overrides):
         pytest.param("assignment", {"user_id": str(OWNER_ID)}, id="assignment_run_as_agent_owner"),
         pytest.param("agent_chat", {"user_id": str(OWNER_ID)}, id="owner_chat"),
         pytest.param("evaluation", {"user_id": str(OWNER_ID)}, id="evaluation"),
-        pytest.param(
-            "public_chat", {"credential_user_id": OWNER_ID}, id="public_widget_and_anonymous"
-        ),
+        pytest.param("public_chat", {"credential_user_id": OWNER_ID}, id="public_widget_and_anonymous"),
     ],
 )
-async def test_worked_on_main_a_co_editor_s_own_token_on_a_shared_agent(
-    _slack_builder, source, credential
-):
+async def test_worked_on_main_a_co_editor_s_own_token_on_a_shared_agent(_slack_builder, source, credential):
     """A config grantee bound their own (unshared) token to the owner's agent. On
     main every run of that agent used it; it still does, as the token's owner."""
     colleagues_own = make_integration(user_id=COLLEAGUE_ID)
@@ -377,7 +369,9 @@ async def test_worked_on_main_a_co_editor_s_own_token_on_a_shared_agent(
     context = {"source": source, "agent_id": str(agent.id), **credential}
 
     definitions, _ = await integration_tools.build_integration_tools(
-        db, ToolBindings({"slack": [str(colleagues_own.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context=context
+        db,
+        ToolBindings({"slack": [str(colleagues_own.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context=context,
     )
 
     assert _slack_builder.built == ["plain:enc-access-token"]
@@ -398,7 +392,9 @@ async def test_a_vouched_binding_spelled_in_upper_case_still_resolves(_slack_bui
     context = {"source": "assignment", "agent_id": str(agent.id), "user_id": str(OWNER_ID)}
 
     definitions, _ = await integration_tools.build_integration_tools(
-        db, ToolBindings({"slack": [str(colleagues_own.id).upper()]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context=context
+        db,
+        ToolBindings({"slack": [str(colleagues_own.id).upper()]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context=context,
     )
 
     assert _slack_builder.built == ["plain:enc-access-token"]
@@ -429,7 +425,9 @@ async def test_worked_on_main_an_ownerless_company_integration_on_an_admin_manag
     context = {"source": "assignment", "agent_id": str(agent.id), "user_id": str(COLLEAGUE_ID)}
 
     definitions, _ = await integration_tools.build_integration_tools(
-        db, ToolBindings({"slack": [str(ownerless.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"), context=context
+        db,
+        ToolBindings({"slack": [str(ownerless.id)]}, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+        context=context,
     )
 
     assert _slack_builder.built == ["plain:enc-access-token"]
@@ -548,8 +546,6 @@ def test_template_candidates_stay_owner_or_acknowledged_company_wide():
 
 def test_withheld_bindings_use_the_shared_rule():
     """``drop_withheld_bindings`` judges a loaded row through the Python form."""
-    row = SimpleNamespace(
-        id=uuid.uuid4(), auth_type="oauth", user_id=OWNER_ID, oauth_share_acknowledged=False
-    )
+    row = SimpleNamespace(id=uuid.uuid4(), auth_type="oauth", user_id=OWNER_ID, oauth_share_acknowledged=False)
     assert oauth_credentials_usable(row, OWNER_ID)
     assert not oauth_credentials_usable(row, COLLEAGUE_ID)

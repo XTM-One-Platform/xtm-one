@@ -202,10 +202,7 @@ async def _find_existing_tool_file(
     try:
         async with _own_session() as own_db:
             result = await own_db.execute(
-                select(FileAttachment)
-                .where(*conditions)
-                .order_by(FileAttachment.created_at)
-                .limit(1)
+                select(FileAttachment).where(*conditions).order_by(FileAttachment.created_at).limit(1)
             )
             return result.scalars().first()
     except Exception as exc:
@@ -301,8 +298,7 @@ async def _persist_generated_file(
         )
         if existing is not None:
             logger.info(
-                "Reusing file %s for byte-identical tool file '%s' in conversation %s "
-                "(sha256 %s)",
+                "Reusing file %s for byte-identical tool file '%s' in conversation %s (sha256 %s)",
                 getattr(existing, "id", "?"),
                 filename,
                 conv_uuid,
@@ -559,10 +555,7 @@ def list_available_files(file_context: FileContext | None, limit: int = 20) -> s
     if len(refs) > limit:
         lines.append(f"- ... {len(refs) - limit} earlier file(s) not listed")
     for r in refs[-limit:]:
-        line = (
-            f'- file_id="{r.file_id}" filename="{r.filename}" ({r.content_type}, '
-            f"{format_file_size(r.size)})"
-        )
+        line = f'- file_id="{r.file_id}" filename="{r.filename}" ({r.content_type}, {format_file_size(r.size)})'
         notes = quoted_file_notes(getattr(r, "notes", None))
         if notes:
             line += f" - notes: {notes}"
@@ -639,10 +632,7 @@ def unresolved_file_message(file_context: FileContext | None, file_id: object) -
 
             candidates = [(r.file_id, r.filename) for r in same_start[: MAX_CANDIDATES + 1]]
             return ambiguous_text(file_id, "files of this conversation", candidates)
-    return (
-        f"Error: no file '{file_id}' is attached to this conversation. "
-        f"{list_available_files(file_context)}"
-    )
+    return f"Error: no file '{file_id}' is attached to this conversation. {list_available_files(file_context)}"
 
 
 async def load_scoped_file_ref(
@@ -694,7 +684,5 @@ async def load_scoped_file_ref(
             row = result.scalars().first()
             return FileRef.from_attachment(row) if row is not None else None
     except Exception as exc:
-        logger.warning(
-            "Scoped file lookup failed for %s: %s", row_id, format_exception_message(exc)
-        )
+        logger.warning("Scoped file lookup failed for %s: %s", row_id, format_exception_message(exc))
         return None

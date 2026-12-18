@@ -28,7 +28,14 @@ _computed = practice.practice_suggestions
 
 
 def _agent(name: str, **fields) -> SimpleNamespace:
-    base = {"id": uuid.uuid4(), "name": name, "handover_agent_ids": [], "handover_types": {}, "deprecated_handover_agent_ids": None, "disable_chat": True}
+    base = {
+        "id": uuid.uuid4(),
+        "name": name,
+        "handover_agent_ids": [],
+        "handover_types": {},
+        "deprecated_handover_agent_ids": None,
+        "disable_chat": True,
+    }
     return SimpleNamespace(**{**base, **fields})
 
 

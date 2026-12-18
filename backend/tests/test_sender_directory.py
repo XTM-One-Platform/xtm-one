@@ -142,9 +142,7 @@ def test_timeout_says_unavailable(monkeypatch: pytest.MonkeyPatch, redis: _FakeR
     assert sender_directory.UNAVAILABLE in _block(_agent(), "jane.doe@example.com")
 
 
-def test_not_applied_without_directory_email_or_when_off(
-    monkeypatch: pytest.MonkeyPatch, redis: _FakeRedis
-) -> None:
+def test_not_applied_without_directory_email_or_when_off(monkeypatch: pytest.MonkeyPatch, redis: _FakeRedis) -> None:
     calls = _stub(monkeypatch, _found)
     run = sender_directory.build_sender_directory_block
     no_directory = SimpleNamespace(integration_bindings={"github": ["x"]}, config={})

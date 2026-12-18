@@ -282,10 +282,15 @@ class PlatformSchemaRequest(BaseModel):
     integration_id: uuid.UUID
     kind: Literal["entity_types", "filter_keys", "attributes", "values", "labels", "entities", "saved_filters"]
     perspective: Literal["entities", "relationships", "audits"] | None = None
-    types: Annotated[list[Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")]], Field(default_factory=list, max_length=20)]
+    types: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")]],
+        Field(default_factory=list, max_length=20),
+    ]
     key: Annotated[str | None, Field(default=None, min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")] = None
     search: Annotated[str, Field(default="", max_length=100)] = ""
-    ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=200)]], Field(default_factory=list, max_length=50)]
+    ids: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=200)]], Field(default_factory=list, max_length=50)
+    ]
 
     @model_validator(mode="after")
     def _needs(self) -> PlatformSchemaRequest:
@@ -345,7 +350,9 @@ class DashboardRenderExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     format: Literal["pdf", "png"] = "pdf"
-    layout_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=60)]] | None, Field(default=None, max_length=10)]
+    layout_ids: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=60)]] | None, Field(default=None, max_length=10)
+    ]
     visualization_id: Annotated[str | None, Field(default=None, min_length=1, max_length=60)]
 
     @model_validator(mode="after")

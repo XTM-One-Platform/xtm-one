@@ -194,7 +194,9 @@ def test_the_watch_says_how_far_it_is_every_window_of_video(monkeypatch):
     monkeypatch.setattr(frame_freeze, "WINDOW_SECONDS", 1.0)
     document = {"duration": 9.0, "scenes": [{"id": "shot", "type": "clip", "start": 0.0, "end": 9.0}]}
     asyncio.run(
-        frame_freeze.check_frames("final.mp4", document=document, width=1280, height=720, fps=60, duration=2.5, watched=watched)
+        frame_freeze.check_frames(
+            "final.mp4", document=document, width=1280, height=720, fps=60, duration=2.5, watched=watched
+        )
     )
     assert told == [
         (0.0, 2.5, "0:00.00 to 0:01.00, scene `shot` (clip)"),
@@ -204,7 +206,9 @@ def test_the_watch_says_how_far_it_is_every_window_of_video(monkeypatch):
     ]
     # Without the MP4's length, the plan's.
     told.clear()
-    asyncio.run(frame_freeze.check_frames("final.mp4", document=document, width=1280, height=720, fps=60, watched=watched))
+    asyncio.run(
+        frame_freeze.check_frames("final.mp4", document=document, width=1280, height=720, fps=60, watched=watched)
+    )
     assert told[0][:2] == (0.0, 9.0)
 
 
@@ -263,7 +267,9 @@ def test_a_clip_can_loop_its_last_second_or_hold_its_frame_at_its_own_speed():
 def test_a_clip_long_enough_plays_no_extension():
     media = _clip_media()
     media.clips["c"] = timeline.ClipMedia(duration=30.0, width=1280, height=720, fps=24.0, frame_count=720)
-    planned = timeline.plan(_spec({"id": "c", "type": "clip", "clip_id": CLIP, "narration": LONG}), media, fps=30, theme={})
+    planned = timeline.plan(
+        _spec({"id": "c", "type": "clip", "clip_id": CLIP, "narration": LONG}), media, fps=30, theme={}
+    )
     assert "extend" not in planned.document["scenes"][0]
 
 

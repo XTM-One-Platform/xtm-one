@@ -103,7 +103,9 @@ class TreeSampler(threading.Thread):
         self.join()
 
     def said(self) -> str:
-        parts = ", ".join(f"{name} {resources.format_bytes(n)}" for name, n in sorted(self.at_peak.items(), key=lambda i: -i[1]))
+        parts = ", ".join(
+            f"{name} {resources.format_bytes(n)}" for name, n in sorted(self.at_peak.items(), key=lambda i: -i[1])
+        )
         phases = ", ".join(f"{name} {resources.format_bytes(n)}" for name, n in sorted(self.peaks.items()))
         return (
             f"page peak {resources.format_bytes(self.page_peak)}{f' ({phases})' if phases else ''} "

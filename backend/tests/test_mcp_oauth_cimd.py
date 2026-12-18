@@ -350,9 +350,7 @@ async def test_a_document_is_fetched_once_and_cached_for_its_max_age(redis, budg
 
 
 @pytest.mark.asyncio
-async def test_the_budgets_refuse_while_redis_cannot_count_them_and_one_host_has_its_own(
-    redis, budget, served
-):
+async def test_the_budgets_refuse_while_redis_cannot_count_them_and_one_host_has_its_own(redis, budget, served):
     served.responses[CLIENT_ID] = httpx.Response(200, json=_document())
     await resolve_client_metadata(CLIENT_ID, request=_request())
     assert budget.calls == [
@@ -432,10 +430,21 @@ async def test_the_cache_lifetime_is_bounded(redis, budget, served, cache_contro
             content=b"{}",
             headers={"Content-Type": "application/json", "Content-Length": str(MAX_DOCUMENT_BYTES + 1)},
         ),
-        httpx.Response(200, content=b"\x1f\x8b", headers={"Content-Type": "application/json", "Content-Encoding": "gzip"}),
+        httpx.Response(
+            200, content=b"\x1f\x8b", headers={"Content-Type": "application/json", "Content-Encoding": "gzip"}
+        ),
         httpx.Response(200, json=_document(client_id="https://evil.example/client")),
     ],
-    ids=["redirect", "404", "not-json", "not-json-media-type", "too-large", "declared-too-large", "encoded", "wrong-client-id"],
+    ids=[
+        "redirect",
+        "404",
+        "not-json",
+        "not-json-media-type",
+        "too-large",
+        "declared-too-large",
+        "encoded",
+        "wrong-client-id",
+    ],
 )
 async def test_a_refused_document_is_refused_and_remembered(redis, budget, served, response):
     served.responses[CLIENT_ID] = response
@@ -522,9 +531,7 @@ async def test_a_server_that_trickles_bytes_is_cut_off(redis, budget, served, mo
             await asyncio.sleep(0.02)
             yield b" "
 
-    served.responses[CLIENT_ID] = httpx.Response(
-        200, content=_trickle(), headers={"Content-Type": "application/json"}
-    )
+    served.responses[CLIENT_ID] = httpx.Response(200, content=_trickle(), headers={"Content-Type": "application/json"})
     with pytest.raises(ClientMetadataError):
         await asyncio.wait_for(resolve_client_metadata(CLIENT_ID, request=_request()), timeout=2)
 
@@ -657,9 +664,7 @@ async def test_a_registered_client_is_still_looked_up(document_client):
 
 @pytest.mark.asyncio
 async def test_a_registered_loopback_redirect_matches_whatever_its_port(monkeypatch):
-    registered = SimpleNamespace(
-        client_id="mcp-abc", client_name="Cursor", redirect_uris=["http://127.0.0.1/callback"]
-    )
+    registered = SimpleNamespace(client_id="mcp-abc", client_name="Cursor", redirect_uris=["http://127.0.0.1/callback"])
 
     async def _load(_db, _client_id, _request, **_checks):
         return registered

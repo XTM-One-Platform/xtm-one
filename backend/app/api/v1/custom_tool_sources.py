@@ -165,9 +165,7 @@ async def _load(db: AsyncSession, user: User, source_id: str, *, manage: bool) -
     return source
 
 
-async def _bind_integration(
-    db: AsyncSession, user: User, provider: str, integration_id: str
-) -> uuid.UUID:
+async def _bind_integration(db: AsyncSession, user: User, provider: str, integration_id: str) -> uuid.UUID:
     """Validate the integration a source reads its repository with.
 
     The contract of skill and KB sync sources: one the caller can see, of the
@@ -207,9 +205,7 @@ def _normalized(provider: str, repository: str, path: str | None) -> tuple[str, 
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-async def _responses(
-    db: AsyncSession, user: User, sources: list[CustomToolSource]
-) -> list[CustomToolSourceResponse]:
+async def _responses(db: AsyncSession, user: User, sources: list[CustomToolSource]) -> list[CustomToolSourceResponse]:
     ids = [s.id for s in sources]
     counts: dict[uuid.UUID, int] = {}
     if ids:
@@ -222,9 +218,7 @@ async def _responses(
     integration_ids = {s.integration_id for s in sources if s.integration_id}
     integration_names: dict[uuid.UUID, str] = {}
     if integration_ids:
-        rows = await db.execute(
-            select(Integration.id, Integration.name).where(Integration.id.in_(integration_ids))
-        )
+        rows = await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(integration_ids)))
         integration_names = {iid: name for iid, name in rows.all()}
     owners = await resolve_owner_names(db, sources)
     return [
@@ -269,9 +263,7 @@ async def list_sources(
     db: AsyncSession = Depends(get_db),
 ):
     """The sources the caller sees: their own (admins: all)."""
-    rows = await db.execute(
-        select(CustomToolSource).where(_visible(user)).order_by(CustomToolSource.name)
-    )
+    rows = await db.execute(select(CustomToolSource).where(_visible(user)).order_by(CustomToolSource.name))
     return await _responses(db, user, list(rows.scalars()))
 
 

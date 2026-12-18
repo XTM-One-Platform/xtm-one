@@ -28,9 +28,18 @@ _FILE = {"file_id": str(uuid.uuid4()), "filename": "chart.png", "content_type": 
 
 def _mcp_server():
     return SimpleNamespace(
-        id=uuid.uuid4(), enabled=True, name="charts", transport="http", command=None, args=[],
-        env_enc=None, url="http://localhost:9999", headers_enc=None, auth_mode="headers",
-        access_token_enc=None, is_company_managed=False,
+        id=uuid.uuid4(),
+        enabled=True,
+        name="charts",
+        transport="http",
+        command=None,
+        args=[],
+        env_enc=None,
+        url="http://localhost:9999",
+        headers_enc=None,
+        auth_mode="headers",
+        access_token_enc=None,
+        is_company_managed=False,
     )
 
 
@@ -150,7 +159,9 @@ async def test_the_streamed_answer_carries_and_stores_its_files(send_path):
 
 
 def test_the_transcript_restores_the_files_of_an_answer():
-    with_files = SimpleNamespace(role="assistant", content="Here.", metadata_json=json.dumps({WIDGET_FILES_KEY: [_FILE]}))
+    with_files = SimpleNamespace(
+        role="assistant", content="Here.", metadata_json=json.dumps({WIDGET_FILES_KEY: [_FILE]})
+    )
     assert public_chat._public_message(with_files) == {"role": "assistant", "content": "Here.", "files": [_FILE]}
 
     # The platform's own ``attachments`` block is not a widget file, and a
@@ -218,9 +229,7 @@ async def test_the_session_download_answers_the_file_contract(monkeypatch, filen
     monkeypatch.setattr(public_chat, "async_session", lambda: _RowSession(row))
     monkeypatch.setattr("app.services.file_storage.file_storage.download", _download)
 
-    response = await public_chat.download_session_file(
-        "tok", str(uuid.uuid4()), str(row.id), request=SimpleNamespace()
-    )
+    response = await public_chat.download_session_file("tok", str(uuid.uuid4()), str(row.id), request=SimpleNamespace())
 
     assert response.status_code == 200
     assert response.body == b"widget bytes"
@@ -238,7 +247,9 @@ def test_the_widget_links_a_file_to_its_session_route():
     """Tripwire: the chip the widget draws points at ``download_session_file``
     and is built as DOM, never through the answer's markdown."""
     source = public_chat.WIDGET_JS_PATH.read_text(encoding="utf-8")
-    route = next(r.path for r in public_chat.router.routes if getattr(r, "endpoint", None) is public_chat.download_session_file)
+    route = next(
+        r.path for r in public_chat.router.routes if getattr(r, "endpoint", None) is public_chat.download_session_file
+    )
     assert route == "/chat/{web_token}/sessions/{session_id}/files/{file_id}"
     start = source.index("function appendFileChips")
     chips = source[start : source.index("async function sendMessage", start)]

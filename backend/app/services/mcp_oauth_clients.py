@@ -299,14 +299,10 @@ def validate_metadata_document(client_id: str, document: object) -> dict[str, An
     if auth_method != "none":
         raise ClientMetadataError("only public clients (token_endpoint_auth_method none) are accepted")
     grant_types = document.get("grant_types")
-    if grant_types is not None and (
-        not isinstance(grant_types, list) or "authorization_code" not in grant_types
-    ):
+    if grant_types is not None and (not isinstance(grant_types, list) or "authorization_code" not in grant_types):
         raise ClientMetadataError("grant_types must include authorization_code")
     response_types = document.get("response_types")
-    if response_types is not None and (
-        not isinstance(response_types, list) or "code" not in response_types
-    ):
+    if response_types is not None and (not isinstance(response_types, list) or "code" not in response_types):
         raise ClientMetadataError("response_types must include code")
 
     return {

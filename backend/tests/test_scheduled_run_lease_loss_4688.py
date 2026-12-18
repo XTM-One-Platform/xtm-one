@@ -21,7 +21,13 @@ from app.services import scheduled_work_items as swi
 class TestWhoCutTheTurn:
     @pytest.mark.parametrize(
         ("run_status", "execution_state"),
-        [("running", "running"), ("running", "pending"), ("running", None), ("failed", "failed"), ("pending", "dead_letter")],
+        [
+            ("running", "running"),
+            ("running", "pending"),
+            ("running", None),
+            ("failed", "failed"),
+            ("pending", "dead_letter"),
+        ],
     )
     def test_a_taken_away_attempt_is_a_restart(self, run_status, execution_state):
         assert runner.cancel_origin_of(run_status, execution_state) == runner.TAKEN_AWAY

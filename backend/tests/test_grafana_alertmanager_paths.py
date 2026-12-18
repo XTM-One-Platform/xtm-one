@@ -73,9 +73,7 @@ def _failing_safe_request(err: str, status_code: int | None):
 
 
 def _build_executor(monkeypatch: pytest.MonkeyPatch, fake_safe_request):
-    monkeypatch.setattr(
-        "app.integrations.providers.grafana.safe_request", fake_safe_request
-    )
+    monkeypatch.setattr("app.integrations.providers.grafana.safe_request", fake_safe_request)
     executor = CallableToolExecutor()
     build_tools(token=build_dummy_token("grafana"), executor=executor)
     return executor
@@ -111,9 +109,7 @@ async def test_list_alert_silences_uses_grafana_managed_alertmanager_path(monkey
 @pytest.mark.asyncio
 async def test_create_alert_silence_uses_grafana_managed_alertmanager_path(monkeypatch):
     captured: dict = {}
-    executor = _build_executor(
-        monkeypatch, _capture_safe_request(captured, payload={"silenceID": "abc-123"})
-    )
+    executor = _build_executor(monkeypatch, _capture_safe_request(captured, payload={"silenceID": "abc-123"}))
     fn = executor._handlers["create_alert_silence"]
 
     result = await fn(matchers="alertname=HighMemory", comment="test silence")
@@ -125,16 +121,11 @@ async def test_create_alert_silence_uses_grafana_managed_alertmanager_path(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("tool_name", "kwargs"), _ALERTMANAGER_TOOLS)
-async def test_alertmanager_404_returns_actionable_guidance(
-    monkeypatch, tool_name, kwargs
-):
+async def test_alertmanager_404_returns_actionable_guidance(monkeypatch, tool_name, kwargs):
     """A 404 on the Grafana-managed Alertmanager path is permanent for the
     instance — every alertmanager tool must tell the agent to stop retrying
     and what to check instead of returning a bare 'Not found'."""
-    err = (
-        "Error: Grafana resource not found while trying to reach the "
-        "alertmanager. Detail: Not found"
-    )
+    err = "Error: Grafana resource not found while trying to reach the alertmanager. Detail: Not found"
     executor = _build_executor(monkeypatch, _failing_safe_request(err, 404))
     fn = executor._handlers[tool_name]
 
@@ -146,15 +137,10 @@ async def test_alertmanager_404_returns_actionable_guidance(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("tool_name", "kwargs"), _ALERTMANAGER_TOOLS)
-async def test_alertmanager_non_404_error_passes_through(
-    monkeypatch, tool_name, kwargs
-):
+async def test_alertmanager_non_404_error_passes_through(monkeypatch, tool_name, kwargs):
     """Non-404 errors (e.g. auth failures) must pass through unchanged —
     the not-found guidance only applies to missing alertmanager routes."""
-    auth_error = (
-        "Error: Grafana authentication failed - the token may be expired "
-        "or revoked."
-    )
+    auth_error = "Error: Grafana authentication failed - the token may be expired or revoked."
     executor = _build_executor(monkeypatch, _failing_safe_request(auth_error, 401))
     fn = executor._handlers[tool_name]
 
@@ -165,17 +151,12 @@ async def test_alertmanager_non_404_error_passes_through(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("tool_name", "kwargs"), _ALERTMANAGER_TOOLS)
-async def test_alertmanager_400_with_not_found_detail_passes_through(
-    monkeypatch, tool_name, kwargs
-):
+async def test_alertmanager_400_with_not_found_detail_passes_through(monkeypatch, tool_name, kwargs):
     """A non-404 error whose detail contains 'not found' must NOT trigger the
     permanent-404 guidance. Grafana answers a silence POST carrying a stale
     ``id`` with HTTP 400 "silence not found" — the hint must branch on the
     HTTP status code, not on error-text substrings."""
-    bad_request = (
-        "Error: Grafana rejected the request to create alert silence - "
-        "bad request. silence not found"
-    )
+    bad_request = "Error: Grafana rejected the request to create alert silence - bad request. silence not found"
     executor = _build_executor(monkeypatch, _failing_safe_request(bad_request, 400))
     fn = executor._handlers[tool_name]
 
@@ -190,9 +171,7 @@ async def test_alertmanager_400_with_not_found_detail_passes_through(
 async def test_alertmanager_network_error_passes_through(monkeypatch, tool_name, kwargs):
     """Network errors have no HTTP response — they must pass through unchanged
     even when their text mentions the host is not found."""
-    network_error = (
-        "Error: could not connect to Grafana - host not found or unreachable."
-    )
+    network_error = "Error: could not connect to Grafana - host not found or unreachable."
     executor = _build_executor(monkeypatch, _failing_safe_request(network_error, None))
     fn = executor._handlers[tool_name]
 

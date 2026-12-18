@@ -191,7 +191,11 @@ async def test_an_account_is_its_owners_alone_and_admins_reach_it_with_scope_all
             assert (await client.delete(path)).status_code == 204
             assert (await client.get(path)).status_code == 404
         async with scratch.sessions() as db:
-            actions = (await db.execute(select(AuditLog.action).where(AuditLog.entity_type == "agent_account"))).scalars().all()
+            actions = (
+                (await db.execute(select(AuditLog.action).where(AuditLog.entity_type == "agent_account")))
+                .scalars()
+                .all()
+            )
             assert sorted(actions) == ["create", "delete"]
 
 
@@ -203,7 +207,10 @@ async def test_the_account_serves_what_its_last_sync_found():
         "heard": 2,
         "problems": [
             {
-                "kind": "refused", "count": 12, "permission": "ChannelMessage.Read.All", "holder": None,
+                "kind": "refused",
+                "count": 12,
+                "permission": "ChannelMessage.Read.All",
+                "holder": None,
                 "targets": [{"covers": "channel", "name": "Ops > General"}],
                 "details": ["Microsoft Graph answered 403: ..."],
             }
@@ -270,7 +277,10 @@ async def test_rules_and_schedule_are_normalized_by_the_engine():
                 path,
                 json={
                     "rules": [{"id": "watch", "conversation_types": ["channel"], "trigger": "any", "reply": "decide"}],
-                    "active_hours": {"timezone": "Europe/Paris", "windows": [{"days": [1, 2], "start": "09:00", "end": "18:00"}]},
+                    "active_hours": {
+                        "timezone": "Europe/Paris",
+                        "windows": [{"days": [1, 2], "start": "09:00", "end": "18:00"}],
+                    },
                 },
             )
             assert good.status_code == 200, good.text
@@ -314,10 +324,19 @@ async def test_the_simulator_reads_the_groups_of_the_xtm_one_user_behind_an_emai
             await db.commit()
             board_id, owner_email = str(board.id), world["owner"].email
         rules = [
-            {"id": "direct", "conversation_types": ["direct"], "trigger": "any", "reply": "decide",
-             "groups": [{"id": board_id, "name": "Executive Management"}]},
-            {"id": "channel", "conversation_types": ["group", "channel"], "trigger": "any",
-             "conversations": [{"id": "19:exec@thread.tacv2", "name": "Exec", "type": "channel", "team_id": "t"}]},
+            {
+                "id": "direct",
+                "conversation_types": ["direct"],
+                "trigger": "any",
+                "reply": "decide",
+                "groups": [{"id": board_id, "name": "Executive Management"}],
+            },
+            {
+                "id": "channel",
+                "conversation_types": ["group", "channel"],
+                "trigger": "any",
+                "conversations": [{"id": "19:exec@thread.tacv2", "name": "Exec", "type": "channel", "team_id": "t"}],
+            },
         ]
         caller = Caller()
         async with _client(scratch.sessions, caller) as client:
@@ -329,8 +348,12 @@ async def test_the_simulator_reads_the_groups_of_the_xtm_one_user_behind_an_emai
                     json={
                         "mode": "ai_user",
                         "settings": {"rules": rules},
-                        "event": {"conversation_type": "direct", "conversation_id": "19:exec@thread.tacv2",
-                                  "sender_email": email, "text": "Can you have a look at this?"},
+                        "event": {
+                            "conversation_type": "direct",
+                            "conversation_id": "19:exec@thread.tacv2",
+                            "sender_email": email,
+                            "text": "Can you have a look at this?",
+                        },
                     },
                 )
                 assert response.status_code == 200, response.text
@@ -340,7 +363,8 @@ async def test_the_simulator_reads_the_groups_of_the_xtm_one_user_behind_an_emai
             assert member["decision"]["respond"] is True and member["decision"]["rule_id"] == "direct"
             # Who the sender was found to be, in the rules' own words.
             assert member["sender"] == {
-                "known": True, "emails": [owner_email.upper()],
+                "known": True,
+                "emails": [owner_email.upper()],
                 "groups": [{"id": board_id, "name": "Executive Management"}],
             }
             stranger = await _decide("stranger@example.com")
@@ -460,8 +484,16 @@ async def test_the_push_endpoint_acts_only_on_a_recorded_subscription_echoing_it
 
             def _body(sub_id: str, state: str) -> bytes:
                 return json.dumps(
-                    {"value": [{"subscriptionId": sub_id, "clientState": state, "changeType": "created",
-                                "resource": "chats('19:a')/messages('1')"}]}
+                    {
+                        "value": [
+                            {
+                                "subscriptionId": sub_id,
+                                "clientState": state,
+                                "changeType": "created",
+                                "resource": "chats('19:a')/messages('1')",
+                            }
+                        ]
+                    }
                 ).encode()
 
             for sub_id, secret in (("sub-1", "wrong"), ("unknown", "the-secret")):
@@ -500,7 +532,9 @@ async def test_a_new_sign_in_releases_the_previous_ones_subscriptions_and_syncs_
 
 async def test_the_identity_picker_names_the_account_and_who_already_operates_it(monkeypatch):
     async def _identify(self, session):
-        return api.AccountIdentity(external_id="ea-graph-id", display_name="Executive Assistant", email="ea@example.com")
+        return api.AccountIdentity(
+            external_id="ea-graph-id", display_name="Executive Assistant", email="ea@example.com"
+        )
 
     async def _signed_in(db, *, integration_id, owner_id, provider, account_external_id=None):
         return api.ProviderSession(token="t")
@@ -582,17 +616,15 @@ async def test_one_enabled_agent_account_per_integration_and_per_platform_accoun
             caller.user = world["other"]
             refused = await client.post(
                 "/api/v1/agent-accounts",
-                json=_create_body(
-                    world, name="Mine", integration_id=str(theirs.id), agent_id=str(other_agent.id)
-                ),
+                json=_create_body(world, name="Mine", integration_id=str(theirs.id), agent_id=str(other_agent.id)),
             )
             assert refused.status_code == 409
             assert "Another user's agent account" in refused.json()["detail"] and "EA" not in refused.json()["detail"]
 
         async with scratch.sessions() as db:
             enabled = (
-                await db.execute(select(AgentAccount.name).where(AgentAccount.enabled.is_(True)))
-            ).scalars().all()
+                (await db.execute(select(AgentAccount.name).where(AgentAccount.enabled.is_(True)))).scalars().all()
+            )
             assert enabled == ["EA"]
 
 
@@ -615,7 +647,8 @@ async def test_one_sign_in_runs_a_teams_account_and_an_outlook_mailbox_never_two
             served = mailbox.json()
             assert served["provider_label"] == "Microsoft Outlook"
             assert [r["name"] for r in served["rules"]] == [
-                "Emails to the account alone", "Emails where the account is in To",
+                "Emails to the account alone",
+                "Emails where the account is in To",
             ]
             assert served["mailbox_actions"]["category_needs_owner"] == "Needs your attention"
 
@@ -757,7 +790,10 @@ async def test_the_migration_pauses_every_enabled_duplicate_but_the_oldest():
 
     from sqlalchemy import text
 
-    path = pathlib.Path(__file__).resolve().parents[1] / "alembic/versions/a5450uniq01_agent_account_one_per_platform_account.py"
+    path = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "alembic/versions/a5450uniq01_agent_account_one_per_platform_account.py"
+    )
     spec = importlib.util.spec_from_file_location("a5450uniq01", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
@@ -781,18 +817,19 @@ async def test_the_migration_pauses_every_enabled_duplicate_but_the_oldest():
                 names.append(name)
                 db.add(
                     AgentAccount(
-                        user_id=world["owner"].id, name=name, provider="microsoft_teams",
-                        integration_id=integration.id, account_external_id=external_id,
-                        created_at=now - timedelta(hours=10 - index), rules=[],
+                        user_id=world["owner"].id,
+                        name=name,
+                        provider="microsoft_teams",
+                        integration_id=integration.id,
+                        account_external_id=external_id,
+                        created_at=now - timedelta(hours=10 - index),
+                        rules=[],
                     )
                 )
             await db.commit()
             paused = await db.run_sync(lambda session: migration.pause_duplicates(session.connection()))
             await db.commit()
-            rows = {
-                row.name: row
-                for row in (await db.execute(select(AgentAccount))).scalars().all()
-            }
+            rows = {row.name: row for row in (await db.execute(select(AgentAccount))).scalars().all()}
         assert paused == 2
         assert rows["account-0"].enabled and rows["account-3"].enabled
         for name in ("account-1", "account-2"):
@@ -806,12 +843,20 @@ async def test_a_mailbox_signs_with_a_signature_integration_its_owner_can_see():
         async with scratch.sessions() as db:
             world = await _world(db)
             letsignit = Integration(
-                user_id=world["owner"].id, provider="letsignit", auth_type="api_key", name="Letsignit",
-                status="connected", api_key_enc=encrypt_value("lsk"),
+                user_id=world["owner"].id,
+                provider="letsignit",
+                auth_type="api_key",
+                name="Letsignit",
+                status="connected",
+                api_key_enc=encrypt_value("lsk"),
             )
             others = Integration(
-                user_id=world["other"].id, provider="letsignit", auth_type="api_key", name="Theirs",
-                status="connected", api_key_enc=encrypt_value("lsk2"),
+                user_id=world["other"].id,
+                provider="letsignit",
+                auth_type="api_key",
+                name="Theirs",
+                status="connected",
+                api_key_enc=encrypt_value("lsk2"),
             )
             db.add_all([letsignit, others])
             await db.commit()
@@ -827,8 +872,12 @@ async def test_a_mailbox_signs_with_a_signature_integration_its_owner_can_see():
             created = await client.post(
                 "/api/v1/agent-accounts",
                 json=_create_body(
-                    world, name="Mailbox", provider="microsoft_outlook", mode="ai_user",
-                    signature_source="integration", signature_integration_id=str(letsignit.id),
+                    world,
+                    name="Mailbox",
+                    provider="microsoft_outlook",
+                    mode="ai_user",
+                    signature_source="integration",
+                    signature_integration_id=str(letsignit.id),
                 ),
             )
             assert created.status_code == 201, created.text
@@ -847,12 +896,16 @@ async def test_a_mailbox_signs_with_a_signature_integration_its_owner_can_see():
                 response = await client.put(path, json=body)
                 assert response.status_code == 400, why
             assert "can see" in (await client.put(path, json=refused["not visible"])).json()["detail"]
-            assert "does not hold email signatures" in (
-                await client.put(path, json=refused["not a signature integration"])
-            ).json()["detail"]
+            assert (
+                "does not hold email signatures"
+                in (await client.put(path, json=refused["not a signature integration"])).json()["detail"]
+            )
 
             unchanged = (await client.put(path, json={"name": "Mailbox"})).json()
-            assert unchanged["signature_source"] == "integration" and unchanged["signature_integration_name"] == "Letsignit"
+            assert (
+                unchanged["signature_source"] == "integration"
+                and unchanged["signature_integration_name"] == "Letsignit"
+            )
 
             server = (await client.put(path, json={"signature_source": "none"})).json()
             assert server["signature_source"] == "none" and server["signature_integration_id"] is None

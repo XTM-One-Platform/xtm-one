@@ -54,14 +54,10 @@ def test_config_disable_custom_variables_explicit_override():
     """An explicit env value overrides the mode default."""
     import app.core.config as config_module
 
-    cfg = config_module.Settings(
-        platform_mode="xtm_one", disable_custom_variables=False
-    )
+    cfg = config_module.Settings(platform_mode="xtm_one", disable_custom_variables=False)
     assert cfg.disable_custom_variables is False
 
-    cfg2 = config_module.Settings(
-        platform_mode="copilot", disable_custom_variables=True
-    )
+    cfg2 = config_module.Settings(platform_mode="copilot", disable_custom_variables=True)
     assert cfg2.disable_custom_variables is True
 
 
@@ -77,9 +73,7 @@ def test_config_disable_custom_variables_explicit_override():
 
 @pytest.fixture
 def fake_user():
-    return SimpleNamespace(
-        id=uuid.uuid4(), email="user@test", full_name="Test User", is_admin=True
-    )
+    return SimpleNamespace(id=uuid.uuid4(), email="user@test", full_name="Test User", is_admin=True)
 
 
 class _FakeDb:
@@ -96,10 +90,7 @@ class _FakeDb:
         )
 
     async def commit(self):
-        raise AssertionError(
-            "DB commit() must NOT be called when "
-            "disable_custom_variables is True"
-        )
+        raise AssertionError("DB commit() must NOT be called when disable_custom_variables is True")
 
 
 @pytest.fixture
@@ -124,13 +115,10 @@ def variables_client(monkeypatch, fake_user) -> Iterator[TestClient]:
 
 def _assert_disabled(response) -> None:
     assert response.status_code == 403, (
-        f"expected 403 (custom variables disabled), got "
-        f"{response.status_code}: {response.text!r}"
+        f"expected 403 (custom variables disabled), got {response.status_code}: {response.text!r}"
     )
     detail = response.json().get("detail", "")
-    assert "disabled" in detail.lower(), (
-        f"403 detail should mention 'disabled'; got {detail!r}"
-    )
+    assert "disabled" in detail.lower(), f"403 detail should mention 'disabled'; got {detail!r}"
 
 
 # Every endpoint on the router — including the GET endpoints the
@@ -142,16 +130,14 @@ def _assert_disabled(response) -> None:
 @pytest.mark.parametrize(
     "method,path,kwargs",
     [
-        ("get",    "/api/v1/variables",                  {}),
-        ("get",    "/api/v1/variables/00000000-0000-0000-0000-000000000001", {}),
-        ("post",   "/api/v1/variables",                  {"json": {"name": "x"}}),
-        ("put",    "/api/v1/variables/00000000-0000-0000-0000-000000000001", {"json": {"name": "y"}}),
+        ("get", "/api/v1/variables", {}),
+        ("get", "/api/v1/variables/00000000-0000-0000-0000-000000000001", {}),
+        ("post", "/api/v1/variables", {"json": {"name": "x"}}),
+        ("put", "/api/v1/variables/00000000-0000-0000-0000-000000000001", {"json": {"name": "y"}}),
         ("delete", "/api/v1/variables/00000000-0000-0000-0000-000000000001", {}),
     ],
 )
-def test_disable_custom_variables_blocks_every_endpoint(
-    variables_client, method, path, kwargs
-):
+def test_disable_custom_variables_blocks_every_endpoint(variables_client, method, path, kwargs):
     response = getattr(variables_client, method)(path, **kwargs)
     _assert_disabled(response)
 
@@ -198,9 +184,7 @@ def test_disable_custom_variables_passthrough_when_flag_is_false(monkeypatch):
     """
     monkeypatch.setattr(config.settings, "disable_custom_variables", False)
 
-    fake_user = SimpleNamespace(
-        id=uuid.uuid4(), email="user@test", full_name="Test User", is_admin=True
-    )
+    fake_user = SimpleNamespace(id=uuid.uuid4(), email="user@test", full_name="Test User", is_admin=True)
 
     class _NotFoundDb:
         # ``GET /variables`` ultimately calls ``execute(...)`` and
@@ -236,7 +220,4 @@ def test_disable_custom_variables_passthrough_when_flag_is_false(monkeypatch):
         response = client.get("/api/v1/variables")
 
     assert response.status_code == 200, response.text
-    assert response.json() == [], (
-        "guard must be a pure no-op when the flag is false; observed "
-        f"{response.json()!r}"
-    )
+    assert response.json() == [], f"guard must be a pure no-op when the flag is false; observed {response.json()!r}"

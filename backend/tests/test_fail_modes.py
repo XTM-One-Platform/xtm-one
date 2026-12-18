@@ -49,9 +49,7 @@ def _patch_broken_redis(monkeypatch):
 
 
 def _request_stub():
-    return SimpleNamespace(
-        client=SimpleNamespace(host="203.0.113.20"), headers={}
-    )
+    return SimpleNamespace(client=SimpleNamespace(host="203.0.113.20"), headers={})
 
 
 async def _raise_quota_backend_error(*_a, **_kw):
@@ -92,9 +90,7 @@ def test_fail_mode_settings_validate_at_startup():
     exactly the bypass the flag exists to prevent."""
     from pydantic import ValidationError
 
-    cfg = config.Settings(
-        _env_file=None, rate_limit_fail_mode=" Closed ", quota_fail_mode="OPEN"
-    )
+    cfg = config.Settings(_env_file=None, rate_limit_fail_mode=" Closed ", quota_fail_mode="OPEN")
     assert cfg.rate_limit_fail_mode == "closed"
     assert cfg.quota_fail_mode == "open"
 
@@ -114,9 +110,7 @@ async def test_rate_limit_fail_open_passes_on_redis_failure(monkeypatch):
     monkeypatch.setattr(config.settings, "trust_proxy_headers", False)
 
     # No exception — the request goes through.
-    await rate_limit.enforce_rate_limit(
-        _request_stub(), "login", limit=10, window_seconds=60
-    )
+    await rate_limit.enforce_rate_limit(_request_stub(), "login", limit=10, window_seconds=60)
 
 
 async def test_rate_limit_fail_closed_raises_503_on_redis_failure(monkeypatch):
@@ -127,9 +121,7 @@ async def test_rate_limit_fail_closed_raises_503_on_redis_failure(monkeypatch):
     monkeypatch.setattr(config.settings, "trust_proxy_headers", False)
 
     with pytest.raises(HTTPException) as exc:
-        await rate_limit.enforce_rate_limit(
-            _request_stub(), "login", limit=10, window_seconds=60
-        )
+        await rate_limit.enforce_rate_limit(_request_stub(), "login", limit=10, window_seconds=60)
     assert exc.value.status_code == 503
 
 
@@ -154,16 +146,10 @@ async def test_rate_limit_fail_closed_does_not_change_happy_path(monkeypatch):
     monkeypatch.setattr(config.settings, "rate_limit_fail_mode", "closed")
     monkeypatch.setattr(config.settings, "trust_proxy_headers", False)
 
-    await rate_limit.enforce_rate_limit(
-        _request_stub(), "login", limit=2, window_seconds=60
-    )
-    await rate_limit.enforce_rate_limit(
-        _request_stub(), "login", limit=2, window_seconds=60
-    )
+    await rate_limit.enforce_rate_limit(_request_stub(), "login", limit=2, window_seconds=60)
+    await rate_limit.enforce_rate_limit(_request_stub(), "login", limit=2, window_seconds=60)
     with pytest.raises(HTTPException) as exc:
-        await rate_limit.enforce_rate_limit(
-            _request_stub(), "login", limit=2, window_seconds=60
-        )
+        await rate_limit.enforce_rate_limit(_request_stub(), "login", limit=2, window_seconds=60)
     assert exc.value.status_code == 429
 
 
@@ -177,9 +163,7 @@ async def test_agent_chat_quota_fail_closed_refuses_request(monkeypatch):
     from app.services.agent_chat import run_agent_chat
 
     monkeypatch.setattr(config.settings, "quota_fail_mode", "closed")
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", _raise_quota_backend_error)
 
     agent = SimpleNamespace(id=uuid.uuid4(), name="Test Agent")
     response, new_agent_id = await run_agent_chat(
@@ -198,9 +182,7 @@ async def test_agent_chat_refuses_in_xtm_one_even_with_quota_fail_mode_open(monk
     from app.services.agent_chat import run_agent_chat
 
     _xtm_one_with_quota_fail_mode_open(monkeypatch)
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", _raise_quota_backend_error)
 
     response, new_agent_id = await run_agent_chat(
         db=object(),  # unused before the quota gate (conversation_id=None)
@@ -221,9 +203,7 @@ async def test_general_chat_quota_fail_closed_refuses_request(monkeypatch):
     from app.services.general_chat import run_general_chat
 
     monkeypatch.setattr(config.settings, "quota_fail_mode", "closed")
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", _raise_quota_backend_error)
 
     response, new_agent_id = await run_general_chat(
         db=object(),  # unused before the quota gate
@@ -240,9 +220,7 @@ async def test_general_chat_refuses_in_xtm_one_even_with_quota_fail_mode_open(mo
     from app.services.general_chat import run_general_chat
 
     _xtm_one_with_quota_fail_mode_open(monkeypatch)
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", _raise_quota_backend_error)
 
     response, new_agent_id = await run_general_chat(
         db=object(),  # unused before the quota gate
@@ -333,14 +311,10 @@ async def test_assignment_quota_fail_closed_fails_run(monkeypatch):
     monkeypatch.setattr(assignment_engine, "async_session", lambda: session)
     stub_agentic_gate(monkeypatch)
     monkeypatch.setattr(config.settings, "quota_fail_mode", "closed")
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", _raise_quota_backend_error)
 
     async def _must_not_publish(*_a, **_kw):
-        raise AssertionError(
-            "fail-closed must return before the run is marked running"
-        )
+        raise AssertionError("fail-closed must return before the run is marked running")
 
     monkeypatch.setattr(assignment_engine, "_publish_run_status", _must_not_publish)
 
@@ -359,9 +333,7 @@ async def test_assignment_run_fails_in_xtm_one_even_with_quota_fail_mode_open(mo
     monkeypatch.setattr(assignment_engine, "async_session", lambda: session)
     stub_agentic_gate(monkeypatch)
     _xtm_one_with_quota_fail_mode_open(monkeypatch)
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", _raise_quota_backend_error)
 
     async def _must_not_publish(*_a, **_kw):
         raise AssertionError("an XTM One run must not execute unmetered")
@@ -386,9 +358,7 @@ async def test_assignment_quota_fail_open_proceeds(monkeypatch):
     stub_agentic_gate(monkeypatch)
     monkeypatch.setattr(config.settings, "platform_mode", "copilot")
     monkeypatch.setattr(config.settings, "quota_fail_mode", "open")
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", _raise_quota_backend_error)
 
     async def _stop(*_a, **_kw):
         raise _StopAfterQuotaGate
@@ -398,9 +368,7 @@ async def test_assignment_quota_fail_open_proceeds(monkeypatch):
     with pytest.raises(_StopAfterQuotaGate):
         await assignment_engine.execute_assignment_run(str(run.id))
 
-    assert run.status == "running", (
-        "fail-open must let execution continue past the quota gate"
-    )
+    assert run.status == "running", "fail-open must let execution continue past the quota gate"
     assert run.error != QUOTA_UNAVAILABLE_MESSAGE
 
 
@@ -416,9 +384,7 @@ async def test_sandbox_dispatch_combined_quota_check_reads_quota_fail_mode_not_s
     from app.services import custom_tool_executor as cte
     from app.services import quota as quota_module
 
-    monkeypatch.setattr(
-        quota_module, "check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr(quota_module, "check_agentic_quota", _raise_quota_backend_error)
     monkeypatch.setattr(config.settings, "quota_fail_mode", "closed")
     # Must not depend on the ambient disable_custom_tools default, which
     # varies by platform_mode (derives to is_xtm_one when unset) and by
@@ -427,22 +393,16 @@ async def test_sandbox_dispatch_combined_quota_check_reads_quota_fail_mode_not_s
     monkeypatch.setattr(config.settings, "disable_custom_tools", False)
 
     with pytest.raises(RuntimeError, match=QUOTA_UNAVAILABLE_MESSAGE):
-        await cte.execute_js_tool_opensandbox(
-            "console.log('hi');", {}, user_id=uuid.uuid4()
-        )
+        await cte.execute_js_tool_opensandbox("console.log('hi');", {}, user_id=uuid.uuid4())
 
 
 async def test_sandbox_dispatch_refuses_in_xtm_one_even_with_quota_fail_mode_open(monkeypatch):
     from app.services import custom_tool_executor as cte
     from app.services import quota as quota_module
 
-    monkeypatch.setattr(
-        quota_module, "check_agentic_quota", _raise_quota_backend_error
-    )
+    monkeypatch.setattr(quota_module, "check_agentic_quota", _raise_quota_backend_error)
     _xtm_one_with_quota_fail_mode_open(monkeypatch)
     monkeypatch.setattr(config.settings, "disable_custom_tools", False)
 
     with pytest.raises(RuntimeError, match=QUOTA_UNAVAILABLE_MESSAGE):
-        await cte.execute_js_tool_opensandbox(
-            "console.log('hi');", {}, user_id=uuid.uuid4()
-        )
+        await cte.execute_js_tool_opensandbox("console.log('hi');", {}, user_id=uuid.uuid4())

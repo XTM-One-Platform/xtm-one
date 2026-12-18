@@ -81,9 +81,7 @@ def _format_image_result(item: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Google Custom Search integration tools.
 
     ``token`` is formatted as ``search_engine_id||api_key``.
@@ -91,16 +89,12 @@ def build_tools(
     cx, api_key = parse_compound_token(token, 2)
     cx, api_key = cx.strip(), api_key.strip()
 
-    async def _get(
-        client: httpx.AsyncClient, params: dict, action: str = "search"
-    ) -> tuple[dict | None, str | None]:
+    async def _get(client: httpx.AsyncClient, params: dict, action: str = "search") -> tuple[dict | None, str | None]:
         """Issue a GET and return ``(data, None)`` or ``(None, error)``."""
         params["key"] = api_key
         if cx:
             params["cx"] = cx
-        resp, err = await safe_request(
-            client, "get", _BASE_URL, _PROVIDER, action, params=params
-        )
+        resp, err = await safe_request(client, "get", _BASE_URL, _PROVIDER, action, params=params)
         if err:
             return None, err
         return resp.json(), None
@@ -126,9 +120,7 @@ def build_tools(
         if start_index > 1:
             params["start"] = start_index
         if language:
-            params["lr"] = (
-                f"lang_{language}" if not language.startswith("lang_") else language
-            )
+            params["lr"] = f"lang_{language}" if not language.startswith("lang_") else language
         if date_restrict:
             params["dateRestrict"] = date_restrict
         if site:
@@ -150,9 +142,7 @@ def build_tools(
             return f"No results found for '{query}'."
         results = [_format_result(item) for item in items]
         total = data.get("searchInformation", {}).get("totalResults", str(len(items)))
-        formatted_total = data.get("searchInformation", {}).get(
-            "formattedTotalResults", total
-        )
+        formatted_total = data.get("searchInformation", {}).get("formattedTotalResults", total)
         search_time = data.get("searchInformation", {}).get("formattedSearchTime", "")
         header = f"Google Search: ~{formatted_total} results for '{query}'"
         if search_time:
@@ -205,9 +195,7 @@ def build_tools(
             return f"No images found for '{query}'."
         results = [_format_image_result(item) for item in items]
         total = data.get("searchInformation", {}).get("totalResults", str(len(items)))
-        formatted_total = data.get("searchInformation", {}).get(
-            "formattedTotalResults", total
-        )
+        formatted_total = data.get("searchInformation", {}).get("formattedTotalResults", total)
         header = f"Google Image Search: ~{formatted_total} images for '{query}' — showing {len(results)}:"
         return header + "\n\n" + "\n\n".join(results)
 

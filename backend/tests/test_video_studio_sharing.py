@@ -76,7 +76,9 @@ def _render(project: VideoProject, minutes_ago: int, *, status: str = JOB_READY,
 
 
 def _standing(project: VideoProject, renders: list[VideoRender], *, public_link: bool = False):
-    return render_retention.standing_of(project, renders, public_link=public_link, policy=render_retention.Policy(), now=NOW)
+    return render_retention.standing_of(
+        project, renders, public_link=public_link, policy=render_retention.Policy(), now=NOW
+    )
 
 
 # ── The render retention (the policy itself: test_video_studio_render_cleanup.py) ──
@@ -94,7 +96,9 @@ def test_the_render_a_public_link_plays_is_kept_by_it_and_a_running_one_is_never
     unlinked = _standing(project, renders)
     assert render_retention.kept_by(older_current, unlinked) == render_retention.KEPT_AUTHOR
     assert render_retention.kept_by(newer, unlinked) == render_retention.KEPT_LATEST_READY
-    assert render_retention.kept_by(running, unlinked) is None and render_retention.expires_at(running, unlinked) is None
+    assert (
+        render_retention.kept_by(running, unlinked) is None and render_retention.expires_at(running, unlinked) is None
+    )
 
 
 def test_a_render_says_whether_it_is_current_what_keeps_it_and_until_when():
@@ -103,7 +107,12 @@ def test_a_render_says_whether_it_is_current_what_keeps_it_and_until_when():
     project.latest_render_id = current.id
     held = _standing(project, [current, older])
     served = projects.serialize_render(current, project=project, standing=held)
-    assert (served["is_current"], served["kept_by"], served["expires_at"], served["keep"]) == (True, "latest_ready", None, False)
+    assert (served["is_current"], served["kept_by"], served["expires_at"], served["keep"]) == (
+        True,
+        "latest_ready",
+        None,
+        False,
+    )
     served = projects.serialize_render(older, project=project, standing=held)
     assert (served["is_current"], served["kept_by"]) == (False, "retention")
     assert served["expires_at"] == (older.finished_at + timedelta(days=30)).isoformat()
@@ -166,7 +175,13 @@ def test_videos_and_decks_share_one_sharing_write():
 
 
 def _link(**columns) -> VideoPublicLink:
-    base = {"id": uuid.uuid4(), "project_id": uuid.uuid4(), "token_hash": "x", "token_enc": "y", "allow_download": False}
+    base = {
+        "id": uuid.uuid4(),
+        "project_id": uuid.uuid4(),
+        "token_hash": "x",
+        "token_enc": "y",
+        "allow_download": False,
+    }
     base.update(columns)
     return VideoPublicLink(**base)
 

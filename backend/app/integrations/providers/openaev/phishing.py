@@ -105,8 +105,7 @@ def _fmt_landing_page(d: dict) -> str:
     # The auto-synthesized phishing InjectorContract shares this id; surface the
     # handoff so the agent can wire a human phishing step against it.
     lines.append(
-        "  Phishing InjectorContract id (use as a human inject target): "
-        f"{d.get('phishing_landing_page_id', 'N/A')}"
+        f"  Phishing InjectorContract id (use as a human inject target): {d.get('phishing_landing_page_id', 'N/A')}"
     )
     return "\n".join(lines)
 
@@ -124,18 +123,14 @@ def _fmt_email_template(d: dict) -> str:
         lines.append(f"  From: {from_name} <{from_email}>")
     elif from_name or from_email:
         lines.append(f"  From: {from_name or from_email}")
-    lines.append(
-        f"  Tracking pixel: {bool(d.get('phishing_email_template_add_tracking_pixel'))}"
-    )
+    lines.append(f"  Tracking pixel: {bool(d.get('phishing_email_template_add_tracking_pixel'))}")
     return "\n".join(lines)
 
 
 _FORMATTERS = {"landing_page": _fmt_landing_page, "email_template": _fmt_email_template}
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_openaev_phishing(
         action: str = "",
         resource: str = "landing_page",
@@ -164,10 +159,7 @@ def register(
         resource = (resource or "").strip().lower()
         spec = _RESOURCES.get(resource)
         if spec is None:
-            return (
-                "resource must be one of: landing_page, email_template "
-                f"(got '{resource}')."
-            )
+            return f"resource must be one of: landing_page, email_template (got '{resource}')."
         path = spec["path"]
         label = spec["label"]
         fmt = _FORMATTERS[resource]
@@ -202,7 +194,11 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", f"{path}/search", f"search {label}s",
+                base_url,
+                headers,
+                "post",
+                f"{path}/search",
+                f"search {label}s",
                 json=_search_body(size=min(limit, 100), text_search=search or None),
             )
             if err:
@@ -222,7 +218,11 @@ def register(
             if not resource_id:
                 return "resource_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"{path}/{resource_id}", f"get {label}",
+                base_url,
+                headers,
+                "get",
+                f"{path}/{resource_id}",
+                f"get {label}",
             )
             if err:
                 return err
@@ -234,7 +234,12 @@ def register(
             if missing:
                 return f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} required to create a {label}."
             resp, err = await _api(
-                base_url, headers, "post", path, f"create {label}", json=provided,
+                base_url,
+                headers,
+                "post",
+                path,
+                f"create {label}",
+                json=provided,
             )
             if err:
                 return err
@@ -252,7 +257,11 @@ def register(
             # Full-replace PUT: fetch current, merge the caller's changes over the
             # existing writable fields, so untouched fields are preserved.
             current_resp, err = await _api(
-                base_url, headers, "get", f"{path}/{resource_id}", f"get {label}",
+                base_url,
+                headers,
+                "get",
+                f"{path}/{resource_id}",
+                f"get {label}",
             )
             if err:
                 return err
@@ -264,7 +273,11 @@ def register(
             }
             body.update(provided)
             resp, err = await _api(
-                base_url, headers, "put", f"{path}/{resource_id}", f"update {label}",
+                base_url,
+                headers,
+                "put",
+                f"{path}/{resource_id}",
+                f"update {label}",
                 json=body,
             )
             if err:
@@ -276,7 +289,10 @@ def register(
             if not resource_id:
                 return "resource_id is required for action 'duplicate'."
             resp, err = await _api(
-                base_url, headers, "post", f"{path}/{resource_id}/duplicate",
+                base_url,
+                headers,
+                "post",
+                f"{path}/{resource_id}/duplicate",
                 f"duplicate {label}",
             )
             if err:
@@ -317,16 +333,17 @@ def register(
             if not resource_id:
                 return "resource_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete", f"{path}/{resource_id}", f"delete {label}",
+                base_url,
+                headers,
+                "delete",
+                f"{path}/{resource_id}",
+                f"delete {label}",
             )
             if err:
                 return err
             return f"Deleted {label} {resource_id}."
 
-        return (
-            "action must be one of: list, get, create, update, duplicate, delete "
-            f"(got '{action}')."
-        )
+        return f"action must be one of: list, get, create, update, duplicate, delete (got '{action}')."
 
     executor.register("manage_openaev_phishing", manage_openaev_phishing)
 

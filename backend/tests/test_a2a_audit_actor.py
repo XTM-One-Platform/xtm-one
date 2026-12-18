@@ -52,6 +52,4 @@ class TestNoInlineActorsRemain:
         from app.api.v1 import a2a_server
 
         for module in (a2a_server, task_svc):
-            assert '"_A"' not in inspect.getsource(module), (
-                f"{module.__name__} still builds an audit actor inline"
-            )
+            assert '"_A"' not in inspect.getsource(module), f"{module.__name__} still builds an audit actor inline"

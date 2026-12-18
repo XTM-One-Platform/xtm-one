@@ -120,7 +120,12 @@ async def _schedule(monkeypatch, *, conversation_id=None, prompt="Record the dem
 
     async def _create(**kwargs):
         captured.update(kwargs)
-        return {"id": str(uuid.uuid4()), "title": kwargs["title"], "due_at": kwargs["due"].at.isoformat(), "scheduled": {}}
+        return {
+            "id": str(uuid.uuid4()),
+            "title": kwargs["title"],
+            "due_at": kwargs["due"].at.isoformat(),
+            "scheduled": {},
+        }
 
     monkeypatch.setattr("app.services.builtin_tools.scheduling._timezone", _no_tz)
     monkeypatch.setattr(swi, "create_scheduled_work_item", _create)

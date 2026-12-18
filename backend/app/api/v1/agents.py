@@ -316,9 +316,7 @@ def _to_agent_config_version_detail(
     return VersionDetailResponse(**item.model_dump(), content=content)
 
 
-async def _coordination_access_value(
-    db: AsyncSession, value: Any, *, agent_id: uuid.UUID | str | None
-) -> dict | None:
+async def _coordination_access_value(db: AsyncSession, value: Any, *, agent_id: uuid.UUID | str | None) -> dict | None:
     """The stored form of a submitted ``coordination_access`` (``None`` = default).
 
     422 for an unknown scope, a malformed id or an over-long list
@@ -428,9 +426,7 @@ async def list_agents(
     # Own + group-shared + company-managed agents; every agent for an admin
     # reading ``scope=all`` (the agents a detail page links to).
     user_group_ids = await get_user_group_ids(db, user.id)
-    query = user_visible_query(
-        Agent, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user)
-    )
+    query = user_visible_query(Agent, user.id, user_group_ids, is_admin=list_scope_admin_bypass(scope, user))
     if fleet is not None:
         query = query.where(fleet_filter(Agent.id, fleet))
     result = await db.execute(query)
@@ -472,9 +468,7 @@ async def list_agents(
             can_view_chats=can_view_agent_chats(user, a, user_group_ids),
             can_transfer=can_transfer_ownership(user, a),
             owner_name=names.get(str(a.user_id)),
-            owner_email=_owner_email_for_viewer(
-                user, a.user_id, emails.get(str(a.user_id))
-            ),
+            owner_email=_owner_email_for_viewer(user, a.user_id, emails.get(str(a.user_id))),
             fleet=_fleet_ref(homes.get(a.id)),
         )
         for a in agents
@@ -494,9 +488,7 @@ def _check_decision_config(source: str | None, config: dict | None) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-async def _lock_providers_for_model_choice(
-    db: AsyncSession, body: CreateAgentRequest | UpdateAgentRequest
-) -> bool:
+async def _lock_providers_for_model_choice(db: AsyncSession, body: CreateAgentRequest | UpdateAgentRequest) -> bool:
     """Serialize a save that sets the agent's model with provider deletions.
 
     Shared, so agent saves never wait on each other. Taken before the agent is
@@ -566,13 +558,16 @@ async def create_agent(
         # Omitted skills = the template's defaults the caller may attach; an
         # explicit list (the wizard's, even empty) is the caller's choice.
         if body.skill_ids is None and template.default_skills:
-            body.skill_ids = await template_default_skill_ids(
-                db,
-                template.default_skills,
-                user_id=user.id,
-                user_group_ids=await get_user_group_ids(db, user.id),
-                is_admin=user.is_admin,
-            ) or None
+            body.skill_ids = (
+                await template_default_skill_ids(
+                    db,
+                    template.default_skills,
+                    user_id=user.id,
+                    user_group_ids=await get_user_group_ids(db, user.id),
+                    is_admin=user.is_admin,
+                )
+                or None
+            )
 
     # Knowledge base IDs provided by the user (no auto-creation)
     kb_ids = list(body.knowledge_base_ids or [])
@@ -592,9 +587,7 @@ async def create_agent(
     )
 
     # Company-managed agents require admin role
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed agents"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed agents")
 
     # Validate: company-managed agents can only bind company-managed MCPs, KBs, integrations, handover agents
     if body.is_company_managed:
@@ -622,23 +615,15 @@ async def create_agent(
             skill_ids=body.skill_ids,
             prompt_ids=body.prompt_ids,
         )
-    await assert_work_item_owner_additions_allowed(
-        db, user=user, value=body.work_item_owner_agent_ids
-    )
-    await assert_trace_supervision_additions_allowed(
-        db, user=user, value=body.trace_supervision_target_agent_ids
-    )
+    await assert_work_item_owner_additions_allowed(db, user=user, value=body.work_item_owner_agent_ids)
+    await assert_trace_supervision_additions_allowed(db, user=user, value=body.trace_supervision_target_agent_ids)
     # A new agent is in no fleet: every handover into a fleet must reach an
     # exposed member.
-    await _refuse_cross_fleet_handovers(
-        db, source_agent_id=None, handover_agent_ids=handover_agent_ids
-    )
+    await _refuse_cross_fleet_handovers(db, source_agent_id=None, handover_agent_ids=handover_agent_ids)
 
     # Validate channel_config. The bots must be ones the caller can see: run
     # first, so a missing bot is refused exactly like a hidden one.
-    await assert_channel_bot_additions_allowed(
-        db, user=user, channel_config=body.channel_config
-    )
+    await assert_channel_bot_additions_allowed(db, user=user, channel_config=body.channel_config)
     await validate_channel_config(
         db,
         channel_config=body.channel_config,
@@ -679,9 +664,7 @@ async def create_agent(
         # Check uniqueness
         existing = await db.execute(select(Agent.id).where(Agent.slug == agent_slug))
         if existing.scalar_one_or_none():
-            raise HTTPException(
-                status_code=409, detail=f"Slug '{agent_slug}' is already taken"
-            )
+            raise HTTPException(status_code=409, detail=f"Slug '{agent_slug}' is already taken")
     else:
         agent_slug = await generate_unique_agent_slug(db, body.name)
 
@@ -691,9 +674,7 @@ async def create_agent(
         try:
             agent_kwargs["id"] = uuid.UUID(body.id)
         except ValueError as exc:
-            raise HTTPException(
-                status_code=400, detail="Invalid agent ID format (must be a valid UUID)"
-            ) from exc
+            raise HTTPException(status_code=400, detail="Invalid agent ID format (must be a valid UUID)") from exc
     await _refuse_missing_agent_provider(db, body.llm_provider_id, stored=None, user=user)
 
     # Shared with every import path so a created and an imported agent get the
@@ -704,20 +685,14 @@ async def create_agent(
     # normalizing an empty result to NULL. The set is built once here rather
     # than rebuilt on every iteration inside the Agent(...) constructor.
     kb_id_set = set(kb_ids)
-    kb_permissions = {
-        k: v
-        for k, v in (body.knowledge_base_permissions or {}).items()
-        if k in kb_id_set
-    } or None
+    kb_permissions = {k: v for k, v in (body.knowledge_base_permissions or {}).items() if k in kb_id_set} or None
 
     # Same orphan filter for the per-skill load-mode map: only bound skills
     # can be pinned inline, and "progressive" is the default so an explicit
     # entry for it is dropped rather than stored.
     skill_id_set = {str(s) for s in (body.skill_ids or [])}
     skill_load_modes = {
-        k: v
-        for k, v in (body.skill_load_modes or {}).items()
-        if k in skill_id_set and v == "always"
+        k: v for k, v in (body.skill_load_modes or {}).items() if k in skill_id_set and v == "always"
     } or None
 
     from app.services.openapi_import import (
@@ -778,12 +753,9 @@ async def create_agent(
         name=body.name,
         slug=agent_slug,
         description=body.description or (template.description if template else None),
-        icon=(
-            body.icon if body.icon != "Bot" else (template.icon if template else "Bot")
-        ),
+        icon=(body.icon if body.icon != "Bot" else (template.icon if template else "Bot")),
         persona=body.persona or (template.default_persona if template else None),
-        output_format=body.output_format
-        or (template.default_output_format if template else "markdown"),
+        output_format=body.output_format or (template.default_output_format if template else "markdown"),
         output_schema=body.output_schema,
         accept_caller_output_format=body.accept_caller_output_format,
         tags=body.tags or [],
@@ -794,9 +766,7 @@ async def create_agent(
         mcp_server_ids=body.mcp_server_ids or [],
         custom_tool_ids=body.custom_tool_ids or [],
         builtin_tool_ids=(
-            body.builtin_tool_ids
-            if body.builtin_tool_ids is not None
-            else template_default_builtin_tool_ids
+            body.builtin_tool_ids if body.builtin_tool_ids is not None else template_default_builtin_tool_ids
         ),
         runner_ids=body.runner_ids or [],
         runner_labels=body.runner_labels or [],
@@ -810,9 +780,7 @@ async def create_agent(
         integration_element_enforcement=normalize_scope_enforcement(
             body.integration_element_enforcement, body.integration_element_bindings
         ),
-        integration_read_only=_checked_integration_read_only(
-            body.integration_read_only, body.integration_bindings
-        ),
+        integration_read_only=_checked_integration_read_only(body.integration_read_only, body.integration_bindings),
         integration_template_read_only=_checked_integration_template_read_only(
             body.integration_template_read_only, body.integration_template_bindings
         ),
@@ -848,27 +816,19 @@ async def create_agent(
         # An agent on the routing model keeps no model of its own.
         llm_provider=None if body.llm_model_source else body.llm_provider,
         llm_provider_id=(
-            uuid.UUID(body.llm_provider_id)
-            if body.llm_provider_id and not body.llm_model_source
-            else None
+            uuid.UUID(body.llm_provider_id) if body.llm_provider_id and not body.llm_model_source else None
         ),
         llm_model=None if body.llm_model_source else body.llm_model,
         llm_model_source=body.llm_model_source,
         temperature=body.temperature,
         reasoning_effort=body.reasoning_effort,
         organization_context_mode=body.organization_context_mode or "inherit",
-        max_iterations=(
-            clamp_max_iterations(body.max_iterations)
-            if body.max_iterations is not None
-            else None
-        ),
+        max_iterations=(clamp_max_iterations(body.max_iterations) if body.max_iterations is not None else None),
         wait_policy=checked_wait_policy_override(body.wait_policy),
         # Per-agent run budget. No ``previous`` on create — there is
         # nothing an admin already authorised, so every submitted limit is
         # checked against the platform ceiling.
-        budget_config=assert_budget_within_ceiling(
-            body.budget_config, user=user, what="a new agent"
-        ),
+        budget_config=assert_budget_within_ceiling(body.budget_config, user=user, what="a new agent"),
         guardrails=body.guardrails,
         prepare_tool_ref=body.prepare_tool_ref,
         finalize_tool_ref=body.finalize_tool_ref,
@@ -879,9 +839,7 @@ async def create_agent(
         memory_user_enabled=body.memory_user_enabled,
         channel_config=body.channel_config,
         available_channel_types=(
-            derive_available_channel_types(
-                body.channel_config, body.available_channel_types
-            )
+            derive_available_channel_types(body.channel_config, body.available_channel_types)
             if body.channel_config
             else body.available_channel_types
         ),
@@ -918,16 +876,12 @@ async def create_agent(
             wf_trigger_config, _lost_trigger_integration = await trigger_config_for_copy(
                 db, user=user, trigger_config=wf_trigger_config
             )
-            wf_trigger_type = default_assignment_text(
-                body.template_slug, wf_data, "trigger_type", "manual"
-            )
+            wf_trigger_type = default_assignment_text(body.template_slug, wf_data, "trigger_type", "manual")
             assignment = Assignment(
                 agent_id=agent.id,
                 user_id=user.id,
                 is_company_managed=body.is_company_managed,
-                name=default_assignment_text(
-                    body.template_slug, wf_data, "name", "Untitled Assignment"
-                ),
+                name=default_assignment_text(body.template_slug, wf_data, "name", "Untitled Assignment"),
                 description=wf_data.get("description"),
                 trigger_type=wf_trigger_type,
                 # Webhook assignments from templates are born with a fresh
@@ -954,14 +908,12 @@ async def create_agent(
                 # as the ``trigger_config`` coercion above.
                 max_iterations=(
                     clamp_max_iterations(_tmpl_mi)
-                    if isinstance(_tmpl_mi := wf_data.get("max_iterations"), int)
-                    and not isinstance(_tmpl_mi, bool)
+                    if isinstance(_tmpl_mi := wf_data.get("max_iterations"), int) and not isinstance(_tmpl_mi, bool)
                     else None
                 ),
                 timeout_seconds=(
                     _tmpl_ts
-                    if isinstance(_tmpl_ts := wf_data.get("timeout_seconds"), int)
-                    and not isinstance(_tmpl_ts, bool)
+                    if isinstance(_tmpl_ts := wf_data.get("timeout_seconds"), int) and not isinstance(_tmpl_ts, bool)
                     else 300
                 ),
                 # Same defensive stance: only an explicit boolean True enables
@@ -1067,10 +1019,7 @@ async def list_pipeline_tools(
         if not schema:
             return 0
         props = schema.get("properties", {})
-        return sum(
-            1 for v in props.values()
-            if isinstance(v, dict) and v.get("type") == "string"
-        )
+        return sum(1 for v in props.values() if isinstance(v, dict) and v.get("type") == "string")
 
     def _all_props_are_string(schema: dict | None) -> bool:
         """Check that ALL properties are string type."""
@@ -1079,10 +1028,7 @@ async def list_pipeline_tools(
         props = schema.get("properties", {})
         if not props:
             return True
-        return all(
-            isinstance(v, dict) and v.get("type") == "string"
-            for v in props.values()
-        )
+        return all(isinstance(v, dict) and v.get("type") == "string" for v in props.values())
 
     prepare_tools: list[dict] = []
     finalize_tools: list[dict] = []
@@ -1139,9 +1085,11 @@ async def list_pipeline_tools(
             # Load the actual tool definitions to inspect schemas.
             try:
                 from importlib import import_module as _imp
+
                 mod = _imp(f"app.integrations.providers.{integ.provider}")
                 if hasattr(mod, "build_tools"):
                     from app.tools.base import CallableToolExecutor
+
                     _temp = CallableToolExecutor()
                     defs = mod.build_tools(build_dummy_token(integ.provider), _temp)
                     for td in defs:
@@ -1169,7 +1117,8 @@ async def list_pipeline_tools(
             except Exception:
                 logger.warning(
                     "Pipeline tools: failed to probe provider '%s'",
-                    integ.provider, exc_info=True,
+                    integ.provider,
+                    exc_info=True,
                 )
 
     return {"prepare": prepare_tools, "finalize": finalize_tools}
@@ -1255,9 +1204,7 @@ async def channel_routing_summary(
         # General Assistant routing
         ga_enabled = False
         if ga_config:
-            ga_enabled = ga_config.available_channel_types is None or ch in (
-                ga_config.available_channel_types or []
-            )
+            ga_enabled = ga_config.available_channel_types is None or ch in (ga_config.available_channel_types or [])
         routing[ch] = {
             "agents": receive_agents,
             "publish_agents": publish_agents,
@@ -1360,13 +1307,9 @@ async def get_agent(
     db: AsyncSession = Depends(get_db),
 ):
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     wf_count = (
-        await db.execute(
-            select(func.count(Assignment.id)).where(Assignment.agent_id == agent.id)
-        )
+        await db.execute(select(func.count(Assignment.id)).where(Assignment.agent_id == agent.id))
     ).scalar() or 0
     chat_count = (
         await db.execute(
@@ -1378,15 +1321,11 @@ async def get_agent(
     owner_name = None
     owner_email = None
     if agent.user_id:
-        owner_row = await db.execute(
-            select(User.full_name, User.email).where(User.id == agent.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name, User.email).where(User.id == agent.user_id))
         _owner = owner_row.one_or_none()
         if _owner:
             owner_name, _resolved_email = _owner
-            owner_email = _owner_email_for_viewer(
-                user, agent.user_id, _resolved_email
-            )
+            owner_email = _owner_email_for_viewer(user, agent.user_id, _resolved_email)
     manageable = can_manage(user, agent, user_group_ids)
     response = _to_response(
         agent,
@@ -1485,9 +1424,7 @@ async def _checked_integration_signatures(
     )
 
     try:
-        return await checked_integration_signatures(
-            db, user.id, value, bindings=bindings, baseline=baseline
-        )
+        return await checked_integration_signatures(db, user.id, value, bindings=bindings, baseline=baseline)
     except SignatureSettingError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
@@ -1502,10 +1439,7 @@ def _checked_integration_read_only(
     if unbound:
         raise HTTPException(
             status_code=422,
-            detail=(
-                "integration_read_only names integrations the agent does not bind: "
-                f"{', '.join(unbound)}."
-            ),
+            detail=(f"integration_read_only names integrations the agent does not bind: {', '.join(unbound)}."),
         )
     return read_only or None
 
@@ -1594,15 +1528,18 @@ def _admin_bound_or_403(user, requested, before=()) -> None:
         )
 
 
-def _builtin_allowed_or_422(value: Any) -> dict[str, list[str]] | None:
-    """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions."""
+def _builtin_allowed_or_422(value: Any, stored: Any = None) -> dict[str, list[str]] | None:
+    """``builtin_allowed_tools`` normalised, or a 422 naming the valid functions.
+
+    *stored* is the row's value before the write: names it already holds pass (#6120).
+    """
     from app.services.builtin_allowed_tools import (
         BuiltinAllowedToolsError,
         normalize_builtin_allowed_tools,
     )
 
     try:
-        return normalize_builtin_allowed_tools(value)
+        return normalize_builtin_allowed_tools(value, stored)
     except BuiltinAllowedToolsError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1719,9 +1656,7 @@ async def _trigger_evaluations_on_agent_change(db: AsyncSession, agent_id: uuid.
         from app.models.evaluation import Evaluation, EvaluationAgent
 
         eval_ids_result = await db.execute(
-            select(EvaluationAgent.evaluation_id).where(
-                EvaluationAgent.agent_id == agent_id
-            )
+            select(EvaluationAgent.evaluation_id).where(EvaluationAgent.agent_id == agent_id)
         )
         eval_ids = [r.evaluation_id for r in eval_ids_result]
         if eval_ids:
@@ -1739,9 +1674,7 @@ async def _trigger_evaluations_on_agent_change(db: AsyncSession, agent_id: uuid.
                     # EvaluationRun row to strand.
                     from app.services.evaluation_engine import enqueue_evaluation
 
-                    await enqueue_evaluation(
-                        str(ev.id), trigger_reason="on_agent_change"
-                    )
+                    await enqueue_evaluation(str(ev.id), trigger_reason="on_agent_change")
     except Exception:
         logger.warning("Failed to check evaluation triggers for agent %s", agent_id, exc_info=True)
 
@@ -1806,9 +1739,7 @@ async def update_agent(
     parse_path_id(agent_id, not_found_detail="Agent not found")
     locked = await _lock_providers_for_model_choice(db, body)
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     if locked:
         # A copy this session loaded before the lock was granted is stale.
         await db.refresh(agent)
@@ -1842,8 +1773,7 @@ async def update_agent(
     # Integration fields keep their own diff (``_is_integration_binding_change``:
     # some read null as "unchanged"), so they are left out of this one.
     _customer_changes = (
-        builtin_customer_layer.customer_layer_changes(agent, _sent)
-        - builtin_customer_layer.INTEGRATION_LAYER_FIELDS
+        builtin_customer_layer.customer_layer_changes(agent, _sent) - builtin_customer_layer.INTEGRATION_LAYER_FIELDS
         if agent.is_builtin
         else set()
     )
@@ -1862,9 +1792,7 @@ async def update_agent(
     _builtin_carve_out = _builtin_writable_only or _integrations_only or _customer_layer_only
 
     if agent.is_builtin and settings.is_xtm_one and not _builtin_carve_out:
-        raise HTTPException(
-            status_code=403, detail=builtin_customer_layer.locked_refusal(_locked)
-        )
+        raise HTTPException(status_code=403, detail=builtin_customer_layer.locked_refusal(_locked))
 
     if agent.is_builtin and _builtin_carve_out:
         # `assert_writable_agent` rejects built-ins unconditionally in XTM One
@@ -1892,10 +1820,7 @@ async def update_agent(
     # tri-state, and assigning it would fail
     # at flush with a NotNullViolation surfaced as an opaque 500. Refuse it
     # early, before anything is mutated, with a message the caller can act on.
-    if (
-        "human_in_the_loop" in body.model_fields_set
-        and body.human_in_the_loop is None
-    ):
+    if "human_in_the_loop" in body.model_fields_set and body.human_in_the_loop is None:
         raise HTTPException(
             status_code=422,
             detail=(
@@ -1920,13 +1845,9 @@ async def update_agent(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if new_slug != agent.slug:
-            existing = await db.execute(
-                select(Agent.id).where(Agent.slug == new_slug, Agent.id != agent.id)
-            )
+            existing = await db.execute(select(Agent.id).where(Agent.slug == new_slug, Agent.id != agent.id))
             if existing.scalar_one_or_none():
-                raise HTTPException(
-                    status_code=409, detail=f"Slug '{new_slug}' is already taken"
-                )
+                raise HTTPException(status_code=409, detail=f"Slug '{new_slug}' is already taken")
             agent.slug = new_slug
 
     # Read before the bindings are overwritten: only an integration this
@@ -2037,9 +1958,7 @@ async def update_agent(
     # coordination_access: explicit null (or both scopes "all") restores the
     # default rule, so model_fields_set decides whether it was sent.
     if "coordination_access" in body.model_fields_set:
-        agent.coordination_access = await _coordination_access_value(
-            db, body.coordination_access, agent_id=agent.id
-        )
+        agent.coordination_access = await _coordination_access_value(db, body.coordination_access, agent_id=agent.id)
 
     # knowledge_base_permissions: a per-KB {id: "read"|"write"} map. An empty
     # dict means "all bound KBs read-only", normalized to None. Prune entries
@@ -2047,10 +1966,7 @@ async def update_agent(
     # linger after a KB is detached.
     if "knowledge_base_permissions" in body.model_fields_set:
         agent.knowledge_base_permissions = body.knowledge_base_permissions or None
-    if (
-        "knowledge_base_ids" in body.model_fields_set
-        or "knowledge_base_permissions" in body.model_fields_set
-    ):
+    if "knowledge_base_ids" in body.model_fields_set or "knowledge_base_permissions" in body.model_fields_set:
         agent.prune_orphaned_knowledge_base_permissions()
 
     # skill_load_modes: a per-skill {id: "progressive"|"always"} map.
@@ -2059,15 +1975,8 @@ async def update_agent(
     # change. Pruned whenever either side of the pair changes so a detached
     # skill never leaves a stale pin behind.
     if "skill_load_modes" in body.model_fields_set:
-        agent.skill_load_modes = {
-            k: v
-            for k, v in (body.skill_load_modes or {}).items()
-            if v == "always"
-        } or None
-    if (
-        "skill_ids" in body.model_fields_set
-        or "skill_load_modes" in body.model_fields_set
-    ):
+        agent.skill_load_modes = {k: v for k, v in (body.skill_load_modes or {}).items() if v == "always"} or None
+    if "skill_ids" in body.model_fields_set or "skill_load_modes" in body.model_fields_set:
         agent.prune_orphaned_skill_load_modes()
 
     # HITL fields support explicit null reset semantics for prompt and explicit
@@ -2095,9 +2004,7 @@ async def update_agent(
         raw = body.llm_provider_id
         # Clearing the provider below clears this id too: it is never stored.
         if not clears_provider:
-            await _refuse_missing_agent_provider(
-                db, raw, stored=agent.llm_provider_id, user=user
-            )
+            await _refuse_missing_agent_provider(db, raw, stored=agent.llm_provider_id, user=user)
         agent.llm_provider_id = parse_uuid(raw, label="llm_provider_id") if raw else None
 
     # When llm_provider is cleared, also clear llm_provider_id
@@ -2131,10 +2038,7 @@ async def update_agent(
     # picked model is never silently ignored behind a routing source.
     if "llm_model_source" in body.model_fields_set:
         agent.llm_model_source = body.llm_model_source
-    elif any(
-        getattr(body, f) for f in ("llm_provider", "llm_provider_id", "llm_model")
-        if f in body.model_fields_set
-    ):
+    elif any(getattr(body, f) for f in ("llm_provider", "llm_provider_id", "llm_model") if f in body.model_fields_set):
         agent.llm_model_source = None
     if getattr(agent, "llm_model_source", None):
         agent.llm_provider = None
@@ -2151,11 +2055,7 @@ async def update_agent(
     # so we check model_fields_set to distinguish "not provided" from "explicitly null".
     # Clamp to the shared ceiling so a direct API call can't exceed the UI slider.
     if "max_iterations" in body.model_fields_set:
-        agent.max_iterations = (
-            clamp_max_iterations(body.max_iterations)
-            if body.max_iterations is not None
-            else None
-        )
+        agent.max_iterations = clamp_max_iterations(body.max_iterations) if body.max_iterations is not None else None
     elif agent.max_iterations is not None:
         # Defensively pull a legacy out-of-range value back under the ceiling even
         # when this update doesn't touch max_iterations: the per-agent path had no
@@ -2191,11 +2091,7 @@ async def update_agent(
 
     # Pipeline tool refs accept null as meaningful (null = no tool configured),
     # so we check model_fields_set to distinguish "not provided" from "explicitly null".
-    sent_refs = [
-        getattr(body, field)
-        for field in PIPELINE_TOOL_REF_FIELDS
-        if field in body.model_fields_set
-    ]
+    sent_refs = [getattr(body, field) for field in PIPELINE_TOOL_REF_FIELDS if field in body.model_fields_set]
     if sent_refs:
         await require_pipeline_refs_visible(
             db,
@@ -2241,8 +2137,8 @@ async def update_agent(
             if nullable_field == "builtin_allowed_tools":
                 from app.services.builtin_allowed_tools import record_person_scope
 
-                raw = _builtin_allowed_or_422(raw)
                 before_allowed = agent.builtin_allowed_tools
+                raw = _builtin_allowed_or_422(raw, before_allowed)
                 setattr(agent, nullable_field, raw)
                 # A list a person wrote is no longer the platform's (#39).
                 record_person_scope(agent, before_allowed)
@@ -2291,10 +2187,7 @@ async def update_agent(
     # When providers are removed from integration_bindings or
     # integration_template_bindings, automatically prune orphaned scope/tool
     # entries so stale configuration never lingers.
-    if (
-        "integration_bindings" in body.model_fields_set
-        or "integration_template_bindings" in body.model_fields_set
-    ):
+    if "integration_bindings" in body.model_fields_set or "integration_template_bindings" in body.model_fields_set:
         agent.prune_orphaned_integration_scopes()
     # Read-only bindings: checked against the bindings this update
     # leaves, so a read-only mark is never stored for an unbound integration.
@@ -2385,9 +2278,11 @@ async def update_agent(
     # in-memory ``Agent`` instance with partially sanitised attributes
     # (DB state was always rolled back by the session, but the mutated
     # model was still observable to any subsequent handler-level reads).
-    if ("handover_conditions" in body.model_fields_set or
-            "handover_types" in body.model_fields_set or
-            "handover_agent_ids" in body.model_fields_set):
+    if (
+        "handover_conditions" in body.model_fields_set
+        or "handover_types" in body.model_fields_set
+        or "handover_agent_ids" in body.model_fields_set
+    ):
         cleaned_ids, cleaned_types, cleaned_conditions = sanitize_handover_config(
             agent.handover_agent_ids,
             agent.handover_types,
@@ -2423,14 +2318,9 @@ async def update_agent(
         agent.handover_conditions = cleaned_conditions
 
     # Toggle company-managed status (admin only)
-    if (
-        body.is_company_managed is not None
-        and body.is_company_managed != agent.is_company_managed
-    ):
+    if body.is_company_managed is not None and body.is_company_managed != agent.is_company_managed:
         if not user.is_admin:
-            raise HTTPException(
-                status_code=403, detail="Only admins can change company-managed status"
-            )
+            raise HTTPException(status_code=403, detail="Only admins can change company-managed status")
         from app.models.assignment import AssignmentRun
         from app.services.workset import retier_agent_worksets
 
@@ -2609,9 +2499,7 @@ async def update_agent(
     # write that touches the three lists involved, so a hand-edit of a derived
     # binding is reconciled instead of silently diverging.
     skill_package_changes = SkillPackageBindingChanges()
-    if {"skill_ids", "knowledge_base_ids", "custom_tool_ids"}.intersection(
-        body.model_fields_set
-    ):
+    if {"skill_ids", "knowledge_base_ids", "custom_tool_ids"}.intersection(body.model_fields_set):
         skill_package_changes = await reconcile_agent_skill_package_bindings(db, agent)
 
     # Auto-generate web_token when web exposure is first enabled
@@ -2625,15 +2513,8 @@ async def update_agent(
         db,
         agent=agent,
         before=versioned_before,
-        written={
-            name
-            for name in ("persona", "guardrails")
-            if getattr(body, name) is not None
-        }
-        | (
-            {"temperature", "reasoning_effort", "max_iterations"}
-            & body.model_fields_set
-        ),
+        written={name for name in ("persona", "guardrails") if getattr(body, name) is not None}
+        | ({"temperature", "reasoning_effort", "max_iterations"} & body.model_fields_set),
         author_id=user.id,
         commit_message=body.commit_message,
     )
@@ -2654,9 +2535,7 @@ async def update_agent(
                 )
             )
             for kb in kb_result.scalars().all():
-                kb.name = fit_copy_name(
-                    body.name, KnowledgeBase.__table__.c.name, suffix=" - Knowledge Base"
-                )
+                kb.name = fit_copy_name(body.name, KnowledgeBase.__table__.c.name, suffix=" - Knowledge Base")
                 kb.description = f"Auto-created knowledge base for the {body.name} agent. Used for style learning, context storage, and RAG."
 
     # The customer layer of a built-in (#914): remember what a person set, so
@@ -2665,9 +2544,7 @@ async def update_agent(
         builtin_customer_layer.record_customer_fields(agent, _customer_changes | _seeded_default_changes)
 
     wf_count = (
-        await db.execute(
-            select(func.count(Assignment.id)).where(Assignment.agent_id == agent.id)
-        )
+        await db.execute(select(func.count(Assignment.id)).where(Assignment.agent_id == agent.id))
     ).scalar() or 0
     chat_count = (
         await db.execute(
@@ -2703,11 +2580,7 @@ async def update_agent(
             "output_format": agent.output_format,
             "output_schema": agent.output_schema,
             "accept_caller_output_format": agent.accept_caller_output_format,
-            "persona_version": (
-                created_persona_version.version_number
-                if created_persona_version
-                else None
-            ),
+            "persona_version": (created_persona_version.version_number if created_persona_version else None),
             "config_field_versions": created_config_versions,
             "tags": agent.tags or [],
             "knowledge_base_ids": [str(k) for k in (agent.knowledge_base_ids or [])],
@@ -2738,15 +2611,11 @@ async def update_agent(
     owner_name = None
     owner_email = None
     if agent.user_id:
-        owner_row = await db.execute(
-            select(User.full_name, User.email).where(User.id == agent.user_id)
-        )
+        owner_row = await db.execute(select(User.full_name, User.email).where(User.id == agent.user_id))
         _owner = owner_row.one_or_none()
         if _owner:
             owner_name, _resolved_email = _owner
-            owner_email = _owner_email_for_viewer(
-                user, agent.user_id, _resolved_email
-            )
+            owner_email = _owner_email_for_viewer(user, agent.user_id, _resolved_email)
     return _to_response(
         agent,
         wf_count,
@@ -2769,9 +2638,7 @@ async def get_agent_persona_versions(
 ):
     """List persona versions for an agent ordered by latest first."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     versions, total = await list_agent_persona_versions(
         db,
         agent_id=agent.id,
@@ -2801,15 +2668,9 @@ async def diff_agent_persona_versions(
 ):
     """Compute line-by-line diff between two persona versions."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
-    left = await get_agent_persona_version(
-        db, agent_id=agent.id, version_number=from_version
-    )
-    right = await get_agent_persona_version(
-        db, agent_id=agent.id, version_number=to_version
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
+    left = await get_agent_persona_version(db, agent_id=agent.id, version_number=from_version)
+    right = await get_agent_persona_version(db, agent_id=agent.id, version_number=to_version)
     if left is None or right is None:
         raise HTTPException(status_code=404, detail="Version not found")
 
@@ -2835,9 +2696,7 @@ async def get_agent_persona_version_detail(
 ):
     """Get a specific persona version by number."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     version = await get_agent_persona_version(
         db,
         agent_id=agent.id,
@@ -2846,16 +2705,11 @@ async def get_agent_persona_version_detail(
     if version is None:
         raise HTTPException(status_code=404, detail="Version not found")
     names = await resolve_author_names(db, [version])
-    active_version_number = await get_active_agent_persona_version_number(
-        db, agent_id=agent.id
-    )
+    active_version_number = await get_active_agent_persona_version_number(db, agent_id=agent.id)
     return to_version_detail(
         version,
         author_name=names.get(str(version.author_id)) if version.author_id else None,
-        is_active=(
-            active_version_number is not None
-            and version.version_number == active_version_number
-        ),
+        is_active=(active_version_number is not None and version.version_number == active_version_number),
     )
 
 
@@ -2873,9 +2727,7 @@ async def rollback_agent_persona_version(
     _ai_gate: None = Depends(require_ai_enabled),
 ):
     """Rollback agent persona to a previous version as a new head version."""
-    agent = await get_manageable_entity(
-        db, Agent, user, agent_id, action="edit", entity_label="Agent"
-    )
+    agent = await get_manageable_entity(db, Agent, user, agent_id, action="edit", entity_label="Agent")
     target = await get_agent_persona_version(
         db,
         agent_id=agent.id,
@@ -2911,11 +2763,7 @@ async def rollback_agent_persona_version(
     names = await resolve_author_names(db, [active_version])
     return to_version_detail(
         active_version,
-        author_name=(
-            names.get(str(active_version.author_id))
-            if active_version.author_id
-            else None
-        ),
+        author_name=(names.get(str(active_version.author_id)) if active_version.author_id else None),
         # ``rollback_agent_persona_to_version`` creates a new head
         # version with the target's content, so the freshly-returned
         # ``active_version`` IS the active head by construction.  Pass
@@ -3081,9 +2929,7 @@ async def get_agent_config_field_versions(
     """List version history for one tracked config field of an agent."""
     field_name = ensure_tracked_field_name(field_name)
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     versions, total = await list_agent_config_versions(
         db,
         agent_id=agent.id,
@@ -3101,10 +2947,7 @@ async def get_agent_config_field_versions(
         _to_agent_config_version_item(
             v,
             author_name=names.get(str(v.author_id)) if v.author_id else None,
-            is_active=(
-                active_version_number is not None
-                and v.version_number == active_version_number
-            ),
+            is_active=(active_version_number is not None and v.version_number == active_version_number),
         )
         for v in versions
     ]
@@ -3126,9 +2969,7 @@ async def diff_agent_config_field_versions(
     """Compute line-by-line diff between two versions of one config field."""
     field_name = ensure_tracked_field_name(field_name)
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
 
     left = await get_agent_config_version(
         db,
@@ -3170,9 +3011,7 @@ async def get_agent_config_field_version_detail(
     """Get one specific version for one tracked config field."""
     field_name = ensure_tracked_field_name(field_name)
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     version = await get_agent_config_version(
         db,
         agent_id=agent.id,
@@ -3191,10 +3030,7 @@ async def get_agent_config_field_version_detail(
     return _to_agent_config_version_detail(
         version,
         author_name=names.get(str(version.author_id)) if version.author_id else None,
-        is_active=(
-            active_version_number is not None
-            and version.version_number == active_version_number
-        ),
+        is_active=(active_version_number is not None and version.version_number == active_version_number),
     )
 
 
@@ -3214,9 +3050,7 @@ async def rollback_agent_config_field_version(
 ):
     """Rollback one tracked config field to a previous version as a new head."""
     field_name = ensure_tracked_field_name(field_name)
-    agent = await get_manageable_entity(
-        db, Agent, user, agent_id, action="edit", entity_label="Agent"
-    )
+    agent = await get_manageable_entity(db, Agent, user, agent_id, action="edit", entity_label="Agent")
     target = await get_agent_config_version(
         db,
         agent_id=agent.id,
@@ -3241,9 +3075,7 @@ async def rollback_agent_config_field_version(
         entity_type="agent",
         entity_id=agent.id,
         entity_name=agent.name,
-        summary=(
-            f"Rolled back {field_name} for agent '{agent.name}' to v{version_number}"
-        ),
+        summary=(f"Rolled back {field_name} for agent '{agent.name}' to v{version_number}"),
         details={
             "field_name": field_name,
             "rolled_back_to": version_number,
@@ -3257,11 +3089,7 @@ async def rollback_agent_config_field_version(
     names = await resolve_config_author_names(db, [active_version])
     return _to_agent_config_version_detail(
         active_version,
-        author_name=(
-            names.get(str(active_version.author_id))
-            if active_version.author_id
-            else None
-        ),
+        author_name=(names.get(str(active_version.author_id)) if active_version.author_id else None),
         is_active=True,
     )
 
@@ -3325,9 +3153,7 @@ async def delete_agent_config_field_version(
         entity_type="agent_config_version",
         entity_id=agent.id,
         entity_name=agent.name,
-        summary=(
-            f"Deleted {field_name} version v{version_number} of agent '{agent.name}'"
-        ),
+        summary=(f"Deleted {field_name} version v{version_number} of agent '{agent.name}'"),
         details={"field_name": field_name, "version_number": version_number},
         request=request,
     )
@@ -3375,9 +3201,7 @@ async def lock_agent_config_field_version(
         entity_type="agent_config_version",
         entity_id=agent.id,
         entity_name=agent.name,
-        summary=(
-            f"Locked {field_name} version v{version_number} of agent '{agent.name}'"
-        ),
+        summary=(f"Locked {field_name} version v{version_number} of agent '{agent.name}'"),
         details={"field_name": field_name, "version_number": version_number},
         request=request,
     )
@@ -3393,10 +3217,7 @@ async def lock_agent_config_field_version(
     return _to_agent_config_version_item(
         version,
         author_name=names.get(str(version.author_id)) if version.author_id else None,
-        is_active=(
-            active_version_number is not None
-            and version.version_number == active_version_number
-        ),
+        is_active=(active_version_number is not None and version.version_number == active_version_number),
     )
 
 
@@ -3440,9 +3261,7 @@ async def unlock_agent_config_field_version(
         entity_type="agent_config_version",
         entity_id=agent.id,
         entity_name=agent.name,
-        summary=(
-            f"Unlocked {field_name} version v{version_number} of agent '{agent.name}'"
-        ),
+        summary=(f"Unlocked {field_name} version v{version_number} of agent '{agent.name}'"),
         details={"field_name": field_name, "version_number": version_number},
         request=request,
     )
@@ -3458,16 +3277,11 @@ async def unlock_agent_config_field_version(
     return _to_agent_config_version_item(
         version,
         author_name=names.get(str(version.author_id)) if version.author_id else None,
-        is_active=(
-            active_version_number is not None
-            and version.version_number == active_version_number
-        ),
+        is_active=(active_version_number is not None and version.version_number == active_version_number),
     )
 
 
-@router.delete(
-    "/{agent_id}/channel-config/{channel_type}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{agent_id}/channel-config/{channel_type}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_channel_config_entry(
     agent_id: str,
     channel_type: str,
@@ -3491,9 +3305,7 @@ async def remove_channel_config_entry(
 
     if agent.channel_config and channel_type in agent.channel_config:
         # Normal path: remove entry from channel_config dict
-        new_config = {
-            k: v for k, v in agent.channel_config.items() if k != channel_type
-        }
+        new_config = {k: v for k, v in agent.channel_config.items() if k != channel_type}
         agent.channel_config = new_config if new_config else None
         agent.available_channel_types = derive_available_channel_types(
             agent.channel_config, agent.available_channel_types
@@ -3508,14 +3320,10 @@ async def remove_channel_config_entry(
             # NULL means "all channels" – materialise the list *without*
             # the channel being removed.
             all_types = [ct.value for ct in ChannelType]
-            agent.available_channel_types = [
-                ct for ct in all_types if ct != channel_type
-            ]
+            agent.available_channel_types = [ct for ct in all_types if ct != channel_type]
             updated = True
         elif channel_type in (agent.available_channel_types or []):
-            agent.available_channel_types = [
-                ct for ct in agent.available_channel_types if ct != channel_type
-            ]
+            agent.available_channel_types = [ct for ct in agent.available_channel_types if ct != channel_type]
             updated = True
 
     if not updated:
@@ -3541,11 +3349,7 @@ async def remove_channel_config_entry(
 
 async def mirror_owner_onto_assignments(db: AsyncSession, agent: Agent) -> None:
     """An assignment's owner mirrors its agent's: cascade after an owner transfer."""
-    await db.execute(
-        Assignment.__table__.update()
-        .where(Assignment.agent_id == agent.id)
-        .values(user_id=agent.user_id)
-    )
+    await db.execute(Assignment.__table__.update().where(Assignment.agent_id == agent.id).values(user_id=agent.user_id))
 
 
 def refuse_builtin_transfer(entity: Any, label: str, *, copy_verb: str = "Duplicate") -> None:
@@ -3709,22 +3513,16 @@ async def duplicate_agent(
     # provider config lock, like a model choice.
     await lock_provider_configs(db, shared=True)
     user_group_ids = await get_user_group_ids(db, user.id)
-    source = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    source = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     if is_health_agent(source):
         # The Platform Health agents ship with the platform and are never copied (#101).
         raise HTTPException(status_code=403, detail=HEALTH_READ_ONLY_REFUSAL)
     if copy_memory and memory_content_restricted(source, user):
         raise HTTPException(status_code=403, detail=MEMORY_COPY_REFUSED)
-    new_agent, wf_count, dropped = await copy_agent_for_user(
-        db, source, user, user_group_ids
-    )
+    new_agent, wf_count, dropped = await copy_agent_for_user(db, source, user, user_group_ids)
     _kept, dropped_tags = split_reserved_agent_tags(source.tags)
     memory_copied = (
-        await copy_agent_memories(db, source=source, target_agent_id=new_agent.id, user=user)
-        if copy_memory
-        else 0
+        await copy_agent_memories(db, source=source, target_agent_id=new_agent.id, user=user) if copy_memory else 0
     )
     await log_audit(
         db,
@@ -3757,10 +3555,7 @@ async def duplicate_agent(
     )
     warnings = _copy_warnings(dropped)
     if dropped_tags:
-        warnings.append(
-            "reserved tags not copied (the copy is not the platform's agent): "
-            + ", ".join(dropped_tags)
-        )
+        warnings.append("reserved tags not copied (the copy is not the platform's agent): " + ", ".join(dropped_tags))
     return DuplicateAgentResponse(
         **response.model_dump(),
         warnings=warnings,
@@ -3825,11 +3620,7 @@ async def copy_agent_for_user(
             llm_provider_id=copied_provider_id,
             # Clamp on copy so duplicating a legacy out-of-range row can't carry
             # the stale value forward (null = inherit -> platform default).
-            max_iterations=(
-                clamp_max_iterations(source.max_iterations)
-                if source.max_iterations is not None
-                else None
-            ),
+            max_iterations=(clamp_max_iterations(source.max_iterations) if source.max_iterations is not None else None),
             # Same treatment for the run budget: a copy must not be a
             # way for a non-admin to end up holding a budget above the platform
             # ceiling, and refusing the duplicate over a value they did not
@@ -3838,9 +3629,7 @@ async def copy_agent_for_user(
             # A legacy NULL means "every channel"; a copy starts web-only so
             # external channels stay opt-in (an explicit list is copied as-is).
             available_channel_types=(
-                list(source.available_channel_types)
-                if source.available_channel_types
-                else ["web"]
+                list(source.available_channel_types) if source.available_channel_types else ["web"]
             ),
             # Web exposure is NOT duplicated (user must enable explicitly)
             web_enabled=False,
@@ -3858,9 +3647,7 @@ async def copy_agent_for_user(
         for field, model in BINDING_MODELS.items():
             raw = getattr(new_agent, field)
             ids = _integration_binding_ids(raw) if field == "integration_bindings" else raw
-            keep[field] = await _ids_matching(
-                db, model, ids, user_visible_filter(model, user.id, user_group_ids)
-            )
+            keep[field] = await _ids_matching(db, model, ids, user_visible_filter(model, user.id, user_group_ids))
         # A supervision target is kept only when the copier may read its traces.
         keep["trace_supervision_target_agent_ids"] = await agents_whose_traces_user_may_read(
             db, user, new_agent.trace_supervision_target_agent_ids or [], user_group_ids
@@ -3890,9 +3677,7 @@ async def copy_agent_for_user(
     # replaced silently dropped the assignment's runner refinement, element
     # scope, run-visibility override, manual-trigger schema and self-trigger
     # loop guard.
-    wf_result = await db.execute(
-        select(Assignment).where(Assignment.agent_id == source.id)
-    )
+    wf_result = await db.execute(select(Assignment).where(Assignment.agent_id == source.id))
     wf_count = 0
     copied_assignments: dict[uuid.UUID, tuple[Assignment, Assignment]] = {}
     for src_wf in wf_result.scalars().all():
@@ -3904,9 +3689,7 @@ async def copy_agent_for_user(
             user_group_ids=user_group_ids,
         )
         if lost_tool_sources:
-            dropped["assignment_tool_sources"] = (
-                dropped.get("assignment_tool_sources", 0) + lost_tool_sources
-            )
+            dropped["assignment_tool_sources"] = dropped.get("assignment_tool_sources", 0) + lost_tool_sources
         from app.services.platform_events import rearm_watch
 
         new_wf = Assignment(
@@ -3924,9 +3707,7 @@ async def copy_agent_for_user(
                     rearm_watch(strip_webhook_secret(deepcopy(src_wf.trigger_config or {}))),
                 ),
                 max_iterations=(
-                    clamp_max_iterations(src_wf.max_iterations)
-                    if src_wf.max_iterations is not None
-                    else None
+                    clamp_max_iterations(src_wf.max_iterations) if src_wf.max_iterations is not None else None
                 ),
                 tool_sources=copied_tool_sources,
                 enabled=False,  # Duplicated assignments start disabled for safety
@@ -3936,18 +3717,12 @@ async def copy_agent_for_user(
             db, user=user, trigger_config=new_wf.trigger_config, user_group_ids=user_group_ids
         )
         if lost_trigger_integration:
-            dropped["assignment_trigger_integration"] = (
-                dropped.get("assignment_trigger_integration", 0) + 1
-            )
+            dropped["assignment_trigger_integration"] = dropped.get("assignment_trigger_integration", 0) + 1
         # The ids of the OpenCTI / OpenAEV triggers the SOURCE's provisioning
         # created belong to the source: a copy carrying them would remove or
         # reuse them at its first provisioning tick (#9174).
         if isinstance(new_wf.trigger_config, dict):
-            new_wf.trigger_config = {
-                k: v
-                for k, v in new_wf.trigger_config.items()
-                if k not in PROVISIONING_STATE_KEYS
-            }
+            new_wf.trigger_config = {k: v for k, v in new_wf.trigger_config.items() if k not in PROVISIONING_STATE_KEYS}
         # Explain the "Paused" badge the copy is born with: without a
         # stamp the duplicate is indistinguishable from an automation somebody
         # switched off, which is exactly the confusion this feature removes.
@@ -3955,8 +3730,7 @@ async def copy_agent_for_user(
             new_wf,
             reason="created_disabled",
             details=(
-                f"Created switched off: duplicated from '{src_wf.name}'. "
-                "Review the configuration, then enable it."
+                f"Created switched off: duplicated from '{src_wf.name}'. Review the configuration, then enable it."
             ),
             actor_user_id=user.id,
             actor_label=actor_display_name(user),
@@ -3972,20 +3746,14 @@ async def copy_agent_for_user(
                     _integration_binding_ids(new_wf.integration_bindings),
                     user_visible_filter(Integration, user.id, user_group_ids),
                 )
-                new_wf.integration_bindings, lost = filter_integration_bindings(
-                    new_wf.integration_bindings, allowed
-                )
-                dropped["assignment_integration_bindings"] = (
-                    dropped.get("assignment_integration_bindings", 0) + lost
-                )
+                new_wf.integration_bindings, lost = filter_integration_bindings(new_wf.integration_bindings, allowed)
+                dropped["assignment_integration_bindings"] = dropped.get("assignment_integration_bindings", 0) + lost
             kept_channels, lost = await retain_copier_channels(
                 db, new_wf.channel_config, user=user, user_group_ids=user_group_ids
             )
             if lost:
                 new_wf.channel_config = kept_channels or {}
-                dropped["assignment_channel_config"] = (
-                    dropped.get("assignment_channel_config", 0) + lost
-                )
+                dropped["assignment_channel_config"] = dropped.get("assignment_channel_config", 0) + lost
         db.add(new_wf)
         copied_assignments[src_wf.id] = (src_wf, new_wf)
         wf_count += 1
@@ -4002,9 +3770,7 @@ async def copy_agent_for_user(
     # Duplicate intent bindings from the source agent
     from app.models.intent import IntentBinding
 
-    ib_result = await db.execute(
-        select(IntentBinding).where(IntentBinding.agent_id == source.id)
-    )
+    ib_result = await db.execute(select(IntentBinding).where(IntentBinding.agent_id == source.id))
     for src_ib in ib_result.scalars().all():
         db.add(
             IntentBinding(
@@ -4015,11 +3781,7 @@ async def copy_agent_for_user(
                 is_builtin=False,
                 is_locked=False,
                 priority=src_ib.priority,
-                priority_overrides=(
-                    dict(src_ib.priority_overrides)
-                    if src_ib.priority_overrides
-                    else None
-                ),
+                priority_overrides=(dict(src_ib.priority_overrides) if src_ib.priority_overrides else None),
             )
         )
 
@@ -4037,9 +3799,7 @@ async def _export_bundle_for(
     with no variable values. The flag is True for the projection."""
     if can_manage(user, agent, user_group_ids):
         return await build_agent_export_bundle(db, agent), False
-    bundle = await build_reader_agent_bundle(
-        db, agent, user, user_group_ids, variable_values=False
-    )
+    bundle = await build_reader_agent_bundle(db, agent, user, user_group_ids, variable_values=False)
     return bundle, True
 
 
@@ -4065,9 +3825,7 @@ async def list_agent_missing_variables(
     )
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     return [
         *(
             VariableNeedingValueResponse(id=str(v.id), name=v.name, is_secret=v.is_secret)
@@ -4102,9 +3860,7 @@ async def agent_export_portability(
     agent.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
 
     if format == NATIVE_FORMAT:
         # The native bundle is the reference format — nothing to report.
@@ -4162,9 +3918,7 @@ async def export_agent(
     Catalog download's projection instead, variable values left out.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
     bundle, redacted = await _export_bundle_for(db, agent, user, user_group_ids)
     redaction = {"redacted": True} if redacted else {}
     safe_name = agent.name.lower().replace(" ", "-")
@@ -4204,11 +3958,7 @@ async def export_agent(
         return Response(
             content=yaml_text,
             media_type="application/yaml",
-            headers={
-                "Content-Disposition": build_content_disposition(
-                    f"agent-{safe_name}.agent.yaml"
-                )
-            },
+            headers={"Content-Disposition": build_content_disposition(f"agent-{safe_name}.agent.yaml")},
         )
 
     from app.api.v1.agent_memory import has_full_memory_visibility
@@ -4245,11 +3995,7 @@ async def export_agent(
     await db.commit()
     return JSONResponse(
         content=bundle,
-        headers={
-            "Content-Disposition": build_content_disposition(
-                f"agent-{safe_name}.json"
-            )
-        },
+        headers={"Content-Disposition": build_content_disposition(f"agent-{safe_name}.json")},
     )
 
 
@@ -4279,10 +4025,7 @@ async def check_agent_import_file(
     if len(raw) > max_upload_bytes():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"The uploaded file exceeds the maximum size of "
-                f"{max_upload_bytes() // (1024 * 1024)} MB."
-            ),
+            detail=(f"The uploaded file exceeds the maximum size of {max_upload_bytes() // (1024 * 1024)} MB."),
         )
 
     check = check_agent_import(raw, filename=file.filename)
@@ -4301,17 +4044,12 @@ async def check_agent_import_file(
         detected_format_label=check.format_label,
         agent_name=agent_name,
         stages=[
-            ImportCheckStageResponse(
-                key=stage.key, status=stage.status, problems=stage.problems
-            )
+            ImportCheckStageResponse(key=stage.key, status=stage.status, problems=stage.problems)
             for stage in check.stages
         ],
         notes=check.notes,
         warnings=check.warnings,
-        corrections=[
-            ImportCorrectionResponse(id=c.id, kind=c.kind, subject=c.subject)
-            for c in corrections
-        ],
+        corrections=[ImportCorrectionResponse(id=c.id, kind=c.kind, subject=c.subject) for c in corrections],
         bundle=check.bundle,
     )
 
@@ -4336,11 +4074,7 @@ async def _resolve_import_fix_advisor(
     degrades to an inline brief in that case.
     """
     agent = (
-        await db.execute(
-            select(Agent).where(
-                Agent.slug == PLATFORM_ASSISTANT_SLUG, Agent.enabled.is_(True)
-            )
-        )
+        await db.execute(select(Agent).where(Agent.slug == PLATFORM_ASSISTANT_SLUG, Agent.enabled.is_(True)))
     ).scalar_one_or_none()
     if agent is None:
         agent = (
@@ -4459,9 +4193,7 @@ async def suggest_import_fixes(
     except ValueError as err:
         # "No LLM provider configured" — an instance-configuration gap the
         # user can act on, not a server fault.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
-        ) from err
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
     # A secret variable value the advice echoed is the display text.
@@ -4493,10 +4225,7 @@ async def import_agent_file(
     if len(raw) > max_upload_bytes():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"The uploaded file exceeds the maximum size of "
-                f"{max_upload_bytes() // (1024 * 1024)} MB."
-            ),
+            detail=(f"The uploaded file exceeds the maximum size of {max_upload_bytes() // (1024 * 1024)} MB."),
         )
 
     # ``AuditLog.entity_name`` is String(500) and the filename comes straight
@@ -4525,9 +4254,7 @@ async def import_agent_file(
             request=request,
         )
         await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=err.detail()
-        ) from err
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err.detail()) from err
 
     result = await create_agent_from_bundle(
         db,
@@ -4630,9 +4357,7 @@ async def confirm_agent_import(
         notes = validate_native_bundle(body.bundle)
         bundle = apply_corrections(body.bundle, body.corrections)
     except AgentSchemaError as err:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=err.detail()
-        ) from err
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err.detail()) from err
 
     result = await create_agent_from_bundle(
         db,
@@ -4659,9 +4384,7 @@ async def confirm_agent_import(
             owner_email=user.email,
         ),
         detected_format=body.detected_format,
-        detected_format_label=FORMAT_LABELS.get(
-            body.detected_format, body.detected_format
-        ),
+        detected_format_label=FORMAT_LABELS.get(body.detected_format, body.detected_format),
         notes=notes,
         warnings=result.warnings,
     )
@@ -4688,9 +4411,7 @@ async def delete_agent(
     from app.services.conversation_continuity import successor_refusal
 
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
 
     # Full write gate: built-in agents are read-only, company-managed agents
     # require admin, and group-shared agents require config-tier permission.
@@ -4701,13 +4422,9 @@ async def delete_agent(
     assert_writable_agent(agent, user, user_group_ids, action="delete")
 
     agent_pk = agent.id
-    successor_pk = (
-        parse_uuid(successor_agent_id, label="successor agent ID") if successor_agent_id else None
-    )
+    successor_pk = parse_uuid(successor_agent_id, label="successor agent ID") if successor_agent_id else None
     if successor_pk is not None:
-        refusal = await successor_refusal(
-            db, actor_id=user.id, agent_id=agent_pk, successor_id=successor_pk
-        )
+        refusal = await successor_refusal(db, actor_id=user.id, agent_id=agent_pk, successor_id=successor_pk)
         if refusal is not None:
             raise HTTPException(status_code=400, detail=refusal)
 
@@ -4728,12 +4445,8 @@ async def delete_agent(
         # client gets a generic 500 - raw exception strings can leak DB
         # constraint names / connection hints. Mirrors the controlled error
         # surface of the agent-builder delete_agent tool.
-        logger.exception(
-            "Agent delete failed for agent %s by user %s", agent_pk, user.id
-        )
-        raise HTTPException(
-            status_code=500, detail="Failed to delete the agent. Please try again."
-        ) from None
+        logger.exception("Agent delete failed for agent %s by user %s", agent_pk, user.id)
+        raise HTTPException(status_code=500, detail="Failed to delete the agent. Please try again.") from None
     if refusal is not None:
         # The successor stopped qualifying between the check above and the
         # deletion's own transaction, which then deleted nothing more.
@@ -4745,9 +4458,7 @@ async def delete_agent(
 # ---------------------------------------------------------------------------
 
 
-def _owner_email_for_viewer(
-    viewer: User, owner_user_id: uuid.UUID | None, email: str | None
-) -> str | None:
+def _owner_email_for_viewer(viewer: User, owner_user_id: uuid.UUID | None, email: str | None) -> str | None:
     """Return *email* only when *viewer* is allowed to see it.
 
     ``owner_email`` rides on ``AgentResponse``, which is returned for
@@ -4835,15 +4546,9 @@ def _to_response(
         handover_agent_ids=[str(i) for i in (a.handover_agent_ids or [])],
         handover_types=a.handover_types or {},
         deprecated_handover_agent_ids=[str(i) for i in a.deprecated_handover_agent_ids or []] or None,
-        work_item_owner_agent_ids=[
-            str(i) for i in (a.work_item_owner_agent_ids or [])
-        ],
-        trace_supervision_target_agent_ids=[
-            str(i) for i in (a.trace_supervision_target_agent_ids or [])
-        ],
-        coordination_access=coordination_access_payload(
-            getattr(a, "coordination_access", None)
-        ),
+        work_item_owner_agent_ids=[str(i) for i in (a.work_item_owner_agent_ids or [])],
+        trace_supervision_target_agent_ids=[str(i) for i in (a.trace_supervision_target_agent_ids or [])],
+        coordination_access=coordination_access_payload(getattr(a, "coordination_access", None)),
         handover_conditions=a.handover_conditions or {},
         allow_self_fanout=getattr(a, "allow_self_fanout", True) is not False,
         config=a.config,
@@ -4899,9 +4604,7 @@ async def generate_suggested_prompts(
 ):
     """Use LLM to generate suggested prompts based on the agent's persona."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    agent = await get_user_agent(
-        db, user.id, agent_id, user_group_ids, is_admin=user.is_admin
-    )
+    agent = await get_user_agent(db, user.id, agent_id, user_group_ids, is_admin=user.is_admin)
 
     from app.llm.base import ChatMessage
     from app.llm.router import get_llm_for_user
@@ -4946,13 +4649,9 @@ async def generate_suggested_prompts(
     from app.llm.cut_answers import chat_retrying_a_cut
 
     async def _suggest(max_tokens: int):
-        return await provider.chat(
-            messages, model=model, temperature=0.8, max_tokens=max_tokens
-        )
+        return await provider.chat(messages, model=model, temperature=0.8, max_tokens=max_tokens)
 
-    response, cut = await chat_retrying_a_cut(
-        provider, model, 512, _suggest, label="Suggested prompts"
-    )
+    response, cut = await chat_retrying_a_cut(provider, model, 512, _suggest, label="Suggested prompts")
     if cut:
         # A cut list is not parsed: the empty result an unreadable reply gets.
         return {"suggested_prompts": []}
@@ -4962,9 +4661,7 @@ async def generate_suggested_prompts(
         if not isinstance(prompts, list):
             prompts = []
         # Ensure all items are strings and trim
-        prompts = [str(p).strip() for p in prompts if isinstance(p, str) and p.strip()][
-            :6
-        ]
+        prompts = [str(p).strip() for p in prompts if isinstance(p, str) and p.strip()][:6]
     except (json.JSONDecodeError, ValueError):
         prompts = []
 

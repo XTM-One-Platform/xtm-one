@@ -80,9 +80,7 @@ def _agent(owner: uuid.UUID, *, slack: bool = True) -> Agent:
         is_builtin=False,
         is_company_managed=False,
         integration_bindings={},
-        channel_config=(
-            {"slack": {"receive_enabled": True, "publish_enabled": True}} if slack else None
-        ),
+        channel_config=({"slack": {"receive_enabled": True, "publish_enabled": True}} if slack else None),
         mcp_server_ids=[],
         custom_tool_ids=[],
         knowledge_base_ids=[],
@@ -124,9 +122,7 @@ async def _seed(sessions) -> SimpleNamespace:
                 None,
                 agent_id=agent.id,
                 title="Quarterly review",
-                tool_overrides_json=json.dumps(
-                    {"builtin_tool_ids": ["web_search"], "agent_id": str(agent.id)}
-                ),
+                tool_overrides_json=json.dumps({"builtin_tool_ids": ["web_search"], "agent_id": str(agent.id)}),
             ),
             "web_quiet": conv(owner.id, "web", None, agent_id=quiet_agent.id, title="Quiet"),
             "general": conv(owner.id, "web", None, title="Ask anything"),
@@ -141,10 +137,18 @@ async def _seed(sessions) -> SimpleNamespace:
         await session.flush()
         for name, text in (("web", "What changed in Q3?"), ("slack_dm", "Draft the summary")):
             session.add(
-                Message(conversation_id=rows[name].id, role="user", content=text, channel=rows[name].channel, sequence=1)
+                Message(
+                    conversation_id=rows[name].id, role="user", content=text, channel=rows[name].channel, sequence=1
+                )
             )
             session.add(
-                Message(conversation_id=rows[name].id, role="assistant", content=f"re: {text}", channel=rows[name].channel, sequence=2)
+                Message(
+                    conversation_id=rows[name].id,
+                    role="assistant",
+                    content=f"re: {text}",
+                    channel=rows[name].channel,
+                    sequence=2,
+                )
             )
         await session.commit()
         return SimpleNamespace(
@@ -266,9 +270,7 @@ async def _bind(sessions, w, name: str = "web", thread: str = SLACK_DM, channel:
 async def _audit(session, conv_id) -> list[AuditLog]:
     return list(
         (
-            await session.execute(
-                select(AuditLog).where(AuditLog.entity_id == conv_id).order_by(AuditLog.created_at)
-            )
+            await session.execute(select(AuditLog).where(AuditLog.entity_id == conv_id).order_by(AuditLog.created_at))
         ).scalars()
     )
 
@@ -326,9 +328,7 @@ async def test_a_shared_direct_message_thread_is_listed_and_a_shared_group_threa
         async with db.sessions() as session:
             for name in ("slack_dm", "slack_group"):
                 session.add(
-                    ConversationShare(
-                        conversation_id=w.conv[name], shared_with_user_id=w.other, created_by=w.owner
-                    )
+                    ConversationShare(conversation_id=w.conv[name], shared_with_user_id=w.other, created_by=w.owner)
                 )
             await session.commit()
             shared = {row.id for row in await _list(session, w.other, scope="shared")}
@@ -472,17 +472,17 @@ async def test_a_bound_slack_thread_continues_the_web_conversation_for_its_owner
     held: list[str | None] = []
 
     async def _answer(_db, _user_id, agent, history, text, **kwargs):
-        held.append(chat_turn_guard.channel_turn_token_channel(
-            fake_redis.kv.get(chat_turn_guard.processing_key(kwargs["conversation_id"]))
-        ))
+        held.append(
+            chat_turn_guard.channel_turn_token_channel(
+                fake_redis.kv.get(chat_turn_guard.processing_key(kwargs["conversation_id"]))
+            )
+        )
         return (f"{agent.name} answers {text}", None)
 
     stub.run.side_effect = _answer
     monkeypatch.setattr(stub.router, "_resolve_channel_agent", stub.resolve)
     relayed: list[dict] = []
-    monkeypatch.setattr(
-        chat_turn_stream, "publish_live", lambda _cid, frame, *, origin=None: relayed.append(frame)
-    )
+    monkeypatch.setattr(chat_turn_stream, "publish_live", lambda _cid, frame, *, origin=None: relayed.append(frame))
     async with scratch_database("chcont", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
         await _bind(db.sessions, w)
@@ -637,9 +637,7 @@ def _with_timeline(message: InboundMessage) -> InboundMessage:
 
 async def _files_of(sessions, user_id) -> list[FileAttachment]:
     async with sessions() as session:
-        return list(
-            (await session.execute(select(FileAttachment).where(FileAttachment.user_id == user_id))).scalars()
-        )
+        return list((await session.execute(select(FileAttachment).where(FileAttachment.user_id == user_id))).scalars())
 
 
 async def _queued_file(sessions, user_id, *, created_at: datetime, source: str | None = None, **kw) -> uuid.UUID:
@@ -667,9 +665,7 @@ async def test_a_message_sent_during_a_web_turn_is_queued_then_answered_with_wha
     monkeypatch.setattr(stub.router, "_resolve_channel_agent", stub.resolve)
     asked, delivered = _run_queue_inline(monkeypatch, stub.router)
     relayed: list[dict] = []
-    monkeypatch.setattr(
-        chat_turn_stream, "publish_live", lambda _cid, frame, *, origin=None: relayed.append(frame)
-    )
+    monkeypatch.setattr(chat_turn_stream, "publish_live", lambda _cid, frame, *, origin=None: relayed.append(frame))
     async with scratch_database("chcont", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
         await _bind(db.sessions, w)
@@ -696,9 +692,7 @@ async def test_a_message_sent_during_a_web_turn_is_queued_then_answered_with_wha
         async with db.sessions() as session:
             conv = await session.get(Conversation, w.conv["web"])
             conv.agent_id = handed_to_id
-            conv.tool_overrides_json = json.dumps(
-                {"builtin_tool_ids": ["read_url"], "agent_id": str(handed_to_id)}
-            )
+            conv.tool_overrides_json = json.dumps({"builtin_tool_ids": ["read_url"], "agent_id": str(handed_to_id)})
             await session.commit()
         await chat_turn_guard.release_turn(conv_id, web_token)
         assert asked == [conv_id]
@@ -709,7 +703,7 @@ async def test_a_message_sent_during_a_web_turn_is_queued_then_answered_with_wha
     assert reply.text == f"{handed_to_name} answers are you there?"
     assert stub.run.await_args.args[2].id == handed_to_id
     assert stub.run.await_args.kwargs["session_builtin_tool_ids"] == ["read_url"]
-    assert after[len(before):] == [
+    assert after[len(before) :] == [
         ("user", "are you there?", "slack"),
         ("assistant", f"{handed_to_name} answers are you there?", "slack"),
     ]
@@ -744,9 +738,7 @@ async def test_a_queued_message_whose_thread_was_released_is_never_answered_else
         async with db.sessions() as session:
             created = (
                 await session.execute(
-                    select(func.count())
-                    .select_from(Conversation)
-                    .where(Conversation.channel_thread_id == SLACK_DM)
+                    select(func.count()).select_from(Conversation).where(Conversation.channel_thread_id == SLACK_DM)
                 )
             ).scalar_one()
 
@@ -902,7 +894,9 @@ async def test_the_upload_purge_deletes_only_the_files_of_queued_messages_that_n
     async with scratch_database("chcont", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
         async with db.sessions() as session:
-            message = Message(conversation_id=w.conv["web"], role="user", content="see attached", channel="slack", sequence=3)
+            message = Message(
+                conversation_id=w.conv["web"], role="user", content="see attached", channel="slack", sequence=3
+            )
             session.add(message)
             await session.commit()
         ids = {
@@ -1147,7 +1141,13 @@ async def test_a_slack_direct_message_thread_keeps_its_web_turns_in_its_history(
         w = await _seed(db.sessions)
         async with db.sessions() as session:
             session.add(
-                Message(conversation_id=w.conv["slack_dm"], role="user", content="written on the web", channel="web", sequence=3)
+                Message(
+                    conversation_id=w.conv["slack_dm"],
+                    role="user",
+                    content="written on the web",
+                    channel="web",
+                    sequence=3,
+                )
             )
             await session.commit()
         stub.router._load_channel_backfill.return_value = "--- Prior Slack thread messages ---"
@@ -1193,9 +1193,7 @@ async def test_continuing_in_slack_binds_the_thread_the_bot_opened(monkeypatch, 
     _bots(monkeypatch, "slack_bot", "teams_bot")
     opened = AsyncMock(return_value="D0NEW:1700000001.000100")
     monkeypatch.setattr("app.channels.slack.open_slack_dm_thread", opened)
-    monkeypatch.setattr(
-        "app.channels.teams.get_personal_conversation_reference", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr("app.channels.teams.get_personal_conversation_reference", AsyncMock(return_value=None))
     async with scratch_database("chcont", tables=ALL_TABLES, extensions=("vector",)) as db:
         w = await _seed(db.sessions)
         async with db.sessions() as session:
@@ -1215,8 +1213,10 @@ async def test_continuing_in_slack_binds_the_thread_the_bot_opened(monkeypatch, 
                 session, "slack", "D0NEW:1700000001.000100", user_id=w.owner
             )
             audit = (
-                await session.execute(select(AuditLog.action).where(AuditLog.entity_id == w.conv["web"]))
-            ).scalars().all()
+                (await session.execute(select(AuditLog.action).where(AuditLog.entity_id == w.conv["web"])))
+                .scalars()
+                .all()
+            )
 
     assert {c.channel: c.available for c in before.channels} == {"slack": True, "teams": False}
     # The conversation's agent answers on Slack only.
@@ -1232,12 +1232,8 @@ async def test_continuing_in_slack_binds_the_thread_the_bot_opened(monkeypatch, 
 @pytest.mark.asyncio
 async def test_a_thread_that_keeps_changing_while_it_is_bound_is_a_409(monkeypatch, fake_redis):
     _bots(monkeypatch, "slack_bot")
-    monkeypatch.setattr(
-        "app.channels.slack.open_slack_dm_thread", AsyncMock(return_value="D0NEW:1700000001.000100")
-    )
-    monkeypatch.setattr(
-        "app.channels.teams.get_personal_conversation_reference", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr("app.channels.slack.open_slack_dm_thread", AsyncMock(return_value="D0NEW:1700000001.000100"))
+    monkeypatch.setattr("app.channels.teams.get_personal_conversation_reference", AsyncMock(return_value=None))
     refusal = channel_continuation.ChannelContinuationError(
         channel_continuation.REASON_DELIVERY_FAILED, "The Slack thread kept changing while it was linked."
     )
@@ -1313,9 +1309,25 @@ async def test_whether_a_dead_turn_stored_its_queued_message_is_read_off_the_con
         async with db.sessions() as session:
             session.add_all(
                 [
-                    Message(conversation_id=conv, role="user", content="answered", channel="slack", sequence=3, channel_message_id="1700000000.0003"),
-                    Message(conversation_id=conv, role="assistant", content="re: answered", channel="slack", sequence=4),
-                    Message(conversation_id=conv, role="user", content="cut short", channel="slack", sequence=5, channel_message_id="1700000000.0005"),
+                    Message(
+                        conversation_id=conv,
+                        role="user",
+                        content="answered",
+                        channel="slack",
+                        sequence=3,
+                        channel_message_id="1700000000.0003",
+                    ),
+                    Message(
+                        conversation_id=conv, role="assistant", content="re: answered", channel="slack", sequence=4
+                    ),
+                    Message(
+                        conversation_id=conv,
+                        role="user",
+                        content="cut short",
+                        channel="slack",
+                        sequence=5,
+                        channel_message_id="1700000000.0005",
+                    ),
                 ]
             )
             await session.commit()
@@ -1347,7 +1359,10 @@ async def test_continuing_in_teams_needs_the_personal_chat_and_binds_it(monkeypa
         async with db.sessions() as session:
             owner = await session.get(User, w.owner)
             unknown = await continuation_api.get_channel_bindings(str(w.conv["general"]), user=owner, db=session)
-            reference.return_value = {"service_url": "https://smba.trafficmanager.net/emea/", "conversation_id": TEAMS_PERSONAL}
+            reference.return_value = {
+                "service_url": "https://smba.trafficmanager.net/emea/",
+                "conversation_id": TEAMS_PERSONAL,
+            }
             known = await continuation_api.get_channel_bindings(str(w.conv["general"]), user=owner, db=session)
             await continuation_api.create_channel_binding(
                 str(w.conv["general"]),
@@ -1416,7 +1431,9 @@ async def test_a_teams_personal_chat_is_not_continued_in_itself(monkeypatch, fak
     _bots(monkeypatch, "slack_bot", "teams_bot")
     monkeypatch.setattr(
         "app.channels.teams.get_personal_conversation_reference",
-        AsyncMock(return_value={"service_url": "https://smba.trafficmanager.net/emea/", "conversation_id": TEAMS_PERSONAL}),
+        AsyncMock(
+            return_value={"service_url": "https://smba.trafficmanager.net/emea/", "conversation_id": TEAMS_PERSONAL}
+        ),
     )
     posted = AsyncMock(side_effect=AssertionError("nothing is posted"))
     monkeypatch.setattr("app.channels.teams.post_to_teams_personal_chat", posted)
@@ -1424,9 +1441,7 @@ async def test_a_teams_personal_chat_is_not_continued_in_itself(monkeypatch, fak
         w = await _seed(db.sessions)
         async with db.sessions() as session:
             owner = await session.get(User, w.owner)
-            state = await continuation_api.get_channel_bindings(
-                str(w.conv["teams_personal"]), user=owner, db=session
-            )
+            state = await continuation_api.get_channel_bindings(str(w.conv["teams_personal"]), user=owner, db=session)
             with pytest.raises(HTTPException) as exc:
                 await continuation_api.create_channel_binding(
                     str(w.conv["teams_personal"]),
@@ -1502,9 +1517,7 @@ async def test_the_option_is_offered_exactly_where_the_router_answers_the_thread
         w = await _seed(db.sessions)
         async with db.sessions() as session:
             agent = await session.get(Agent, w.agent)
-            agent.channel_config = {
-                "slack": {"receive_enabled": True, "publish_enabled": True, **agent_slack}
-            }
+            agent.channel_config = {"slack": {"receive_enabled": True, "publish_enabled": True, **agent_slack}}
             await session.commit()
         await _bind(db.sessions, w)
         async with db.sessions() as session:
@@ -1558,9 +1571,7 @@ async def test_a_direct_message_let_in_for_another_agent_is_neither_offered_nor_
         await _bind(db.sessions, w, conversation)
         async with db.sessions() as session:
             owner = await session.get(User, w.owner)
-            state = await continuation_api.get_channel_bindings(
-                str(w.conv[conversation]), user=owner, db=session
-            )
+            state = await continuation_api.get_channel_bindings(str(w.conv[conversation]), user=owner, db=session)
         reply = await stub.router.handle_message(_slack_dm("still there?", email=w.owner_email))
 
     slack = next(c for c in state.channels if c.channel == "slack")
@@ -1605,9 +1616,7 @@ async def test_stopping_a_continuation_releases_its_thread(monkeypatch, fake_red
             owner = await session.get(User, w.owner)
             await continuation_api.delete_channel_binding(str(w.conv["web"]), "slack", user=owner, db=session)
         async with db.sessions() as session:
-            found = await channel_continuation.find_bound_conversation(
-                session, "slack", SLACK_DM, user_id=w.owner
-            )
+            found = await channel_continuation.find_bound_conversation(session, "slack", SLACK_DM, user_id=w.owner)
 
     assert found is None
 
@@ -1619,10 +1628,18 @@ async def test_a_teams_personal_chat_follows_the_conversation_continued_last():
         await _bind(db.sessions, w, "web", thread=TEAMS_PERSONAL, channel="teams")
         async with db.sessions() as session:
             again = await channel_continuation.bind_thread(
-                session, conversation_id=w.conv["web"], user_id=w.owner, channel="teams", channel_thread_id=TEAMS_PERSONAL
+                session,
+                conversation_id=w.conv["web"],
+                user_id=w.owner,
+                channel="teams",
+                channel_thread_id=TEAMS_PERSONAL,
             )
             moved = await channel_continuation.bind_thread(
-                session, conversation_id=w.conv["slack_dm"], user_id=w.owner, channel="teams", channel_thread_id=TEAMS_PERSONAL
+                session,
+                conversation_id=w.conv["slack_dm"],
+                user_id=w.owner,
+                channel="teams",
+                channel_thread_id=TEAMS_PERSONAL,
             )
             await session.commit()
         async with db.sessions() as session:
@@ -1699,9 +1716,7 @@ async def _send_on_the_web(session, w, name: str):
 
 
 @pytest.mark.asyncio
-async def test_a_teams_conversation_the_general_assistant_owns_is_its_linked_agents_on_the_web(
-    monkeypatch, fake_redis
-):
+async def test_a_teams_conversation_the_general_assistant_owns_is_its_linked_agents_on_the_web(monkeypatch, fake_redis):
     """Answered on the web by the agent standing in for the General Assistant,
     as in Teams and in its wakes, and the web is told who answers it; a web
     conversation created before the link keeps the General Assistant, a bound

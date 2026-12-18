@@ -117,10 +117,7 @@ def _executor_with(
     executed: list[str] = []
     failing = failing or set()
     callable_exec = CallableToolExecutor()
-    definitions = [
-        ToolDefinition(name=n, description=f"{n} desc", source="custom:test")
-        for n in tool_names
-    ]
+    definitions = [ToolDefinition(name=n, description=f"{n} desc", source="custom:test") for n in tool_names]
 
     def _make_handler(tool_name: str):
         async def _handler(**kwargs):
@@ -150,10 +147,7 @@ def _tool_call_response(*calls: ToolCall) -> ChatResponse:
 
 def _tool_messages(messages: list[ChatMessage], tool_call_id: str) -> list:
     return [
-        m
-        for m in messages
-        if getattr(m, "role", None) == "tool"
-        and getattr(m, "tool_call_id", None) == tool_call_id
+        m for m in messages if getattr(m, "role", None) == "tool" and getattr(m, "tool_call_id", None) == tool_call_id
     ]
 
 
@@ -291,12 +285,8 @@ async def test_identical_successful_call_served_from_cache(_quiet_langfuse):
     composite, executed = _executor_with(["search_lookup"])
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id="c1", name="search_lookup", arguments={"q": "x"})
-            ),
-            _tool_call_response(
-                ToolCall(id="c2", name="search_lookup", arguments={"q": "x"})
-            ),
+            _tool_call_response(ToolCall(id="c1", name="search_lookup", arguments={"q": "x"})),
+            _tool_call_response(ToolCall(id="c2", name="search_lookup", arguments={"q": "x"})),
             ChatResponse(content="Done.", model="stub"),
         ]
     )
@@ -328,12 +318,8 @@ async def test_different_arguments_execute_normally(_quiet_langfuse):
     composite, executed = _executor_with(["search_lookup"])
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id="c1", name="search_lookup", arguments={"q": "x"})
-            ),
-            _tool_call_response(
-                ToolCall(id="c2", name="search_lookup", arguments={"q": "y"})
-            ),
+            _tool_call_response(ToolCall(id="c1", name="search_lookup", arguments={"q": "x"})),
+            _tool_call_response(ToolCall(id="c2", name="search_lookup", arguments={"q": "y"})),
             ChatResponse(content="Done.", model="stub"),
         ]
     )
@@ -356,16 +342,8 @@ async def test_exempt_polling_tool_always_executes(_quiet_langfuse):
     composite, executed = _executor_with(["check_task_status"])
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(
-                    id="c1", name="check_task_status", arguments={"task_ids": "t1"}
-                )
-            ),
-            _tool_call_response(
-                ToolCall(
-                    id="c2", name="check_task_status", arguments={"task_ids": "t1"}
-                )
-            ),
+            _tool_call_response(ToolCall(id="c1", name="check_task_status", arguments={"task_ids": "t1"})),
+            _tool_call_response(ToolCall(id="c2", name="check_task_status", arguments={"task_ids": "t1"})),
             ChatResponse(content="Done.", model="stub"),
         ]
     )
@@ -425,12 +403,8 @@ async def test_failed_call_is_not_cached_and_can_retry(_quiet_langfuse):
     composite, executed = _executor_with(["search_flaky"], failing={"search_flaky"})
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id="c1", name="search_flaky", arguments={"q": "x"})
-            ),
-            _tool_call_response(
-                ToolCall(id="c2", name="search_flaky", arguments={"q": "x"})
-            ),
+            _tool_call_response(ToolCall(id="c1", name="search_flaky", arguments={"q": "x"})),
+            _tool_call_response(ToolCall(id="c2", name="search_flaky", arguments={"q": "x"})),
             ChatResponse(content="Done.", model="stub"),
         ]
     )
@@ -444,9 +418,7 @@ async def test_failed_call_is_not_cached_and_can_retry(_quiet_langfuse):
         max_iterations=10,
     )
 
-    assert executed == ["search_flaky", "search_flaky"], (
-        "failed calls must be retryable"
-    )
+    assert executed == ["search_flaky", "search_flaky"], "failed calls must be retryable"
     assert _DEDUP_CACHE_MARKER not in _tool_messages(messages, "c2")[0].content
 
 
@@ -466,11 +438,7 @@ async def test_error_shaped_result_returned_as_normal_string_is_not_cached(
     """
     executed: list[str] = []
     callable_exec = CallableToolExecutor()
-    definitions = [
-        ToolDefinition(
-            name="search_lookup", description="search_lookup", source="custom:test"
-        )
-    ]
+    definitions = [ToolDefinition(name="search_lookup", description="search_lookup", source="custom:test")]
     calls = {"n": 0}
 
     async def _handler(**kwargs):
@@ -487,12 +455,8 @@ async def test_error_shaped_result_returned_as_normal_string_is_not_cached(
 
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id="c1", name="search_lookup", arguments={"q": "x"})
-            ),
-            _tool_call_response(
-                ToolCall(id="c2", name="search_lookup", arguments={"q": "x"})
-            ),
+            _tool_call_response(ToolCall(id="c1", name="search_lookup", arguments={"q": "x"})),
+            _tool_call_response(ToolCall(id="c2", name="search_lookup", arguments={"q": "x"})),
             ChatResponse(content="Done.", model="stub"),
         ]
     )
@@ -510,9 +474,7 @@ async def test_error_shaped_result_returned_as_normal_string_is_not_cached(
         "an error-shaped result must not be cached; the retry must re-execute"
     )
     second = _tool_messages(messages, "c2")[0]
-    assert _DEDUP_CACHE_MARKER not in second.content, (
-        "the retry must not be served the cached 401"
-    )
+    assert _DEDUP_CACHE_MARKER not in second.content, "the retry must not be served the cached 401"
     assert "recovered: real result" in second.content
 
 
@@ -529,16 +491,8 @@ async def test_write_tool_never_served_from_cache_sequential(_quiet_langfuse):
     composite, executed = _executor_with(["github_create_issue"])
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(
-                    id="c1", name="github_create_issue", arguments={"title": "x"}
-                )
-            ),
-            _tool_call_response(
-                ToolCall(
-                    id="c2", name="github_create_issue", arguments={"title": "x"}
-                )
-            ),
+            _tool_call_response(ToolCall(id="c1", name="github_create_issue", arguments={"title": "x"})),
+            _tool_call_response(ToolCall(id="c2", name="github_create_issue", arguments={"title": "x"})),
             ChatResponse(content="Done.", model="stub"),
         ]
     )
@@ -552,9 +506,7 @@ async def test_write_tool_never_served_from_cache_sequential(_quiet_langfuse):
         max_iterations=10,
     )
 
-    assert executed == ["github_create_issue", "github_create_issue"], (
-        "an identical write replay must re-execute"
-    )
+    assert executed == ["github_create_issue", "github_create_issue"], "an identical write replay must re-execute"
     # The second call really ran - no cache marker.
     assert _DEDUP_CACHE_MARKER not in _tool_messages(messages, "c2")[0].content
 
@@ -568,20 +520,12 @@ async def test_write_execution_invalidates_read_cache_sequential(_quiet_langfuse
     llm = _ScriptedLLM(
         [
             # Read -> cached.
-            _tool_call_response(
-                ToolCall(id="c1", name="search_things", arguments={"q": "x"})
-            ),
+            _tool_call_response(ToolCall(id="c1", name="search_things", arguments={"q": "x"})),
             # Write -> mutation runs, read cache invalidated.
-            _tool_call_response(
-                ToolCall(
-                    id="c2", name="github_create_issue", arguments={"title": "t"}
-                )
-            ),
+            _tool_call_response(ToolCall(id="c2", name="github_create_issue", arguments={"title": "t"})),
             # Same read as c1 -> must re-execute (cache was cleared), NOT be
             # served the stale pre-mutation snapshot.
-            _tool_call_response(
-                ToolCall(id="c3", name="search_things", arguments={"q": "x"})
-            ),
+            _tool_call_response(ToolCall(id="c3", name="search_things", arguments={"q": "x"})),
             ChatResponse(content="Done.", model="stub"),
         ]
     )
@@ -634,9 +578,7 @@ async def test_intra_batch_dedup_executes_once_and_mirrors_result(_quiet_langfus
     )
 
     assert response.content == "Done."
-    assert sorted(executed) == ["get_other", "search_lookup"], (
-        "the duplicate must not execute; the distinct call must"
-    )
+    assert sorted(executed) == ["get_other", "search_lookup"], "the duplicate must not execute; the distinct call must"
     # Every tool_call id still has exactly one tool-result message
     # (providers require complete pairing).
     for cid in ("c1", "c2", "c3"):
@@ -655,9 +597,7 @@ async def test_parallel_batch_uses_cache_from_previous_iteration(_quiet_langfuse
     composite, executed = _executor_with(["search_lookup", "get_other"])
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id="c1", name="search_lookup", arguments={"q": "x"})
-            ),
+            _tool_call_response(ToolCall(id="c1", name="search_lookup", arguments={"q": "x"})),
             _tool_call_response(
                 ToolCall(id="c2", name="search_lookup", arguments={"q": "x"}),
                 ToolCall(id="c3", name="get_other", arguments={"q": "z"}),
@@ -676,9 +616,7 @@ async def test_parallel_batch_uses_cache_from_previous_iteration(_quiet_langfuse
     )
 
     assert sorted(executed) == ["get_other", "search_lookup"]
-    assert _tool_messages(messages, "c2")[0].content.startswith(
-        _DEDUP_CACHE_MARKER
-    )
+    assert _tool_messages(messages, "c2")[0].content.startswith(_DEDUP_CACHE_MARKER)
 
 
 @pytest.mark.asyncio
@@ -727,8 +665,7 @@ async def test_write_tool_never_deduped_in_parallel_batch(_quiet_langfuse):
     )
 
     assert executed.count("manage_openaev_threat_arsenal") == 3, (
-        "every identical write call must execute - no intra-batch or "
-        "cross-iteration dedup for writes"
+        "every identical write call must execute - no intra-batch or cross-iteration dedup for writes"
     )
     for cid in ("c1", "c2", "c4"):
         assert _DEDUP_CACHE_MARKER not in _tool_messages(messages, cid)[0].content
@@ -739,9 +676,7 @@ async def test_write_execution_invalidates_read_cache_parallel(_quiet_langfuse):
     """Parallel-path counterpart: a read cached in an earlier batch must not
     be served stale after a write runs in a LATER batch - the write clears the
     cache so the same read re-executes."""
-    composite, executed = _executor_with(
-        ["search_things", "get_other", "github_create_issue"]
-    )
+    composite, executed = _executor_with(["search_things", "get_other", "github_create_issue"])
     llm = _ScriptedLLM(
         [
             # Batch 1 (reads only) -> search_things(x) cached.
@@ -752,9 +687,7 @@ async def test_write_execution_invalidates_read_cache_parallel(_quiet_langfuse):
             # Batch 2 contains a write -> the whole read cache is invalidated
             # AFTER the batch.
             _tool_call_response(
-                ToolCall(
-                    id="c3", name="github_create_issue", arguments={"title": "t"}
-                ),
+                ToolCall(id="c3", name="github_create_issue", arguments={"title": "t"}),
                 ToolCall(id="c4", name="get_other", arguments={"q": "b"}),
             ),
             # Batch 3: search_things(x) identical to c1 -> must re-execute
@@ -776,9 +709,7 @@ async def test_write_execution_invalidates_read_cache_parallel(_quiet_langfuse):
         max_iterations=10,
     )
 
-    assert executed.count("search_things") == 2, (
-        "the post-write read must re-execute, not be served the stale cache"
-    )
+    assert executed.count("search_things") == 2, "the post-write read must re-execute, not be served the stale cache"
     # c5 re-executed -> no cache marker (would be present on a cache hit).
     assert _DEDUP_CACHE_MARKER not in _tool_messages(messages, "c5")[0].content
 
@@ -796,12 +727,8 @@ def _arg_sensitive_executor() -> tuple[CompositeToolExecutor, list[str]]:
     executed: list[str] = []
     callable_exec = CallableToolExecutor()
     definitions = [
-        ToolDefinition(
-            name="search_lookup", description="search_lookup", source="custom:test"
-        ),
-        ToolDefinition(
-            name="get_other", description="get_other", source="custom:test"
-        ),
+        ToolDefinition(name="search_lookup", description="search_lookup", source="custom:test"),
+        ToolDefinition(name="get_other", description="get_other", source="custom:test"),
     ]
 
     async def _lookup(**kwargs):
@@ -822,11 +749,7 @@ def _arg_sensitive_executor() -> tuple[CompositeToolExecutor, list[str]]:
 
 
 def _has_repeated_failure_nudge(messages: list[ChatMessage]) -> bool:
-    return any(
-        getattr(m, "role", None) == "system"
-        and "repeated tool failure" in (m.content or "")
-        for m in messages
-    )
+    return any(getattr(m, "role", None) == "system" and "repeated tool failure" in (m.content or "") for m in messages)
 
 
 @pytest.mark.asyncio
@@ -838,19 +761,11 @@ async def test_sequential_cache_hit_clears_failure_tracking(_quiet_langfuse):
     composite, executed = _arg_sensitive_executor()
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id="c1", name="search_lookup", arguments={"q": "ok"})
-            ),
-            _tool_call_response(
-                ToolCall(id="c2", name="search_lookup", arguments={"q": "bad"})
-            ),
+            _tool_call_response(ToolCall(id="c1", name="search_lookup", arguments={"q": "ok"})),
+            _tool_call_response(ToolCall(id="c2", name="search_lookup", arguments={"q": "bad"})),
             # Identical to c1 - served from the cache, must clear tracking.
-            _tool_call_response(
-                ToolCall(id="c3", name="search_lookup", arguments={"q": "ok"})
-            ),
-            _tool_call_response(
-                ToolCall(id="c4", name="search_lookup", arguments={"q": "bad"})
-            ),
+            _tool_call_response(ToolCall(id="c3", name="search_lookup", arguments={"q": "ok"})),
+            _tool_call_response(ToolCall(id="c4", name="search_lookup", arguments={"q": "bad"})),
             ChatResponse(content="Done.", model="stub"),
         ]
     )
@@ -911,9 +826,7 @@ async def test_parallel_cache_hit_clears_failure_tracking(_quiet_langfuse):
     assert response.content == "Done."
     # c5 was served from the cache - search_lookup executed only on c1/c3/c7.
     assert executed.count("search_lookup") == 3
-    assert _tool_messages(messages, "c5")[0].content.startswith(
-        _DEDUP_CACHE_MARKER
-    )
+    assert _tool_messages(messages, "c5")[0].content.startswith(_DEDUP_CACHE_MARKER)
     assert not _has_repeated_failure_nudge(messages)
 
 
@@ -1051,15 +964,10 @@ def _download_executor() -> tuple[CompositeToolExecutor, list[dict]]:
     async def _download(block_id: str, filename: str = "", **_kw):
         executed.append({"block_id": block_id, "filename": filename})
         file_id = f"file-{block_id}"
-        ref = FileRef.from_bytes(
-            _TINY_PNG, filename or f"{block_id}.png", "image/png", file_id=file_id
-        )
+        ref = FileRef.from_bytes(_TINY_PNG, filename or f"{block_id}.png", "image/png", file_id=file_id)
         return ToolResult(
             tool_call_id="",
-            content=(
-                f"Downloaded '{ref.filename}' (0.1 KB) from Notion as a reusable "
-                f"file. [[FILE:{file_id}]]"
-            ),
+            content=(f"Downloaded '{ref.filename}' (0.1 KB) from Notion as a reusable file. [[FILE:{file_id}]]"),
             files=[ref],
         )
 
@@ -1104,9 +1012,7 @@ async def test_cache_hit_on_file_bearing_result_mirrors_the_files(_quiet_langfus
     first = _tool_messages(messages, "c1")[0]
     replay = _tool_messages(messages, "c2")[0]
     assert replay.content.startswith(_DEDUP_CACHE_MARKER)
-    assert replay.files and [f.file_id for f in replay.files] == [
-        f.file_id for f in first.files
-    ]
+    assert replay.files and [f.file_id for f in replay.files] == [f.file_id for f in first.files]
     assert replay.files[0].is_image
 
 
@@ -1127,9 +1033,7 @@ async def test_incident_replay_cosmetic_rename_hits_cache_and_keeps_all_images(
                 _download_call("c3", "blk-3", "platform-overview-gaps.png"),
             ),
             # The incident retry: same block, cosmetic filename change.
-            _tool_call_response(
-                _download_call("c4", "blk-1", "platform-overview-v1b.png")
-            ),
+            _tool_call_response(_download_call("c4", "blk-1", "platform-overview-v1b.png")),
             ChatResponse(content="Here is the comparison.", model="stub"),
         ]
     )
@@ -1158,9 +1062,7 @@ async def test_incident_replay_cosmetic_rename_hits_cache_and_keeps_all_images(
     # Nothing in the transcript claims an attachment it does not carry.
     for m in messages:
         if m.role == "tool" and m.files is None:
-            assert "removed from the working context" in m.content or (
-                "[[FILE:" not in m.content
-            )
+            assert "removed from the working context" in m.content or ("[[FILE:" not in m.content)
 
 
 @pytest.mark.asyncio
@@ -1196,9 +1098,7 @@ async def test_intra_batch_mirror_of_file_bearing_result_carries_files(
 
 
 @pytest.mark.asyncio
-async def test_near_duplicate_guard_fires_once_and_never_blocks(
-    _quiet_langfuse, monkeypatch
-):
+async def test_near_duplicate_guard_fires_once_and_never_blocks(_quiet_langfuse, monkeypatch):
     """(d) The same read with the same effective arguments more than
     ``_MAX_NEAR_DUPLICATE_CALLS`` times injects ONE system nudge (and one
     user-visible thinking_text) and never blocks a call: with the cache
@@ -1215,9 +1115,7 @@ async def test_near_duplicate_guard_fires_once_and_never_blocks(
     total_calls = _MAX_NEAR_DUPLICATE_CALLS + 3
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id=f"c{i}", name="search_lookup", arguments={"q": "x"})
-            )
+            _tool_call_response(ToolCall(id=f"c{i}", name="search_lookup", arguments={"q": "x"}))
             for i in range(total_calls)
         ]
         + [ChatResponse(content="Done.", model="stub")]
@@ -1239,11 +1137,7 @@ async def test_near_duplicate_guard_fires_once_and_never_blocks(
 
     assert response.content == "Done."
     assert executed == ["search_lookup"] * total_calls, "the guard must never block a call"
-    nudges = [
-        m
-        for m in messages
-        if m.role == "system" and m.content.startswith("[SYSTEM — repeated identical read]")
-    ]
+    nudges = [m for m in messages if m.role == "system" and m.content.startswith("[SYSTEM — repeated identical read]")]
     assert len(nudges) == 1, "one-shot per tool"
     assert "'search_lookup'" in nudges[0].content
     assert f"{_MAX_NEAR_DUPLICATE_CALLS + 1} times" in nudges[0].content
@@ -1253,18 +1147,12 @@ async def test_near_duplicate_guard_fires_once_and_never_blocks(
     crossing = _tool_messages(messages, f"c{_MAX_NEAR_DUPLICATE_CALLS}")[0]
     following = _tool_messages(messages, f"c{_MAX_NEAR_DUPLICATE_CALLS + 1}")[0]
     assert messages.index(crossing) < messages.index(nudges[0]) < messages.index(following)
-    warnings = [
-        e
-        for e in events
-        if e.get("status") == "thinking_text" and "search_lookup" in e.get("content", "")
-    ]
+    warnings = [e for e in events if e.get("status") == "thinking_text" and "search_lookup" in e.get("content", "")]
     assert len(warnings) == 1
 
 
 @pytest.mark.asyncio
-async def test_near_duplicate_guard_fires_when_the_crossing_call_is_a_cache_hit(
-    _quiet_langfuse, monkeypatch
-):
+async def test_near_duplicate_guard_fires_when_the_crossing_call_is_a_cache_hit(_quiet_langfuse, monkeypatch):
     """The crossing call served from the cache (sequential path) still gets
     the nudge. That path ``continue``s to the next iteration before the
     post-batch nudge block, and the counter marks the tool as nudged the
@@ -1277,9 +1165,7 @@ async def test_near_duplicate_guard_fires_when_the_crossing_call_is_a_cache_hit(
     total_calls = _MAX_NEAR_DUPLICATE_CALLS + 2
     llm = _ScriptedLLM(
         [
-            _tool_call_response(
-                ToolCall(id=f"c{i}", name="search_lookup", arguments={"q": "x"})
-            )
+            _tool_call_response(ToolCall(id=f"c{i}", name="search_lookup", arguments={"q": "x"}))
             for i in range(total_calls)
         ]
         + [ChatResponse(content="Done.", model="stub")]
@@ -1301,11 +1187,7 @@ async def test_near_duplicate_guard_fires_when_the_crossing_call_is_a_cache_hit(
 
     assert response.content == "Done."
     assert executed == ["search_lookup"], "every repeat is a cache hit"
-    nudges = [
-        m
-        for m in messages
-        if m.role == "system" and m.content.startswith("[SYSTEM — repeated identical read]")
-    ]
+    nudges = [m for m in messages if m.role == "system" and m.content.startswith("[SYSTEM — repeated identical read]")]
     assert len(nudges) == 1, "one-shot per tool, injected on the cache-hit path"
     assert f"{_MAX_NEAR_DUPLICATE_CALLS + 1} times" in nudges[0].content
     # Right after the cached result that crossed the threshold, before the
@@ -1314,11 +1196,7 @@ async def test_near_duplicate_guard_fires_when_the_crossing_call_is_a_cache_hit(
     following = _tool_messages(messages, f"c{_MAX_NEAR_DUPLICATE_CALLS + 1}")[0]
     assert crossing.content.startswith(_DEDUP_CACHE_MARKER)
     assert messages.index(crossing) < messages.index(nudges[0]) < messages.index(following)
-    warnings = [
-        e
-        for e in events
-        if e.get("status") == "thinking_text" and "search_lookup" in e.get("content", "")
-    ]
+    warnings = [e for e in events if e.get("status") == "thinking_text" and "search_lookup" in e.get("content", "")]
     assert len(warnings) == 1
 
 
@@ -1330,22 +1208,10 @@ async def test_near_duplicate_guard_resets_after_a_write(_quiet_langfuse, monkey
     composite, executed = _executor_with(["search_lookup", "github_create_issue"])
     script = []
     for i in range(_MAX_NEAR_DUPLICATE_CALLS):
-        script.append(
-            _tool_call_response(
-                ToolCall(id=f"a{i}", name="search_lookup", arguments={"q": "x"})
-            )
-        )
-    script.append(
-        _tool_call_response(
-            ToolCall(id="w", name="github_create_issue", arguments={"title": "t"})
-        )
-    )
+        script.append(_tool_call_response(ToolCall(id=f"a{i}", name="search_lookup", arguments={"q": "x"})))
+    script.append(_tool_call_response(ToolCall(id="w", name="github_create_issue", arguments={"title": "t"})))
     for i in range(_MAX_NEAR_DUPLICATE_CALLS):
-        script.append(
-            _tool_call_response(
-                ToolCall(id=f"b{i}", name="search_lookup", arguments={"q": "x"})
-            )
-        )
+        script.append(_tool_call_response(ToolCall(id=f"b{i}", name="search_lookup", arguments={"q": "x"})))
     script.append(ChatResponse(content="Done.", model="stub"))
     llm = _ScriptedLLM(script)
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
@@ -1359,10 +1225,7 @@ async def test_near_duplicate_guard_resets_after_a_write(_quiet_langfuse, monkey
     )
 
     assert executed.count("search_lookup") == 2 * _MAX_NEAR_DUPLICATE_CALLS
-    assert not any(
-        m.role == "system" and m.content.startswith("[SYSTEM — repeated identical read]")
-        for m in messages
-    )
+    assert not any(m.role == "system" and m.content.startswith("[SYSTEM — repeated identical read]") for m in messages)
 
 
 # ───────────────────────────────────────────────────────────────────────

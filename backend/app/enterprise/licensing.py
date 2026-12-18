@@ -61,20 +61,34 @@ _SHORT_LIVED_TYPES = ("trial", "ci")
 GRACE_PERIOD_MONTHS = 3
 CACHE_TTL_SECONDS = 300  # 5 minutes
 
-# The INCLUDED AGENTIC ALLOWANCE of the XTM Platform model (FY2027).
+# The INCLUDED AGENTIC ALLOWANCE of the XTM Platform model (pricing policy of
+# 18 Dec 2026; it replaces 30 a day, 100 a month and 300 a year).
 #
 # Every Enterprise deployment carries an acts ceiling. When a Filigran license is
 # installed the ceilings are the ones on the certificate; when Enterprise
 # Edition is granted by a connected EE platform (OpenCTI / OpenAEV / OpenCRQ
-# EE) with no Filigran license, these figures are the allowance — sized to
-# discover, test and demonstrate value, not to run production workloads.
+# EE) with no Filigran license, these figures are the allowance: no daily or
+# monthly ceiling (``None``), 3,000 acts a year, shared across the deployment.
 # Capacity for production comes from the acts packs, delivered as license
-# ceilings. The yearly cap is set so daily * ~10 ≤ monthly * 3 ≤ yearly,
-# keeping the three periods consistent for the consumption gauges rendered in
-# Settings → Usage and quotas → Quotas.
-DEFAULT_AGENTIC_DAILY_QUOTA = 30
-DEFAULT_AGENTIC_MONTHLY_QUOTA = 100
-DEFAULT_AGENTIC_YEARLY_QUOTA = 300
+# ceilings on the yearly period. A license period without a claim (or a ``0``
+# claim) still means no ceiling, and a license already issued with daily or
+# monthly claims keeps them: a signed claim is never rewritten.
+DEFAULT_AGENTIC_DAILY_QUOTA: int | None = None
+DEFAULT_AGENTIC_MONTHLY_QUOTA: int | None = None
+DEFAULT_AGENTIC_YEARLY_QUOTA: int | None = 3_000
+
+
+def included_agentic_ceilings() -> dict[str, int]:
+    """The periods the included allowance caps, ``{period: ceiling}``.
+
+    A period without a ceiling is absent, the shape of a license's ceilings.
+    """
+    periods = (
+        ("daily", DEFAULT_AGENTIC_DAILY_QUOTA),
+        ("monthly", DEFAULT_AGENTIC_MONTHLY_QUOTA),
+        ("yearly", DEFAULT_AGENTIC_YEARLY_QUOTA),
+    )
+    return {period: value for period, value in periods if value}
 
 
 @dataclass
@@ -283,15 +297,9 @@ def decode_xtm_license_pem(
     try:
         client_cert = load_license_certificate(pem)
 
-        info.opencti_ids = _parse_json_list(
-            _get_extension_value(client_cert, LICENSE_OID_OPENCTI_IDS)
-        )
-        info.openaev_ids = _parse_json_list(
-            _get_extension_value(client_cert, LICENSE_OID_OPENAEV_IDS)
-        )
-        info.opencrq_ids = _parse_json_list(
-            _get_extension_value(client_cert, LICENSE_OID_OPENCRQ_IDS)
-        )
+        info.opencti_ids = _parse_json_list(_get_extension_value(client_cert, LICENSE_OID_OPENCTI_IDS))
+        info.openaev_ids = _parse_json_list(_get_extension_value(client_cert, LICENSE_OID_OPENAEV_IDS))
+        info.opencrq_ids = _parse_json_list(_get_extension_value(client_cert, LICENSE_OID_OPENCRQ_IDS))
         copilot_raw = _get_extension_value(client_cert, LICENSE_OID_COPILOT)
         info.copilot_enabled = copilot_raw == "true"
         agentic_ai_raw = _get_extension_value(client_cert, LICENSE_OID_AGENTIC_AI)
@@ -384,9 +392,7 @@ def decode_license_pem(
             client_cert.signature_hash_algorithm,
         )
         info.license_valid_cert = True
-        info.license_certificate_pem = client_cert.public_bytes(
-            serialization.Encoding.PEM
-        ).decode("ascii")
+        info.license_certificate_pem = client_cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
         logger.info("License cert signature verified against CA")
 
         # Extract OID extensions
@@ -419,11 +425,7 @@ def decode_license_pem(
         info.license_platform_match = (
             valid_product
             and valid_type
-            and (
-                info.license_global
-                or platform_id is None
-                or info.license_platform == platform_id
-            )
+            and (info.license_global or platform_id is None or info.license_platform == platform_id)
         )
 
         info.license_start_date = client_cert.not_valid_before_utc
@@ -438,9 +440,7 @@ def decode_license_pem(
             cert_end = info.license_start_date + timedelta(days=365)
             info.license_expiration_date = min(ci_platform_end, cert_end)
 
-        info.license_expired = (
-            now > info.license_expiration_date or now < info.license_start_date
-        )
+        info.license_expired = now > info.license_expiration_date or now < info.license_start_date
 
         # Expiration prevention warning (< 3 months left)
         if info.license_type not in _SHORT_LIVED_TYPES:
@@ -456,9 +456,7 @@ def decode_license_pem(
             else:
                 grace_end = license_end(info)
                 info.license_extra_expiration = now < grace_end
-                info.license_extra_expiration_days = max(
-                    0, int((grace_end - now).total_seconds() / 86400)
-                )
+                info.license_extra_expiration_days = max(0, int((grace_end - now).total_seconds() / 86400))
                 info.license_validated = info.license_extra_expiration
 
         if not info.license_validated:
@@ -467,14 +465,10 @@ def decode_license_pem(
             )
 
     except InvalidSignature:
-        info.license_refusal_reason = (
-            f"its signature does not match the {expected_product!r} certificate authority"
-        )
+        info.license_refusal_reason = f"its signature does not match the {expected_product!r} certificate authority"
     except Exception as exc:
         logger.debug("License PEM validation failed", exc_info=True)
-        info.license_refusal_reason = (
-            f"the certificate could not be read ({type(exc).__name__}: {exc})"
-        )
+        info.license_refusal_reason = f"the certificate could not be read ({type(exc).__name__}: {exc})"
 
     return info
 
@@ -567,10 +561,7 @@ def get_xtm_license_info(
         cached_info, cached_pem, cached_platform_created_at, cached_at = cached
         # Only ``ci`` licenses depend on ``platform_created_at`` (the 45-min
         # expiration cap), so only they need re-decoding when it changes.
-        ci_cap_consistent = (
-            cached_info.license_type != "ci"
-            or cached_platform_created_at == platform_created_at
-        )
+        ci_cap_consistent = cached_info.license_type != "ci" or cached_platform_created_at == platform_created_at
         if (
             cached_pem == active_pem
             and (now_ts - cached_at) < CACHE_TTL_SECONDS
@@ -673,8 +664,7 @@ def validate_enterprise_license_for_install(
     if info.license_expired and not info.license_extra_expiration:
         expired_on = info.license_expiration_date.date().isoformat()
         raise LicenseValidationError(
-            f"License expired on {expired_on} and is past the grace period. "
-            "Request a renewed license from Filigran.",
+            f"License expired on {expired_on} and is past the grace period. Request a renewed license from Filigran.",
         )
     if info.license_type == "ci" and platform_created_at is None:
         raise LicenseValidationError(
@@ -682,8 +672,7 @@ def validate_enterprise_license_for_install(
         )
     if not info.license_validated:
         raise LicenseValidationError(
-            "License is invalid. Check that it was issued by Filigran and "
-            "has not been altered or truncated.",
+            "License is invalid. Check that it was issued by Filigran and has not been altered or truncated.",
         )
 
     return info

@@ -26,12 +26,7 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
 
-_REVISION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "e4059embfk01_drop_embeddings_provider_fk.py"
-)
+_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "e4059embfk01_drop_embeddings_provider_fk.py"
 
 
 def _load_revision():
@@ -54,9 +49,7 @@ _PROVIDER_FKS = text(
 
 @asynccontextmanager
 async def _temp_database() -> AsyncIterator[AsyncEngine]:
-    async with scratch_database(
-        "embfk", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db:
+    async with scratch_database("embfk", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db:
         async with db.engine.begin() as conn:
             # As the baseline created it: unnamed, so PostgreSQL named it.
             await conn.execute(

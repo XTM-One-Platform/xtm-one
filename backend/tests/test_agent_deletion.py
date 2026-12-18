@@ -159,7 +159,9 @@ async def test_the_runs_go_in_committed_batches_before_the_agent(world, monkeypa
 @pytest.mark.asyncio
 async def test_a_refusal_between_batches_stops_the_deletion(world, monkeypatch):
     sessions, clear = world
-    monkeypatch.setattr(agent_deletion, "_delete_run_batch", AsyncMock(return_value=_batch_of(agent_deletion.RUN_BATCH_SIZE)))
+    monkeypatch.setattr(
+        agent_deletion, "_delete_run_batch", AsyncMock(return_value=_batch_of(agent_deletion.RUN_BATCH_SIZE))
+    )
     rows = AsyncMock()
     monkeypatch.setattr(agent_deletion, "_delete_agent_rows", rows)
     answers = iter([object(), "Agent not found."])
@@ -258,7 +260,8 @@ def test_both_ways_to_delete_an_agent_go_through_the_shared_deletion(path, funct
     """A step added to one caller and not the other is the drift this module ended."""
     called = _called(_function(path, function))
     assert any(
-        isinstance(call.func, ast.Attribute) and call.func.attr == "delete_agent"
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "delete_agent"
         and getattr(call.func.value, "id", None) == "agent_deletion"
         for call in ast.walk(_function(path, function))
         if isinstance(call, ast.Call)

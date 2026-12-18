@@ -43,6 +43,7 @@ def stub_langfuse_module(monkeypatch):
     )
     return fake_propagate
 
+
 # ---------------------------------------------------------------------------
 # build_trace_input
 # ---------------------------------------------------------------------------
@@ -91,9 +92,7 @@ def test_build_trace_input_records_tools_name_and_description():
     tool.name = "search_kb"
     tool.description = "Search the knowledge base"
     out = lft.build_trace_input(tools=[tool])
-    assert out["tools"] == [
-        {"name": "search_kb", "description": "Search the knowledge base"}
-    ]
+    assert out["tools"] == [{"name": "search_kb", "description": "Search the knowledge base"}]
 
 
 def test_build_trace_input_keeps_long_tool_description_whole():
@@ -132,9 +131,7 @@ def test_build_trace_input_handles_openai_function_nested_tool_shape():
     ]
     out = lft.build_trace_input(tools=tools)
     by_name = {t["name"]: t for t in out["tools"]}
-    assert "search_kb" in by_name, (
-        f"OpenAI nested function tool must be extracted; got {out['tools']!r}"
-    )
+    assert "search_kb" in by_name, f"OpenAI nested function tool must be extracted; got {out['tools']!r}"
     assert by_name["search_kb"]["description"] == "Search the knowledge base"
     assert "list_users" in by_name
     assert by_name["list_users"]["description"] == "List the users"
@@ -154,9 +151,7 @@ def test_build_trace_input_skips_tool_with_no_resolvable_name():
     ]
     out = lft.build_trace_input(tools=tools)
     names = [t["name"] for t in out["tools"]]
-    assert names == ["ok_tool"], (
-        f"only nameable tools must reach the trace catalogue; got {names!r}"
-    )
+    assert names == ["ok_tool"], f"only nameable tools must reach the trace catalogue; got {names!r}"
 
 
 def test_build_trace_input_extra_merges_without_overriding():
@@ -206,9 +201,7 @@ def test_update_trace_input_tools_swaps_tools_preserving_other_fields():
     }
     ctx: dict = {"trace": span, "input_data": dict(base)}
 
-    lft.update_trace_input_tools(
-        ctx, [{"name": "load_tools", "description": "reveal groups"}]
-    )
+    lft.update_trace_input_tools(ctx, [{"name": "load_tools", "description": "reveal groups"}])
 
     span.set_trace_io.assert_called_once()
     sent = span.set_trace_io.call_args.kwargs["input"]
@@ -459,9 +452,7 @@ async def test_trace_llm_call_nests_under_explicit_parent(monkeypatch, stub_lang
     parent_child_span = MagicMock()
     parent_child_span.id = "child-root"
     parent_child_span.trace_id = "trace-parent"
-    parent_child_span.start_observation = MagicMock(
-        return_value=parent_generation_for_child
-    )
+    parent_child_span.start_observation = MagicMock(return_value=parent_generation_for_child)
     parent_root.start_observation = MagicMock(return_value=parent_child_span)
 
     parent_ctx = {"trace": parent_root, "generation": MagicMock(), "client": MagicMock()}
@@ -559,9 +550,7 @@ async def test_trace_llm_call_returns_local_context_when_client_unavailable(monk
 
 
 @pytest.mark.asyncio
-async def test_trace_llm_call_caches_root_span_id_for_feedback_scoring(
-    monkeypatch, stub_langfuse_module
-):
+async def test_trace_llm_call_caches_root_span_id_for_feedback_scoring(monkeypatch, stub_langfuse_module):
     """Phase 2 removed the outer ``*-generation`` observation in favour
     of per-iteration generations created inside ``run_agent_loop``.
     Previously ``cache_chat_trace_ids`` was called with
@@ -662,8 +651,7 @@ async def test_cache_chat_trace_ids_persists_observation_id_under_generation_id_
     payload = json.loads(stored["langfuse:chat:conv-99:latest"])
     assert payload["trace_id"] == "trace-abc"
     assert payload["generation_id"] == "root-span-xyz", (
-        "cache key MUST be ``generation_id`` for wire-format compatibility "
-        "with ``load_latest_langfuse_ids``"
+        "cache key MUST be ``generation_id`` for wire-format compatibility with ``load_latest_langfuse_ids``"
     )
 
 
@@ -813,9 +801,7 @@ def test_end_generation_truncates_dict_output():
         ctx,
         output={
             "content": big,
-            "tool_calls": [
-                {"id": "c1", "type": "function", "function": {"arguments": big}}
-            ],
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"arguments": big}}],
         },
     )
     span.update.assert_called_once()
@@ -832,9 +818,7 @@ def test_start_tool_span_returns_none_without_parent():
 def test_start_continuation_generation_returns_none_without_parent():
     assert lft.start_continuation_generation(None, n=1, model="gpt-4o") is None
     assert lft.start_continuation_generation({}, n=1, model="gpt-4o") is None
-    assert (
-        lft.start_continuation_generation({"trace": None}, n=1, model="gpt-4o") is None
-    )
+    assert lft.start_continuation_generation({"trace": None}, n=1, model="gpt-4o") is None
 
 
 def test_start_continuation_generation_opens_generation_under_iter_ctx():
@@ -867,10 +851,7 @@ def test_start_continuation_generation_opens_generation_under_iter_ctx():
 def test_start_empty_response_retry_generation_returns_none_without_parent():
     assert lft.start_empty_response_retry_generation(None, model="gpt-4o") is None
     assert lft.start_empty_response_retry_generation({}, model="gpt-4o") is None
-    assert (
-        lft.start_empty_response_retry_generation({"trace": None}, model="gpt-4o")
-        is None
-    )
+    assert lft.start_empty_response_retry_generation({"trace": None}, model="gpt-4o") is None
 
 
 def test_start_empty_response_retry_generation_opens_generation_under_iter_ctx():
@@ -899,9 +880,7 @@ def test_start_empty_response_retry_generation_opens_generation_under_iter_ctx()
 def test_start_activation_gate_generation_returns_none_without_parent():
     assert lft.start_activation_gate_generation(None, model="gpt-4o") is None
     assert lft.start_activation_gate_generation({}, model="gpt-4o") is None
-    assert (
-        lft.start_activation_gate_generation({"trace": None}, model="gpt-4o") is None
-    )
+    assert lft.start_activation_gate_generation({"trace": None}, model="gpt-4o") is None
 
 
 def test_start_activation_gate_generation_opens_generation_under_parent():
@@ -1043,20 +1022,15 @@ def test_end_span_coerces_exception_to_status_string():
     lft.end_span(ctx, error=exc)
 
     update_calls = span.update.call_args_list
+    assert any(c.kwargs.get("level") == "ERROR" for c in update_calls)
     assert any(
-        c.kwargs.get("level") == "ERROR" for c in update_calls
-    )
-    assert any(
-        "ValueError" in (c.kwargs.get("status_message") or "")
-        and "bad input" in (c.kwargs.get("status_message") or "")
+        "ValueError" in (c.kwargs.get("status_message") or "") and "bad input" in (c.kwargs.get("status_message") or "")
         for c in update_calls
     )
     span.end.assert_called_once()
 
 
-@pytest.mark.parametrize(
-    "close_fn", [lft.end_span, lft.end_generation, lft.end_tool_span]
-)
+@pytest.mark.parametrize("close_fn", [lft.end_span, lft.end_generation, lft.end_tool_span])
 def test_all_close_paths_are_no_op_for_none_ctx(close_fn):
     """All three close paths must accept ``ctx=None`` without raising."""
     close_fn(None)
@@ -1151,9 +1125,7 @@ def test_close_observation_merges_extra_metadata_with_creation_metadata():
 
 
 @pytest.mark.asyncio
-async def test_trace_llm_call_stamps_instance_identity_on_root_span(
-    monkeypatch, stub_langfuse_module
-):
+async def test_trace_llm_call_stamps_instance_identity_on_root_span(monkeypatch, stub_langfuse_module):
     """Every Langfuse trace must carry instance_host / platform_name /
     platform_mode / app_version so traces collected on a shared
     Langfuse workspace (one project, many customer installs) can be
@@ -1164,9 +1136,7 @@ async def test_trace_llm_call_stamps_instance_identity_on_root_span(
         return fake_client
 
     monkeypatch.setattr(lft, "get_langfuse_client", fake_get_client)
-    monkeypatch.setattr(
-        lft, "_resolve_user_group_ids", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr(lft, "_resolve_user_group_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(lft.settings, "frontend_url", "https://copilot.acme.com/app")
     monkeypatch.setattr(lft.settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(lft.settings, "app_version", "1.2.3")
@@ -1204,9 +1174,7 @@ async def test_trace_llm_call_stamps_instance_identity_on_root_span(
 
 
 @pytest.mark.asyncio
-async def test_trace_llm_call_falls_back_to_unknown_host_on_malformed_url(
-    monkeypatch, stub_langfuse_module
-):
+async def test_trace_llm_call_falls_back_to_unknown_host_on_malformed_url(monkeypatch, stub_langfuse_module):
     """Malformed / empty ``frontend_url`` must not crash trace startup
     — degrade to ``instance_host='unknown'`` instead."""
     fake_client = _make_fake_client()
@@ -1215,9 +1183,7 @@ async def test_trace_llm_call_falls_back_to_unknown_host_on_malformed_url(
         return fake_client
 
     monkeypatch.setattr(lft, "get_langfuse_client", fake_get_client)
-    monkeypatch.setattr(
-        lft, "_resolve_user_group_ids", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr(lft, "_resolve_user_group_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(lft.settings, "frontend_url", "")
     monkeypatch.setattr(lft.settings, "platform_mode", "dev")
     monkeypatch.setattr(lft.settings, "app_version", "0.0.0-dev")
@@ -1238,9 +1204,7 @@ async def test_trace_llm_call_falls_back_to_unknown_host_on_malformed_url(
 
 
 @pytest.mark.asyncio
-async def test_end_trace_merges_total_usage_with_creation_metadata(
-    monkeypatch, stub_langfuse_module
-):
+async def test_end_trace_merges_total_usage_with_creation_metadata(monkeypatch, stub_langfuse_module):
     """``end_trace`` writes ``total_usage`` onto the root span.
 
     Langfuse v4's ``span.update(metadata=...)`` is a *replace* operation,
@@ -1259,9 +1223,7 @@ async def test_end_trace_merges_total_usage_with_creation_metadata(
         "_resolve_user_group_ids",
         AsyncMock(return_value=["group-a", "group-b"]),
     )
-    monkeypatch.setattr(
-        lft.settings, "frontend_url", "https://copilot.acme.com/app"
-    )
+    monkeypatch.setattr(lft.settings, "frontend_url", "https://copilot.acme.com/app")
     monkeypatch.setattr(lft.settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(lft.settings, "app_version", "1.2.3")
 
@@ -1293,13 +1255,10 @@ async def test_end_trace_merges_total_usage_with_creation_metadata(
     # carries metadata=).
     root_span = ctx["trace"]
     metadata_updates = [
-        call.kwargs["metadata"]
-        for call in root_span.update.call_args_list
-        if "metadata" in call.kwargs
+        call.kwargs["metadata"] for call in root_span.update.call_args_list if "metadata" in call.kwargs
     ]
     assert len(metadata_updates) == 1, (
-        f"expected exactly one metadata update on end_trace, got "
-        f"{len(metadata_updates)}: {metadata_updates}"
+        f"expected exactly one metadata update on end_trace, got {len(metadata_updates)}: {metadata_updates}"
     )
     merged = metadata_updates[0]
 
@@ -1345,25 +1304,16 @@ def test_serialize_file_refs_serializes_metadata_only():
 
 
 def test_serialize_file_refs_skips_entries_without_id_or_name():
-    missing_id = SimpleNamespace(
-        file_id="", filename="b.txt", content_type="text/plain", size=1
-    )
-    missing_name = SimpleNamespace(
-        file_id="f-2", filename="", content_type="text/plain", size=1
-    )
-    good = SimpleNamespace(
-        file_id="f-1", filename="a.txt", content_type="text/plain", size=1
-    )
+    missing_id = SimpleNamespace(file_id="", filename="b.txt", content_type="text/plain", size=1)
+    missing_name = SimpleNamespace(file_id="f-2", filename="", content_type="text/plain", size=1)
+    good = SimpleNamespace(file_id="f-1", filename="a.txt", content_type="text/plain", size=1)
     out = lft.serialize_file_refs([missing_id, missing_name, good])
     assert [f["file_id"] for f in out] == ["f-1"]
 
 
 def test_serialize_file_refs_records_every_ref_and_handles_empty():
     """Dropping the tail would make the trace misreport which files a run touched."""
-    many = [
-        SimpleNamespace(file_id=f"f-{i}", filename=f"n{i}", content_type="t", size=1)
-        for i in range(60)
-    ]
+    many = [SimpleNamespace(file_id=f"f-{i}", filename=f"n{i}", content_type="t", size=1) for i in range(60)]
     assert len(lft.serialize_file_refs(many)) == 60
     # An explicit limit is still honoured for callers that want a sample.
     assert len(lft.serialize_file_refs(many, limit=10)) == 10
@@ -1395,9 +1345,7 @@ def _make_root_ctx_with_metadata(metadata: dict):
 
 
 def test_start_iteration_span_marks_quota_action_on_first_iteration():
-    parent_ctx, parent_span = _make_root_ctx_with_metadata(
-        {"quota_actions_consumed": 1, "quota_reason": "charged"}
-    )
+    parent_ctx, parent_span = _make_root_ctx_with_metadata({"quota_actions_consumed": 1, "quota_reason": "charged"})
     iter_ctx = lft.start_iteration_span(iteration=1, parent_ctx=parent_ctx)
     assert iter_ctx is not None
     kwargs = parent_span.start_observation.call_args.kwargs
@@ -1405,9 +1353,7 @@ def test_start_iteration_span_marks_quota_action_on_first_iteration():
 
 
 def test_start_iteration_span_leaves_later_iterations_unmarked():
-    parent_ctx, parent_span = _make_root_ctx_with_metadata(
-        {"quota_actions_consumed": 1, "quota_reason": "charged"}
-    )
+    parent_ctx, parent_span = _make_root_ctx_with_metadata({"quota_actions_consumed": 1, "quota_reason": "charged"})
     lft.start_iteration_span(iteration=2, parent_ctx=parent_ctx)
     kwargs = parent_span.start_observation.call_args.kwargs
     assert "quota_action_consumed" not in kwargs["metadata"]

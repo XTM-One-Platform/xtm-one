@@ -61,11 +61,31 @@ def _document(fps: int, start: float, *, transition: tuple[str, float] = ("cut",
     timeline.hold_surfaces([insert], round(end - start, 4))
     b_start = round(end - seconds, 4)
     scenes = [
-        {"id": "a", "type": "clip", "start": start, "end": end, "transition_in": {"type": "cut", "duration": 0.0}, "inserts": [insert]},
-        {"id": "b", "type": "recording", "start": b_start, "end": round(b_start + 3.0, 4), "transition_in": {"type": kind, "duration": seconds}},
+        {
+            "id": "a",
+            "type": "clip",
+            "start": start,
+            "end": end,
+            "transition_in": {"type": "cut", "duration": 0.0},
+            "inserts": [insert],
+        },
+        {
+            "id": "b",
+            "type": "recording",
+            "start": b_start,
+            "end": round(b_start + 3.0, 4),
+            "transition_in": {"type": kind, "duration": seconds},
+        },
     ]
     duration = scenes[-1]["end"]
-    return {"fps": fps, "frames": math.ceil(duration * fps), "duration": duration, "fade_in": 0.0, "fade_out": 0.0, "scenes": scenes}
+    return {
+        "fps": fps,
+        "frames": math.ceil(duration * fps),
+        "duration": duration,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": scenes,
+    }
 
 
 def _ui(seed: int, size: tuple[int, int]) -> Image.Image:
@@ -80,7 +100,9 @@ def _ui(seed: int, size: tuple[int, int]) -> Image.Image:
         fill = tuple(int(v) for v in rng.integers(40, 230, 3))
         draw.rectangle([x, y, x + int(rng.integers(40, 160)), y + int(rng.integers(20, 90))], fill=fill)
     for row in range(h // 8, h, 14):
-        draw.line([(w // 20, row), (w // 20 + int(rng.integers(w // 4, w - w // 10)), row)], fill=(220, 220, 220), width=2)
+        draw.line(
+            [(w // 20, row), (w // 20 + int(rng.integers(w // 4, w - w // 10)), row)], fill=(220, 220, 220), width=2
+        )
     return picture
 
 
@@ -185,7 +207,9 @@ class _Route:
         self.answers.append({"aborted": reason})
 
 
-async def _drawn_under_motion_blur(server: compositor.FrameServer, document: dict, frames: range, *, driven: bool) -> None:
+async def _drawn_under_motion_blur(
+    server: compositor.FrameServer, document: dict, frames: range, *, driven: bool
+) -> None:
     """*frames* drawn as the driver draws them under motion blur (``compositor.render_frames``): each sub-frame at its own
     time, the page asking scene ``a``'s matted layer wherever it paints the scene (``renderFrame``), stamped with the
     frame the sub-frame is part of (``S.frame``). *driven*: the driver says which sub-frame is off its frame's centre."""
@@ -209,7 +233,11 @@ async def test_the_shutter_of_the_next_scene_s_first_frame_is_drawn_and_never_ju
     SOURCE.save(picture)
     Image.fromarray(_footage(7)).save(wall)
     insert = InsertSource(
-        str(picture), "image", tuple(tuple(p) for p in QUAD), footage=Footage(str(wall), "image", key="clip/a"), label="Scene a: its screen insert 0"
+        str(picture),
+        "image",
+        tuple(tuple(p) for p in QUAD),
+        footage=Footage(str(wall), "image", key="clip/a"),
+        label="Scene a: its screen insert 0",
     )
     assets = compositor.CompositorAssets(inserts={KEY: insert})
     placed = insert_checks.placed_inserts(document, {KEY: insert})
@@ -230,7 +258,9 @@ async def test_the_shutter_of_the_next_scene_s_first_frame_is_drawn_and_never_ju
     assert taken["overrun"] == {str(cut): {"why": "painted_past"}}
     (finding,) = insert_checks.overruns({KEY: {"overrun": {cut: {"why": "painted_past"}}}}, placed, document, fps=fps)
     if fps == 60:
-        assert finding.message.startswith("insert missing at t=2:14.65: Scene a: its screen insert 0 runs to its scene's end")
+        assert finding.message.startswith(
+            "insert missing at t=2:14.65: Scene a: its screen insert 0 runs to its scene's end"
+        )
         assert "frame 8079 has its scene's footage painted at t=6.128 s of the scene" in finding.message
     # A finding nothing in the spec causes: the harness's, said once with its frame - never the video's.
     finding.data["frame_file_id"] = "frame-8079"
@@ -243,7 +273,10 @@ async def test_the_shutter_of_the_next_scene_s_first_frame_is_drawn_and_never_ju
 def test_the_page_paints_each_frame_by_the_rule_the_table_reads():
     script = compositor_page.page_html("")
     assert "const T = index / S.fps;" in script and "S.frame = Math.round(index);" in script
-    assert "S.scenes.forEach((sc, i) => { if (T >= sc.start && (T < sc.end || i === S.scenes.length - 1)) active.push(i); });" in script
+    assert (
+        "S.scenes.forEach((sc, i) => { if (T >= sc.start && (T < sc.end || i === S.scenes.length - 1)) active.push(i); });"
+        in script
+    )
     # A transition blends only while the scene it leaves is painted.
     assert "if (!prev || p >= 1) return;" in script
 
@@ -297,11 +330,25 @@ def _random_document(seed: int) -> dict:
         insert = {"src": f"insert/s{index}.0", "quad": QUAD, "t0": t0, "t1": length, "to_end": True}
         timeline.hold_surfaces([insert], round(end - start, 4))
         scenes.append(
-            {"id": f"s{index}", "type": "clip", "start": start, "end": end, "transition_in": {"type": kind, "duration": overlap}, "inserts": [insert]}
+            {
+                "id": f"s{index}",
+                "type": "clip",
+                "start": start,
+                "end": end,
+                "transition_in": {"type": kind, "duration": overlap},
+                "inserts": [insert],
+            }
         )
         cursor = end
     duration = scenes[-1]["end"]
-    return {"fps": fps, "frames": math.ceil(duration * fps), "duration": duration, "fade_in": 0.0, "fade_out": 0.0, "scenes": scenes}
+    return {
+        "fps": fps,
+        "frames": math.ceil(duration * fps),
+        "duration": duration,
+        "fade_in": 0.0,
+        "fade_out": 0.0,
+        "scenes": scenes,
+    }
 
 
 def _page_paints(document: dict) -> list[tuple[str, ...]]:
@@ -310,7 +357,11 @@ def _page_paints(document: dict) -> list[tuple[str, ...]]:
     fps, scenes = float(document["fps"]), document["scenes"]
     last = len(scenes) - 1
     return [
-        tuple(scene["id"] for i, scene in enumerate(scenes) if n / fps >= scene["start"] and (n / fps < scene["end"] or i == last))
+        tuple(
+            scene["id"]
+            for i, scene in enumerate(scenes)
+            if n / fps >= scene["start"] and (n / fps < scene["end"] or i == last)
+        )
         for n in range(document["frames"])
     ]
 
@@ -322,7 +373,9 @@ def test_the_ownership_table_is_every_check_s_frames(case):
     owners = FrameOwners.of(document)
     table = owners.table()
     assert table == _page_paints(document)
-    inserts = {scene["inserts"][0]["src"]: InsertSource("x.png", "image", tuple(tuple(p) for p in QUAD)) for scene in scenes}
+    inserts = {
+        scene["inserts"][0]["src"]: InsertSource("x.png", "image", tuple(tuple(p) for p in QUAD)) for scene in scenes
+    }
     placed = insert_checks.placed_inserts(document, inserts)
     whole_spans = timeline.whole_frames(document)
     joins = owners.joins()
@@ -350,7 +403,9 @@ def test_the_ownership_table_is_every_check_s_frames(case):
         # Its joins: a cut's frames each side of it, a transition's those both its scenes are painted on.
         mine = [(first, end) for first, end, coming in joins if coming in (index, index + 1)]
         assert placed[key].joins == tuple(mine)
-        blends = [(first, end) for first, end, coming in joins if coming in (index, index + 1) and owners.blended[coming]]
+        blends = [
+            (first, end) for first, end, coming in joins if coming in (index, index + 1) and owners.blended[coming]
+        ]
         assert [(first, end) for first, end, what in placed[key].blends if not what.startswith("video")] == blends
     for first, end, coming in joins:
         before, after = scenes[coming - 1]["id"], scenes[coming]["id"]
@@ -359,7 +414,9 @@ def test_the_ownership_table_is_every_check_s_frames(case):
         else:
             cut = owners.frames_of(coming).start
             assert (first, end) == (max(0, cut - CUT_FRAMES), min(owners.total, cut + CUT_FRAMES))
-            assert all(table[n][-1] == before for n in range(first, cut)) and all(table[n] == (after,) for n in range(cut, end))
+            assert all(table[n][-1] == before for n in range(first, cut)) and all(
+                table[n] == (after,) for n in range(cut, end)
+            )
     # The frozen-picture watch: the scene each frame it reads shows is its encoded frame's owner - the later one painted,
     # but on a transition's first frame the scene before, whole there.
     rate = frame_freeze.analysis_rate(fps)

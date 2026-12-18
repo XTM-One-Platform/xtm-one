@@ -331,7 +331,10 @@ async def test_a_refiled_draft_keeps_the_cards_own_ask_and_fields(monkeypatch: p
         assert [o["key"] for o in ask["options"]] == ["done", "accept_unmet", "declined"]
         assert ask["options"][1]["effect"] == ACCEPT_EFFECT
         assert ask["recommendation"] == "accept_unmet"
-        assert host["id"] in ask["context"] and "nothing alerted" in ask["context"]
+        # #6099: the card names no decision id; the full context does.
+        assert host["id"] not in ask["context"] and "nothing alerted" in ask["context"]
+        assert host["id"] in ask["context_full"]
+        assert host["id"] in (refiled.blocked_reason or "")
         payload = refiled.payload or {}
         assert payload["control"] == "EDR detection rule"
         assert payload["remediation"] == "Deploy the rule for T1547.001"

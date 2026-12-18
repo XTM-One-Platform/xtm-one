@@ -108,9 +108,7 @@ async def _webhook_config_findings(**records) -> list[security_audit.AuditFindin
 
 
 async def _unreadable_findings(**records) -> list[security_audit.AuditFinding]:
-    return [
-        f for f in await _webhook_config_findings(**records) if f.category == "encryption" and f.severity != "pass"
-    ]
+    return [f for f in await _webhook_config_findings(**records) if f.category == "encryption" and f.severity != "pass"]
 
 
 async def _unusable_findings(**records) -> list[security_audit.AuditFinding]:

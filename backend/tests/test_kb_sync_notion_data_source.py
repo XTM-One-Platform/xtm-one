@@ -97,9 +97,7 @@ def _ds_query_resp(page_ids: list[str], *, has_more: bool = False, cursor: str |
 @pytest.mark.asyncio
 async def test_resolve_returns_data_source_id_from_databases_response():
     """Step 1 succeeds: GET /databases/{id} returns data_sources → returns first id."""
-    client = _FakeNotionClient(
-        [_db_resp(data_sources=[{"id": _DS_ID}])]
-    )
+    client = _FakeNotionClient([_db_resp(data_sources=[{"id": _DS_ID}])])
     result = await _resolve_notion_data_source_id(client, {}, _DB_ID)
     assert result == _DS_ID
     assert len(client.calls) == 1
@@ -111,8 +109,8 @@ async def test_resolve_falls_back_to_database_id_when_data_sources_empty():
     """GET /databases/{id} returns 200 but empty data_sources; step 2 also fails → database_id."""
     client = _FakeNotionClient(
         [
-            _db_resp(data_sources=[]),           # step 1: 200, no data_sources
-            _make_resp(404),                     # step 2: GET /data_sources/{id} → 404
+            _db_resp(data_sources=[]),  # step 1: 200, no data_sources
+            _make_resp(404),  # step 2: GET /data_sources/{id} → 404
         ]
     )
     result = await _resolve_notion_data_source_id(client, {}, _DB_ID)
@@ -126,8 +124,8 @@ async def test_resolve_falls_back_to_database_id_when_data_sources_absent():
     """GET /databases/{id} returns 200 but no 'data_sources' key; step 2 fails → database_id."""
     client = _FakeNotionClient(
         [
-            _db_resp(data_sources=None),         # key absent from payload
-            _make_resp(403),                     # step 2: not authorised
+            _db_resp(data_sources=None),  # key absent from payload
+            _make_resp(403),  # step 2: not authorised
         ]
     )
     result = await _resolve_notion_data_source_id(client, {}, _DB_ID)
@@ -139,8 +137,8 @@ async def test_resolve_step2_recognises_already_valid_data_source_id():
     """Step 1 fails, step 2 succeeds: input is already a data_source_id → return as-is."""
     client = _FakeNotionClient(
         [
-            _make_resp(400),    # step 1: GET /databases/{id} → 400
-            _make_resp(200),    # step 2: GET /data_sources/{id} → 200
+            _make_resp(400),  # step 1: GET /databases/{id} → 400
+            _make_resp(200),  # step 2: GET /data_sources/{id} → 200
         ]
     )
     result = await _resolve_notion_data_source_id(client, {}, _DB_ID)
@@ -155,8 +153,8 @@ async def test_resolve_returns_database_id_when_both_steps_fail():
     """Both steps fail → returns original database_id as last-resort fallback."""
     client = _FakeNotionClient(
         [
-            _make_resp(400),    # step 1: GET /databases/{id} → 400
-            _make_resp(404),    # step 2: GET /data_sources/{id} → 404
+            _make_resp(400),  # step 1: GET /databases/{id} → 400
+            _make_resp(404),  # step 2: GET /data_sources/{id} → 404
         ]
     )
     result = await _resolve_notion_data_source_id(client, {}, _DB_ID)
@@ -186,9 +184,7 @@ async def test_resolve_uses_request_controller_when_provided():
     """When a _NotionRequestController is passed, requests go through it."""
     controller = _NotionRequestController(requests_per_second=0, retry_attempts=1)
     client = _FakeNotionClient([_db_resp(data_sources=[{"id": _DS_ID}])])
-    result = await _resolve_notion_data_source_id(
-        client, {}, _DB_ID, request_controller=controller
-    )
+    result = await _resolve_notion_data_source_id(client, {}, _DB_ID, request_controller=controller)
     assert result == _DS_ID
 
 
@@ -202,8 +198,8 @@ async def test_query_uses_data_sources_endpoint_after_resolution():
     """Resolution succeeds → query goes to /data_sources/{ds_id}/query (not /databases/)."""
     client = _FakeNotionClient(
         [
-            _db_resp(data_sources=[{"id": _DS_ID}]),          # resolve step 1
-            _ds_query_resp([_PAGE_ID_1, _PAGE_ID_2]),         # query
+            _db_resp(data_sources=[{"id": _DS_ID}]),  # resolve step 1
+            _ds_query_resp([_PAGE_ID_1, _PAGE_ID_2]),  # query
         ]
     )
     pages = await _query_notion_database_pages(client, {}, _DB_ID)
@@ -224,9 +220,9 @@ async def test_query_never_calls_legacy_databases_query_on_resolution_failure():
     """
     client = _FakeNotionClient(
         [
-            _make_resp(400),   # resolve step 1
-            _make_resp(404),   # resolve step 2
-            _make_resp(404),   # query
+            _make_resp(400),  # resolve step 1
+            _make_resp(404),  # resolve step 2
+            _make_resp(404),  # query
         ]
     )
     with pytest.raises(httpx.HTTPStatusError) as exc_info:
@@ -252,10 +248,10 @@ async def test_query_retries_once_on_stale_data_source_id_404():
 
     client = _FakeNotionClient(
         [
-            _db_resp(data_sources=[{"id": _DS_ID}]),           # initial resolution
-            _make_resp(404),                                   # stale 404
-            _db_resp(data_sources=[{"id": new_ds_id}]),       # re-resolution
-            _ds_query_resp([_PAGE_ID_1]),                      # retry succeeds
+            _db_resp(data_sources=[{"id": _DS_ID}]),  # initial resolution
+            _make_resp(404),  # stale 404
+            _db_resp(data_sources=[{"id": new_ds_id}]),  # re-resolution
+            _ds_query_resp([_PAGE_ID_1]),  # retry succeeds
         ]
     )
     pages = await _query_notion_database_pages(client, {}, _DB_ID)
@@ -272,10 +268,10 @@ async def test_query_does_not_retry_stale_more_than_once():
     """Stale retry is attempted at most once; a second 404 propagates as an error."""
     client = _FakeNotionClient(
         [
-            _db_resp(data_sources=[{"id": _DS_ID}]),   # initial resolution
-            _make_resp(404),                           # stale 404 → triggers retry
-            _db_resp(data_sources=[{"id": _DS_ID}]),   # re-resolution (same id)
-            _make_resp(404),                           # still 404 → should raise
+            _db_resp(data_sources=[{"id": _DS_ID}]),  # initial resolution
+            _make_resp(404),  # stale 404 → triggers retry
+            _db_resp(data_sources=[{"id": _DS_ID}]),  # re-resolution (same id)
+            _make_resp(404),  # still 404 → should raise
         ]
     )
     with pytest.raises(httpx.HTTPStatusError):
@@ -295,9 +291,9 @@ async def test_query_stale_retry_not_triggered_mid_pagination():
     """
     client = _FakeNotionClient(
         [
-            _db_resp(data_sources=[{"id": _DS_ID}]),                       # resolution
-            _ds_query_resp([_PAGE_ID_1], has_more=True, cursor="tok"),     # page 1 OK
-            _make_resp(404),                                               # page 2: 404
+            _db_resp(data_sources=[{"id": _DS_ID}]),  # resolution
+            _ds_query_resp([_PAGE_ID_1], has_more=True, cursor="tok"),  # page 1 OK
+            _make_resp(404),  # page 2: 404
         ]
     )
     with pytest.raises(httpx.HTTPStatusError):
@@ -318,9 +314,9 @@ async def test_query_stale_retry_not_triggered_when_ds_id_equals_database_id():
     """
     client = _FakeNotionClient(
         [
-            _make_resp(400),   # resolve step 1 fails
-            _make_resp(404),   # resolve step 2 fails  → ds_id falls back to database_id
-            _make_resp(404),   # query
+            _make_resp(400),  # resolve step 1 fails
+            _make_resp(404),  # resolve step 2 fails  → ds_id falls back to database_id
+            _make_resp(404),  # query
         ]
     )
     with pytest.raises(httpx.HTTPStatusError):
@@ -336,9 +332,9 @@ async def test_query_handles_pagination_correctly():
     _cursor = "cursor-token"
     client = _FakeNotionClient(
         [
-            _db_resp(data_sources=[{"id": _DS_ID}]),                           # resolve
-            _ds_query_resp([_PAGE_ID_1], has_more=True, cursor=_cursor),       # page 1
-            _ds_query_resp([_PAGE_ID_2], has_more=False),                      # page 2
+            _db_resp(data_sources=[{"id": _DS_ID}]),  # resolve
+            _ds_query_resp([_PAGE_ID_1], has_more=True, cursor=_cursor),  # page 1
+            _ds_query_resp([_PAGE_ID_2], has_more=False),  # page 2
         ]
     )
     pages = await _query_notion_database_pages(client, {}, _DB_ID)
@@ -377,9 +373,7 @@ async def test_query_uses_request_controller_for_all_calls():
             _ds_query_resp([_PAGE_ID_1]),
         ]
     )
-    pages = await _query_notion_database_pages(
-        client, {}, _DB_ID, request_controller=controller
-    )
+    pages = await _query_notion_database_pages(client, {}, _DB_ID, request_controller=controller)
     assert pages == [_PAGE_ID_1]
     # All requests went through the fake client (which the controller delegates to)
     assert len(client.calls) == 2
@@ -454,9 +448,7 @@ async def test_sync_notion_pages_raises_on_explicit_stale_page(monkeypatch, stat
     from app.services import kb_sync
 
     _patch_sync_helpers(monkeypatch)
-    monkeypatch.setattr(
-        _FailingNotionPageClient, "failures", {_STALE_PAGE_ID: status_code}
-    )
+    monkeypatch.setattr(_FailingNotionPageClient, "failures", {_STALE_PAGE_ID: status_code})
 
     db = _FakeDB()
     kb = type("KB", (), {"name": "Talent Development Knowledge Base"})()

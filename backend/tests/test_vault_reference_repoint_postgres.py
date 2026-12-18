@@ -119,7 +119,11 @@ async def test_an_mcp_server_repoint_waits_for_an_admin_reference_and_is_refused
         async with db.sessions() as admin_session, db.sessions() as editor_session:
             await _race(
                 lambda: mcp_routes.update_mcp_server(
-                    server_id, MCPServerUpdate(headers={"Authorization": _REFERENCE}), None, user=admin, db=admin_session
+                    server_id,
+                    MCPServerUpdate(headers={"Authorization": _REFERENCE}),
+                    None,
+                    user=admin,
+                    db=admin_session,
                 ),
                 lambda: mcp_routes.update_mcp_server(
                     server_id, MCPServerUpdate(url="https://mcp.editor.test/mcp"), None, user=editor, db=editor_session

@@ -39,9 +39,7 @@ def cti_stix_transformer_schema() -> dict:
     yields an empty bundle, which the harvester's ``minItems = 1`` would
     reject. Every nested per-object constraint is left untouched.
     """
-    schema: dict = json.loads(
-        (_SCHEMA_DIR / "cti-stix-harvester.json").read_text(encoding="utf-8")
-    )
+    schema: dict = json.loads((_SCHEMA_DIR / "cti-stix-harvester.json").read_text(encoding="utf-8"))
     objects = schema.get("properties", {}).get("objects")
     if isinstance(objects, dict) and "minItems" in objects:
         objects["minItems"] = 0
@@ -51,6 +49,7 @@ def cti_stix_transformer_schema() -> dict:
 # ═══════════════════════════════════════════════════════════════════════════════
 # NLQ Output Schema
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class NlqFilterMode(StrEnum):
     AND = "and"

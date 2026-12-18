@@ -57,7 +57,7 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     for hook in (
         "setPlaying(playing)",
         "setMuted(muted)",
-        "for (const s of S.sources) if (!s.active) for (const video of videosOf(s)) if (!video.paused) video.pause();",
+        "for (const s of S.sources) if (!s.active && !s.prerolling) for (const video of videosOf(s)) if (!video.paused) video.pause();",
     ):
         assert hook in js
     # A take built ahead is seeked once to its first frame even when it already stands there, and a take buffered
@@ -69,6 +69,16 @@ def test_the_compositor_plays_media_in_preview_and_frames_in_a_render():
     start = js.index("source.want = (turn) => {")
     want = js[start : js.index("source.rest = ", start)]
     assert "if (buffers(video, first, first + PRIME_S)) { if (!S.playing) source.prime(); return false; }" in want
+    # Playing, the next scene's take pre-rolls from its first frame, muted and slowed, before its boundary, and the
+    # off-screen pause spares it: a take started by play() at the boundary held the clock there (#6077).
+    start = js.index("source.preroll = () => {")
+    preroll = js[start : js.index("return source;", start)]
+    assert "if (source.active || !S.playing" in preroll and "source.prerolling = true;" in preroll
+    assert "Math.abs(video.currentTime - first) > 0.05) { source.prime(); return; }" in preroll
+    assert "video.muted = true;" in preroll and "video.playbackRate = PREROLL_RATE" in preroll
+    assert "if (source.preroll) source.preroll();" in js
+    assert "s.active = false; s.prerolling = false;" in js
+    assert "if (!s.active && !s.prerolling) for (const video of videosOf(s))" in js
     # A new document leaves no layer of the previous one: a render drops them at once, the preview once the
     # new frame is drawn (the browser tests of test_video_studio_preview_continuity.py).
     assert "if (media) S.retired.push(b.layer);" in js and "else b.layer.remove();" in js
@@ -436,7 +446,9 @@ def test_the_studio_tells_the_agent_which_video_and_which_scene():
     assert ctx.tool_ids == ("video_studio", "template_search")
     assert "READ-ONLY" in _video_context(can_edit=False).prompt()
     # The format is the spec's own, not a guess.
-    portrait = _project({"title": "Teaser", "format": {"aspect_ratio": "9:16"}, "scenes": [{"type": "title", "title": "x"}]})
+    portrait = _project(
+        {"title": "Teaser", "format": {"aspect_ratio": "9:16"}, "scenes": [{"type": "title", "title": "x"}]}
+    )
     assert "9:16" in format_video_studio_prompt(VideoStudioContext(project=portrait, can_edit=True))
 
 

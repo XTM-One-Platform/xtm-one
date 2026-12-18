@@ -59,9 +59,7 @@ _SCHEMA = {
 
 
 def _patch_endpoint(monkeypatch, executor: _RecordingExecutor) -> None:
-    integration = SimpleNamespace(
-        id=uuid.uuid4(), status="connected", provider="drata", name="Drata"
-    )
+    integration = SimpleNamespace(id=uuid.uuid4(), status="connected", provider="drata", name="Drata")
 
     async def _group_ids(_db, _uid):
         return []
@@ -75,9 +73,7 @@ def _patch_endpoint(monkeypatch, executor: _RecordingExecutor) -> None:
 
     monkeypatch.setattr(integrations_api, "get_user_group_ids", _group_ids)
     monkeypatch.setattr(integrations_api, "get_user_integration", _get_integration)
-    monkeypatch.setattr(
-        integration_tools_mod, "build_integration_tools", _build_tools
-    )
+    monkeypatch.setattr(integration_tools_mod, "build_integration_tools", _build_tools)
 
 
 @pytest.mark.asyncio

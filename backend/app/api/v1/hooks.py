@@ -253,9 +253,7 @@ def _record_hook_delivery_failure(hook: dict, *, status_code: int | None = None)
     failures = int(hook.get("consecutive_failures", 0)) + 1
     hook["consecutive_failures"] = failures
     exponent = min(failures - 1, _HOOK_BACKOFF_MAX_EXPONENT)
-    delay = min(
-        _HOOK_BACKOFF_BASE_SECONDS * (2**exponent), _HOOK_BACKOFF_MAX_SECONDS
-    )
+    delay = min(_HOOK_BACKOFF_BASE_SECONDS * (2**exponent), _HOOK_BACKOFF_MAX_SECONDS)
     hook["next_attempt_at"] = datetime.now(UTC).timestamp() + delay
 
     if status_code in (404, 410):
@@ -310,9 +308,7 @@ def _register_hook_listeners(hook_id: str, hook: dict) -> None:
                 return
 
             next_attempt_at = active_hook.get("next_attempt_at")
-            if next_attempt_at and datetime.now(UTC).timestamp() < float(
-                next_attempt_at
-            ):
+            if next_attempt_at and datetime.now(UTC).timestamp() < float(next_attempt_at):
                 return
 
             payload = {
@@ -340,9 +336,7 @@ def _register_hook_listeners(hook_id: str, hook: dict) -> None:
                     _reset_hook_delivery_state(active_hook)
                     return
 
-                failures = _record_hook_delivery_failure(
-                    active_hook, status_code=resp.status_code
-                )
+                failures = _record_hook_delivery_failure(active_hook, status_code=resp.status_code)
                 not_found_failures = int(active_hook.get("consecutive_not_found", 0))
                 if not_found_failures >= _HOOK_DISABLE_NOT_FOUND_THRESHOLD:
                     logger.warning(

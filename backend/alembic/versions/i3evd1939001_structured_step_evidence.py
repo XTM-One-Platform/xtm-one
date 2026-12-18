@@ -72,12 +72,15 @@ def upgrade() -> None:
     # Bounded, and before any DDL: a count(*) under the ADD COLUMN lock would
     # scan the whole table only to decide not to convert it.
     if _has_column(conn, _TABLE, "evidence_urls"):
-        rows = conn.execute(
-            sa.text(
-                f"SELECT count(*) FROM (SELECT 1 FROM {_TABLE} "  # noqa: S608 — fixed table name
-                f"LIMIT {_MAX_BACKFILL_ROWS + 1}) AS probe"
-            )
-        ).scalar() or 0
+        rows = (
+            conn.execute(
+                sa.text(
+                    f"SELECT count(*) FROM (SELECT 1 FROM {_TABLE} "  # noqa: S608 — fixed table name
+                    f"LIMIT {_MAX_BACKFILL_ROWS + 1}) AS probe"
+                )
+            ).scalar()
+            or 0
+        )
         if rows > _MAX_BACKFILL_ROWS:
             raise RuntimeError(
                 f"{_TABLE} holds more than {_MAX_BACKFILL_ROWS} rows: convert "

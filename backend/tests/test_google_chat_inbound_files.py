@@ -39,7 +39,13 @@ _RealAsyncClient = httpx.AsyncClient
 
 def _request(payload: object) -> Request:
     body = json.dumps(payload).encode()
-    scope = {"type": "http", "method": "POST", "path": "/api/channels/googlechat/webhook", "query_string": b"", "headers": []}
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/channels/googlechat/webhook",
+        "query_string": b"",
+        "headers": [],
+    }
 
     async def receive():
         return {"type": "http.request", "body": body, "more_body": False}
@@ -101,7 +107,12 @@ _DRIVE_FILE = {
 def _event(*, text: str | None = TEXT, attachments: list[dict] | None = None, space_type: str = "DM") -> dict:
     message = {
         "name": "spaces/AAA/messages/1.1",
-        "sender": {"name": "users/123", "displayName": "Jane Placeholder", "email": "jane@example.com", "type": "HUMAN"},
+        "sender": {
+            "name": "users/123",
+            "displayName": "Jane Placeholder",
+            "email": "jane@example.com",
+            "type": "HUMAN",
+        },
         "thread": {"name": "spaces/AAA/threads/T1"},
     }
     if text is not None:
@@ -227,7 +238,9 @@ async def test_the_router_downloads_and_stores_the_upload(chat, monkeypatch):
             super().__init__(*args, transport=httpx.MockTransport(handle), **kwargs)
 
     stored: list = []
-    monkeypatch.setattr(file_storage.file_storage, "_client", SimpleNamespace(put_object=lambda *args: stored.append(args)))
+    monkeypatch.setattr(
+        file_storage.file_storage, "_client", SimpleNamespace(put_object=lambda *args: stored.append(args))
+    )
     inbound = await _deliver(chat, _event(attachments=[_upload()]))
     monkeypatch.setattr(httpx, "AsyncClient", _Client)
     rows: list = []
@@ -239,7 +252,12 @@ async def test_the_router_downloads_and_stores_the_upload(chat, monkeypatch):
     assert str(request.url) == f"https://chat.googleapis.com/v1/media/{RESOURCE}?alt=media"
     assert request.headers["authorization"] == f"Bearer {TOKEN}"
     [row] = rows
-    assert (row.filename, row.content_type, row.size, row.source) == (FILE_NAME, "application/pdf", len(PDF), "channel:google_chat")
+    assert (row.filename, row.content_type, row.size, row.source) == (
+        FILE_NAME,
+        "application/pdf",
+        len(PDF),
+        "channel:google_chat",
+    )
     assert ref.file_id == str(row.id) and len(stored) == 1
 
 

@@ -341,12 +341,7 @@ def _bool(value: Any) -> bool | None:
 
 
 def is_valid_model_key(value: Any) -> bool:
-    return (
-        isinstance(value, str)
-        and bool(MODEL_KEY_RE.fullmatch(value))
-        and ".." not in value
-        and "://" not in value
-    )
+    return isinstance(value, str) and bool(MODEL_KEY_RE.fullmatch(value)) and ".." not in value and "://" not in value
 
 
 def is_valid_job_id(value: Any) -> bool:
@@ -408,7 +403,8 @@ def _model(entry: Any) -> dict | None:
     capabilities = entry.get("capabilities") if isinstance(entry.get("capabilities"), dict) else {}
     instances_raw = entry.get("loaded_instances")
     instances = [
-        inst for inst in (_instance(i) for i in (instances_raw if isinstance(instances_raw, list) else [])[:50])
+        inst
+        for inst in (_instance(i) for i in (instances_raw if isinstance(instances_raw, list) else [])[:50])
         if inst is not None
     ]
     return {
@@ -457,9 +453,7 @@ def _job(payload: Any, action: str) -> dict:
 
 async def list_models(connection: Connection) -> list[dict]:
     """The models on the server, chat and embedding alike, each with its loaded instances."""
-    payload = await request(
-        connection, "GET", "/api/v1/models", action="list models", missing="unsupported"
-    )
+    payload = await request(connection, "GET", "/api/v1/models", action="list models", missing="unsupported")
     return parse_models(payload)
 
 
@@ -534,9 +528,7 @@ async def download_model(connection: Connection, model: str, *, quantization: st
         if not QUANTIZATION_RE.fullmatch(quantization):
             raise _error("invalid_request", "download: invalid quantization")
         body["quantization"] = quantization
-    payload = await request(
-        connection, "POST", "/api/v1/models/download", action="download model", json_body=body
-    )
+    payload = await request(connection, "POST", "/api/v1/models/download", action="download model", json_body=body)
     return _job(payload, "download model")
 
 
@@ -643,7 +635,11 @@ def build_tools(token: str, executor: Any, **_kwargs: Any) -> list[Any]:
             input_schema={
                 "type": "object",
                 "properties": {
-                    "type": {"type": "string", "enum": list(MODEL_TYPES), "description": "Only the models of this type."},
+                    "type": {
+                        "type": "string",
+                        "enum": list(MODEL_TYPES),
+                        "description": "Only the models of this type.",
+                    },
                     "loaded_only": {"type": "boolean", "description": "Only the models loaded in memory."},
                 },
             },

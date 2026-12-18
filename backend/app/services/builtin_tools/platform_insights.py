@@ -66,6 +66,8 @@ _PERIOD_SCHEMA = {
     "default": "30d",
     "description": "The window back from now (24h to 1y); custom takes date_from and date_to.",
 }
+
+
 def _list_of(description: str) -> dict[str, Any]:
     # A list of strings; a comma-separated string is read too (``scope.as_list``).
     return {"type": "array", "items": {"type": "string"}, "description": description}
@@ -344,10 +346,17 @@ def build_platform_insights_tools(
                         "default": False,
                         "description": "Read everyone NOT in the named user_ids / group_ids / department_ids.",
                     },
-                    "group_kinds": _list_of("group_by / split_by group: only these kinds (org_unit, access, distribution, auto)."),
+                    "group_kinds": _list_of(
+                        "group_by / split_by group: only these kinds (org_unit, access, distribution, auto)."
+                    ),
                     "attribution": {"type": "string", "enum": ["attributed", "raw"], "default": "attributed"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50,
-                              "description": "A dimension grouping: the rows listed; the rest are summed in 'other'."},
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "default": 50,
+                        "description": "A dimension grouping: the rows listed; the rest are summed in 'other'.",
+                    },
                     "projection": {
                         "type": "object",
                         "properties": {
@@ -550,7 +559,7 @@ def build_platform_insights_tools(
                     "labels": {
                         "type": "object",
                         "additionalProperties": {"type": "string"},
-                        "description": "Exact label values the rows must carry, e.g. {\"version\": \"f474aac6\"}.",
+                        "description": 'Exact label values the rows must carry, e.g. {"version": "f474aac6"}.',
                     },
                 },
                 "additionalProperties": False,
@@ -621,7 +630,11 @@ def build_platform_insights_tools(
                         "items": {"type": "object"},
                         "description": "The 'rows' of a query result, as returned.",
                     },
-                    "kind": {"type": "string", "enum": ["bar", "stacked_bar", "line", "area", "pie", "donut"], "default": "bar"},
+                    "kind": {
+                        "type": "string",
+                        "enum": ["bar", "stacked_bar", "line", "area", "pie", "donut"],
+                        "default": "bar",
+                    },
                     "title": {"type": "string"},
                     "caption": {"type": "string", "description": "The note under the chart: the caveats, the window."},
                     "unit": {"type": "string", "description": "USD for a cost, or a short unit (ms, traces)."},

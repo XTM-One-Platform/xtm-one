@@ -30,10 +30,7 @@ def test_the_embedding_provider_reference_carries_no_foreign_key():
     assert column.foreign_keys == set()
     assert column.nullable is True
     # The index stays: the sweep reads the distinct ids off it.
-    assert any(
-        [c.name for c in index.columns] == ["embedding_provider_id"]
-        for index in Embedding.__table__.indexes
-    )
+    assert any([c.name for c in index.columns] == ["embedding_provider_id"] for index in Embedding.__table__.indexes)
 
 
 class _Result:
@@ -134,9 +131,7 @@ async def test_a_commit_runs_under_what_the_statement_before_it_left(monkeypatch
     from app.services import llm_provider_deletion
 
     now = [1000.0]
-    monkeypatch.setattr(
-        llm_provider_deletion, "time", type("_Clock", (), {"monotonic": staticmethod(lambda: now[0])})
-    )
+    monkeypatch.setattr(llm_provider_deletion, "time", type("_Clock", (), {"monotonic": staticmethod(lambda: now[0])}))
 
     def _slow_statement():
         now[0] += 6.0

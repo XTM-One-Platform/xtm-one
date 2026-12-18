@@ -73,9 +73,7 @@ _SOURCE = "integration:vuln_intel"
 # Data source endpoints (all free; only NVD accepts an optional API key).
 NVD_CVE_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_HISTORY_BASE = "https://services.nvd.nist.gov/rest/json/cvehistory/2.0"
-KEV_FEED_URL = (
-    "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
-)
+KEV_FEED_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 EPSS_BASE = "https://api.first.org/data/v1/epss"
 
 # Sentinel produced by _get_token for auth_type="none" integrations - selects
@@ -109,10 +107,7 @@ _CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 _CVSS_SEVERITIES = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 
 # NVD attribution notice (required by NIST for products using the NVD API).
-_NVD_ATTRIBUTION = (
-    "This product uses data from the NVD API but is not endorsed or certified "
-    "by the NVD."
-)
+_NVD_ATTRIBUTION = "This product uses data from the NVD API but is not endorsed or certified by the NVD."
 
 
 # ---------------------------------------------------------------------------
@@ -388,9 +383,7 @@ def _parse_kev_payload(payload: Any) -> _KevStore | None:
     if not isinstance(raw_entries, list):
         return None
     entries = [e for e in raw_entries if isinstance(e, dict)]
-    by_cve = {
-        str(e.get("cveID") or "").upper(): e for e in entries if e.get("cveID")
-    }
+    by_cve = {str(e.get("cveID") or "").upper(): e for e in entries if e.get("cveID")}
     return _KevStore(
         entries=entries,
         by_cve=by_cve,
@@ -413,9 +406,7 @@ async def load_kev_catalog() -> tuple[_KevStore | None, str | None]:
         cached = _KEV_CACHE.get(_KEV_CACHE_KEY)
         if cached and not cached.needs_refresh:
             return cached, None
-        async with egress_client(
-            timeout=_NVD_TIMEOUT, follow_redirects=True
-        ) as client:
+        async with egress_client(timeout=_NVD_TIMEOUT, follow_redirects=True) as client:
             resp, err = await safe_request(
                 client,
                 "get",
@@ -508,9 +499,7 @@ class VulnIntelIntegration(BaseIntegration):
         must return 200. Never raises - returns ``False`` on any failure.
         """
         try:
-            async with egress_client(
-                timeout=_NVD_TIMEOUT, follow_redirects=False
-            ) as client:
+            async with egress_client(timeout=_NVD_TIMEOUT, follow_redirects=False) as client:
                 resp = await client.get(
                     vulnintel_status_url(token),
                     headers=build_vulnintel_headers(token),
@@ -525,9 +514,7 @@ class VulnIntelIntegration(BaseIntegration):
         return {
             "tier": "nvd_api_key" if api_key else "public",
             "sources": "NVD CVE 2.0, CISA KEV, FIRST EPSS",
-            "nvd_rate_limit": (
-                "50 requests / 30s" if api_key else "5 requests / 30s"
-            ),
+            "nvd_rate_limit": ("50 requests / 30s" if api_key else "5 requests / 30s"),
         }
 
 
@@ -561,29 +548,18 @@ def build_tools(
 
     async def _nvd_get(url: str, action: str) -> tuple[dict | None, str | None]:
         """Rate-limited NVD GET returning ``(json, error)``."""
-        async with _nvd_limiter().slot(), egress_client(
-            timeout=_NVD_TIMEOUT, follow_redirects=False
-        ) as client:
-            resp, err = await safe_request(
-                client, "get", url, _PROVIDER, action, headers=headers
-            )
+        async with _nvd_limiter().slot(), egress_client(timeout=_NVD_TIMEOUT, follow_redirects=False) as client:
+            resp, err = await safe_request(client, "get", url, _PROVIDER, action, headers=headers)
         if err or resp is None:
             return None, err
         try:
             return resp.json(), None
         except ValueError:
-            return None, (
-                f"Error: {_PROVIDER} (NVD) returned a non-JSON response while "
-                f"trying to {action}."
-            )
+            return None, (f"Error: {_PROVIDER} (NVD) returned a non-JSON response while trying to {action}.")
 
-    async def _epss_get(
-        params: dict[str, Any], action: str
-    ) -> tuple[dict | None, str | None]:
+    async def _epss_get(params: dict[str, Any], action: str) -> tuple[dict | None, str | None]:
         """EPSS GET returning ``(json, error)``."""
-        async with egress_client(
-            timeout=_DEFAULT_TIMEOUT, follow_redirects=False
-        ) as client:
+        async with egress_client(timeout=_DEFAULT_TIMEOUT, follow_redirects=False) as client:
             resp, err = await safe_request(
                 client,
                 "get",
@@ -598,10 +574,7 @@ def build_tools(
         try:
             return resp.json(), None
         except ValueError:
-            return None, (
-                f"Error: {_PROVIDER} (EPSS) returned a non-JSON response while "
-                f"trying to {action}."
-            )
+            return None, (f"Error: {_PROVIDER} (EPSS) returned a non-JSON response while trying to {action}.")
 
     async def _nvd_cve_page(
         params: dict[str, Any],
@@ -619,9 +592,7 @@ def build_tools(
         ``offset_from_newest`` skips the N most recent records (pagination).
         Returns ``(records, total_results, error)``.
         """
-        probe_url = _nvd_url(
-            NVD_CVE_BASE, {**params, "resultsPerPage": 1, "startIndex": 0}, flags
-        )
+        probe_url = _nvd_url(NVD_CVE_BASE, {**params, "resultsPerPage": 1, "startIndex": 0}, flags)
         probe, err = await _nvd_get(probe_url, f"{action} (count probe)")
         if err:
             return None, 0, err
@@ -642,10 +613,7 @@ def build_tools(
         data, err = await _nvd_get(page_url, action)
         if err:
             return None, total, err
-        records = [
-            (v or {}).get("cve") or {}
-            for v in (data or {}).get("vulnerabilities") or []
-        ]
+        records = [(v or {}).get("cve") or {} for v in (data or {}).get("vulnerabilities") or []]
         records.reverse()  # ascending by published -> newest first
         return records, total, None
 
@@ -678,16 +646,11 @@ def build_tools(
         """Merged NVD + CISA KEV + EPSS urgency assessment for one CVE."""
         cve = _normalize_cve(cve)
         if not cve:
-            return (
-                "Error: cve is required and must be a valid CVE id (e.g. "
-                "CVE-2024-3400)."
-            )
-        (nvd_record, nvd_err), (kev_store, kev_err), (epss_data, epss_err) = (
-            await asyncio.gather(
-                _fetch_nvd_record(cve),
-                load_kev_catalog(),
-                _epss_get({"cve": cve}, f"get the EPSS score for {cve}"),
-            )
+            return "Error: cve is required and must be a valid CVE id (e.g. CVE-2024-3400)."
+        (nvd_record, nvd_err), (kev_store, kev_err), (epss_data, epss_err) = await asyncio.gather(
+            _fetch_nvd_record(cve),
+            load_kev_catalog(),
+            _epss_get({"cve": cve}, f"get the EPSS score for {cve}"),
         )
 
         kev_entry = kev_store.by_cve.get(cve) if kev_store else None
@@ -709,18 +672,12 @@ def build_tools(
                 "or rejected)."
             )
 
-        score, severity, cvss_version = (
-            _best_cvss(nvd_record) if nvd_record else (None, "", "")
-        )
+        score, severity, cvss_version = _best_cvss(nvd_record) if nvd_record else (None, "", "")
         today = datetime.now(UTC).date()
 
         # Deterministic verdict: confirmed exploitation (KEV) always wins,
         # then predicted exploitation probability (EPSS), then impact (CVSS).
-        ransomware = (
-            str(kev_entry.get("knownRansomwareCampaignUse") or "") == "Known"
-            if kev_entry
-            else False
-        )
+        ransomware = str(kev_entry.get("knownRansomwareCampaignUse") or "") == "Known" if kev_entry else False
         if kev_entry:
             verdict = (
                 "CRITICAL - EXPLOITED IN THE WILD. This CVE is in the CISA KEV "
@@ -734,25 +691,12 @@ def build_tools(
                 "Not (yet) in the CISA KEV catalog, but treat as actively "
                 "targeted and prioritize remediation."
             )
-        elif (epss_score is not None and epss_score >= 0.1) or (
-            score is not None and score >= 9.0
-        ):
-            verdict = (
-                "HIGH - elevated exploitation likelihood or critical impact. "
-                "Prioritize in the next patch cycle."
-            )
-        elif (epss_score is not None and epss_score >= 0.01) or (
-            score is not None and score >= 7.0
-        ):
-            verdict = (
-                "MEDIUM - moderate risk. Schedule remediation through normal "
-                "patch management."
-            )
+        elif (epss_score is not None and epss_score >= 0.1) or (score is not None and score >= 9.0):
+            verdict = "HIGH - elevated exploitation likelihood or critical impact. Prioritize in the next patch cycle."
+        elif (epss_score is not None and epss_score >= 0.01) or (score is not None and score >= 7.0):
+            verdict = "MEDIUM - moderate risk. Schedule remediation through normal patch management."
         else:
-            verdict = (
-                "LOW - no confirmed exploitation and low predicted "
-                "probability. Remediate opportunistically."
-            )
+            verdict = "LOW - no confirmed exploitation and low predicted probability. Remediate opportunistically."
 
         lines = [f"Vulnerability assessment for {cve}", f"VERDICT: {verdict}", ""]
 
@@ -760,10 +704,7 @@ def build_tools(
         if nvd_record:
             lines.append("NVD:")
             if score is not None:
-                lines.append(
-                    f"  CVSS v{cvss_version}: {score}"
-                    + (f" {severity}" if severity else "")
-                )
+                lines.append(f"  CVSS v{cvss_version}: {score}" + (f" {severity}" if severity else ""))
             if nvd_record.get("published"):
                 lines.append(
                     f"  Published: {_fmt_date(nvd_record.get('published'))} | "
@@ -786,11 +727,7 @@ def build_tools(
             overdue = ""
             if due:
                 try:
-                    overdue = (
-                        " (OVERDUE)"
-                        if datetime.strptime(due, "%Y-%m-%d").date() < today
-                        else ""
-                    )
+                    overdue = " (OVERDUE)" if datetime.strptime(due, "%Y-%m-%d").date() < today else ""
                 except ValueError:
                     overdue = ""
             lines.append("CISA KEV: LISTED - exploited in the wild")
@@ -809,15 +746,8 @@ def build_tools(
 
         # EPSS section.
         if epss_score is not None:
-            pct = (
-                f" (higher than {epss_percentile * 100:.1f}% of all CVEs)"
-                if epss_percentile is not None
-                else ""
-            )
-            lines.append(
-                f"EPSS: {epss_score:.5f} probability of exploitation in the "
-                f"next 30 days{pct}"
-            )
+            pct = f" (higher than {epss_percentile * 100:.1f}% of all CVEs)" if epss_percentile is not None else ""
+            lines.append(f"EPSS: {epss_score:.5f} probability of exploitation in the next 30 days{pct}")
         elif epss_err:
             lines.append(f"EPSS: unavailable ({_trunc(epss_err, 160)})")
         else:
@@ -833,18 +763,12 @@ def build_tools(
         """Full NVD record for a single CVE."""
         cve = _normalize_cve(cve)
         if not cve:
-            return (
-                "Error: cve is required and must be a valid CVE id (e.g. "
-                "CVE-2021-44228)."
-            )
+            return "Error: cve is required and must be a valid CVE id (e.g. CVE-2021-44228)."
         record, err = await _fetch_nvd_record(cve)
         if err:
             return err
         if not record:
-            return (
-                f"{cve} was not found in the NVD (it may be too recent, "
-                "reserved, or rejected)."
-            )
+            return f"{cve} was not found in the NVD (it may be too recent, reserved, or rejected)."
         lines = [
             f"{record.get('id') or cve}",
             f"Status: {record.get('vulnStatus') or '?'} | "
@@ -881,10 +805,7 @@ def build_tools(
                 lines.append(f"  {_trunc(url, 200)}" + (f" [{tags}]" if tags else ""))
             if len(refs) > 5:
                 lines.append(f"  ... and {len(refs) - 5} more")
-        lines.append(
-            "\nUse assess_vulnintel_cve for the merged exploitation/urgency "
-            "verdict (KEV + EPSS)."
-        )
+        lines.append("\nUse assess_vulnintel_cve for the merged exploitation/urgency verdict (KEV + EPSS).")
         return "\n".join(lines)
 
     async def search_vulnintel_cves(
@@ -910,24 +831,15 @@ def build_tools(
         limit = _clamp(limit, 1, _MAX_LIMIT, 10)
         start_index = max(_clamp(start_index, 0, 1_000_000, 0), 0)
         pub_within_days = _clamp(pub_within_days, 0, _NVD_MAX_RANGE_DAYS, 0)
-        modified_within_days = _clamp(
-            modified_within_days, 0, _NVD_MAX_RANGE_DAYS, 0
-        )
+        modified_within_days = _clamp(modified_within_days, 0, _NVD_MAX_RANGE_DAYS, 0)
 
         if cvss_v3_severity and cvss_v3_severity not in _CVSS_SEVERITIES:
-            return (
-                "Error: cvss_v3_severity must be one of LOW, MEDIUM, HIGH, "
-                "CRITICAL."
-            )
+            return "Error: cvss_v3_severity must be one of LOW, MEDIUM, HIGH, CRITICAL."
         if cvss_v4_severity and cvss_v4_severity not in _CVSS_SEVERITIES:
-            return (
-                "Error: cvss_v4_severity must be one of LOW, MEDIUM, HIGH, "
-                "CRITICAL."
-            )
+            return "Error: cvss_v4_severity must be one of LOW, MEDIUM, HIGH, CRITICAL."
         if cvss_v3_severity and cvss_v4_severity:
             return (
-                "Error: the NVD does not accept cvss_v3_severity and "
-                "cvss_v4_severity in the same request - pick one."
+                "Error: the NVD does not accept cvss_v3_severity and cvss_v4_severity in the same request - pick one."
             )
         if cwe and not cwe.startswith("CWE-"):
             return "Error: cwe must be a CWE id like CWE-79."
@@ -958,14 +870,10 @@ def build_tools(
             "cweId": cwe,
         }
         if pub_within_days:
-            params["pubStartDate"] = _nvd_datetime(
-                now - timedelta(days=pub_within_days)
-            )
+            params["pubStartDate"] = _nvd_datetime(now - timedelta(days=pub_within_days))
             params["pubEndDate"] = _nvd_datetime(now)
         if modified_within_days:
-            params["lastModStartDate"] = _nvd_datetime(
-                now - timedelta(days=modified_within_days)
-            )
+            params["lastModStartDate"] = _nvd_datetime(now - timedelta(days=modified_within_days))
             params["lastModEndDate"] = _nvd_datetime(now)
         flags: list[str] = []
         if keyword and exact_match:
@@ -975,9 +883,7 @@ def build_tools(
         if not include_rejected:
             flags.append("noRejected")
 
-        records, total, err = await _nvd_cve_page(
-            params, flags, limit, start_index, "search CVEs"
-        )
+        records, total, err = await _nvd_cve_page(params, flags, limit, start_index, "search CVEs")
         if err:
             return err
         out = format_entity_list(
@@ -1001,10 +907,7 @@ def build_tools(
         days = _clamp(days, 1, _NVD_MAX_RANGE_DAYS, 7)
         cvss_v3_severity = (cvss_v3_severity or "").strip().upper()
         if cvss_v3_severity and cvss_v3_severity not in _CVSS_SEVERITIES:
-            return (
-                "Error: cvss_v3_severity must be one of LOW, MEDIUM, HIGH, "
-                "CRITICAL."
-            )
+            return "Error: cvss_v3_severity must be one of LOW, MEDIUM, HIGH, CRITICAL."
         limit = _clamp(limit, 1, _MAX_LIMIT, 20)
         start_index = max(_clamp(start_index, 0, 1_000_000, 0), 0)
         now = datetime.now(UTC)
@@ -1044,24 +947,16 @@ def build_tools(
         """NVD change history (audit trail) for one CVE."""
         cve = _normalize_cve(cve)
         if not cve:
-            return (
-                "Error: cve is required and must be a valid CVE id (e.g. "
-                "CVE-2024-3400)."
-            )
+            return "Error: cve is required and must be a valid CVE id (e.g. CVE-2024-3400)."
         limit = _clamp(limit, 1, 100, 25)
         # The history API sorts ascending by change date, so fetch the whole
         # audit trail (resultsPerPage max is 5000 - far beyond any single
         # CVE's history) and reverse for a truthful newest-first view.
-        url = _nvd_url(
-            NVD_HISTORY_BASE, {"cveId": cve, "resultsPerPage": 5000}
-        )
+        url = _nvd_url(NVD_HISTORY_BASE, {"cveId": cve, "resultsPerPage": 5000})
         data, err = await _nvd_get(url, f"get the change history for {cve}")
         if err:
             return err
-        changes = [
-            (c or {}).get("change") or {}
-            for c in (data or {}).get("cveChanges") or []
-        ]
+        changes = [(c or {}).get("change") or {} for c in (data or {}).get("cveChanges") or []]
         if not changes:
             return f"No change history found for {cve} in the NVD."
         changes.reverse()  # ascending by created -> newest first
@@ -1105,10 +1000,7 @@ def build_tools(
         """Authoritative exploited-in-the-wild verdict for one CVE."""
         cve = _normalize_cve(cve)
         if not cve:
-            return (
-                "Error: cve is required and must be a valid CVE id (e.g. "
-                "CVE-2023-4966)."
-            )
+            return "Error: cve is required and must be a valid CVE id (e.g. CVE-2023-4966)."
         store, err = await load_kev_catalog()
         if store is None:
             return err or f"Error: {_PROVIDER} could not load the CISA KEV catalog."
@@ -1124,28 +1016,17 @@ def build_tools(
         lines = [
             f"{cve} IS in the CISA KEV catalog - confirmed exploited in the wild.",
             f"Name: {entry.get('vulnerabilityName') or '?'}",
-            f"Vendor/product: {entry.get('vendorProject') or '?'} "
-            f"{entry.get('product') or '?'}",
+            f"Vendor/product: {entry.get('vendorProject') or '?'} {entry.get('product') or '?'}",
         ]
         due = str(entry.get("dueDate") or "")
         overdue = ""
         if due:
             try:
-                overdue = (
-                    " (OVERDUE)"
-                    if datetime.strptime(due, "%Y-%m-%d").date() < today
-                    else ""
-                )
+                overdue = " (OVERDUE)" if datetime.strptime(due, "%Y-%m-%d").date() < today else ""
             except ValueError:
                 overdue = ""
-        lines.append(
-            f"Added: {entry.get('dateAdded') or '?'} | Federal remediation "
-            f"due: {due or '?'}{overdue}"
-        )
-        lines.append(
-            "Known ransomware campaign use: "
-            f"{entry.get('knownRansomwareCampaignUse') or '?'}"
-        )
+        lines.append(f"Added: {entry.get('dateAdded') or '?'} | Federal remediation due: {due or '?'}{overdue}")
+        lines.append(f"Known ransomware campaign use: {entry.get('knownRansomwareCampaignUse') or '?'}")
         desc = _trunc(entry.get("shortDescription"), 400)
         if desc:
             lines.append(f"\n{desc}")
@@ -1190,28 +1071,19 @@ def build_tools(
                 return False
             if product and product not in str(entry.get("product") or "").lower():
                 return False
-            if (
-                ransomware_only
-                and str(entry.get("knownRansomwareCampaignUse") or "") != "Known"
-            ):
+            if ransomware_only and str(entry.get("knownRansomwareCampaignUse") or "") != "Known":
                 return False
             if added_within_days:
                 added = _parse_day(entry.get("dateAdded"))
                 # Exclude invalid AND future-dated entries: a future dateAdded
                 # would make (today - added).days negative and sneak feed
                 # glitches into "recent additions" monitoring.
-                if (
-                    added is None
-                    or added > today
-                    or (today - added).days > added_within_days
-                ):
+                if added is None or added > today or (today - added).days > added_within_days:
                     return False
             due = _parse_day(entry.get("dueDate"))
             if overdue_only and (due is None or due >= today):
                 return False
-            if due_within_days and (
-                due is None or due < today or (due - today).days > due_within_days
-            ):
+            if due_within_days and (due is None or due < today or (due - today).days > due_within_days):
                 return False
             if query:
                 hay = " ".join(
@@ -1238,15 +1110,11 @@ def build_tools(
             noun="KEV entry",
             total=total,
             empty_msg=(
-                "No KEV entries matched (catalog version "
-                f"{store.catalog_version}, {len(store.entries)} entries)."
+                f"No KEV entries matched (catalog version {store.catalog_version}, {len(store.entries)} entries)."
             ),
         )
         if total > len(shown):
-            out += (
-                f"\n[Showing {len(shown)} of {total} - raise 'limit' (max 100) "
-                "or narrow the filters.]"
-            )
+            out += f"\n[Showing {len(shown)} of {total} - raise 'limit' (max 100) or narrow the filters.]"
         return out
 
     # ══════════════════════════════════════════════════════════════════════
@@ -1273,10 +1141,7 @@ def build_tools(
                 "list of up to 100 (e.g. 'CVE-2024-3400, CVE-2023-4966')."
             )
         if len(ids) > _EPSS_MAX_BATCH:
-            return (
-                f"Error: at most {_EPSS_MAX_BATCH} CVE ids per call "
-                f"(got {len(ids)})."
-            )
+            return f"Error: at most {_EPSS_MAX_BATCH} CVE ids per call (got {len(ids)})."
         date = (date or "").strip()
         if date and not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
             return "Error: date must be YYYY-MM-DD (EPSS history starts 2021-04-14)."
@@ -1287,9 +1152,7 @@ def build_tools(
             params["date"] = date
         if time_series:
             params["scope"] = "time-series"
-        data, err = await _epss_get(
-            params, f"get EPSS scores for {len(ids)} CVE(s)"
-        )
+        data, err = await _epss_get(params, f"get EPSS scores for {len(ids)} CVE(s)")
         if err:
             return err
         rows = (data or {}).get("data") or []
@@ -1326,11 +1189,7 @@ def build_tools(
                     lines.append(f"    {point.get('date') or '?'}: {p_value}")
         missing = [c for c in ids if c not in scored]
         if missing:
-            lines.append(
-                "No score returned for: "
-                + ", ".join(missing[:20])
-                + (" ..." if len(missing) > 20 else "")
-            )
+            lines.append("No score returned for: " + ", ".join(missing[:20]) + (" ..." if len(missing) > 20 else ""))
         return "\n".join(lines)
 
     async def list_vulnintel_top_epss(
@@ -1382,14 +1241,8 @@ def build_tools(
             empty_msg="No CVEs matched the EPSS thresholds.",
         )
         if isinstance(total, int) and total > offset + len(rows):
-            out += (
-                f"\n[More results available - pass offset={offset + len(rows)} "
-                "to page further.]"
-            )
-        out += (
-            "\nUse assess_vulnintel_cve on any of these ids for the merged "
-            "NVD + KEV + EPSS verdict."
-        )
+            out += f"\n[More results available - pass offset={offset + len(rows)} to page further.]"
+        out += "\nUse assess_vulnintel_cve on any of these ids for the merged NVD + KEV + EPSS verdict."
         return out
 
     # ══════════════════════════════════════════════════════════════════════
@@ -1412,16 +1265,12 @@ def build_tools(
         else:
             total = (nvd_data or {}).get("totalResults")
             lines.append(
-                f"- NVD CVE API 2.0: OK ({total} CVE records)"
-                if isinstance(total, int)
-                else "- NVD CVE API 2.0: OK"
+                f"- NVD CVE API 2.0: OK ({total} CVE records)" if isinstance(total, int) else "- NVD CVE API 2.0: OK"
             )
 
         store, kev_err = await load_kev_catalog()
         if store is None:
-            lines.append(
-                f"- CISA KEV catalog: UNAVAILABLE ({_trunc(kev_err, 160)})"
-            )
+            lines.append(f"- CISA KEV catalog: UNAVAILABLE ({_trunc(kev_err, 160)})")
         else:
             lines.append(
                 f"- CISA KEV catalog: OK (version {store.catalog_version}, "
@@ -1429,19 +1278,13 @@ def build_tools(
                 f"{_fmt_date(store.date_released)})"
             )
 
-        epss_data, epss_err = await _epss_get(
-            {"cve": "CVE-2021-44228"}, "probe the EPSS API"
-        )
+        epss_data, epss_err = await _epss_get({"cve": "CVE-2021-44228"}, "probe the EPSS API")
         if epss_err:
             lines.append(f"- FIRST EPSS API: UNAVAILABLE ({_trunc(epss_err, 160)})")
         else:
             rows = (epss_data or {}).get("data") or []
             as_of = (rows[0] or {}).get("date") if rows else ""
-            lines.append(
-                f"- FIRST EPSS API: OK (scores as of {as_of})"
-                if as_of
-                else "- FIRST EPSS API: OK"
-            )
+            lines.append(f"- FIRST EPSS API: OK (scores as of {as_of})" if as_of else "- FIRST EPSS API: OK")
 
         if not api_key:
             lines.append(
@@ -1531,40 +1374,31 @@ def build_tools(
                 "properties": {
                     "keyword": {
                         "type": "string",
-                        "description": (
-                            "Words matched against CVE descriptions (AND "
-                            "semantics, e.g. 'apache log4j')."
-                        ),
+                        "description": ("Words matched against CVE descriptions (AND semantics, e.g. 'apache log4j')."),
                     },
                     "exact_match": {
                         "type": "boolean",
                         "default": False,
-                        "description": (
-                            "Match the keyword phrase exactly instead of "
-                            "each word independently."
-                        ),
+                        "description": ("Match the keyword phrase exactly instead of each word independently."),
                     },
                     "cpe_name": {
                         "type": "string",
                         "description": (
-                            "CPE 2.3 product name, full or prefix (e.g. "
-                            "'cpe:2.3:o:microsoft:windows_10:1607')."
+                            "CPE 2.3 product name, full or prefix (e.g. 'cpe:2.3:o:microsoft:windows_10:1607')."
                         ),
                     },
                     "cvss_v3_severity": {
                         "type": "string",
                         "enum": list(_CVSS_SEVERITIES),
                         "description": (
-                            "CVSS v3 qualitative severity filter (cannot be "
-                            "combined with cvss_v4_severity)."
+                            "CVSS v3 qualitative severity filter (cannot be combined with cvss_v4_severity)."
                         ),
                     },
                     "cvss_v4_severity": {
                         "type": "string",
                         "enum": list(_CVSS_SEVERITIES),
                         "description": (
-                            "CVSS v4 qualitative severity filter (cannot be "
-                            "combined with cvss_v3_severity)."
+                            "CVSS v4 qualitative severity filter (cannot be combined with cvss_v3_severity)."
                         ),
                     },
                     "cwe": {
@@ -1574,10 +1408,7 @@ def build_tools(
                     "kev_only": {
                         "type": "boolean",
                         "default": False,
-                        "description": (
-                            "Only CVEs in the CISA KEV catalog (exploited in "
-                            "the wild)."
-                        ),
+                        "description": ("Only CVEs in the CISA KEV catalog (exploited in the wild)."),
                     },
                     "include_rejected": {
                         "type": "boolean",
@@ -1586,15 +1417,11 @@ def build_tools(
                     },
                     "pub_within_days": {
                         "type": "integer",
-                        "description": (
-                            "Only CVEs published in the last N days (1-120)."
-                        ),
+                        "description": ("Only CVEs published in the last N days (1-120)."),
                     },
                     "modified_within_days": {
                         "type": "integer",
-                        "description": (
-                            "Only CVEs modified in the last N days (1-120)."
-                        ),
+                        "description": ("Only CVEs modified in the last N days (1-120)."),
                     },
                     "limit": {
                         "type": "integer",
@@ -1604,10 +1431,7 @@ def build_tools(
                     "start_index": {
                         "type": "integer",
                         "default": 0,
-                        "description": (
-                            "Pagination offset from the NEWEST match (0 = "
-                            "most recent page)."
-                        ),
+                        "description": ("Pagination offset from the NEWEST match (0 = most recent page)."),
                     },
                 },
                 "required": [],
@@ -1650,10 +1474,7 @@ def build_tools(
                     "start_index": {
                         "type": "integer",
                         "default": 0,
-                        "description": (
-                            "Pagination offset from the NEWEST CVE (0 = most "
-                            "recent page)."
-                        ),
+                        "description": ("Pagination offset from the NEWEST CVE (0 = most recent page)."),
                     },
                 },
                 "required": [],
@@ -1728,10 +1549,7 @@ def build_tools(
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": (
-                            "Keyword matched against CVE id, vendor, product, "
-                            "name, and description."
-                        ),
+                        "description": ("Keyword matched against CVE id, vendor, product, name, and description."),
                     },
                     "vendor": {
                         "type": "string",
@@ -1744,32 +1562,22 @@ def build_tools(
                     "added_within_days": {
                         "type": "integer",
                         "description": (
-                            "Only entries added to the catalog in the last N "
-                            "days (e.g. 7 for the last week)."
+                            "Only entries added to the catalog in the last N days (e.g. 7 for the last week)."
                         ),
                     },
                     "due_within_days": {
                         "type": "integer",
-                        "description": (
-                            "Only entries whose remediation due date falls "
-                            "within the next N days."
-                        ),
+                        "description": ("Only entries whose remediation due date falls within the next N days."),
                     },
                     "overdue_only": {
                         "type": "boolean",
                         "default": False,
-                        "description": (
-                            "Only entries whose remediation due date has "
-                            "already passed."
-                        ),
+                        "description": ("Only entries whose remediation due date has already passed."),
                     },
                     "ransomware_only": {
                         "type": "boolean",
                         "default": False,
-                        "description": (
-                            "Only entries known to be used in ransomware "
-                            "campaigns."
-                        ),
+                        "description": ("Only entries known to be used in ransomware campaigns."),
                     },
                     "limit": {
                         "type": "integer",
@@ -1799,24 +1607,17 @@ def build_tools(
                     "cves": {
                         "type": "string",
                         "description": (
-                            "One CVE id or a comma-separated list, up to 100 "
-                            "(e.g. 'CVE-2024-3400, CVE-2023-4966')."
+                            "One CVE id or a comma-separated list, up to 100 (e.g. 'CVE-2024-3400, CVE-2023-4966')."
                         ),
                     },
                     "date": {
                         "type": "string",
-                        "description": (
-                            "Optional as-of date, YYYY-MM-DD (history starts "
-                            "2021-04-14)."
-                        ),
+                        "description": ("Optional as-of date, YYYY-MM-DD (history starts 2021-04-14)."),
                     },
                     "time_series": {
                         "type": "boolean",
                         "default": False,
-                        "description": (
-                            "Return the past 30 days of scores (single CVE "
-                            "only)."
-                        ),
+                        "description": ("Return the past 30 days of scores (single CVE only)."),
                     },
                 },
                 "required": ["cves"],
@@ -1840,18 +1641,12 @@ def build_tools(
                     "min_epss": {
                         "type": "number",
                         "default": 0,
-                        "description": (
-                            "Only CVEs with an EPSS probability greater than "
-                            "this (0-1, e.g. 0.9)."
-                        ),
+                        "description": ("Only CVEs with an EPSS probability greater than this (0-1, e.g. 0.9)."),
                     },
                     "min_percentile": {
                         "type": "number",
                         "default": 0,
-                        "description": (
-                            "Only CVEs above this percentile (0-1, e.g. "
-                            "0.99)."
-                        ),
+                        "description": ("Only CVEs above this percentile (0-1, e.g. 0.99)."),
                     },
                     "limit": {
                         "type": "integer",

@@ -65,6 +65,7 @@ FRAME_FILE = "00000000-0000-0000-0000-0000000000e1"
 CONVERSATION = uuid.UUID("00000000-0000-0000-0000-0000000000f1")
 UNKNOWN = "00000000-0000-0000-0000-0000000000ff"
 
+
 def _png() -> bytes:
     import io
 
@@ -274,9 +275,7 @@ def test_a_video_file_gives_its_frame_and_an_image_stays_the_frame_it_is(env):
             "has no step 9: its steps are 0 to 3",
             id="no-such-step",
         ),
-        pytest.param(
-            {"reference_recording_id": TAKE_ID, "reference_at_step": 3}, "skipped step 3", id="skipped-step"
-        ),
+        pytest.param({"reference_recording_id": TAKE_ID, "reference_at_step": 3}, "skipped step 3", id="skipped-step"),
         pytest.param(
             {"reference_recording_id": TAKE_ID, "reference_at_seconds": 50},
             "lasts 42.0 s",
@@ -293,9 +292,7 @@ def test_a_video_file_gives_its_frame_and_an_image_stays_the_frame_it_is(env):
         pytest.param(
             {"reference_recording_id": TAKE_ID, "reference_at_seconds": -1}, "must be 0 or more", id="negative"
         ),
-        pytest.param(
-            {"reference_recording_id": TAKE_ID, "reference_at_step": 1.5}, "whole number", id="half-a-step"
-        ),
+        pytest.param({"reference_recording_id": TAKE_ID, "reference_at_step": 1.5}, "whole number", id="half-a-step"),
         pytest.param(
             {"reference_recording_id": TAKE_ID, "reference_at_seconds": "soon"}, "must be a number", id="not-a-number"
         ),
@@ -399,7 +396,14 @@ def test_a_frame_kept_as_a_picture_has_any_shape(env):
 
 
 def _source(**values) -> dict:
-    return {"kind": "recording", "id": TAKE_ID, "file_id": TAKE_FILE, "name": "OpenCRQ demo", "at_seconds": None, **values}
+    return {
+        "kind": "recording",
+        "id": TAKE_ID,
+        "file_id": TAKE_FILE,
+        "name": "OpenCRQ demo",
+        "at_seconds": None,
+        **values,
+    }
 
 
 def _jpeg(width: int, height: int) -> bytes:
@@ -540,7 +544,10 @@ def test_the_worker_measures_a_video_file_and_crops_what_is_asked_cropped(media,
 
 def test_a_kept_frame_of_another_shape_than_the_shot_now_asked_is_cut_again(media, tmp_path):
     # Kept for a 16:9 shot, then generated again as 9:16: the kept frame no longer fits.
-    params = {"aspect_ratio": "9:16", "reference_video": _source(at_seconds=4.5, crop="center", frame_file_id=FRAME_FILE)}
+    params = {
+        "aspect_ratio": "9:16",
+        "reference_video": _source(at_seconds=4.5, crop="center", frame_file_id=FRAME_FILE),
+    }
     frame = asyncio.run(clips.start_frame(params, str(tmp_path), user_id=OWNER))
     assert frame.saved and media.stills == [(4.5, clips.START_FRAME_MAX_SIDE, (9, 16))]
     assert clips.start_note(params) == (
@@ -869,10 +876,19 @@ def test_a_still_is_the_frame_asked_or_the_last_and_never_larger_than_a_shot(tmp
     asyncio.run(
         encoder.ffmpeg(
             [
-                "-f", "lavfi", "-i", "color=c=red:s=2400x1350:d=1:r=30",
-                "-f", "lavfi", "-i", "color=c=blue:s=2400x1350:d=1:r=30",
-                "-filter_complex", "[0][1]concat=n=2:v=1:a=0",
-                "-pix_fmt", "yuv420p", str(video),
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=2400x1350:d=1:r=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=2400x1350:d=1:r=30",
+                "-filter_complex",
+                "[0][1]concat=n=2:v=1:a=0",
+                "-pix_fmt",
+                "yuv420p",
+                str(video),
             ]
         )
     )
@@ -897,7 +913,9 @@ def test_a_cropped_still_is_the_middle_of_the_frame_at_the_shots_shape(tmp_path)
 
     video = tmp_path / "wide.mp4"
     # A 16:9 recording in three bands - red, green, blue - a 9:16 shot keeps the green middle.
-    bands = [arg for colour in ("red", "lime", "blue") for arg in ("-f", "lavfi", "-i", f"color=c={colour}:s=800x1350:d=0.5")]
+    bands = [
+        arg for colour in ("red", "lime", "blue") for arg in ("-f", "lavfi", "-i", f"color=c={colour}:s=800x1350:d=0.5")
+    ]
     asyncio.run(encoder.ffmpeg([*bands, "-filter_complex", "[0][1][2]hstack=3", "-pix_fmt", "yuv420p", str(video)]))
     upright = tmp_path / "upright.jpg"
     asyncio.run(encoder.extract_still(str(video), at=0.2, out_path=str(upright), max_side=1920, crop_to=(9, 16)))

@@ -27,15 +27,26 @@ def main() -> None:
     for cluster, kind in CLUSTERS.items():
         for value in json.loads((checkout / "clusters" / f"{cluster}.json").read_text())["values"]:
             name = " ".join(str(value.get("value") or "").split())
-            synonyms = sorted({" ".join(str(s).split()) for s in (value.get("meta") or {}).get("synonyms") or []} - {name, ""})
+            synonyms = sorted(
+                {" ".join(str(s).split()) for s in (value.get("meta") or {}).get("synonyms") or []} - {name, ""}
+            )
             if name and synonyms:
                 entries.append([kind, name, synonyms])
-    commit = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    commit = subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
     out = Path(__file__).resolve().parents[1] / "app/services/stix_extraction/data/misp_galaxy_aliases.json"
-    out.write_text(json.dumps({
-        "source": f"MISP/misp-galaxy@{commit} clusters/threat-actor.json, ransomware.json, tool.json (CC0 1.0 or BSD-2-Clause)",
-        "clusters": sorted(entries),
-    }, ensure_ascii=False, separators=(",", ":")) + "\n")
+    out.write_text(
+        json.dumps(
+            {
+                "source": f"MISP/misp-galaxy@{commit} clusters/threat-actor.json, ransomware.json, tool.json (CC0 1.0 or BSD-2-Clause)",
+                "clusters": sorted(entries),
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
     print(f"{len(entries)} clusters with synonyms written to {out}")
 
 

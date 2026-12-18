@@ -170,12 +170,8 @@ def test_keyword_report_has_bounded_iterations():
     tmpl = _seo_template()
     assignment = _assignment(tmpl, "Weekly Competitor Keyword Report")
     mi = assignment.get("max_iterations")
-    assert mi is not None, (
-        "Weekly Competitor Keyword Report must declare max_iterations to prevent runaway loops."
-    )
-    assert mi <= 30, (
-        f"max_iterations={mi} is too large for a bounded SEO keyword report task."
-    )
+    assert mi is not None, "Weekly Competitor Keyword Report must declare max_iterations to prevent runaway loops."
+    assert mi <= 30, f"max_iterations={mi} is too large for a bounded SEO keyword report task."
 
 
 def test_backlink_digest_has_bounded_iterations():
@@ -183,12 +179,8 @@ def test_backlink_digest_has_bounded_iterations():
     tmpl = _seo_template()
     assignment = _assignment(tmpl, "Weekly Backlink Monitoring Digest")
     mi = assignment.get("max_iterations")
-    assert mi is not None, (
-        "Weekly Backlink Monitoring Digest must declare max_iterations to prevent runaway loops."
-    )
-    assert mi <= 30, (
-        f"max_iterations={mi} is too large for a bounded backlink monitoring task."
-    )
+    assert mi is not None, "Weekly Backlink Monitoring Digest must declare max_iterations to prevent runaway loops."
+    assert mi <= 30, f"max_iterations={mi} is too large for a bounded backlink monitoring task."
 
 
 def test_keyword_report_has_bounded_timeout():
@@ -200,9 +192,7 @@ def test_keyword_report_has_bounded_timeout():
         "Weekly Competitor Keyword Report must declare timeout_seconds so the "
         "template-load path stores a concrete budget instead of the platform default."
     )
-    assert ts <= 600, (
-        f"timeout_seconds={ts} is too large for a weekly SEO keyword report task."
-    )
+    assert ts <= 600, f"timeout_seconds={ts} is too large for a weekly SEO keyword report task."
 
 
 def test_backlink_digest_has_bounded_timeout():
@@ -214,9 +204,7 @@ def test_backlink_digest_has_bounded_timeout():
         "Weekly Backlink Monitoring Digest must declare timeout_seconds so the "
         "template-load path stores a concrete budget instead of the platform default."
     )
-    assert ts <= 600, (
-        f"timeout_seconds={ts} is too large for a weekly backlink monitoring task."
-    )
+    assert ts <= 600, f"timeout_seconds={ts} is too large for a weekly backlink monitoring task."
 
 
 def test_seo_template_persona_documents_correct_column_names():

@@ -32,9 +32,7 @@ from app.models.user import User
 from tests.test_a2a_hooks_postgres import _temp_database
 
 
-async def _seed(
-    session, *, direction=DIRECTION_INBOUND, bind_to_agent=False, card_urls=()
-):
+async def _seed(session, *, direction=DIRECTION_INBOUND, bind_to_agent=False, card_urls=()):
     """A user, an A2A integration, and optionally an agent binding it.
 
     ``card_urls`` seeds the partner agents an OUTBOUND registration can task,
@@ -158,12 +156,10 @@ class TestDirectionChange:
             await change_direction(session, integration, DIRECTION_OUTBOUND)
 
             rows = (
-                await session.execute(
-                    select(OAuthClient).where(
-                        OAuthClient.a2a_integration_id == integration.id
-                    )
-                )
-            ).scalars().all()
+                (await session.execute(select(OAuthClient).where(OAuthClient.a2a_integration_id == integration.id)))
+                .scalars()
+                .all()
+            )
             assert rows == []
 
     @pytest.mark.asyncio

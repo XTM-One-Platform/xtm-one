@@ -188,9 +188,7 @@ def ensure_workspace_can_host(fleet_company_managed: bool, workspace: Workspace)
     if workspace.is_archived:
         raise FleetActionRefusedError(400, "That workspace is archived.")
     if fleet_company_managed and not workspace.is_company_managed:
-        raise FleetActionRefusedError(
-            400, "A company-managed fleet needs a company-managed workspace."
-        )
+        raise FleetActionRefusedError(400, "A company-managed fleet needs a company-managed workspace.")
 
 
 # ── Membership ───────────────────────────────────────────────────────────────
@@ -256,9 +254,7 @@ async def fleet_members(db: AsyncSession, fleet_id: uuid.UUID) -> list[FleetMemb
 
 async def _member_row(db: AsyncSession, fleet: Fleet, member_id: uuid.UUID) -> FleetMember:
     row = (
-        await db.execute(
-            select(FleetMember).where(FleetMember.id == member_id, FleetMember.fleet_id == fleet.id)
-        )
+        await db.execute(select(FleetMember).where(FleetMember.id == member_id, FleetMember.fleet_id == fleet.id))
     ).scalar_one_or_none()
     if row is None:
         raise FleetActionRefusedError(404, "Fleet member not found")
@@ -370,7 +366,9 @@ async def add_home_member(
     if parent_member_id is not None:
         parent = await _member_row(db, fleet, parent_member_id)
         if parent.role != FLEET_ROLE_MEMBER:
-            raise FleetActionRefusedError(400, "A member reports to another member of the fleet, never to a connected one.")
+            raise FleetActionRefusedError(
+                400, "A member reports to another member of the fleet, never to a connected one."
+            )
     row = FleetMember(
         fleet_id=fleet.id,
         agent_id=agent.id,
@@ -384,9 +382,7 @@ async def add_home_member(
             await db.flush()
     except IntegrityError:
         # A concurrent add on another replica won the home-fleet index.
-        raise FleetActionRefusedError(
-            409, f"'{agent.name}' was just added to another fleet."
-        ) from None
+        raise FleetActionRefusedError(409, f"'{agent.name}' was just added to another fleet.") from None
     return row
 
 
@@ -591,9 +587,7 @@ async def bulk_update_members(
     rows = (
         (
             await db.execute(
-                select(FleetMember)
-                .where(FleetMember.fleet_id == fleet.id, FleetMember.id.in_(ids))
-                .with_for_update()
+                select(FleetMember).where(FleetMember.fleet_id == fleet.id, FleetMember.id.in_(ids)).with_for_update()
             )
         )
         .scalars()
@@ -1755,9 +1749,7 @@ async def _crossing_unexposed(
     homes = await home_fleets_of(db, [*target_ids, *([source_id] if source_id else [])])
     source_fleet = homes.get(source_id).fleet_id if source_id and source_id in homes else None
     return {
-        t: homes[t]
-        for t in target_ids
-        if t in homes and homes[t].fleet_id != source_fleet and not homes[t].is_exposed
+        t: homes[t] for t in target_ids if t in homes and homes[t].fleet_id != source_fleet and not homes[t].is_exposed
     }
 
 
@@ -1782,9 +1774,7 @@ async def refused_cross_fleet_handovers(
     refused = await _crossing_unexposed(db, source_agent_id, added)
     if not refused:
         return
-    names = dict(
-        (await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(list(refused))))).all()
-    )
+    names = dict((await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(list(refused))))).all())
     first_id, first = next(iter(refused.items()))
     raise FleetActionRefusedError(
         422,
@@ -1862,10 +1852,14 @@ async def unreached_deprecated_handovers(db: AsyncSession, agent: Agent, person_
         # The run's own peer load, the deprecated grant withheld.
         group_ids = await get_user_group_ids(db, person_id) if person_id is not None else []
         opened = (
-            await db.execute(
-                select(Agent.id).where(Agent.id.in_(unreached), handover_peer_clause(person_id, group_ids, ()))
+            (
+                await db.execute(
+                    select(Agent.id).where(Agent.id.in_(unreached), handover_peer_clause(person_id, group_ids, ()))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         unreached -= set(opened)
     return unreached
 
@@ -1967,6 +1961,7 @@ def handover_audience(agent: Any) -> tuple:
     """What decides whether *agent* reaches, or is reached by, its handover
     peers: compare it before and after a write to know whether
     :func:`refresh_deprecated_handovers` has work to do."""
+
     def read(name: str) -> Any:
         return getattr(agent, name, None)
 
@@ -2020,7 +2015,12 @@ async def refresh_deprecated_handovers(
         conditions.append(Agent.user_id.in_(owners_list[start : start + _REFRESH_CHUNK]))
     for start in range(0, len(targets_list), _REFRESH_CHUNK):
         conditions.append(
-            or_(*(cast(Agent.handover_agent_ids, SAText).contains(t) for t in targets_list[start : start + _REFRESH_CHUNK]))
+            or_(
+                *(
+                    cast(Agent.handover_agent_ids, SAText).contains(t)
+                    for t in targets_list[start : start + _REFRESH_CHUNK]
+                )
+            )
         )
     if not conditions:
         return 0
@@ -2119,9 +2119,7 @@ async def _handover_pairs_reached(
     return reached
 
 
-async def deprecated_handover_targets(
-    db: AsyncSession, agent: Agent, viewer_id: uuid.UUID
-) -> list[dict[str, Any]]:
+async def deprecated_handover_targets(db: AsyncSession, agent: Agent, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
     """The stored handover targets of *agent* its handovers do not grant
     (:func:`configured_handover_reach`), ``{id, name, reason}`` each:
     ``reason`` is ``deprecated`` (the stored mark: inactive until shared back)
@@ -2267,10 +2265,11 @@ async def build_fleet_card(db: AsyncSession, fleet: Fleet) -> dict:
     """
     members = await fleet_members(db, fleet.id)
     exposed = exposed_agent_ids(fleet, members)
-    agents = {
-        a.id: a
-        for a in (await db.execute(select(Agent).where(Agent.id.in_(exposed)))).scalars().all()
-    } if exposed else {}
+    agents = (
+        {a.id: a for a in (await db.execute(select(Agent).where(Agent.id.in_(exposed)))).scalars().all()}
+        if exposed
+        else {}
+    )
     workspace_name = (
         await db.execute(select(Workspace.name).where(Workspace.id == fleet.workspace_id))
     ).scalar_one_or_none()

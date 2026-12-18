@@ -154,7 +154,10 @@ def _template(style: dict) -> templates.VideoTemplate:
 def test_a_template_adds_its_brand_mark_before_a_scenes_own_overlays_unless_it_draws_it():
     mark = {"type": "image", "asset": "logo_mark", "position": "top_right", "width": 0.06, "duration": 60}
     template = _template(
-        {"scene_defaults": {"clip": {"overlays": [mark], "fit": "cover"}}, "overlay_defaults": {"image": {"opacity": 0.85}}}
+        {
+            "scene_defaults": {"clip": {"overlays": [mark], "fit": "cover"}},
+            "overlay_defaults": {"image": {"opacity": 0.85}},
+        }
     )
     clip = "00000000-0000-0000-0000-0000000000c1"
     applied = templates.apply_template(
@@ -250,8 +253,20 @@ def _planned(*scenes: dict, **top) -> dict:
 def test_the_poster_is_taken_out_of_both_transitions_of_its_scene():
     document = _planned(
         {"id": "open", "type": "title", "title": "Open", "duration": 3},
-        {"id": "a", "type": "statement", "lines": ["First"], "duration": 4, "transition": {"type": "crossfade", "duration": 0.8}},
-        {"id": "b", "type": "statement", "lines": ["Second"], "duration": 4, "transition": {"type": "crossfade", "duration": 0.8}},
+        {
+            "id": "a",
+            "type": "statement",
+            "lines": ["First"],
+            "duration": 4,
+            "transition": {"type": "crossfade", "duration": 0.8},
+        },
+        {
+            "id": "b",
+            "type": "statement",
+            "lines": ["Second"],
+            "duration": 4,
+            "transition": {"type": "crossfade", "duration": 0.8},
+        },
     )
     _open, a, b = document["scenes"]
     at = timeline.poster_time(document)
@@ -298,7 +313,9 @@ def test_a_track_shorter_than_the_video_is_said_with_where_it_ends_or_loops():
     assert "it fades out at 142 s, leaving the video's last 41 s without music" in ends and "repeat" not in ends
     # An AI track the video outgrew by more than 2 s is the save's quality check's warning, not this note.
     assert asyncio.run(music.length_note(_Rows(_track()), Music(music_id=TRACK), 183.0)) is None
-    late_start = asyncio.run(music.length_note(_Rows(_track(duration_ms=200_000)), Music(music_id=TRACK, start=20), 181.5))
+    late_start = asyncio.run(
+        music.length_note(_Rows(_track(duration_ms=200_000)), Music(music_id=TRACK, start=20), 181.5)
+    )
     assert late_start.startswith("Music loops at 180 s of 182 s")
     composing = _track(status=JOB_RUNNING, duration_ms=None, params={"duration_seconds": 120})
     ends_composed = asyncio.run(music.length_note(_Rows(composing), Music(music_id=TRACK, loop=False), 183.0))
@@ -324,7 +341,10 @@ def test_an_uploaded_track_is_measured_by_its_own_length(monkeypatch):
 
 def test_the_render_notes_name_the_tracks_length_against_the_videos():
     looping = music.Bed.of(Music(file_id=TRACK), 120.0)
-    assert music.bed_length_note(looping, 90.0) == "Music: the music file lasts 90 s under the 120 s video: it loops at 90 s."
+    assert (
+        music.bed_length_note(looping, 90.0)
+        == "Music: the music file lasts 90 s under the 120 s video: it loops at 90 s."
+    )
     once = music.Bed.of(Music(music_id=TRACK, loop=False), 120.0)
     assert music.bed_length_note(once, 90.0).endswith(
         "asked to play once, it fades out at 90 s, leaving the video's last 30 s without music."
@@ -387,7 +407,14 @@ def test_a_ready_track_is_composed_again_in_place_only_to_refit(monkeypatch):
 
 def _file(**fields) -> FileAttachment:
     return FileAttachment(
-        **{"id": uuid.uuid4(), "filename": "pic.jpg", "content_type": "image/jpeg", "size": 3, "s3_object_name": "o", **fields}
+        **{
+            "id": uuid.uuid4(),
+            "filename": "pic.jpg",
+            "content_type": "image/jpeg",
+            "size": 3,
+            "s3_object_name": "o",
+            **fields,
+        }
     )
 
 
@@ -428,7 +455,9 @@ def test_a_picture_a_tool_shows_is_attached_once_then_named(monkeypatch):
     monkeypatch.setattr(storage.file_storage, "download", download)
     shown: set[str] = set()
     first = asyncio.run(
-        tool._file_refs([poster.id, frame.id, earlier.id], conversation_id=CONVERSATION, user_id=str(USER_ID), shown=shown)
+        tool._file_refs(
+            [poster.id, frame.id, earlier.id], conversation_id=CONVERSATION, user_id=str(USER_ID), shown=shown
+        )
     )
     copy_id = first.ids[0]
     assert [ref.file_id for ref in first.refs] == [copy_id, str(frame.id)]

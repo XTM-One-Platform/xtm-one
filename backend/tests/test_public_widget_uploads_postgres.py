@@ -53,15 +53,29 @@ _PNG = _png()
 
 
 async def _seed(session) -> SimpleNamespace:
-    admin = User(id=uuid.uuid4(), email=f"admin-{uuid.uuid4().hex[:8]}@test.local", full_name="Admin", hashed_password="x", role="admin")
-    owner = User(id=uuid.uuid4(), email=f"owner-{uuid.uuid4().hex[:8]}@test.local", full_name="Owner", hashed_password="x")
+    admin = User(
+        id=uuid.uuid4(),
+        email=f"admin-{uuid.uuid4().hex[:8]}@test.local",
+        full_name="Admin",
+        hashed_password="x",
+        role="admin",
+    )
+    owner = User(
+        id=uuid.uuid4(), email=f"owner-{uuid.uuid4().hex[:8]}@test.local", full_name="Owner", hashed_password="x"
+    )
     session.add_all([admin, owner])
     await session.flush()
 
     def _agent(name: str) -> Agent:
         return Agent(
-            id=uuid.uuid4(), name=name, slug=f"{name.lower()}-{uuid.uuid4().hex[:6]}", user_id=owner.id,
-            web_enabled=True, web_uploads_enabled=True, enabled=True, web_token=f"tok-{uuid.uuid4().hex}",
+            id=uuid.uuid4(),
+            name=name,
+            slug=f"{name.lower()}-{uuid.uuid4().hex[:6]}",
+            user_id=owner.id,
+            web_enabled=True,
+            web_uploads_enabled=True,
+            enabled=True,
+            web_token=f"tok-{uuid.uuid4().hex}",
         )
 
     agent_a, agent_b = _agent("WidgetA"), _agent("WidgetB")
@@ -75,8 +89,13 @@ async def _seed(session) -> SimpleNamespace:
     session.add_all([visitor, other_visitor, other_agent_visitor])
     await session.commit()
     return SimpleNamespace(
-        admin=admin, owner=owner, agent_a=agent_a, agent_b=agent_b,
-        visitor=visitor, other_visitor=other_visitor, other_agent_visitor=other_agent_visitor,
+        admin=admin,
+        owner=owner,
+        agent_a=agent_a,
+        agent_b=agent_b,
+        visitor=visitor,
+        other_visitor=other_visitor,
+        other_agent_visitor=other_agent_visitor,
     )
 
 
@@ -210,7 +229,11 @@ async def test_parallel_uploads_cannot_overshoot_the_quota(world, monkeypatch):
     refused = [o for o in outcomes if isinstance(o, UploadRefusedError)]
     assert (len(stored), len(refused)) == (1, 1) and refused[0].status_code == 413
     async with world.sessionmaker() as session:
-        rows = (await session.execute(select(FileAttachment).where(FileAttachment.source == "widget_upload"))).scalars().all()
+        rows = (
+            (await session.execute(select(FileAttachment).where(FileAttachment.source == "widget_upload")))
+            .scalars()
+            .all()
+        )
     assert [r.id for r in rows] == [stored[0].id]
     # The object of the refused upload did not stay behind.
     assert list(world.objects) == [rows[0].s3_object_name] and len(world.deleted) == 1
@@ -262,7 +285,9 @@ async def test_the_files_ride_on_the_visitor_message_and_on_the_next_turns(world
             session, agent_id=world.agent_a.id, conversation_id=world.visitor.id, file_ids=ids
         )
         texts = await widget_uploads.document_texts(pending)
-        message = await store_message(session, world.visitor.id, role="user", content="What does it say?", channel="web_embed")
+        message = await store_message(
+            session, world.visitor.id, role="user", content="What does it say?", channel="web_embed"
+        )
         refs, shown = await public_chat._attach_visitor_uploads(session, message, world.visitor.id, pending, texts)
         await session.commit()
 
@@ -307,20 +332,35 @@ async def test_the_sweep_deletes_the_files_of_sessions_that_are_over(world, monk
 
     async with world.sessionmaker() as session:
         # Sent with messages of their sessions.
-        idle_message = await store_message(session, world.other_visitor.id, role="user", content="a", channel="web_embed")
-        active_message = await store_message(session, world.other_agent_visitor.id, role="user", content="b", channel="web_embed")
-        await session.execute(update(FileAttachment).where(FileAttachment.id == sent_idle.id).values(message_id=idle_message.id))
-        await session.execute(update(FileAttachment).where(FileAttachment.id == sent_active.id).values(message_id=active_message.id))
+        idle_message = await store_message(
+            session, world.other_visitor.id, role="user", content="a", channel="web_embed"
+        )
+        active_message = await store_message(
+            session, world.other_agent_visitor.id, role="user", content="b", channel="web_embed"
+        )
+        await session.execute(
+            update(FileAttachment).where(FileAttachment.id == sent_idle.id).values(message_id=idle_message.id)
+        )
+        await session.execute(
+            update(FileAttachment).where(FileAttachment.id == sent_active.id).values(message_id=active_message.id)
+        )
         await session.execute(
             update(FileAttachment).where(FileAttachment.id == unsent_old.id).values(created_at=now - timedelta(days=2))
         )
         # A session with no message for eight days, and a file of the widget's own tools in it.
         await session.execute(
-            update(Conversation).where(Conversation.id == world.other_visitor.id).values(updated_at=now - timedelta(days=8))
+            update(Conversation)
+            .where(Conversation.id == world.other_visitor.id)
+            .values(updated_at=now - timedelta(days=8))
         )
         tool_file = FileAttachment(
-            user_id=None, conversation_id=world.other_visitor.id, filename="chart.png", content_type="image/png",
-            size=3, s3_object_name="widget/tool/chart.png", source="mcp",
+            user_id=None,
+            conversation_id=world.other_visitor.id,
+            filename="chart.png",
+            content_type="image/png",
+            size=3,
+            s3_object_name="widget/tool/chart.png",
+            source="mcp",
         )
         session.add(tool_file)
         await session.commit()
@@ -374,15 +414,22 @@ async def test_an_object_whose_row_was_refused_and_whose_delete_failed_is_kept_f
     monkeypatch.setattr("app.services.file_storage.file_storage.delete", _unreachable)
     with pytest.raises(UploadRefusedError):
         await widget_uploads._store(
-            file_id=uuid.uuid4(), agent_id=world.agent_a.id, conversation_id=world.visitor.id,
-            filename="report.pdf", content_type="application/pdf", data=_PDF,
+            file_id=uuid.uuid4(),
+            agent_id=world.agent_a.id,
+            conversation_id=world.visitor.id,
+            filename="report.pdf",
+            content_type="application/pdf",
+            data=_PDF,
         )
     (object_name,) = list(world.objects)
     async with world.sessionmaker() as session:
         (kept,) = (await session.execute(select(FileAttachment))).scalars().all()
     # A row of no conversation, which no quota counts and nothing serves.
     assert (kept.s3_object_name, kept.conversation_id, kept.user_id, kept.source) == (
-        object_name, None, None, "widget_upload"
+        object_name,
+        None,
+        None,
+        "widget_upload",
     )
 
     deleted: list[str] = []
@@ -408,7 +455,9 @@ async def test_a_message_whose_file_another_message_took_first_is_refused(world)
         # A second send of the same files commits first.
         async with world.sessionmaker() as racing:
             first = await store_message(racing, world.visitor.id, role="user", content="first", channel="web_embed")
-            await racing.execute(update(FileAttachment).where(FileAttachment.id == notes.id).values(message_id=first.id))
+            await racing.execute(
+                update(FileAttachment).where(FileAttachment.id == notes.id).values(message_id=first.id)
+            )
             await racing.commit()
         message = await store_message(session, world.visitor.id, role="user", content="second", channel="web_embed")
         with pytest.raises(UploadRefusedError) as refused:
@@ -465,7 +514,9 @@ async def test_messages_stored_after_the_turn_s_own_never_take_a_place_in_its_hi
 
 
 @pytest.mark.parametrize("streamed", [False, True])
-async def test_a_stale_compaction_watermark_is_cleared_without_waiting_on_the_turn_s_own_lock(world, monkeypatch, streamed):
+async def test_a_stale_compaction_watermark_is_cleared_without_waiting_on_the_turn_s_own_lock(
+    world, monkeypatch, streamed
+):
     """The history clears a stale watermark in a session of its own that locks the conversation.
 
     Read while ``store_message``'s lock was still held, that session waited on
@@ -475,9 +526,11 @@ async def test_a_stale_compaction_watermark_is_cleared_without_waiting_on_the_tu
         await session.execute(
             update(Conversation)
             .where(Conversation.id == world.visitor.id)
-            .values(compaction_state_json=json.dumps(
-                {"directives": "", "summary": "Earlier talk.", "through_sequence": 50, "compacted_count": 4}
-            ))
+            .values(
+                compaction_state_json=json.dumps(
+                    {"directives": "", "summary": "Earlier talk.", "through_sequence": 50, "compacted_count": 4}
+                )
+            )
         )
         await session.commit()
 
@@ -513,7 +566,9 @@ async def test_a_stale_compaction_watermark_is_cleared_without_waiting_on_the_tu
         await asyncio.wait_for(_drain(), timeout=30)
     else:
         await asyncio.wait_for(
-            public_chat.send_public_message(world.agent_a.web_token, str(world.visitor.id), body, request=SimpleNamespace()),
+            public_chat.send_public_message(
+                world.agent_a.web_token, str(world.visitor.id), body, request=SimpleNamespace()
+            ),
             timeout=30,
         )
     async with world.sessionmaker() as session:

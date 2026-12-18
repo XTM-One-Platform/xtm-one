@@ -102,9 +102,7 @@ _STATUS_REASONS: dict[str, int] = {
 }
 
 _INCIDENT_STATUSES: frozenset[str] = frozenset({"OPEN", "CLOSED", "ON_HOLD"})
-_SEVERITIES: frozenset[str] = frozenset(
-    {"INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"}
-)
+_SEVERITIES: frozenset[str] = frozenset({"INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
 # Dark web monitoring v2 sources, mapped to their endpoint path segment
 # (the vendor's own n8n node endpoint map).
@@ -135,8 +133,16 @@ _BRAND_CATEGORIES: dict[str, str] = {
 _FRAUD_PROTECTION = "fraud_protection"
 _FINDING_FIELDS: dict[str, tuple[str, ...]] = {
     "botnet_data": (
-        "username", "user", "login", "email", "domain", "url",
-        "malwareFamily", "malware", "stealerFamily", "country",
+        "username",
+        "user",
+        "login",
+        "email",
+        "domain",
+        "url",
+        "malwareFamily",
+        "malware",
+        "stealerFamily",
+        "country",
     ),
     "blackmarket": ("title", "domain", "marketplace", "seller", "price", "category"),
     "suspicious_content": ("title", "domain", "url", "category"),
@@ -148,8 +154,16 @@ _FINDING_FIELDS: dict[str, tuple[str, ...]] = {
     "bad_reputation": ("domain", "ip", "blacklist", "reputation"),
     "social_media_findings": ("platform", "accountName", "url", "title"),
     _FRAUD_PROTECTION: (
-        "bin", "issuer", "bank", "cardBrand", "brand", "cardType", "country",
-        "expiry", "expirationDate", "expired",
+        "bin",
+        "issuer",
+        "bank",
+        "cardBrand",
+        "brand",
+        "cardType",
+        "country",
+        "expiry",
+        "expirationDate",
+        "expired",
     ),
 }
 
@@ -231,9 +245,7 @@ _ASSET_TYPES: frozenset[str] = frozenset(
 )
 
 # manage_socradar_digital_asset actions.
-_ASSET_ACTIONS: frozenset[str] = frozenset(
-    {"mark_false_positive", "enable_monitoring", "disable_monitoring"}
-)
+_ASSET_ACTIONS: frozenset[str] = frozenset({"mark_false_positive", "enable_monitoring", "disable_monitoring"})
 
 # create_socradar_takedown kinds, mapped to their endpoint suffix (empty =
 # the base domain-takedown route).
@@ -383,11 +395,7 @@ def _format_alarm(alarm: dict) -> str:
     main_type = details.get("alarm_main_type", "")
     sub_type = details.get("alarm_sub_type", "")
     type_label = " / ".join(t for t in (main_type, sub_type) if t)
-    header = (
-        f"#{alarm.get('alarm_id', '?')} "
-        f"[{alarm.get('alarm_risk_level', '?')}] "
-        f"{alarm.get('status', '?')}"
-    )
+    header = f"#{alarm.get('alarm_id', '?')} [{alarm.get('alarm_risk_level', '?')}] {alarm.get('status', '?')}"
     if type_label:
         header += f" - {type_label}"
     lines = [header]
@@ -478,8 +486,7 @@ def _format_alarm_detail(alarm: dict) -> str:
         rendered = [
             key
             for key in keys
-            if is_secret_key(key)
-            or (key in shown and isinstance(content.get(key), (str, int, float, bool, list)))
+            if is_secret_key(key) or (key in shown and isinstance(content.get(key), (str, int, float, bool, list)))
         ]
         for key in rendered[:_MAX_FIELD_NAMES]:
             lines.append(f"    {_exposed_line(key, content.get(key), 160)}")
@@ -522,11 +529,7 @@ def _findings_payload(payload: Any) -> tuple[list[dict], int | None]:
     """
     if isinstance(payload, dict):
         items = payload.get("data")
-        items = (
-            [i for i in items if isinstance(i, dict)]
-            if isinstance(items, list)
-            else []
-        )
+        items = [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
         total = payload.get("total_data_count")
         return items, total if isinstance(total, int) else None
     if isinstance(payload, list):
@@ -610,10 +613,7 @@ class SOCRadarIntegration(BaseIntegration):
 
     async def validate_connection(self, token: str) -> bool:
         """Validate the key + company ID with a 1-record incidents read."""
-        base_url, company_id, api_key = (
-            p.strip()
-            for p in parse_compound_token(token, 3, greedy_last=True)
-        )
+        base_url, company_id, api_key = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))
         if not (company_id and api_key):
             return False
         api = socradar_api_base(base_url)
@@ -634,10 +634,7 @@ class SOCRadarIntegration(BaseIntegration):
 
     async def get_user_info(self, token: str) -> dict:
         """Return minimal account context (identity is bound to the API key)."""
-        base_url, company_id, _ = (
-            p.strip()
-            for p in parse_compound_token(token, 3, greedy_last=True)
-        )
+        base_url, company_id, _ = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))
         return {
             "name": "SOCRadar",
             "company_id": company_id,
@@ -656,10 +653,7 @@ def build_tools(
     **_kwargs: Any,
 ) -> list[ToolDefinition]:
     """Build SOCRadar tools from a ``base_url||company_id||api_key`` token."""
-    base_url, company_id, api_key = (
-        part.strip()
-        for part in parse_compound_token(token, 3, greedy_last=True)
-    )
+    base_url, company_id, api_key = (part.strip() for part in parse_compound_token(token, 3, greedy_last=True))
     # ``base_url`` and ``company_id`` are populated by the 2-part introspection
     # dummy (``https://dummy.example.com||__dummy__``); the API key is supplied
     # only at runtime, so guarding on these two keeps catalog introspection
@@ -741,8 +735,7 @@ def build_tools(
         invalid = [s for s in sev if s not in _SEVERITIES]
         if invalid:
             return (
-                "Error: severities values must be among "
-                f"{', '.join(sorted(_SEVERITIES))} (got '{', '.join(invalid)}')."
+                f"Error: severities values must be among {', '.join(sorted(_SEVERITIES))} (got '{', '.join(invalid)}')."
             )
         if sev:
             params["severities"] = sev
@@ -781,9 +774,7 @@ def build_tools(
                 total=total,
                 empty_msg="No incidents matched the filters.",
             )
-            return result + _page_hint(
-                len(alarms), params["limit"], params["page"], total
-            )
+            return result + _page_hint(len(alarms), params["limit"], params["page"], total)
 
     async def get_socradar_incident(alarm_id: str) -> str:
         """Get one SOCRadar incident with full content and related entities."""
@@ -807,10 +798,7 @@ def build_tools(
                 return env_err
             alarms, _total = _alarms_payload(payload)
             if not alarms:
-                return (
-                    f"No incident found for alarm ID {cleaned}. Verify the ID "
-                    "with list_socradar_incidents."
-                )
+                return f"No incident found for alarm ID {cleaned}. Verify the ID with list_socradar_incidents."
             return "\n\n".join(_format_alarm_detail(a) for a in alarms[:3])
 
     async def change_socradar_incident_status(
@@ -824,10 +812,7 @@ def build_tools(
             return "Error: alarm_ids is required (CSV of numeric alarm IDs)."
         reason = (status_reason or "").strip().upper()
         if reason not in _STATUS_REASONS:
-            return (
-                "Error: status_reason must be one of "
-                f"{', '.join(sorted(_STATUS_REASONS))} (got '{status_reason}')."
-            )
+            return f"Error: status_reason must be one of {', '.join(sorted(_STATUS_REASONS))} (got '{status_reason}')."
         body: dict[str, Any] = {
             "alarm_ids": ids,
             "status": _STATUS_REASONS[reason],
@@ -848,10 +833,7 @@ def build_tools(
             _payload, env_err = _unwrap(_json_body(resp), "change the alarm status")
             if env_err:
                 return env_err
-            return (
-                f"Status changed to {reason} for {len(ids)} alarm(s): "
-                f"{', '.join(ids)}."
-            )
+            return f"Status changed to {reason} for {len(ids)} alarm(s): {', '.join(ids)}."
 
     async def add_socradar_incident_comment(
         alarm_id: str,
@@ -965,32 +947,21 @@ def build_tools(
             )
             if err:
                 return err
-            payload, env_err = _unwrap(
-                _json_body(resp), f"analyze indicator {cleaned}"
-            )
+            payload, env_err = _unwrap(_json_body(resp), f"analyze indicator {cleaned}")
             if env_err:
                 return env_err
             data = payload if isinstance(payload, dict) else {}
             lines = [
                 f"ThreatFusion analysis for {cleaned}"
-                + (
-                    f" (classification: {data['classification']})"
-                    if data.get("classification")
-                    else ""
-                )
+                + (f" (classification: {data['classification']})" if data.get("classification") else "")
                 + ":"
             ]
             score = data.get("score")
             whitelisted = "yes" if data.get("is_whitelisted") else "no"
-            lines.append(
-                f"  Risk score: {score if score is not None else '?'}/1000 "
-                f"| Whitelisted: {whitelisted}"
-            )
+            lines.append(f"  Risk score: {score if score is not None else '?'}/1000 | Whitelisted: {whitelisted}")
             score_details = data.get("score_details")
             if isinstance(score_details, dict) and score_details:
-                detail = ", ".join(
-                    f"{k}: {v}" for k, v in list(score_details.items())[:6]
-                )
+                detail = ", ".join(f"{k}: {v}" for k, v in list(score_details.items())[:6])
                 lines.append(f"  Score details: {detail}")
             findings = data.get("findings")
             if isinstance(findings, list):
@@ -1020,28 +991,18 @@ def build_tools(
                 for record_type in ("A", "AAAA", "NS", "MX"):
                     records = dns_info.get(record_type)
                     if isinstance(records, list) and records:
-                        parts.append(
-                            f"{record_type}: {', '.join(str(r) for r in records[:3])}"
-                        )
+                        parts.append(f"{record_type}: {', '.join(str(r) for r in records[:3])}")
                 if parts:
                     lines.append(f"  DNS: {' | '.join(parts)}")
             geo = data.get("geo_location")
             if isinstance(geo, list) and geo and isinstance(geo[0], dict):
-                geo_parts = [
-                    f"{k}: {v}"
-                    for k, v in geo[0].items()
-                    if k.lower() != "ip" and v not in (None, "")
-                ]
+                geo_parts = [f"{k}: {v}" for k, v in geo[0].items() if k.lower() != "ip" and v not in (None, "")]
                 if geo_parts:
                     lines.append(f"  Geo: {' | '.join(geo_parts[:5])}")
             subdomains = data.get("subdomains")
             if isinstance(subdomains, list) and subdomains:
                 shown = ", ".join(str(s) for s in subdomains[:10])
-                more = (
-                    f" ... and {len(subdomains) - 10} more"
-                    if len(subdomains) > 10
-                    else ""
-                )
+                more = f" ... and {len(subdomains) - 10} more" if len(subdomains) > 10 else ""
                 lines.append(f"  Subdomains ({len(subdomains)}): {shown}{more}")
             return "\n".join(lines)
 
@@ -1052,10 +1013,7 @@ def build_tools(
         """Pull the IOCs of a SOCRadar threat feed collection."""
         cleaned = (collection_id or "").strip()
         if not cleaned:
-            return (
-                "Error: collection_id is required (the feed list ID from "
-                "SOCRadar's Threat Intelligence Feeds page)."
-            )
+            return "Error: collection_id is required (the feed list ID from SOCRadar's Threat Intelligence Feeds page)."
         capped = _clamp(limit, 50, hi=500)
         async with _client(120) as client:
             resp, err = await safe_request(
@@ -1084,10 +1042,7 @@ def build_tools(
                 empty_msg=f"Feed collection {cleaned} returned no IOCs.",
             )
             if len(items) > capped:
-                result += (
-                    f"\nShowing the first {capped} of {len(items)} IOCs - "
-                    "raise limit (max 500) to see more."
-                )
+                result += f"\nShowing the first {capped} of {len(items)} IOCs - raise limit (max 500) to see more."
             return result
 
     # ══════════════════════════════════════════════════════════════════════
@@ -1108,10 +1063,7 @@ def build_tools(
         key = (source or "").strip().lower()
         segment = _DARK_WEB_SOURCES.get(key)
         if not segment:
-            return (
-                "Error: source must be one of "
-                f"{', '.join(sorted(_DARK_WEB_SOURCES))} (got '{source}')."
-            )
+            return f"Error: source must be one of {', '.join(sorted(_DARK_WEB_SOURCES))} (got '{source}')."
         params: dict[str, Any] = {
             "limit": _clamp(limit, 20),
             "page": max(1, _int_or(page, 1)),
@@ -1130,10 +1082,7 @@ def build_tools(
             )
         if record_status:
             if key != "botnet_data":
-                return (
-                    "Error: record_status is only supported for the "
-                    "botnet_data source."
-                )
+                return "Error: record_status is only supported for the botnet_data source."
             params["recordStatus"] = record_status
         if (start_date or end_date) and key == "botnet_data":
             return (
@@ -1147,10 +1096,7 @@ def build_tools(
             params["endDate"] = end_date
         if cleaned_alarm:
             if key == "im_content":
-                return (
-                    "Error: alarm_id is not supported for the im_content "
-                    "source - use search_string instead."
-                )
+                return "Error: alarm_id is not supported for the im_content source - use search_string instead."
             params["alarmid" if key == "botnet_data" else "alarmId"] = cleaned_alarm
         async with _client(60) as client:
             resp, err = await safe_request(
@@ -1164,9 +1110,7 @@ def build_tools(
             )
             if err:
                 return err
-            payload, env_err = _unwrap(
-                _json_body(resp), f"search dark web {key} findings"
-            )
+            payload, env_err = _unwrap(_json_body(resp), f"search dark web {key} findings")
             if env_err:
                 return env_err
             items, total = _findings_payload(payload)
@@ -1177,9 +1121,7 @@ def build_tools(
                 total=total,
                 empty_msg=f"No {key} findings matched the filters.",
             )
-            return result + _page_hint(
-                len(items), params["limit"], params["page"], total
-            )
+            return result + _page_hint(len(items), params["limit"], params["page"], total)
 
     # ══════════════════════════════════════════════════════════════════════
     # 4. BRAND PROTECTION + FRAUD PROTECTION - digital risk
@@ -1201,10 +1143,7 @@ def build_tools(
         key = (category or "").strip().lower()
         segment = _BRAND_CATEGORIES.get(key)
         if not segment:
-            return (
-                "Error: category must be one of "
-                f"{', '.join(sorted(_BRAND_CATEGORIES))} (got '{category}')."
-            )
+            return f"Error: category must be one of {', '.join(sorted(_BRAND_CATEGORIES))} (got '{category}')."
         params: dict[str, Any] = {
             "limit": _clamp(limit, 20),
             "page": max(1, _int_or(page, 1)),
@@ -1235,9 +1174,7 @@ def build_tools(
             )
             if err:
                 return err
-            payload, env_err = _unwrap(
-                _json_body(resp), f"list brand protection {key} findings"
-            )
+            payload, env_err = _unwrap(_json_body(resp), f"list brand protection {key} findings")
             if env_err:
                 return env_err
             items, total = _findings_payload(payload)
@@ -1248,9 +1185,7 @@ def build_tools(
                 total=total,
                 empty_msg=f"No {key} findings matched the filters.",
             )
-            return result + _page_hint(
-                len(items), params["limit"], params["page"], total
-            )
+            return result + _page_hint(len(items), params["limit"], params["page"], total)
 
     async def list_socradar_fraud_protection(
         search_string: str = "",
@@ -1300,9 +1235,7 @@ def build_tools(
             )
             if err:
                 return err
-            payload, env_err = _unwrap(
-                _json_body(resp), "list fraud protection findings"
-            )
+            payload, env_err = _unwrap(_json_body(resp), "list fraud protection findings")
             if env_err:
                 return env_err
             items, total = _findings_payload(payload)
@@ -1313,9 +1246,7 @@ def build_tools(
                 total=total,
                 empty_msg="No fraud protection findings matched the filters.",
             )
-            return result + _page_hint(
-                len(items), params["limit"], params["page"], total
-            )
+            return result + _page_hint(len(items), params["limit"], params["page"], total)
 
     # ══════════════════════════════════════════════════════════════════════
     # 5. ATTACK SURFACE MANAGEMENT (DIGITAL FOOTPRINT)
@@ -1331,10 +1262,7 @@ def build_tools(
         """List the company's ASM digital assets of one type."""
         cleaned_type = (asset_type or "").strip()
         if cleaned_type not in _ASSET_TYPES:
-            return (
-                "Error: asset_type must be one of "
-                f"{', '.join(sorted(_ASSET_TYPES))} (got '{asset_type}')."
-            )
+            return f"Error: asset_type must be one of {', '.join(sorted(_ASSET_TYPES))} (got '{asset_type}')."
         params: dict[str, Any] = {
             "assetType": cleaned_type,
             "pageNumber": max(1, _int_or(page, 1)),
@@ -1356,9 +1284,7 @@ def build_tools(
             )
             if err:
                 return err
-            payload, env_err = _unwrap(
-                _json_body(resp), f"list {cleaned_type} digital assets"
-            )
+            payload, env_err = _unwrap(_json_body(resp), f"list {cleaned_type} digital assets")
             if env_err:
                 return env_err
             items, total = _findings_payload(payload)
@@ -1377,9 +1303,7 @@ def build_tools(
                 parts = []
                 monitored = asset.get("is_monitor_on")
                 if monitored is not None:
-                    parts.append(
-                        "monitored" if monitored else "monitoring off"
-                    )
+                    parts.append("monitored" if monitored else "monitoring off")
                 source = asset.get("source")
                 if source:
                     parts.append(f"source: {source}")
@@ -1398,9 +1322,7 @@ def build_tools(
                 total=total,
                 empty_msg=f"No {cleaned_type} assets found.",
             )
-            return result + _page_hint(
-                len(items), params["pageLimit"], params["pageNumber"], total
-            )
+            return result + _page_hint(len(items), params["pageLimit"], params["pageNumber"], total)
 
     async def add_socradar_digital_asset(
         asset_type: str,
@@ -1412,10 +1334,7 @@ def build_tools(
         """Register a new digital asset for ASM monitoring."""
         cleaned_type = (asset_type or "").strip()
         if cleaned_type not in _ASSET_TYPES:
-            return (
-                "Error: asset_type must be one of "
-                f"{', '.join(sorted(_ASSET_TYPES))} (got '{asset_type}')."
-            )
+            return f"Error: asset_type must be one of {', '.join(sorted(_ASSET_TYPES))} (got '{asset_type}')."
         cleaned_name = (asset_name or "").strip()
         if not cleaned_name:
             return "Error: asset_name is required."
@@ -1424,10 +1343,7 @@ def build_tools(
         body: dict[str, Any] = {"asset_name": cleaned_name, "source": "manual"}
         if cleaned_type == "domain":
             if not domain_type:
-                return (
-                    "Error: domain_type is required when asset_type is "
-                    "'domain' (e.g. 'main' or 'sub')."
-                )
+                return "Error: domain_type is required when asset_type is 'domain' (e.g. 'main' or 'sub')."
             body["domain"] = cleaned_name
             body["domain_type"] = domain_type.strip()
         elif cleaned_type == "cloudBuckets":
@@ -1479,16 +1395,10 @@ def build_tools(
         """Mark an ASM asset false positive or toggle its monitoring."""
         act = (action or "").strip().lower()
         if act not in _ASSET_ACTIONS:
-            return (
-                "Error: action must be one of "
-                f"{', '.join(sorted(_ASSET_ACTIONS))} (got '{action}')."
-            )
+            return f"Error: action must be one of {', '.join(sorted(_ASSET_ACTIONS))} (got '{action}')."
         cleaned_type = (asset_type or "").strip()
         if cleaned_type not in _ASSET_TYPES:
-            return (
-                "Error: asset_type must be one of "
-                f"{', '.join(sorted(_ASSET_TYPES))} (got '{asset_type}')."
-            )
+            return f"Error: asset_type must be one of {', '.join(sorted(_ASSET_TYPES))} (got '{asset_type}')."
         asset_id_int = _int_or((asset_id or "").strip(), -1)
         if asset_id_int < 0:
             return f"Error: asset_id must be numeric (got '{asset_id}')."
@@ -1501,10 +1411,7 @@ def build_tools(
                 "notes": notes,
             }
             action_label = f"mark asset {asset_id_int} false positive"
-            success = (
-                f"Asset {asset_id_int} ({cleaned_type}) marked as a false "
-                "positive."
-            )
+            success = f"Asset {asset_id_int} ({cleaned_type}) marked as a false positive."
         else:
             monitor_on = act == "enable_monitoring"
             endpoint = f"{company}/asm/monitor"
@@ -1513,14 +1420,8 @@ def build_tools(
                 "asset_type": cleaned_type,
                 "is_monitor_on": monitor_on,
             }
-            action_label = (
-                f"{'enable' if monitor_on else 'disable'} monitoring for "
-                f"asset {asset_id_int}"
-            )
-            success = (
-                f"Monitoring {'enabled' if monitor_on else 'disabled'} for "
-                f"asset {asset_id_int} ({cleaned_type})."
-            )
+            action_label = f"{'enable' if monitor_on else 'disable'} monitoring for asset {asset_id_int}"
+            success = f"Monitoring {'enabled' if monitor_on else 'disabled'} for asset {asset_id_int} ({cleaned_type})."
         async with _client() as client:
             resp, err = await safe_request(
                 client,
@@ -1554,10 +1455,7 @@ def build_tools(
         """File a SOCRadar takedown request (domain / social media / source code)."""
         key = (kind or "").strip().lower()
         if key not in _TAKEDOWN_KINDS:
-            return (
-                "Error: kind must be one of "
-                f"{', '.join(sorted(_TAKEDOWN_KINDS))} (got '{kind}')."
-            )
+            return f"Error: kind must be one of {', '.join(sorted(_TAKEDOWN_KINDS))} (got '{kind}')."
         cleaned_entity = (entity or "").strip()
         if not cleaned_entity:
             return (
@@ -1586,10 +1484,7 @@ def build_tools(
         else:  # source_code
             leak_id = _int_or(cleaned_entity, -1)
             if leak_id < 0:
-                return (
-                    "Error: for source_code takedowns, entity must be the "
-                    "numeric source-code-leak finding ID."
-                )
+                return "Error: for source_code takedowns, entity must be the numeric source-code-leak finding ID."
             body = {"id": leak_id}
         if notes:
             body["notes"] = notes
@@ -1599,8 +1494,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "post",
-                f"{api}/add/company/{_seg(company_id)}/takedown/request"
-                f"{_TAKEDOWN_KINDS[key]}",
+                f"{api}/add/company/{_seg(company_id)}/takedown/request{_TAKEDOWN_KINDS[key]}",
                 _PROVIDER,
                 f"create {key} takedown for {cleaned_entity}",
                 headers=headers,
@@ -1608,14 +1502,11 @@ def build_tools(
             )
             if err:
                 return err
-            _payload, env_err = _unwrap(
-                _json_body(resp), "create the takedown request"
-            )
+            _payload, env_err = _unwrap(_json_body(resp), "create the takedown request")
             if env_err:
                 return env_err
             return (
-                f"Takedown request ({key}) filed for '{cleaned_entity}'. "
-                "Track it with get_socradar_takedown_progress."
+                f"Takedown request ({key}) filed for '{cleaned_entity}'. Track it with get_socradar_takedown_progress."
             )
 
     async def get_socradar_takedown_progress(asset_id: str, kind: str) -> str:
@@ -1636,9 +1527,7 @@ def build_tools(
             )
             if err:
                 return err
-            payload, env_err = _unwrap(
-                _json_body(resp), "get the takedown progress"
-            )
+            payload, env_err = _unwrap(_json_body(resp), "get the takedown progress")
             if env_err:
                 return env_err
             if isinstance(payload, dict) and payload:
@@ -1652,9 +1541,7 @@ def build_tools(
                 for row in payload[:10]:
                     if isinstance(row, dict):
                         parts = [
-                            f"{k}: {_trunc(v, 60)}"
-                            for k, v in row.items()
-                            if isinstance(v, (str, int, float, bool))
+                            f"{k}: {_trunc(v, 60)}" for k, v in row.items() if isinstance(v, (str, int, float, bool))
                         ]
                         lines.append("  - " + " | ".join(parts[:6]))
                 return "\n".join(lines)
@@ -1703,23 +1590,9 @@ def build_tools(
             items, total = _findings_payload(payload)
 
             def _format_log(log: dict) -> str:
-                when = _ts(
-                    log.get("date")
-                    or log.get("created_at")
-                    or log.get("timestamp")
-                )
-                who = (
-                    log.get("user_email")
-                    or log.get("user")
-                    or log.get("email")
-                    or "?"
-                )
-                what = (
-                    log.get("action")
-                    or log.get("action_type")
-                    or log.get("activity")
-                    or "?"
-                )
+                when = _ts(log.get("date") or log.get("created_at") or log.get("timestamp"))
+                who = log.get("user_email") or log.get("user") or log.get("email") or "?"
+                what = log.get("action") or log.get("action_type") or log.get("activity") or "?"
                 line = f"{when or '?'} {who}: {_trunc(what, 100)}"
                 detail = log.get("detail") or log.get("description")
                 if detail:
@@ -1733,45 +1606,27 @@ def build_tools(
                 total=total,
                 empty_msg="No audit log entries matched the filters.",
             )
-            return result + _page_hint(
-                len(items), params["limit"], params["page"], total
-            )
+            return result + _page_hint(len(items), params["limit"], params["page"], total)
 
     # ── Registration ─────────────────────────────────────────────────────
 
     executor.register("get_socradar_status", get_socradar_status)
     executor.register("list_socradar_incidents", list_socradar_incidents)
     executor.register("get_socradar_incident", get_socradar_incident)
-    executor.register(
-        "change_socradar_incident_status", change_socradar_incident_status
-    )
-    executor.register(
-        "add_socradar_incident_comment", add_socradar_incident_comment
-    )
+    executor.register("change_socradar_incident_status", change_socradar_incident_status)
+    executor.register("add_socradar_incident_comment", add_socradar_incident_comment)
     executor.register("assign_socradar_incident", assign_socradar_incident)
-    executor.register(
-        "manage_socradar_incident_tags", manage_socradar_incident_tags
-    )
+    executor.register("manage_socradar_incident_tags", manage_socradar_incident_tags)
     executor.register("analyze_socradar_indicator", analyze_socradar_indicator)
     executor.register("get_socradar_threat_feed", get_socradar_threat_feed)
     executor.register("search_socradar_dark_web", search_socradar_dark_web)
-    executor.register(
-        "list_socradar_brand_protection", list_socradar_brand_protection
-    )
-    executor.register(
-        "list_socradar_fraud_protection", list_socradar_fraud_protection
-    )
-    executor.register(
-        "list_socradar_digital_assets", list_socradar_digital_assets
-    )
+    executor.register("list_socradar_brand_protection", list_socradar_brand_protection)
+    executor.register("list_socradar_fraud_protection", list_socradar_fraud_protection)
+    executor.register("list_socradar_digital_assets", list_socradar_digital_assets)
     executor.register("add_socradar_digital_asset", add_socradar_digital_asset)
-    executor.register(
-        "manage_socradar_digital_asset", manage_socradar_digital_asset
-    )
+    executor.register("manage_socradar_digital_asset", manage_socradar_digital_asset)
     executor.register("create_socradar_takedown", create_socradar_takedown)
-    executor.register(
-        "get_socradar_takedown_progress", get_socradar_takedown_progress
-    )
+    executor.register("get_socradar_takedown_progress", get_socradar_takedown_progress)
     executor.register("list_socradar_audit_logs", list_socradar_audit_logs)
 
     _int = {"type": "integer"}
@@ -2320,10 +2175,7 @@ def build_tools(
                     },
                     "asset_name": {
                         "type": "string",
-                        "description": (
-                            "Asset value (domain, IP, URL, hostname, CIDR, "
-                            "bucket name, ...)"
-                        ),
+                        "description": ("Asset value (domain, IP, URL, hostname, CIDR, bucket name, ...)"),
                     },
                     "domain_type": {
                         "type": "string",
@@ -2422,9 +2274,7 @@ def build_tools(
                     "abuse_type": {
                         "type": "string",
                         "description": (
-                            "Abuse type for domain takedowns (e.g. "
-                            "phishing, malware, brand_infringement, "
-                            "data_leak)"
+                            "Abuse type for domain takedowns (e.g. phishing, malware, brand_infringement, data_leak)"
                         ),
                         "default": "",
                     },

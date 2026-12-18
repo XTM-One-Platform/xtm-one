@@ -223,16 +223,21 @@ async def resolve_audience(db: AsyncSession, agent: Agent) -> Audience:
 async def _activity_by_user(
     db: AsyncSession, agent_id: uuid.UUID, start: datetime, end: datetime
 ) -> dict[uuid.UUID, UserActivity]:
-    statement = _user_messages(agent_id).add_columns(
-        Conversation.user_id,
-        func.count(Message.id),
-        func.count(func.distinct(Conversation.id)),
-        func.max(Message.created_at),
-    ).where(
-        Conversation.user_id.is_not(None),
-        Message.created_at >= start,
-        Message.created_at < end,
-    ).group_by(Conversation.user_id)
+    statement = (
+        _user_messages(agent_id)
+        .add_columns(
+            Conversation.user_id,
+            func.count(Message.id),
+            func.count(func.distinct(Conversation.id)),
+            func.max(Message.created_at),
+        )
+        .where(
+            Conversation.user_id.is_not(None),
+            Message.created_at >= start,
+            Message.created_at < end,
+        )
+        .group_by(Conversation.user_id)
+    )
     activity: dict[uuid.UUID, UserActivity] = {}
     for user_id, messages, conversations, last_active in await db.execute(statement):
         activity[user_id] = UserActivity(
@@ -248,23 +253,32 @@ async def _first_and_last_seen(
     db: AsyncSession, agent_id: uuid.UUID, end: datetime
 ) -> dict[uuid.UUID, tuple[datetime, datetime]]:
     """Every identified user's first and last message to the agent, before *end*."""
-    statement = _user_messages(agent_id).add_columns(
-        Conversation.user_id,
-        func.min(Message.created_at),
-        func.max(Message.created_at),
-    ).where(Conversation.user_id.is_not(None), Message.created_at < end).group_by(Conversation.user_id)
+    statement = (
+        _user_messages(agent_id)
+        .add_columns(
+            Conversation.user_id,
+            func.min(Message.created_at),
+            func.max(Message.created_at),
+        )
+        .where(Conversation.user_id.is_not(None), Message.created_at < end)
+        .group_by(Conversation.user_id)
+    )
     return {user_id: (first, last) for user_id, first, last in await db.execute(statement)}
 
 
 async def _totals(db: AsyncSession, agent_id: uuid.UUID, start: datetime, end: datetime) -> dict[str, int]:
     """Messages, conversations and distinct users of a window, anonymous messages apart."""
     identified = Conversation.user_id.is_not(None)
-    statement = _user_messages(agent_id).add_columns(
-        func.count(case((identified, Message.id))),
-        func.count(func.distinct(case((identified, Conversation.id)))),
-        func.count(func.distinct(Conversation.user_id)),
-        func.count(case((Conversation.user_id.is_(None), Message.id))),
-    ).where(Message.created_at >= start, Message.created_at < end)
+    statement = (
+        _user_messages(agent_id)
+        .add_columns(
+            func.count(case((identified, Message.id))),
+            func.count(func.distinct(case((identified, Conversation.id)))),
+            func.count(func.distinct(Conversation.user_id)),
+            func.count(case((Conversation.user_id.is_(None), Message.id))),
+        )
+        .where(Message.created_at >= start, Message.created_at < end)
+    )
     messages, conversations, users, anonymous = (await db.execute(statement)).one()
     return {
         "messages": int(messages or 0),
@@ -365,7 +379,9 @@ async def _names(db: AsyncSession, user_ids: Iterable[uuid.UUID]) -> dict[uuid.U
     if not ids:
         return {}
     rows = await db.execute(select(User.id, User.full_name, User.email, User.is_active).where(User.id.in_(ids)))
-    return {uid: {"name": name or email, "email": email, "is_active": bool(active)} for uid, name, email, active in rows}
+    return {
+        uid: {"name": name or email, "email": email, "is_active": bool(active)} for uid, name, email, active in rows
+    }
 
 
 def _user_row(item: UserActivity, names: dict[uuid.UUID, dict[str, Any]]) -> dict[str, Any]:

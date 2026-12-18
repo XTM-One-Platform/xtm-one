@@ -93,6 +93,7 @@ import app.models.health_pet
 import app.models.improvement_proposal
 import app.models.integration
 import app.models.integration_openapi_spec
+import app.models.integration_sign_in_handoff
 import app.models.integration_user_credential
 import app.models.intent
 import app.models.inventory_entries

@@ -190,9 +190,7 @@ def serialize_friction(row: AgentFriction) -> dict:
         "evidence": row.evidence or "",
         "count": row.count,
         "class": row.friction_class,
-        "disposition": (
-            {"kind": row.disposition_kind, "ref": row.disposition_ref} if row.disposition_kind else None
-        ),
+        "disposition": ({"kind": row.disposition_kind, "ref": row.disposition_ref} if row.disposition_kind else None),
         "recorded_at": row.recorded_at.isoformat() if row.recorded_at else None,
         "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
         "disposed_at": row.disposed_at.isoformat() if row.disposed_at else None,
@@ -387,9 +385,7 @@ def note_expected_error(tool: str, content: str | None, reason: str) -> None:
         return
     reason = (reason or "").strip() or EXPECTED_ERROR_DEFAULT_REASON
     evidence = f"expected ({reason}): {content or ''}"
-    _schedule(
-        _record_quietly(scope, "expected_error", tool, evidence, ("platform_acceptable", "accepted", reason))
-    )
+    _schedule(_record_quietly(scope, "expected_error", tool, evidence, ("platform_acceptable", "accepted", reason)))
 
 
 def note_probe_passed(tool: str, reason: str) -> None:
@@ -447,8 +443,7 @@ def note_turn_resumed(
         "turn_resumed",
         "",
         f"resumed after: {cause}; {replayed_calls} completed call(s) replayed; "
-        f"{'graceful' if graceful else 'counted'} resume"
-        + ("; wait_continued: true" if wait_continued else ""),
+        f"{'graceful' if graceful else 'counted'} resume" + ("; wait_continued: true" if wait_continued else ""),
         scope=run_scope(run),
     )
 
@@ -646,12 +641,16 @@ async def undisposed_of_run(run_id: object) -> list[str]:
         return []
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(AgentFriction.id)
-                .where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
-                .order_by(AgentFriction.recorded_at)
+            (
+                await db.execute(
+                    select(AgentFriction.id)
+                    .where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+                    .order_by(AgentFriction.recorded_at)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [str(r) for r in rows]
 
 
@@ -668,10 +667,14 @@ async def undisposed_kinds_of_run(run_id: object) -> list[str]:
         return []
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(AgentFriction.kind).where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+            (
+                await db.execute(
+                    select(AgentFriction.kind).where(AgentFriction.run_id == rid, AgentFriction.disposed_at.is_(None))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return sorted({str(r) for r in rows if isinstance(r, str)})
 
 
@@ -723,13 +726,17 @@ async def run_frictions(db: Any, run_id: object, limit: int = RUN_PAGE_MAX_FRICT
         return None
     try:
         rows = (
-            await db.execute(
-                select(AgentFriction)
-                .where(AgentFriction.run_id == rid)
-                .order_by(AgentFriction.recorded_at, AgentFriction.id)
-                .limit(max(1, int(limit)))
+            (
+                await db.execute(
+                    select(AgentFriction)
+                    .where(AgentFriction.run_id == rid)
+                    .order_by(AgentFriction.recorded_at, AgentFriction.id)
+                    .limit(max(1, int(limit)))
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     except Exception as exc:
         logger.debug("Frictions of run %s unread: %s", rid, format_exception_message(exc))
         return None
@@ -804,12 +811,16 @@ async def finalisation_nag(scope: FrictionScope | None = None) -> str | None:
             await asyncio.wait(pending, timeout=2)
         async with async_session() as db:
             rows = (
-                await db.execute(
-                    select(AgentFriction)
-                    .where(AgentFriction.run_id == scope.run_id, AgentFriction.disposed_at.is_(None))
-                    .order_by(AgentFriction.recorded_at)
+                (
+                    await db.execute(
+                        select(AgentFriction)
+                        .where(AgentFriction.run_id == scope.run_id, AgentFriction.disposed_at.is_(None))
+                        .order_by(AgentFriction.recorded_at)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
     except Exception as exc:
         logger.debug("Finalisation nag of run %s unread: %s", scope.run_id, format_exception_message(exc))
         return None
@@ -982,14 +993,18 @@ async def list_frictions(
             clauses.append(AgentFriction.kind.in_(list(kinds)))
         total = (await db.execute(select(func.count()).select_from(AgentFriction).where(*clauses))).scalar() or 0
         rows = (
-            await db.execute(
-                select(AgentFriction)
-                .where(*clauses)
-                .order_by(AgentFriction.last_seen_at.desc(), AgentFriction.id)
-                .offset(offset)
-                .limit(limit)
+            (
+                await db.execute(
+                    select(AgentFriction)
+                    .where(*clauses)
+                    .order_by(AgentFriction.last_seen_at.desc(), AgentFriction.id)
+                    .offset(offset)
+                    .limit(limit)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [serialize_friction(r) for r in rows], int(total)
 
 
@@ -1207,6 +1222,26 @@ def _refuse_accepting_a_server_error(row: AgentFriction, friction_class: str) ->
     )
 
 
+def _refuse_accepting_an_unknown_tool(row: AgentFriction, friction_class: str, disposition: str) -> None:
+    """Refuse to accept a tool error answering a call to a name no tool has (#6161).
+
+    The model invented the name (``search_cases_placeholder``): the refusal is the agent's
+    own error, and accepting it hides the drift from friction review. A real tool withheld
+    this turn carries no marker (``describe_withheld``) and is left alone.
+    """
+    from app.tools.base import UNKNOWN_TOOL_MARKER
+
+    if row.kind != "tool_error" or UNKNOWN_TOOL_MARKER not in (row.evidence or ""):
+        return
+    if disposition == "accepted" or friction_class in UNSEEN_ID_REFUSED_CLASSES:
+        raise ValueError(
+            "this tool error answered a call to a tool name that no tool has (the friction carries "
+            f"'{UNKNOWN_TOOL_MARKER}'): the name was invented, it is not the platform's answer. Dispose it "
+            "procedure with the skill or prompt section that names the real tool (skill_edit or prompt_edit), "
+            "or harness with the gaps register key or a work item; the friction stays undisposed"
+        )
+
+
 def _undrained_item_message(item_id: str, state: str) -> str:
     why = (
         "its owner has no work-item inbox"
@@ -1214,6 +1249,34 @@ def _undrained_item_message(item_id: str, state: str) -> str:
         else "its owner's work-item inbox filters do not take it"
     )
     return f"no inbox takes work item {item_id} ({why}), so nothing will act on it"
+
+
+async def dispose_recorded_friction(friction_id: str, *, friction_class: str, ref: str = "") -> bool:
+    """Dispose, ``accepted``, a friction a tool recorded itself in this run, once the tool resolved it (#6078).
+
+    Only a row still undisposed is written; returns whether it was. A tool that met a
+    refusal and then wrote what was refused closes its own record, so the run does not
+    end with a friction nobody needs to act on.
+    """
+    from app.core.database import async_session
+
+    if friction_class not in FRICTION_CLASSES or friction_class == "unclassified":
+        raise ValueError(f"unknown friction class {friction_class!r}")
+    fid = safe_uuid(str(friction_id))
+    if fid is None:
+        return False
+    async with async_session() as db:
+        row = (
+            await db.execute(select(AgentFriction).where(AgentFriction.id == fid).with_for_update())
+        ).scalar_one_or_none()
+        if row is None or row.disposed_at is not None:
+            return False
+        row.friction_class = friction_class
+        row.disposition_kind = "accepted"
+        row.disposition_ref = (ref or "")[:500] or None
+        row.disposed_at = datetime.now(UTC)
+        await db.commit()
+    return True
 
 
 async def dispose_friction(
@@ -1231,7 +1294,8 @@ async def dispose_friction(
     A ``work_item`` disposition must name a work item the caller sees;
     ``accepted`` needs no ref; every other disposition needs one. A ``harness``
     friction never takes a skill or prompt edit (:data:`HARNESS_REFUSED_DISPOSITIONS`), and a
-    tool error carrying an HTTP 5xx is never ``platform_acceptable`` (:data:`SERVER_ERROR_STATUS`).
+    tool error carrying an HTTP 5xx is never ``platform_acceptable`` (:data:`SERVER_ERROR_STATUS`), and
+    a call to a tool name no tool has is never ``accepted`` (``UNKNOWN_TOOL_MARKER``, #6161).
     The friction must belong to the calling agent or to the person it acts for,
     or to an agent the caller may supervise (*supervised_agent_ids*, ``None``
     for every agent: :func:`supervision_clause`).
@@ -1288,6 +1352,7 @@ async def dispose_friction(
             raise FrictionNotFoundError(friction_id)
         _refuse_hiding_an_unseen_id(row, friction_class, disposition)
         _refuse_accepting_a_server_error(row, friction_class)
+        _refuse_accepting_an_unknown_tool(row, friction_class, disposition)
         row.friction_class = friction_class
         row.disposition_kind = disposition
         row.disposition_ref = ref or None

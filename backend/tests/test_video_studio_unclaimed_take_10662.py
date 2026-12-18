@@ -71,7 +71,9 @@ def test_the_queue_answer_of_an_unserved_lane_says_it_and_how_it_ends():
     assert recording_lane.line(idle).startswith("waiting for a worker in the recording lane, place 1: 0 recordings")
 
 
-def _execution(*, last_error: str = "Deadline exceeded at 2026-11-10T03:52:29+00:00.", attempt_count: int = 0, payload=None):
+def _execution(
+    *, last_error: str = "Deadline exceeded at 2026-11-10T03:52:29+00:00.", attempt_count: int = 0, payload=None
+):
     return SimpleNamespace(
         id=uuid.uuid4(),
         adapter=jobs.TAKE_ADAPTER,

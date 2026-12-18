@@ -169,8 +169,16 @@ async def test_an_alias_of_an_author_s_latest_model_is_listed_under_its_author(m
         "not an object",
     ],
     ids=[
-        "dotdot", "dotdot-slug", "no-slash", "two-slashes", "two-tildes", "tilde-alone",
-        "tilde-inside-author", "tilde-leading-slug", "not-a-string", "not-an-object",
+        "dotdot",
+        "dotdot-slug",
+        "no-slash",
+        "two-slashes",
+        "two-tildes",
+        "tilde-alone",
+        "tilde-inside-author",
+        "tilde-leading-slug",
+        "not-a-string",
+        "not-an-object",
     ],
 )
 async def test_an_entry_that_is_not_a_model_id_is_dropped(monkeypatch, bad):
@@ -297,9 +305,7 @@ async def test_the_key_info_is_typed(monkeypatch):
 
 
 async def test_credits_are_read_with_the_management_key(monkeypatch):
-    seen = _install(
-        monkeypatch, lambda request: _json(200, {"data": {"total_credits": 100, "total_usage": 37.5}})
-    )
+    seen = _install(monkeypatch, lambda request: _json(200, {"data": {"total_credits": 100, "total_usage": 37.5}}))
 
     assert await openrouter.get_credits(_MANAGEMENT) == {
         "total_credits": 100.0,

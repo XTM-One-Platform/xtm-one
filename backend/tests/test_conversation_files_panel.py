@@ -97,15 +97,11 @@ class _FakeRedis:
 
 
 def _user(role="user", uid=None):
-    return SimpleNamespace(
-        id=uid or uuid.uuid4(), role=role, email=f"{role}@example.test"
-    )
+    return SimpleNamespace(id=uid or uuid.uuid4(), role=role, email=f"{role}@example.test")
 
 
 def _conversation(owner_id, title="Investigation", link_access="private"):
-    return SimpleNamespace(
-        id=uuid.uuid4(), user_id=owner_id, title=title, link_access=link_access
-    )
+    return SimpleNamespace(id=uuid.uuid4(), user_id=owner_id, title=title, link_access=link_access)
 
 
 def _no_share():
@@ -259,9 +255,7 @@ async def test_download_url_prefers_message_scoped_form_when_linked():
     msg_id = uuid.uuid4()
     linked = _file_row(filename="linked.txt", message_id=msg_id)
     orphan = _file_row(filename="orphan.txt", message_id=None)
-    db = _FakeDB(
-        [_Result(scalar=conv), _Result(count=2), _Result(rows=[linked, orphan])]
-    )
+    db = _FakeDB([_Result(scalar=conv), _Result(count=2), _Result(rows=[linked, orphan])])
 
     resp = await list_conversation_files(
         conversation_id=str(conv.id),
@@ -275,13 +269,10 @@ async def test_download_url_prefers_message_scoped_form_when_linked():
     by_name = {f.filename: f for f in resp.files}
     assert by_name["linked.txt"].message_id == str(msg_id)
     assert by_name["linked.txt"].download_url == (
-        f"/api/v1/chat/conversations/{conv.id}/messages/{msg_id}"
-        f"/files/{linked.id}/download"
+        f"/api/v1/chat/conversations/{conv.id}/messages/{msg_id}/files/{linked.id}/download"
     )
     assert by_name["orphan.txt"].message_id is None
-    assert by_name["orphan.txt"].download_url == (
-        f"/api/v1/chat/files/{orphan.id}/download"
-    )
+    assert by_name["orphan.txt"].download_url == (f"/api/v1/chat/files/{orphan.id}/download")
 
 
 @pytest.mark.asyncio
@@ -354,14 +345,10 @@ async def test_admin_with_live_grant_sees_files_and_break_glass_flag(monkeypatch
     admin = _user(role="admin")
     _patch_redis(
         monkeypatch,
-        _FakeRedis(
-            existing={conversation_file_access_grant_key(admin.id, conv.id)}
-        ),
+        _FakeRedis(existing={conversation_file_access_grant_key(admin.id, conv.id)}),
     )
     rows = [_file_row(filename="private.pdf", content_type="application/pdf")]
-    db = _FakeDB(
-        [_Result(scalar=conv), _no_share(), _Result(count=1), _Result(rows=rows)]
-    )
+    db = _FakeDB([_Result(scalar=conv), _no_share(), _Result(count=1), _Result(rows=rows)])
 
     resp = await list_conversation_files(
         conversation_id=str(conv.id),
@@ -389,14 +376,10 @@ async def test_break_glass_admin_gets_id_scoped_download_urls(monkeypatch):
     admin = _user(role="admin")
     _patch_redis(
         monkeypatch,
-        _FakeRedis(
-            existing={conversation_file_access_grant_key(admin.id, conv.id)}
-        ),
+        _FakeRedis(existing={conversation_file_access_grant_key(admin.id, conv.id)}),
     )
     linked = _file_row(filename="linked.txt", message_id=uuid.uuid4())
-    db = _FakeDB(
-        [_Result(scalar=conv), _no_share(), _Result(count=1), _Result(rows=[linked])]
-    )
+    db = _FakeDB([_Result(scalar=conv), _no_share(), _Result(count=1), _Result(rows=[linked])])
 
     resp = await list_conversation_files(
         conversation_id=str(conv.id),
@@ -423,9 +406,7 @@ async def test_grant_is_scoped_to_one_conversation(monkeypatch):
     conv_b = _conversation(uuid.uuid4())
     _patch_redis(
         monkeypatch,
-        _FakeRedis(
-            existing={conversation_file_access_grant_key(admin.id, conv_a.id)}
-        ),
+        _FakeRedis(existing={conversation_file_access_grant_key(admin.id, conv_a.id)}),
     )
 
     db = _FakeDB([_Result(scalar=conv_b), _no_share()])
@@ -450,11 +431,7 @@ async def test_grant_is_scoped_to_one_admin(monkeypatch):
     conv = _conversation(uuid.uuid4())
     _patch_redis(
         monkeypatch,
-        _FakeRedis(
-            existing={
-                conversation_file_access_grant_key(other_admin_id, conv.id)
-            }
-        ),
+        _FakeRedis(existing={conversation_file_access_grant_key(other_admin_id, conv.id)}),
     )
 
     db = _FakeDB([_Result(scalar=conv), _no_share()])

@@ -506,9 +506,7 @@ def _build_mfa_state(user: User) -> MfaStatusResponse:
         # will demand.
         requires_password_to_disable=bool(getattr(user, "hashed_password", None)),
         confirmed_at=_iso_or_none(getattr(user, "mfa_confirmed_at", None)),
-        recovery_codes_remaining=count_unused_recovery_codes(
-            getattr(user, "mfa_recovery_codes", None)
-        ),
+        recovery_codes_remaining=count_unused_recovery_codes(getattr(user, "mfa_recovery_codes", None)),
     )
 
 
@@ -550,12 +548,8 @@ async def auth_config(db: AsyncSession = Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 
-@router.post(
-    "/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED
-)
-async def register(
-    body: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db)
-):
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def register(body: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db)):
     from app.core.email_domains import email_domain_allowed
     from app.core.sso_helpers import get_sso_config
 
@@ -605,9 +599,7 @@ async def register(
     # the authoritative race-resolution primitive against ``UNIQUE(email)``
     # — this check is best-effort and prevents the common case before
     # touching the DB.
-    exists = await db.execute(
-        select(User).where(func.lower(User.email) == email)
-    )
+    exists = await db.execute(select(User).where(func.lower(User.email) == email))
     if exists.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
@@ -623,9 +615,7 @@ async def register(
     if settings.is_xtm_one:
         from app.models.agent import Agent
 
-        ctem_r = await db.execute(
-            select(Agent.id).where(Agent.slug == "ctem-assistant").limit(1)
-        )
+        ctem_r = await db.execute(select(Agent.id).where(Agent.slug == "ctem-assistant").limit(1))
         ctem_id = ctem_r.scalar_one_or_none()
         if ctem_id:
             user.default_agent_id = ctem_id
@@ -691,9 +681,7 @@ async def register_with_invitation(
 
     invitation = await token_store.get_invitation(body.token)
     if invitation is None:
-        raise HTTPException(
-            status_code=410, detail="This invitation link is invalid or has expired"
-        )
+        raise HTTPException(status_code=410, detail="This invitation link is invalid or has expired")
 
     # ``token_store.create_invitation`` normalises the email (``.strip().lower()``)
     # at storage time, so the value read back here is already in the
@@ -715,9 +703,7 @@ async def register_with_invitation(
     # the index on ``users.email`` via expression matching on the lowered
     # form for the typical case, and is correct semantically even when
     # Postgres falls back to a seq scan.
-    exists = await db.execute(
-        select(User).where(func.lower(User.email) == email)
-    )
+    exists = await db.execute(select(User).where(func.lower(User.email) == email))
     if exists.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
@@ -743,9 +729,7 @@ async def register_with_invitation(
     if settings.is_xtm_one:
         from app.models.agent import Agent
 
-        ctem_r = await db.execute(
-            select(Agent.id).where(Agent.slug == "ctem-assistant").limit(1)
-        )
+        ctem_r = await db.execute(select(Agent.id).where(Agent.slug == "ctem-assistant").limit(1))
         ctem_id = ctem_r.scalar_one_or_none()
         if ctem_id:
             user.default_agent_id = ctem_id
@@ -897,9 +881,7 @@ async def _dispatch_password_reset(user_id: uuid.UUID, email: str, *, sso_only: 
     else:
         # Reached only when ``settings.debug`` is True (the gate above
         # short-circuits the non-debug + unconfigured combination).
-        logger.warning(
-            "SMTP not configured — password reset link for %s: %s", email, link
-        )
+        logger.warning("SMTP not configured — password reset link for %s: %s", email, link)
 
 
 @router.post("/forgot-password")
@@ -925,9 +907,7 @@ async def forgot_password(
     # match ``user@example.com`` against an input of ``User@Example.com`` —
     # the symmetric guarantee the registration paths already provide via
     # ``func.lower(User.email) == lowered_input``.
-    result = await db.execute(
-        select(User).where(func.lower(User.email) == body.email.strip().lower())
-    )
+    result = await db.execute(select(User).where(func.lower(User.email) == body.email.strip().lower()))
     user = result.scalar_one_or_none()
     if user is not None and user.is_active:
         sso_only = signs_in_through_idp_only(user)
@@ -960,9 +940,7 @@ async def validate_password_reset(token: str, db: AsyncSession = Depends(get_db)
 
 
 @router.post("/reset-password", response_model=LoginResponse)
-async def reset_password(
-    body: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)
-):
+async def reset_password(body: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Consume a password reset token and set a new password (no auth required).
 
     Signs the user in afterwards — but only past the same second factor a normal
@@ -986,18 +964,14 @@ async def reset_password(
     # read the same payload and race on the password update.
     data = await token_store.consume_password_reset(body.token)
     if data is None:
-        raise HTTPException(
-            status_code=410, detail="This reset link is invalid or has expired"
-        )
+        raise HTTPException(status_code=410, detail="This reset link is invalid or has expired")
 
     user = await db.get(User, uuid.UUID(data["user_id"]))
     if user is None or not user.is_active:
         raise HTTPException(status_code=404, detail="Account not found")
     # Sent to an address the account no longer has: the link is dead.
     if not token_store.password_reset_addressed_to(data, user):
-        raise HTTPException(
-            status_code=410, detail="This reset link is invalid or has expired"
-        )
+        raise HTTPException(status_code=410, detail="This reset link is invalid or has expired")
 
     # SSO-only users cannot set a local password. The token was already
     # consumed above — this branch should be unreachable in practice because
@@ -1049,9 +1023,7 @@ async def reset_password(
 
 
 @router.post("/login", response_model=LoginResponse)
-async def login(
-    body: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)
-):
+async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
     await enforce_rate_limit(request, "login", limit=10, window_seconds=60)
 
     from app.core.sso_helpers import get_sso_config
@@ -1072,9 +1044,7 @@ async def login(
     # ``user@example.com`` and ``User@Example.com`` as distinct identities
     # — locking the user out of an account that was just normalized at
     # registration.
-    result = await db.execute(
-        select(User).where(func.lower(User.email) == body.email.strip().lower())
-    )
+    result = await db.execute(select(User).where(func.lower(User.email) == body.email.strip().lower()))
     user = result.scalar_one_or_none()
     if (
         not user
@@ -1098,9 +1068,7 @@ async def login(
     if challenge_required(user):
         return LoginResponse(
             mfa_required=True,
-            mfa_token=await begin_mfa_challenge(
-                db, user, request=request, login_method="local"
-            ),
+            mfa_token=await begin_mfa_challenge(db, user, request=request, login_method="local"),
         )
 
     await _audit_password_sign_in(db, user, request)
@@ -1136,9 +1104,7 @@ async def me(
             payload = decode_access_token(auth_header[7:])
             admin_id_str = payload.get("impersonated_by")
             if admin_id_str:
-                result = await db.execute(
-                    select(User).where(User.id == uuid.UUID(admin_id_str))
-                )
+                result = await db.execute(select(User).where(User.id == uuid.UUID(admin_id_str)))
                 admin_user = result.scalar_one_or_none()
                 if admin_user:
                     impersonating = True
@@ -1196,18 +1162,12 @@ async def me(
         # getattr for the same reason as the CTEM fields above: User-like stubs
         # predating this column must degrade to "no favorites", not 500.
         favorite_agent_ids=getattr(user, "favorite_agent_ids", None),
-        oauth_share_dismissed_integration_ids=getattr(
-            user, "oauth_share_dismissed_integration_ids", None
-        ),
-        chat_sidebar_expanded_workspaces=getattr(
-            user, "chat_sidebar_expanded_workspaces", None
-        ),
+        oauth_share_dismissed_integration_ids=getattr(user, "oauth_share_dismissed_integration_ids", None),
+        chat_sidebar_expanded_workspaces=getattr(user, "chat_sidebar_expanded_workspaces", None),
         notify_waiting_work_items=getattr(user, "notify_waiting_work_items", True) is not False,
         reply_suggestions_enabled=getattr(user, "reply_suggestions_enabled", True) is not False,
         group_ids=group_ids,
-        managed_groups=[
-            ManagedGroupRef(id=group.id, name=group.name) for group in await managed_groups(db, user.id)
-        ],
+        managed_groups=[ManagedGroupRef(id=group.id, name=group.name) for group in await managed_groups(db, user.id)],
         impersonating=impersonating,
         impersonated_by_id=impersonated_by_id,
         impersonated_by_name=impersonated_by_name,
@@ -1331,10 +1291,7 @@ async def accept_terms(
         # user cannot bind the whole platform.
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Only an administrator can accept the Terms of Use on behalf "
-                "of the platform."
-            ),
+            detail=("Only an administrator can accept the Terms of Use on behalf of the platform."),
         )
 
     if body.version != current:
@@ -1450,9 +1407,7 @@ async def change_password(
             status_code=400,
             detail="SSO accounts cannot change password here — use your identity provider.",
         )
-    if not user.hashed_password or not await verify_password_async(
-        body.current_password, user.hashed_password
-    ):
+    if not user.hashed_password or not await verify_password_async(body.current_password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Current password is incorrect")
     validate_password(body.new_password)
     user.hashed_password = await hash_password_async(body.new_password)
@@ -1582,6 +1537,7 @@ class MfaCompletion(NamedTuple):
     # was checked. What an audit entry may claim about the second factor.
     factor: str | None
 
+
 # Audit ``action`` per calling flow. ``action`` is an indexed, filterable field
 # in the audit UI; ``details`` is not. Writing a literal "login" here for every
 # flow would file a mistyped code during *disable* — or a recovery code spent
@@ -1653,9 +1609,7 @@ async def _verify_second_factor(
 
     secret = await _load_user_secret(user)
     if secret is not None:
-        step = verify_totp(
-            secret, code, last_used_step=getattr(user, "mfa_last_used_step", None)
-        )
+        step = verify_totp(secret, code, last_used_step=getattr(user, "mfa_last_used_step", None))
         if step is not None:
             # Persisting the step is what makes the guard real — an observed
             # code stays valid for the rest of its window otherwise.
@@ -1664,9 +1618,7 @@ async def _verify_second_factor(
             return "totp"
 
     if allow_recovery:
-        updated = consume_recovery_code(
-            getattr(user, "mfa_recovery_codes", None), code
-        )
+        updated = consume_recovery_code(getattr(user, "mfa_recovery_codes", None), code)
         if updated is not None:
             # Reassign rather than mutate: ``mfa_recovery_codes`` is a plain
             # JSON column with no mutation tracking, so an in-place edit would
@@ -1683,9 +1635,7 @@ async def _verify_second_factor(
                 entity_type="mfa",
                 entity_id=user.id,
                 entity_name=user.full_name,
-                summary=(
-                    f"Used a recovery code ({user.email}) — {remaining} remaining"
-                ),
+                summary=(f"Used a recovery code ({user.email}) — {remaining} remaining"),
                 details={"context": context, "recovery_codes_remaining": remaining},
                 request=request,
             )
@@ -1709,9 +1659,7 @@ async def _verify_second_factor(
     raise MfaInvalidCodeError()
 
 
-async def begin_mfa_challenge(
-    db: AsyncSession, user: User, *, request: Request, login_method: str
-) -> str:
+async def begin_mfa_challenge(db: AsyncSession, user: User, *, request: Request, login_method: str) -> str:
     """Record that *user*'s password was accepted and mint the code challenge.
 
     The first half of a password sign-in for an account with two-factor
@@ -1778,13 +1726,8 @@ async def complete_mfa_challenge(
     # ``get_current_user_ungated``. Without this a challenge minted with the old
     # password would still complete after a reset. Harmless on the SSO path,
     # where ``password_changed_at`` is NULL for accounts that never had one.
-    if (
-        user.password_changed_at is not None
-        and challenge.issued_at < int(user.password_changed_at.timestamp())
-    ):
-        raise HTTPException(
-            status_code=401, detail="Invalid or expired verification session"
-        )
+    if user.password_changed_at is not None and challenge.issued_at < int(user.password_changed_at.timestamp()):
+        raise HTTPException(status_code=401, detail="Invalid or expired verification session")
     factor: str | None = None
     if not getattr(user, "mfa_enabled", False):
         # MFA was turned off (or reset by an admin) while the challenge was in
@@ -1796,9 +1739,7 @@ async def complete_mfa_challenge(
             user.id,
         )
     else:
-        factor = await _verify_second_factor(
-            db, user, code, request=request, context=context
-        )
+        factor = await _verify_second_factor(db, user, code, request=request, context=context)
     return MfaCompletion(user=user, challenge=challenge, factor=factor)
 
 
@@ -1830,15 +1771,10 @@ async def mfa_setup(
     if getattr(user, "mfa_enabled", False):
         raise HTTPException(
             status_code=409,
-            detail=(
-                "Two-factor authentication is already enabled. Disable it first "
-                "to enroll a new device."
-            ),
+            detail=("Two-factor authentication is already enabled. Disable it first to enroll a new device."),
         )
 
-    await enforce_rate_limit(
-        request, "mfa-setup", limit=10, window_seconds=60, bucket=str(user.id)
-    )
+    await enforce_rate_limit(request, "mfa-setup", limit=10, window_seconds=60, bucket=str(user.id))
 
     secret = generate_secret()
     user.mfa_secret = encrypt_secret(secret)
@@ -1876,24 +1812,18 @@ async def mfa_enable(
 
     await _lock_mfa_state(db, user)
     if getattr(user, "mfa_enabled", False):
-        raise HTTPException(
-            status_code=409, detail="Two-factor authentication is already enabled."
-        )
+        raise HTTPException(status_code=409, detail="Two-factor authentication is already enabled.")
     if not getattr(user, "mfa_secret", None):
         raise HTTPException(
             status_code=409,
             detail="Start enrollment first (POST /auth/mfa/setup).",
         )
 
-    await enforce_rate_limit(
-        request, "mfa-enable", limit=10, window_seconds=60, bucket=str(user.id)
-    )
+    await enforce_rate_limit(request, "mfa-enable", limit=10, window_seconds=60, bucket=str(user.id))
 
     # ``allow_recovery=False``: no recovery codes exist yet, and the whole point
     # of this call is to prove the *authenticator* was enrolled correctly.
-    await _verify_second_factor(
-        db, user, body.code, request=request, context="enable", allow_recovery=False
-    )
+    await _verify_second_factor(db, user, body.code, request=request, context="enable", allow_recovery=False)
 
     plaintext, stored = generate_recovery_codes()
     user.mfa_enabled = True
@@ -1920,9 +1850,7 @@ async def mfa_enable(
 
 
 @router.post("/mfa/verify", response_model=TokenResponse)
-async def mfa_verify(
-    body: MfaVerifyRequest, request: Request, db: AsyncSession = Depends(get_db)
-):
+async def mfa_verify(body: MfaVerifyRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Exchange a login challenge token plus a code for a real session token.
 
     The completion step for BOTH login paths: a local password login
@@ -1933,9 +1861,7 @@ async def mfa_verify(
     entire point. The challenge token is what carries "the first factor was
     already proven", and it is scoped so it can do nothing else.
     """
-    user, challenge, factor = await complete_mfa_challenge(
-        db, body.mfa_token, body.code, request=request
-    )
+    user, challenge, factor = await complete_mfa_challenge(db, body.mfa_token, body.code, request=request)
 
     await log_audit(
         db,
@@ -1966,19 +1892,14 @@ async def mfa_disable(
     """Turn MFA off. Requires the account password AND a valid code."""
     await _lock_mfa_state(db, user)
     if not getattr(user, "mfa_enabled", False):
-        raise HTTPException(
-            status_code=409, detail="Two-factor authentication is not enabled."
-        )
+        raise HTTPException(status_code=409, detail="Two-factor authentication is not enabled.")
 
-    await enforce_rate_limit(
-        request, "mfa-disable", limit=10, window_seconds=60, bucket=str(user.id)
-    )
+    await enforce_rate_limit(request, "mfa-disable", limit=10, window_seconds=60, bucket=str(user.id))
 
     # Only demand a password from accounts that have one. Checking it first
     # keeps a wrong password from burning a recovery code in the branch below.
     if user.hashed_password and not (
-        body.password
-        and await verify_password_async(body.password, user.hashed_password)
+        body.password and await verify_password_async(body.password, user.hashed_password)
     ):
         raise HTTPException(status_code=401, detail="Current password is incorrect")
 
@@ -2025,13 +1946,9 @@ async def mfa_regenerate_recovery_codes(
 
     await _lock_mfa_state(db, user)
     if not getattr(user, "mfa_enabled", False):
-        raise HTTPException(
-            status_code=409, detail="Two-factor authentication is not enabled."
-        )
+        raise HTTPException(status_code=409, detail="Two-factor authentication is not enabled.")
 
-    await enforce_rate_limit(
-        request, "mfa-recovery-codes", limit=5, window_seconds=60, bucket=str(user.id)
-    )
+    await enforce_rate_limit(request, "mfa-recovery-codes", limit=5, window_seconds=60, bucket=str(user.id))
 
     await _verify_second_factor(
         db,

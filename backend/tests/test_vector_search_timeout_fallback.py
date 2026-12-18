@@ -304,10 +304,7 @@ async def test_search_knowledge_bases_engages_probe_when_only_derived_dim_filter
 
     assert results == []
     substantive = _substantive_calls(calls)
-    assert len(substantive) == 2, (
-        f"strict + probe expected when target_dimensions > 0; "
-        f"observed {substantive!r}"
-    )
+    assert len(substantive) == 2, f"strict + probe expected when target_dimensions > 0; observed {substantive!r}"
     # The probe is the lightweight ``SELECT embeddings.id ...`` query.
     assert "SELECT embeddings.id" in substantive[1]
 
@@ -482,9 +479,7 @@ async def test_search_knowledge_bases_applies_statement_timeout(monkeypatch):
     of its position so a future refactor that swaps the probe/apply
     order doesn't accidentally fail this test.
     """
-    monkeypatch.setattr(
-        vector_module.app_settings, "kb_search_statement_timeout_ms", 5000
-    )
+    monkeypatch.setattr(vector_module.app_settings, "kb_search_statement_timeout_ms", 5000)
 
     calls: list[str] = []
 
@@ -504,12 +499,10 @@ async def test_search_knowledge_bases_applies_statement_timeout(monkeypatch):
     assert calls, "expected at least one DB call"
     apply_call = _find_set_local_apply_call(calls)
     assert apply_call is not None, (
-        f"expected a SET LOCAL apply call in {calls!r} — the scoped "
-        "context manager should issue one to cap the search"
+        f"expected a SET LOCAL apply call in {calls!r} — the scoped context manager should issue one to cap the search"
     )
     assert "5000" in apply_call, (
-        f"the apply call {apply_call!r} should carry the configured "
-        "kb_search_statement_timeout_ms value"
+        f"the apply call {apply_call!r} should carry the configured kb_search_statement_timeout_ms value"
     )
 
 
@@ -519,9 +512,7 @@ async def test_search_knowledge_bases_skips_timeout_when_disabled(monkeypatch):
     no-op — no ``SET LOCAL`` is issued and the search inherits the
     global pool timeout.
     """
-    monkeypatch.setattr(
-        vector_module.app_settings, "kb_search_statement_timeout_ms", 0
-    )
+    monkeypatch.setattr(vector_module.app_settings, "kb_search_statement_timeout_ms", 0)
 
     calls: list[str] = []
 
@@ -545,9 +536,7 @@ async def test_search_knowledge_bases_skips_timeout_when_disabled(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_hybrid_search_applies_statement_timeout(monkeypatch):
-    monkeypatch.setattr(
-        vector_module.app_settings, "kb_search_statement_timeout_ms", 5000
-    )
+    monkeypatch.setattr(vector_module.app_settings, "kb_search_statement_timeout_ms", 5000)
 
     calls: list[str] = []
 
@@ -566,9 +555,7 @@ async def test_hybrid_search_applies_statement_timeout(monkeypatch):
 
     assert calls, "expected at least one DB call"
     apply_call = _find_set_local_apply_call(calls)
-    assert apply_call is not None, (
-        f"expected a SET LOCAL apply call in {calls!r}"
-    )
+    assert apply_call is not None, f"expected a SET LOCAL apply call in {calls!r}"
     assert "5000" in apply_call
 
 
@@ -584,9 +571,7 @@ async def test_scoped_statement_timeout_restores_prior_value(monkeypatch):
     request would silently shorten the timeout window for an audit-log
     insert, a metric update, etc. that runs after the search returns.
     """
-    monkeypatch.setattr(
-        vector_module.app_settings, "kb_search_statement_timeout_ms", 5000
-    )
+    monkeypatch.setattr(vector_module.app_settings, "kb_search_statement_timeout_ms", 5000)
 
     calls: list[str] = []
 
@@ -612,18 +597,9 @@ async def test_scoped_statement_timeout_restores_prior_value(monkeypatch):
         f"missing SHOW statement_timeout capture in {calls!r}"
     )
     apply_call = _find_set_local_apply_call(calls)
-    assert apply_call is not None and "5000" in apply_call, (
-        f"missing SET LOCAL ... = '5000' apply call in {calls!r}"
-    )
-    restore_calls = [
-        c
-        for c in calls
-        if "set local statement_timeout" in c.lower() and "30s" in c.lower()
-    ]
-    assert restore_calls, (
-        f"the prior value '30s' must be restored on context exit; "
-        f"observed {calls!r}"
-    )
+    assert apply_call is not None and "5000" in apply_call, f"missing SET LOCAL ... = '5000' apply call in {calls!r}"
+    restore_calls = [c for c in calls if "set local statement_timeout" in c.lower() and "30s" in c.lower()]
+    assert restore_calls, f"the prior value '30s' must be restored on context exit; observed {calls!r}"
 
 
 @pytest.mark.asyncio
@@ -637,9 +613,7 @@ async def test_scoped_statement_timeout_falls_back_to_default_when_prior_value_u
     the unsafe string back into a ``SET LOCAL`` (which would be a
     potential SQL-injection vector).
     """
-    monkeypatch.setattr(
-        vector_module.app_settings, "kb_search_statement_timeout_ms", 5000
-    )
+    monkeypatch.setattr(vector_module.app_settings, "kb_search_statement_timeout_ms", 5000)
 
     calls: list[str] = []
 
@@ -664,12 +638,8 @@ async def test_scoped_statement_timeout_falls_back_to_default_when_prior_value_u
         "SET LOCAL"
     )
     # The restore must instead fall back to ``= DEFAULT``.
-    assert any(
-        "set local statement_timeout" in c.lower() and "default" in c.lower()
-        for c in calls
-    ), (
-        f"unsafe prior value must trigger a DEFAULT restore; "
-        f"observed {calls!r}"
+    assert any("set local statement_timeout" in c.lower() and "default" in c.lower() for c in calls), (
+        f"unsafe prior value must trigger a DEFAULT restore; observed {calls!r}"
     )
 
 
@@ -690,9 +660,7 @@ async def test_search_knowledge_bases_legacy_null_fallback_engages_without_expli
     recover legacy rows.  The fix broadens the gate to engage
     whenever ANY metadata filter (explicit OR derived) is active.
     """
-    monkeypatch.setattr(
-        vector_module.app_settings, "kb_search_statement_timeout_ms", 0
-    )
+    monkeypatch.setattr(vector_module.app_settings, "kb_search_statement_timeout_ms", 0)
 
     legacy_hit = SimpleNamespace(id=uuid.uuid4())
     calls: list[str] = []
@@ -731,8 +699,7 @@ async def test_search_knowledge_bases_legacy_null_fallback_engages_without_expli
     )
     # 3 substantive calls = strict + probe + fallback retrieval.
     assert len(substantive) == 3, (
-        f"expected strict + probe + fallback DB roundtrip, got "
-        f"{len(substantive)} substantive queries: {substantive!r}"
+        f"expected strict + probe + fallback DB roundtrip, got {len(substantive)} substantive queries: {substantive!r}"
     )
     assert "embedding_dimensions IS NULL" in substantive[2], (
         "the fallback retrieval query must include the legacy NULL "
@@ -753,9 +720,7 @@ async def test_search_knowledge_bases_skips_legacy_fallback_when_target_dimensio
     already match the strict query.  Engaging the fallback in this
     case would only add a wasted probe round-trip.
     """
-    monkeypatch.setattr(
-        vector_module.app_settings, "kb_search_statement_timeout_ms", 0
-    )
+    monkeypatch.setattr(vector_module.app_settings, "kb_search_statement_timeout_ms", 0)
 
     calls: list[str] = []
 

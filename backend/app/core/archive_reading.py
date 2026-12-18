@@ -51,9 +51,7 @@ class ArchiveBudget:
     def __init__(self, limit: int) -> None:
         self.remaining = limit
 
-    def read(
-        self, archive: zipfile.ZipFile, member: str | zipfile.ZipInfo, *, max_member: int | None = None
-    ) -> bytes:
+    def read(self, archive: zipfile.ZipFile, member: str | zipfile.ZipInfo, *, max_member: int | None = None) -> bytes:
         """*member*'s bytes, counted against the budget; ``ArchiveTooLargeError`` past it,
         or past *max_member*, the most this one member may expand to."""
         limit = self.remaining if max_member is None else min(self.remaining, max_member)

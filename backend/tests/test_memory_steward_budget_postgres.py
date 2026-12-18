@@ -31,7 +31,10 @@ _USAGE = {"input_tokens": 1200, "output_tokens": 300}
 @pytest.mark.parametrize(
     ("trigger_context", "expected"),
     [
-        ({"concierge_cycle_id": "6f1c2a52-3d1f-4b3a-9c51-0d6f8b1e2a77"}, uuid.UUID("6f1c2a52-3d1f-4b3a-9c51-0d6f8b1e2a77")),
+        (
+            {"concierge_cycle_id": "6f1c2a52-3d1f-4b3a-9c51-0d6f8b1e2a77"},
+            uuid.UUID("6f1c2a52-3d1f-4b3a-9c51-0d6f8b1e2a77"),
+        ),
         ({}, None),
         (None, None),
         ({"concierge_cycle_id": "not-a-uuid"}, None),
@@ -55,7 +58,9 @@ class _Llm:
         if self.error is not None:
             raise self.error
         return SimpleNamespace(
-            content='{"duplicates": [], "contradictions": [], "time_bound": []}', usage=self.usage, stop_reason="end_turn"
+            content='{"duplicates": [], "contradictions": [], "time_bound": []}',
+            usage=self.usage,
+            stop_reason="end_turn",
         )
 
 

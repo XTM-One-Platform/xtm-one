@@ -121,7 +121,9 @@ async def _reopen(render_id: object, cause: str, reason: str, revision: int, pag
 
     now = datetime.now(UTC)
     said = _said(cause, reason, revision)
-    if not await jobs.mark_if_open("render", render_id, status=JOB_PENDING, progress=0, stage=said[:200], progress_at=now):
+    if not await jobs.mark_if_open(
+        "render", render_id, status=JOB_PENDING, progress=0, stage=said[:200], progress_at=now
+    ):
         return None
     logger.warning("Video render %s: %s.", render_id, said, extra={"render_id": str(render_id), "infra_retry": cause})
     record = {"cause": cause, "reason": reason[:500], "revision": revision, "at": now.isoformat()}

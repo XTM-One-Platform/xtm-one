@@ -51,9 +51,7 @@ def test_bearer_auth_headers_builds_clean_header():
 
 
 def test_bearer_auth_headers_merges_extra_headers():
-    headers = bearer_auth_headers(
-        "tok", extra={"Accept": "application/vnd.github+json"}
-    )
+    headers = bearer_auth_headers("tok", extra={"Accept": "application/vnd.github+json"})
     assert headers["Authorization"] == "Bearer tok"
     assert headers["Accept"] == "application/vnd.github+json"
 
@@ -62,9 +60,7 @@ def test_bearer_auth_headers_extra_cannot_override_authorization():
     """The computed Authorization must always win over an Authorization key in
     ``extra`` - otherwise a caller could reintroduce the illegal ``"Bearer "``
     value the helper exists to prevent."""
-    headers = bearer_auth_headers(
-        "good-token", extra={"Authorization": "Bearer ", "Accept": "x"}
-    )
+    headers = bearer_auth_headers("good-token", extra={"Authorization": "Bearer ", "Accept": "x"})
     assert headers["Authorization"] == "Bearer good-token"
     assert headers["Accept"] == "x"
 

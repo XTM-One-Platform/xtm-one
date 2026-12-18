@@ -121,7 +121,9 @@ def _when(value: object) -> datetime | None:
     try:
         when = datetime.fromisoformat(str(value).strip())
     except ValueError:
-        raise CleanupError(f"before is a date or time in ISO 8601 (2026-10-20 or 2026-10-20T08:00:00Z), not {value!r}.") from None
+        raise CleanupError(
+            f"before is a date or time in ISO 8601 (2026-10-20 or 2026-10-20T08:00:00Z), not {value!r}."
+        ) from None
     return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
 
 
@@ -261,11 +263,14 @@ class Plan:
         by_id = {render.id: render for render in left}
         latest = render_retention.latest_ready_of(left)
         return {
-            "current": _summary(self.current_after, self.sizes.get(self.current_after.id) if self.current_after else None),
+            "current": _summary(
+                self.current_after, self.sizes.get(self.current_after.id) if self.current_after else None
+            ),
             "current_changed": self.current_moves,
             "public_link": self.standing.public_link,
             "latest_ready": {
-                quality: _summary(by_id[render_id], self.sizes.get(render_id)) for quality, render_id in sorted(latest.items())
+                quality: _summary(by_id[render_id], self.sizes.get(render_id))
+                for quality, render_id in sorted(latest.items())
             },
         }
 
@@ -370,7 +375,9 @@ def plan(
     handed = handing_over(rows)
     items = []
     for render in scope:
-        item = _decide(render, ask, standing, user_id=user_id, can_manage=can_manage, protected=protected, handed=handed)
+        item = _decide(
+            render, ask, standing, user_id=user_id, can_manage=can_manage, protected=protected, handed=handed
+        )
         item.size_bytes = sizes.get(render.id, 0)
         items.append(item)
     planned = Plan(items, unknown, rows, standing, sizes)
@@ -428,7 +435,9 @@ async def run(db: AsyncSession, project: VideoProject, user: User, ask: Ask) -> 
         await db.execute(select(VideoProject.id).where(VideoProject.id == project.id).with_for_update())
     await db.refresh(project)
     renders = list(
-        (await db.execute(select(VideoRender).where(VideoRender.project_id == project.id).execution_options(**fresh))).scalars().all()
+        (await db.execute(select(VideoRender).where(VideoRender.project_id == project.id).execution_options(**fresh)))
+        .scalars()
+        .all()
     )
     policy = await render_retention.load_policy(db)
     held = render_retention.standing_of(
@@ -523,7 +532,8 @@ def answer_text(outcome: Outcome) -> str:
     kept = [item for item in plan_.items if item.action == ACTION_KEEP]
     if kept:
         lines.append(
-            "Kept: " + "; ".join(f"render {_ready(item.render)}: {REASONS[item.reason or 'busy']}" for item in kept[:12])
+            "Kept: "
+            + "; ".join(f"render {_ready(item.render)}: {REASONS[item.reason or 'busy']}" for item in kept[:12])
             + (f"; and {len(kept) - 12} more" if len(kept) > 12 else "")
             + "."
         )

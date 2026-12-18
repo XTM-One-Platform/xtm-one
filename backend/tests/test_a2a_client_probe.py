@@ -57,16 +57,12 @@ class TestThePauseIsReadFromTheBreaker:
     async def test_an_expired_pause_is_not_reported(self, rig):
         # The column is cleared only by a success. Read raw, a partner that
         # blipped once stayed "paused" until a delegation happened to succeed.
-        rig["targets"] = [
-            _target(circuit_open_until=datetime.now(UTC) - timedelta(seconds=1))
-        ]
+        rig["targets"] = [_target(circuit_open_until=datetime.now(UTC) - timedelta(seconds=1))]
         result = await probe.outbound_probe(rig["ctx"])
         assert result.status == "ok"
 
     async def test_an_open_pause_is_degraded(self, rig):
-        rig["targets"] = [
-            _target(circuit_open_until=datetime.now(UTC) + timedelta(seconds=60))
-        ]
+        rig["targets"] = [_target(circuit_open_until=datetime.now(UTC) + timedelta(seconds=60))]
         result = await probe.outbound_probe(rig["ctx"])
         assert result.status == "degraded"
         assert "paused" in result.message

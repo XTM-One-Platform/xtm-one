@@ -419,17 +419,19 @@ _INVALID_CARDS = [
     pytest.param("[]", "Error: card must be one Adaptive Card object. Nothing was posted.", id="json-list"),
     pytest.param("null", "Error: card must be one Adaptive Card object. Nothing was posted.", id="json-null"),
     pytest.param("42", "Error: card must be one Adaptive Card object. Nothing was posted.", id="json-number"),
-    pytest.param('"AdaptiveCard"', "Error: card must be one Adaptive Card object. Nothing was posted.", id="json-string"),
+    pytest.param(
+        '"AdaptiveCard"', "Error: card must be one Adaptive Card object. Nothing was posted.", id="json-string"
+    ),
     pytest.param("true", "Error: card must be one Adaptive Card object. Nothing was posted.", id="json-bool"),
     pytest.param(42, "Error: card must be one Adaptive Card object. Nothing was posted.", id="number"),
     pytest.param(
         {"type": "HeroCard", "title": "x"},
-        "Error: card has type 'HeroCard'; an Adaptive Card has \"type\": \"AdaptiveCard\". Nothing was posted.",
+        'Error: card has type \'HeroCard\'; an Adaptive Card has "type": "AdaptiveCard". Nothing was posted.',
         id="hero-card",
     ),
     pytest.param(
         {"body": []},
-        "Error: card has type 'None'; an Adaptive Card has \"type\": \"AdaptiveCard\". Nothing was posted.",
+        'Error: card has type \'None\'; an Adaptive Card has "type": "AdaptiveCard". Nothing was posted.',
         id="no-type",
     ),
 ]

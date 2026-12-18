@@ -26,6 +26,7 @@ import asyncio
 import json
 import re
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -281,7 +282,9 @@ def test_a_running_render_says_when_its_lease_was_last_renewed_before_it_expires
 
     async def scenario():
         render = await _enqueue_render(store)
-        await jobs.mark("render", render.id, status=JOB_RUNNING, progress=11, stage="Drawing figure 1/1 (285/588 frames)")
+        await jobs.mark(
+            "render", render.id, status=JOB_RUNNING, progress=11, stage="Drawing figure 1/1 (285/588 frames)"
+        )
         await renewed(render, seconds_ago=5, attempt=1)
         fresh = (await _call("get_video_jobs", render_ids=[str(render.id)])).content
         await renewed(render, seconds_ago=45, attempt=2)
@@ -298,7 +301,10 @@ def test_a_running_render_says_when_its_lease_was_last_renewed_before_it_expires
     lease = _head(late)["jobs"][0]["lease"]
     assert 45 <= lease["last_heartbeat_seconds_ago"] <= 46 and lease["attempt"] == 2
     said = late.split("\n\n", 1)[1]
-    assert "Drawing figure 1/1 (285/588 frames)" in said and ", attempt 2 of 3; its lease (worker worker-1) was renewed 4" in said
+    assert (
+        "Drawing figure 1/1 (285/588 frames)" in said
+        and ", attempt 2 of 3; its lease (worker worker-1) was renewed 4" in said
+    )
     assert "s ago and expires in 1" in said and "its worker may have stalled, and it runs again by itself" in said
 
 
@@ -387,7 +393,11 @@ def test_the_queue_place_of_a_render_is_the_order_its_lane_takes_it_in(store, cl
     lanes, queued, said, later, behind = asyncio.run(scenario())
     render_lane, preview_lane = jobs.RENDER_ADAPTER, jobs.PREVIEW_ADAPTER
     assert lanes == {
-        "whole": render_lane, "newest": render_lane, "early-1": preview_lane, "early-2": preview_lane, "late": preview_lane
+        "whole": render_lane,
+        "newest": render_lane,
+        "early-1": preview_lane,
+        "early-2": preview_lane,
+        "late": preview_lane,
     }
     # No preview is ever ahead of a whole render, whenever it was asked; previews keep the order they were asked in.
     assert queued == {
@@ -583,7 +593,9 @@ class _Provider:
     async def generate_video(self, request, *, progress=None, on_job=None, resume_job=None, on_state=None):
         if self.busy is not None:
             raise VideoProviderBusyError(
-                f"The video provider is unavailable (HTTP {self.busy})", status_code=self.busy, retry_after=self.retry_after
+                f"The video provider is unavailable (HTTP {self.busy})",
+                status_code=self.busy,
+                retry_after=self.retry_after,
             )
         await on_job("video_1")
         if self.finish:
@@ -809,3 +821,36 @@ def test_the_inline_budget_is_one_setting_capped_by_the_call_deadline(monkeypatc
     finally:
         reset_tool_event_sink(binding)
     assert capped and 50 <= budget <= 52
+
+
+def test_a_progress_mark_on_a_row_deleted_meanwhile_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A render whose row went away between the read and the flush keeps running (#6077).
+
+    The flush of an ORM write on a deleted row raises ``StaleDataError`` (``UPDATE ... expected to update 1 row(s);
+    0 were matched``); ``mark`` drops that write and rolls back instead of failing the render.
+    """
+    from sqlalchemy.orm.exc import StaleDataError
+
+    rolled_back: list[bool] = []
+    row = SimpleNamespace(progress=0, stage=None, progress_at=None)
+
+    class _GoneSession:
+        async def get(self, _model: object, _key: object) -> SimpleNamespace:
+            return row
+
+        async def commit(self) -> None:
+            raise StaleDataError(
+                "UPDATE statement on table 'video_renders' expected to update 1 row(s); 0 were matched."
+            )
+
+        async def rollback(self) -> None:
+            rolled_back.append(True)
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[_GoneSession]:
+        yield _GoneSession()
+
+    monkeypatch.setattr(jobs, "async_session", session)
+    asyncio.run(jobs.mark("render", uuid.uuid4(), progress=42, stage="Drawing frames"))
+    assert rolled_back == [True]
+    assert row.progress == 42 and row.progress_at is not None

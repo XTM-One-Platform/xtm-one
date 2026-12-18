@@ -224,7 +224,11 @@ async def create_profile(
         entity_id=str(profile.id),
         entity_name=profile.name,
         summary=f"Created browser profile {profile.name}",
-        details={"hosts": profile.allowed_hosts, "credentials_changed": changed, "vault_providers": _vault_providers(profile)},
+        details={
+            "hosts": profile.allowed_hosts,
+            "credentials_changed": changed,
+            "vault_providers": _vault_providers(profile),
+        },
     )
     await db.commit()
     return await _served_one(db, user, profile, manage=True)
@@ -263,7 +267,11 @@ async def update_profile(
         entity_id=str(profile.id),
         entity_name=profile.name,
         summary=f"Updated browser profile {profile.name}",
-        details={"hosts": profile.allowed_hosts, "credentials_changed": changed, "vault_providers": _vault_providers(profile)},
+        details={
+            "hosts": profile.allowed_hosts,
+            "credentials_changed": changed,
+            "vault_providers": _vault_providers(profile),
+        },
     )
     await db.commit()
     return await _served_one(db, user, profile, manage=True)
@@ -412,7 +420,9 @@ async def mfa_screenshot(
         data = await file_storage.download(file_att.s3_object_name)
     except FileNotFoundInStorageError:
         raise _not_found() from None
-    return Response(content=data, media_type=file_att.content_type, headers=file_response_headers(file_att, store=False))
+    return Response(
+        content=data, media_type=file_att.content_type, headers=file_response_headers(file_att, store=False)
+    )
 
 
 @router.post("/mfa/{challenge_id}")

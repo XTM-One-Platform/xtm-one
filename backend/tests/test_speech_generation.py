@@ -600,7 +600,10 @@ def test_the_gateway_default_speaks_when_nothing_else_does(_gateway_speech):
     gateway = _config("filigran_gateway")
     target = asyncio.run(router.get_speech_provider(_Db([_config("anthropic"), gateway])))
     assert (target.provider, target.model, target.config, target.voice) == (
-        _gateway_speech["gateway"], "gpt-4o-mini-tts", gateway, None,
+        _gateway_speech["gateway"],
+        "gpt-4o-mini-tts",
+        gateway,
+        None,
     )
     # A caller naming the gateway without a model gets its default too.
     named = asyncio.run(router.get_speech_provider(_Db([gateway]), provider_id=gateway.id))

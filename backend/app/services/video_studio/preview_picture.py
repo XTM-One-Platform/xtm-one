@@ -77,6 +77,14 @@ PREVIEWING = "previewing"
 FAILED = "failed"
 #: Pieces cut, or scene previews queued, at once by one worker: the rest wait, a film never floods the lane.
 CONCURRENCY = 2
+#: Scene previews of one video a plan may leave in flight (pending or running, from any worker): a plan queues only
+#: up to it, so an editor open on a draft never queues its whole film at once; the next scenes are queued on a later
+#: plan, once these are ready (#6131).
+QUEUED_PER_VIDEO = 2
+#: How long a scene preview queued for a kept-preview digest is remembered across workers and restarts (Redis): the
+#: same digest is never queued again meanwhile, whichever pod serves the next plan (#6131).
+QUEUED_SECONDS = 6 * 3600
+_QUEUED_KEY = "video_studio:preview_picture:queued:"
 
 _DIR = Path(tempfile.gettempdir()) / "xtm-preview-pictures"
 _DIR_BYTES = 2 * 1024 * 1024 * 1024
@@ -346,6 +354,7 @@ async def ranges(
             for s in spans
         ]
     out: list[Range] = []
+    budget: int | None = None
     for span in spans:
         quality = preview_quality(effective, span.scene_id)[0]
         made_from = kept_previews.inputs_from(context, scene_id=span.scene_id, quality=quality)
@@ -377,8 +386,12 @@ async def ranges(
             )
             out.append(Range(span.scene_id, span.start, span.end, CUTTING, digest))
             continue
-        if queue:
-            _queue_preview(made_from.digest, project.id, user.id, span.scene_id)
+        if queue and made_from.digest not in _QUEUED and made_from.digest not in _PREVIEWING:
+            if budget is None:
+                budget = await _queue_budget(db, project.id)
+            if budget > 0:
+                budget -= 1
+                _queue_preview(made_from.digest, project.id, user.id, span.scene_id)
         out.append(Range(span.scene_id, span.start, span.end, PREVIEWING, digest))
     return out
 
@@ -468,6 +481,53 @@ def _start_cut(
     _CUTTING[digest] = asyncio.create_task(_run())
 
 
+async def _queue_budget(db: Any, project_id: object) -> int:
+    """How many scene previews of the video one plan may still queue: :data:`QUEUED_PER_VIDEO` less the ones already
+    pending or running, asked from any worker (#6131). A plan of a draft open in an editor, polled every few seconds
+    on every pod, never queues past it."""
+    from sqlalchemy import func, select
+
+    from app.models.video_studio import JOB_PENDING, JOB_RUNNING, VideoRender
+
+    in_flight = (
+        await db.execute(
+            select(func.count(VideoRender.id)).where(
+                VideoRender.project_id == project_id,
+                VideoRender.scene_id.is_not(None),
+                VideoRender.status.in_((JOB_PENDING, JOB_RUNNING)),
+            )
+        )
+    ).scalar_one()
+    return max(0, QUEUED_PER_VIDEO - int(in_flight or 0))
+
+
+async def _claim_queued(kept_digest: str) -> bool:
+    """Whether this worker takes the queueing of a scene preview for *kept_digest*: a Redis key set once for
+    :data:`QUEUED_SECONDS`, so another worker, or this one after a restart, never queues the same digest again
+    (#6131). Redis unreachable: this worker's memory (:data:`_QUEUED`) is the guard, as before."""
+    from app.core.redis import redis_client
+    from app.core.utils import format_exception_message
+
+    try:
+        redis = await redis_client()
+        return bool(await redis.set(_QUEUED_KEY + kept_digest, "1", nx=True, ex=QUEUED_SECONDS))
+    except Exception as exc:
+        logger.debug(
+            "The queued scene preview %s was not claimed in Redis: %s", kept_digest[:12], format_exception_message(exc)
+        )
+        return True
+
+
+async def _release_queued(kept_digest: str) -> None:
+    """Forget the claim of *kept_digest*: the scene preview was not queued, a later plan may queue it."""
+    from app.core.redis import redis_client
+
+    _QUEUED.pop(kept_digest, None)
+    with contextlib.suppress(Exception):
+        redis = await redis_client()
+        await redis.delete(_QUEUED_KEY + kept_digest)
+
+
 async def _preview_in_flight(db: Any, project_id: object, scene_id: str) -> bool:
     """Whether a preview of *scene_id* is already pending or running for the video, asked from any worker."""
     from sqlalchemy import select
@@ -488,7 +548,7 @@ async def _preview_in_flight(db: Any, project_id: object, scene_id: str) -> bool
 
 def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_id: str) -> None:
     """Queue a draft preview of *scene_id* in the preview lane, in the background, on a session of its own: the piece
-    is cut from it on a later plan. Once per kept-preview digest on this worker.
+    is cut from it on a later plan. Once per kept-preview digest, across workers and restarts (:func:`_claim_queued`).
 
     Never while a preview of that scene is already in flight (#3507): a start replaces the scene's preview in
     progress, so every worker queueing its own once cancelled the one before it and the piece stayed ``previewing``
@@ -503,9 +563,13 @@ def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_
         from app.core.database import async_session
         from app.models.user import User
         from app.models.video_studio import VideoProject
-        from app.services.video_studio import projects
+        from app.services.video_studio import projects, render_checks
 
+        claimed = queued = False
         try:
+            if not await _claim_queued(kept_digest):
+                return
+            claimed = True
             async with _gate():
                 async with async_session() as db:
                     project = await db.get(VideoProject, project_id)
@@ -513,15 +577,24 @@ def _queue_preview(kept_digest: str, project_id: object, user_id: object, scene_
                     if project is None or user is None:
                         return
                     if await _preview_in_flight(db, project_id, scene_id):
-                        _QUEUED.pop(kept_digest, None)
                         return
                     started = await projects.start_scene_render(db, project, user, scene=scene_id)
                     await db.commit()
+                    queued = True
                 await projects.run_started(started)
-        except Exception as exc:  # a preview refused by its lint: the editor plays its compositor there
+        except render_checks.RenderGateError as exc:
+            # Refused by its lint: the editor plays its compositor there. Kept claimed: the same digest is refused
+            # the same way until the scene changes, which changes its digest.
+            queued = True
+            logger.info("The draft preview of scene %s for the preview picture was not queued: %s", scene_id, exc)
+        except Exception as exc:
             logger.info("The draft preview of scene %s for the preview picture was not queued: %s", scene_id, exc)
         finally:
             _PREVIEWING.pop(kept_digest, None)
+            # Not queued (the video or its person gone, a preview already in flight, a failure before the commit):
+            # the claim is released, so a later plan on any worker queues it (#6133 review).
+            if claimed and not queued:
+                await _release_queued(kept_digest)
 
     _PREVIEWING[kept_digest] = asyncio.create_task(_run())
 

@@ -221,7 +221,12 @@ async def test_an_integration_not_bound_yet_can_be_withheld():
     """The share confirmation withholds an integration the same change binds."""
     held = str(uuid.uuid4())
     value = await checked_integration_withholding(
-        actor_id=uuid.uuid4(), agent_owner_id=uuid.uuid4(), current=None, integration_ids=[held], bindings={}, now_iso=_NOW
+        actor_id=uuid.uuid4(),
+        agent_owner_id=uuid.uuid4(),
+        current=None,
+        integration_ids=[held],
+        bindings={},
+        now_iso=_NOW,
     )
     assert value is not None and value["integration_ids"] == [held]
 
@@ -387,9 +392,7 @@ async def test_the_owners_own_run_keeps_what_it_withholds(visible, acting):
     agent = _agent(owner, {"jira": [held]}, [held])
     effective = {"jira": held}
 
-    dropped = await drop_withheld_bindings(
-        None, agent, effective, acting_user_id=owner if acting == "owner" else None
-    )
+    dropped = await drop_withheld_bindings(None, agent, effective, acting_user_id=owner if acting == "owner" else None)
 
     assert dropped == []
     assert effective == {"jira": held}

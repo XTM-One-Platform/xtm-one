@@ -36,8 +36,7 @@ def _figures(module, count: int, units: int, spend: float = 0.0):
 
     rows = module.record_rows(AGENT, FLEET, USER, count, units, datetime.now(UTC))
     measures = [
-        roi.RunMeasure(unit=r["unit"], units=r["units"], llm_cost=spend / count, outcome=r["outcome"])
-        for r in rows
+        roi.RunMeasure(unit=r["unit"], units=r["units"], llm_cost=spend / count, outcome=r["outcome"]) for r in rows
     ]
     return roi.compute_roi(measures, currency="USD")
 

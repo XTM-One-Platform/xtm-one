@@ -66,17 +66,13 @@ _COLUMN_NAMES = ("supports_approval_prompts", "approval_policy", "approval_polic
 def _new_columns() -> dict[str, sa.Column]:
     """Fresh column definitions, one set per call."""
     return {
-        "supports_approval_prompts": sa.Column(
-            "supports_approval_prompts", sa.Boolean(), nullable=True
-        ),
+        "supports_approval_prompts": sa.Column("supports_approval_prompts", sa.Boolean(), nullable=True),
         # ``server_default`` matters on both NOT NULL columns: registrations
         # are written by a token-authenticated endpoint that can race this
         # migration, and a Python-side default alone would fail those inserts
         # in the window between the DDL and the new code rolling out. It also
         # backfills existing rows to the safe value in the same statement.
-        "approval_policy": sa.Column(
-            "approval_policy", sa.String(20), nullable=False, server_default="require"
-        ),
+        "approval_policy": sa.Column("approval_policy", sa.String(20), nullable=False, server_default="require"),
         "approval_policy_set_by": sa.Column(
             "approval_policy_set_by",
             sa.String(20),

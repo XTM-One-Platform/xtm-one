@@ -52,9 +52,7 @@ def test_implemented_families_offer_quality_metrics(family: str) -> None:
     assert all(e["kind"] == "quality" for e in entries)
 
 
-@pytest.mark.parametrize(
-    "family", [None, "NOT_A_FAMILY", "stix_bundle"], ids=["unset", "unknown", "lowercase_id"]
-)
+@pytest.mark.parametrize("family", [None, "NOT_A_FAMILY", "stix_bundle"], ids=["unset", "unknown", "lowercase_id"])
 def test_an_unknown_or_unset_family_offers_no_quality_metric(family) -> None:
     """No family still yields the family-independent performance half.
 
@@ -92,9 +90,7 @@ def _use_registry_of(monkeypatch, quality_root=None, performance_root=None) -> N
 
     quality_root = quality_root or _fake_module("fake_quality_root")
     performance_root = performance_root or _fake_module("fake_performance_root")
-    monkeypatch.setattr(
-        registry, "_collect", lambda: registry.build_registry(quality_root, performance_root)
-    )
+    monkeypatch.setattr(registry, "_collect", lambda: registry.build_registry(quality_root, performance_root))
     registry.reset_cache()
 
 
@@ -121,8 +117,13 @@ def test_an_unoriented_performance_metric_is_dropped_before_the_catalogue(monkey
 
     def metric(key: str, direction: str) -> LoosePerformanceMetadata:
         return LoosePerformanceMetadata(
-            key=key, label=key, kind="count", primary_measure="value",
-            unit=MetricUnit.count, direction=direction, rollup="mean",
+            key=key,
+            label=key,
+            kind="count",
+            primary_measure="value",
+            unit=MetricUnit.count,
+            direction=direction,
+            rollup="mean",
         )
 
     _use_registry_of(
@@ -255,8 +256,7 @@ def test_the_two_filters_agree_on_a_family_the_suite_does_not_ship(monkeypatch) 
     )
     assert "fake.unoriented" not in directions_registry
     assert "prose.required_phrase_coverage" not in offered, (
-        "a hidden metric is selectable; no evaluation can configure it, so it "
-        "must never be offered"
+        "a hidden metric is selectable; no evaluation can configure it, so it must never be offered"
     )
     assert "prose.required_phrase_coverage" not in directions_registry
 
@@ -275,8 +275,7 @@ def test_the_default_headline_counts_exactly_the_answer_measures() -> None:
     from app.services.evaluation.metric_package.catalog import performance_catalog
 
     defaults = {
-        family: {e["key"] for e in quality_catalog(family) if e["default_contributor"]}
-        for family in sorted(FAMILY_IDS)
+        family: {e["key"] for e in quality_catalog(family) if e["default_contributor"]} for family in sorted(FAMILY_IDS)
     }
     assert defaults == {
         families_ids.STIX_BUNDLE: {"stix.entity_prf", "stix.relationship_prf"},
@@ -288,9 +287,7 @@ def test_the_default_headline_counts_exactly_the_answer_measures() -> None:
         },
         families_ids.PROSE: {"prose.token_prf"},
     }
-    assert {e["key"] for e in performance_catalog() if not e["default_contributor"]} == {
-        "performance.latency.ttft"
-    }
+    assert {e["key"] for e in performance_catalog() if not e["default_contributor"]} == {"performance.latency.ttft"}
 
 
 def test_every_prose_similarity_metric_is_offered_with_a_label_and_a_direction() -> None:
@@ -429,9 +426,7 @@ def _keys_a_run_stores(family: str) -> set[str]:
     )
 
     reference, prediction, dataset_refs, schema = _WELL_FORMED_ENTRY[family]
-    config = build_quality_config(
-        family, SimpleNamespace(default_output_schema=None), dataset_refs or [reference]
-    )
+    config = build_quality_config(family, SimpleNamespace(default_output_schema=None), dataset_refs or [reference])
     outcomes = run_quality(
         family=family,
         reference=reference,
@@ -535,9 +530,7 @@ def labels() -> dict[str, str]:
 @pytest.mark.parametrize(("key", "label"), sorted(LEGACY_METRIC_LABELS.items()))
 def test_legacy_labels_survive(labels, key, label):
     """A stored row must keep rendering its original label and unit."""
-    assert key in labels, (
-        f"{key!r} lost its label; stored runs would render it raw"
-    )
+    assert key in labels, f"{key!r} lost its label; stored runs would render it raw"
     assert labels[key] == label, (
         f"{key!r} label drifted from {label!r} to {labels[key]!r}; a stored row "
         "would render under a different name or lose its unit"
@@ -554,8 +547,7 @@ def test_no_label_carries_a_disambiguation_suffix(labels):
 def test_package_labels_are_pinned(labels, key, label):
     """Each package key rendered by the run detail panel keeps its label."""
     assert labels.get(key) == label, (
-        f"{key!r} is rendered by the metrics panel and must be labelled {label!r}, "
-        f"got {labels.get(key)!r}"
+        f"{key!r} is rendered by the metrics panel and must be labelled {label!r}, got {labels.get(key)!r}"
     )
 
 
@@ -563,10 +555,8 @@ def test_package_labels_are_pinned(labels, key, label):
 def test_currently_written_labels_are_pinned(labels, key, label):
     """A key the platform writes today must render as a name, not a raw key."""
     assert labels.get(key) == label, (
-        f"{key!r} is written by the metrics logger and must be labelled {label!r}, "
-        f"got {labels.get(key)!r}"
+        f"{key!r} is written by the metrics logger and must be labelled {label!r}, got {labels.get(key)!r}"
     )
-
 
 
 # ── One name per package metric ──
@@ -621,8 +611,13 @@ def test_a_metric_declared_two_ways_is_shown_on_an_entry_under_its_own_name(monk
 
     def metric(key: str, **entry) -> MetricMetadata:
         return MetricMetadata(
-            key=key, label=key, kind="quality", primary_measure="value",
-            direction=MetricDirection.higher_is_better, rollup=MetricRollup.mean, **entry,
+            key=key,
+            label=key,
+            kind="quality",
+            primary_measure="value",
+            direction=MetricDirection.higher_is_better,
+            rollup=MetricRollup.mean,
+            **entry,
         )
 
     _use_registry_of(
@@ -674,6 +669,7 @@ def test_every_family_text_the_server_serves_is_one_the_pages_translate():
         f"FAMILY_CATALOG_COPY in {FAMILIES_TS} misses the server's {sorted(served - listed)}; "
         "add them there and to the four catalogs"
     )
+
 
 # ── Units of performance metrics ──
 # The unit is read from the package metadata and carried by the catalogue and both
@@ -727,8 +723,13 @@ def test_a_key_declared_with_two_units_is_left_unformatted(fresh_units, monkeypa
 
     def meta(key: str, unit: MetricUnit) -> PerformanceMetadata:
         return PerformanceMetadata(
-            key=key, label=key, kind="count", primary_measure="value",
-            unit=unit, direction=MetricDirection.lower_is_better, rollup="mean",
+            key=key,
+            label=key,
+            kind="count",
+            primary_measure="value",
+            unit=unit,
+            direction=MetricDirection.lower_is_better,
+            rollup="mean",
         )
 
     performance_root = types.ModuleType("fake_performance_root")
@@ -739,9 +740,7 @@ def test_a_key_declared_with_two_units_is_left_unformatted(fresh_units, monkeypa
     performance_root._B2 = meta("performance.b", MetricUnit.tokens)
     quality_root = types.ModuleType("fake_quality_root")
     quality_root.__path__ = []  # type: ignore[attr-defined]
-    monkeypatch.setattr(
-        registry, "_collect", lambda: registry.build_registry(quality_root, performance_root)
-    )
+    monkeypatch.setattr(registry, "_collect", lambda: registry.build_registry(quality_root, performance_root))
     registry.reset_cache()
 
     assert units.performance_units() == {"performance.a": "milliseconds"}

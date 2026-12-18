@@ -98,7 +98,12 @@ def _admin():
 
 def _dataset():
     return SimpleNamespace(
-        id=uuid.uuid4(), name="Bench", is_company_managed=False, is_read_only=False, user_id=uuid.uuid4(), content_hash="h"
+        id=uuid.uuid4(),
+        name="Bench",
+        is_company_managed=False,
+        is_read_only=False,
+        user_id=uuid.uuid4(),
+        content_hash="h",
     )
 
 

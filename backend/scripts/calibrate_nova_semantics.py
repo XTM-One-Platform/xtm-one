@@ -28,9 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def separation(matching: list[float], non_matching: list[float]) -> float:
     """How often a matching text outscores a non-matching one (ROC AUC, 0.5 = chance)."""
-    wins = sum(
-        1.0 if m > n else 0.5 if m == n else 0.0 for m in matching for n in non_matching
-    )
+    wins = sum(1.0 if m > n else 0.5 if m == n else 0.0 for m in matching for n in non_matching)
     return wins / (len(matching) * len(non_matching))
 
 

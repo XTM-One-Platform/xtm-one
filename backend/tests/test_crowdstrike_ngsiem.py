@@ -303,9 +303,7 @@ async def test_search_that_outlives_its_timeout_is_stopped_and_marked_partial(mo
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await _call(
-        executor, "search_crowdstrike_ngsiem", query="*", timeout_seconds=12
-    )
+    result = await _call(executor, "search_crowdstrike_ngsiem", query="*", timeout_seconds=12)
 
     assert not result.is_error
     deletes = [c for c in recorder.calls if c["method"] == "delete"]
@@ -522,9 +520,7 @@ async def test_a_poll_that_outlasts_the_budget_keeps_the_last_snapshot(monkeypat
 
     executor, recorder = _build(monkeypatch, router)
     monkeypatch.setattr(ng, "fetch_file", _fetch)
-    result = await asyncio.wait_for(
-        _call(executor, "search_crowdstrike_ngsiem", query="*", timeout_seconds=10), 5
-    )
+    result = await asyncio.wait_for(_call(executor, "search_crowdstrike_ngsiem", query="*", timeout_seconds=10), 5)
 
     assert not result.is_error
     assert polls == 2
@@ -568,9 +564,7 @@ async def test_the_stop_call_is_bounded_and_accepts_a_gone_job(monkeypatch, cloc
     executor, _recorder = _build(monkeypatch, router)
     monkeypatch.setattr(ng, "safe_request", _safe_request)
     monkeypatch.setattr(ng, "_STOP_TIMEOUT", 0.2)
-    result = await asyncio.wait_for(
-        _call(executor, "search_crowdstrike_ngsiem", query="*", timeout_seconds=10), 5
-    )
+    result = await asyncio.wait_for(_call(executor, "search_crowdstrike_ngsiem", query="*", timeout_seconds=10), 5)
 
     assert not result.is_error
     assert "PARTIAL" in result.content
@@ -587,9 +581,7 @@ async def test_a_search_start_that_hangs_is_cut_at_the_deadline(monkeypatch):
     executor, _recorder = _build(monkeypatch, lambda m, u: {})
     monkeypatch.setattr(ng, "safe_request", _hang)
     monkeypatch.setattr(ng, "_MIN_SEARCH_TIMEOUT", 1)
-    result = await asyncio.wait_for(
-        _call(executor, "search_crowdstrike_ngsiem", query="*", timeout_seconds=1), 5
-    )
+    result = await asyncio.wait_for(_call(executor, "search_crowdstrike_ngsiem", query="*", timeout_seconds=1), 5)
 
     assert result.is_error
     assert result.content.startswith("Error: CrowdStrike Next-Gen SIEM did not accept the search within 1 s.")
@@ -695,9 +687,7 @@ async def test_list_correlation_rules_refuses_unknown_values(monkeypatch, argume
 
 @pytest.mark.asyncio
 async def test_set_rule_status_patches_a_list_of_updates(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"resources": [{"id": "r1", "status": "inactive"}]}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"resources": [{"id": "r1", "status": "inactive"}]})
     result = await _call(
         executor,
         "set_crowdstrike_ngsiem_correlation_rule_status",
@@ -720,9 +710,7 @@ async def test_set_rule_status_patches_a_list_of_updates(monkeypatch):
 @pytest.mark.asyncio
 async def test_set_rule_status_refuses_an_unknown_status(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await _call(
-        executor, "set_crowdstrike_ngsiem_correlation_rule_status", rule_id="r1", status="off"
-    )
+    result = await _call(executor, "set_crowdstrike_ngsiem_correlation_rule_status", rule_id="r1", status="off")
 
     assert result.is_error
     assert recorder.calls == []
@@ -730,12 +718,8 @@ async def test_set_rule_status_refuses_an_unknown_status(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_set_rule_status_reports_an_envelope_refusal(monkeypatch):
-    executor, _recorder = _build(
-        monkeypatch, lambda m, u: {"resources": [], "errors": [{"message": "rule locked"}]}
-    )
-    result = await _call(
-        executor, "set_crowdstrike_ngsiem_correlation_rule_status", rule_id="r1", status="active"
-    )
+    executor, _recorder = _build(monkeypatch, lambda m, u: {"resources": [], "errors": [{"message": "rule locked"}]})
+    result = await _call(executor, "set_crowdstrike_ngsiem_correlation_rule_status", rule_id="r1", status="active")
 
     assert result.is_error
     assert "rule locked" in result.content
@@ -763,9 +747,7 @@ async def test_list_detections_filters_on_the_ngsiem_product(monkeypatch):
         }
 
     executor, recorder = _build(monkeypatch, router)
-    result = await _call(
-        executor, "list_crowdstrike_ngsiem_detections", status="new", severity="Hi'gh"
-    )
+    result = await _call(executor, "list_crowdstrike_ngsiem_detections", status="new", severity="Hi'gh")
 
     assert not result.is_error
     query_call = recorder.calls[0]
@@ -808,9 +790,7 @@ async def test_list_detections_pages_with_the_offset_its_hint_names(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_list_lookup_files_passes_name_and_domain(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"resources": [{"filename": "bad_domains.csv"}]}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"resources": [{"filename": "bad_domains.csv"}]})
     result = await _call(
         executor,
         "list_crowdstrike_ngsiem_lookup_files",
@@ -832,9 +812,7 @@ async def test_list_lookup_files_passes_name_and_domain(monkeypatch):
 @pytest.mark.asyncio
 async def test_list_saved_queries_refuses_an_unknown_domain(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
-    result = await _call(
-        executor, "list_crowdstrike_ngsiem_saved_queries", search_domain="parsers-repository"
-    )
+    result = await _call(executor, "list_crowdstrike_ngsiem_saved_queries", search_domain="parsers-repository")
 
     assert result.content.startswith("Error: search_domain must be one of")
     assert recorder.calls == []
@@ -865,9 +843,7 @@ class _FileContext:
 @pytest.mark.asyncio
 async def test_upload_lookup_file_posts_the_file_of_the_run(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"resources": [], "errors": []})
-    executor.file_context = _FileContext(
-        {"f1": (b"domain\nevil.example\n", "iocs.csv", "text/csv")}
-    )
+    executor.file_context = _FileContext({"f1": (b"domain\nevil.example\n", "iocs.csv", "text/csv")})
     result = await _call(
         executor,
         "upload_crowdstrike_ngsiem_lookup_file",
@@ -879,9 +855,7 @@ async def test_upload_lookup_file_posts_the_file_of_the_run(monkeypatch):
     call = recorder.calls[0]
     assert call["method"] == "post"
     assert call["url"] == f"{_BASE}/humio/api/v1/repositories/search-all/files"
-    assert call["files"] == {
-        "file": ("opencti_iocs.csv", b"domain\nevil.example\n", "text/csv")
-    }
+    assert call["files"] == {"file": ("opencti_iocs.csv", b"domain\nevil.example\n", "text/csv")}
     assert "Uploaded lookup file 'opencti_iocs.csv' (20 bytes)" in result.content
 
 
@@ -914,9 +888,7 @@ async def test_upload_without_a_filename_checks_the_source_name(monkeypatch, sou
 async def test_upload_lookup_file_refuses_bad_names(monkeypatch, filename, message):
     executor, recorder = _build(monkeypatch, lambda m, u: {})
     executor.file_context = _FileContext({"f1": (b"x", "iocs.csv", "text/csv")})
-    result = await _call(
-        executor, "upload_crowdstrike_ngsiem_lookup_file", file_id="f1", filename=filename
-    )
+    result = await _call(executor, "upload_crowdstrike_ngsiem_lookup_file", file_id="f1", filename=filename)
 
     assert result.is_error
     assert result.content.startswith(message)
@@ -939,9 +911,7 @@ async def test_download_lookup_file_stores_it_as_a_file_of_the_run(monkeypatch):
 
     executor, _recorder = _build(monkeypatch, lambda m, u: {}, persist_file_fn=_persist)
     monkeypatch.setattr(ng, "fetch_file", _fake_fetch)
-    result = await _call(
-        executor, "download_crowdstrike_ngsiem_lookup_file", filename="asset list.csv"
-    )
+    result = await _call(executor, "download_crowdstrike_ngsiem_lookup_file", filename="asset list.csv")
 
     assert not result.is_error, result.content
     assert len(fetched) == 1

@@ -51,9 +51,7 @@ class TestEveryAttemptIsRecorded:
             client_for(lambda _r: rpc({"id": "t", "status": {"state": "completed"}})),
         )
         db, integration, calling = RecordingDb(), integration_row(), _calling()
-        await delegation.delegate(
-            db, integration, settings_row(), message="x", calling=calling
-        )
+        await delegation.delegate(db, integration, settings_row(), message="x", calling=calling)
         assert len(db.added) == 1
         row = db.added[0]
         # FR-042: the partner is recorded HERE, at submission, not inferred
@@ -86,9 +84,7 @@ class TestEveryAttemptIsRecorded:
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
         db = RecordingDb()
-        await delegation.delegate(
-            db, integration_row(), settings_row(), message="x", calling=_calling()
-        )
+        await delegation.delegate(db, integration_row(), settings_row(), message="x", calling=_calling())
         assert db.added[0].outcome == "unreachable"
         assert db.added[0].failure_kind == "transient"
 
@@ -163,9 +159,7 @@ class TestBookkeepingIsBestEffort:
         assert result.succeeded
 
     @pytest.mark.asyncio
-    async def test_no_calling_context_records_nothing_rather_than_guessing(
-        self, monkeypatch
-    ):
+    async def test_no_calling_context_records_nothing_rather_than_guessing(self, monkeypatch):
         # Attribution must never be invented. A delegation with no caller
         # recorded is a gap someone can see, where a guessed one is a lie
         # nobody can.

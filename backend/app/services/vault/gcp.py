@@ -56,7 +56,9 @@ class _BoundedRequest:
     def __init__(self, request: Any) -> None:
         self._request = request
 
-    def __call__(self, url: str, method: str = "GET", body: Any = None, headers: Any = None, timeout: Any = None, **kwargs: Any) -> Any:
+    def __call__(
+        self, url: str, method: str = "GET", body: Any = None, headers: Any = None, timeout: Any = None, **kwargs: Any
+    ) -> Any:
         bounded = min(timeout, REQUEST_TIMEOUT_SECONDS) if isinstance(timeout, int | float) else REQUEST_TIMEOUT_SECONDS
         return self._request(url, method=method, body=body, headers=headers, timeout=bounded, **kwargs)
 
@@ -69,7 +71,9 @@ class GoogleSecretManagerProvider(VaultProvider):
         self.project = config.get("PROJECT")
         if self.project and not _PROJECT_RE.fullmatch(self.project):
             raise VaultConfigError(f"{config.variable('PROJECT')} is a Google Cloud project id or number")
-        self.auth_method = (config.get("AUTH_METHOD") or "workload_identity").lower() if config.from_database else "workload_identity"
+        self.auth_method = (
+            (config.get("AUTH_METHOD") or "workload_identity").lower() if config.from_database else "workload_identity"
+        )
         if self.auth_method not in AUTH_METHODS:
             raise VaultConfigError(f"{config.variable('AUTH_METHOD')} is one of {', '.join(AUTH_METHODS)}")
         self._key_info: dict[str, Any] | None = None
@@ -128,7 +132,9 @@ class GoogleSecretManagerProvider(VaultProvider):
                         self._key_info, scopes=list(_SCOPES)
                     )
                 except (ValueError, KeyError) as exc:
-                    raise VaultReadError("misconfigured", f"the service account key is not usable: {type(exc).__name__}") from None
+                    raise VaultReadError(
+                        "misconfigured", f"the service account key is not usable: {type(exc).__name__}"
+                    ) from None
             if self._credentials is None:
                 self._credentials, self._ambient_project = google.auth.default(scopes=list(_SCOPES))
             if not self._credentials.valid:
@@ -225,14 +231,23 @@ def _service_account_info(config: VaultProviderConfig) -> dict[str, Any]:
     """The stored service account key, checked when the provider is saved: the JSON Google gives, of a service account."""
     raw = config.secret("SERVICE_ACCOUNT_KEY")
     if not raw:
-        raise VaultConfigError(f"{config.variable('SERVICE_ACCOUNT_KEY')} is required with the service_account_key auth method")
+        raise VaultConfigError(
+            f"{config.variable('SERVICE_ACCOUNT_KEY')} is required with the service_account_key auth method"
+        )
     try:
         info = json.loads(raw)
     except ValueError:
         raise VaultConfigError(f"{config.variable('SERVICE_ACCOUNT_KEY')} is not a JSON key file") from None
-    if not isinstance(info, dict) or info.get("type") != "service_account" or not info.get("private_key") or not info.get("client_email"):
+    if (
+        not isinstance(info, dict)
+        or info.get("type") != "service_account"
+        or not info.get("private_key")
+        or not info.get("client_email")
+    ):
         raise VaultConfigError(f"{config.variable('SERVICE_ACCOUNT_KEY')} is not the JSON key of a service account")
     project = info.get("project_id")
     if project is not None and not (isinstance(project, str) and _PROJECT_RE.fullmatch(project)):
-        raise VaultConfigError(f"the project_id of {config.variable('SERVICE_ACCOUNT_KEY')} is not a Google Cloud project id")
+        raise VaultConfigError(
+            f"the project_id of {config.variable('SERVICE_ACCOUNT_KEY')} is not a Google Cloud project id"
+        )
     return {**info, "token_uri": TOKEN_URI}

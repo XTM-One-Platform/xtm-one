@@ -122,7 +122,11 @@ class FramePrices:
 
     def counts(self, a: int, b: int) -> dict[str, int]:
         low, high = self._at(a), self._at(b)
-        return {kind: sums[high] - sums[low] for kind, sums in self._sums.items()} if high > low else dict.fromkeys(FRAME_KINDS, 0)
+        return (
+            {kind: sums[high] - sums[low] for kind, sums in self._sums.items()}
+            if high > low
+            else dict.fromkeys(FRAME_KINDS, 0)
+        )
 
     def cost(self, a: int, b: int, costs: FrameCosts) -> float:
         low, high = self._at(a), self._at(b)
@@ -367,7 +371,11 @@ def simulate(work: PageWork) -> list[float]:
     heap: list[tuple[float, int, int]] = []
 
     def start(page: int, now: float, piece: Piece, *, opened: bool) -> None:
-        setup = 0.0 if opened else work.costs.segment + work.cost(piece.first - work.preroll(page, piece.first), piece.first)
+        setup = (
+            0.0
+            if opened
+            else work.costs.segment + work.cost(piece.first - work.preroll(page, piece.first), piece.first)
+        )
         began[page] = (now + setup, piece.next)
         version[page] += 1
         heapq.heappush(heap, (now + setup + work.cost(piece.next, piece.end), version[page], page))

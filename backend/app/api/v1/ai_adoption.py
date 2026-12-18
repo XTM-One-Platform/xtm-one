@@ -101,9 +101,7 @@ async def get_ai_adoption_overview(
     prev_start = start - timedelta(days=days)
     group_user_ids = await _group_user_ids(db, group_id)
 
-    total_users = (
-        await db.execute(select(func.count(User.id)).where(User.is_active.is_(True)))
-    ).scalar() or 0
+    total_users = (await db.execute(select(func.count(User.id)).where(User.is_active.is_(True)))).scalar() or 0
     total_metrics = (
         await db.execute(
             _platform_metrics(func.count(AiAdoptionMetric.id), user_ids=group_user_ids).where(

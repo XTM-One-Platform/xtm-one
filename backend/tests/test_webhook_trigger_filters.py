@@ -136,7 +136,9 @@ def test_the_snapshot_matcher_carries_the_filter():
     assert matcher is not None and matcher.payload_filter == _FILTER
     # Still hashable: the dict is left out of the hash.
     hash(matcher)
-    webhook = _assignment_matcher("github", uuid.uuid4(), uuid.uuid4(), "webhook", {"path": "github", "filter": _FILTER})
+    webhook = _assignment_matcher(
+        "github", uuid.uuid4(), uuid.uuid4(), "webhook", {"path": "github", "filter": _FILTER}
+    )
     assert webhook is not None and webhook.payload_filter is None
 
 

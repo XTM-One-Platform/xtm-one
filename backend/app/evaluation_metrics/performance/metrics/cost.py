@@ -75,9 +75,7 @@ def _priced_buckets(
             continue
         price = getattr(prices, price_attr)
         if price is None:
-            raise ConfigurationError(
-                f"PriceTable is missing a price for the captured bucket {bucket_name!r}"
-            )
+            raise ConfigurationError(f"PriceTable is missing a price for the captured bucket {bucket_name!r}")
         total += Decimal(count) * price
         applied_prices[bucket_name] = format(price, "f")
         applied_counts[bucket_name] = count

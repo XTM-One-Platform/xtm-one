@@ -333,7 +333,9 @@ def _call(call_id: str, name: str, arguments: dict) -> ChatResponse:
     )
 
 
-async def _run(first_responses: list[Any], script: list[ChatResponse], monkeypatch) -> tuple[list[int], list[dict], _ScriptedLLM]:
+async def _run(
+    first_responses: list[Any], script: list[ChatResponse], monkeypatch
+) -> tuple[list[int], list[dict], _ScriptedLLM]:
     """``read_project`` calls ``gh_graphql``; its responses are served in order."""
     responses = list(first_responses)
     executed: list[int] = []

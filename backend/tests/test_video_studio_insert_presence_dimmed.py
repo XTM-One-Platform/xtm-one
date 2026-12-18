@@ -72,7 +72,9 @@ def _probe(scenes: tuple, wall=booth) -> dict[str, tuple[list[int], list[int]]]:
                 continue
             read.append(frame)
             corners = insert_checks._quad_on_frame(spot[:4], payload, {}, (W, H))
-            seen = insert_checks._luma(screen_insert.rectified(np.ascontiguousarray(encoded[frame]), corners, (180, 134), rim=0.0))
+            seen = insert_checks._luma(
+                screen_insert.rectified(np.ascontiguousarray(encoded[frame]), corners, (180, 134), rim=0.0)
+            )
             inset = np.zeros(seen.shape, dtype=bool)
             inset[8:-8, 11:-11] = True
             if insert_checks.detail_variance(seen, inset) < insert_checks.FLAT_VAR_MIN:
@@ -84,7 +86,9 @@ def _probe(scenes: tuple, wall=booth) -> dict[str, tuple[list[int], list[int]]]:
 def _facts(render_: PresenceRender, gate: insert_checks.PresenceGate, key: str) -> list[str]:
     placed = insert_checks.placed_inserts(render_.document, render_.inserts)
     result = gate.result()
-    report = next(r for r in insert_checks.reports(render_.audits, placed, fps=FPS, presence=result.by_key) if r["key"] == key)
+    report = next(
+        r for r in insert_checks.reports(render_.audits, placed, fps=FPS, presence=result.by_key) if r["key"] == key
+    )
     return [m.line() for m in insert_checks.classify(report)]
 
 
@@ -164,7 +168,11 @@ def test_a_fade_black_into_an_insert_scene_passes():
     # A fade_black only dims its layers: unblended, each quad is read as its scene paints it. The frames its
     # quad read under the floor on show under 65% of it: faint, never judged.
     for key in (key_of("a"), key_of("b")):
-        assert result.by_key[key]["missing"] == 0 and result.by_key[key]["blended"] >= 1 and "dimmed" not in result.by_key[key]
+        assert (
+            result.by_key[key]["missing"] == 0
+            and result.by_key[key]["blended"] >= 1
+            and "dimmed" not in result.by_key[key]
+        )
     assert result.by_key[key_of("b")]["faint"] >= 1
 
 
@@ -228,7 +236,9 @@ def test_the_same_dark_dashboard_absent_on_its_join_is_missing():
     # Its first frames judged inside the crossfade: shown enough of it, its scene's own. On a wall the
     # encoder leaves textured: the screen alone flat is the insert missing.
     judged = [
-        n for n in placed[key].whole_frames() if placed[key].blend_at(n) is not None and placed[key].owns_frame(n, gate._placed[key])
+        n
+        for n in placed[key].whole_frames()
+        if placed[key].blend_at(n) is not None and placed[key].owns_frame(n, gate._placed[key])
     ]
     removed = set(judged[:3])
     assert len(removed) == 3
@@ -269,7 +279,9 @@ def test_on_a_wall_the_blur_leaves_textured_the_quad_is_present_when_its_detail_
 
 def test_on_a_textured_wall_the_screen_alone_flat_inside_the_blur_is_missing():
     key = key_of("b")
-    render_ = PresenceRender(clip_document(list(BLUR)), wall=tiled_booth, removed=set(_probe(BLUR, tiled_booth)[key][0][:5]))
+    render_ = PresenceRender(
+        clip_document(list(BLUR)), wall=tiled_booth, removed=set(_probe(BLUR, tiled_booth)[key][0][:5])
+    )
     result = render_.gate().result()
     (finding, _proof), *_ = [hit for hit in result.findings if hit[0].data["insert"] == key]
     assert finding.kind == INSERT_MISSING and finding.data["why"] == "flat" and finding.data["frames"] == 5
@@ -292,7 +304,11 @@ def test_the_windows_a_transition_or_a_fade_dims_its_scene_on():
     # (to 2.2 s) is no longer painted, whatever is left of the blur's 0.55 s.
     first, end = math.ceil(1.7 * FPS), math.ceil(2.2 * FPS)
     assert document["frames"] == 77
-    assert insert_checks.blend_windows(document, 1) == ((first, end, "blur in"), (0, 12, "video fade in"), (67, 77, "video fade out"))
+    assert insert_checks.blend_windows(document, 1) == (
+        (first, end, "blur in"),
+        (0, 12, "video fade in"),
+        (67, 77, "video fade out"),
+    )
     assert insert_checks.blend_windows(document, 0)[0] == (first, end, "blur out")
     cut = clip_document([("a", 0.0, 2.2, 2.0, "cut", 0.0), ("b", 2.2, 4.2, 2.0, "cut", 0.0)])
     assert insert_checks.blend_windows(cut, 1) == ()
@@ -313,7 +329,13 @@ def _missing(span: list[float], *, insert: str = "insert/b.0", scene: str = "b")
         scene,
         f"insert missing at t=0:02.00: Scene b: its screen insert 0 - its quad is one flat colour - {fix}",
         FAIL,
-        {"insert": insert, "frame": 48, "span": span, "gate": "presence", "action": insert_checks.action(insert_checks.NOTHING, fix)},
+        {
+            "insert": insert,
+            "frame": 48,
+            "span": span,
+            "gate": "presence",
+            "action": insert_checks.action(insert_checks.NOTHING, fix),
+        },
         fix=fix,
     )
 
@@ -340,17 +362,26 @@ def test_a_finding_nothing_in_the_spec_causes_is_the_harness_s_said_once_with_it
     assert "Platform (said once, for the administrator; no finding):" in answer.text()
     # Kept on the scene's drawing, which the next drawing of the same digest reads.
     previews = render_checks.record_seen({}, {"b": "digest-b"}, "render-1", checks=stored)
-    assert previews["b"]["drawings"][0]["unexplained"] == [{"kind": INSERT_MISSING, "insert": "insert/b.0", "span": [2.0, 2.167]}]
+    assert previews["b"]["drawings"][0]["unexplained"] == [
+        {"kind": INSERT_MISSING, "insert": "insert/b.0", "span": [2.0, 2.167]}
+    ]
     assert previews["b"]["drawings"][0]["passed"] is True
     assert render_checks.Checks.from_dict(stored).harness[0].data["said"] is True
 
 
 def test_the_same_frames_again_on_the_same_digest_are_never_said_again_nor_a_block():
     _kept, first = render_checks.harness_defects([_missing([2.0, 2.167])], {})
-    previews = render_checks.record_seen({}, {"b": "digest-b"}, "render-1", checks=render_checks.Checks(harness=first).as_dict())
+    previews = render_checks.record_seen(
+        {}, {"b": "digest-b"}, "render-1", checks=render_checks.Checks(harness=first).as_dict()
+    )
     before = render_checks.unexplained_before(previews, {"b": "digest-b"})
     kept, (again,) = render_checks.harness_defects([_missing([2.042, 2.167])], before)
-    assert kept == [] and again.severity == FAIL and again.data["said"] is False and again.data["repeated_from"] == "render-1"
+    assert (
+        kept == []
+        and again.severity == FAIL
+        and again.data["said"] is False
+        and again.data["repeated_from"] == "render-1"
+    )
     answer = render_answer.of_checks(render_checks.Checks(harness=[again]).as_dict())
     assert answer.findings == [] and answer.infra_once == []
     assert [fact["what"] for fact in answer.facts] == [
@@ -358,7 +389,9 @@ def test_the_same_frames_again_on_the_same_digest_are_never_said_again_nor_a_blo
     ]
     # Other frames, another insert or another digest: said, as the first time.
     assert render_checks.harness_defects([_missing([3.0, 3.1])], before)[1][0].data["said"] is True
-    assert render_checks.harness_defects([_missing([2.0, 2.167], insert="insert/b.1")], before)[1][0].data["said"] is True
+    assert (
+        render_checks.harness_defects([_missing([2.0, 2.167], insert="insert/b.1")], before)[1][0].data["said"] is True
+    )
     assert render_checks.unexplained_before(previews, {"b": "digest-b2"}) == {}
 
 

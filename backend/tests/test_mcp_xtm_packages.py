@@ -141,9 +141,7 @@ def test_unknown_format_is_rejected():
 def test_agent_plugin_manifest_uses_only_permitted_fields():
     archive = _build("agent-plugin")
     manifest = json.loads(archive.read(f"{PLUGIN_NAME}/plugin.json"))
-    assert set(manifest) <= _AGENT_PLUGIN_FIELDS, (
-        f"unknown top-level fields: {set(manifest) - _AGENT_PLUGIN_FIELDS}"
-    )
+    assert set(manifest) <= _AGENT_PLUGIN_FIELDS, f"unknown top-level fields: {set(manifest) - _AGENT_PLUGIN_FIELDS}"
     assert manifest["$schema"].endswith("/1.0.0/plugin.schema.json")
     assert manifest["name"] == PLUGIN_NAME
 
@@ -241,9 +239,7 @@ def test_the_branding_name_reaches_the_package():
 
 def test_the_tool_reference_is_generated_from_the_callers_tools():
     archive = _build("agent-plugin")
-    reference = archive.read(
-        f"{PLUGIN_NAME}/skills/{SKILL_NAME}/references/tool-reference.md"
-    ).decode("utf-8")
+    reference = archive.read(f"{PLUGIN_NAME}/skills/{SKILL_NAME}/references/tool-reference.md").decode("utf-8")
     for tool in _tools():
         assert f"`{tool.name}`" in reference
     # Grouped, not one flat list — and grouped by meaning, so a trace tool does
@@ -627,9 +623,7 @@ def test_a_bridge_package_points_at_its_own_endpoint(target_key, display):
     server = mcp["mcpServers"][target.server_key]
     assert server["url"].endswith(f"/mcp/{target_key}")
 
-    manifest = json.loads(
-        archive.read(f"{target.plugin_name}/.claude-plugin/plugin.json")
-    )
+    manifest = json.loads(archive.read(f"{target.plugin_name}/.claude-plugin/plugin.json"))
     # The product is named, and the brand is named as the bridge — a user with
     # four packages installed must be able to tell them apart.
     assert display in manifest["displayName"]
@@ -667,9 +661,7 @@ def test_a_bridge_package_can_embed_a_key_too():
     mcp = json.loads(archive.read(f"{target.plugin_name}/.mcp.json"))
     header = mcp["mcpServers"][target.server_key]["headers"]["Authorization"]
     assert header == f"Bearer {KEY}"
-    manifest = json.loads(
-        archive.read(f"{target.plugin_name}/.claude-plugin/plugin.json")
-    )
+    manifest = json.loads(archive.read(f"{target.plugin_name}/.claude-plugin/plugin.json"))
     assert "userConfig" not in manifest
 
 

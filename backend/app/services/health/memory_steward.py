@@ -226,8 +226,7 @@ async def _ask_model(
     from app.llm.router import get_llm_for_user
 
     lines = "\n".join(
-        f"[{n}] {' '.join(c.content.split())[:_MAX_ENTRY_CHARS_TO_MODEL]}"
-        for n, c in enumerate(candidates, start=1)
+        f"[{n}] {' '.join(c.content.split())[:_MAX_ENTRY_CHARS_TO_MODEL]}" for n, c in enumerate(candidates, start=1)
     )
     content = wrap_untrusted(lines, "memory entries")
     # What the call may spend, set aside on the cycle before it starts: the
@@ -260,9 +259,7 @@ async def _ask_model(
         await deps.release_model_call(db, reservation)
         await db.commit()
         return Verdict()
-    await deps.book_usage(
-        db, getattr(response, "usage", None), model=model, cycle_id=cycle_id, reservation=reservation
-    )
+    await deps.book_usage(db, getattr(response, "usage", None), model=model, cycle_id=cycle_id, reservation=reservation)
     # The spend is a fact whatever the rest of the pass does, and the ledger
     # rows it locked are freed before the writes and their embeddings.
     await db.commit()
@@ -478,9 +475,7 @@ async def list_eligible_lanes(
         AgentMemoryEntry.agent_id.in_(readable_agents),
         AgentMemoryEntry.memory_type.in_(CANDIDATE_TYPES),
         AgentMemoryEntry.superseded_at.is_(None),
-        or_(AgentMemoryEntry.user_id.is_(None), AgentMemoryEntry.user_id.notin_(opted_out))
-        if opted_out
-        else true(),
+        or_(AgentMemoryEntry.user_id.is_(None), AgentMemoryEntry.user_id.notin_(opted_out)) if opted_out else true(),
     )
     if agent_id is not None:
         query = query.where(AgentMemoryEntry.agent_id == agent_id)
@@ -493,18 +488,27 @@ async def list_eligible_lanes(
     for lane in await _lanes_with_summaries(db, agent_id=agent_id):
         if lane.agent_id in readable_agents and lane.user_id not in opted_out:
             counts.setdefault(lane, 0)
-    checked = {
-        key: at
-        for key, at in (
-            await db.execute(
-                select(MemoryLaneCheckpoint.lane_key, MemoryLaneCheckpoint.checked_at).where(
-                    MemoryLaneCheckpoint.lane_key.in_([lane.key for lane in counts])
+    checked = (
+        {
+            key: at
+            for key, at in (
+                await db.execute(
+                    select(MemoryLaneCheckpoint.lane_key, MemoryLaneCheckpoint.checked_at).where(
+                        MemoryLaneCheckpoint.lane_key.in_([lane.key for lane in counts])
+                    )
                 )
-            )
-        ).all()
-    } if counts else {}
+            ).all()
+        }
+        if counts
+        else {}
+    )
     ordered = sorted(
-        counts, key=lambda lane: (checked.get(lane.key) is not None, checked.get(lane.key) or datetime.min.replace(tzinfo=UTC), lane.key)
+        counts,
+        key=lambda lane: (
+            checked.get(lane.key) is not None,
+            checked.get(lane.key) or datetime.min.replace(tzinfo=UTC),
+            lane.key,
+        ),
     )
     lanes: list[LaneSummary] = []
     for lane in ordered:
@@ -541,13 +545,7 @@ async def _lanes_with_summaries(db: AsyncSession, *, agent_id: uuid.UUID | None)
             continue
     if not found:
         return set()
-    agents = set(
-        (await db.execute(select(Agent.id).where(Agent.id.in_({a for a, _ in found})))).scalars().all()
-    )
+    agents = set((await db.execute(select(Agent.id).where(Agent.id.in_({a for a, _ in found})))).scalars().all())
     users = {u for _, u in found if u is not None}
-    known_users = (
-        set((await db.execute(select(User.id).where(User.id.in_(users)))).scalars().all()) if users else set()
-    )
-    return {
-        Lane(a, u) for a, u in found if a in agents and (u is None or u in known_users)
-    }
+    known_users = set((await db.execute(select(User.id).where(User.id.in_(users)))).scalars().all()) if users else set()
+    return {Lane(a, u) for a, u in found if a in agents and (u is None or u in known_users)}

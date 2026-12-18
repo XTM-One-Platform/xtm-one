@@ -124,9 +124,7 @@ class SplunkIntegration(BaseIntegration):
             }
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build Splunk tools from a ``base_url||username||token`` compound token."""
     base_url, username, secret = parse_compound_token(token, 3, greedy_last=True)
     base_url = splunk_api_base(base_url)

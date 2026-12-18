@@ -111,7 +111,7 @@ export function useBuiltinTools(): BuiltinToolCatalog {
   const userId = user?.id;
 
   return useMemo(() => {
-    const gateOpen: Record<BuiltinToolGate, boolean> = {
+    const gateOpen: Record<Exclude<BuiltinToolGate, "ctem">, boolean> = {
       code_interpreter: codeInterpreterEnabled,
       runners: runnersEnabled,
       flow_builder: flowBuilderEnabled,
@@ -129,7 +129,9 @@ export function useBuiltinTools(): BuiltinToolCatalog {
       detail: group.detail ? t_i18n(group.detail, { name: platformName }) : t_i18n(group.tagline),
       tag: t_i18n(group.category),
       icon: builtinToolIcon(group.icon),
-      available: group.gate === null || gateOpen[group.gate],
+      // The CTEM loop has no client switch: the server withholds its groups in
+      // the Copilot modes (#6123), so the group's own `offered` decides.
+      available: group.gate === null || (group.gate === "ctem" ? group.offered !== false : gateOpen[group.gate]),
       agentOnly: group.agent_keyed,
       assistantAdminOnly: group.admin_only,
       bindLocked: !!group.bind_admin_only && !isAdmin,

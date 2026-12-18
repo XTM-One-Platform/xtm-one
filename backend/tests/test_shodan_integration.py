@@ -39,9 +39,7 @@ def _handlers(token: str = _TOKEN) -> dict:
     return executor._handlers
 
 
-def _patch(
-    monkeypatch, payload, status_code: int = 200, *, raw_text: str | None = None
-) -> dict:
+def _patch(monkeypatch, payload, status_code: int = 200, *, raw_text: str | None = None) -> dict:
     """Patch shodan.safe_request to capture the call and return a fake response."""
     captured: dict = {}
 
@@ -150,9 +148,7 @@ async def test_get_host_info_summarises_ports_and_vulns(monkeypatch):
             "ports": [53, 443],
             "hostnames": ["dns.google"],
             "vulns": {"CVE-2021-1234": {}},
-            "data": [
-                {"port": 443, "transport": "tcp", "product": "nginx", "data": "HTTP/1.1 200"}
-            ],
+            "data": [{"port": 443, "transport": "tcp", "product": "nginx", "data": "HTTP/1.1 200"}],
         },
     )
     handler = _handlers()["get_shodan_host_info"]
@@ -214,7 +210,9 @@ async def test_search_hosts_normalizes_page_in_request_and_output(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_scans_normalizes_page_in_output(monkeypatch):
-    captured = _patch(monkeypatch, {"total": 1, "matches": [{"id": "s1", "status": "DONE", "size": 1, "created": "now"}]})
+    captured = _patch(
+        monkeypatch, {"total": 1, "matches": [{"id": "s1", "status": "DONE", "size": 1, "created": "now"}]}
+    )
     handler = _handlers()["list_shodan_scans"]
     result = await handler(page=-3)
     assert captured["params"]["page"] == 1
@@ -437,9 +435,7 @@ async def test_manage_alert_trigger_add_notifier_without_trigger(monkeypatch):
 async def test_manage_notifier_create_parses_json_args(monkeypatch):
     captured = _patch(monkeypatch, {"id": "NID", "success": True})
     handler = _handlers()["manage_shodan_notifier"]
-    result = await handler(
-        action="create", provider="email", args='{"to": "me@example.com"}'
-    )
+    result = await handler(action="create", provider="email", args='{"to": "me@example.com"}')
     assert captured["method"] == "post"
     assert captured["data"]["provider"] == "email"
     assert captured["data"]["to"] == "me@example.com"

@@ -68,9 +68,7 @@ def test_validate_cron_expression_error_message_has_single_prefix():
         # Single prefix only — exactly one occurrence of the canonical
         # leading phrase. A double-prefix regression would push the count
         # to >= 2.
-        assert msg.count("Invalid cron expression") == 1, (
-            f"Helper message must carry exactly one prefix; got {msg!r}"
-        )
+        assert msg.count("Invalid cron expression") == 1, f"Helper message must carry exactly one prefix; got {msg!r}"
         # Sanity: the offending value is echoed so the error is actionable.
         assert "'*/15 * * 1'" in msg
     else:
@@ -117,6 +115,7 @@ def test_agent_import_non_dict_trigger_config_rejection_logic():
     ``test_settings_update_image_model_uses_canonical_remap`` so it stays
     DB-free.
     """
+
     # Mirrors the exact branch from the route handler. The earlier
     # ``raw or {}`` shortcut had a subtle bug: it coerced *falsy*
     # non-dict JSON values (``[]``, ``""``, ``0``, ``False``) to
@@ -178,6 +177,7 @@ def test_agent_template_load_coerces_non_dict_trigger_config():
     drops the ``isinstance`` guard (and re-introduces the original
     silent-persistence path) fails loudly.
     """
+
     def _coerce(raw: object) -> dict:
         return raw if isinstance(raw, dict) else {}
 
@@ -244,9 +244,7 @@ async def test_autonomous_flags_invalid_assignment_cron_as_failed_run():
     db = MagicMock()
     db.commit = AsyncMock()
     cron_expr = "*/15 * * 1"
-    cron_err = ValueError(
-        "Exactly 5, 6 or 7 columns has to be specified for iterator expression."
-    )
+    cron_err = ValueError("Exactly 5, 6 or 7 columns has to be specified for iterator expression.")
 
     await autonomous._flag_assignment_cron_misconfiguration(
         db=db,
@@ -460,9 +458,7 @@ async def test_autonomous_scheduler_flags_empty_string_cron():
     agent.is_builtin = False  # user assignment - not exempt from cron disable
 
     db = MagicMock()
-    db.execute = AsyncMock(
-        side_effect=[_scalar_result([assignment]), _scalar_result([agent])]
-    )
+    db.execute = AsyncMock(side_effect=[_scalar_result([assignment]), _scalar_result([agent])])
     db.commit = AsyncMock()
 
     snapshot = set(autonomous._cron_warned_once)
@@ -506,9 +502,7 @@ async def test_autonomous_scheduler_skips_absent_cron_silently():
     agent.is_builtin = False  # user assignment - not exempt from cron disable
 
     db = MagicMock()
-    db.execute = AsyncMock(
-        side_effect=[_scalar_result([assignment]), _scalar_result([agent])]
-    )
+    db.execute = AsyncMock(side_effect=[_scalar_result([assignment]), _scalar_result([agent])])
     db.commit = AsyncMock()
 
     snapshot = set(autonomous._cron_warned_once)
@@ -689,21 +683,17 @@ async def test_teams_send_message_accepts_202_without_error_log(
 
     caplog.set_level(logging.ERROR, logger="app.channels.teams")
 
-    with patch.object(
-        teams.httpx, "AsyncClient", lambda *a, **kw: _StubAsyncClient(_TeamsStubResponse(202))
-    ):
-        result = await channel.send_message(
-            teams.OutboundMessage(text="hi", metadata={})
-        )
+    with patch.object(teams.httpx, "AsyncClient", lambda *a, **kw: _StubAsyncClient(_TeamsStubResponse(202))):
+        result = await channel.send_message(teams.OutboundMessage(text="hi", metadata={}))
 
     # 202 is a SUCCESS (queued for async delivery — the norm for private/
     # shared channels routed via Graph): the result must be non-None so
     # callers gated on ``is not None`` (private-channel monitoring setup,
     # thread TTL refresh) still run.
     assert result == ""
-    assert not any(
-        "Teams send_message failed" in rec.message for rec in caplog.records
-    ), "HTTP 202 must NOT produce an ERROR log"
+    assert not any("Teams send_message failed" in rec.message for rec in caplog.records), (
+        "HTTP 202 must NOT produce an ERROR log"
+    )
 
 
 @pytest.mark.asyncio
@@ -721,17 +711,13 @@ async def test_teams_send_message_still_errors_on_5xx(
 
     caplog.set_level(logging.ERROR, logger="app.channels.teams")
 
-    with patch.object(
-        teams.httpx, "AsyncClient", lambda *a, **kw: _StubAsyncClient(_TeamsStubResponse(500))
-    ):
-        result = await channel.send_message(
-            teams.OutboundMessage(text="hi", metadata={})
-        )
+    with patch.object(teams.httpx, "AsyncClient", lambda *a, **kw: _StubAsyncClient(_TeamsStubResponse(500))):
+        result = await channel.send_message(teams.OutboundMessage(text="hi", metadata={}))
 
     assert result is None
-    assert any(
-        "Teams send_message failed" in rec.message for rec in caplog.records
-    ), "Real failures must still produce an ERROR log"
+    assert any("Teams send_message failed" in rec.message for rec in caplog.records), (
+        "Real failures must still produce an ERROR log"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -758,9 +744,7 @@ def _build_openai_provider_with_mock_images() -> tuple[Any, Any]:
     # ``base64.b64decode`` returns something non-empty without raising.
     fake_response.data = [
         MagicMock(
-            b64_json=(
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII="
-            )
+            b64_json=("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=")
         )
     ]
     mock_generate = AsyncMock(return_value=fake_response)

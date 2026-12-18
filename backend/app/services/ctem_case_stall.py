@@ -24,6 +24,9 @@ Rules here, no model call, run by the scheduled case sweep
   legacy loop prefix) is armed and due on or before the case's ``sla_due_at``
   (any due time on a case with no SLA). A reminder due after the SLA defers the
   case past its breach: it waits on nobody and every stall branch may raise it (#5873).
+  The raise names that reminder and the SLA, and it happens once per reminder due time
+  and SLA (#6092): the ``stalled`` event records both, so the next window leaves the
+  case alone until the reminder is re-armed, the SLA moves or the reminder comes due.
 - A ``validating`` case with no open re-test item (``ctem:<fleet>:retest:CASE_ID``)
   that waits on neither is stalled whatever its activity, once per window (#4802),
   after a grace of one window in ``validating`` (#4853): a lost re-test item never
@@ -55,7 +58,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, String, and_, cast, exists, func, literal, or_, select
+from sqlalchemy import BigInteger, ColumnElement, String, and_, cast, exists, extract, func, literal, or_, select
 from sqlalchemy import case as sql_case
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
@@ -100,6 +103,9 @@ TIME = "time"
 NEXT_CHECK_ACTION_MAX = 200
 #: The payload fields a reminder names its deferred step in, first found wins (#4309).
 NEXT_CHECK_ACTION_FIELDS: tuple[str, ...] = ("action", "note", "reason")
+
+#: The lead of the ``from_value`` a ``stalled`` event records for a reminder armed past the SLA (#6092).
+LATE_REMINDER_MARKER = "late reminder"
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +183,23 @@ def next_check_of(
         except ValueError:
             after = False
     return {"kind": TIME, "due_at": due, "action": reminder_action(payload, clean), "after_sla": after}
+
+
+def _epoch(value: datetime) -> int:
+    return int((value if value.tzinfo else value.replace(tzinfo=UTC)).timestamp())
+
+
+def late_reminder_marker(due_at: datetime, sla_due_at: datetime) -> str:
+    """The ``from_value`` of a ``stalled`` event raised over a reminder due after the SLA (#6092).
+
+    The reminder's due time and the SLA in epoch seconds: the same pair on a later window means
+    nothing changed, so the case is not raised again (:func:`_late_reminder_raised`, its SQL twin).
+    """
+    return f"{LATE_REMINDER_MARKER} {_epoch(due_at)} sla {_epoch(sla_due_at)}"
+
+
+def _epoch_text(column: Any) -> ColumnElement[str]:
+    return cast(cast(func.floor(extract("epoch", column)), BigInteger), String)
 
 
 async def armed_reminders(db: AsyncSession, case_ids: Iterable[object]) -> dict[str, tuple[datetime, dict[str, Any]]]:
@@ -333,6 +356,35 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
         or_(CtemCase.sla_due_at.is_(None), PlatformTimer.due_at <= CtemCase.sla_due_at),
     )
     return or_(gated, hunt_card, reminded, _cancel_holds(case_id_text))
+
+
+def _late_reminder_raised(case_id_text: ColumnElement[str], now: datetime) -> ColumnElement[bool]:
+    """SQL: a ``stalled`` event already names an armed loop reminder of the case still due after its SLA (#6092).
+
+    The marker of :func:`late_reminder_marker` built in SQL from the timer's due time and the case's SLA:
+    a re-armed reminder, a moved SLA or a reminder come due no longer matches, so the case is raised again.
+    """
+    from app.models.platform_timer import TIMER_ARMED, PlatformTimer
+
+    marker = (
+        literal(f"{LATE_REMINDER_MARKER} ", String)
+        + _epoch_text(PlatformTimer.due_at)
+        + literal(" sla ", String)
+        + _epoch_text(CtemCase.sla_due_at)
+    )
+    raised = exists().where(
+        CtemCaseEvent.case_id == CtemCase.id,
+        CtemCaseEvent.kind == STALLED,
+        CtemCaseEvent.from_value == marker,
+    )
+    return exists().where(
+        PlatformTimer.state == TIMER_ARMED,
+        or_(*(PlatformTimer.correlation_key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES)),
+        CtemCase.sla_due_at.is_not(None),
+        PlatformTimer.due_at > CtemCase.sla_due_at,
+        PlatformTimer.due_at > now,
+        raised,
+    )
 
 
 def _retest_open(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
@@ -574,6 +626,8 @@ async def sweep_stalled(
                     ~_waits_on_someone(case_id_text),
                     # A loop run (or its background task) still working the case is no stall (#4885).
                     ~_in_flight(case_id_text, cutoff),
+                    # Raised once already over the same reminder past the same SLA: no new fact (#6092).
+                    ~_late_reminder_raised(case_id_text, now),
                 )
                 .order_by(CtemCase.updated_at.asc())
                 .limit(STALL_BATCH)
@@ -582,16 +636,33 @@ async def sweep_stalled(
         .scalars()
         .all()
     )
+    # The reminders armed past the SLA of the cases raised (#6092): the reason names them, the event records them.
+    timed = [case.id for case in candidates if getattr(case, "sla_due_at", None) is not None]
+    reminders: dict[str, tuple[datetime, dict[str, Any]]] = {}
+    if timed:
+        try:
+            reminders = await armed_reminders(db, timed)
+        except Exception:
+            # A failed read raises the cases as before, with the reason that names no reminder.
+            logger.warning("CTEM case loop reminders unreadable; stalled cases raised without them", exc_info=True)
     raised = 0
     for case in candidates:
         idle_since = case.updated_at or case.state_since
-        reason = (
-            f"waits on nobody since {idle_since.isoformat() if idle_since else 'unknown'}: "
-            "no open gate, no armed reminder"
-        )
+        since = idle_since.isoformat() if idle_since else "unknown"
+        armed = reminders.get(str(case.id))
+        marker: str | None = None
+        sla = getattr(case, "sla_due_at", None)
+        if armed is not None and sla is not None and _epoch(armed[0]) > _epoch(sla):
+            marker = late_reminder_marker(armed[0], sla)
+            reason = (
+                f"waits on nobody since {since}: no open gate; loop reminder armed for {_iso(armed[0])} "
+                f"falls after the SLA {_iso(sla)}"
+            )
+        else:
+            reason = f"waits on nobody since {since}: no open gate, no armed reminder"
         if case.state == VALIDATING:
             reason += ", no open re-test item"
-        db.add(_event(case.id, actor, STALLED, now, to_value=NOBODY, reason=reason))
+        db.add(_event(case.id, actor, STALLED, now, from_value=marker, to_value=NOBODY, reason=reason))
         raised += 1
         if events is not None:
             events.add(CASE_STALLED, case_data(case), _event_id(CASE_STALLED, case, now.isoformat()))

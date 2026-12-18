@@ -17,12 +17,16 @@ from app.services.organization import profile as oc
 
 def test_the_pir_picker_lists_each_pir_once_by_name():
     rows = d.opencti_pirs(
-        {"pirs": {"edges": [
-            {"node": {"id": "pir-1", "name": "Ransomware on energy"}},
-            {"node": {"id": "pir-1", "name": "dup"}},
-            {"node": {"id": "pir-2", "name": ""}},
-            {"node": {"id": ""}},
-        ]}}
+        {
+            "pirs": {
+                "edges": [
+                    {"node": {"id": "pir-1", "name": "Ransomware on energy"}},
+                    {"node": {"id": "pir-1", "name": "dup"}},
+                    {"node": {"id": "pir-2", "name": ""}},
+                    {"node": {"id": ""}},
+                ]
+            }
+        }
     )
     assert rows == [{"id": "pir-1", "name": "Ransomware on energy"}, {"id": "pir-2", "name": "pir-2"}]
     assert d.opencti_pirs({}) == []

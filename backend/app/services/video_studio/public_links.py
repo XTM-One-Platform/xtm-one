@@ -73,9 +73,7 @@ logger = logging.getLogger(__name__)
 PUBLIC_LINK_ROUTE = "/public/videos"
 
 #: The answer while the admin switch is off, for the REST surface and the tool.
-PUBLIC_LINKS_OFF_DETAIL = (
-    "Public video links are turned off on this platform by an administrator (Settings > Access and security > Public video links)."
-)
+PUBLIC_LINKS_OFF_DETAIL = "Public video links are turned off on this platform by an administrator (Settings > Access and security > Public video links)."
 
 #: The audit ``details.public_link`` of the download option's changes.
 OUTCOME_DOWNLOAD_ON = "download_enabled"

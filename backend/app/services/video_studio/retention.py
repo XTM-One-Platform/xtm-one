@@ -211,11 +211,7 @@ def pinning_renders(rows: Iterable[tuple], current_render_id: object = None) -> 
         if best is None or (row[2] or floor, str(row[0])) > (best[2] or floor, str(best[0])):
             newest[row[1]] = row
     latest = {str(row[0]) for row in newest.values()}
-    return [
-        row[4]
-        for row in rows
-        if row[4] and (str(row[0]) == current or str(row[0]) in latest or bool(row[3]))
-    ]
+    return [row[4] for row in rows if row[4] and (str(row[0]) == current or str(row[0]) in latest or bool(row[3]))]
 
 
 def _indexing(spec: dict, project_id: object, current_render_id: object = None) -> _Indexing:

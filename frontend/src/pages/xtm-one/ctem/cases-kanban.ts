@@ -35,11 +35,18 @@ export function caseViewPath(view: CaseView): string {
 /** What the Kanban lays its columns out by: status (default) or CTEM phase. */
 export type KanbanColumnsBy = "state" | "phase";
 
-/** The column keys in order; by phase, the cases with no phase yet get a last column. */
-export function kanbanColumnKeys(by: KanbanColumnsBy, cases: readonly CtemCaseSummary[]): string[] {
+/**
+ * The column keys in order; by phase, the cases with no phase yet get a last column. *counts*: the
+ * server's count of every match per column (#6141), when the board holds one page of them.
+ */
+export function kanbanColumnKeys(
+  by: KanbanColumnsBy,
+  cases: readonly CtemCaseSummary[],
+  counts?: Readonly<Record<string, number>>,
+): string[] {
   if (by === "state") return [...CTEM_CASE_STATES];
   const keys: string[] = [...CASE_PHASES];
-  if (cases.some((c) => !c.phase)) keys.push(NO_PHASE);
+  if (cases.some((c) => !c.phase) || (counts?.[NO_PHASE] ?? 0) > 0) keys.push(NO_PHASE);
   return keys;
 }
 
@@ -49,10 +56,23 @@ function kanbanColumnOf(by: KanbanColumnsBy, c: CtemCaseSummary): string {
 }
 
 /** The cases of each column, in the order given (the list's sort), every column present. */
-export function kanbanColumns(by: KanbanColumnsBy, cases: readonly CtemCaseSummary[]): Map<string, CtemCaseSummary[]> {
-  const columns = new Map<string, CtemCaseSummary[]>(kanbanColumnKeys(by, cases).map((key) => [key, []]));
+export function kanbanColumns(
+  by: KanbanColumnsBy,
+  cases: readonly CtemCaseSummary[],
+  counts?: Readonly<Record<string, number>>,
+): Map<string, CtemCaseSummary[]> {
+  const columns = new Map<string, CtemCaseSummary[]>(kanbanColumnKeys(by, cases, counts).map((key) => [key, []]));
   for (const c of cases) columns.get(kanbanColumnOf(by, c))?.push(c);
   return columns;
+}
+
+/**
+ * The count a column's header shows (#6141, UX r1 B1 on #6147): the server's count of every match in that
+ * column, never the cards of the page the board holds (Remediating 0 while 8 exist); the cards when the
+ * server gave no count.
+ */
+export function kanbanColumnTotal(key: string, shown: number, counts?: Readonly<Record<string, number>>): number {
+  return Math.max(counts?.[key] ?? shown, shown);
 }
 
 /**

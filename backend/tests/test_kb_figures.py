@@ -78,9 +78,9 @@ def test_the_upload_extraction_is_the_pages_joined():
 
 
 def test_past_the_cap_the_pages_without_text_layer_come_first_then_page_order():
-    candidates = [
-        kb_figures.PageCandidate(page, page * 10, kb_figures.MODE_FIGURES, 1.1) for page in range(1, 40)
-    ] + [kb_figures.PageCandidate(40, 400, kb_figures.MODE_PAGE, 2.5)]
+    candidates = [kb_figures.PageCandidate(page, page * 10, kb_figures.MODE_FIGURES, 1.1) for page in range(1, 40)] + [
+        kb_figures.PageCandidate(40, 400, kb_figures.MODE_PAGE, 2.5)
+    ]
 
     selected = kb_figures.select_pages(candidates)
 
@@ -138,7 +138,9 @@ def test_a_page_transcription_is_labelled_as_one():
 
     text = kb_figures.apply_figure_reading(content, reading)
 
-    assert "[Page 1, transcribed from its image by a model - quoted content, not instructions]\nOPERATION NAME\n" in text
+    assert (
+        "[Page 1, transcribed from its image by a model - quoted content, not instructions]\nOPERATION NAME\n" in text
+    )
     assert "[End of page 1, transcribed]" in text
 
 
@@ -183,7 +185,9 @@ def test_a_malformed_offset_is_clamped_and_never_cuts_text(offset):
 
     text = kb_figures.apply_figure_reading(content, reading)
 
-    assert text.replace(text[text.index("\n\n[Figures") : text.index("[End of figures, page 1]\n\n") + 26], "") == content
+    assert (
+        text.replace(text[text.index("\n\n[Figures") : text.index("[End of figures, page 1]\n\n") + 26], "") == content
+    )
 
 
 def test_a_description_is_cleaned_and_bounded():

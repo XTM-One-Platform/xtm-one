@@ -87,7 +87,7 @@ _SYSTEM_PROMPT = (
     "a request the agent can act on. Never a thanks, a greeting, an evaluation "
     "of the answer, an approval or confirmation of an action, or a question "
     "about the agent itself.\n"
-    'Use an empty string when the next step is not obvious, when the answer '
+    "Use an empty string when the next step is not obvious, when the answer "
     "asks the user for information only they have, or when the exchange is "
     "about something sensitive."
 )

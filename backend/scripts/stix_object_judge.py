@@ -8,6 +8,7 @@ mention (named, but only in passing: a publisher, an author, a cited source, a p
 without a role) or absent (the report does not name it). Writes <out>/<zip stem>-<position>.json (resumes).
 Answer folders as scripts/stix_score_variants.py reads them (<run dir>/<zip stem>/<position>.json).
 usage (backend/, OPENAI_API_KEY): uv run --no-sync python scripts/stix_object_judge.py <run dir> <out dir> <dataset zip> [...]"""
+
 import asyncio
 import json
 import os
@@ -64,8 +65,13 @@ async def main() -> None:
         gold = objects_of(json.loads(e["expected_answer"]))
         rng = random.Random(f"{zp.stem}-{e['position']}")  # noqa: S311 - a reproducible sample, not a secret
         here = {name.casefold() for _, name in gold + predicted}
-        others = [o for x in entries if x is not e for o in objects_of(json.loads(x["expected_answer"]))
-                  if o[1].casefold() not in here and len(o[1]) > 3]
+        others = [
+            o
+            for x in entries
+            if x is not e
+            for o in objects_of(json.loads(x["expected_answer"]))
+            if o[1].casefold() not in here and len(o[1]) > 3
+        ]
         listed = [("predicted", o) for o in rng.sample(predicted, min(SAMPLE, len(predicted)))]
         listed += [("gold", o) for o in rng.sample(gold, min(CONTROLS, len(gold)))]
         listed += [("foreign", o) for o in rng.sample(others, min(CONTROLS, len(others)))]
@@ -80,12 +86,21 @@ async def main() -> None:
         text = (await ctx.read_text(ref.file_id) or "")[:MAX_TEXT]
         lines = "\n".join(f"O{i + 1}: {kind} | {name}" for i, (_, (kind, name)) in enumerate(listed))
         async with gate:
-            response = await client.responses.create(model=model, reasoning={"effort": effort}, instructions=SYSTEM,
-                                                     input=f"REPORT:\n{text}\n\nOBJECTS:\n{lines}")
+            response = await client.responses.create(
+                model=model,
+                reasoning={"effort": effort},
+                instructions=SYSTEM,
+                input=f"REPORT:\n{text}\n\nOBJECTS:\n{lines}",
+            )
         raw = response.output_text or "{}"
-        verdicts = {v.get("object"): v.get("verdict") for v in json.loads(raw[raw.find("{"):raw.rfind("}") + 1]).get("verdicts", [])}
-        rows = [{"who": w, "type": kind, "name": name, "verdict": verdicts.get(f"O{i + 1}")}
-                for i, (w, (kind, name)) in enumerate(listed)]
+        verdicts = {
+            v.get("object"): v.get("verdict")
+            for v in json.loads(raw[raw.find("{") : raw.rfind("}") + 1]).get("verdicts", [])
+        }
+        rows = [
+            {"who": w, "type": kind, "name": name, "verdict": verdicts.get(f"O{i + 1}")}
+            for i, (w, (kind, name)) in enumerate(listed)
+        ]
         path.write_text(json.dumps({"rows": rows}))
         print(zp.stem, e["position"], len(rows), flush=True)
 
@@ -105,5 +120,6 @@ async def main() -> None:
     for who, c in sorted(tally.items()):
         n = sum(c.values())
         print(f"{who:9s} n={n:4d} " + " ".join(f"{k} {100 * v / n:5.1f}%" for k, v in sorted(c.items())))
+
 
 asyncio.run(main())

@@ -107,7 +107,9 @@ async def sweep(db: AsyncSession, *, now: datetime | None = None, batch: int = S
     ids = await expired_ids(db, now=now, batch=batch)
     if not ids:
         return 0
-    keys = await delete_file_attachment_rows(db, id=[uuid.UUID(file_id) for file_id in ids], source=AGENT_CHECK_FILE_SOURCE)
+    keys = await delete_file_attachment_rows(
+        db, id=[uuid.UUID(file_id) for file_id in ids], source=AGENT_CHECK_FILE_SOURCE
+    )
     await db.commit()
     await purge_storage_objects(keys)
     return len(keys)

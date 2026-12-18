@@ -120,12 +120,10 @@ NOTE_SOURCE_NOT_KEPT = (
     "so the document is indexed as text only. Upload it again to describe its figures."
 )
 NOTE_UNREADABLE = (
-    "Figures were not described: the page renderer could not open this PDF, so the "
-    "document is indexed as text only."
+    "Figures were not described: the page renderer could not open this PDF, so the document is indexed as text only."
 )
 NOTE_NO_RENDERER = (
-    "Figures were not described: this deployment cannot render PDF pages, so the "
-    "document is indexed as text only."
+    "Figures were not described: this deployment cannot render PDF pages, so the document is indexed as text only."
 )
 
 #: Why a page selected for the pass was not described, worded for its note.
@@ -223,7 +221,9 @@ async def stash_source(
     }
 
 
-def _failed(digest: str, note: str, *, source: dict | None = None, retry: bool = False, previous: dict | None = None) -> dict:
+def _failed(
+    digest: str, note: str, *, source: dict | None = None, retry: bool = False, previous: dict | None = None
+) -> dict:
     """A reading that described nothing new: what a previous pass described stays."""
     pages = list((previous or {}).get("pages") or [])
     return {
@@ -384,7 +384,9 @@ async def run_figure_pass(
                 return
             done.add(candidate.page)
             if text:
-                described.append({"page": candidate.page, "offset": candidate.offset, "mode": candidate.mode, "text": text})
+                described.append(
+                    {"page": candidate.page, "offset": candidate.offset, "mode": candidate.mode, "text": text}
+                )
 
     await asyncio.gather(*(_one(candidate) for candidate in todo))
 

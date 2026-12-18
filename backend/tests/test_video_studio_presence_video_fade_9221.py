@@ -81,7 +81,11 @@ def test_the_report_says_the_faded_frames_as_a_fact(monkeypatch):
     gate = render_.gate()
     result = gate.result()
     faded = result.by_key[KEY]["faded"]
-    report = next(r for r in insert_checks.reports(render_.audits, gate.placed, fps=FPS, presence=result.by_key) if r["key"] == KEY)
+    report = next(
+        r
+        for r in insert_checks.reports(render_.audits, gate.placed, fps=FPS, presence=result.by_key)
+        if r["key"] == KEY
+    )
     said = next(m.text for m in insert_checks.classify(report) if m.text.startswith("its source present on all"))
     assert f"; {faded} frame(s) the video's fade leaves under 65% of, not judged" in said
 

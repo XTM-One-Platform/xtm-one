@@ -47,7 +47,9 @@ logger = logging.getLogger(__name__)
 MARKER_KEY = "security_audit:undeclared_proxy_seen"
 MARKER_TTL_SECONDS = 24 * 60 * 60
 WARNING_INTERVAL_SECONDS = 24 * 60 * 60
-_REPEAT_NOTE = "Said once a day for the whole platform; the security audit (Settings > Access and security) reports it too."
+_REPEAT_NOTE = (
+    "Said once a day for the whole platform; the security audit (Settings > Access and security) reports it too."
+)
 
 CLIENT_ADDRESSES_DOCS_URL = "https://filigran.io/docs/deploy/configure/xtm-one/"
 
@@ -252,8 +254,8 @@ class Sighting:
 def unread_client_address(request) -> Sighting | None:
     """The sighting an audited request makes, ``None`` when the audit trail has its client's address or none is named.
 
-    ``X-Forwarded-For`` is decided on the line uvicorn reads, the last one (it
-    builds a dict of the headers), and on whether it copied one of that line's
+    ``X-Forwarded-For`` is decided on the value uvicorn reads, every line joined
+    (uvicorn 0.56 joins repeated lines), and on whether it copied one of its
     hops into ``request.client``, read as uvicorn left it, never through
     ``request_client_ip()``: only that value, compared with the hops as
     written, says so. A peer ``FORWARDED_ALLOW_IPS`` names is not reported
@@ -281,7 +283,7 @@ def _sighting(client, headers) -> Sighting | None:
     host = getattr(client, "host", None)
     forwarded_for = headers.getlist("x-forwarded-for")
     if forwarded_for and _names_a_client(forwarded_for[-1]):
-        if _uvicorn_read(host, getattr(client, "port", None), forwarded_for[-1]):
+        if _uvicorn_read(host, getattr(client, "port", None), ", ".join(forwarded_for)):
             return None
         if trusted_proxies().trusts(host):
             return None

@@ -106,9 +106,7 @@ def test_a_bad_operator_in_a_write_is_refused_and_nothing_changes(ops):
     value = {"entries": list(WATCHES)}
     bad = {"retest_status": {"startswith": "PASS"}}
     args = (
-        {"remove": {"entries": [bad]}}
-        if ops == "remove"
-        else {"update": {"entries": {"match": bad, "set": {"x": 1}}}}
+        {"remove": {"entries": [bad]}} if ops == "remove" else {"update": {"entries": {"match": bad, "set": {"x": 1}}}}
     )
     with pytest.raises(ValueError, match="Operators:"):
         apply_list_ops(value, **args)

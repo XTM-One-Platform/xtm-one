@@ -218,9 +218,7 @@ class _Categories(NamedTuple):
     items: dict[str, list[ContextItem]]
 
 
-def _categories(
-    usage: ContextUsage, detail: Mapping[str, Any] | None, *, overhead_only: bool
-) -> _Categories:
+def _categories(usage: ContextUsage, detail: Mapping[str, Any] | None, *, overhead_only: bool) -> _Categories:
     """The reading's tokens by category, each category's items summing to it.
 
     A category whose detail is missing or does not add up keeps its total as
@@ -297,9 +295,7 @@ def _scaled(categories: _Categories, total: int) -> list[ContextCategory]:
         if items and tokens != totals[key]:
             split = split_tokens(tokens, dict(enumerate(item.tokens for item in items)))
             items = [
-                item.model_copy(update={"tokens": split[index]})
-                for index, item in enumerate(items)
-                if split.get(index)
+                item.model_copy(update={"tokens": split[index]}) for index, item in enumerate(items) if split.get(index)
             ]
         lines.append(ContextCategory(key=key, tokens=tokens, items=sorted(items, key=lambda i: -i.tokens)))
     return lines
@@ -490,7 +486,5 @@ async def build_context_report(
         new_message_tokens=new_tokens,
         compaction=compaction,
         agent_changed=bool(agent is not None and agent.updated_at and agent.updated_at > reading.created_at),
-        categories=[
-            line if detail else line.model_copy(update={"items": []}) for line in lines
-        ],
+        categories=[line if detail else line.model_copy(update={"items": []}) for line in lines],
     )

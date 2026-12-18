@@ -30,7 +30,15 @@ FPS = 30
 
 
 def _scene(sid: str, kind: str, start: float, end: float, **fields) -> dict:
-    return {"id": sid, "type": kind, "transition_in": {"type": "cut", "duration": 0}, "overlays": [], "start": start, "end": end, **fields}
+    return {
+        "id": sid,
+        "type": kind,
+        "transition_in": {"type": "cut", "duration": 0},
+        "overlays": [],
+        "start": start,
+        "end": end,
+        **fields,
+    }
 
 
 def _statement(sid: str, start: float, end: float, lines: list[str], **fields) -> dict:
@@ -134,7 +142,9 @@ async def test_accents_are_drawn_from_balanced_asterisks_and_an_unclosed_one_as_
     assert lone["words"] == [["5*", False], ["rated", False], ["by", False], ["analysts", False]]
     assert unclosed["words"] == [["We", False], ["see", False], ["*everything", False]]
     # What the page draws as typed is what a save names, and only that.
-    noted = unclosed_accents({"scenes": [{"type": "statement", "id": sid, "lines": text} for sid, text in lines.items()]})
+    noted = unclosed_accents(
+        {"scenes": [{"type": "statement", "id": sid, "lines": text} for sid, text in lines.items()]}
+    )
     assert len(noted) == 1 and noted[0].startswith('Scene unclosed: the * before "everything" in line 1')
 
 
@@ -151,7 +161,14 @@ async def test_a_backdrop_not_made_yet_is_the_brand_backdrop_and_a_failed_shot_s
         0,
         4,
         ["Uncover threats"],
-        backdrop={"kind": "video", "src": "backdrop/words", "dim": 0.55, "time_map": [[0.0, 0.0], [4.0, 4.0]], "fps": 24, "frames": 96},
+        backdrop={
+            "kind": "video",
+            "src": "backdrop/words",
+            "dim": 0.55,
+            "time_map": [[0.0, 0.0], [4.0, 4.0]],
+            "fps": 24,
+            "frames": 96,
+        },
     )
     failed = _scene(
         "shot",

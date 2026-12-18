@@ -147,8 +147,7 @@ def build_tools(
 
     if not base_url:
         logger.debug(
-            "OpenAEV base_url is empty - returning no tools. Edit the "
-            "integration and ensure the base URL is set."
+            "OpenAEV base_url is empty - returning no tools. Edit the integration and ensure the base URL is set."
         )
         return []
 
@@ -165,9 +164,7 @@ def build_tools(
 
     tools: list[ToolDefinition] = []
     tools += register_core(base_url, headers, executor)
-    tools += register_simulations(
-        base_url, headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += register_simulations(base_url, headers, executor, persist_file_fn=persist_file_fn)
     tools += register_injects(base_url, headers, executor)
     tools += register_expectations(base_url, headers, executor)
     tools += register_testing(base_url, headers, executor)
@@ -177,14 +174,10 @@ def build_tools(
     tools += register_access(base_url, headers, executor)
     tools += register_content(base_url, headers, executor, persist_file_fn=persist_file_fn)
     tools += register_phishing(base_url, headers, executor)
-    tools += register_lessons_reports(
-        base_url, headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += register_lessons_reports(base_url, headers, executor, persist_file_fn=persist_file_fn)
     tools += register_taxonomy(base_url, headers, executor)
     tools += register_findings(base_url, headers, executor, capabilities=capabilities)
-    tools += register_threat_arsenal(
-        base_url, headers, executor, capabilities=capabilities
-    )
+    tools += register_threat_arsenal(base_url, headers, executor, capabilities=capabilities)
     tools += register_dashboards(base_url, headers, executor)
     tools += register_notifications(base_url, headers, executor)
     tools += register_preview(base_url, headers, executor, capabilities=capabilities)

@@ -64,12 +64,16 @@ class AWSSecretsManagerProvider(VaultProvider):
         super().__init__(config)
         self.region = config.get("REGION")
         self.endpoint_url = service_address(config, "ENDPOINT_URL") if config.get("ENDPOINT_URL") else ""
-        self.auth_method = (config.get("AUTH_METHOD") or "default_chain").lower() if config.from_database else "default_chain"
+        self.auth_method = (
+            (config.get("AUTH_METHOD") or "default_chain").lower() if config.from_database else "default_chain"
+        )
         if self.auth_method not in AUTH_METHODS:
             raise VaultConfigError(f"{config.variable('AUTH_METHOD')} is one of {', '.join(AUTH_METHODS)}")
         if self.auth_method == "assume_role" and not config.get("ROLE_ARN").startswith("arn:"):
             raise VaultConfigError(f"{config.variable('ROLE_ARN')} is the ARN of the role to assume (arn:aws:iam::...)")
-        if self.auth_method == "access_key" and not (config.get("ACCESS_KEY_ID") and config.secret("SECRET_ACCESS_KEY")):
+        if self.auth_method == "access_key" and not (
+            config.get("ACCESS_KEY_ID") and config.secret("SECRET_ACCESS_KEY")
+        ):
             raise VaultConfigError(
                 f"{config.variable('ACCESS_KEY_ID')} and {config.variable('SECRET_ACCESS_KEY')} are required with the access_key auth method"
             )
@@ -77,7 +81,10 @@ class AWSSecretsManagerProvider(VaultProvider):
         self._client_lock = asyncio.Lock()
 
     def describe(self) -> dict[str, str]:
-        details = {**super().describe(), "auth_method": "iam_role" if self.auth_method == "default_chain" else self.auth_method}
+        details = {
+            **super().describe(),
+            "auth_method": "iam_role" if self.auth_method == "default_chain" else self.auth_method,
+        }
         if self.region:
             details["region"] = self.region
         if self.endpoint_url:
@@ -150,7 +157,9 @@ class AWSSecretsManagerProvider(VaultProvider):
                 try:
                     await assert_provider_addresses_allowed(self.config)
                 except VaultAddressRefusedError:
-                    raise VaultReadError("misconfigured", "the endpoint URL is not an address a vault may be reached at") from None
+                    raise VaultReadError(
+                        "misconfigured", "the endpoint URL is not an address a vault may be reached at"
+                    ) from None
                 # Resolving the credential chain may reach the instance metadata service, and assuming a role STS.
                 self._client = await asyncio.to_thread(self._call_mapped, self._build_client)
             return self._client

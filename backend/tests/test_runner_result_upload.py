@@ -46,9 +46,7 @@ def _multipart(meta: str | None, files: list[tuple[str, bytes]] = ()) -> bytes:
     parts: list[bytes] = []
     if meta is not None:
         parts.append(
-            f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n'.encode()
-            + meta.encode()
-            + b"\r\n"
+            f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n'.encode() + meta.encode() + b"\r\n"
         )
     for name, content in files:
         parts.append(
@@ -108,9 +106,7 @@ class _Db:
 def upload(monkeypatch):
     monkeypatch.setattr(runners_api.settings, "runners_enabled", True)
     monkeypatch.setattr(runners_api.settings, "runner_max_result_bytes", 25_000_000)
-    runner = SimpleNamespace(
-        id=uuid.uuid4(), host_facts={}, name="laptop", platform="linux", agent_version="1"
-    )
+    runner = SimpleNamespace(id=uuid.uuid4(), host_facts={}, name="laptop", platform="linux", agent_version="1")
     command = SimpleNamespace(
         id=uuid.uuid4(),
         runner_id=runner.id,
@@ -149,9 +145,7 @@ def upload(monkeypatch):
             headers={"Content-Type": f"multipart/form-data; boundary={BOUNDARY}"},
         )
 
-    return SimpleNamespace(
-        post=post, app=app, db=db, command=command, runner=runner, recorded=recorded
-    )
+    return SimpleNamespace(post=post, app=app, db=db, command=command, runner=runner, recorded=recorded)
 
 
 @pytest.fixture
@@ -175,9 +169,7 @@ def test_the_meta_limit_is_the_runners():
 def test_a_shell_result_over_the_framework_field_limit_is_accepted(upload):
     # Both streams at the runner's 1 MiB cap, with its truncation marker.
     stream = "a" * FRAMEWORK_FIELD_LIMIT + "\n...[output truncated at 1048576 bytes]"
-    meta = json.dumps(
-        {"status": "completed", "result": {"exit_code": 0, "stdout": stream, "stderr": stream}}
-    )
+    meta = json.dumps({"status": "completed", "result": {"exit_code": 0, "stdout": stream, "stderr": stream}})
     assert len(meta) > 2 * FRAMEWORK_FIELD_LIMIT
 
     response = upload.post(meta)
@@ -248,9 +240,7 @@ def test_a_result_over_the_limit_fails_the_command_with_the_reason(upload):
         "awaiting-approval-refused",
     ],
 )
-def test_a_result_for_a_command_not_awaiting_one_records_nothing(
-    upload, small_meta_limit, command, refused, expected
-):
+def test_a_result_for_a_command_not_awaiting_one_records_nothing(upload, small_meta_limit, command, refused, expected):
     if command == "finished":
         upload.command.status = "completed"
     elif command == "another-runners":
@@ -281,9 +271,7 @@ def test_the_upload_is_read_only_once_the_runner_is_authenticated(upload):
     assert upload.db.calls == []
 
 
-@pytest.mark.parametrize(
-    "meta", ["not json", "[1, 2]", '"completed"'], ids=["not-json", "a-list", "a-string"]
-)
+@pytest.mark.parametrize("meta", ["not json", "[1, 2]", '"completed"'], ids=["not-json", "a-list", "a-string"])
 def test_an_unreadable_meta_fails_the_command(upload, meta):
     response = upload.post(meta)
 
@@ -392,9 +380,7 @@ def test_the_largest_valid_upload_fits_the_body_limit(upload, small_meta_limit, 
     assert [len(s["raw_bytes"]) for s in stored] == [4096]
 
 
-async def test_an_upload_past_the_body_limit_is_refused_before_it_is_read(
-    upload, small_meta_limit, monkeypatch
-):
+async def test_an_upload_past_the_body_limit_is_refused_before_it_is_read(upload, small_meta_limit, monkeypatch):
     monkeypatch.setattr(runners_api.settings, "runner_max_result_bytes", 4096)
     monkeypatch.setattr(runners_api, "_RESULT_UPLOAD_FRAMING_BYTES", 1024)
     limit = small_meta_limit + 4096 + 1024

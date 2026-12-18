@@ -179,9 +179,10 @@ class MicrosoftGraphProvider(AccountProvider):
     # -- identity -----------------------------------------------------------
 
     async def identify(self, session: ProviderSession) -> AccountIdentity:
-        me = await self._call(
-            session, "GET", f"{GRAPH}/me", params={"$select": "id,displayName,mail,userPrincipalName"}
-        ) or {}
+        me = (
+            await self._call(session, "GET", f"{GRAPH}/me", params={"$select": "id,displayName,mail,userPrincipalName"})
+            or {}
+        )
         user_id = str(me.get("id") or "")
         if not user_id:
             raise ProviderError("Microsoft Graph did not say who the integration is signed in as.")
@@ -206,22 +207,25 @@ class MicrosoftGraphProvider(AccountProvider):
         if not notification_url.startswith("https://"):
             raise ProviderError("Microsoft Graph only notifies an HTTPS address; the platform's BASE_URL is not one.")
         expires = datetime.now(UTC) + timedelta(minutes=self.subscription_lifetime_minutes)
-        created = await self._call(
-            session,
-            "POST",
-            f"{GRAPH}/subscriptions",
-            payload={
-                "changeType": change_type,
-                "notificationUrl": notification_url,
-                # Graph refuses a subscription longer than an hour without it.
-                "lifecycleNotificationUrl": lifecycle_url,
-                "resource": resource,
-                "includeResourceData": False,
-                "expirationDateTime": _graph_time(expires),
-                "clientState": client_state,
-            },
-            headers=dict(self.subscription_headers) or None,
-        ) or {}
+        created = (
+            await self._call(
+                session,
+                "POST",
+                f"{GRAPH}/subscriptions",
+                payload={
+                    "changeType": change_type,
+                    "notificationUrl": notification_url,
+                    # Graph refuses a subscription longer than an hour without it.
+                    "lifecycleNotificationUrl": lifecycle_url,
+                    "resource": resource,
+                    "includeResourceData": False,
+                    "expirationDateTime": _graph_time(expires),
+                    "clientState": client_state,
+                },
+                headers=dict(self.subscription_headers) or None,
+            )
+            or {}
+        )
         external_id = created.get("id")
         if not isinstance(external_id, str) or not external_id:
             raise ProviderError("Microsoft Graph created no subscription.")
@@ -301,17 +305,20 @@ class MicrosoftGraphProvider(AccountProvider):
         needle = re.sub(r"[\"\\]", "", query or "").strip()[:100]
         if len(needle) < 2:
             return []
-        users = await self._call(
-            session,
-            "GET",
-            f"{GRAPH}/users",
-            params={
-                "$search": f'"displayName:{needle}" OR "mail:{needle}"',
-                "$select": "id,displayName,mail,userPrincipalName",
-                "$top": "20",
-            },
-            headers={"ConsistencyLevel": "eventual"},
-        ) or {}
+        users = (
+            await self._call(
+                session,
+                "GET",
+                f"{GRAPH}/users",
+                params={
+                    "$search": f'"displayName:{needle}" OR "mail:{needle}"',
+                    "$select": "id,displayName,mail,userPrincipalName",
+                    "$top": "20",
+                },
+                headers={"ConsistencyLevel": "eventual"},
+            )
+            or {}
+        )
         return [
             PersonOption(
                 id=str(u.get("id")),

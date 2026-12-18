@@ -31,7 +31,10 @@ async def test_a_detected_not_blocked_gap_is_no_response_with_three_options(
     validated: SimpleNamespace,  # noqa: F811
     filed: list[dict[str, Any]],  # noqa: F811
 ) -> None:
-    answer = await _propose(validated, root_cause="no_response", missing=["prevention"])
+    # #6099: Done is offered only when a response action is drafted (an undrafted card drops it).
+    answer = await _propose(
+        validated, root_cause="no_response", missing=["prevention"], control="Defender block mode via Intune"
+    )
     assert isinstance(answer, dict) and answer["recorded"] == "detection_gap"
     [item] = filed
     ask = item["ask"]

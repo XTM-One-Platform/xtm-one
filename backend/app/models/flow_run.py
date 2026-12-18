@@ -91,9 +91,7 @@ class FlowRun(Base):
 
     __tablename__ = "flow_runs"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     flow_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("flows.id", ondelete="CASCADE"),
@@ -101,9 +99,7 @@ class FlowRun(Base):
         index=True,
     )
     # The version whose graph was frozen below — display/debug pointer only.
-    flow_version_number: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=1
-    )
+    flow_version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     # Frozen at creation; the walker never re-reads Flow.graph.
     graph: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
@@ -117,9 +113,7 @@ class FlowRun(Base):
         index=True,
     )
 
-    status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default=FLOW_RUN_STATUS_PENDING, index=True
-    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default=FLOW_RUN_STATUS_PENDING, index=True)
 
     trigger_type: Mapped[str] = mapped_column(String(30), nullable=False)
     trigger_payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -156,34 +150,23 @@ class FlowRun(Base):
     # to a single group. Permission *tiers* are deliberately absent — the
     # snapshot answers "who may read this journal", never "what may they do",
     # which ``_get_controllable_run`` resolves against the live flow.
-    is_company_managed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    is_company_managed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     shared_group_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # ``none_as_null=True`` on the newer column: a None must persist as SQL
     # NULL, not the JSON ``null`` scalar (see
     # ``tests/test_shared_group_json_null_normalization.py``).
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
     )
-    started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending','running','awaiting','completed','failed',"
-            "'cancelled','skipped')",
+            "status IN ('pending','running','awaiting','completed','failed','cancelled','skipped')",
             name="ck_flow_runs_status",
         ),
         CheckConstraint("depth >= 0", name="ck_flow_runs_depth"),
@@ -197,9 +180,7 @@ class FlowRunStep(Base):
 
     __tablename__ = "flow_run_steps"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     flow_run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("flow_runs.id", ondelete="CASCADE"),
@@ -238,9 +219,7 @@ class FlowRunStep(Base):
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
     )
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("flow_run_id", "seq", name="uq_flow_run_steps_run_seq"),

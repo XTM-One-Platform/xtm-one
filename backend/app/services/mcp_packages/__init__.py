@@ -160,13 +160,12 @@ def resolve_target(key: str) -> PackageTarget:
         raise UnknownPackageTargetError(key)
     return target
 
+
 #: Canonical schema identifiers. Clients select validation rules from these
 #: strings without fetching them, so they are exact constants, not templates.
 AGENT_PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 AGENT_PLUGIN_MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
-CLAUDE_PLUGIN_SCHEMA = (
-    "https://json.schemastore.org/claude-code-plugin-manifest.json"
-)
+CLAUDE_PLUGIN_SCHEMA = "https://json.schemastore.org/claude-code-plugin-manifest.json"
 MCPB_MANIFEST_VERSION = "0.3"
 
 #: Every ZIP entry is stamped with the same fixed timestamp so two downloads
@@ -289,9 +288,7 @@ def build_snippet(
             lines.append(f'bearer_token_env_var = "{SNIPPET_ENV_VAR}"')
         return client, "\n".join(lines) + "\n"
 
-    authorization = (
-        f"Bearer {api_key}" if api_key else f"Bearer ${{env:{SNIPPET_ENV_VAR}}}"
-    )
+    authorization = f"Bearer {api_key}" if api_key else f"Bearer ${{env:{SNIPPET_ENV_VAR}}}"
     body = {
         "mcpServers": {
             target.server_key: {
@@ -312,9 +309,7 @@ def _read_data(*parts: str) -> str:
 
 
 def _render(template: str, platform_name: str, key_name: str = "") -> str:
-    return template.replace("{{PLATFORM_NAME}}", platform_name).replace(
-        "{{KEY_NAME}}", key_name
-    )
+    return template.replace("{{PLATFORM_NAME}}", platform_name).replace("{{KEY_NAME}}", key_name)
 
 
 def _readme(
@@ -345,10 +340,7 @@ def _display_title(target: PackageTarget, platform_name: str) -> str:
 
 def _description(target: PackageTarget, platform_name: str) -> str:
     if target.display is None:
-        return (
-            f"Read {platform_name} agent traces and manage agents, "
-            "assignments, knowledge bases, prompts and skills."
-        )
+        return f"Read {platform_name} agent traces and manage agents, assignments, knowledge bases, prompts and skills."
     return (
         f"{target.display} business and knowledge tools, exposed through "
         f"{platform_name}. Every call runs with your own identity on "
@@ -397,9 +389,7 @@ def _tool_reference(tools: list[ToolDefinition], platform_name: str) -> str:
             lines.append(f"- **`{tool.name}`** — {description}")
             required = ((tool.input_schema or {}).get("required")) or []
             if required:
-                lines.append(
-                    f"  - required: {', '.join(f'`{arg}`' for arg in required)}"
-                )
+                lines.append(f"  - required: {', '.join(f'`{arg}`' for arg in required)}")
         lines.append("")
 
     return "\n".join(lines)
@@ -456,9 +446,7 @@ def _skill_files(
     )
     return {
         f"{root}/SKILL.md": body,
-        f"{root}/references/tool-reference.md": _tool_reference(
-            tools, target.display or platform_name
-        ),
+        f"{root}/references/tool-reference.md": _tool_reference(tools, target.display or platform_name),
     }
 
 
@@ -519,13 +507,7 @@ def _claude_code_files(
         "mcpServers": {
             target.server_key: {
                 "url": url,
-                "headers": {
-                    "Authorization": (
-                        f"Bearer {api_key}"
-                        if api_key
-                        else "Bearer ${user_config.api_token}"
-                    )
-                },
+                "headers": {"Authorization": (f"Bearer {api_key}" if api_key else "Bearer ${user_config.api_token}")},
             }
         }
     }
@@ -588,9 +570,7 @@ def _mcpb_files(
                 "args": ["${__dirname}/server/index.js"],
                 "env": {
                     "XTM_MCP_URL": url,
-                    "XTM_MCP_TOKEN": (
-                        api_key if api_key else "${user_config.api_key}"
-                    ),
+                    "XTM_MCP_TOKEN": (api_key if api_key else "${user_config.api_key}"),
                 },
             },
         },

@@ -99,11 +99,7 @@ def _missing_required(definition: ToolDefinition, arguments: dict) -> list[str]:
     required = schema.get("required")
     if not isinstance(required, list):
         return []
-    return [
-        name
-        for name in required
-        if isinstance(name, str) and arguments.get(name) is None
-    ]
+    return [name for name in required if isinstance(name, str) and arguments.get(name) is None]
 
 
 def _describe_candidates(definitions: list[ToolDefinition]) -> str:
@@ -131,10 +127,7 @@ async def select_tool(
 
     if not definitions:
         return ToolSelection(
-            error=(
-                "No candidate tools are configured — pick at least one tool "
-                "the model may choose from."
-            )
+            error=("No candidate tools are configured — pick at least one tool the model may choose from.")
         )
     if len(definitions) > MAX_CANDIDATE_TOOLS:
         return ToolSelection(
@@ -146,9 +139,7 @@ async def select_tool(
         )
     objective = (objective or "").strip()
     if not objective:
-        return ToolSelection(
-            error="No objective is configured — the model has nothing to act on."
-        )
+        return ToolSelection(error="No objective is configured — the model has nothing to act on.")
 
     settings = LlmSettings.from_node_config(llm_config)
     by_name = {d.name: d for d in definitions}
@@ -171,9 +162,7 @@ async def select_tool(
     hints = (argument_hints or "").strip()
     if hints:
         user_prompt += f"\n\n## Argument guidance\n{hints[:_MAX_HINT_CHARS]}"
-    user_prompt += (
-        f"\n\nCall exactly one of: {_describe_candidates(definitions)}."
-    )
+    user_prompt += f"\n\nCall exactly one of: {_describe_candidates(definitions)}."
 
     messages = [
         ChatMessage(role="system", content=system_prompt),
@@ -196,13 +185,9 @@ async def select_tool(
     # message, not raise inside the walker.
     except Exception as exc:
         detail = format_exception_message(exc)
-        pinned = (
-            f" (provider {settings.provider_id})" if settings.provider_id else ""
-        )
+        pinned = f" (provider {settings.provider_id})" if settings.provider_id else ""
         logger.warning("Flow tool selector could not resolve an LLM: %s", detail)
-        return ToolSelection(
-            error=f"The configured model could not be reached{pinned}: {detail}"
-        )
+        return ToolSelection(error=f"The configured model could not be reached{pinned}: {detail}")
 
     attempts = max(1, min(int(max_attempts or 1), 5))
     chat_kwargs = settings.chat_kwargs(default_max_tokens=_DEFAULT_MAX_TOKENS)
@@ -258,8 +243,7 @@ async def select_tool(
             return ToolSelection(
                 attempts=model_calls,
                 error=(
-                    "The model's answer was cut at its output budget "
-                    "(max_tokens); raise max_tokens on the LLM node."
+                    "The model's answer was cut at its output budget (max_tokens); raise max_tokens on the LLM node."
                 ),
             )
         budget = answered_with
@@ -267,8 +251,7 @@ async def select_tool(
         calls = response.tool_calls or []
         if not calls:
             last_problem = (
-                "You answered in prose. Call one of the offered tools instead: "
-                f"{_describe_candidates(definitions)}."
+                f"You answered in prose. Call one of the offered tools instead: {_describe_candidates(definitions)}."
             )
         else:
             call = calls[0]
@@ -277,13 +260,10 @@ async def select_tool(
                 # A name outside the declared set is refused, never executed —
                 # the author's list is the node's whole reach.
                 last_problem = (
-                    f"`{call.name}` is not one of the offered tools. Choose "
-                    f"from: {_describe_candidates(definitions)}."
+                    f"`{call.name}` is not one of the offered tools. Choose from: {_describe_candidates(definitions)}."
                 )
             else:
-                arguments = (
-                    call.arguments if isinstance(call.arguments, dict) else {}
-                )
+                arguments = call.arguments if isinstance(call.arguments, dict) else {}
                 missing = _missing_required(definition, arguments)
                 if missing:
                     last_problem = (
@@ -297,15 +277,11 @@ async def select_tool(
                     if len(calls) > 1:
                         # One decision per node: extra calls are dropped, and
                         # the step says so rather than silently picking one.
-                        reason = (
-                            f"{reason} (the model proposed "
-                            f"{len(calls)} calls; the first was used)"
-                        ).strip()
+                        reason = (f"{reason} (the model proposed {len(calls)} calls; the first was used)").strip()
                     return ToolSelection(
                         tool_name=definition.name,
                         arguments=arguments,
-                        reason=reason
-                        or f"Model chose “{definition.name}”.",
+                        reason=reason or f"Model chose “{definition.name}”.",
                         attempts=model_calls,
                     )
 
@@ -338,8 +314,5 @@ async def select_tool(
     # they were allowed.
     return ToolSelection(
         attempts=model_calls,
-        error=(
-            f"The model did not produce a usable tool call after {made} "
-            f"attempt(s). Last problem: {last_problem}"
-        ),
+        error=(f"The model did not produce a usable tool call after {made} attempt(s). Last problem: {last_problem}"),
     )

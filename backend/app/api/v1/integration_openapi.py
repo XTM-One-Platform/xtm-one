@@ -171,7 +171,6 @@ async def limit_spec_fetches(request: Request | None, user: User) -> None:
     )
 
 
-
 def _bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
@@ -345,9 +344,7 @@ def preview_response(analysis: SpecAnalysis) -> OpenAPIPreviewResponse:
     )
 
 
-def spec_response(
-    row: IntegrationOpenAPISpec, integration: Integration | None = None
-) -> OpenAPISpecResponse:
+def spec_response(row: IntegrationOpenAPISpec, integration: Integration | None = None) -> OpenAPISpecResponse:
     selected = set(row.selected_operation_keys or [])
     operations = [op for op in row.operations or [] if isinstance(op, dict)]
     tags = [OpenAPITagInfo(**t) for t in row.tags or [] if isinstance(t, dict) and t.get("name")]
@@ -385,9 +382,7 @@ def spec_response(
     )
 
 
-def _operation_info(
-    op: dict[str, Any], row: IntegrationOpenAPISpec, selected: set[str]
-) -> OpenAPIOperationInfo:
+def _operation_info(op: dict[str, Any], row: IntegrationOpenAPISpec, selected: set[str]) -> OpenAPIOperationInfo:
     """A stored operation with its tool as agents see it and as generated."""
     key = op.get("key")
     tool = (row.tool_definitions or {}).get(key)
@@ -407,9 +402,7 @@ def _operation_info(
 # ---------------------------------------------------------------------------
 
 
-async def _openapi_integration(
-    db: AsyncSession, user: User, integration_id: str, *, manage: bool
-) -> Integration:
+async def _openapi_integration(db: AsyncSession, user: User, integration_id: str, *, manage: bool) -> Integration:
     """A visible (or, with *manage*, editable) OpenAPI integration.
 
     Edit authority is exactly ``PUT /integrations/{id}``'s: admin for a
@@ -417,9 +410,7 @@ async def _openapi_integration(
     built-in.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, user_group_ids, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
     # A provider whose catalog declares a device sign-in shares the sign-in
     # routes (poll, cancel), never the spec ones (*manage*).
     if integration.provider != OPENAPI_PROVIDER and (manage or device_sign_in_of(integration.provider) is None):
@@ -428,9 +419,7 @@ async def _openapi_integration(
             detail="This integration is not an OpenAPI integration.",
         )
     if manage:
-        require_admin_for_company_managed(
-            integration, user, "Only admins can edit company-managed integrations"
-        )
+        require_admin_for_company_managed(integration, user, "Only admins can edit company-managed integrations")
         if not can_manage(user, integration, user_group_ids) or integration.is_builtin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -596,9 +585,7 @@ async def update_openapi_operations(
     previous = list(row.selected_operation_keys or [])
     previous_overrides = dict(row.tool_overrides or {})
     try:
-        selected = update_selection(
-            row, body.selected_operations, overrides_payload(body.tool_overrides)
-        )
+        selected = update_selection(row, body.selected_operations, overrides_payload(body.tool_overrides))
     except OpenAPIImportError as exc:
         raise _bad_request(exc) from None
     await log_audit(
@@ -614,9 +601,7 @@ async def update_openapi_operations(
             "openapi_operations_added": [k for k in selected if k not in previous][:50],
             "openapi_operations_removed": [k for k in previous if k not in selected][:50],
             "openapi_tools_renamed": sorted(
-                k
-                for k, v in (row.tool_overrides or {}).items()
-                if previous_overrides.get(k) != v
+                k for k, v in (row.tool_overrides or {}).items() if previous_overrides.get(k) != v
             )[:50],
         },
     )
@@ -647,9 +632,7 @@ async def refresh_openapi_spec(
             detail="This spec was uploaded as a file: replace it with a new file instead.",
         )
     try:
-        document, analysis = await analyze_source(
-            url=row.source_url, content=None, tool_prefix=row.tool_prefix
-        )
+        document, analysis = await analyze_source(url=row.source_url, content=None, tool_prefix=row.tool_prefix)
     except OpenAPIImportError as exc:
         raise _bad_request(exc) from None
 
@@ -808,9 +791,7 @@ async def replace_spec(
     except OpenAPIImportError as exc:
         raise _bad_request(exc) from None
     if body.tool_overrides is None:
-        plan.tool_overrides = carry_tool_overrides(
-            row.tool_overrides, plan.analysis.tool_definitions()
-        )
+        plan.tool_overrides = carry_tool_overrides(row.tool_overrides, plan.analysis.tool_definitions())
     if plan.auth_option.integration_auth_type != integration.auth_type:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -824,10 +805,7 @@ async def replace_spec(
         apply_plan(row, plan)
     except OpenAPIImportError as exc:
         raise _bad_request(exc) from None
-    if (
-        plan.auth_option.kind == KIND_MUTUAL_TLS
-        and stored_certificate(decrypt_extra(integration)) is None
-    ):
+    if plan.auth_option.kind == KIND_MUTUAL_TLS and stored_certificate(decrypt_extra(integration)) is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This API authenticates with a client certificate: add one before switching to it.",
@@ -945,9 +923,7 @@ async def set_client_certificate(
     return ClientCertificateInfo(**info.to_dict())
 
 
-@router.delete(
-    "/{integration_id}/openapi/client-certificate", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{integration_id}/openapi/client-certificate", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_client_certificate(
     integration_id: str,
     request: Request,
@@ -1078,9 +1054,7 @@ async def start_device_sign_in(integration: Integration, user: User) -> DeviceAu
     return DeviceAuthorizationInfo(**flow.to_dict())
 
 
-async def _store_user_tokens(
-    db: AsyncSession, integration: Integration, user: User, tokens: dict[str, Any]
-) -> Any:
+async def _store_user_tokens(db: AsyncSession, integration: Integration, user: User, tokens: dict[str, Any]) -> Any:
     """The tokens a user's sign-in produced, stored exactly as the OAuth callback stores them.
 
     On an integration whose people each connect their own account, a person's
@@ -1188,9 +1162,7 @@ async def poll_device_sign_in(
     return DevicePollResponse(status=result.status, interval=result.interval, message=result.message)
 
 
-@router.delete(
-    "/{integration_id}/openapi/device/{flow_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{integration_id}/openapi/device/{flow_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_device_sign_in(
     integration_id: str,
     flow_id: str,

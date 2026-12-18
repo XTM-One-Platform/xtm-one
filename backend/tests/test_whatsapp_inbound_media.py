@@ -43,7 +43,13 @@ MEDIA_URL = "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1337
 
 def _request(payload: object) -> Request:
     body = json.dumps(payload).encode()
-    scope = {"type": "http", "method": "POST", "path": "/api/channels/whatsapp/webhook", "query_string": b"", "headers": []}
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/channels/whatsapp/webhook",
+        "query_string": b"",
+        "headers": [],
+    }
 
     async def receive():
         return {"type": "http.request", "body": body, "more_body": False}
@@ -106,7 +112,9 @@ class _CloudApi:
         self.lookups.append((media_id, params, headers))
         if media_id not in self.media:
             return httpx.Response(404, json={"error": {"message": "Unsupported get request"}}, request=request)
-        return httpx.Response(200, json={"messaging_product": "whatsapp", "id": media_id, **self.media[media_id]}, request=request)
+        return httpx.Response(
+            200, json={"messaging_product": "whatsapp", "id": media_id, **self.media[media_id]}, request=request
+        )
 
 
 @pytest.fixture
@@ -132,13 +140,26 @@ def _payload(message: dict, *, group_id: str | None = None) -> dict:
     msg = {"from": PHONE, "id": "wamid.HBgLMTY1MDM4Nzk0MzkVAgASGBQzQTRB", "timestamp": "1744344496", **message}
     if group_id:
         msg["group_id"] = group_id
-    value = {"messaging_product": "whatsapp", "contacts": [{"wa_id": PHONE, "profile": {"name": NAME}}], "messages": [msg]}
-    return {"object": "whatsapp_business_account", "entry": [{"id": "102290129340398", "changes": [{"value": value, "field": "messages"}]}]}
+    value = {
+        "messaging_product": "whatsapp",
+        "contacts": [{"wa_id": PHONE, "profile": {"name": NAME}}],
+        "messages": [msg],
+    }
+    return {
+        "object": "whatsapp_business_account",
+        "entry": [{"id": "102290129340398", "changes": [{"value": value, "field": "messages"}]}],
+    }
 
 
 _DOCUMENT = {
     "type": "document",
-    "document": {"caption": CAPTION, "filename": FILE_NAME, "mime_type": "application/pdf", "sha256": "V5O=", "id": "622684793477189"},
+    "document": {
+        "caption": CAPTION,
+        "filename": FILE_NAME,
+        "mime_type": "application/pdf",
+        "sha256": "V5O=",
+        "id": "622684793477189",
+    },
 }
 
 
@@ -205,7 +226,10 @@ async def test_a_photo_without_a_caption_reaches_the_router_as_a_file_only_messa
 
 @pytest.mark.asyncio
 async def test_a_voice_note_is_handed_over_as_audio_without_its_codec(cloud_api):
-    voice = {"type": "audio", "audio": {"mime_type": "audio/ogg; codecs=opus", "sha256": "a=", "id": "4411", "voice": True}}
+    voice = {
+        "type": "audio",
+        "audio": {"mime_type": "audio/ogg; codecs=opus", "sha256": "a=", "id": "4411", "voice": True},
+    }
 
     inbound = await _deliver(cloud_api, _payload(voice))
 
@@ -223,7 +247,9 @@ async def test_the_router_downloads_and_stores_the_media_the_adapter_hands_it(cl
 
     caplog.set_level(logging.DEBUG, logger="app")
     stored: list = []
-    monkeypatch.setattr(file_storage.file_storage, "_client", SimpleNamespace(put_object=lambda *args: stored.append(args)))
+    monkeypatch.setattr(
+        file_storage.file_storage, "_client", SimpleNamespace(put_object=lambda *args: stored.append(args))
+    )
     inbound = await _deliver(cloud_api, _payload(_DOCUMENT))
     rows: list = []
     db = SimpleNamespace(add=rows.append, flush=AsyncMock())
@@ -234,7 +260,12 @@ async def test_the_router_downloads_and_stores_the_media_the_adapter_hands_it(cl
     assert url == MEDIA_URL and headers["Authorization"] == f"Bearer {TOKEN}"
     assert len(stored) == 1
     [row] = rows
-    assert (row.filename, row.content_type, row.size, row.source) == (FILE_NAME, "application/pdf", len(PDF), "channel:whatsapp")
+    assert (row.filename, row.content_type, row.size, row.source) == (
+        FILE_NAME,
+        "application/pdf",
+        len(PDF),
+        "channel:whatsapp",
+    )
     assert ref.file_id == str(row.id)
     logged = _logged(caplog)
     assert TOKEN not in logged and FILE_NAME not in logged
@@ -249,7 +280,10 @@ async def test_the_token_is_never_handed_over_with_a_url_outside_meta(cloud_api,
 
     assert inbound.text == CAPTION, "the caption still reaches the agent"
     assert inbound.file_attachments == []
-    assert any(r.getMessage() == "Failed to resolve WhatsApp media: application/pdf (no Meta media URL)" for r in caplog.records)
+    assert any(
+        r.getMessage() == "Failed to resolve WhatsApp media: application/pdf (no Meta media URL)"
+        for r in caplog.records
+    )
     assert "attacker.example" not in _logged(caplog)
 
 
@@ -258,7 +292,11 @@ async def test_a_media_over_the_stored_file_limit_is_left_out(cloud_api, caplog)
     from app.services.file_storage import MAX_UPLOAD_SIZE_BYTES
 
     caplog.set_level(logging.DEBUG, logger="app.channels")
-    cloud_api.media["622684793477189"] = {"url": MEDIA_URL, "mime_type": "application/pdf", "file_size": MAX_UPLOAD_SIZE_BYTES + 1}
+    cloud_api.media["622684793477189"] = {
+        "url": MEDIA_URL,
+        "mime_type": "application/pdf",
+        "file_size": MAX_UPLOAD_SIZE_BYTES + 1,
+    }
 
     inbound = await _deliver(cloud_api, _payload(_DOCUMENT))
 

@@ -214,10 +214,7 @@ def _openai_question(q: DecisionQuestion) -> dict[str, Any]:
     if q.type == QUESTION_CHOICE:
         # The description is required there; the value itself is the best
         # description a caller left empty.
-        body["choices"] = [
-            {"value": value, "description": description or value}
-            for value, description in q.options
-        ]
+        body["choices"] = [{"value": value, "description": description or value} for value, description in q.options]
     elif q.type == QUESTION_SCORE:
         body["levels"] = [
             {"label": value, **({"description": description} if description else {})}
@@ -238,9 +235,7 @@ def build_decision_request(
     if api == DECISIONS_SYSTEM_ONE:
         return "/systemone", {
             "model": model,
-            "state": state
-            if isinstance(state, str)
-            else json.dumps(state, separators=(",", ":"), ensure_ascii=False),
+            "state": state if isinstance(state, str) else json.dumps(state, separators=(",", ":"), ensure_ascii=False),
             "questions": {q.name: _system_one_question(q) for q in questions},
         }
     if api == DECISIONS_OPENAI:
@@ -267,9 +262,7 @@ def build_choice_request(
         raise ValueError("A choice question needs at least one label.")
     if len(choices) > MAX_CHOICES:
         raise ValueError(f"A choice question takes at most {MAX_CHOICES} labels.")
-    return build_decision_request(
-        api, model=model, state=state, questions=[_choice_question(instructions, choices)]
-    )
+    return build_decision_request(api, model=model, state=state, questions=[_choice_question(instructions, choices)])
 
 
 def _choice_question(instructions: str, choices: dict[str, str]) -> DecisionQuestion:
@@ -319,11 +312,7 @@ def _distribution(raw: Any, values: list[str], *, by_index: bool = False) -> dic
     if isinstance(raw, dict):
         pairs = list(raw.items())
     elif isinstance(raw, list):
-        pairs = [
-            (item.get("value"), item.get("probability"))
-            for item in raw
-            if isinstance(item, dict)
-        ]
+        pairs = [(item.get("value"), item.get("probability")) for item in raw if isinstance(item, dict)]
     result: dict[str, float] = {}
     for key, probability in pairs:
         number = _unit_float(probability)
@@ -369,9 +358,7 @@ def _read_answer(api: str, q: DecisionQuestion, raw: Any) -> DecisionAnswer:
             type=q.type,
             score=float(score),
             level=values[min(len(values) - 1, int(float(score) + 0.5))],
-            confidence=confidence
-            if confidence is not None
-            else normalized_confidence(probabilities, len(values)),
+            confidence=confidence if confidence is not None else normalized_confidence(probabilities, len(values)),
             probabilities=probabilities,
         )
     choice = raw.get("choice")
@@ -383,16 +370,12 @@ def _read_answer(api: str, q: DecisionQuestion, raw: Any) -> DecisionAnswer:
         name=q.name,
         type=q.type,
         choice=choice,
-        confidence=confidence
-        if confidence is not None
-        else normalized_confidence(probabilities, len(values)),
+        confidence=confidence if confidence is not None else normalized_confidence(probabilities, len(values)),
         probabilities=probabilities,
     )
 
 
-def parse_decision_response(
-    api: str, payload: Any, questions: list[DecisionQuestion]
-) -> DecisionResult:
+def parse_decision_response(api: str, payload: Any, questions: list[DecisionQuestion]) -> DecisionResult:
     """Read *payload* as the answers to *questions*.
 
     A refused question is answered ``refused``; a missing answer, or one that is
@@ -412,9 +395,7 @@ def parse_decision_response(
     )
 
 
-def parse_choice_response(
-    api: str, payload: Any, choices: dict[str, str]
-) -> ChoiceDecision:
+def parse_choice_response(api: str, payload: Any, choices: dict[str, str]) -> ChoiceDecision:
     """Read *payload* as the answer to a choice question over *choices*.
 
     Raises :class:`DecisionResponseError` for anything that is not a decision
@@ -468,9 +449,7 @@ async def decide_choice(
     headers: Mapping[str, str] | None = None,
 ) -> ChoiceDecision:
     """Send one choice question through *client*: :func:`decide` with one question."""
-    path, body = build_choice_request(
-        api, model=model, state=state, instructions=instructions, choices=choices
-    )
+    path, body = build_choice_request(api, model=model, state=state, instructions=instructions, choices=choices)
     options: dict[str, Any] = {"timeout": DECISION_TIMEOUT_SECONDS}
     if headers:
         options["headers"] = dict(headers)
@@ -494,9 +473,7 @@ def _support_key(config_id: str, scope: str, model: str) -> str:
     return f"llm:decision-model:{config_id}:{scope}:{model}"
 
 
-async def recall_decision_support(
-    config_id: str | None, scope: str, models: Iterable[str]
-) -> dict[str, bool]:
+async def recall_decision_support(config_id: str | None, scope: str, models: Iterable[str]) -> dict[str, bool]:
     """``{model: serves decisions}`` for the *models* checked recently; the others are absent."""
     models = list(models)
     if config_id is None or not models:
@@ -518,8 +495,7 @@ async def recall_decision_support(
 
 
 _RELEASE_IF_OWNER_LUA = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] then "
-    "return redis.call('del', KEYS[1]) else return 0 end"
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 )
 
 
@@ -559,9 +535,7 @@ async def release_decision_round(config_id: str | None, scope: str, token: str) 
         logger.debug("Decision model round not released: %s", format_exception_message(exc))
 
 
-async def remember_decision_support(
-    config_id: str | None, scope: str, results: Mapping[str, bool]
-) -> None:
+async def remember_decision_support(config_id: str | None, scope: str, results: Mapping[str, bool]) -> None:
     """Remember *results* (:data:`DECISION_SUPPORT_TTL_SECONDS`); a Redis failure only loses them."""
     if config_id is None or not results:
         return

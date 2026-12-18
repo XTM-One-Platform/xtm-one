@@ -369,9 +369,7 @@ async def enqueue_cut_turn(
         # a stale member paired with a record the caller reported as not queued.
         # A stale member with no record leaves the queue at the next
         # sweep (take_cut_turn).
-        await client.eval(
-            _QUEUE_CUT_TURN, 2, record_key(cid), PENDING_KEY, record.to_json(), RECORD_TTL_SECONDS, cid
-        )
+        await client.eval(_QUEUE_CUT_TURN, 2, record_key(cid), PENDING_KEY, record.to_json(), RECORD_TTL_SECONDS, cid)
     except Exception as exc:
         logger.warning(
             "Could not queue the cut turn of conversation %s for its automatic resume; "
@@ -689,9 +687,7 @@ async def sweep_cut_turns(
     return handed
 
 
-async def _freed_dead_lock(
-    cid: str, now: datetime, release_dead_lock: Callable[[str, str], Awaitable[bool]]
-) -> bool:
+async def _freed_dead_lock(cid: str, now: datetime, release_dead_lock: Callable[[str, str], Awaitable[bool]]) -> bool:
     """Free the lock of *cid* when it still holds the cut turn's token past the drain; whether it was."""
     cut = await peek_cut_turn(cid)
     if cut is None or not cut.lock_token:

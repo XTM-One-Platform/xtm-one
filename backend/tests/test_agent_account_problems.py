@@ -21,7 +21,10 @@ def test_every_kind_a_provider_reports_has_a_place_in_the_report():
 def test_a_refused_subscription_names_its_conversation_and_the_permission_it_needs():
     problem = Problem.of(ProviderError("Graph said no", kind="refused"), CHANNEL)
     assert (problem.kind, problem.covers, problem.name, problem.permission) == (
-        "refused", "channel", "Ops > A", "ChannelMessage.Read.All",
+        "refused",
+        "channel",
+        "Ops > A",
+        "ChannelMessage.Read.All",
     )
     # Another cause is no permission's doing.
     taken = Problem.of(ProviderError("Graph said no", kind="refused"), CHANNEL, kind="taken_by_account", holder="EA")
@@ -38,9 +41,7 @@ def test_problems_are_grouped_by_cause_the_account_wide_ones_first():
         )
         for name in ("A", "B", "A")
     ]
-    found = problems.grouped(
-        [*refused, Problem("integration", "The integration is not connected: sign it in again.")]
-    )
+    found = problems.grouped([*refused, Problem("integration", "The integration is not connected: sign it in again.")])
     assert [g["kind"] for g in found] == ["integration", "refused"]
     group = found[1]
     assert group["count"] == 3 and group["permission"] == "ChannelMessage.Read.All"
@@ -53,10 +54,22 @@ def test_a_platform_authored_reason_travels_as_a_note_the_provider_s_words_as_de
     # A reason the platform words itself is rendered in the viewer's language.
     found = problems.grouped(
         [
-            Problem("not_subscribed", "past the cap", covers="channel", name="A", note="past_channel_cap",
-                    note_values={"limit": 50}),
-            Problem("not_subscribed", "past the cap", covers="channel", name="B", note="past_channel_cap",
-                    note_values={"limit": 50}),
+            Problem(
+                "not_subscribed",
+                "past the cap",
+                covers="channel",
+                name="A",
+                note="past_channel_cap",
+                note_values={"limit": 50},
+            ),
+            Problem(
+                "not_subscribed",
+                "past the cap",
+                covers="channel",
+                name="B",
+                note="past_channel_cap",
+                note_values={"limit": 50},
+            ),
             Problem("not_subscribed", "unlisted", covers="team", name="Locked", note="team_channels_unlisted"),
             Problem("not_subscribed", "Graph answered 404", covers="channel", name="C"),
         ]
@@ -70,9 +83,7 @@ def test_a_platform_authored_reason_travels_as_a_note_the_provider_s_words_as_de
 
 
 def test_a_group_is_bounded_whatever_the_number_of_conversations():
-    many = [
-        Problem("refused", f"{'x' * 2000} {i}", covers="channel", name=f"channel {i}") for i in range(200)
-    ]
+    many = [Problem("refused", f"{'x' * 2000} {i}", covers="channel", name=f"channel {i}") for i in range(200)]
     (group,) = problems.grouped(many)
     assert group["count"] == 200
     assert len(group["targets"]) == problems.MAX_TARGETS

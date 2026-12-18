@@ -200,9 +200,7 @@ def format_parent_wake_prompt(
         parts.append(body)
     else:
         parts.append("The specialist returned no output.")
-    files_section = format_result_files_section(
-        result_files or [], heading="Files produced by the specialist"
-    )
+    files_section = format_result_files_section(result_files or [], heading="Files produced by the specialist")
     if files_section:
         parts.append(files_section)
     return "\n\n".join(parts)
@@ -358,15 +356,11 @@ async def _wake_refused(db, *, label: str) -> bool:
     refusal = await agentic_refusal(db)
     if refusal is None:
         return False
-    logger.info(
-        "Wake for %s not started: agentic AI unavailable (%s)", label, refusal
-    )
+    logger.info("Wake for %s not started: agentic AI unavailable (%s)", label, refusal)
     return True
 
 
-async def _deliver_after_refused_wake(
-    *, task_id: str, conversation_id: str, agent_name: str
-) -> None:
+async def _deliver_after_refused_wake(*, task_id: str, conversation_id: str, agent_name: str) -> None:
     """Deliver a task whose wake was refused as a task whose parent does not
     wake is delivered.
 
@@ -388,18 +382,14 @@ async def _deliver_after_refused_wake(
     try:
         async with async_session() as db:
             task = (
-                await db.execute(
-                    select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id))
-                )
+                await db.execute(select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id)))
             ).scalar_one_or_none()
             if task is None or task.status != "completed":
                 return
             target = None
             target_agent_id = getattr(task, "target_agent_id", None)
             if target_agent_id:
-                target = (
-                    await db.execute(select(Agent).where(Agent.id == target_agent_id))
-                ).scalar_one_or_none()
+                target = (await db.execute(select(Agent).where(Agent.id == target_agent_id))).scalar_one_or_none()
             if not _should_deliver_completion_notice(
                 task,
                 disable_chat=bool(getattr(target, "disable_chat", False)),
@@ -414,9 +404,7 @@ async def _deliver_after_refused_wake(
             result_text=result_text,
         )
     except Exception:
-        logger.warning(
-            "Could not deliver task %s after its refused wake", task_id, exc_info=True
-        )
+        logger.warning("Could not deliver task %s after its refused wake", task_id, exc_info=True)
 
 
 async def _wake_parent_conversation(
@@ -432,9 +420,7 @@ async def _wake_parent_conversation(
     from app.services.sub_agent import publish_task_event
 
     async with async_session() as db:
-        result = await db.execute(
-            select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id))
-        )
+        result = await db.execute(select(SubAgentTask).where(SubAgentTask.id == uuid.UUID(task_id)))
         task_row = result.scalar_one_or_none()
         if not should_wake_parent(task_row):
             return
@@ -456,9 +442,7 @@ async def _wake_parent_conversation(
             stop_detail=(getattr(task_row, "metadata_json", None) or {}).get("stop_detail"),
         )
 
-        conv_result = await db.execute(
-            select(Conversation).where(Conversation.id == uuid.UUID(conversation_id))
-        )
+        conv_result = await db.execute(select(Conversation).where(Conversation.id == uuid.UUID(conversation_id)))
         conv = conv_result.scalar_one_or_none()
         if not conv:
             logger.debug(
@@ -484,9 +468,7 @@ async def _wake_parent_conversation(
         )
 
     if refused:
-        await _deliver_after_refused_wake(
-            task_id=task_id, conversation_id=conversation_id, agent_name=agent_name
-        )
+        await _deliver_after_refused_wake(task_id=task_id, conversation_id=conversation_id, agent_name=agent_name)
 
     await publish_task_event(
         user_id,
@@ -535,7 +517,8 @@ def schedule_partner_wake(
             )
         except Exception:
             logger.warning(
-                "Partner wake failed for conversation %s", conversation_id,
+                "Partner wake failed for conversation %s",
+                conversation_id,
                 exc_info=True,
             )
 
@@ -576,9 +559,7 @@ async def wake_conversation(
 FOLD_FOLLOW_UP_LABEL = "steering-follow-up"
 
 
-def schedule_fold_follow_up(
-    *, conversation_id: str, user_id: str | None, folds: list
-) -> bool:
+def schedule_fold_follow_up(*, conversation_id: str, user_id: str | None, folds: list) -> bool:
     """Answer the messages a chat turn took and ended without answering.
 
     A message folded into a running turn told its sender the turn took it.
@@ -606,9 +587,7 @@ def schedule_fold_follow_up(
     return True
 
 
-async def _answer_unanswered_folds(
-    *, conversation_id: str, user_id: str | None, folds: list
-) -> None:
+async def _answer_unanswered_folds(*, conversation_id: str, user_id: str | None, folds: list) -> None:
     from app.core.database import async_session
 
     try:
@@ -619,22 +598,18 @@ async def _answer_unanswered_folds(
             return
         async with async_session() as db:
             conv = (
-                await db.execute(
-                    select(Conversation).where(Conversation.id == uuid.UUID(conversation_id))
-                )
+                await db.execute(select(Conversation).where(Conversation.id == uuid.UUID(conversation_id)))
             ).scalar_one_or_none()
             run_as = str(conv.user_id) if conv is not None and conv.user_id else user_id
             if conv is None or not run_as:
                 logger.info(
-                    "%d folded message(s) of conversation %s not followed up: "
-                    "no conversation or no user to run as",
+                    "%d folded message(s) of conversation %s not followed up: no conversation or no user to run as",
                     len(folds),
                     conversation_id,
                 )
                 return
             logger.info(
-                "%d message(s) folded into a turn of conversation %s that "
-                "ended first: answered by a follow-up turn",
+                "%d message(s) folded into a turn of conversation %s that ended first: answered by a follow-up turn",
                 len(folds),
                 conversation_id,
             )
@@ -730,13 +705,9 @@ async def resume_cut_turn(cut, *, on_start: Callable[[], None] | None = None) ->
     if conv_uuid is None or msg_uuid is None:
         return False
     async with async_session() as db:
-        conv = (
-            await db.execute(select(Conversation).where(Conversation.id == conv_uuid))
-        ).scalar_one_or_none()
+        conv = (await db.execute(select(Conversation).where(Conversation.id == conv_uuid))).scalar_one_or_none()
         msg = (
-            await db.execute(
-                select(Message).where(Message.id == msg_uuid, Message.conversation_id == conv_uuid)
-            )
+            await db.execute(select(Message).where(Message.id == msg_uuid, Message.conversation_id == conv_uuid))
         ).scalar_one_or_none()
         if conv is None or msg is None or msg.role != "user":
             logger.info("Cut turn of conversation %s not resumed: its message is gone", conv_uuid)
@@ -812,9 +783,7 @@ async def resume_cut_turn(cut, *, on_start: Callable[[], None] | None = None) ->
             code_interpreter=await turn_offers_code_interpreter(db, conv, run_as),
             file_reader=await turn_offers_file_reader(db, conv, run_as),
         )
-        checkpoint = turn_checkpoint.TurnCheckpoint(
-            conv_uuid, turn_id=cut.turn_id, resumed=resumed, user_id=run_as
-        )
+        checkpoint = turn_checkpoint.TurnCheckpoint(conv_uuid, turn_id=cut.turn_id, resumed=resumed, user_id=run_as)
         conv_snap = SimpleNamespace(
             id=conv.id,
             user_id=conv.user_id,
@@ -828,9 +797,7 @@ async def resume_cut_turn(cut, *, on_start: Callable[[], None] | None = None) ->
         # The record names the trace of the hop it resumes when the cutting
         # process knew it (a resume cut in turn); the query is the fallback,
         # and on a chain it could return an earlier hop not flushed after.
-        cut_trace = cut.trace_id or await cut_turn_trace_id(
-            db, cut, not_before=getattr(msg, "created_at", None)
-        )
+        cut_trace = cut.trace_id or await cut_turn_trace_id(db, cut, not_before=getattr(msg, "created_at", None))
         # The restart latency alone: from this hop's cut to its resume's
         # start, apart from the resumed turn's own remaining work.
         start_latency = _seconds_since(cut_at)
@@ -861,9 +828,7 @@ async def resume_cut_turn(cut, *, on_start: Callable[[], None] | None = None) ->
             nonlocal requeued, teardown_queued
             if not teardown_queued:
                 requeued = teardown_queued = True
-                await _requeue_cut_again(
-                    cut, checkpoint, lock_token=lock_token, trace_id=_own_trace_id(trace_link)
-                )
+                await _requeue_cut_again(cut, checkpoint, lock_token=lock_token, trace_id=_own_trace_id(trace_link))
 
         async def _hand_over_before_cancel() -> None:
             # Called by the shutdown drain BEFORE it cancels this turn: the
@@ -1128,9 +1093,7 @@ def _own_trace_id(trace_link) -> str | None:
     return str(trace_id) if trace_id else None
 
 
-async def _requeue_cut_again(
-    cut, checkpoint, *, lock_token: str | None = None, trace_id: str | None = None
-) -> None:
+async def _requeue_cut_again(cut, checkpoint, *, lock_token: str | None = None, trace_id: str | None = None) -> None:
     """A resumed turn cut by the next platform stop: its work kept, queued once more.
 
     A resume that completed a tool round of its own (``checkpoint.advanced``)
@@ -1146,15 +1109,11 @@ async def _requeue_cut_again(
     """
     from app.core.shutdown_finalizers import start_shutdown_finalizer
 
-    start_shutdown_finalizer(
-        checkpoint.aclose(flush=True), name=f"turn-checkpoint:{cut.conversation_id}"
-    )
+    start_shutdown_finalizer(checkpoint.aclose(flush=True), name=f"turn-checkpoint:{cut.conversation_id}")
     await _enqueue_next_resume(cut, checkpoint, lock_token=lock_token, trace_id=trace_id)
 
 
-async def _enqueue_next_resume(
-    cut, checkpoint, *, lock_token: str | None = None, trace_id: str | None = None
-) -> None:
+async def _enqueue_next_resume(cut, checkpoint, *, lock_token: str | None = None, trace_id: str | None = None) -> None:
     """Queue the next automatic resume of a resumed turn a platform stop cuts. Never raises.
 
     Idempotent: the record is written whole, so the drain's hand-over and the
@@ -1213,20 +1172,14 @@ async def _queue_cut_wake(conv_id: object, *, user_id: str, message_id: str) -> 
         )
 
 
-async def _hand_on_cut_wake(
-    exc: BaseException, conv_id: object, *, user_id: str, message_id: str | None
-) -> bool:
+async def _hand_on_cut_wake(exc: BaseException, conv_id: object, *, user_id: str, message_id: str | None) -> bool:
     """Queue a stored wake a platform stop cut before its reply was stored; whether it was.
 
     Only the graceful drain's cancellation of a wake whose message this turn
     stored counts: a resumed turn (no message of its own) is queued again by
     :func:`resume_cut_turn`, any other cancellation is not a platform stop.
     """
-    if (
-        message_id is None
-        or not isinstance(exc, asyncio.CancelledError)
-        or not is_graceful_shutdown_cancellation(exc)
-    ):
+    if message_id is None or not isinstance(exc, asyncio.CancelledError) or not is_graceful_shutdown_cancellation(exc):
         return False
     await _queue_cut_wake(conv_id, user_id=user_id, message_id=message_id)
     return True
@@ -1252,14 +1205,10 @@ async def _wake_conversation_with(
 
     async with async_session() as db:
         conv = (
-            await db.execute(
-                select(Conversation).where(Conversation.id == uuid.UUID(conversation_id))
-            )
+            await db.execute(select(Conversation).where(Conversation.id == uuid.UUID(conversation_id)))
         ).scalar_one_or_none()
         if conv is None:
-            logger.debug(
-                "Wake %s skipped — conversation %s missing", label, conversation_id
-            )
+            logger.debug("Wake %s skipped — conversation %s missing", label, conversation_id)
             return
         # Before anything is persisted: the answer was recorded, but the user
         # stopped the work since it was sent. Inclusive, like the
@@ -1268,20 +1217,22 @@ async def _wake_conversation_with(
         # The combined record (the column and the turn guard's), so a Stop
         # the cascade has not committed yet also keeps the answer from being
         # folded into a turn started meanwhile.
-        if delegated_at is not None and await _stopped_since(
-            db, conv.id, delegated_at, inclusive=True
-        ):
+        if delegated_at is not None and await _stopped_since(db, conv.id, delegated_at, inclusive=True):
             logger.info(
-                "Wake %s for conversation %s dropped: the user stopped the "
-                "conversation after the work was sent",
+                "Wake %s for conversation %s dropped: the user stopped the conversation after the work was sent",
                 label,
                 conversation_id,
             )
             return
         await _run_turn_for(
-            db, conv, user_id=user_id, wake_text=wake_text,
-            task_id=label, partner_wake=partner_wake,
-            result_files=result_files, delegated_at=delegated_at,
+            db,
+            conv,
+            user_id=user_id,
+            wake_text=wake_text,
+            task_id=label,
+            partner_wake=partner_wake,
+            result_files=result_files,
+            delegated_at=delegated_at,
             agent_name=agent_name,
             kind=WAKE_KIND_PARTNER if partner_wake else WAKE_KIND_JOB,
         )
@@ -1421,11 +1372,7 @@ async def _run_parent_wake_turn(
     # ``context_file_ids`` in ITS FileContext without inlining them - the
     # text alone would tell the model the files are attached while its
     # ``read_file_content`` finds nothing.
-    result_file_ids = [
-        str(ref.file_id)
-        for ref in result_files or []
-        if getattr(ref, "file_id", None)
-    ]
+    result_file_ids = [str(ref.file_id) for ref in result_files or [] if getattr(ref, "file_id", None)]
     # The files of an EARLIER wake that lost its hand-off race and was
     # requeued: its text is in the history this turn loads, its files only
     # on the inbox entry this acquisition purges - so they are registered in
@@ -1463,8 +1410,7 @@ async def _run_parent_wake_turn(
     if token is None:
         if folded:
             logger.info(
-                "Parent wake for task %s folded into the in-flight turn "
-                "for conversation %s",
+                "Parent wake for task %s folded into the in-flight turn for conversation %s",
                 task_id,
                 conv_id,
             )
@@ -1501,9 +1447,7 @@ async def _run_parent_wake_turn(
         if released:
             return []
         try:
-            stranded_folds = await chat_turn_guard.release_turn_and_drain(
-                str(conv_id), token
-            )
+            stranded_folds = await chat_turn_guard.release_turn_and_drain(str(conv_id), token)
         except Exception:
             logger.warning(
                 "Failed to release the parent-wake turn lock for conversation %s",
@@ -1529,9 +1473,7 @@ async def _run_parent_wake_turn(
     elif partner_wake and followup_depth > 0 and chain_started_at is not None:
         fence = chain_started_at
     try:
-        _fenced = fence is not None and await _stopped_since(
-            db, conv_id, fence, inclusive=fence_inclusive
-        )
+        _fenced = fence is not None and await _stopped_since(db, conv_id, fence, inclusive=fence_inclusive)
     except asyncio.CancelledError as exc:
         # Cut while holding the turn, before its outer ``try``: the lock is
         # released (shielded) so the resume does not wait for its TTL.
@@ -1586,9 +1528,7 @@ async def _run_parent_wake_turn(
         for purged in purged_mentions:
             purged_owed = folded_mentions(
                 purged,
-                await load_result_file_refs(purged.file_ids, user_id=user_id)
-                if purged.file_ids
-                else [],
+                await load_result_file_refs(purged.file_ids, user_id=user_id) if purged.file_ids else [],
             )
             if purged_owed is not None:
                 owed.append(purged_owed)
@@ -1649,20 +1589,15 @@ async def _run_parent_wake_turn(
         async def _steering_bridge() -> None:
             while True:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(
-                        bridge_stop.wait(), timeout=chat_turn_guard.BRIDGE_POLL_SECONDS
-                    )
+                    await asyncio.wait_for(bridge_stop.wait(), timeout=chat_turn_guard.BRIDGE_POLL_SECONDS)
                 if bridge_stop.is_set():
                     return
                 # Cross-process cancel — token-bound, so a stale
                 # request for a previous turn is discarded, never honoured.
                 try:
-                    if await chat_turn_guard.consume_turn_cancel(
-                        str(conv_id), token
-                    ):
+                    if await chat_turn_guard.consume_turn_cancel(str(conv_id), token):
                         logger.info(
-                            "Cross-process cancel received for the "
-                            "parent-wake turn of conversation %s",
+                            "Cross-process cancel received for the parent-wake turn of conversation %s",
                             conv_id,
                         )
                         cancel_event.set()
@@ -1685,9 +1620,7 @@ async def _run_parent_wake_turn(
                         exc_info=True,
                     )
                 try:
-                    payloads = await chat_turn_guard.drain_steering_inbox(
-                        str(conv_id)
-                    )
+                    payloads = await chat_turn_guard.drain_steering_inbox(str(conv_id))
                 except Exception:
                     logger.debug(
                         "Parent-wake steering drain failed for %s",
@@ -1695,9 +1628,7 @@ async def _run_parent_wake_turn(
                         exc_info=True,
                     )
                     continue
-                payloads = await without_stopped_partner_answers(
-                    str(conv_id), payloads
-                )
+                payloads = await without_stopped_partner_answers(str(conv_id), payloads)
                 for payload in payloads:
                     # Same two channels as the REST / web chat bridges: a user's
                     # mid-run attachment rides ON the steering message (a
@@ -1706,14 +1637,10 @@ async def _run_parent_wake_turn(
                     # turn's context. Both reads are user-scoped and
                     # never raise; a failed lookup costs the files, not the
                     # steering text.
-                    steer_refs = await load_result_file_refs(
-                        payload.file_ids, user_id=user_id
-                    )
+                    steer_refs = await load_result_file_refs(payload.file_ids, user_id=user_id)
                     for ref in steer_refs:
                         file_context.add(ref)
-                    await register_context_files(
-                        file_context, payload.context_file_ids, user_id=user_id
-                    )
+                    await register_context_files(file_context, payload.context_file_ids, user_id=user_id)
                     # The agents it @mentions answer it once this turn's run
                     # has; a fold handed back is in the thread already.
                     payload_owed = folded_mentions(payload, steer_refs)
@@ -1722,9 +1649,7 @@ async def _run_parent_wake_turn(
                     if payload.mentions_only:
                         continue
                     steering_queue.put_fold(
-                        SteeringMessage(text=payload.text, files=steer_refs)
-                        if steer_refs
-                        else payload.text,
+                        SteeringMessage(text=payload.text, files=steer_refs) if steer_refs else payload.text,
                         payload,
                     )
                     wait_skip_event.set()
@@ -1782,9 +1707,7 @@ async def _run_parent_wake_turn(
                     async def _run_on(own_db, own_agent) -> str:
                         agent_key = str(own_agent.id)
                         files_before = {
-                            str(ref.file_id)
-                            for ref in file_context.list_files()
-                            if getattr(ref, "file_id", None)
+                            str(ref.file_id) for ref in file_context.list_files() if getattr(ref, "file_id", None)
                         }
                         # Its own agentic action, charged before it runs.
                         _mention_quota: dict = {}
@@ -1814,12 +1737,9 @@ async def _run_parent_wake_turn(
                             files_by_agent[agent_key] = [
                                 str(ref.file_id)
                                 for ref in file_context.list_files()
-                                if getattr(ref, "file_id", None)
-                                and str(ref.file_id) not in files_before
+                                if getattr(ref, "file_id", None) and str(ref.file_id) not in files_before
                             ]
-                            unavailable_by_agent[agent_key] = clean_unavailable_integrations(
-                                _mention_unavailable
-                            )
+                            unavailable_by_agent[agent_key] = clean_unavailable_integrations(_mention_unavailable)
                         if quota_refused(_mention_quota):
                             raise TurnRefusedError(text)
                         traces[agent_key] = await load_latest_langfuse_ids(str(conv_id))
@@ -1835,8 +1755,7 @@ async def _run_parent_wake_turn(
                 primary_file_ids = [
                     str(ref.file_id)
                     for ref in file_context.list_files()
-                    if getattr(ref, "file_id", None)
-                    and str(ref.file_id) not in initial_file_ids
+                    if getattr(ref, "file_id", None) and str(ref.file_id) not in initial_file_ids
                 ]
                 return await answer_folded_mentions(
                     owed,
@@ -1873,14 +1792,8 @@ async def _run_parent_wake_turn(
         try:
             from app.channels.router import get_conversation_history
 
-            history = await get_conversation_history(
-                db, conv_id, before_sequence=history_before_sequence
-            )
-            if (
-                history
-                and history[-1].role == "user"
-                and history[-1].content == wake_text
-            ):
+            history = await get_conversation_history(db, conv_id, before_sequence=history_before_sequence)
+            if history and history[-1].role == "user" and history[-1].content == wake_text:
                 # The message this turn answers: its files stay readable
                 # (a resumed cut turn's message carries the person's).
                 for _href in getattr(history[-1], "files", None) or []:
@@ -1910,9 +1823,7 @@ async def _run_parent_wake_turn(
                 if getattr(_ref, "file_id", None):
                     file_context.add(_ref)
             # Same for the files of a purged earlier wake.
-            await register_context_files(
-                file_context, purged_context_ids, user_id=user_id
-            )
+            await register_context_files(file_context, purged_context_ids, user_id=user_id)
             # Every stored file of the conversation, like the REST and web
             # turns: a fold follow-up answers the first folded message while
             # the files uploaded with the others (and a resumed turn's, past
@@ -1937,20 +1848,16 @@ async def _run_parent_wake_turn(
             # Assistant.
             from app.services.general_assistant_link import turn_stand_in
 
-            stand_in = await turn_stand_in(
-                db, agent_id=conv_agent_id, conversation_channel=channel, user_id=user_id
-            )
+            stand_in = await turn_stand_in(db, agent_id=conv_agent_id, conversation_channel=channel, user_id=user_id)
             if stand_in is not None:
                 answerer_id = stand_in.id
 
             if conv_agent_id or stand_in is not None:
-                agent = stand_in or (
-                    await db.execute(select(Agent).where(Agent.id == conv_agent_id))
-                ).scalar_one_or_none()
+                agent = (
+                    stand_in or (await db.execute(select(Agent).where(Agent.id == conv_agent_id))).scalar_one_or_none()
+                )
                 if not agent:
-                    assistant_text = (
-                        "The agent bound to this conversation no longer exists."
-                    )
+                    assistant_text = "The agent bound to this conversation no longer exists."
                     primary_failed = True
                 elif not agent.enabled:
                     assistant_text = "This agent is currently disabled."
@@ -2013,8 +1920,7 @@ async def _run_parent_wake_turn(
                 exc_info=True,
             )
             assistant_text = (
-                "I encountered an error while assessing the background task "
-                f"result: {format_exception_message(exc)}"
+                f"I encountered an error while assessing the background task result: {format_exception_message(exc)}"
             )
             # The failure is this agent's note; a folded message's agents
             # still answer.
@@ -2030,8 +1936,7 @@ async def _run_parent_wake_turn(
 
         if not assistant_text or not assistant_text.strip():
             assistant_text = (
-                "I assessed the background task but produced no reply. "
-                "Please continue from the result in this thread."
+                "I assessed the background task but produced no reply. Please continue from the result in this thread."
             )
 
         # Files new to the conversation (the task's output, plus anything the
@@ -2054,21 +1959,17 @@ async def _run_parent_wake_turn(
             else [
                 str(ref.file_id)
                 for ref in file_context.list_files()
-                if getattr(ref, "file_id", None)
-                and str(ref.file_id) not in initial_file_ids
+                if getattr(ref, "file_id", None) and str(ref.file_id) not in initial_file_ids
             ],
             assistant_text,
         )
         attachment_rows: list = []
         if new_file_ids:
             try:
-                attachment_rows = await load_attachment_rows(
-                    new_file_ids, conversation_id=conv_id
-                )
+                attachment_rows = await load_attachment_rows(new_file_ids, conversation_id=conv_id)
             except Exception:
                 logger.warning(
-                    "Could not load the files of the parent-wake reply for "
-                    "conversation %s; persisting the text alone",
+                    "Could not load the files of the parent-wake reply for conversation %s; persisting the text alone",
                     conv_id,
                     exc_info=True,
                 )
@@ -2076,11 +1977,7 @@ async def _run_parent_wake_turn(
         # Answered by other agents after it: attributed like theirs.
         attributed = bool(folded_replies) and primary_target is not None
         _unavailable = clean_unavailable_integrations(unavailable_integrations)
-        _reply_meta: dict = (
-            dict(reply_metadata(primary_target, failed=primary_failed))
-            if attributed
-            else {}
-        )
+        _reply_meta: dict = dict(reply_metadata(primary_target, failed=primary_failed)) if attributed else {}
         if _unavailable:
             _reply_meta[UNAVAILABLE_INTEGRATIONS_META_KEY] = _unavailable
         if reply_meta_extra:
@@ -2094,9 +1991,7 @@ async def _run_parent_wake_turn(
             **({"metadata_json": json.dumps(_reply_meta)} if _reply_meta else {}),
         )
         if attachment_rows:
-            await attach_rows_to_message(
-                db, assistant_msg, attachment_rows, conversation_id=conv_id
-            )
+            await attach_rows_to_message(db, assistant_msg, attachment_rows, conversation_id=conv_id)
         await db.commit()
         answer_stored = True
 
@@ -2107,9 +2002,7 @@ async def _run_parent_wake_turn(
             reply_rows: list = []
             if reply.file_ids:
                 try:
-                    reply_rows = await load_attachment_rows(
-                        reply.file_ids, conversation_id=conv_id
-                    )
+                    reply_rows = await load_attachment_rows(reply.file_ids, conversation_id=conv_id)
                 except Exception:
                     logger.warning(
                         "Could not load the files of a mentioned agent's reply "
@@ -2128,9 +2021,7 @@ async def _run_parent_wake_turn(
                 llm_trace_id=safe_uuid(reply.trace.get("llm_trace_id")),
             )
             if reply_rows:
-                await attach_rows_to_message(
-                    db, reply_msg, reply_rows, conversation_id=conv_id
-                )
+                await attach_rows_to_message(db, reply_msg, reply_rows, conversation_id=conv_id)
             folded_messages.append(reply_msg)
         if folded_messages:
             await db.commit()
@@ -2174,9 +2065,7 @@ async def _run_parent_wake_turn(
         if folded_messages:
             from app.services.chat_messages import parse_attachments
 
-            for index, (reply, reply_msg) in enumerate(
-                zip(folded_replies, folded_messages, strict=True)
-            ):
+            for index, (reply, reply_msg) in enumerate(zip(folded_replies, folded_messages, strict=True)):
                 reply_frame: dict = {
                     "type": "done",
                     "content": reply.text,
@@ -2212,9 +2101,7 @@ async def _run_parent_wake_turn(
                 channel_thread_id=channel_thread_id,
                 # One outbound message, a section per agent.
                 text=(
-                    compose_channel_reply(
-                        channel, [MentionReply(primary_target, assistant_text), *folded_replies]
-                    )
+                    compose_channel_reply(channel, [MentionReply(primary_target, assistant_text), *folded_replies])
                     if attributed
                     else assistant_text
                 ),
@@ -2247,9 +2134,7 @@ async def _run_parent_wake_turn(
         # turn that is gone.
         if publisher is not None and not publisher.closed:
             with contextlib.suppress(Exception):
-                await publisher.aclose(
-                    terminal=chat_turn_stream.interrupted_frame()
-                )
+                await publisher.aclose(terminal=chat_turn_stream.interrupted_frame())
         # Persist first (same order as the web chat) so a client that
         # watches is_processing going false already sees the assistant
         # row. Releasing the marker before store left Thinking stuck:
@@ -2272,10 +2157,7 @@ async def _run_parent_wake_turn(
     # answered by the follow-up. The agents they mention went back with
     # ``owed`` in the ``finally``, so they are not handed back twice.
     stranded = [
-        *(
-            replace(p, mentioned_agent_ids=[]) if any(p is m.payload for m in owed) else p
-            for p in unanswered
-        ),
+        *(replace(p, mentioned_agent_ids=[]) if any(p is m.payload for m in owed) else p for p in unanswered),
         *stranded,
     ]
     # A fold an earlier turn handed back is in the thread already:
@@ -2296,8 +2178,7 @@ async def _run_parent_wake_turn(
         deferred = [
             p
             for p in stranded
-            if getattr(p, "partner_wake", False)
-            and (chain_stopped or _stop_holds_back(p, stopped_at))
+            if getattr(p, "partner_wake", False) and (chain_stopped or _stop_holds_back(p, stopped_at))
         ]
     if deferred:
         stranded = [p for p in stranded if all(p is not d for d in deferred)]
@@ -2319,8 +2200,7 @@ async def _run_parent_wake_turn(
         with contextlib.suppress(Exception):
             await chat_turn_guard.requeue_stranded(str(conv_id), stranded)
         logger.info(
-            "Parent wake follow-up depth exhausted for conversation %s; "
-            "%d stranded fold(s) requeued for the next turn",
+            "Parent wake follow-up depth exhausted for conversation %s; %d stranded fold(s) requeued for the next turn",
             conv_id,
             len(stranded),
         )
@@ -2379,11 +2259,7 @@ async def _follow_up_folds(
     # follow-up through the history it loads, so the files must arrive with
     # them or a burst of completions delivers the first sibling's files and
     # loses the rest.
-    file_ids = [
-        file_id
-        for payload in folds
-        for file_id in getattr(payload, "context_file_ids", None) or []
-    ]
+    file_ids = [file_id for payload in folds for file_id in getattr(payload, "context_file_ids", None) or []]
     await _run_parent_wake_turn(
         db,
         conversation=conversation,
@@ -2405,9 +2281,7 @@ async def _follow_up_folds(
     )
 
 
-async def _stopped_since(
-    db, conversation_id, since: datetime, *, inclusive: bool = False
-) -> bool:
+async def _stopped_since(db, conversation_id, since: datetime, *, inclusive: bool = False) -> bool:
     """Whether the user stopped this conversation after *since*.
 
     ``inclusive`` counts a Stop at *since* itself, for a submission time: the
@@ -2434,14 +2308,10 @@ async def _latest_stop(db, conversation_id) -> datetime | None:
     stopped_at = None
     try:
         stopped_at = (
-            await db.execute(
-                select(Conversation.stopped_at).where(Conversation.id == conversation_id)
-            )
+            await db.execute(select(Conversation.stopped_at).where(Conversation.id == conversation_id))
         ).scalar_one_or_none()
     except Exception:
-        logger.debug(
-            "Could not read the stop of conversation %s", conversation_id, exc_info=True
-        )
+        logger.debug("Could not read the stop of conversation %s", conversation_id, exc_info=True)
         with contextlib.suppress(Exception):
             await db.rollback()
     moments = [stopped_at] if isinstance(stopped_at, datetime) else []
@@ -2483,10 +2353,7 @@ async def without_stopped_partner_answers(conversation_id, payloads: list) -> li
     its own: the running turn's is busy in its loop. Fail-open, like
     :func:`_latest_stop`.
     """
-    if not any(
-        getattr(p, "partner_wake", False) and getattr(p, "delegated_at", None)
-        for p in payloads
-    ):
+    if not any(getattr(p, "partner_wake", False) and getattr(p, "delegated_at", None) for p in payloads):
         return list(payloads)
     from app.core.database import async_session
 
@@ -2497,9 +2364,7 @@ async def without_stopped_partner_answers(conversation_id, payloads: list) -> li
             async with async_session() as db:
                 stopped_at = await _latest_stop(db, conversation_uuid)
     except Exception:
-        logger.debug(
-            "Could not read the stop of conversation %s", conversation_id, exc_info=True
-        )
+        logger.debug("Could not read the stop of conversation %s", conversation_id, exc_info=True)
     kept = [p for p in payloads if not _stop_holds_back(p, stopped_at)]
     if len(kept) < len(payloads):
         logger.info(
@@ -2532,9 +2397,7 @@ class PartnerAnswerQueue(SteeringQueue):
         """Queue *item*, bridged from the inbox entry *payload*."""
         self.put_nowait(item)
         self._bridged.append((item, payload))
-        if getattr(payload, "partner_wake", False) and getattr(
-            payload, "delegated_at", None
-        ):
+        if getattr(payload, "partner_wake", False) and getattr(payload, "delegated_at", None):
             self._folds.append((item, payload))
 
     def message_ids_of(self, items: list) -> list[str]:
@@ -2575,27 +2438,13 @@ class PartnerAnswerQueue(SteeringQueue):
         ]
 
     async def admit(self, items: list) -> list:
-        self._bridged = [
-            (item, payload)
-            for item, payload in self._bridged
-            if all(item is not left for left in items)
-        ]
+        self._bridged = [(item, payload) for item, payload in self._bridged if all(item is not left for left in items)]
         # Matched by identity: the queue hands back the objects put on it.
-        taken = [
-            (item, fold)
-            for item, fold in self._folds
-            if any(item is left for left in items)
-        ]
+        taken = [(item, fold) for item, fold in self._folds if any(item is left for left in items)]
         if not taken:
             return items
-        self._folds = [
-            (item, fold)
-            for item, fold in self._folds
-            if all(item is not left for left in items)
-        ]
-        kept = await without_stopped_partner_answers(
-            self._conversation_id, [fold for _, fold in taken]
-        )
+        self._folds = [(item, fold) for item, fold in self._folds if all(item is not left for left in items)]
+        kept = await without_stopped_partner_answers(self._conversation_id, [fold for _, fold in taken])
         dropped = [item for item, fold in taken if all(fold is not k for k in kept)]
         self._held_back.extend(dropped)
         return [left for left in items if all(left is not d for d in dropped)]

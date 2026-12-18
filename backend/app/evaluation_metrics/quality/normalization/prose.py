@@ -123,9 +123,15 @@ def _is_bracket(ch: str) -> bool:
 # Closing bracket -> its opening one, for the brackets a token can enclose part of itself
 # in. A ``Ps`` / ``Pe`` bracket outside this map is trimmed like a quote.
 _OPENER_OF = {
-    ")": "(", "]": "[", "}": "{",
-    "）": "（", "］": "［", "｝": "｛",
-    "」": "「", "』": "『", "】": "【",
+    ")": "(",
+    "]": "[",
+    "}": "{",
+    "）": "（",
+    "］": "［",
+    "｝": "｛",
+    "」": "「",
+    "』": "『",
+    "】": "【",
 }
 _CLOSER_OF = {opener: closer for closer, opener in _OPENER_OF.items()}
 
@@ -156,9 +162,7 @@ def trim_edge_marks(token: str) -> str:
     while start < end:
         last, first = token[end - 1], token[start]
         # A trailing ``::`` is never sentence punctuation (``fe80::``).
-        sentence_end = last in _SENTENCE_END and not (
-            last == ":" and end - start >= 2 and token[end - 2] == ":"
-        )
+        sentence_end = last in _SENTENCE_END and not (last == ":" and end - start >= 2 and token[end - 2] == ":")
         if sentence_end or _is_quote(last):
             drop(last)
             end -= 1
@@ -172,16 +176,10 @@ def trim_edge_marks(token: str) -> str:
         elif _is_bracket(last) and not _encloses(last, brackets, at_end=True):
             drop(last)
             end -= 1
-        elif _is_quote(first) or (
-            _is_bracket(first) and not _encloses(first, brackets, at_end=False)
-        ):
+        elif _is_quote(first) or (_is_bracket(first) and not _encloses(first, brackets, at_end=False)):
             drop(first)
             start += 1
-        elif (
-            end - start >= 2
-            and first in _PAIRED_MARKERS
-            and first == last
-        ):
+        elif end - start >= 2 and first in _PAIRED_MARKERS and first == last:
             start += 1
             end -= 1
         elif first in _PAIRED_MARKERS and (inner := _word_after_run(token, start, end, 1)) is not None:
@@ -232,9 +230,7 @@ def _apply_punctuation(text: str, mode: PunctuationMode) -> str:
         return text
     if mode is PunctuationMode.edges:
         # Whitespace runs are kept as they are, so ``whitespace`` still decides them.
-        return "".join(
-            part if part.isspace() else trim_edge_marks(part) for part in _runs(text)
-        )
+        return "".join(part if part.isspace() else trim_edge_marks(part) for part in _runs(text))
     # Substitute rather than delete so ``state-of-the-art`` splits instead of fusing.
     return "".join(_SPACE if _is_punctuation(ch) else ch for ch in text)
 
@@ -274,9 +270,7 @@ class ProseNormalizationPolicy(BaseModel):
                 continue
             accepted = sorted(member.value for member in enum_type)
             if not isinstance(value, str) or value not in accepted:
-                raise ConfigurationError(
-                    f"unknown {field} {value!r}; expected one of {accepted}"
-                )
+                raise ConfigurationError(f"unknown {field} {value!r}; expected one of {accepted}")
         return data
 
     def normalize(self, text: str) -> str:

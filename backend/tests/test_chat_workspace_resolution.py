@@ -92,15 +92,10 @@ def test_the_resolution_precedes_every_consumer(src: str) -> None:
     """
     assign = src.index("_workspace_scope_id = None")
     consumers = [
-        i
-        for i in range(len(src))
-        if src.startswith("workspace_id=", i)
-        and "_workspace_scope_id" in src[i : i + 80]
+        i for i in range(len(src)) if src.startswith("workspace_id=", i) and "_workspace_scope_id" in src[i : i + 80]
     ]
     assert consumers, "nothing consumes the resolved workspace — wiring is gone"
-    assert all(assign < c for c in consumers), (
-        "a tool builder reads `_workspace_scope_id` before it is assigned"
-    )
+    assert all(assign < c for c in consumers), "a tool builder reads `_workspace_scope_id` before it is assigned"
 
 
 def test_both_tool_builders_receive_it(src: str) -> None:
@@ -131,6 +126,4 @@ def test_the_flow_runner_is_no_longer_the_only_supplier() -> None:
     """
     from app.services import agent_chat
 
-    assert "shared_state_namespace = workspace_namespace(" in inspect.getsource(
-        agent_chat
-    )
+    assert "shared_state_namespace = workspace_namespace(" in inspect.getsource(agent_chat)

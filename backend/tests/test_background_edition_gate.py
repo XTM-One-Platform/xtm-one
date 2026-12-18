@@ -197,9 +197,7 @@ async def test_the_gate_means_is_agentic_ai_enabled(monkeypatch, ai_on, licensed
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "edition", [platform_api.EDITION_ENTERPRISE, platform_api.EDITION_COMMUNITY]
-)
+@pytest.mark.parametrize("edition", [platform_api.EDITION_ENTERPRISE, platform_api.EDITION_COMMUNITY])
 async def test_the_licence_half_is_the_edition_rule_not_a_second_one(monkeypatch, edition):
     """Resolved through ``is_agentic_ai_licensed`` -> ``get_deployment_edition``:
     the gate has no licence logic of its own to drift."""
@@ -412,9 +410,7 @@ async def test_a_licence_that_could_not_be_read_is_a_transient_refusal(monkeypat
         clock.now += agentic_gate.CACHE_TTL_SECONDS + 0.1
 
     # Never read in this process: refused - but transient, not "not licensed".
-    assert await agentic_gate.agentic_verdict(object()) == AgenticVerdict(
-        LICENSE_REQUIRED_CODE, transient=True
-    )
+    assert await agentic_gate.agentic_verdict(object()) == AgenticVerdict(LICENSE_REQUIRED_CODE, transient=True)
     # The yes / no answer is the same fail-closed refusal as before.
     assert await agentic_gate.agentic_refusal(object()) == LICENSE_REQUIRED_CODE
 
@@ -425,9 +421,7 @@ async def test_a_licence_that_could_not_be_read_is_a_transient_refusal(monkeypat
     # Read again after a blip: the last answer is kept, and still unconfirmed.
     _expire()
     state["fail"] = True
-    assert await agentic_gate.agentic_verdict(object()) == AgenticVerdict(
-        LICENSE_REQUIRED_CODE, transient=True
-    )
+    assert await agentic_gate.agentic_verdict(object()) == AgenticVerdict(LICENSE_REQUIRED_CODE, transient=True)
 
     # Last read licensed: a blip keeps the platform running, nothing refused.
     # (Not across an edition change: see test_edition_gate_followups.)
@@ -451,27 +445,19 @@ async def test_an_ai_switch_that_could_not_be_read_is_a_transient_refusal(monkey
     successfully - is definitive. The real resolver, not a stub."""
     monkeypatch.setattr(platform_api, "is_agentic_ai_licensed", AsyncMock(return_value=True))
 
-    assert await agentic_gate.agentic_verdict(_FailingSession()) == AgenticVerdict(
-        AI_DISABLED_CODE, transient=True
-    )
+    assert await agentic_gate.agentic_verdict(_FailingSession()) == AgenticVerdict(AI_DISABLED_CODE, transient=True)
     assert await agentic_gate.agentic_refusal(_FailingSession()) == AI_DISABLED_CODE
 
     # The stored override says "disabled": read, cached, definitive - and a
     # later caller inside the TTL gets the same definitive answer.
-    assert await agentic_gate.agentic_verdict(_Session([True])) == AgenticVerdict(
-        AI_DISABLED_CODE
-    )
-    assert await agentic_gate.agentic_verdict(_FailingSession()) == AgenticVerdict(
-        AI_DISABLED_CODE
-    )
+    assert await agentic_gate.agentic_verdict(_Session([True])) == AgenticVerdict(AI_DISABLED_CODE)
+    assert await agentic_gate.agentic_verdict(_FailingSession()) == AgenticVerdict(AI_DISABLED_CODE)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("half", ["licence", "switch"])
 @pytest.mark.parametrize("status", ["pending", "delayed", "awaiting_human"])
-async def test_a_run_whose_gate_could_not_be_read_is_left_for_the_engine_to_retry(
-    monkeypatch, half, status
-):
+async def test_a_run_whose_gate_could_not_be_read_is_left_for_the_engine_to_retry(monkeypatch, half, status):
     """A cold worker during a database failover must not fail a queued run as
     "not licensed" (or "AI disabled"): nothing is wrong with the run. It is
     left exactly as it was - pending, delayed, or paused on a human - and
@@ -564,11 +550,7 @@ async def test_the_sub_agent_adapter_hands_a_deferred_task_back_to_the_engine(mo
 
     monkeypatch.setattr(
         "app.services.sub_agent._execute_sub_agent_task",
-        AsyncMock(
-            return_value=SubAgentTaskOutcome(
-                status="deferred", error=agentic_gate.UNKNOWN_STATE_DETAIL
-            )
-        ),
+        AsyncMock(return_value=SubAgentTaskOutcome(status="deferred", error=agentic_gate.UNKNOWN_STATE_DETAIL)),
     )
 
     result = await sub_agent_adapter.SubAgentAdapter().execute(
@@ -634,9 +616,7 @@ async def test_the_reconciler_hands_a_deferral_its_backoff(monkeypatch):
     assert fail.await_args.kwargs["retryable"] is True
     assert fail.await_args.kwargs["backoff_seconds"] == 30.0
 
-    await orchestration_reconciler._apply_result(
-        _Session(), uuid.uuid4(), "w1", AdapterResult.failed("boom")
-    )
+    await orchestration_reconciler._apply_result(_Session(), uuid.uuid4(), "w1", AdapterResult.failed("boom"))
     assert "backoff_seconds" not in fail.await_args.kwargs
 
 
@@ -646,9 +626,7 @@ def test_a_deferral_is_bounded_by_the_engines_attempts_and_the_runs_grace():
     from app.core.config import settings
 
     retries = settings.orchestration_default_max_attempts - 1
-    assert 0 < retries * agentic_gate.UNKNOWN_STATE_RETRY_SECONDS <= (
-        settings.orchestration_grace_seconds
-    )
+    assert 0 < retries * agentic_gate.UNKNOWN_STATE_RETRY_SECONDS <= (settings.orchestration_grace_seconds)
 
 
 # ── The downgrade scenario, entry point by entry point ──────────────────────
@@ -703,9 +681,7 @@ async def test_a_trigger_on_enterprise_edition_goes_past_the_gate(monkeypatch):
     _pin(monkeypatch, **ENTERPRISE)
     # The next check after the gate: reaching it proves the gate let it through.
     with pytest.raises(ValueError, match="is disabled"):
-        await assignment_engine.trigger_assignment(
-            _assignment(enabled=False), SimpleNamespace(enabled=True)
-        )
+        await assignment_engine.trigger_assignment(_assignment(enabled=False), SimpleNamespace(enabled=True))
 
 
 class _PollRedis:
@@ -821,17 +797,13 @@ async def test_an_event_refused_mid_tick_is_given_back(monkeypatch, cursor_befor
 
     _pin(monkeypatch, **ENTERPRISE)
     wf, agent, integration = _poller_rows()
-    refusal = HTTPException(
-        403, detail={"code": LICENSE_REQUIRED_CODE, "message": "Enterprise Edition required."}
-    )
+    refusal = HTTPException(403, detail={"code": LICENSE_REQUIRED_CODE, "message": "Enterprise Edition required."})
     redis, _poll = _patch_poller(monkeypatch, trigger=AsyncMock(side_effect=refusal))
     cursor_key = f"event_cursor:{wf.id}"
     if cursor_before is not None:
         redis.values[cursor_key] = cursor_before
 
-    triggered = await event_poller.poll_integration_events(
-        _Session([[wf], [agent], integration])
-    )
+    triggered = await event_poller.poll_integration_events(_Session([[wf], [agent], integration]))
 
     assert triggered == 0
     assert redis.claimed == ["m-1"] and redis.released == ["m-1"]
@@ -847,9 +819,7 @@ async def test_integration_events_dispatch_on_enterprise_edition(monkeypatch):
     wf, agent, integration = _poller_rows()
     redis, poll = _patch_poller(monkeypatch, trigger=AsyncMock(return_value="run-1"))
 
-    triggered = await event_poller.poll_integration_events(
-        _Session([[wf], [agent], integration])
-    )
+    triggered = await event_poller.poll_integration_events(_Session([[wf], [agent], integration]))
 
     assert triggered == 2
     poll.assert_awaited_once()
@@ -868,8 +838,7 @@ def test_every_provider_push_receiver_skips_a_refused_delivery_and_answers_200()
         node
         for module in (integration_notifications, slack_events)
         for node in ast.walk(ast.parse(inspect.getsource(module)))
-        if isinstance(node, ast.ExceptHandler)
-        and ast.unparse(node.type or ast.Constant(None)) == "HTTPException"
+        if isinstance(node, ast.ExceptHandler) and ast.unparse(node.type or ast.Constant(None)) == "HTTPException"
     ]
     assert len(handlers) == 3, "Graph, Slack and LinkedIn deliveries"
     for handler in handlers:
@@ -922,8 +891,7 @@ async def test_the_ai_switch_answers_a_channel_message_before_anything_else(monk
     out = await router.handle_message(_slack_channel_message())
 
     assert out.text == (
-        "AI is disabled on this platform, so I cannot answer right now. "
-        "Please contact an administrator."
+        "AI is disabled on this platform, so I cannot answer right now. Please contact an administrator."
     )
     assert not getattr(out, "suppress", False)
 
@@ -933,17 +901,13 @@ def _patch_bot(monkeypatch, *, only_mention: bool = False, allows: bool = True) 
     from app.channels import router
 
     monkeypatch.setattr(router, "async_session", lambda: _Session(strict=True))
-    monkeypatch.setattr(
-        router, "_get_channel_bot", AsyncMock(return_value=SimpleNamespace(only_mention=only_mention))
-    )
+    monkeypatch.setattr(router, "_get_channel_bot", AsyncMock(return_value=SimpleNamespace(only_mention=only_mention)))
     monkeypatch.setattr(router, "_bot_allows_receive", lambda _bot, _inbound: allows)
     monkeypatch.setattr(router, "_any_agent_bypasses_whitelist", AsyncMock(return_value=False))
     monkeypatch.setattr(router, "_is_thread_active", AsyncMock(return_value=False))
     monkeypatch.setattr(router, "_is_thread_muted", AsyncMock(return_value=False))
     monkeypatch.setattr(router, "resolve_user_by_email", AsyncMock(side_effect=_PastTheGateError))
-    monkeypatch.setattr(
-        router, "resolve_user_by_channel_identity", AsyncMock(side_effect=_PastTheGateError)
-    )
+    monkeypatch.setattr(router, "resolve_user_by_channel_identity", AsyncMock(side_effect=_PastTheGateError))
 
 
 @pytest.mark.asyncio
@@ -971,9 +935,7 @@ async def test_a_channel_message_the_bot_listens_to_is_answered_with_the_licence
     monkeypatch.setattr(router, "async_session", lambda: session)
     monkeypatch.setattr(router, "resolve_user_by_channel_identity", AsyncMock(return_value=user))
     monkeypatch.setattr(router, "link_channel_identity", AsyncMock())
-    monkeypatch.setattr(
-        router, "_find_existing_external_conversation", AsyncMock(return_value=None)
-    )
+    monkeypatch.setattr(router, "_find_existing_external_conversation", AsyncMock(return_value=None))
     monkeypatch.setattr(router, "_resolve_channel_agent", AsyncMock(return_value=agent))
     monkeypatch.setattr(router, "_resolve_channel_files", AsyncMock(side_effect=_PastTheGateError))
 
@@ -987,9 +949,7 @@ async def test_a_channel_message_the_bot_listens_to_is_answered_with_the_licence
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rule", ["only_mention", "receive_whitelist", "muted_thread"])
-async def test_the_licence_refusal_is_not_posted_where_the_bot_does_not_listen(
-    monkeypatch, rule
-):
+async def test_the_licence_refusal_is_not_posted_where_the_bot_does_not_listen(monkeypatch, rule):
     """A deployment that dropped to Community Edition must not answer every
     group message with the licence sentence: where the bot stays silent while
     it is licensed, it stays silent."""
@@ -1036,9 +996,7 @@ def _run_stubs():
         is_company_managed=False,
         trigger_context={},
     )
-    assignment = SimpleNamespace(
-        enabled=True, name="Weekly briefing", user_id=None, is_company_managed=False
-    )
+    assignment = SimpleNamespace(enabled=True, name="Weekly briefing", user_id=None, is_company_managed=False)
     # A resumed run reads the agent's tool set to word its resume note (#2677).
     agent = SimpleNamespace(
         enabled=True,
@@ -1064,9 +1022,7 @@ class _QuotaReached(BaseException):
         (AI_SWITCHED_OFF, FailureCause.AI_DISABLED, "AI is disabled on this deployment."),
     ],
 )
-async def test_a_queued_run_is_refused_at_its_start_and_never_charged(
-    monkeypatch, edition, cause, error
-):
+async def test_a_queued_run_is_refused_at_its_start_and_never_charged(monkeypatch, edition, cause, error):
     """A run queued or delayed before the downgrade has not started: refused
     before the quota, recorded with its cause through the classifier's
     vocabulary, and nothing else is touched - the assignment stays enabled."""
@@ -1105,12 +1061,8 @@ async def test_a_queued_run_on_enterprise_edition_reaches_the_quota(monkeypatch)
 
     _pin(monkeypatch, **ENTERPRISE)
     run, assignment, agent = _run_stubs()
-    monkeypatch.setattr(
-        assignment_engine, "async_session", lambda: _Session([run, assignment, agent])
-    )
-    monkeypatch.setattr(
-        "app.services.quota.check_agentic_quota", AsyncMock(side_effect=_QuotaReached)
-    )
+    monkeypatch.setattr(assignment_engine, "async_session", lambda: _Session([run, assignment, agent]))
+    monkeypatch.setattr("app.services.quota.check_agentic_quota", AsyncMock(side_effect=_QuotaReached))
     with pytest.raises(_QuotaReached):
         await assignment_engine.execute_assignment_run(str(run.id))
     assert run.status == "pending"
@@ -1248,9 +1200,7 @@ async def test_a_delegation_on_enterprise_edition_runs_its_agent_turn(monkeypatc
     session = _TaskSession([task, None])
     monkeypatch.setattr("app.core.database.async_session", lambda: session)
     _patch_task_collaborators(monkeypatch)
-    monkeypatch.setattr(
-        "app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=[]))
 
     outcome = await sub_agent._execute_sub_agent_task(
         task_id=str(task.id),
@@ -1280,9 +1230,7 @@ async def test_a_paused_run_answered_while_ai_is_unavailable_is_refused_at_its_r
     _pin(monkeypatch, **COMMUNITY)
     run, assignment, agent = _run_stubs()
     run.status = "awaiting_human"
-    monkeypatch.setattr(
-        assignment_engine, "async_session", lambda: _Session([run, assignment, agent])
-    )
+    monkeypatch.setattr(assignment_engine, "async_session", lambda: _Session([run, assignment, agent]))
     quota = AsyncMock()
     monkeypatch.setattr("app.services.quota.check_agentic_quota", quota)
 
@@ -1320,9 +1268,7 @@ async def test_a_refused_or_deferred_run_never_reaches_the_stale_reference_track
         _pin(monkeypatch, **(COMMUNITY if scenario == "community" else AI_SWITCHED_OFF))
     run, assignment, agent = _run_stubs()
     run.trigger_context = {"type": "schedule"}
-    monkeypatch.setattr(
-        assignment_engine, "async_session", lambda: _Session([run, assignment, agent])
-    )
+    monkeypatch.setattr(assignment_engine, "async_session", lambda: _Session([run, assignment, agent]))
     track = AsyncMock()
     monkeypatch.setattr(assignment_engine, "_track_stale_reference_failure", track)
 
@@ -1449,9 +1395,7 @@ async def test_a_wake_starts_no_turn_on_community_edition_and_loses_nothing(monk
 
     _pin(monkeypatch, **COMMUNITY)
     task, conversation = _wake_rows()
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _Session([task, conversation])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _Session([task, conversation]))
     wake = _patch_wake(monkeypatch)
 
     await parent_wake._wake_parent_conversation(
@@ -1501,9 +1445,7 @@ async def test_a_wake_on_enterprise_edition_acquires_its_turn(monkeypatch):
 
     _pin(monkeypatch, **ENTERPRISE)
     task, conversation = _wake_rows()
-    monkeypatch.setattr(
-        "app.core.database.async_session", lambda: _Session([task, conversation])
-    )
+    monkeypatch.setattr("app.core.database.async_session", lambda: _Session([task, conversation]))
     wake = _patch_wake(monkeypatch)
 
     await parent_wake._wake_parent_conversation(
@@ -1593,17 +1535,13 @@ async def test_the_hold_back_record_is_rewritten_when_the_reason_changes(monkeyp
     same = _Session()
     monkeypatch.setattr(flow_triggers, "async_session", lambda: same)
     latest = SimpleNamespace(status="skipped", result_summary=reason)
-    assert await flow_triggers.hold_back_if_ai_required(
-        _Session([latest, None]), flow, trigger_type="schedule"
-    )
+    assert await flow_triggers.hold_back_if_ai_required(_Session([latest, None]), flow, trigger_type="schedule")
     assert same.added == [], "already recorded for this reason"
 
     other = _Session()
     monkeypatch.setattr(flow_triggers, "async_session", lambda: other)
     latest = SimpleNamespace(status="skipped", result_summary=flow_triggers._AI_HELD_BACK_REASON)
-    assert await flow_triggers.hold_back_if_ai_required(
-        _Session([latest, None]), flow, trigger_type="schedule"
-    )
+    assert await flow_triggers.hold_back_if_ai_required(_Session([latest, None]), flow, trigger_type="schedule")
     assert [r.result_summary for r in other.added] == [reason]
 
 
@@ -1641,9 +1579,7 @@ async def test_a_fan_out_refused_midway_stops_and_leaves_its_window_open(monkeyp
     from app.services import autonomous
 
     _pin(monkeypatch, **ENTERPRISE)
-    refusal = HTTPException(
-        403, detail={"code": LICENSE_REQUIRED_CODE, "message": "Enterprise Edition required."}
-    )
+    refusal = HTTPException(403, detail={"code": LICENSE_REQUIRED_CODE, "message": "Enterprise Edition required."})
     trigger = AsyncMock(side_effect=["run-1", refusal, "run-3"])
     monkeypatch.setattr("app.services.assignment_engine.trigger_assignment", trigger)
     users = [(uuid.uuid4(), None) for _ in range(3)]
@@ -1665,9 +1601,7 @@ async def test_a_fan_out_skips_a_user_whose_group_has_ai_off_and_serves_the_rest
     from app.services import autonomous
 
     _pin(monkeypatch, **ENTERPRISE)
-    personal = HTTPException(
-        403, detail={"code": AI_DISABLED_CODE, "message": "off for your group", "scope": "group"}
-    )
+    personal = HTTPException(403, detail={"code": AI_DISABLED_CODE, "message": "off for your group", "scope": "group"})
     trigger = AsyncMock(side_effect=["run-1", personal, "run-3"])
     monkeypatch.setattr("app.services.assignment_engine.trigger_assignment", trigger)
     users = [(uuid.uuid4(), None) for _ in range(3)]
@@ -1782,9 +1716,7 @@ async def test_a_refused_auto_pass_that_cannot_be_put_back_fails_its_items(monke
     enqueue, work = _patch_workset_work(monkeypatch)
     enqueue.side_effect = ConnectionError("queue unavailable")
     fail_unscheduled = AsyncMock(return_value=1)
-    monkeypatch.setattr(
-        "app.services.workset_processing.fail_items_left_unscheduled", fail_unscheduled
-    )
+    monkeypatch.setattr("app.services.workset_processing.fail_items_left_unscheduled", fail_unscheduled)
 
     await worker.workset_auto_pass_job({}, document_id="doc-1")
     fail_unscheduled.assert_awaited_once_with("doc-1")
@@ -1820,9 +1752,7 @@ async def test_a_refused_auto_pass_whose_reschedule_hangs_still_fails_its_items(
     enqueue.side_effect = _hang
     monkeypatch.setattr(kb_helpers, "_ENQUEUE_TIMEOUT_SECONDS", 0.05)
     fail_unscheduled = AsyncMock(return_value=1)
-    monkeypatch.setattr(
-        "app.services.workset_processing.fail_items_left_unscheduled", fail_unscheduled
-    )
+    monkeypatch.setattr("app.services.workset_processing.fail_items_left_unscheduled", fail_unscheduled)
 
     await asyncio.wait_for(worker.workset_auto_pass_job({}, document_id="doc-1"), 5)
     fail_unscheduled.assert_awaited_once_with("doc-1")
@@ -1870,9 +1800,7 @@ async def test_a_queued_evaluation_is_refused_with_the_reason_on_its_runs(monkey
     from app.services.orchestration_adapters.base import AdapterContext
 
     _pin(monkeypatch, **COMMUNITY)
-    monkeypatch.setattr(
-        "app.core.config.settings.ai_unavailable_hold_max_seconds", 0
-    )
+    monkeypatch.setattr("app.core.config.settings.ai_unavailable_hold_max_seconds", 0)
     failed_runs = AsyncMock()
     monkeypatch.setattr(evaluation_adapter, "_fail_active_runs", failed_runs)
     execute = AsyncMock()
@@ -1931,15 +1859,11 @@ _TICK_STEPS_OPEN = {
     "scheduled_flows": "app.services.flow_triggers.process_scheduled_flows",
     "work_item_flows": "app.services.flow_triggers.process_work_item_flows",
     # The run re-checks the edition and AI gate and blocks with the reason.
-    "scheduled_work_items": (
-        "app.services.scheduled_work_item_runner.dispatch_due_scheduled_work_items"
-    ),
+    "scheduled_work_items": ("app.services.scheduled_work_item_runner.dispatch_due_scheduled_work_items"),
     "flow_events": "app.services.flow_triggers.poll_flow_integration_events",
     # Housekeeping, not AI work: a deleted config's chunk references are
     # cleared on every edition.
-    "embedding_provider_references": (
-        "app.services.llm_provider_deletion.clear_deleted_embedding_provider_references"
-    ),
+    "embedding_provider_references": ("app.services.llm_provider_deletion.clear_deleted_embedding_provider_references"),
 }
 _TICK_HOUSEKEEPING = (
     "app.services.token_refresh.refresh_expiring_tokens",
@@ -1984,9 +1908,7 @@ def _stub_tick(monkeypatch, session) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_the_scheduler_tick_dispatches_no_ai_work_on_community_edition(
-    monkeypatch, caplog
-):
+async def test_the_scheduler_tick_dispatches_no_ai_work_on_community_edition(monkeypatch, caplog):
     from app.services import autonomous
 
     _pin(monkeypatch, **COMMUNITY)
@@ -2088,12 +2010,9 @@ _TOGGLE_ONLY_READERS: dict[str, str] = {
         "that carry their own licence gate; require_agentic_ai and require_chat_enabled "
         "ask it first only to name the reason, then the licence"
     ),
-    "api/v1/platform.py": (
-        "defines the combined is_agentic_ai_enabled / is_chat_enabled the request gates use"
-    ),
+    "api/v1/platform.py": ("defines the combined is_agentic_ai_enabled / is_chat_enabled the request gates use"),
     "api/v1/settings.py": (
-        "the model-discovery read, which answers empty while AI is off - a UI state, "
-        "not an execution"
+        "the model-discovery read, which answers empty while AI is off - a UI state, not an execution"
     ),
     "api/v1/flow_runs.py": (
         "the manual run: the route's require_agentic_ai_licensed already answered the "
@@ -2172,9 +2091,7 @@ def _reads_the_switch_alone(tree: ast.AST) -> bool:
 
 def test_the_tripwire_reads_the_code_not_the_prose():
     assert _reads_the_switch_alone(ast.parse("from app.services.ai_state import is_ai_enabled"))
-    assert _reads_the_switch_alone(
-        ast.parse("from app.services import ai_state\nawait ai_state.is_ai_enabled(db)")
-    )
+    assert _reads_the_switch_alone(ast.parse("from app.services import ai_state\nawait ai_state.is_ai_enabled(db)"))
     assert _reads_the_switch_alone(ast.parse("x = mod.is_ai_enabled"))
     for clean in (
         "from app.services.ai_state import AI_DISABLED_CODE",
@@ -2259,9 +2176,7 @@ def test_every_background_entry_point_asks_the_combined_gate(entry_point):
         ("app.services.orchestration_adapters.evaluation:EvaluationAdapter.execute", None),
     ],
 )
-def test_every_entry_point_that_fails_work_defers_a_transient_refusal(
-    entry_point, refusal_site
-):
+def test_every_entry_point_that_fails_work_defers_a_transient_refusal(entry_point, refusal_site):
     """The sites that would FAIL work on a refusal ask the verdict and act on
     a transient refusal before they record anything: a database blip on a cold
     worker is not "not licensed". A site that hands a definitive refusal to a
@@ -2286,12 +2201,8 @@ def test_every_entry_point_that_fails_work_defers_a_transient_refusal(
 
 
 def test_both_assignment_trigger_paths_and_the_chain_share_the_gate():
-    assert "_refuse_if_ai_disabled(assignment)" in _source(
-        "app.services.assignment_engine:trigger_assignment"
-    )
-    assert "_refuse_if_ai_disabled(assignment)" in _source(
-        "app.services.assignment_engine:trigger_or_queue_assignment"
-    )
+    assert "_refuse_if_ai_disabled(assignment)" in _source("app.services.assignment_engine:trigger_assignment")
+    assert "_refuse_if_ai_disabled(assignment)" in _source("app.services.assignment_engine:trigger_or_queue_assignment")
     # The run start (the verdict: a transient refusal is deferred), and the
     # next assignment of a chain once a run finished.
     source = _source("app.services.assignment_engine:execute_assignment_run")
@@ -2321,6 +2232,5 @@ def test_every_edition_change_invalidates_the_cache_after_its_commit(handler):
     source = _source(handler)
     invalidation = source.index("agentic_gate.invalidate_cache()")
     assert "await db.commit()" in source[:invalidation], (
-        f"{handler}: invalidate AFTER the commit, or a concurrent reader re-caches "
-        "the old edition for a whole TTL"
+        f"{handler}: invalidate AFTER the commit, or a concurrent reader re-caches the old edition for a whole TTL"
     )

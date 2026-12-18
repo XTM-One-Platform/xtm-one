@@ -288,9 +288,7 @@ def _guarded(module: ast.Module, cast_node: ast.AST, function: ast.AST | None) -
                     if isinstance(target, ast.Name) and target.id not in tainted:
                         tainted.add(target.id)
                         changed = True
-    return any(
-        isinstance(node, ast.Name) and node.id in tainted and inside_guard(node) for node in ast.walk(function)
-    )
+    return any(isinstance(node, ast.Name) and node.id in tainted and inside_guard(node) for node in ast.walk(function))
 
 
 @pytest.mark.parametrize(

@@ -41,9 +41,7 @@ def test_the_flow_scheduler_is_not_gated():
     source = inspect.getsource(autonomous._run_autonomous_tick_inner)
     call = source.index("process_scheduled_flows(db)")
     window = source[max(0, call - 120) : call + 60]
-    assert "_ai_on" not in window, (
-        "gating the flow scheduler stops deterministic automation too"
-    )
+    assert "_ai_on" not in window, "gating the flow scheduler stops deterministic automation too"
 
 
 def test_the_state_is_read_once_per_tick_not_per_process():
@@ -71,9 +69,7 @@ def test_boot_skips_ai_provider_provisioning(monkeypatch):
     # Follow the delegation and assert the *call site* is what carries the
     # guard, which is where the guard has to be either way.
     call = source.index("provision_env_providers()")
-    assert "if _ai_on:" in source[:call], (
-        "provider provisioning runs regardless of the AI state"
-    )
+    assert "if _ai_on:" in source[:call], "provider provisioning runs regardless of the AI state"
     delegated = inspect.getsource(provisioning.provision_env_providers)
     for step in ("_seed_llm_providers_from_env", "_seed_xtm_one_embedding_server_from_env"):
         assert step in delegated, f"{step} is no longer provisioned at all"
@@ -119,9 +115,7 @@ def test_every_seed_step_is_behind_the_ai_guard(seed_call):
     from app.services import provisioning
 
     boot = inspect.getsource(main._bootstrap_platform_data)
-    assert f"{seed_call}(" not in boot, (
-        f"{seed_call} is called from boot directly, bypassing the AI guard"
-    )
+    assert f"{seed_call}(" not in boot, f"{seed_call} is called from boot directly, bypassing the AI guard"
     provisioned = inspect.getsource(provisioning.provision_builtin_content)
     if seed_call in ("seed_builtin_datasets", "seed_builtin_evaluations"):
         # Behind evaluation's own gate too, in the function provisioning calls.
@@ -178,9 +172,7 @@ def test_the_example_flow_seeds_after_the_built_in_agents():
     # Parsed, not grepped: the comment above the gate legitimately *names*
     # ``seed_example_flow`` to say why it is not there, and a substring search
     # finds that mention first.
-    tree = ast.parse(
-        textwrap.dedent(inspect.getsource(main._bootstrap_platform_data))
-    )
+    tree = ast.parse(textwrap.dedent(inspect.getsource(main._bootstrap_platform_data)))
 
     def calls_in(node):
         return {
@@ -189,16 +181,11 @@ def test_the_example_flow_seeds_after_the_built_in_agents():
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name | ast.Attribute)
         }
 
-    ai_branches = [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.If) and "_ai_on" in ast.unparse(n.test)
-    ]
+    ai_branches = [n for n in ast.walk(tree) if isinstance(n, ast.If) and "_ai_on" in ast.unparse(n.test)]
     assert ai_branches, "no `if _ai_on:` branch found - has boot been restructured?"
 
     inside = set().union(*(calls_in(b) for b in ai_branches))
     assert "seed_example_flow" in inside, (
-        "the example flow wires an agent node, so it must seed inside the AI "
-        "branch, after provision_builtin_content()"
+        "the example flow wires an agent node, so it must seed inside the AI branch, after provision_builtin_content()"
     )
     assert "provision_builtin_content" in inside

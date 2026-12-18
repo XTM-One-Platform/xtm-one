@@ -56,7 +56,7 @@ class _Transport:
             )
         prefix = f"{BASE}/api/tenants/t1/findings/"
         if method == "delete" and url.startswith(prefix):
-            fid = url[len(prefix):]
+            fid = url[len(prefix) :]
             if fid not in self.findings:
                 return None, f"Error: {provider} resource not found while trying to {action}."
             self.findings.discard(fid)
@@ -67,7 +67,7 @@ class _Transport:
             self.findings.difference_update(deleted)
             return _Resp(deleted), None
         if method == "get" and url.startswith(prefix):
-            fid = url[len(prefix):]
+            fid = url[len(prefix) :]
             if fid not in self.findings:
                 return None, f"Error: {provider} resource not found while trying to {action}."
             return _Resp({"finding_id": fid, "finding_value": "v"}), None
@@ -128,17 +128,18 @@ async def test_bulk_delete_needs_ids(monkeypatch):
 
 async def test_bulk_delete_refuses_more_than_the_openaev_cap(monkeypatch):
     transport, executor = _install(monkeypatch, NEW)
-    answer = await _run(
-        executor, {"action": "bulk_delete", "finding_ids": [f"f{i}" for i in range(1001)]}
-    )
+    answer = await _run(executor, {"action": "bulk_delete", "finding_ids": [f"f{i}" for i in range(1001)]})
     assert "at most 1000" in answer
     assert _writes(transport) == []
 
 
-@pytest.mark.parametrize("arguments", [
-    {"action": "delete", "finding_id": "f1"},
-    {"action": "bulk_delete", "finding_ids": ["f1"]},
-])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"action": "delete", "finding_id": "f1"},
+        {"action": "bulk_delete", "finding_ids": ["f1"]},
+    ],
+)
 async def test_a_403_names_the_missing_capability(monkeypatch, arguments):
     _, executor = _install(monkeypatch, NEW, deny=True)
     answer = await _run(executor, arguments)
@@ -146,10 +147,13 @@ async def test_a_403_names_the_missing_capability(monkeypatch, arguments):
     assert "DELETE_FINDINGS" in answer
 
 
-@pytest.mark.parametrize("arguments", [
-    {"action": "delete", "finding_id": "f1"},
-    {"action": "bulk_delete", "finding_ids": ["f1", "f2"]},
-])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"action": "delete", "finding_id": "f1"},
+        {"action": "bulk_delete", "finding_ids": ["f1", "f2"]},
+    ],
+)
 async def test_an_older_openaev_is_refused_with_the_version_and_nothing_sent(monkeypatch, arguments):
     transport, executor = _install(monkeypatch, OLD)
     answer = await _run(executor, arguments)

@@ -75,7 +75,14 @@ def flow_graph(bundle: dict) -> dict:
     for oid, obj in objects.items():
         kind = obj.get("type")
         if kind == "attack-flow":
-            nodes.append({"id": oid, "label": obj.get("name") or "Attack flow", "kind": "start", "description": obj.get("description")})
+            nodes.append(
+                {
+                    "id": oid,
+                    "label": obj.get("name") or "Attack flow",
+                    "kind": "start",
+                    "description": obj.get("description"),
+                }
+            )
             edge(oid, _refs(obj, "start_refs"))
         elif kind == "attack-action":
             technique = obj.get("technique_id")
@@ -102,7 +109,9 @@ def flow_graph(bundle: dict) -> dict:
             nodes.append({"id": oid, "label": operator or "OR", "kind": "operator", "operator": operator})
             edge(oid, _refs(obj, "effect_refs"))
         elif kind == "attack-asset":
-            nodes.append({"id": oid, "label": obj.get("name") or "Asset", "kind": "asset", "description": obj.get("description")})
+            nodes.append(
+                {"id": oid, "label": obj.get("name") or "Asset", "kind": "asset", "description": obj.get("description")}
+            )
     drawn = {n["id"] for n in nodes}
     return {"nodes": nodes, "edges": [e for e in edges if e["source"] in drawn and e["target"] in drawn]}
 

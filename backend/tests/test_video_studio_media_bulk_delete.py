@@ -102,7 +102,9 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
         pytest.param({}, 400, id="nothing-named"),
         pytest.param({"items": []}, 400, id="no-items"),
         pytest.param({"items": [{"kind": "clip", "id": "not-a-uuid"}]}, 422, id="malformed-id"),
-        pytest.param({"items": [{"kind": "music", "id": "00000000-0000-0000-0000-000000000001"}]}, 422, id="not-a-medium"),
+        pytest.param(
+            {"items": [{"kind": "music", "id": "00000000-0000-0000-0000-000000000001"}]}, 422, id="not-a-medium"
+        ),
         pytest.param({"all_matching_filters": True, "usage": "unsed"}, 422, id="usage-typo"),
         pytest.param({"all_matching_filters": True, "everything": True}, 422, id="unknown-field"),
     ],

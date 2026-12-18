@@ -76,9 +76,7 @@ _FUNCTION_CALLS_CLOSE_RE = re.compile(r"</\s*(?:antml:)?function_calls\s*>", re.
 
 # A fenced code block (closed, or running to the end of the text) and a quoted
 # line: markup inside either is quoted, never a leak.
-_FENCE_RE = re.compile(
-    r"^[ \t]*(```|~~~)[^\n]*\n.*?(?:^[ \t]*\1[^\n]*$|\Z)", re.MULTILINE | re.DOTALL
-)
+_FENCE_RE = re.compile(r"^[ \t]*(```|~~~)[^\n]*\n.*?(?:^[ \t]*\1[^\n]*$|\Z)", re.MULTILINE | re.DOTALL)
 _QUOTED_LINE_RE = re.compile(r"^[ \t]*>[^\n]*$", re.MULTILINE)
 
 # A tag a stream may still be writing, at the end of the text: ``<``, an
@@ -274,9 +272,7 @@ def recover_leaked_tool_calls(
             param: _coerce_argument(value.strip(), properties.get(param))
             for param, value in _PARAMETER_RE.findall(body)
         }
-        tool_calls.append(
-            ToolCall(id=_recovered_call_id(name), name=name, arguments=arguments)
-        )
+        tool_calls.append(ToolCall(id=_recovered_call_id(name), name=name, arguments=arguments))
 
     return LeakedToolCallRecovery(tool_calls=tool_calls, content=answer, unrecovered=False)
 

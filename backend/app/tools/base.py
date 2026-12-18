@@ -66,6 +66,13 @@ _UNREGISTERED_TOOL_SUGGESTION_CUTOFF = 0.65
 #: it, so a wording tweak can never silently break the detection.
 TOOL_NOT_AVAILABLE_SENTINEL = "is not available in this context."
 
+#: Marker of a refusal for a name that denotes no tool at all (an invented name such as
+#: ``search_cases_placeholder``), as opposed to a real tool withheld this turn
+#: (:func:`describe_withheld`) or a real built-in the agent does not carry. The friction
+#: ledger refuses to accept such a tool error as the platform's answer (#6161).
+UNKNOWN_TOOL_MARKER = "[unknown tool: no registered tool has this name]"
+
+
 def declared_aliases(definitions: Iterable[ToolDefinition]) -> dict[str, str]:
     """The alias table *definitions* declare: alias -> the name of the tool declaring it.
 
@@ -330,6 +337,11 @@ def _format_tool_not_found(
     builtin_note = describe_unavailable_builtin(requested, names, registered)
     if builtin_note:
         return f"{prefix} {builtin_note} Available tools: {available_str}"
+    # From here the name is no real built-in. Mark it only when no executor registered it
+    # either, so the friction ledger tells an invented name from a real integration, MCP
+    # or custom tool that is deny-listed or left out of the offered surface (#6161).
+    if registered is None or requested not in registered:
+        prefix = f"{prefix} {UNKNOWN_TOOL_MARKER}"
     suggestions: list[str] = list(
         difflib.get_close_matches(
             requested,
@@ -349,10 +361,7 @@ def _format_tool_not_found(
         suggestions = [canonical, *(s for s in suggestions if s != canonical)]
         suggestions = suggestions[:_UNREGISTERED_TOOL_SUGGESTION_LIMIT]
     if suggestions:
-        return (
-            f"{prefix} Did you mean: {', '.join(suggestions)}? "
-            f"Available tools: {available_str}"
-        )
+        return f"{prefix} Did you mean: {', '.join(suggestions)}? Available tools: {available_str}"
     # Nothing offered is close.  Before answering with the bare listing, ask
     # whether the name is a misspelling of a built-in the agent does not
     # carry — then the suite is the useful hint, not silence.
@@ -499,9 +508,7 @@ class ToolNameResolver:
 # keyword sets from drifting apart.
 # ---------------------------------------------------------------------------
 
-_RATE_LIMIT_KEYWORDS = frozenset(
-    {"rate limit", "rate_limit", "too many requests"}
-)
+_RATE_LIMIT_KEYWORDS = frozenset({"rate limit", "rate_limit", "too many requests"})
 
 
 def _http_status_re(code: int, reason: str) -> re.Pattern[str]:
@@ -871,9 +878,7 @@ _AUTH_FAILURE_LABELLED_RE = re.compile(r"^[\w .()/-]{1,40}:\s*" + _AUTH_FAILURE_
 # result that counts errors ("Found 3 401 errors in the scan") or echoes a
 # title carrying one (YouTrack's "Issue created: SEC-12 — Login failed (401)
 # for SSO users") is not a failure.
-_AUTH_FAILURE_STATEMENT_RE = re.compile(
-    r"^[^:(]*?\b(?:error|failed|failure|rejected|refused)\s*[:(]"
-)
+_AUTH_FAILURE_STATEMENT_RE = re.compile(r"^[^:(]*?\b(?:error|failed|failure|rejected|refused)\s*[:(]")
 _AUTH_MESSAGE_MAX_CHARS = 300
 _AUTH_JSON_MESSAGE_KEYS = ("message", "error", "error_description", "detail")
 # The wrappers the platform itself puts around a RAISED tool error: the MCP
@@ -971,9 +976,7 @@ def _states_auth_failure(text: str) -> bool:
                 is_auth_or_permission_error(message) and _states_auth_failure(message)
                 for message in _graphql_messages(detail)
             )
-        if marker == _VALIDATION_DETAIL_MARKER and any(
-            kw in detail for kw in _PERMISSION_VALIDATION_KEYWORDS
-        ):
+        if marker == _VALIDATION_DETAIL_MARKER and any(kw in detail for kw in _PERMISSION_VALIDATION_KEYWORDS):
             return True
         return _states_auth_failure(detail)
     first_line = text.partition("\n")[0].lower()
@@ -981,10 +984,7 @@ def _states_auth_failure(text: str) -> bool:
         return True
     if len(text) > _AUTH_MESSAGE_MAX_CHARS or "\n" in text:
         return False
-    return bool(
-        _AUTH_FAILURE_LABELLED_RE.match(first_line)
-        or _AUTH_FAILURE_STATEMENT_RE.match(first_line)
-    )
+    return bool(_AUTH_FAILURE_LABELLED_RE.match(first_line) or _AUTH_FAILURE_STATEMENT_RE.match(first_line))
 
 
 def _auth_json_message(stripped: str) -> bool:
@@ -1047,9 +1047,7 @@ def is_auth_failure_result(content: str) -> bool:
         # "Cannot build report: column unauthorized_count is missing".
         if _states_auth_failure(message):
             return True
-        return len(message) <= _AUTH_MESSAGE_MAX_CHARS and bool(
-            _HTTP_401_RE.search(message.lower())
-        )
+        return len(message) <= _AUTH_MESSAGE_MAX_CHARS and bool(_HTTP_401_RE.search(message.lower()))
     if _states_auth_failure(stripped) or _auth_json_message(stripped):
         return True
     labelled = _LABELLED_GRAPHQL_ERROR_RE.match(stripped)
@@ -1091,11 +1089,7 @@ def is_error_shaped_result(content: str) -> bool:
     """
     if not content:
         return False
-    return (
-        looks_like_tool_error(content)
-        or _is_json_error_envelope(content)
-        or is_auth_failure_result(content)
-    )
+    return looks_like_tool_error(content) or _is_json_error_envelope(content) or is_auth_failure_result(content)
 
 
 # ---------------------------------------------------------------------------
@@ -1439,9 +1433,7 @@ class ToolDefinition:
 
     name: str
     description: str
-    input_schema: dict[str, Any] = field(
-        default_factory=lambda: {"type": "object", "properties": {}}
-    )
+    input_schema: dict[str, Any] = field(default_factory=lambda: {"type": "object", "properties": {}})
     source: str = "builtin"
     priority: int = 1
     entity_id: str | None = None
@@ -1569,7 +1561,9 @@ def call_is_read_only(definition: ToolDefinition | None, arguments: Mapping[str,
         return bool(definition.read_only_call(arguments if isinstance(arguments, Mapping) else {}))
     except Exception:
         # A declaration that fails reads as a write: the guard holds the call back once.
-        logger.warning("read_only_call of tool '%s' failed; the call is treated as a write", definition.name, exc_info=True)
+        logger.warning(
+            "read_only_call of tool '%s' failed; the call is treated as a write", definition.name, exc_info=True
+        )
         return False
 
 
@@ -1789,22 +1783,50 @@ def finalize_turn_calls() -> tuple[str, ...] | None:
     return _finalize_turn_calls.get()
 
 
+@dataclass(frozen=True)
+class FinalizeTurnCall:
+    """One tool call of the turn a FINALIZE step runs after: its name, arguments and result text (#6164).
+
+    ``result`` is ``None`` when the turn's log no longer holds the result (pruned or compacted).
+    """
+
+    name: str
+    arguments: Mapping[str, Any]
+    result: str | None
+
+
+#: The tool calls of the running turn with their arguments and results, while its FINALIZE
+#: step runs (#6164): a finalize tool checks what a call returned, not only that it ran.
+_finalize_turn_results: ContextVar[tuple[FinalizeTurnCall, ...] | None] = ContextVar(
+    "finalize_turn_results", default=None
+)
+
+
+def finalize_turn_results() -> tuple[FinalizeTurnCall, ...] | None:
+    """The tool calls, arguments and results of the turn a FINALIZE step runs after, ``None`` when unknown (#6164)."""
+    return _finalize_turn_results.get()
+
+
 @contextmanager
-def finalizing_after(names: Iterable[str]) -> Iterator[None]:
-    """Expose *names* (the turn's tool calls, one entry per call) to the FINALIZE step run inside (#5381)."""
+def finalizing_after(names: Iterable[str], results: Iterable[FinalizeTurnCall] | None = None) -> Iterator[None]:
+    """Expose *names* (the turn's tool calls, one entry per call) to the FINALIZE step run inside (#5381).
+
+    *results*: the same calls with their arguments and result texts (#6164), ``None`` when unknown.
+    """
     token = _finalize_turn_calls.set(tuple(n for n in names if isinstance(n, str) and n))
+    kept = None if results is None else tuple(r for r in results if isinstance(r, FinalizeTurnCall))
+    results_token = _finalize_turn_results.set(kept)
     try:
         yield
     finally:
+        _finalize_turn_results.reset(results_token)
         _finalize_turn_calls.reset(token)
 
 
 #: The interceptor of the running turn, if any. A ``ContextVar`` so a nested
 #: turn (a consulted agent, a flow's agent node) and the calls of a parallel
 #: batch inherit it, and nothing outside the turn sees it.
-_dispatch_interceptor: ContextVar[DispatchInterceptor | None] = ContextVar(
-    "dispatch_interceptor", default=None
-)
+_dispatch_interceptor: ContextVar[DispatchInterceptor | None] = ContextVar("dispatch_interceptor", default=None)
 
 
 class InterceptedExecutor:
@@ -2116,9 +2138,7 @@ class FileContext:
 
     def get(self, file_id: str) -> FileRef | None:
         """Look up a file by ID (also handles ``file-`` prefix)."""
-        return self._files.get(file_id) or self._files.get(
-            file_id.removeprefix("file-")
-        )
+        return self._files.get(file_id) or self._files.get(file_id.removeprefix("file-"))
 
     def list_files(self) -> list[FileRef]:
         """Return all files in insertion order."""
@@ -2202,39 +2222,22 @@ class FileContext:
         # Normalize once to the unprefixed form so the membership check on
         # each stored file's ID stays a single lookup (no double-storage,
         # no double-removeprefix on the matching side).
-        normalized_current: set[str] = {
-            fid.removeprefix("file-")
-            for fid in (current_turn_file_ids or set())
-            if fid
-        }
+        normalized_current: set[str] = {fid.removeprefix("file-") for fid in (current_turn_file_ids or set()) if fid}
 
         all_files = list(self._files.values())
         if inlined_file_ids is None:
             inlined_files = [f for f in all_files if not f.is_agent_generated]
         else:
-            normalized_inlined: set[str] = {
-                fid.removeprefix("file-") for fid in inlined_file_ids if fid
-            }
-            inlined_files = [
-                f
-                for f in all_files
-                if f.file_id.removeprefix("file-") in normalized_inlined
-            ]
+            normalized_inlined: set[str] = {fid.removeprefix("file-") for fid in inlined_file_ids if fid}
+            inlined_files = [f for f in all_files if f.file_id.removeprefix("file-") in normalized_inlined]
         inlined_ids = {f.file_id for f in inlined_files}
         by_reference = [f for f in all_files if f.file_id not in inlined_ids]
-        current_files = [
-            f
-            for f in inlined_files
-            if f.file_id.removeprefix("file-") in normalized_current
-        ]
+        current_files = [f for f in inlined_files if f.file_id.removeprefix("file-") in normalized_current]
         current_ids = {f.file_id for f in current_files}
         historical_files = [f for f in inlined_files if f.file_id not in current_ids]
 
         def _format(f: FileRef) -> str:
-            line = (
-                f'- file_id="{f.file_id}"  filename="{f.filename}"  '
-                f"type={f.content_type}  size={f.size}"
-            )
+            line = f'- file_id="{f.file_id}"  filename="{f.filename}"  type={f.content_type}  size={f.size}'
             # The agent's own account of what the file shows, so an
             # image it already looked at is recalled from here, not re-opened.
             # Quoted CUT (`quoted_file_notes`): this block is part of the
@@ -2260,17 +2263,15 @@ class FileContext:
         lines: list[str] = ["\n" + FILE_SECTION_HEADER]
 
         if normalized_current and current_files:
-            lines.append(
-                "\n[Just attached — uploaded WITH the user's CURRENT message]"
-            )
+            lines.append("\n[Just attached — uploaded WITH the user's CURRENT message]")
             lines.append(_group(current_files))
             if historical_files:
                 lines.append("\n[Earlier in this conversation — from prior turns]")
                 lines.append(_group(historical_files))
             lines.append(
                 "\nIMPORTANT: When the user's current message references "
-                "\"the file\", \"the screenshot\", \"the attachment\", \"this\", "
-                "\"that\", or any other deictic expression WITHOUT explicitly "
+                '"the file", "the screenshot", "the attachment", "this", '
+                '"that", or any other deictic expression WITHOUT explicitly '
                 "naming an earlier file, they almost always mean the file(s) "
                 "in the [Just attached] section above — not the historical "
                 "ones. Treat the [Just attached] file(s) as the primary "
@@ -2303,9 +2304,7 @@ class FileContext:
 
         if inlined_files:
             scope = (
-                "the files listed above the [By reference only] section"
-                if by_reference
-                else "the files listed above"
+                "the files listed above the [By reference only] section" if by_reference else "the files listed above"
             )
             lines.append(
                 f"\nThe contents of {scope} are ALREADY INCLUDED as "
@@ -2363,9 +2362,7 @@ class FileContext:
         await touch_now([ref.file_id])
         return await file_storage.download(ref.s3_object_name)
 
-    async def resolve_upload(
-        self, file_id: str, *, outbound: bool = True
-    ) -> tuple[bytes, str, str] | None:
+    async def resolve_upload(self, file_id: str, *, outbound: bool = True) -> tuple[bytes, str, str] | None:
         """Resolve a file id to ``(bytes, filename, content_type)`` for re-upload.
 
         Returns ``None`` when *file_id* is not present in this context.
@@ -2452,9 +2449,24 @@ class FileContext:
     _MAX_BASE64_BYTES = 10 * 1024 * 1024  # 10 MB
     _TEXT_EXTENSIONS = frozenset(
         (
-            ".json", ".csv", ".md", ".txt", ".xml", ".html",
-            ".py", ".js", ".ts", ".yaml", ".yml", ".toml",
-            ".ini", ".cfg", ".log", ".sh", ".sql", ".css",
+            ".json",
+            ".csv",
+            ".md",
+            ".txt",
+            ".xml",
+            ".html",
+            ".py",
+            ".js",
+            ".ts",
+            ".yaml",
+            ".yml",
+            ".toml",
+            ".ini",
+            ".cfg",
+            ".log",
+            ".sh",
+            ".sql",
+            ".css",
         )
     )
 
@@ -2501,9 +2513,7 @@ class FileContext:
                     continue
                 # Text-like files: inject raw decoded content
                 text_exts = self._TEXT_EXTENSIONS
-                is_text = f.content_type.startswith("text/") or any(
-                    f.filename.endswith(ext) for ext in text_exts
-                )
+                is_text = f.content_type.startswith("text/") or any(f.filename.endswith(ext) for ext in text_exts)
                 if is_text:
                     text = data.decode("utf-8", errors="replace")
                     entry["content"] = text[: self._MAX_TEXT_CHARS]
@@ -3023,9 +3033,7 @@ def deliver_named_files(file_context: object | None, reply_text: str | None) -> 
     fetched.difference_update(files_for_reply(file_context, list(fetched), reply_text))
 
 
-def files_for_reply(
-    file_context: object | None, file_ids: Iterable[str], reply_text: str | None
-) -> list[str]:
+def files_for_reply(file_context: object | None, file_ids: Iterable[str], reply_text: str | None) -> list[str]:
     """The ids of *file_ids* a reply carries, order kept.
 
     Every file the run produced, except a file a tool only fetched to read
@@ -3052,11 +3060,7 @@ def files_for_reply(
     if not callable(is_fetched):
         return ids
     text = (reply_text or "").lower()
-    return [
-        file_id
-        for file_id in ids
-        if not is_fetched(file_id) or str(file_id).lower().removeprefix("file-") in text
-    ]
+    return [file_id for file_id in ids if not is_fetched(file_id) or str(file_id).lower().removeprefix("file-") in text]
 
 
 class CallableToolExecutor:
@@ -3094,10 +3098,7 @@ class CallableToolExecutor:
         try:
             sig = inspect.signature(handler)
             self._accepts_file_context[name] = "file_context" in sig.parameters
-            has_var_keyword = any(
-                p.kind == inspect.Parameter.VAR_KEYWORD
-                for p in sig.parameters.values()
-            )
+            has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
             if has_var_keyword:
                 self._accepted_params[name] = None  # accepts anything
             else:
@@ -3187,17 +3188,12 @@ class CallableToolExecutor:
                 if not isinstance(question, str) or not question.strip():
                     return ToolResult(
                         tool_call_id=call.id,
-                        content=(
-                            "Invalid consult_agent call: missing required field "
-                            "'question'."
-                        ),
+                        content=("Invalid consult_agent call: missing required field 'question'."),
                         is_error=True,
                     )
 
             # Inject file_context if the handler accepts it (cached check)
-            if self.file_context is not None and self._accepts_file_context.get(
-                call.name, False
-            ):
+            if self.file_context is not None and self._accepts_file_context.get(call.name, False):
                 kwargs["file_context"] = self.file_context
             raw = await handler(**kwargs)
             if isinstance(raw, ToolResult):
@@ -3233,9 +3229,7 @@ class CallableToolExecutor:
 # Stored files a result carries: named where the model reads them
 # ---------------------------------------------------------------------------
 
-_STORED_FILE_ID_RE = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
+_STORED_FILE_ID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
 def _file_size_label(size: object) -> str:
@@ -3504,9 +3498,7 @@ class CompositeToolExecutor:
             if hasattr(executor, "file_context"):
                 executor.file_context = ctx
 
-    def add_tools(
-        self, definitions: list[ToolDefinition], executor: ToolExecutor
-    ) -> None:
+    def add_tools(self, definitions: list[ToolDefinition], executor: ToolExecutor) -> None:
         """Register a batch of tool definitions with their executor.
 
         Deduplicates by name — if a tool with the same name already exists,
@@ -3551,9 +3543,7 @@ class CompositeToolExecutor:
                 continue
             if not is_new:
                 # Replace existing: remove old definition, add new one
-                self._definitions = [
-                    d for d in self._definitions if d.name != defn.name
-                ]
+                self._definitions = [d for d in self._definitions if d.name != defn.name]
                 logger.debug("Tool '%s' replaced (source: %s)", defn.name, defn.source)
             self._executors[defn.name] = executor
             self._definitions.append(defn)
@@ -3978,11 +3968,7 @@ class CompositeToolExecutor:
 
     async def _dispatch(self, call: ToolCall, executor: ToolExecutor) -> ToolResult:
         ingestor = self.workset_ingestor
-        if (
-            ingestor is not None
-            and isinstance(call.arguments, dict)
-            and WORKSET_INGEST_ARGUMENT in call.arguments
-        ):
+        if ingestor is not None and isinstance(call.arguments, dict) and WORKSET_INGEST_ARGUMENT in call.arguments:
             spec = call.arguments.get(WORKSET_INGEST_ARGUMENT)
             inner = replace(call, arguments={k: v for k, v in call.arguments.items() if k != WORKSET_INGEST_ARGUMENT})
             definition = self.get_tool_definition(call.name)
@@ -4066,13 +4052,21 @@ class CompositeToolExecutor:
                     holder.pop(WORKSPACE_FILE_ARGUMENT, None)
                     continue
                 if holder.get(key):
-                    return call, parked, (
-                        f"Error: give either {key} or {WORKSPACE_FILE_ARGUMENT} for a file, not both. Nothing was run."
+                    return (
+                        call,
+                        parked,
+                        (
+                            f"Error: give either {key} or {WORKSPACE_FILE_ARGUMENT} for a file, not both. Nothing was run."
+                        ),
                     )
                 if self.file_context is None:
-                    return call, parked, (
-                        f"Error: {WORKSPACE_FILE_ARGUMENT} needs a conversation or an assignment run to hand the "
-                        "file to the tool. Nothing was run."
+                    return (
+                        call,
+                        parked,
+                        (
+                            f"Error: {WORKSPACE_FILE_ARGUMENT} needs a conversation or an assignment run to hand the "
+                            "file to the tool. Nothing was run."
+                        ),
                     )
                 try:
                     rel, name, data = await sink.read_file(path, tool=call.name)
@@ -4102,9 +4096,7 @@ class CompositeToolExecutor:
             # The tool runs without the argument and its content goes to the
             # workspace: the files it brought in, else its text.
             target = call.arguments.get(WORKSPACE_PATH_ARGUMENT)
-            inner = replace(
-                call, arguments={k: v for k, v in call.arguments.items() if k != WORKSPACE_PATH_ARGUMENT}
-            )
+            inner = replace(call, arguments={k: v for k, v in call.arguments.items() if k != WORKSPACE_PATH_ARGUMENT})
             if target in (None, ""):
                 return name_result_files(inner, await executor.execute_tool(inner))
             refusal = sink.check_path(target)
@@ -4151,9 +4143,7 @@ class ScopedToolExecutor:
     in the tool definitions sent to the LLM.
     """
 
-    def __init__(
-        self, inner: ToolExecutor, allowed: list[ToolDefinition]
-    ) -> None:
+    def __init__(self, inner: ToolExecutor, allowed: list[ToolDefinition]) -> None:
         self._inner = inner
         self._set_allowed(allowed)
 

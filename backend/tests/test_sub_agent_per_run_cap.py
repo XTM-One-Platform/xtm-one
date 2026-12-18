@@ -127,9 +127,7 @@ async def test_spawn_unknown_agent_returns_error(monkeypatch):
     _agent, spawn = _build_spawn(monkeypatch)
 
     count_mock = AsyncMock(return_value=0)
-    with patch(
-        "app.services.sub_agent.count_active_sub_agent_executions", new=count_mock
-    ):
+    with patch("app.services.sub_agent.count_active_sub_agent_executions", new=count_mock):
         msg = await spawn(str(uuid.uuid4()), "task for unknown agent")
 
     assert "not available for background tasks" in msg
@@ -170,9 +168,7 @@ async def test_count_active_executions_opens_own_session_when_db_omitted(monkeyp
     own_session.execute = AsyncMock(return_value=fake_result)
     factory = _fake_session_factory(monkeypatch, own_session)
 
-    count = await sub_agent.count_active_sub_agent_executions(
-        parent_run_id=str(uuid.uuid4())
-    )
+    count = await sub_agent.count_active_sub_agent_executions(parent_run_id=str(uuid.uuid4()))
 
     assert count == 3
     factory.assert_called_once()  # opened its own session
@@ -209,9 +205,7 @@ async def test_spawn_precheck_never_touches_shared_session(monkeypatch):
     count_mock = AsyncMock(return_value=0)
     create_mock = AsyncMock(return_value=_make_fake_sub_task())
     with (
-        patch(
-            "app.services.sub_agent.count_active_sub_agent_executions", new=count_mock
-        ),
+        patch("app.services.sub_agent.count_active_sub_agent_executions", new=count_mock),
         patch("app.services.sub_agent.create_sub_agent_task", new=create_mock),
     ):
         msg = await spawn(str(agent.id), "fan-out task")

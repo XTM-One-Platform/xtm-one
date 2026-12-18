@@ -56,9 +56,12 @@ async def test_postgres_bytes_match_the_database_report(monkeypatch):
 
     monkeypatch.setattr(storage_report, "latest", _latest)
 
-    async with scratch_database(
-        "storesize", tables=[LLMTrace.__table__, LLMSpan.__table__], skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database(
+            "storesize", tables=[LLMTrace.__table__, LLMSpan.__table__], skip_without_extensions=True
+        ) as db,
+        db.sessions() as session,
+    ):
         session.add(
             LLMTrace(
                 id=uuid.uuid4(), source="general-chat", name="t", started_at=datetime.now(UTC) - timedelta(days=10)
@@ -68,9 +71,7 @@ async def test_postgres_bytes_match_the_database_report(monkeypatch):
         await session.execute(text("ANALYZE llm_traces"))
 
         report = await store_size.build_report(session, provider="postgres", retention_days=90)
-        truth = (
-            await session.execute(text("SELECT pg_total_relation_size('llm_traces')"))
-        ).scalar_one()
+        truth = (await session.execute(text("SELECT pg_total_relation_size('llm_traces')"))).scalar_one()
 
     traces = next(t for t in report["tables"] if t["name"] == "llm_traces")
     assert abs(traces["bytes"] - truth) <= truth * 0.05

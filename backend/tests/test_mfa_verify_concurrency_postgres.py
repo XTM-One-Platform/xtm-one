@@ -67,9 +67,7 @@ def _rendezvous(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("factor", ["totp", "recovery"])
-async def test_two_verifications_with_one_code_issue_exactly_one_session(
-    monkeypatch, factor
-):
+async def test_two_verifications_with_one_code_issue_exactly_one_session(monkeypatch, factor):
     monkeypatch.setattr(auth_module, "enforce_rate_limit", _noop)
     monkeypatch.setattr(auth_module, "log_audit", _noop)
     _rendezvous(monkeypatch)
@@ -77,9 +75,7 @@ async def test_two_verifications_with_one_code_issue_exactly_one_session(
     secret = mfa.generate_secret()
     plaintext, stored = mfa.generate_recovery_codes()
     code = (
-        pyotp.TOTP(
-            secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS
-        ).generate_otp(mfa.current_step())
+        pyotp.TOTP(secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS).generate_otp(mfa.current_step())
         if factor == "totp"
         else plaintext[0]
     )
@@ -106,9 +102,7 @@ async def test_two_verifications_with_one_code_issue_exactly_one_session(
             async with sessions() as session:
                 try:
                     return await auth_module.mfa_verify(
-                        body=auth_module.MfaVerifyRequest(
-                            mfa_token=mfa.create_challenge_token(user_id), code=code
-                        ),
+                        body=auth_module.MfaVerifyRequest(mfa_token=mfa.create_challenge_token(user_id), code=code),
                         request=request,
                         db=session,
                     )
@@ -128,6 +122,4 @@ async def test_two_verifications_with_one_code_issue_exactly_one_session(
             if factor == "totp":
                 assert stored_user.mfa_last_used_step is not None
             else:
-                assert mfa.count_unused_recovery_codes(stored_user.mfa_recovery_codes) == (
-                    mfa.RECOVERY_CODE_COUNT - 1
-                )
+                assert mfa.count_unused_recovery_codes(stored_user.mfa_recovery_codes) == (mfa.RECOVERY_CODE_COUNT - 1)

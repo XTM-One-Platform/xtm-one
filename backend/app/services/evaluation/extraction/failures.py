@@ -93,9 +93,7 @@ class ExtractionFailure:
         }
 
 
-def failure_metric_blob(
-    failure: ExtractionFailure, *, agent_id: str | None = None
-) -> dict[str, dict[str, Any]]:
+def failure_metric_blob(failure: ExtractionFailure, *, agent_id: str | None = None) -> dict[str, dict[str, Any]]:
     """The ``metric_results`` entry for a failed extraction.
 
     Mirrors the metric package's ``invalid`` contract (value exactly 0 with a

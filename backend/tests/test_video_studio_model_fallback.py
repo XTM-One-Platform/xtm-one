@@ -45,7 +45,11 @@ pytestmark = pytest.mark.usefixtures("no_default_video_template")
 
 USER = SimpleNamespace(id=uuid.UUID("00000000-0000-0000-0000-00000000f064"), role="user", email="maker@example.com")
 START = "00000000-0000-0000-0000-00000000f065"
-PROVIDERS = {"model-a": "00000000-0000-0000-0000-00000000f0a1", "model-b": "00000000-0000-0000-0000-00000000f0b2", "model-c": "00000000-0000-0000-0000-00000000f0c3"}
+PROVIDERS = {
+    "model-a": "00000000-0000-0000-0000-00000000f0a1",
+    "model-b": "00000000-0000-0000-0000-00000000f0b2",
+    "model-c": "00000000-0000-0000-0000-00000000f0c3",
+}
 
 
 def _scene(shift: int = 0) -> Image.Image:
@@ -93,7 +97,9 @@ def chain(monkeypatch):
             "provider_id": PROVIDERS["model-a"],
             "duration_seconds": 8,
             "reference_file_id": START,
-            clips.FALLBACK_MODELS: [{"model": "model-b", "provider_id": PROVIDERS["model-b"], "provider": "provider-b"}],
+            clips.FALLBACK_MODELS: [
+                {"model": "model-b", "provider_id": PROVIDERS["model-b"], "provider": "provider-b"}
+            ],
         },
         status=JOB_PENDING,
     )
@@ -124,7 +130,11 @@ def chain(monkeypatch):
 
     async def resolve(_db, _user_id, *, model=None, provider_id=None, **_kwargs):
         chosen = model or row.model
-        return _Provider(world, chosen), chosen, SimpleNamespace(id=PROVIDERS.get(chosen, provider_id), provider=f"provider-{chosen[-1]}")
+        return (
+            _Provider(world, chosen),
+            chosen,
+            SimpleNamespace(id=PROVIDERS.get(chosen, provider_id), provider=f"provider-{chosen[-1]}"),
+        )
 
     async def mark(_kind, _job_id, **changes):
         for key, value in changes.items():
@@ -168,7 +178,9 @@ def chain(monkeypatch):
     async def content_check(*_args, **_kwargs):
         # The take the provider made last: a drifting model's shows another animal.
         if world.asked and world.asked[-1] in world.drifting:
-            return content_drift.ContentCheck(True, [content_drift.Finding("fox", "middle_frame", "fox replaced by a dog")])
+            return content_drift.ContentCheck(
+                True, [content_drift.Finding("fox", "middle_frame", "fox replaced by a dog")]
+            )
         return content_drift.ContentCheck(True)
 
     async def enqueue(_db, kind, clip, *, generation=0, owed_to=None, **_kwargs):
@@ -233,7 +245,9 @@ def test_a_take_that_fails_its_checks_is_made_again_with_the_fallback_model(chai
     assert set(failed_take) <= set(chain.deleted)
     state = serialize_clip(row)["fallback"]
     assert state["made_by"] == "model-b" and state["fell_back"] and [t["model"] for t in state["tried"]] == ["model-a"]
-    assert clips.fallback_note(row).startswith("The take kept was made by model-b, a fallback model, after model-a: content drift")
+    assert clips.fallback_note(row).startswith(
+        "The take kept was made by model-b, a fallback model, after model-a: content drift"
+    )
 
 
 def test_every_model_failing_leaves_the_shot_failed_with_each_reason(chain):
@@ -258,7 +272,9 @@ def test_a_ready_shot_keeps_its_take_through_the_whole_chain(chain):
 
     async def again():
         async with chain.session() as db:
-            await clips.restart_clip(db, USER, row, prompt="A fox crossing a snowy road at dusk", fallback_models=["model-b"])
+            await clips.restart_clip(
+                db, USER, row, prompt="A fox crossing a snowy road at dusk", fallback_models=["model-b"]
+            )
 
     asyncio.run(again())
     assert clips.keeps_take(row.params) and str(row.file_id) == playing
@@ -353,7 +369,9 @@ def test_the_fallbacks_are_checked_before_anything_is_paid(chain):
 
 def _planned(chain, **asked) -> clips.ClipPlan:
     """A new shot on model-a as ``generate_video_clip`` plans it, no start frame, queued on the chain's row."""
-    plan = asyncio.run(clips.plan_clip(None, USER, prompt="A fox crossing a snowy road", model="model-a", freestyle=True, **asked))
+    plan = asyncio.run(
+        clips.plan_clip(None, USER, prompt="A fox crossing a snowy road", model="model-a", freestyle=True, **asked)
+    )
     chain.row.params = dict(plan.params)
     chain.row.model, chain.row.status = plan.request.model, JOB_PENDING
     return plan
@@ -376,12 +394,16 @@ def test_the_shots_own_model_among_its_fallbacks_is_dropped_and_the_others_kept(
 def test_the_shots_own_model_alone_leaves_no_fallback_and_one_take(chain):
     plan = _planned(chain, fallback_models=["model-a"])
     assert clips.FALLBACK_MODELS not in plan.params
-    assert any(note.endswith("no fallback: a take failing a check of its frames fails the shot.") for note in plan.notes)
+    assert any(
+        note.endswith("no fallback: a take failing a check of its frames fails the shot.") for note in plan.notes
+    )
     # Its one take drifts: the shot fails, no other model asked.
     _run(chain)
     assert chain.asked == ["model-a"] and chain.row.status == JOB_FAILED and chain.enqueued == []
     # Generated again naming only its own model: the fallbacks it had are dropped, and said.
-    chain.row.params[clips.FALLBACK_MODELS] = [{"model": "model-b", "provider_id": PROVIDERS["model-b"], "provider": "provider-b"}]
+    chain.row.params[clips.FALLBACK_MODELS] = [
+        {"model": "model-b", "provider_id": PROVIDERS["model-b"], "provider": "provider-b"}
+    ]
 
     async def again():
         async with chain.session() as db:
@@ -450,7 +472,9 @@ def test_a_new_shots_answer_says_the_own_model_it_dropped_from_its_fallbacks(cha
     answer = call(prompt="A fox crossing a snowy road", model="model-a", fallback_models=["model-a", "model-b"])
     assert not answer.is_error and chain.enqueued == [("clip", 0, "model-a")]
     assert [item["model"] for item in chain.queued.params[clips.FALLBACK_MODELS]] == ["model-b"]
-    assert "model-a is the shot's own model, dropped (its first take is made with it); fallback model-b." in answer.content
+    assert (
+        "model-a is the shot's own model, dropped (its first take is made with it); fallback model-b." in answer.content
+    )
 
 
 def test_a_regeneration_asked_by_hand_starts_a_new_chain_of_the_fallbacks_it_names_alone(chain):
@@ -479,13 +503,18 @@ def test_a_regeneration_asked_by_hand_starts_a_new_chain_of_the_fallbacks_it_nam
 def test_a_fallback_the_shot_can_no_longer_take_ends_the_chain_with_a_note(chain):
     # Asked since with reference images: the fallback, checked again for the shot as it is, refuses it.
     chain.row.params[clips.REFERENCE_IMAGES] = ["00000000-0000-0000-0000-00000000f066"]
-    chain.row.params[clips.FALLBACK_MODELS] = [{"model": "model-b", "provider_id": PROVIDERS["model-b"], "provider": "provider-b"}]
+    chain.row.params[clips.FALLBACK_MODELS] = [
+        {"model": "model-b", "provider_id": PROVIDERS["model-b"], "provider": "provider-b"}
+    ]
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(clips, "resolve_reference_images", _refusing)
         _run(chain)
     row = chain.row
     assert row.status == JOB_FAILED and row.error.startswith("content drift:")
-    assert any(note.startswith("Not generated again with model-b: model-b takes no reference images") for note in row.params["notes"])
+    assert any(
+        note.startswith("Not generated again with model-b: model-b takes no reference images")
+        for note in row.params["notes"]
+    )
     assert [t["model"] for t in row.params[clips.FALLBACK_TRIED]] == ["model-a"] and chain.enqueued == []
 
 
@@ -520,4 +549,9 @@ def test_the_answer_names_the_model_and_the_fallbacks():
         "made_by": "model-b",
         "fell_back": True,
     }
-    assert serialize_clip(VideoClip(id=uuid.uuid4(), provider="p", model="m", prompt="x", status=JOB_READY, params={}))["fallback"] is None
+    assert (
+        serialize_clip(VideoClip(id=uuid.uuid4(), provider="p", model="m", prompt="x", status=JOB_READY, params={}))[
+            "fallback"
+        ]
+        is None
+    )

@@ -45,9 +45,10 @@ pytestmark = pytest.mark.integration
 
 @asynccontextmanager
 async def _database():
-    async with scratch_database(
-        "wsshare", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db, db.sessions() as session:
+    async with (
+        scratch_database("wsshare", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db,
+        db.sessions() as session,
+    ):
         yield session
 
 
@@ -66,9 +67,7 @@ async def _client(session, user: User) -> AsyncIterator[httpx.AsyncClient]:
         await session.commit()
 
     api.dependency_overrides[get_db] = _get_db
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=api), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
         yield client
 
 
@@ -130,9 +129,7 @@ async def test_a_read_only_grantee_sees_it_and_a_config_grantee_files_into_it() 
             assert refused.status_code == 403, refused.text
 
         async with _client(session, alice) as client:
-            upgraded = await client.put(
-                url, json={"shared_user_permissions": {str(bob.id): "config"}}
-            )
+            upgraded = await client.put(url, json={"shared_user_permissions": {str(bob.id): "config"}})
             assert upgraded.status_code == 200, upgraded.text
 
         async with _client(session, bob) as client:
@@ -143,9 +140,7 @@ async def test_a_read_only_grantee_sees_it_and_a_config_grantee_files_into_it() 
             assert filed.json()["workspace_id"] == str(workspace.id)
 
         async with _client(session, alice) as client:
-            unshared = await client.put(
-                url, json={"shared_user_ids": None, "shared_user_permissions": None}
-            )
+            unshared = await client.put(url, json={"shared_user_ids": None, "shared_user_permissions": None})
             assert unshared.status_code == 200, unshared.text
             assert unshared.json()["shared_user_ids"] is None
 
@@ -164,9 +159,7 @@ async def test_sharing_with_an_unknown_or_inactive_person_is_refused() -> None:
         await session.commit()
         async with _client(session, alice) as client:
             for grantee in (str(gone.id), str(uuid.uuid4())):
-                refused = await client.put(
-                    f"/api/v1/workspaces/{workspace.id}", json={"shared_user_ids": [grantee]}
-                )
+                refused = await client.put(f"/api/v1/workspaces/{workspace.id}", json={"shared_user_ids": [grantee]})
                 assert refused.status_code == 422, refused.text
         await session.refresh(workspace)
         assert workspace.shared_user_ids is None
@@ -317,9 +310,7 @@ async def test_only_an_admin_makes_a_workspace_company_managed_even_a_default() 
         await session.commit()
         async with _client(session, alice) as client:
             for workspace in (default, other):
-                refused = await client.put(
-                    f"/api/v1/workspaces/{workspace.id}", json={"is_company_managed": True}
-                )
+                refused = await client.put(f"/api/v1/workspaces/{workspace.id}", json={"is_company_managed": True})
                 assert refused.status_code == 403, (workspace.name, refused.text)
         for workspace in (default, other):
             await session.refresh(workspace)

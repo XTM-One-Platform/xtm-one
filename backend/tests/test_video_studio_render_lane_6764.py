@@ -156,7 +156,10 @@ def test_the_pre_flight_prices_the_assignment_jobs_at_what_their_worker_measured
     shared = cpu_share.priced(12 * 60, cpus=8, pages=7, jobs=found, recording_slots=2, lane=lane)
     assert shared.headline().startswith("about 13 min on a worker shared with 1 scene preview and 6 assignment jobs")
     words = shared.words()
-    assert "6 assignment jobs (6 running, about 0.06 CPUs each: what its worker's own process used beside its renders" in words
+    assert (
+        "6 assignment jobs (6 running, about 0.06 CPUs each: what its worker's own process used beside its renders"
+        in words
+    )
     assert "go to a worker drawing no render first" in words and "cgroup cpu.weight 1000" in words
     # Kept on the render's pre-flight and read back the same.
     again = cpu_share.Shared.of(shared.as_dict())
@@ -170,7 +173,9 @@ def test_the_pre_flight_prices_the_assignment_jobs_at_what_their_worker_measured
 
 def test_a_worker_measures_what_its_own_process_used_beside_its_renders_and_previews():
     clock = {"now": 0.0, "used": 0.0, "trees": {}}
-    measure = cpu_share.WorkerCpu(clock=lambda: clock["now"], container=lambda: clock["used"], trees=lambda: dict(clock["trees"]))
+    measure = cpu_share.WorkerCpu(
+        clock=lambda: clock["now"], container=lambda: clock["used"], trees=lambda: dict(clock["trees"])
+    )
     assert measure.sample() is None
     # A render started within the span: all its CPU counted in it.
     clock.update(now=5.0, used=20.0, trees={101: 15.0})
@@ -206,8 +211,12 @@ def test_a_worker_drawing_a_render_leaves_the_shared_pool_to_a_worker_drawing_no
     # An adapter with a lane of its own keeps its own slots.
     assert leave(render, 7, [idle], "w1") == 0.0
     # Its presence says what it reserves and runs, with what its adapters add.
-    monkeypatch.setattr(orchestration_reconciler, "_inflight_by_adapter", {"assignment": 6, "video_render": 1, "flow": 0})
-    extra = orchestration_reconciler._presence_extra([assignment, _Adapter("video_render", 1, 7, {"cpu": {"cpus": 4.4}})])
+    monkeypatch.setattr(
+        orchestration_reconciler, "_inflight_by_adapter", {"assignment": 6, "video_render": 1, "flow": 0}
+    )
+    extra = orchestration_reconciler._presence_extra(
+        [assignment, _Adapter("video_render", 1, 7, {"cpu": {"cpus": 4.4}})]
+    )
     assert extra == {"reserved_cpus": 7, "running": {"assignment": 6, "video_render": 1}, "cpu": {"cpus": 4.4}}
     assert worker_presence.reserved_cpus(extra) == 7 and worker_presence.reserved_cpus({}) == 0
 
@@ -243,9 +252,14 @@ def test_the_render_s_record_says_its_pages_left_cpus_unused_without_waiting_for
     assert (contention["waited"], contention["waited_own"]) == (0.02, True)
     said = cpu_share.contention_words(contention, 28 * 60, {"idle_seconds": 12 * 60})
     unused = f"{contention['unused_cpus']:.1f}"
-    assert f"beside 6 assignment jobs and 1 scene preview; the rest of its container used 0.35 CPUs and {unused} went unused" in said
+    assert (
+        f"beside 6 assignment jobs and 1 scene preview; the rest of its container used 0.35 CPUs and {unused} went unused"
+        in said
+    )
     assert "its pages waited for a CPU 2% of the time" in said
-    assert said.endswith("Its pages left CPUs unused without waiting for one: the jobs beside them did not hold them back, what they drew did.")
+    assert said.endswith(
+        "Its pages left CPUs unused without waiting for one: the jobs beside them did not hold them back, what they drew did."
+    )
     # Pages that waited are short of CPU: that sentence is not said.
     starved = {**contention, "waited": 0.4}
     assert "without waiting" not in cpu_share.contention_words(starved, 28 * 60, None)
@@ -253,7 +267,9 @@ def test_the_render_s_record_says_its_pages_left_cpus_unused_without_waiting_for
 
 def test_the_kernel_s_cpu_pressure_is_read_in_seconds(tmp_path):
     pressure = tmp_path / "cpu.pressure"
-    pressure.write_text("some avg10=1.50 avg60=0.80 avg300=0.20 total=2500000\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+    pressure.write_text(
+        "some avg10=1.50 avg60=0.80 avg300=0.20 total=2500000\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+    )
     assert resources.cpu_pressure_seconds(pressure) == 2.5
     assert resources.cpu_pressure_seconds(tmp_path / "missing") is None
 
@@ -347,11 +363,25 @@ def test_a_pad_is_queued_with_no_provider_no_credits_and_no_attempt_spent(monkey
     seconds = music_tracks.pad_seconds(171.4)
     assert seconds == 172
     # Five paid attempts spent: a pad still goes, and spends none of them.
-    said = asyncio.run(music_tracks.restart_music(_Locked(), USER, take, refit=True, pad=True, duration_seconds=seconds))
+    said = asyncio.run(
+        music_tracks.restart_music(_Locked(), USER, take, refit=True, pad=True, duration_seconds=seconds)
+    )
     assert said == music_tracks.PADDED_WITH
     kept = take.params[music_tracks.EXTENDED_FROM]
-    assert kept == {"file_id": str(uuid.UUID(int=1)), "seconds": 170.2, "duration_ms": 170_200, "cut": 170.2, "pad": True}
-    assert (take.status, take.model, take.file_id, take.params["pads"], take.params["attempt"]) == (JOB_PENDING, "lyria-3.5", None, 1, 6)
+    assert kept == {
+        "file_id": str(uuid.UUID(int=1)),
+        "seconds": 170.2,
+        "duration_ms": 170_200,
+        "cut": 170.2,
+        "pad": True,
+    }
+    assert (take.status, take.model, take.file_id, take.params["pads"], take.params["attempt"]) == (
+        JOB_PENDING,
+        "lyria-3.5",
+        None,
+        1,
+        6,
+    )
     assert queued == [("music", {"generation": 6, "owed_to": None})]
     # The take the pad keeps plays again if it is not made, the reason said as the pad's.
     params = dict(take.params)
@@ -381,8 +411,16 @@ def test_an_extension_with_no_continuation_offers_the_pad_and_looks_on_the_take_
 
     async def resolve(_db, _user_id, *, model=None, provider_id=None, **_kwargs):
         if provider_id == "p-eleven" or (model or "").startswith("music_v2"):
-            return _Composer(0, ("music_v2_5",)), model, SimpleNamespace(id="p-eleven", provider="elevenlabs", display_name="ElevenLabs")
-        return _Composer(None, ("lyria-continue",)), model or "lyria-3.5", SimpleNamespace(id="p-lyria", provider="gemini", display_name="Google")
+            return (
+                _Composer(0, ("music_v2_5",)),
+                model,
+                SimpleNamespace(id="p-eleven", provider="elevenlabs", display_name="ElevenLabs"),
+            )
+        return (
+            _Composer(None, ("lyria-continue",)),
+            model or "lyria-3.5",
+            SimpleNamespace(id="p-lyria", provider="gemini", display_name="Google"),
+        )
 
     listed = [
         {"model": "music_v2_5", "provider_id": "p-eleven", "continues": True},
@@ -395,7 +433,9 @@ def test_an_extension_with_no_continuation_offers_the_pad_and_looks_on_the_take_
     monkeypatch.setattr(music_tracks, "resolve", resolve)
     monkeypatch.setattr(router, "list_music_models_for", models)
     # The take's own provider continues a clip with another of its models: that one, before another provider's.
-    _provider, model, config = asyncio.run(music_tracks.resolve_continuing(None, USER.id, model="lyria-3.5", provider_id="p-lyria"))
+    _provider, model, config = asyncio.run(
+        music_tracks.resolve_continuing(None, USER.id, model="lyria-3.5", provider_id="p-lyria")
+    )
     assert (model, config.id) == ("lyria-continue", "p-lyria")
     # Only another provider continues one, and its account has no credits: refused, the pad offered.
     listed.pop()
@@ -403,7 +443,10 @@ def test_an_extension_with_no_continuation_offers_the_pad_and_looks_on_the_take_
         asyncio.run(music_tracks.restart_music(_Locked(), USER, _take(), refit=True, extend=True, duration_seconds=172))
     said = str(refused.value)
     assert "music_v2_5 on ElevenLabs: its account has no credits left" in said
-    assert "or generate_music(video_id, refit: true, pad: true) holds its last chord 1.8 s and fades, with no model call" in said
+    assert (
+        "or generate_music(video_id, refit: true, pad: true) holds its last chord 1.8 s and fades, with no model call"
+        in said
+    )
 
 
 def _effective(**top) -> dict:
@@ -423,14 +466,23 @@ def _effective(**top) -> dict:
 def test_the_save_proposes_the_pad_for_a_play_once_track_under_3_s_short():
     effective = _effective(music={"music_id": TRACK, "loop": False})
     spec = parse_video_spec(effective)
-    document = {"duration": 10.0, "scenes": [{"id": "pitch", "type": "statement", "start": 0.0, "end": 6.0}, {"id": "outro", "type": "outro", "start": 6.0, "end": 10.0}]}
+    document = {
+        "duration": 10.0,
+        "scenes": [
+            {"id": "pitch", "type": "statement", "start": 0.0, "end": 6.0},
+            {"id": "outro", "type": "outro", "start": 6.0, "end": 10.0},
+        ],
+    }
 
     def short(music_seconds: float) -> str:
         facts = quality.ContentFacts(music_seconds=music_seconds)
         (finding,) = [f for f in quality.content_findings(spec, document, facts, None) if f.kind == "music_short"]
         return finding.message
 
-    assert "generate_music(video_id, refit: true, pad: true) holds its last chord 1.2 s and fades, with no model call, or generate_music(video_id, refit: true)" in short(8.8)
+    assert (
+        "generate_music(video_id, refit: true, pad: true) holds its last chord 1.2 s and fades, with no model call, or generate_music(video_id, refit: true)"
+        in short(8.8)
+    )
     assert "pad: true" not in short(6.5)
     assert music_tracks.pad_offer(8.8, 10.0).endswith("with no model call") and music_tracks.pad_offer(1.0, 10.0) == ""
     looping = music_tracks.outgrown_words(7.4, 10.0)
@@ -490,14 +542,28 @@ def test_a_card_s_least_is_one_second_at_least_and_said_as_before():
         "duration": 17.0,
         "scenes": [
             {"id": "pitch", "type": "statement", "lines": ["One platform"], "start": 0.0, "end": 10.0},
-            {"id": "template-outro", "type": "outro", "title": "Thanks for watching", "cta": "Start your trial", "url": "filigran.io", "start": 10.0, "end": 17.0},
+            {
+                "id": "template-outro",
+                "type": "outro",
+                "title": "Thanks for watching",
+                "cta": "Start your trial",
+                "url": "filigran.io",
+                "start": 10.0,
+                "end": 17.0,
+            },
         ],
     }
     authored = {"scenes": [{"id": "pitch", "type": "statement", "lines": ["One platform"]}]}
-    audit = {"scenes": [{"index": 1, "start": 10.0, "end": 17.0, "shown_until": 16.1, "reveal_end": 1.2, "fit": 1, "findings": []}]}
+    audit = {
+        "scenes": [
+            {"index": 1, "start": 10.0, "end": 17.0, "shown_until": 16.1, "reveal_end": 1.2, "fit": 1, "findings": []}
+        ]
+    }
     (card,) = quality.card_leasts(audit, document, authored)
     assert (card.card, card.scene_id, card.least, card.lasts, card.words) == ("outro", "template-outro", 5.2, 7.0, 8)
-    assert "template_scenes.outro.duration at least 5.2 s for its 8 words (it lasts 7 s)" in quality.card_minimums(audit, document, authored)
+    assert "template_scenes.outro.duration at least 5.2 s for its 8 words (it lasts 7 s)" in quality.card_minimums(
+        audit, document, authored
+    )
 
 
 # -- 4. A loading frame after a settled wait, a beat_sync that syncs nothing ---------------------------------------
@@ -539,7 +605,9 @@ def test_an_element_looping_an_animation_on_the_frame_reads_as_loading_until_it_
     [span] = watch.loading
     assert span[2] == ["div.spinner (animating)"]
     # A hold ending on it is flagged, with what to do about a looping element of the page's own.
-    hold = page_settle.loading_hold({"action": "pause", "step": 4, "t1": 3.0, "loading": [[1.2, 2.8, ["div.spinner (animating)"]]]})
+    hold = page_settle.loading_hold(
+        {"action": "pause", "step": 4, "t1": 3.0, "loading": [[1.2, 2.8, ["div.spinner (animating)"]]]}
+    )
     assert (
         hold is not None
         and "with a loading signature (a spinner, a skeleton) reads as loading" in page_settle.hold_words(hold)
@@ -549,7 +617,9 @@ def test_an_element_looping_an_animation_on_the_frame_reads_as_loading_until_it_
 def test_the_settle_watch_reports_the_elements_looping_an_animation():
     from app.services.video_studio import capture
 
-    assert "document.getAnimations" in capture._SETTLE_WATCH_JS and "iterations !== Infinity" in capture._SETTLE_WATCH_JS
+    assert (
+        "document.getAnimations" in capture._SETTLE_WATCH_JS and "iterations !== Infinity" in capture._SETTLE_WATCH_JS
+    )
     assert "__LOOPING__" not in capture._SETTLE_WATCH_JS
 
 
@@ -562,11 +632,20 @@ def test_beat_sync_on_music_with_no_steady_tempo_is_a_save_finding_naming_its_tw
     spec = parse_video_spec(effective)
     _grid, note = asyncio.run(beats.video_grid(spec))
     assert isinstance(note, beats.SyncsNothing)
-    document = {"duration": 10.0, "scenes": [{"id": "pitch", "type": "statement", "start": 0.0, "end": 6.0}, {"id": "outro", "type": "outro", "start": 6.0, "end": 10.0}]}
+    document = {
+        "duration": 10.0,
+        "scenes": [
+            {"id": "pitch", "type": "statement", "start": 0.0, "end": 6.0},
+            {"id": "outro", "type": "outro", "start": 6.0, "end": 10.0},
+        ],
+    }
     facts = quality.ContentFacts(beat_unsynced=str(note))
     (finding,) = [f for f in quality.content_findings(spec, document, facts, None) if f.kind == "beat_sync_unsynced"]
     assert finding.severity == "advisory" and finding.scene_id == "pitch"
-    assert "play a track with a steady beat (every built-in track has one), or set theme.motion.beat_sync: off" in finding.message
+    assert (
+        "play a track with a steady beat (every built-in track has one), or set theme.motion.beat_sync: off"
+        in finding.message
+    )
     # No music at all: the same finding, its two fixes named.
     silent = parse_video_spec(_effective(theme={"motion": {"beat_sync": "cuts"}}, music={"enabled": False}))
     _grid, none = asyncio.run(beats.video_grid(silent))

@@ -44,7 +44,7 @@ class StallSession:
     async def execute(self, statement: object) -> SimpleNamespace:
         self.statements.append(statement)
         rows = self.reads.pop(0) if self.reads else _Rows()
-        return SimpleNamespace(scalars=lambda: rows)
+        return SimpleNamespace(scalars=lambda: rows, all=rows.all)
 
 
 def _session(*reads: list[Any]) -> tuple[StallSession, AsyncSession]:
@@ -114,8 +114,9 @@ async def test_a_case_waiting_on_nobody_is_raised_once() -> None:
     assert "no open gate, no armed reminder" in (written[0].reason or "")
     assert [(name, data["case_id"]) for name, data, _ in events.items] == [(stall.CASE_STALLED, str(nobody.id))]
     assert [f["case_id"] for f in events.frames] == [str(nobody.id)]
-    # One read: the gate and reminder exclusion is part of the candidate query.
-    assert len(db.statements) == 1
+    # The gate and reminder exclusion is part of the candidate query; the second read looks up the
+    # reminders armed past the SLA of the cases raised, to name them in the reason (#6092).
+    assert len(db.statements) == 2
 
 
 @pytest.mark.asyncio

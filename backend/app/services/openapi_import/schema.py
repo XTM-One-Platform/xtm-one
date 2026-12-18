@@ -327,15 +327,12 @@ class SchemaConverter:
                 options = [
                     c
                     for c in (
-                        self._convert({**schema, "type": t}, depth, ref_stack, run)
-                        for t in non_null[:_MAX_VARIANTS]
+                        self._convert({**schema, "type": t}, depth, ref_stack, run) for t in non_null[:_MAX_VARIANTS]
                     )
                     if c is not None
                 ]
                 out: dict[str, Any] = {"anyOf": options}
-                description = clean_text(
-                    schema.get("description") or schema.get("title"), _description_limit(depth)
-                )
+                description = clean_text(schema.get("description") or schema.get("title"), _description_limit(depth))
                 if description:
                     out["description"] = description
                 return out
@@ -415,9 +412,7 @@ class SchemaConverter:
         out["anyOf"] = options
         discriminator = schema.get("discriminator")
         if isinstance(discriminator, dict) and isinstance(discriminator.get("propertyName"), str):
-            _append_note(
-                out, f"The '{discriminator['propertyName']}' field selects the variant."
-            )
+            _append_note(out, f"The '{discriminator['propertyName']}' field selects the variant.")
         return out
 
     def _convert_plain(
@@ -440,9 +435,7 @@ class SchemaConverter:
         if json_type:
             out["type"] = json_type
 
-        description = clean_text(
-            schema.get("description") or schema.get("title"), _description_limit(depth)
-        )
+        description = clean_text(schema.get("description") or schema.get("title"), _description_limit(depth))
         if schema.get("deprecated") is True:
             description = f"Deprecated. {description}".strip()
         if description:
@@ -461,9 +454,7 @@ class SchemaConverter:
             self._convert_object(schema, depth, ref_stack, run, out)
         return out
 
-    def _copy_value_keywords(
-        self, schema: dict[str, Any], json_type: str | None, out: dict[str, Any]
-    ) -> None:
+    def _copy_value_keywords(self, schema: dict[str, Any], json_type: str | None, out: dict[str, Any]) -> None:
         fmt = schema.get("format")
         media = schema.get("contentMediaType")
         if fmt == "binary" or (

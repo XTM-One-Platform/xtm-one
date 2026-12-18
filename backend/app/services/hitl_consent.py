@@ -167,8 +167,7 @@ _OVERLAY_RE = re.compile("[\u0334-\u0338\u20d2\u20d3\u20d8-\u20da\u20e5\u20e6\u2
 # Khmer inherent vowels, Hangul and Khitan fillers): prose, but dropped before
 # looking for codes so that it cannot hide one.
 _INVISIBLE_RE = re.compile(
-    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164\ufe00-\ufe0f\uffa0"
-    "\U00016fe4\U000e0100-\U000e01ef]"
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164\ufe00-\ufe0f\uffa0\U00016fe4\U000e0100-\U000e01ef]"
 )
 # Every control but a tab or a line break: refused in an approval, and dropped
 # with the marks above before looking for codes.

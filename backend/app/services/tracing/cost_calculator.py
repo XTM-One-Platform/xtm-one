@@ -100,11 +100,7 @@ _PRICE_ORDER = (
 
 
 async def _load_prices(db: AsyncSession, provider: str) -> list[LLMModelPrice]:
-    result = await db.execute(
-        select(LLMModelPrice)
-        .where(LLMModelPrice.provider == provider)
-        .order_by(*_PRICE_ORDER)
-    )
+    result = await db.execute(select(LLMModelPrice).where(LLMModelPrice.provider == provider).order_by(*_PRICE_ORDER))
     return list(result.scalars().all())
 
 
@@ -178,10 +174,7 @@ def _detail_tokens(usage: dict, side: str) -> dict[str, int]:
     return {
         key: count
         for key, value in usage.items()
-        if isinstance(key, str)
-        and key.startswith(f"{side}_")
-        and key != base
-        and (count := _usage_int(value)) > 0
+        if isinstance(key, str) and key.startswith(f"{side}_") and key != base and (count := _usage_int(value)) > 0
     }
 
 
@@ -331,12 +324,8 @@ def price_usage(usage_details: dict | None, price: ModelPrice | None) -> UsageCo
     if cached_rate is None:
         # No cache tariff: cached input is billed like the rest of the input.
         billable_input += tokens.cached_input_detail
-    input_cost = (
-        Decimal(billable_input + tokens.input_detail) * price.input_price_per_1m
-    ) / _ONE_MILLION
-    output_cost = (
-        Decimal(tokens.output + tokens.output_detail) * price.output_price_per_1m
-    ) / _ONE_MILLION
+    input_cost = (Decimal(billable_input + tokens.input_detail) * price.input_price_per_1m) / _ONE_MILLION
+    output_cost = (Decimal(tokens.output + tokens.output_detail) * price.output_price_per_1m) / _ONE_MILLION
 
     # A missing cache tariff bills cache tokens at the input rate. The
     # normalized shape already does so by leaving them inside ``input`` (the
@@ -344,30 +333,21 @@ def price_usage(usage_details: dict | None, price: ModelPrice | None) -> UsageCo
     # their own bucket, which is therefore priced at the input rate itself.
     fallback = price.input_price_per_1m if tokens.raw_input else _ZERO
     cache_read_rate = cached_rate if cached_rate is not None else fallback
-    cache_write_rate = (
-        price.cache_write_price_per_1m
-        if price.cache_write_price_per_1m is not None
-        else fallback
-    )
+    cache_write_rate = price.cache_write_price_per_1m if price.cache_write_price_per_1m is not None else fallback
 
     cache_read_cost = (Decimal(tokens.cache_read) * cache_read_rate) / _ONE_MILLION
     if cached_rate is not None:
         cache_read_cost += (Decimal(tokens.cached_input_detail) * cached_rate) / _ONE_MILLION
     # Detail writes sit outside ``input`` in both shapes: no cache tariff, input rate.
     detail_write_rate = (
-        price.cache_write_price_per_1m
-        if price.cache_write_price_per_1m is not None
-        else price.input_price_per_1m
+        price.cache_write_price_per_1m if price.cache_write_price_per_1m is not None else price.input_price_per_1m
     )
     cache_write_cost = (
-        Decimal(tokens.cache_write) * cache_write_rate
-        + Decimal(tokens.cache_write_detail) * detail_write_rate
+        Decimal(tokens.cache_write) * cache_write_rate + Decimal(tokens.cache_write_detail) * detail_write_rate
     ) / _ONE_MILLION
 
     estimated_tokens = max(reported_total_tokens(usage) - tokens.priced, 0)
-    estimated_cost = (
-        Decimal(estimated_tokens) * unaccounted_token_rate(price)
-    ) / _ONE_MILLION
+    estimated_cost = (Decimal(estimated_tokens) * unaccounted_token_rate(price)) / _ONE_MILLION
 
     return UsageCosts(
         input_cost=input_cost,

@@ -206,9 +206,7 @@ def teams_reaction_type(reaction: object) -> str | None:
 
 def teams_reaction_refusal(tool: str, reaction: object) -> str:
     """The error a reaction tool answers for a *reaction* that is no single emoji."""
-    return (
-        f"Error: {tool} needs one emoji (for example \U0001f44d); got {str(reaction)[:40]!r}."
-    )
+    return f"Error: {tool} needs one emoji (for example \U0001f44d); got {str(reaction)[:40]!r}."
 
 
 def _validate_teams_chat_id(
@@ -266,11 +264,7 @@ def _format_chat_participants(members_list: list) -> str:
     ``list_all_microsoft_chat_messages`` so participant rendering can never
     drift between the chat-list and the compound all-chats views.
     """
-    member_names = [
-        m.get("displayName", "")
-        for m in members_list
-        if isinstance(m, dict) and m.get("displayName")
-    ]
+    member_names = [m.get("displayName", "") for m in members_list if isinstance(m, dict) and m.get("displayName")]
     members_str = ", ".join(member_names[:5])
     if len(member_names) > 5:
         members_str += f" (+{len(member_names) - 5} more)"
@@ -378,10 +372,7 @@ def _clip_listing_texts(entries: Sequence[tuple[str, str]]) -> list[str]:
 def _channel_message_call(team_id: str, channel_id: str, message_id: str, parent_message_id: str = "") -> str:
     """The ``get_microsoft_channel_message`` call that reads one channel post or reply."""
     reply = f", parent_message_id={parent_message_id}" if parent_message_id else ""
-    return (
-        f"get_microsoft_channel_message(team_id={team_id}, channel_id={channel_id}, "
-        f"message_id={message_id}{reply})"
-    )
+    return f"get_microsoft_channel_message(team_id={team_id}, channel_id={channel_id}, message_id={message_id}{reply})"
 
 
 def _chat_message_call(chat_id: str, message_id: str) -> str:
@@ -558,6 +549,7 @@ def _format_message_detail(msg: dict, heading: str, details: Sequence[str] = (),
         + _format_message_reactions(msg)
         + suffix
     )
+
 
 #: ``chatMessage.messageType`` values that are an event of the conversation,
 #: not something a person, app or device said.
@@ -757,9 +749,7 @@ def _format_message_attachments(msg: dict) -> str:
     if parts:
         suffix = (
             "\n[attached files — read with get_microsoft_file_by_url, save as a "
-            "file with download_microsoft_file: "
-            + ", ".join(parts)
-            + "]"
+            "file with download_microsoft_file: " + ", ".join(parts) + "]"
         )
     if audio:
         suffix += "\n[audio attachments (voice clips): " + ", ".join(audio) + "]"
@@ -782,9 +772,7 @@ def _looks_empty(msg: dict) -> bool:
     )
 
 
-def _format_unreferenced_hosted_contents(
-    msg: dict, hosted: Sequence[dict], chat_id: str, message_id: str
-) -> str:
+def _format_unreferenced_hosted_contents(msg: dict, hosted: Sequence[dict], chat_id: str, message_id: str) -> str:
     """The hosted contents of a chat message its body does not reference, as a suffix.
 
     A Teams voice clip is a hosted content the body has no ``<img>`` for, so
@@ -798,9 +786,7 @@ def _format_unreferenced_hosted_contents(
         if not hosted_id or hosted_id in referenced:
             continue
         kind = str(item.get("contentType") or "media type unknown")[:40]
-        call = _hosted_content_call(
-            {"chat_id": chat_id, "chat_message_id": message_id, "hosted_content_id": hosted_id}
-        )
+        call = _hosted_content_call({"chat_id": chat_id, "chat_message_id": message_id, "hosted_content_id": hosted_id})
         parts.append(f"{kind}: {call}")
     if not parts:
         return ""
@@ -889,10 +875,7 @@ def _external_image_refs(msg: dict) -> list[dict[str, str]]:
     refs: list[dict[str, str]] = []
     seen: set[str] = set()
     for tag in _IMG_TAG_RE.findall(_html_unescape(body)):
-        attrs = {
-            name.lower(): (double if double else single)
-            for name, double, single in _HTML_ATTR_RE.findall(tag)
-        }
+        attrs = {name.lower(): (double if double else single) for name, double, single in _HTML_ATTR_RE.findall(tag)}
         url = attrs.get("src", "").strip()
         if not url.lower().startswith("https://") or url.lower().startswith("https://graph.microsoft.com/"):
             continue
@@ -923,9 +906,7 @@ def _hosted_content_call(ref: dict[str, str]) -> str:
             f"message_id={ref['chat_message_id']}, hosted_content_id={ref['hosted_content_id']})"
         )
     if "reply_id" in ref:
-        message = (
-            f"message_id={ref['reply_id']}, parent_message_id={ref['channel_message_id']}"
-        )
+        message = f"message_id={ref['reply_id']}, parent_message_id={ref['channel_message_id']}"
     else:
         message = f"message_id={ref['channel_message_id']}"
     return (

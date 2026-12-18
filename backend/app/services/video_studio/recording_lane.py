@@ -143,7 +143,11 @@ class Load:
     def of(cls, value: Any) -> Load | None:
         if not isinstance(value, dict):
             return None
-        jobs = [Beside(str(item[0]), str(item[1])) for item in value.get("jobs") or [] if isinstance(item, list | tuple) and len(item) == 2]
+        jobs = [
+            Beside(str(item[0]), str(item[1]))
+            for item in value.get("jobs") or []
+            if isinstance(item, list | tuple) and len(item) == 2
+        ]
         return _ordered(jobs)
 
 
@@ -164,14 +168,18 @@ async def load_on(db: Any, worker_id: str, *, excluding: object = None) -> Load:
     recordings it holds the lease of, less the takes of this process measuring or waiting to (:func:`measuring`)."""
     kinds = _kinds()
     rows = (
-        await db.execute(
-            select(OrchestrationExecution).where(
-                OrchestrationExecution.adapter.in_(list(kinds)),
-                OrchestrationExecution.state == "running",
-                OrchestrationExecution.lease_owner == str(worker_id),
+        (
+            await db.execute(
+                select(OrchestrationExecution).where(
+                    OrchestrationExecution.adapter.in_(list(kinds)),
+                    OrchestrationExecution.state == "running",
+                    OrchestrationExecution.lease_owner == str(worker_id),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     skip = {str(excluding), *_MEASURING}
     return _ordered([Beside(kinds[row.adapter], str(row.id)) for row in rows if str(row.id) not in skip])
 
@@ -375,7 +383,9 @@ class Slot:
             async with async_session() as db:
                 return await load_on(db, self.worker, excluding=self.execution_id)
         except Exception as exc:  # unread: the warm-up decides as it did before the lane
-            logger.info("Recording lane: the load of worker %s was not read: %s", self.worker, format_exception_message(exc))
+            logger.info(
+                "Recording lane: the load of worker %s was not read: %s", self.worker, format_exception_message(exc)
+            )
             return None
 
     def measuring(self) -> contextlib.AbstractAsyncContextManager[None]:
@@ -432,22 +442,33 @@ async def place_of(db: Any, own: Any) -> LanePlace:
     count = select(func.count()).select_from(OrchestrationExecution)
     running = (await db.execute(count.where(of_lane, OrchestrationExecution.state == "running"))).scalar_one()
     before = (
-        await db.execute(
-            select(OrchestrationExecution).where(
-                of_lane,
-                OrchestrationExecution.state == "pending",
-                OrchestrationExecution.id != own.id,
-                or_(
-                    OrchestrationExecution.run_at < own.run_at,
-                    and_(OrchestrationExecution.run_at == own.run_at, OrchestrationExecution.created_at < own.created_at),
-                ),
+        (
+            await db.execute(
+                select(OrchestrationExecution).where(
+                    of_lane,
+                    OrchestrationExecution.state == "pending",
+                    OrchestrationExecution.id != own.id,
+                    or_(
+                        OrchestrationExecution.run_at < own.run_at,
+                        and_(
+                            OrchestrationExecution.run_at == own.run_at,
+                            OrchestrationExecution.created_at < own.created_at,
+                        ),
+                    ),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     before = sorted(before, key=_queued_order)
     names: dict = {}
     if before:
-        takes = (await db.execute(select(VideoTake).where(VideoTake.execution_id.in_([e.id for e in before])))).scalars().all()
+        takes = (
+            (await db.execute(select(VideoTake).where(VideoTake.execution_id.in_([e.id for e in before]))))
+            .scalars()
+            .all()
+        )
         names = {take.execution_id: take.name for take in takes}
     ahead = tuple(names.get(execution.id) or "a recording" for execution in before)
     return LanePlace(int(running), ahead, wait_of(own))

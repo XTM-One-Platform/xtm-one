@@ -18,7 +18,7 @@ def _closing(**extra: object) -> dict:
         "slides": [
             {"layout": "title", "title": "Cover"},
             {"layout": "closing", "title": "Thank you", **extra},
-        ]
+        ],
     }
 
 

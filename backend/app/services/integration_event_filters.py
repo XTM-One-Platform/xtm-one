@@ -242,9 +242,11 @@ def _mail_reason(payload: Mapping[str, Any], filter_config: Mapping[str, Any], m
         cc_me = bool(set(addresses_of(signals.get("cc", payload.get("cc")))) & mailbox)
         wanted_to, wanted_cc = bool(filter_config.get("to_me")), bool(filter_config.get("cc_me"))
         if not ((wanted_to and to_me) or (wanted_cc and cc_me)):
-            return "the mailbox is not a " + " or ".join(
-                kind for kind, wanted in (("To", wanted_to), ("Cc", wanted_cc)) if wanted
-            ) + " recipient"
+            return (
+                "the mailbox is not a "
+                + " or ".join(kind for kind, wanted in (("To", wanted_to), ("Cc", wanted_cc)) if wanted)
+                + " recipient"
+            )
     subjects = _strings(filter_config.get("subject_contains"))
     if subjects:
         subject = str(payload.get("subject") or "").casefold()
@@ -318,9 +320,7 @@ _READ_SIDE_KEYS = frozenset({"scope", "channels"})
 _MISSING = object()
 
 #: The operators of an operator object.
-FILTER_OPERATORS = frozenset(
-    {"eq", "ne", "in", "not_in", "starts_with", "ends_with", "contains", "matches", "exists"}
-)
+FILTER_OPERATORS = frozenset({"eq", "ne", "in", "not_in", "starts_with", "ends_with", "contains", "matches", "exists"})
 #: The combinators a filter takes at its top level and inside another one.
 FILTER_COMBINATORS = frozenset({"all", "any", "not"})
 #: The operators that hold on an event without the field.
@@ -419,8 +419,7 @@ def _value_matches(actual: Any, expected: Any) -> bool:
         return _operators_reason("", actual, expected) is None
     if isinstance(expected, Mapping):
         return isinstance(actual, Mapping) and all(
-            _value_matches(_payload_value(actual, str(key)), value)
-            for key, value in expected.items()
+            _value_matches(_payload_value(actual, str(key)), value) for key, value in expected.items()
         )
     if isinstance(expected, list):
         # A scalar option compares directly: a bare None option must not match
@@ -447,7 +446,7 @@ def _anchored(pattern: str) -> str | None:
     # A leading global flag group (``(?i)``) must stay at the very start.
     flags = _LEADING_GLOBAL_FLAGS.match(pattern)
     head = flags.group(0) if flags else ""
-    anchored = rf"{head}\A(?:{pattern[len(head):]})\Z"
+    anchored = rf"{head}\A(?:{pattern[len(head) :]})\Z"
     try:
         re.compile(anchored)
     except re.error:
@@ -516,9 +515,7 @@ def _operator_holds(op: str, actual: Any, operand: Any) -> bool:
     if op == "not_in":
         return all(actual != option for option in _options(operand))
     if op == "starts_with":
-        return isinstance(actual, str) and any(
-            isinstance(o, str) and actual.startswith(o) for o in _options(operand)
-        )
+        return isinstance(actual, str) and any(isinstance(o, str) and actual.startswith(o) for o in _options(operand))
     if op == "ends_with":
         return isinstance(actual, str) and any(isinstance(o, str) and actual.endswith(o) for o in _options(operand))
     if op == "contains":
@@ -712,7 +709,11 @@ def plain_filter_reason(event: str, payload: Mapping[str, Any], filter_config: A
         or event in ("calendar_event_changed", TODO_EVENT)
     ):
         return None
-    if not isinstance(filter_config, Mapping) or not isinstance(payload, Mapping) or not needs_enrichment(filter_config):
+    if (
+        not isinstance(filter_config, Mapping)
+        or not isinstance(payload, Mapping)
+        or not needs_enrichment(filter_config)
+    ):
         return None
     plain = {key: value for key, value in filter_config.items() if not needs_enrichment({key: value})}
     if not plain:
@@ -741,8 +742,7 @@ def _operand_error(key: str, op: str, operand: Any) -> str | None:
                 return f"{where}: a pattern holds at most {MAX_PATTERN_CHARS} characters."
             if _NESTED_QUANTIFIER.search(_without_character_classes(pattern)):
                 return (
-                    f"{where}: a repeated group holding a repetition or an alternation "
-                    "('(a+)+', '(a|aa)+') is refused."
+                    f"{where}: a repeated group holding a repetition or an alternation ('(a+)+', '(a|aa)+') is refused."
                 )
             try:
                 re.compile(pattern)
@@ -953,7 +953,11 @@ def event_filter_reason(
         if reason is not None:
             return reason
         statuses = {s.casefold() for s in _strings(filter_config.get("flag_status"))}
-        if event == "email_flag_changed" and statuses and str(payload.get("flag_status") or "").casefold() not in statuses:
+        if (
+            event == "email_flag_changed"
+            and statuses
+            and str(payload.get("flag_status") or "").casefold() not in statuses
+        ):
             return "flag status is not in flag_status"
         return None
     if event in TEAMS_EVENTS:

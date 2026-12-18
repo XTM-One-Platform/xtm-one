@@ -320,9 +320,7 @@ async def test_a_template_asset_replaced_in_place_is_served_fresh_on_the_next_re
 
     row.s3_object_name = f"template-asset/c/{uuid.uuid4().hex}.png"
     storage.blobs[row.s3_object_name] = b"new-logo"
-    after = await chat_api.download_file(
-        file_id=str(row.id), if_none_match=held, user=user, db=_QueueDB([row])
-    )
+    after = await chat_api.download_file(file_id=str(row.id), if_none_match=held, user=user, db=_QueueDB([row]))
 
     assert after.status_code == 200
     assert after.body == b"new-logo"
@@ -377,9 +375,7 @@ async def test_a_signed_file_link_is_private_and_never_outlives_its_token(storag
 
     row = _file()
     expires = int(time.time()) + 120
-    response = await chat_api.get_file_public(
-        file_id=str(row.id), token="tok", expires=expires, db=_QueueDB([row])
-    )
+    response = await chat_api.get_file_public(file_id=str(row.id), token="tok", expires=expires, db=_QueueDB([row]))
 
     cache_control = response.headers["cache-control"]
     assert "public" not in cache_control
@@ -389,9 +385,7 @@ async def test_a_signed_file_link_is_private_and_never_outlives_its_token(storag
 
 
 @pytest.mark.asyncio
-async def test_a_slow_storage_read_never_keeps_a_signed_link_past_its_token(
-    monkeypatch, signed
-):
+async def test_a_slow_storage_read_never_keeps_a_signed_link_past_its_token(monkeypatch, signed):
     """Freshness starts when the answer is sent: a lifetime read before a slow
     download would keep the bytes in the browser after the token expired."""
     from app.api.v1 import chat as chat_api
@@ -419,9 +413,7 @@ async def test_a_signed_link_to_a_template_asset_is_revalidated(storage, signed)
 
     row = _template_asset()
     expires = int(time.time()) + 3600
-    response = await chat_api.get_file_public(
-        file_id=str(row.id), token="tok", expires=expires, db=_QueueDB([row])
-    )
+    response = await chat_api.get_file_public(file_id=str(row.id), token="tok", expires=expires, db=_QueueDB([row]))
     assert response.headers["cache-control"] == "private, no-cache"
 
     not_modified = await chat_api.get_file_public(

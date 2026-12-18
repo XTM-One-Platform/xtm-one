@@ -29,11 +29,15 @@ pytestmark = pytest.mark.integration
 async def test_two_deletions_of_one_run_lower_the_count_once(monkeypatch):
     owner_id, agent_id, assignment_id, run_id = (uuid.uuid4() for _ in range(4))
 
-    async with scratch_database("rundelete", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as scratch:
+    async with scratch_database(
+        "rundelete", tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
+    ) as scratch:
         async with scratch.sessions() as db:
             db.add(User(id=owner_id, email=f"{owner_id}@example.com", hashed_password="x", full_name="Owner"))
             await db.flush()
-            db.add(Agent(id=agent_id, user_id=owner_id, name="Guardian", slug=f"guardian-{agent_id.hex[:8]}", persona="p"))
+            db.add(
+                Agent(id=agent_id, user_id=owner_id, name="Guardian", slug=f"guardian-{agent_id.hex[:8]}", persona="p")
+            )
             await db.flush()
             db.add(
                 Assignment(
@@ -47,7 +51,11 @@ async def test_two_deletions_of_one_run_lower_the_count_once(monkeypatch):
                 )
             )
             await db.flush()
-            db.add(AssignmentRun(id=run_id, agent_id=agent_id, assignment_id=assignment_id, user_id=owner_id, status="completed"))
+            db.add(
+                AssignmentRun(
+                    id=run_id, agent_id=agent_id, assignment_id=assignment_id, user_id=owner_id, status="completed"
+                )
+            )
             await db.commit()
 
         first_holds_the_run = asyncio.Event()

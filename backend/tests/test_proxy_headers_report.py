@@ -178,9 +178,7 @@ class TestTheStartupWarning:
         assert "log_proxy_header_configuration()" in lifespan
         assert "log_proxy_header_configuration()" not in startup
         assert "log_rate_limit_configuration()" not in lifespan
-        assert startup.index("await refresh_security_options_cache()") < startup.index(
-            "log_rate_limit_configuration()"
-        )
+        assert startup.index("await refresh_security_options_cache()") < startup.index("log_rate_limit_configuration()")
 
     @pytest.mark.parametrize("value", [None, "127.0.0.1", "10.42.0.0/16, fd00::/8", "*"])
     def test_it_never_fires_while_the_flag_is_off(self, monkeypatch, caplog, value):

@@ -142,9 +142,7 @@ _LABELS = frozenset({"T1059", "T1566", "T1204"})
             [{"T1059"}, {"T1566"}],
             [{"T1059"}, {"T1204"}],
             FamilyConfig(vocabulary=_LABELS),
-            lambda references, predictions: classification_dataset(
-                references, predictions, _LABELS
-            ),
+            lambda references, predictions: classification_dataset(references, predictions, _LABELS),
             True,
             id="classification",
         ),
@@ -299,9 +297,7 @@ def test_structured_json_scores_identically_across_all_input_shapes() -> None:
 
 def test_stix_bundle_returns_expected_keys() -> None:
     config = FamilyConfig(canonicalizer=_IdentityCanonicalizer())
-    results = run_for_family(
-        _bundle("indicator--1"), _bundle("indicator--1"), Family.STIX_BUNDLE, config
-    )
+    results = run_for_family(_bundle("indicator--1"), _bundle("indicator--1"), Family.STIX_BUNDLE, config)
     assert set(results) == {
         "stix.envelope_validity",
         "stix.semantic_validity",
@@ -316,9 +312,7 @@ def test_stix_bundle_returns_expected_keys() -> None:
 
 def test_stix_bundle_envelope_gate_invalidates_dependents() -> None:
     config = FamilyConfig(canonicalizer=_IdentityCanonicalizer())
-    results = run_for_family(
-        _bundle("indicator--1"), {"objects": []}, Family.STIX_BUNDLE, config
-    )
+    results = run_for_family(_bundle("indicator--1"), {"objects": []}, Family.STIX_BUNDLE, config)
     # The envelope failure and its dependents all score 0 (not `invalid`, which
     # the run aggregate would silently drop).
     assert results["stix.envelope_validity"].status is MetricStatus.scored
@@ -374,8 +368,6 @@ def test_an_unreadable_answer_scores_0_against_a_reference_too_large_to_align() 
 def test_every_result_is_keyed_by_its_own_metadata_key() -> None:
     """Each result's metadata key matches its mapping key."""
     config = FamilyConfig(canonicalizer=_IdentityCanonicalizer())
-    results = run_for_family(
-        _bundle("indicator--1"), _bundle("indicator--1"), Family.STIX_BUNDLE, config
-    )
+    results = run_for_family(_bundle("indicator--1"), _bundle("indicator--1"), Family.STIX_BUNDLE, config)
     for key, result in results.items():
         assert result.metadata.key == key

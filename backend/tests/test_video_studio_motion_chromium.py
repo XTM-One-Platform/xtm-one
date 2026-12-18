@@ -24,26 +24,75 @@ pytestmark = pytest.mark.chromium
 
 LOTTIE_ID = "11111111-1111-1111-1111-111111111111"
 LOTTIE = {
-    "v": "5.7.4", "fr": 30, "ip": 0, "op": 60, "w": 400, "h": 400, "nm": "box", "ddd": 0, "assets": [],
-    "layers": [{
-        "ddd": 0, "ind": 1, "ty": 4, "nm": "box", "sr": 1, "ao": 0, "ip": 0, "op": 60, "st": 0, "bm": 0,
-        "ks": {
-            "o": {"a": 0, "k": 100},
-            "r": {"a": 1, "k": [{"t": 0, "s": [0], "i": {"x": [0.5], "y": [1]}, "o": {"x": [0.5], "y": [0]}}, {"t": 60, "s": [360]}]},
-            "p": {"a": 0, "k": [200, 200, 0]}, "a": {"a": 0, "k": [0, 0, 0]}, "s": {"a": 0, "k": [100, 100, 100]},
-        },
-        "shapes": [{"ty": "gr", "it": [
-            {"ty": "rc", "d": 1, "s": {"a": 0, "k": [200, 120]}, "p": {"a": 0, "k": [0, 0]}, "r": {"a": 0, "k": 20}},
-            {"ty": "fl", "c": {"a": 0, "k": [0.06, 0.74, 1, 1]}, "o": {"a": 0, "k": 100}},
-            {"ty": "tr", "p": {"a": 0, "k": [0, 0]}, "a": {"a": 0, "k": [0, 0]}, "s": {"a": 0, "k": [100, 100]}, "r": {"a": 0, "k": 0}, "o": {"a": 0, "k": 100}},
-        ]}],
-    }],
+    "v": "5.7.4",
+    "fr": 30,
+    "ip": 0,
+    "op": 60,
+    "w": 400,
+    "h": 400,
+    "nm": "box",
+    "ddd": 0,
+    "assets": [],
+    "layers": [
+        {
+            "ddd": 0,
+            "ind": 1,
+            "ty": 4,
+            "nm": "box",
+            "sr": 1,
+            "ao": 0,
+            "ip": 0,
+            "op": 60,
+            "st": 0,
+            "bm": 0,
+            "ks": {
+                "o": {"a": 0, "k": 100},
+                "r": {
+                    "a": 1,
+                    "k": [
+                        {"t": 0, "s": [0], "i": {"x": [0.5], "y": [1]}, "o": {"x": [0.5], "y": [0]}},
+                        {"t": 60, "s": [360]},
+                    ],
+                },
+                "p": {"a": 0, "k": [200, 200, 0]},
+                "a": {"a": 0, "k": [0, 0, 0]},
+                "s": {"a": 0, "k": [100, 100, 100]},
+            },
+            "shapes": [
+                {
+                    "ty": "gr",
+                    "it": [
+                        {
+                            "ty": "rc",
+                            "d": 1,
+                            "s": {"a": 0, "k": [200, 120]},
+                            "p": {"a": 0, "k": [0, 0]},
+                            "r": {"a": 0, "k": 20},
+                        },
+                        {"ty": "fl", "c": {"a": 0, "k": [0.06, 0.74, 1, 1]}, "o": {"a": 0, "k": 100}},
+                        {
+                            "ty": "tr",
+                            "p": {"a": 0, "k": [0, 0]},
+                            "a": {"a": 0, "k": [0, 0]},
+                            "s": {"a": 0, "k": [100, 100]},
+                            "r": {"a": 0, "k": 0},
+                            "o": {"a": 0, "k": 100},
+                        },
+                    ],
+                }
+            ],
+        }
+    ],
 }
 # A 1x1 white PNG: the logo the cards and the logo elements draw.
 LOGO = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/6X+gYgAAAAASUVORK5CYII=")
 TEXTS = {
-    "title": "Uncover threats. *Take action.*", "subtitle": "The open-source XTM suite", "kicker": "Filigran",
-    "figure": "6,000+", "label": "community members", "items": ["Open source", "Community led", "Enterprise ready"],
+    "title": "Uncover threats. *Take action.*",
+    "subtitle": "The open-source XTM suite",
+    "kicker": "Filigran",
+    "figure": "6,000+",
+    "label": "community members",
+    "items": ["Open source", "Community led", "Enterprise ready"],
     "lines": ["Too much *noise*.", "Not enough *context*."],
 }
 
@@ -168,13 +217,19 @@ async def test_an_energetic_title_comes_in_letter_by_letter():
 @pytest.mark.parametrize("aspect", ["16:9", "9:16"])
 @pytest.mark.parametrize("personality", motion_design.PERSONALITIES)
 async def test_every_composition_draws_under_every_personality_with_nothing_to_say(personality, aspect):
-    scenes = [{"type": "motion", "composition": name, "duration": 8.0, "show_logo": True, **TEXTS} for name in MOTION_COMPOSITIONS]
+    scenes = [
+        {"type": "motion", "composition": name, "duration": 8.0, "show_logo": True, **TEXTS}
+        for name in MOTION_COMPOSITIONS
+    ]
     document = _document(scenes, personality=personality, aspect=aspect)
     async with _browser() as browser:
         page = await _page(browser, document)
         audit = await page.evaluate("() => window.__xtm.audit()")
         assert page.errors == []
-    found = {scene["id"]: [(f["kind"], f.get("block"), f.get("text")) for f in scene["findings"]] for scene in audit["scenes"]}
+    found = {
+        scene["id"]: [(f["kind"], f.get("block"), f.get("text")) for f in scene["findings"]]
+        for scene in audit["scenes"]
+    }
     assert all(not items for items in found.values()), found
     assert all(scene["reveal_end"] > 0 for scene in audit["scenes"])
 
@@ -183,22 +238,65 @@ def _free_scene() -> dict:
     return {
         "type": "motion",
         "duration": 4.0,
-        "camera": {"perspective": 1200, "keys": [{"t": 0, "zoom": 1, "rotate_y": -12}, {"t": 4, "zoom": 1.15, "rotate_y": 10}]},
+        "camera": {
+            "perspective": 1200,
+            "keys": [{"t": 0, "zoom": 1, "rotate_y": -12}, {"t": 4, "zoom": 1.15, "rotate_y": 10}],
+        },
         "elements": [
             {"kind": "particles", "number": 120, "connect": 0.12, "x": 0.5, "y": 0.5, "width": 1, "height": 1},
-            {"kind": "text", "text": "Free *elements*", "role": "headline", "y": 0.2, "split": "letters",
-             "enter": {"preset": "flip", "order": "center"}, "loop": {"preset": "shimmer", "period": 2}},
-            {"kind": "shape", "shape": "star", "fill": "gradient", "x": 0.25, "y": 0.6, "width": 0.12, "z": 200,
-             "enter": {"preset": "pop", "at": 0.4}, "loop": {"preset": "spin", "period": 6}},
-            {"kind": "path", "d": "M100 500 C 300 100, 700 900, 900 500", "view_box": [1000, 1000], "stroke": "accent",
-             "stroke_width": 6, "x": 0.5, "y": 0.62, "width": 0.5, "height": 0.4,
-             "keys": [{"t": 0.3, "draw": 0}, {"t": 2.0, "draw": 1, "ease": "out_expo"}]},
-            {"kind": "path", "d": "M0 0 L100 0 L100 100 L0 100 Z", "morph_to": "M50 0 L100 50 L50 100 L0 50 Z",
-             "view_box": [100, 100], "fill": "accent_2", "stroke": "none", "x": 0.75, "y": 0.6, "width": 0.1,
-             "keys": [{"t": 0.5, "morph": 0}, {"t": 2.5, "morph": 1, "ease": "spring(170, 12)"}]},
+            {
+                "kind": "text",
+                "text": "Free *elements*",
+                "role": "headline",
+                "y": 0.2,
+                "split": "letters",
+                "enter": {"preset": "flip", "order": "center"},
+                "loop": {"preset": "shimmer", "period": 2},
+            },
+            {
+                "kind": "shape",
+                "shape": "star",
+                "fill": "gradient",
+                "x": 0.25,
+                "y": 0.6,
+                "width": 0.12,
+                "z": 200,
+                "enter": {"preset": "pop", "at": 0.4},
+                "loop": {"preset": "spin", "period": 6},
+            },
+            {
+                "kind": "path",
+                "d": "M100 500 C 300 100, 700 900, 900 500",
+                "view_box": [1000, 1000],
+                "stroke": "accent",
+                "stroke_width": 6,
+                "x": 0.5,
+                "y": 0.62,
+                "width": 0.5,
+                "height": 0.4,
+                "keys": [{"t": 0.3, "draw": 0}, {"t": 2.0, "draw": 1, "ease": "out_expo"}],
+            },
+            {
+                "kind": "path",
+                "d": "M0 0 L100 0 L100 100 L0 100 Z",
+                "morph_to": "M50 0 L100 50 L50 100 L0 50 Z",
+                "view_box": [100, 100],
+                "fill": "accent_2",
+                "stroke": "none",
+                "x": 0.75,
+                "y": 0.6,
+                "width": 0.1,
+                "keys": [{"t": 0.5, "morph": 0}, {"t": 2.5, "morph": 1, "ease": "spring(170, 12)"}],
+            },
             {"kind": "lottie", "file_id": LOTTIE_ID, "x": 0.5, "y": 0.85, "width": 0.12, "z": -150},
-            {"kind": "text", "text": "Along a path", "role": "label", "x": 0.1, "y": 0.9,
-             "path": {"d": "M100 900 Q 500 700 900 900", "start": 0.2, "end": 3.5}},
+            {
+                "kind": "text",
+                "text": "Along a path",
+                "role": "label",
+                "x": 0.1,
+                "y": 0.9,
+                "path": {"d": "M100 900 Q 500 700 900 900", "start": 0.2, "end": 3.5},
+            },
         ],
     }
 
@@ -271,7 +369,9 @@ _LOTTIE = """
 
 
 async def test_a_lottie_element_is_seeked_to_the_frame_s_time():
-    document = _document([{"type": "motion", "duration": 3.0, "elements": [{"kind": "lottie", "file_id": LOTTIE_ID, "width": 0.3}]}])
+    document = _document(
+        [{"type": "motion", "duration": 3.0, "elements": [{"kind": "lottie", "file_id": LOTTIE_ID, "width": 0.3}]}]
+    )
     async with _browser() as browser:
         page = await _page(browser, document)
         await _at(page, document, 0, 0.5)
@@ -300,23 +400,48 @@ async def test_a_motion_blurred_render_averages_its_sub_frames(tmp_path):
         "type": "motion",
         "duration": 1.0,
         "background": "solid",
-        "elements": [{"kind": "shape", "shape": "rect", "fill": "white", "x": 0.1, "y": 0.5, "width": 0.05, "height": 0.2,
-                      "keys": [{"t": 0, "x": 0.05}, {"t": 0.6, "x": 0.95, "ease": "linear"}]}],
+        "elements": [
+            {
+                "kind": "shape",
+                "shape": "rect",
+                "fill": "white",
+                "x": 0.1,
+                "y": 0.5,
+                "width": 0.05,
+                "height": 0.2,
+                "keys": [{"t": 0, "x": 0.05}, {"t": 0.6, "x": 0.95, "ease": "linear"}],
+            }
+        ],
     }
     reads = {}
     async with _browser():
         pass  # skipped where Chromium is not installed, as the render would fail without it
     for blur in ("off", "on"):
-        spec = parse_video_spec(validate_video_spec({
-            "title": "Blur", "theme": {"background": "solid", "motion": {"motion_blur": blur}}, "fade_in": False, "fade_out": False,
-            "voiceover": {"enabled": False}, "captions": {"enabled": False}, "scenes": [moving]}))
+        spec = parse_video_spec(
+            validate_video_spec(
+                {
+                    "title": "Blur",
+                    "theme": {"background": "solid", "motion": {"motion_blur": blur}},
+                    "fade_in": False,
+                    "fade_out": False,
+                    "voiceover": {"enabled": False},
+                    "captions": {"enabled": False},
+                    "scenes": [moving],
+                }
+            )
+        )
         theme = build_theme(mode="dark", background_style="solid", motion=spec.theme.motion)
         document = timeline.plan(spec, timeline.PlanMedia(), fps=30, theme=theme).document
         workdir = tmp_path / blur
         workdir.mkdir()
         path = await compositor.render_frames(
-            document, compositor.CompositorAssets(), preset=QUALITY_PRESETS["high"], output_size=(320, 180),
-            workdir=str(workdir), font_css=font_face_css(), pages=1,
+            document,
+            compositor.CompositorAssets(),
+            preset=QUALITY_PRESETS["high"],
+            output_size=(320, 180),
+            workdir=str(workdir),
+            font_css=font_face_css(),
+            pages=1,
         )
         raw = subprocess.run(  # noqa: S603
             [encoder.ffmpeg_path(), "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "gray", "-"],
@@ -362,8 +487,14 @@ async def test_a_mixed_video_begun_frame_by_frame_on_two_pages_draws_every_frame
     await fixture.matte(made, size)
     tracker = compositor.DrawProgress()
     await compositor.render_frames(
-        made.plan.document, made.media.assets, preset=preset, output_size=size, workdir=str(tmp_path),
-        font_css=font_face_css(), pages=2, tracker=tracker,
+        made.plan.document,
+        made.media.assets,
+        preset=preset,
+        output_size=size,
+        workdir=str(tmp_path),
+        font_css=font_face_css(),
+        pages=2,
+        tracker=tracker,
     )
     assert begun == [True, True], f"pages begun: {begun}"
     assert tracker.done == made.plan.document["frames"]

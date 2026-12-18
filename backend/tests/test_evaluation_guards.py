@@ -39,10 +39,10 @@ def _guarded_modules() -> tuple[str, ...]:
         sorted(
             path.relative_to(root).as_posix()
             for path in (root / "app").rglob("*.py")
-            if path.relative_to(root).as_posix() != _HOME
-            and _FIELD in path.read_text(encoding="utf-8")
+            if path.relative_to(root).as_posix() != _HOME and _FIELD in path.read_text(encoding="utf-8")
         )
     )
+
 
 # Methods that arrange a column without deciding anything about it. Everything
 # else SQLAlchemy exposes is treated as a decision.
@@ -75,11 +75,7 @@ def _deciding_comparators() -> frozenset[str]:
     """
     from sqlalchemy.sql.operators import ColumnOperators
 
-    return frozenset(
-        name
-        for name in dir(ColumnOperators)
-        if not name.startswith("_") and name not in _ARRANGES_ONLY
-    )
+    return frozenset(name for name in dir(ColumnOperators) if not name.startswith("_") and name not in _ARRANGES_ONLY)
 
 
 def _refers_to_model(node: ast.AST, aliases: frozenset[str]) -> bool:
@@ -177,19 +173,12 @@ def _predicate_uses(tree: ast.AST) -> list[tuple[int, str]]:
             """
             if isinstance(receiver, ast.Name):
                 return receiver.id[:1].isupper()
-            return (
-                isinstance(receiver, ast.Attribute)
-                and receiver.attr[:1].isupper()
-            )
+            return isinstance(receiver, ast.Attribute) and receiver.attr[:1].isupper()
 
-        return _refers_to_model(node.value, aliases) or looks_like_a_class(
-            node.value
-        )
+        return _refers_to_model(node.value, aliases) or looks_like_a_class(node.value)
 
     for node in ast.walk(tree):
-        if isinstance(node, ast.Compare) and (
-            is_field(node.left) or any(is_field(c) for c in node.comparators)
-        ):
+        if isinstance(node, ast.Compare) and (is_field(node.left) or any(is_field(c) for c in node.comparators)):
             found.append((node.lineno, "comparison"))
         elif (
             isinstance(node, ast.Call)
@@ -259,14 +248,9 @@ def _unstamped_active_constructions(tree: ast.AST) -> list[int]:
         return isinstance(value, ast.Constant) and value.value is None
 
     def creates_active_run(node: ast.AST) -> bool:
-        if not (
-            isinstance(node, ast.Call)
-            and _refers_to_model(node.func, ctor_names)
-        ):
+        if not (isinstance(node, ast.Call) and _refers_to_model(node.func, ctor_names)):
             return False
-        status = next(
-            (k.value for k in node.keywords if k.arg == "status"), None
-        )
+        status = next((k.value for k in node.keywords if k.arg == "status"), None)
         if status is None:
             # No ``status`` kwarg: the column defaults to ``"pending"``, so the
             # row is dispatchable and must be owned. Unlike a computed
@@ -299,9 +283,7 @@ def _unstamped_active_constructions(tree: ast.AST) -> list[int]:
             return False
         if value is None or is_none(value):
             return False
-        return any(
-            isinstance(t, ast.Attribute) and t.attr == _FIELD for t in targets
-        )
+        return any(isinstance(t, ast.Attribute) and t.attr == _FIELD for t in targets)
 
     # Collected as "which constructions a stamping function covers", then
     # checked over the whole tree, so a module-level construction (no enclosing
@@ -312,9 +294,7 @@ def _unstamped_active_constructions(tree: ast.AST) -> list[int]:
             continue
         if not any(is_stamping_assignment(n) for n in ast.walk(fn)):
             continue
-        covered.update(
-            n.lineno for n in ast.walk(fn) if creates_active_run(n)
-        )
+        covered.update(n.lineno for n in ast.walk(fn) if creates_active_run(n))
 
     def explicitly_unowned(node: ast.Call) -> bool:
         """``owner_execution_id=None`` written out on an active construction.
@@ -322,19 +302,13 @@ def _unstamped_active_constructions(tree: ast.AST) -> list[int]:
         Reported whatever else the enclosing function does: the ``covered``
         compromise does not apply to a row that says it has no owner.
         """
-        return any(
-            keyword.arg == _FIELD and is_none(keyword.value)
-            for keyword in node.keywords
-        )
+        return any(keyword.arg == _FIELD and is_none(keyword.value) for keyword in node.keywords)
 
     return sorted(
         node.lineno
         for node in ast.walk(tree)
         if creates_active_run(node)
-        and (
-            explicitly_unowned(node)
-            or (node.lineno not in covered and not stamps_inline(node))
-        )
+        and (explicitly_unowned(node) or (node.lineno not in covered and not stamps_inline(node)))
     )
 
 
@@ -401,8 +375,7 @@ def test_the_guarded_set_is_derived_and_covers_what_was_listed() -> None:
             f"is no longer covered. Derived set: {list(guarded)}"
         )
     assert _HOME not in guarded, (
-        f"{_HOME} is the module allowed to express the rule; guarding it would "
-        "fail on its own predicates"
+        f"{_HOME} is the module allowed to express the rule; guarding it would fail on its own predicates"
     )
 
     # The write guard is derived too, and an empty set is just as silent there.
@@ -448,8 +421,7 @@ def test_the_guard_covers_sqlalchemy_legacy_comparator_spellings() -> None:
                 "the guard"
             )
     assert "asc" not in deciding, (
-        "ordering a column is not a decision; flagging it would make the guard "
-        "noisy enough to be worked around"
+        "ordering a column is not a decision; flagging it would make the guard noisy enough to be worked around"
     )
 
 
@@ -493,8 +465,7 @@ def test_only_metric_package_imports_the_metric_suite():
     offenders = _offending_files()
     assert not offenders, (
         "the metric suite must only be imported inside "
-        "app/services/evaluation/metric_package/. Offending files: "
-        + ", ".join(sorted(offenders))
+        "app/services/evaluation/metric_package/. Offending files: " + ", ".join(sorted(offenders))
     )
 
 
@@ -508,8 +479,7 @@ def test_the_suite_sits_where_the_guard_expects_it():
     # If the suite moved, the exclusion would refer to nothing and the guard
     # would keep passing.
     assert (_SUITE_DIR / "__init__.py").is_file(), (
-        f"the metric suite is not at {_SUITE_DIR}; this guard's "
-        "self-import exclusion no longer refers to anything"
+        f"the metric suite is not at {_SUITE_DIR}; this guard's self-import exclusion no longer refers to anything"
     )
 
 
@@ -553,7 +523,9 @@ def _session_engines(source: str) -> list[int]:
         if not called:
             continue
         admin = any(
-            keyword.arg == "isolation_level" and isinstance(keyword.value, ast.Constant) and keyword.value.value == "AUTOCOMMIT"
+            keyword.arg == "isolation_level"
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value == "AUTOCOMMIT"
             for keyword in node.keywords
         )
         if not admin:
@@ -605,4 +577,6 @@ def test_evaluation_tests_build_their_databases_with_the_shared_helper():
 def test_a_file_waiting_to_move_still_needs_its_exception():
     """An exception whose file no longer builds its own engine is stale: drop it."""
     for name in _NOT_YET_MOVED:
-        assert _session_engines((_TESTS / name).read_text(encoding="utf-8")), f"{name} builds no engine of its own any more"
+        assert _session_engines((_TESTS / name).read_text(encoding="utf-8")), (
+            f"{name} builds no engine of its own any more"
+        )

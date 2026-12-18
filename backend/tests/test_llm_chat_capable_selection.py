@@ -61,59 +61,36 @@ def test_config_chat_capability_helper():
     # Curated catalog with a chat model.
     assert f(SimpleNamespace(available_models=["gpt-4o"], default_model=None)) is True
     # Curated catalog with ONLY an image model.
-    assert (
-        f(SimpleNamespace(available_models=["gpt-image-2"], default_model=None))
-        is False
-    )
+    assert f(SimpleNamespace(available_models=["gpt-image-2"], default_model=None)) is False
     # Curated catalog with ONLY an embedding model.
-    assert (
-        f(
-            SimpleNamespace(
-                available_models=["text-embedding-3-large"], default_model=None
-            )
-        )
-        is False
-    )
+    assert f(SimpleNamespace(available_models=["text-embedding-3-large"], default_model=None)) is False
     # No curated catalog at all → provider uses its built-in chat default.
     assert f(SimpleNamespace(available_models=[], default_model=None)) is True
     # An image-only catalog but a chat-capable ``default_model`` is still chat.
-    assert (
-        f(SimpleNamespace(available_models=["gpt-image-2"], default_model="claude-3"))
-        is True
-    )
+    assert f(SimpleNamespace(available_models=["gpt-image-2"], default_model="claude-3")) is True
 
 
 # ── implicit "first found" selection ─────────────────────────────────────────
 
 
 def test_get_llm_provider_prefers_chat_capable_over_image_only(monkeypatch):
-    image_only = SimpleNamespace(
-        id=uuid.uuid4(), provider="openai", available_models=["gpt-image-2"]
-    )
-    chat = SimpleNamespace(
-        id=uuid.uuid4(), provider="anthropic", available_models=["claude-sonnet-4-6"]
-    )
+    image_only = SimpleNamespace(id=uuid.uuid4(), provider="openai", available_models=["gpt-image-2"])
+    chat = SimpleNamespace(id=uuid.uuid4(), provider="anthropic", available_models=["claude-sonnet-4-6"])
     monkeypatch.setattr(router, "_get_cached_provider", lambda c: c)
 
     # image_only is first in the list, but selection must prefer the chat
     # provider so chat never routes to gpt-4o on an image-only OpenAI row.
-    selected = asyncio.run(
-        router.get_llm_provider("u", None, _all_configs=[image_only, chat])
-    )
+    selected = asyncio.run(router.get_llm_provider("u", None, _all_configs=[image_only, chat]))
     assert selected is chat
 
 
 def test_get_llm_provider_falls_back_to_only_provider_when_no_chat_capable(monkeypatch):
-    image_only = SimpleNamespace(
-        id=uuid.uuid4(), provider="openai", available_models=["gpt-image-2"]
-    )
+    image_only = SimpleNamespace(id=uuid.uuid4(), provider="openai", available_models=["gpt-image-2"])
     monkeypatch.setattr(router, "_get_cached_provider", lambda c: c)
 
     # Embedding/image-only install: still return the only provider (the chat
     # call then fails with a clear provider error rather than crashing here).
-    selected = asyncio.run(
-        router.get_llm_provider("u", None, _all_configs=[image_only])
-    )
+    selected = asyncio.run(router.get_llm_provider("u", None, _all_configs=[image_only]))
     assert selected is image_only
 
 
@@ -209,12 +186,8 @@ def test_failover_chain_excludes_image_only_provider(monkeypatch):
             fallback_model=None,
         )
 
-    monkeypatch.setattr(
-        "app.api.v1.platform_settings_helpers.get_platform_settings", _ps
-    )
-    monkeypatch.setattr(
-        router, "_get_cached_provider", lambda cfg: _mock_provider_instance(cfg.provider)
-    )
+    monkeypatch.setattr("app.api.v1.platform_settings_helpers.get_platform_settings", _ps)
+    monkeypatch.setattr(router, "_get_cached_provider", lambda cfg: _mock_provider_instance(cfg.provider))
 
     provider, model = asyncio.run(router.get_llm_for_user(db, user_id=None))
 

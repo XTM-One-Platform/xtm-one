@@ -191,12 +191,8 @@ class TestListEndpointScoping:
                 _FakeResult(scalars=[]),  # entries query
             ]
         )
-        with patch.object(
-            agent_memory_api, "get_user_agent", new=AsyncMock(return_value=agent)
-        ):
-            await agent_memory_api.list_agent_memories(
-                str(agent.id), user=user, db=db, memory_type=None, limit=50
-            )
+        with patch.object(agent_memory_api, "get_user_agent", new=AsyncMock(return_value=agent)):
+            await agent_memory_api.list_agent_memories(str(agent.id), user=user, db=db, memory_type=None, limit=50)
         return db
 
     async def test_group_member_queries_are_scoped(self):
@@ -239,9 +235,10 @@ class TestUpdateDeleteScoping:
         # another user's entry.
         db = _ScriptedDB([_FakeResult(one=None)])
 
-        with patch.object(
-            agent_memory_api, "_managed_agent", new=AsyncMock(return_value=agent)
-        ), pytest.raises(HTTPException) as exc_info:
+        with (
+            patch.object(agent_memory_api, "_managed_agent", new=AsyncMock(return_value=agent)),
+            pytest.raises(HTTPException) as exc_info,
+        ):
             await agent_memory_api.update_memory_entry(
                 str(agent.id),
                 str(uuid.uuid4()),
@@ -260,9 +257,10 @@ class TestUpdateDeleteScoping:
         agent = _fake_agent(owner_id=uuid.uuid4())
         db = _ScriptedDB([_FakeResult(one=None)])
 
-        with patch.object(
-            agent_memory_api, "_managed_agent", new=AsyncMock(return_value=agent)
-        ), pytest.raises(HTTPException) as exc_info:
+        with (
+            patch.object(agent_memory_api, "_managed_agent", new=AsyncMock(return_value=agent)),
+            pytest.raises(HTTPException) as exc_info,
+        ):
             await agent_memory_api.delete_memory_entry(
                 str(agent.id),
                 str(uuid.uuid4()),
@@ -279,9 +277,10 @@ class TestUpdateDeleteScoping:
         agent = _fake_agent(owner_id=user.id)
         db = _ScriptedDB([_FakeResult(one=None)])
 
-        with patch.object(
-            agent_memory_api, "_managed_agent", new=AsyncMock(return_value=agent)
-        ), pytest.raises(HTTPException):
+        with (
+            patch.object(agent_memory_api, "_managed_agent", new=AsyncMock(return_value=agent)),
+            pytest.raises(HTTPException),
+        ):
             await agent_memory_api.delete_memory_entry(
                 str(agent.id),
                 str(uuid.uuid4()),
@@ -329,9 +328,7 @@ class TestSearchScopeLabel:
         ]
         db = _ScriptedDB([_FakeResult(rows=rows)])
 
-        with patch.object(
-            pm, "embed_text", new=AsyncMock(return_value=[0.1, 0.2, 0.3])
-        ):
+        with patch.object(pm, "embed_text", new=AsyncMock(return_value=[0.1, 0.2, 0.3])):
             results = await pm.search_agent_memories(
                 db,
                 agent_id=agent_id,
@@ -405,9 +402,7 @@ class TestConsolidationScoping:
 
         # One merged entry persisted per scope, each with its own scope.
         assert persist_mock.await_count == 2
-        persisted_scopes = [
-            call.kwargs["user_id"] for call in persist_mock.await_args_list
-        ]
+        persisted_scopes = [call.kwargs["user_id"] for call in persist_mock.await_args_list]
         assert persisted_scopes == [None, str(user_b)]
 
         # Each LLM merge prompt must contain ONLY facts from one scope.
@@ -588,9 +583,7 @@ class TestConsolidationCutAtMaxTokens:
 
     async def test_a_cut_merge_is_retried_and_the_complete_one_lands(self):
         complete = "- agent fact 0\n- agent fact 1\n- agent fact 2"
-        llm = _StopReasonLLM(
-            ("- agent fact 0\n- agent fa", "max_tokens"), (complete, "end_turn")
-        )
+        llm = _StopReasonLLM(("- agent fact 0\n- agent fa", "max_tokens"), (complete, "end_turn"))
 
         merged, db, persist_mock = await self._consolidate(llm)
 

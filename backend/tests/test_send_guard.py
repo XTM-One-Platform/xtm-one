@@ -188,9 +188,7 @@ def _recording_sender(*, fail: bool = False) -> tuple[CompositeToolExecutor, lis
 async def _run(composite, rounds):
     messages: list[ChatMessage] = [ChatMessage(role="user", content="go")]
     llm = _ScriptedLLM([*[_tool_call_response(*r) for r in rounds], ChatResponse(content="Done.", model="stub")])
-    await al.run_agent_loop(
-        llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=6
-    )
+    await al.run_agent_loop(llm=llm, messages=messages, tools=composite.all_tools, executor=composite, max_iterations=6)
     return messages
 
 

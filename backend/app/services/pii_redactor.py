@@ -115,16 +115,12 @@ _RULES: list[_Rule] = [
     # ── JSON Web Tokens (three base64url segments) ─────────────────────────
     _Rule(
         "JWT_TOKEN",
-        re.compile(
-            r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\b"
-        ),
+        re.compile(r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\b"),
     ),
     # ── AWS access key IDs ─────────────────────────────────────────────────
     _Rule(
         "AWS_KEY",
-        re.compile(
-            r"\b(?:AKIA|ASIA|AROA|AIDA|AIPA|ANPA|ANVA|APKA)[0-9A-Z]{16}\b"
-        ),
+        re.compile(r"\b(?:AKIA|ASIA|AROA|AIDA|AIPA|ANPA|ANVA|APKA)[0-9A-Z]{16}\b"),
     ),
     # ── US Social Security Numbers ─────────────────────────────────────────
     _Rule(
@@ -226,9 +222,7 @@ _RULES: list[_Rule] = [
     # ── US phone numbers (require at least one separator to reduce FP) ─────
     _Rule(
         "PHONE",
-        re.compile(
-            r"\b(?:\+?1[-.\s])?\(?[2-9]\d{2}\)?[-.\s]\d{3}[-.\s]\d{4}\b"
-        ),
+        re.compile(r"\b(?:\+?1[-.\s])?\(?[2-9]\d{2}\)?[-.\s]\d{3}[-.\s]\d{4}\b"),
     ),
 ]
 

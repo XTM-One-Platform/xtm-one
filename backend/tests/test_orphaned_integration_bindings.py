@@ -141,7 +141,5 @@ def test_prompt_note_names_the_reason_and_escapes_the_provider():
 
 
 def test_chat_prompt_note_carries_the_orphan_note():
-    note = ic.format_unshared_oauth_prompt_note(
-        [{"provider": "hibob", "reason": ic.OWNER_LOST_ACCESS_REASON}]
-    )
+    note = ic.format_unshared_oauth_prompt_note([{"provider": "hibob", "reason": ic.OWNER_LOST_ACCESS_REASON}])
     assert "owner no longer has access" in note

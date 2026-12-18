@@ -179,18 +179,14 @@ def test_only_an_explicit_true_shares_the_account(payload, sharing_changed, ackn
     """An omitted choice keeps the baseline meaning."""
     row = SimpleNamespace(oauth_share_acknowledged=acknowledged)
     assert (
-        _requested_credential_share(
-            UpdateIntegrationRequest(**payload), row, sharing_changed=sharing_changed
-        )
+        _requested_credential_share(UpdateIntegrationRequest(**payload), row, sharing_changed=sharing_changed)
         is expected
     )
 
 
 def test_without_implicit_consent_an_edit_that_makes_no_choice_changes_nothing():
     row = _row(shared_group_ids=["g"])
-    apply_oauth_share_consent(
-        row, share_credentials=None, sharing_changed=False, implicit_consent=False
-    )
+    apply_oauth_share_consent(row, share_credentials=None, sharing_changed=False, implicit_consent=False)
     assert row.oauth_share_acknowledged is False
     assert row.access_token_enc == "enc-token"
 
@@ -215,9 +211,7 @@ def _slack(share: str, *, share_credentials: bool | None = None) -> Integration:
     fields = {"user_id": OWNER_ID, "shared_user_ids": None, "access_restricted": False}
     fields.update(_SHARES[share])
     integration = make_integration(**fields)
-    apply_oauth_share_consent(
-        integration, share_credentials=share_credentials, sharing_changed=True
-    )
+    apply_oauth_share_consent(integration, share_credentials=share_credentials, sharing_changed=True)
     return integration
 
 
@@ -231,9 +225,7 @@ def _slack(share: str, *, share_credentials: bool | None = None) -> Integration:
         pytest.param("company_managed", _OUTSIDER, True, id="company_managed_anyone"),
     ],
 )
-async def test_the_people_it_is_shared_with_use_the_token_and_nobody_else(
-    _memberships, share, acting, resolved
-):
+async def test_the_people_it_is_shared_with_use_the_token_and_nobody_else(_memberships, share, acting, resolved):
     integration = _slack(share)
     refused: list[dict] = []
 
@@ -342,9 +334,7 @@ async def _member_run(integration: Integration) -> dict:
     return context
 
 
-async def test_a_group_share_made_through_the_api_lets_the_group_use_the_token(
-    monkeypatch, _slack_probe
-):
+async def test_a_group_share_made_through_the_api_lets_the_group_use_the_token(monkeypatch, _slack_probe):
     """A bound credential is used as bound, shared or not; the share is
     what lets the group's own chat turns and selections use the token."""
     owner = SimpleNamespace(
@@ -364,9 +354,7 @@ async def test_a_group_share_made_through_the_api_lets_the_group_use_the_token(
     assert not oauth_credentials_usable(integration, _MEMBER)
 
     app = _build_app(rest_db, owner, monkeypatch, group_ids=[])
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.put(
             f"/api/v1/integrations/{integration.id}",
             json={
@@ -403,9 +391,7 @@ async def test_the_builder_creates_a_company_managed_oauth_integration_that_shar
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
-    _, executor = builtin_tools_module.build_agent_builder_tool(
-        SimpleNamespace(), str(uuid.uuid4())
-    )
+    _, executor = builtin_tools_module.build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(
         executor,
         "create_integration",
@@ -449,9 +435,7 @@ async def test_a_builder_edit_never_removes_a_shared_token(monkeypatch, token, a
     monkeypatch.setattr(database, "async_session", _session_factory(created))
 
     _, executor = builtin_tools_module.build_agent_builder_tool(SimpleNamespace(), str(caller))
-    result = await _call(
-        executor, "update_integration", integration_id=str(integration.id), name="Acme (renamed)"
-    )
+    result = await _call(executor, "update_integration", integration_id=str(integration.id), name="Acme (renamed)")
 
     assert not result.is_error, result.content
     assert integration.name == "Acme (renamed)"

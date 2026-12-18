@@ -81,9 +81,7 @@ def check_variant(change_type: str, base: str, text: str, summary: str) -> Varia
     missing = placeholders(base) - placeholders(candidate)
     added = placeholders(candidate) - placeholders(base)
     if missing or added:
-        raise VariantError(
-            "The variant must keep the template placeholders of the current text, no more and no fewer."
-        )
+        raise VariantError("The variant must keep the template placeholders of the current text, no more and no fewer.")
     clean_summary = (summary or "").strip()
     if not clean_summary:
         raise VariantError("summary must say what the variant changes and which evidence calls for it.")

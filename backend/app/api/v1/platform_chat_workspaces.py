@@ -183,9 +183,7 @@ async def delete_platform_chat_workspace(
     Refused for the default workspace and while it holds work items, as on the
     Workspaces page.
     """
-    await workspaces_api.delete_workspace(
-        workspace_id=workspace_id, request=request, user=user, db=db, _gate=None
-    )
+    await workspaces_api.delete_workspace(workspace_id=workspace_id, request=request, user=user, db=db, _gate=None)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -234,9 +232,7 @@ async def update_platform_chat_session(
         return PlatformChatSessionUpdated(
             conversation_id=str(owned.id), title=owned.title, workspace_id=current_workspace
         )
-    updated = await chat_api.update_conversation(
-        conversation_id=conversation_id, body=body, user=user, db=db
-    )
+    updated = await chat_api.update_conversation(conversation_id=conversation_id, body=body, user=user, db=db)
     return PlatformChatSessionUpdated(
         conversation_id=updated.id, title=updated.title, workspace_id=updated.workspace_id
     )

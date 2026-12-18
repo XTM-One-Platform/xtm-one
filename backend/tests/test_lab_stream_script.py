@@ -528,9 +528,16 @@ def test_the_fleet_calls_reach_the_card_answers():
 
 def _call_ns() -> dict:
     return _lab_namespace(
-        "parse_lab_script", "parse_lab_call", "called_tool_answer", "fleet_call_chunks", "last_role",
-        "LAB_CALL_RESULT_MAX_CHARS", "LAB_SCRIPT_MAX_HOLD_SECONDS", "LAB_WAIT_DEFAULT_SECONDS",
-        "LAB_WAIT_MAX_SECONDS", "LAB_CHAT_SCRIPTS",
+        "parse_lab_script",
+        "parse_lab_call",
+        "called_tool_answer",
+        "fleet_call_chunks",
+        "last_role",
+        "LAB_CALL_RESULT_MAX_CHARS",
+        "LAB_SCRIPT_MAX_HOLD_SECONDS",
+        "LAB_WAIT_DEFAULT_SECONDS",
+        "LAB_WAIT_MAX_SECONDS",
+        "LAB_CHAT_SCRIPTS",
     )
 
 
@@ -538,7 +545,9 @@ def test_the_call_script_reads_a_tool_name_and_json_arguments():
     parse = _call_ns()["parse_lab_script"]
     assert parse("lab:call create_opencti_note") == {"script": "call", "tool": "create_opencti_note", "arguments": {}}
     assert parse('LAB:call create_opencti_note {"content": "a b", "n": 1}') == {
-        "script": "call", "tool": "create_opencti_note", "arguments": {"content": "a b", "n": 1},
+        "script": "call",
+        "tool": "create_opencti_note",
+        "arguments": {"content": "a b", "n": 1},
     }
     # Nothing is called on a missing name, a name that is not one, or arguments that are not an object.
     for text in ("lab:call", "lab:call {}", "lab:call note [1]", "lab:call note {broken"):
@@ -562,7 +571,10 @@ def test_the_call_is_streamed_by_name_then_its_result_is_quoted():
     }
     # The next model call of the turn ends on the tool's result: it is answered, never called again.
     assert ns["last_role"](after) == "tool"
-    assert ns["called_tool_answer"](after) == "Lab script: the tool answered: Refused: the OpenCTI integration is read-only."
+    assert (
+        ns["called_tool_answer"](after)
+        == "Lab script: the tool answered: Refused: the OpenCTI integration is read-only."
+    )
     long = {"messages": [{"role": "tool", "content": [{"type": "text", "text": "x" * 5000}]}]}
     assert ns["called_tool_answer"](long).endswith("x" * 10 + " [cut]")
     assert ns["called_tool_answer"]({"messages": []}) == "Lab script: no tool result reached this call."
@@ -597,7 +609,7 @@ def test_an_unstreamed_call_with_tools_runs_the_call_script_alone():
         "arguments": {},
     }
     # An assignment run's rendered prompt: the trigger block follows the script line (#11304).
-    rendered = "lab:call list_work_items {}\n\n--- Trigger Information ---\nTrigger Context:\n{\n  \"type\": \"manual\"\n}"
+    rendered = 'lab:call list_work_items {}\n\n--- Trigger Information ---\nTrigger Context:\n{\n  "type": "manual"\n}'
     assert ns["unstreamed_script"](request(rendered, tools=tools)) == {
         "script": "call",
         "tool": "list_work_items",

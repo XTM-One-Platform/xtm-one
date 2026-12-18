@@ -36,9 +36,7 @@ class FileAttachment(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Who uploaded the file (NULL for system/assignment uploads)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -107,9 +105,7 @@ class FileAttachment(Base):
 
     # File metadata
     filename: Mapped[str] = mapped_column(String(500), nullable=False)
-    content_type: Mapped[str] = mapped_column(
-        String(200), nullable=False, default="application/octet-stream"
-    )
+    content_type: Mapped[str] = mapped_column(String(200), nullable=False, default="application/octet-stream")
     size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
     # S3 storage key (bucket-relative object name)
@@ -141,9 +137,7 @@ class FileAttachment(Base):
     # ``app.models.template_container.TEMPLATE_ASSET_SOURCE``)
     source: Mapped[str] = mapped_column(String(50), nullable=False, default="chat")
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
 
     # Last time a person or an agent used the file (download, preview,
     # ``read_file_content``, an attach). NULL reads as ``created_at``: the file

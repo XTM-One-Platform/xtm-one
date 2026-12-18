@@ -31,10 +31,7 @@ import pathlib
 import pytest
 
 REVISION = (
-    pathlib.Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "o1crq2opencrq1_rename_opengrc_to_opencrq.py"
+    pathlib.Path(__file__).resolve().parents[1] / "alembic" / "versions" / "o1crq2opencrq1_rename_opengrc_to_opencrq.py"
 )
 
 
@@ -148,8 +145,7 @@ class TestEveryToolNameColumnIsCovered:
 class TestTheConflictPathCannotLoseData:
     def test_it_refuses_rather_than_skipping(self, source):
         assert "raise RuntimeError(" in source, (
-            "a skipped rename leaves the pre-rename row for the seeder to "
-            "delete, cascading to its assignments"
+            "a skipped rename leaves the pre-rename row for the seeder to delete, cascading to its assignments"
         )
 
     def test_the_refusal_names_the_row_and_the_remedy(self, source):
@@ -163,9 +159,7 @@ class TestTheConflictPathCannotLoseData:
         # same as "referenced by nothing" (see the seeder-owned test below).
         assert "_row_has_dependents(" in source
 
-    def test_dependents_are_read_from_the_catalog_not_a_hand_written_list(
-        self, source
-    ):
+    def test_dependents_are_read_from_the_catalog_not_a_hand_written_list(self, source):
         """``agents`` is the target of ~20 foreign keys across the schema.
 
         Enumerating them by hand is how the previous three rounds of this
@@ -194,9 +188,7 @@ class TestTheConflictPathCannotLoseData:
         """
         assert '("intent_bindings", "agent_id"): "is_builtin"' in source
 
-    def test_the_seeder_exclusion_is_narrowed_to_the_seeders_own_rows(
-        self, source
-    ):
+    def test_the_seeder_exclusion_is_narrowed_to_the_seeders_own_rows(self, source):
         # Ignoring the whole table would let an operator-added binding be
         # cascaded away; only rows the seeder marked are excluded. A NULL
         # marker must count as history: a bare ``NOT`` would drop it.

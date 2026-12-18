@@ -136,9 +136,7 @@ class TriggerIntegrationVisibility:
             self._viewers[user_id] = viewer
         return viewer
 
-    async def visible_ids(
-        self, db: AsyncSession, acting_user_id: Any, integration_ids: Iterable[Any]
-    ) -> set[str]:
+    async def visible_ids(self, db: AsyncSession, acting_user_id: Any, integration_ids: Iterable[Any]) -> set[str]:
         """The canonical ids among *integration_ids* the acting user can see.
 
         An id naming no integration is not visible. With no acting user, only
@@ -157,9 +155,7 @@ class TriggerIntegrationVisibility:
             result = await db.execute(
                 select(Integration).where(
                     Integration.id.in_([uuid.UUID(i) for i in unknown]),
-                    user_visible_filter(
-                        Integration, acting, viewer.group_ids, is_admin=viewer.is_admin
-                    ),
+                    user_visible_filter(Integration, acting, viewer.group_ids, is_admin=viewer.is_admin),
                 )
             )
             seen = {str(row.id) for row in result.scalars().all()}
@@ -244,9 +240,7 @@ class TriggerVisibilityReport:
     unseen: list[tuple[Any, str]]
 
 
-async def _report(
-    db: AsyncSession, targets: list[tuple[Any, str, uuid.UUID, str]]
-) -> TriggerVisibilityReport:
+async def _report(db: AsyncSession, targets: list[tuple[Any, str, uuid.UUID, str]]) -> TriggerVisibilityReport:
     """*targets* are ``(id, name, acting, integration)``; a target whose
     integration no longer exists is not counted."""
     existing = await _existing_ids(db, (integration for *_rest, integration in targets))
@@ -255,10 +249,7 @@ async def _report(
         if integration in existing:
             by_user.setdefault(acting, set()).add(integration)
     visibility = TriggerIntegrationVisibility()
-    visible = {
-        acting: await visibility.visible_ids(db, acting, ids)
-        for acting, ids in by_user.items()
-    }
+    visible = {acting: await visibility.visible_ids(db, acting, ids) for acting, ids in by_user.items()}
     checked = {target_id for target_id, _name, _acting, integration in targets if integration in existing}
     unseen = dict.fromkeys(
         (target_id, name)
@@ -275,13 +266,17 @@ async def assignment_trigger_visibility(db: AsyncSession) -> TriggerVisibilityRe
     """The enabled integration-event assignments, and those whose acting user
     cannot see the integration their trigger reads."""
     assignments = (
-        await db.execute(
-            select(Assignment).where(
-                Assignment.trigger_type == "integration_event",
-                Assignment.enabled.is_(True),
+        (
+            await db.execute(
+                select(Assignment).where(
+                    Assignment.trigger_type == "integration_event",
+                    Assignment.enabled.is_(True),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     agent_ids = {wf.agent_id for wf in assignments if wf.agent_id}
     agents: dict[Any, Agent] = {}
     if agent_ids:
@@ -306,9 +301,7 @@ async def flow_trigger_visibility(db: AsyncSession) -> TriggerVisibilityReport:
     from app.models.flow import FLOW_STATUS_ACTIVE, Flow
     from app.services.flow_runner import find_trigger_nodes
 
-    flows = (
-        await db.execute(select(Flow).where(Flow.status == FLOW_STATUS_ACTIVE))
-    ).scalars().all()
+    flows = (await db.execute(select(Flow).where(Flow.status == FLOW_STATUS_ACTIVE))).scalars().all()
     targets: list[tuple[Any, str, uuid.UUID, str]] = []
     for flow in flows:
         owner = normalize_acting_user_id(flow.user_id)

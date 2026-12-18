@@ -10,7 +10,8 @@ Provides rate-limiting for:
 Quota resolution order: user > group (most permissive) > global > Filigran license.
 When in XTM One mode, the Filigran license quotas act as the platform-level
 fallback for agentic executions.  If no Filigran license is present but an EE
-platform is registered, a hardcoded daily quota applies.
+platform is registered, the included allowance applies (``included_agentic_ceilings``:
+no daily or monthly ceiling, 3,000 a year).
 
 Usage counters are held in Redis for fast check/increment and periodically
 flushed to the ``quota_usage`` PostgreSQL table for durability, the
@@ -239,12 +240,8 @@ QUOTA_EXCEEDED_MESSAGE = (
 # platform key. There is no "your quota" to speak of and no administrator the
 # reader can reach, so they say the service is at capacity or unavailable -
 # never the quota, the licence or the store behind it.
-ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE = (
-    "This service is at capacity right now. Please try again later."
-)
-ACCOUNTLESS_QUOTA_UNAVAILABLE_MESSAGE = (
-    "This service is temporarily unavailable. Please try again later."
-)
+ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE = "This service is at capacity right now. Please try again later."
+ACCOUNTLESS_QUOTA_UNAVAILABLE_MESSAGE = "This service is temporarily unavailable. Please try again later."
 
 
 def quota_fail_closed() -> bool:
@@ -408,10 +405,7 @@ class QuotaExceededError(Exception):
 
 #: What an admin reads when a quota reset or a support-code recharge could not
 #: take the flush lock in time (:class:`QuotaClearBusyError`).
-QUOTA_CLEAR_BUSY_MESSAGE = (
-    "Quota usage is being saved right now, so nothing was changed. Try again "
-    "in a few seconds."
-)
+QUOTA_CLEAR_BUSY_MESSAGE = "Quota usage is being saved right now, so nothing was changed. Try again in a few seconds."
 
 
 class QuotaClearBusyError(Exception):
@@ -613,9 +607,7 @@ async def _advance_refund_epoch(redis: Redis, scope: str | uuid.UUID) -> int | N
             )
         )
     except Exception:
-        logger.warning(
-            "Could not advance the credit-back epoch of %s", scope, exc_info=True
-        )
+        logger.warning("Could not advance the credit-back epoch of %s", scope, exc_info=True)
         return None
 
 
@@ -801,7 +793,9 @@ async def _record_refund_cause(
         )
     except Exception:
         logger.debug(
-            "Could not tally credit-back cause %s for %s", cause, usage_type,
+            "Could not tally credit-back cause %s for %s",
+            cause,
+            usage_type,
             exc_info=True,
         )
 
@@ -825,9 +819,7 @@ async def _delete_in_batches(redis: Redis, keys: AsyncIterable[str]) -> int:
     return removed
 
 
-async def clear_refund_causes(
-    redis: Redis, usage_type: str, below_global_epoch: int | None = None
-) -> int:
+async def clear_refund_causes(redis: Redis, usage_type: str, below_global_epoch: int | None = None) -> int:
     """Drop every window's cause breakdown for one credit-back kind.
 
     With *below_global_epoch* (the platform epoch the recharge just advanced
@@ -847,9 +839,7 @@ async def clear_refund_causes(
     """
 
     async def _cleared():
-        async for raw in redis.scan_iter(
-            match=f"{_REFUND_CAUSE_PREFIX}{usage_type}:*", count=500
-        ):
+        async for raw in redis.scan_iter(match=f"{_REFUND_CAUSE_PREFIX}{usage_type}:*", count=500):
             key = raw if isinstance(raw, str) else raw.decode()
             if (
                 below_global_epoch is None
@@ -898,15 +888,9 @@ async def forget_user_refund_causes(
     """
 
     async def _forgotten():
-        async for raw in redis.scan_iter(
-            match=f"{_REFUND_CAUSE_PREFIX}*:{user_id}*", count=500
-        ):
+        async for raw in redis.scan_iter(match=f"{_REFUND_CAUSE_PREFIX}*:{user_id}*", count=500):
             key = raw if isinstance(raw, str) else raw.decode()
-            if (
-                below_user_epoch is None
-                or (epochs := _cause_key_epochs(key)) is None
-                or epochs[1] < below_user_epoch
-            ):
+            if below_user_epoch is None or (epochs := _cause_key_epochs(key)) is None or epochs[1] < below_user_epoch:
                 yield key
         for usage_type, window_key in sorted(set(credited_windows)):
             yield _refund_cause_key(usage_type, window_key)
@@ -946,9 +930,7 @@ async def read_refund_causes(
     raws: list = []
     try:
         redis = await redis_client()
-        epoch_keys = [_refund_epoch_key(_GLOBAL_REFUND_EPOCH)] + [
-            _refund_epoch_key(user) for user in users
-        ]
+        epoch_keys = [_refund_epoch_key(_GLOBAL_REFUND_EPOCH)] + [_refund_epoch_key(user) for user in users]
         epochs: list[int] = []
         for start in range(0, len(epoch_keys), _CAUSE_KEY_BATCH):
             pipe = redis.pipeline(transaction=False)
@@ -972,7 +954,8 @@ async def read_refund_causes(
             raws.extend(await pipe.execute())
     except Exception:
         logger.warning(
-            "Could not read the credit-back cause breakdown for %s", usage_type,
+            "Could not read the credit-back cause breakdown for %s",
+            usage_type,
             exc_info=True,
         )
         return {}
@@ -997,9 +980,7 @@ async def _redeem_receipt(redis: Redis, token: str) -> tuple[int, str | None]:
     call took it, ``(RECEIPT_ALREADY_REDEEMED, None)`` or
     ``(RECEIPT_ABSENT, None)`` otherwise. The token is closed afterwards in
     every case (``_REDEEM_RECEIPT_LUA``)."""
-    reply = await redis.eval(
-        _REDEEM_RECEIPT_LUA, 1, _receipt_key(token), _RECEIPT_REDEEMED, _RECEIPT_TTL
-    )
+    reply = await redis.eval(_REDEEM_RECEIPT_LUA, 1, _receipt_key(token), _RECEIPT_REDEEMED, _RECEIPT_TTL)
     state = int(reply[0])
     if state != RECEIPT_TAKEN:
         return state, None
@@ -1090,14 +1071,10 @@ def normalize_quota_config(cfg: dict | None, *, for_write: bool = False) -> dict
         return cfg
     normalized: dict = {}
     for quota_type, type_cfg in cfg.items():
-        if isinstance(type_cfg, dict) and (
-            for_write or "platform_limit" in type_cfg or UNLIMITED_KEY in type_cfg
-        ):
+        if isinstance(type_cfg, dict) and (for_write or "platform_limit" in type_cfg or UNLIMITED_KEY in type_cfg):
             type_cfg = {k: v for k, v in type_cfg.items() if k != UNLIMITED_KEY}
             if "platform_limit" in type_cfg:
-                type_cfg["platform_limit"] = ceiling_or_none(
-                    type_cfg.get("platform_limit")
-                )
+                type_cfg["platform_limit"] = ceiling_or_none(type_cfg.get("platform_limit"))
             if for_write:
                 type_cfg[RULES_VERSION_KEY] = RULES_VERSION
         normalized[quota_type] = type_cfg
@@ -1167,9 +1144,7 @@ def normalize_override_for_write(cfg: dict | None) -> dict | None:
         if type_cfg.get(UNLIMITED_KEY) is True:
             # Unlimited means no limit at all: per-model caps would still be
             # enforced under it.
-            kept = {
-                k: v for k, v in _unlimited_type_config(type_cfg).items() if k != "per_model"
-            }
+            kept = {k: v for k, v in _unlimited_type_config(type_cfg).items() if k != "per_model"}
         elif _type_config_has_limit(type_cfg):
             kept = {k: v for k, v in type_cfg.items() if k != UNLIMITED_KEY}
         elif UNLIMITED_KEY in type_cfg:
@@ -1282,8 +1257,8 @@ async def _resolve_xtm_agentic_config(db: AsyncSession) -> dict | None:
         get_platform_settings as _load_ps,
     )
     from app.enterprise.licensing import (
-        DEFAULT_AGENTIC_DAILY_QUOTA,
         get_xtm_license_info,
+        included_agentic_ceilings,
     )
     from app.enterprise.xtm_ca import XTM_CA_PEM
     from app.models.platform_registration import PlatformRegistration
@@ -1320,11 +1295,13 @@ async def _resolve_xtm_agentic_config(db: AsyncSession) -> dict | None:
         )
     )
     if result.first() is not None:
-        return {
-            "default": DEFAULT_AGENTIC_DAILY_QUOTA,
-            "period": "daily",
-            "global": True,
-        }
+        # The included allowance: its tightest capped period (yearly only since
+        # the pricing policy of 18 Dec 2026), as for a license above.
+        included = included_agentic_ceilings()
+        for period in ("daily", "monthly", "yearly"):
+            if period in included:
+                return {"default": included[period], "period": period, "global": True}
+        return None
 
     return None
 
@@ -1342,10 +1319,8 @@ async def get_xtm_agentic_ceilings(db: AsyncSession) -> dict[str, int] | None:
         get_platform_settings as _load_ps,
     )
     from app.enterprise.licensing import (
-        DEFAULT_AGENTIC_DAILY_QUOTA,
-        DEFAULT_AGENTIC_MONTHLY_QUOTA,
-        DEFAULT_AGENTIC_YEARLY_QUOTA,
         get_xtm_license_info,
+        included_agentic_ceilings,
     )
     from app.enterprise.xtm_ca import XTM_CA_PEM
     from app.models.platform_registration import PlatformRegistration
@@ -1375,11 +1350,7 @@ async def get_xtm_agentic_ceilings(db: AsyncSession) -> dict[str, int] | None:
         )
     )
     if result.first() is not None:
-        return {
-            "daily": DEFAULT_AGENTIC_DAILY_QUOTA,
-            "monthly": DEFAULT_AGENTIC_MONTHLY_QUOTA,
-            "yearly": DEFAULT_AGENTIC_YEARLY_QUOTA,
-        }
+        return included_agentic_ceilings() or None
 
     return None
 
@@ -1468,9 +1439,7 @@ async def _resolve_quota_config_uncached(db: AsyncSession, user_id: uuid.UUID) -
         xtm_agentic = await _resolve_xtm_agentic_config(db)
         if xtm_agentic:
             existing = resolved.get("agentic")
-            if not existing or _license_ceiling_is_tighter(
-                existing, xtm_agentic.get("default") or 0
-            ):
+            if not existing or _license_ceiling_is_tighter(existing, xtm_agentic.get("default") or 0):
                 resolved["agentic"] = xtm_agentic
 
     return resolved
@@ -1522,7 +1491,7 @@ async def resolve_full_quota_info(
     agentic ceiling as the effective fallback when no per-user, group
     or PlatformSettings quota is configured — otherwise the per-user
     quota overview would report "unlimited usage" for an account that
-    is actually capped at the platform-wide ``30/100/300`` defaults
+    is actually capped at the included allowance (3,000 a year)
     (or whatever the Filigran license carries). The reported source for
     that case is still ``"global"`` so the badge already shipped on
     the user detail page ("Platform default") stays accurate.
@@ -1562,9 +1531,7 @@ async def resolve_full_quota_info(
                 # in when no admin-configured quota exists. Strip the
                 # internal ``"global": True`` flag — that's a marker for
                 # the enforcement path only.
-                resolved[qt] = {
-                    k: v for k, v in xtm_agentic_cfg.items() if k != "global"
-                }
+                resolved[qt] = {k: v for k, v in xtm_agentic_cfg.items() if k != "global"}
                 sources[qt] = "global"
             else:
                 sources[qt] = "none"
@@ -1583,12 +1550,8 @@ async def resolve_full_quota_info(
     # Report the source as ``"global"`` so the UI labels it platform-wide.
     if settings.is_xtm_one and xtm_agentic_cfg:
         existing = resolved.get("agentic")
-        if existing is not None and _license_ceiling_is_tighter(
-            existing, xtm_agentic_cfg.get("default") or 0
-        ):
-            resolved["agentic"] = {
-                k: v for k, v in xtm_agentic_cfg.items() if k != "global"
-            }
+        if existing is not None and _license_ceiling_is_tighter(existing, xtm_agentic_cfg.get("default") or 0):
+            resolved["agentic"] = {k: v for k, v in xtm_agentic_cfg.items() if k != "global"}
             sources["agentic"] = "global"
 
     return resolved, sources
@@ -1624,9 +1587,7 @@ async def _get_user_count(
     period_key: str,
 ) -> int:
     """Current-period per-user counter (the ``_all`` agent key)."""
-    return await _get_count(
-        redis, _usage_key(user_id, usage_type, model, period_key)
-    )
+    return await _get_count(redis, _usage_key(user_id, usage_type, model, period_key))
 
 
 # How long reading a platform-wide counter's saved mark waits for a write of the
@@ -1709,10 +1670,7 @@ async def _read_global_baseline(usage_type: str, period_key: str) -> int:
             )
         ).scalar():
             if loop.time() >= deadline:
-                raise TimeoutError(
-                    "A write of the platform-wide quota counters held its lock "
-                    "past the read-back wait"
-                )
+                raise TimeoutError("A write of the platform-wide quota counters held its lock past the read-back wait")
             await db.rollback()
             await asyncio.sleep(_RESET_FLUSH_LOCK_POLL_SECONDS)
         count = (
@@ -1886,13 +1844,9 @@ async def check_llm_proxy_quota(
     if model:
         model_limit = (config.get("per_model") or {}).get(model)
         if model_limit is not None:
-            current = await _get_user_count(
-                redis, user_id, "llm_proxy", model, period_key
-            )
+            current = await _get_user_count(redis, user_id, "llm_proxy", model, period_key)
             if current >= model_limit:
-                raise QuotaExceededError(
-                    "llm_proxy", model_limit, current, period, model=model
-                )
+                raise QuotaExceededError("llm_proxy", model_limit, current, period, model=model)
 
 
 async def _check_combined_agentic_limit(
@@ -1968,14 +1922,8 @@ async def check_agentic_quota(
                 sandbox_current = await _get_global_count(redis, "sandbox", xtm_period_key)
                 total = xtm_current + sandbox_current
                 if total >= xtm_limit:
-                    note = (
-                        f"{xtm_current} agentic + {sandbox_current} sandbox"
-                        if sandbox_current
-                        else None
-                    )
-                    raise QuotaExceededError(
-                        "agentic", xtm_limit, total, xtm_period, note=note
-                    )
+                    note = f"{xtm_current} agentic + {sandbox_current} sandbox" if sandbox_current else None
+                    raise QuotaExceededError("agentic", xtm_limit, total, xtm_period, note=note)
 
         if user_id is None:
             return
@@ -2126,15 +2074,13 @@ async def enforce_combined_sandbox_quota(user_id: uuid.UUID | None) -> None:
     except Exception as exc:
         if quota_fail_closed():
             logger.error(
-                "Combined agentic+sandbox quota check failed for user "
-                "%s — refusing dispatch (quotas fail closed)",
+                "Combined agentic+sandbox quota check failed for user %s — refusing dispatch (quotas fail closed)",
                 user_id,
                 exc_info=True,
             )
             raise QuotaCheckUnavailableError() from exc
         logger.error(
-            "Combined agentic+sandbox quota check failed for user %s — "
-            "dispatch proceeds unmetered for this check",
+            "Combined agentic+sandbox quota check failed for user %s — dispatch proceeds unmetered for this check",
             user_id,
             exc_info=True,
         )
@@ -2278,9 +2224,7 @@ async def increment_agentic_usage(
     the charge is given straight back. See ``_RECEIPT_PREFIX``.
     """
     redis = await redis_client()
-    period, extra_global_periods = await _resolve_agentic_periods(
-        redis, db, user_id, period
-    )
+    period, extra_global_periods = await _resolve_agentic_periods(redis, db, user_id, period)
     await _count_global(redis, "agentic", {period, *extra_global_periods})
     period_key = _current_period_key(period)
     if user_id is not None:
@@ -2316,27 +2260,21 @@ async def increment_agentic_usage(
                 _RECEIPT_REDEEMED,
             )
         except Exception:
-            logger.debug(
-                "Failed to write metering receipt %s", receipt_token, exc_info=True
-            )
+            logger.debug("Failed to write metering receipt %s", receipt_token, exc_info=True)
             return period_key
         if not int(written):
             # Its attempt was replaced before this charge landed: the
             # attempt that replaced it is charged for the work, so this one runs
             # uncharged.
             logger.info(
-                "Agentic charge for %s given back: the orchestration engine "
-                "replaced its attempt before it was charged",
+                "Agentic charge for %s given back: the orchestration engine replaced its attempt before it was charged",
                 receipt_token,
             )
             try:
-                await refund_agentic_usage(
-                    user_id, period=period, db=db, agent_id=agent_id
-                )
+                await refund_agentic_usage(user_id, period=period, db=db, agent_id=agent_id)
             except Exception:
                 logger.warning(
-                    "Could not give back the charge of replaced attempt %s - "
-                    "it stays charged",
+                    "Could not give back the charge of replaced attempt %s - it stays charged",
                     receipt_token,
                     exc_info=True,
                 )
@@ -2408,9 +2346,7 @@ async def increment_sandbox_usage(
             from app.core.database import async_session
 
             async with async_session() as own_db:
-                period, extra_global_periods = await _resolve_agentic_periods(
-                    redis, own_db, user_id, period
-                )
+                period, extra_global_periods = await _resolve_agentic_periods(redis, own_db, user_id, period)
         await _count_global(redis, "sandbox", {period, *extra_global_periods})
         if user_id is not None:
             key = _usage_key(user_id, "sandbox", None, _current_period_key(period))
@@ -2462,9 +2398,7 @@ async def _agentic_charge_keys(
     """The counters one :func:`increment_agentic_usage` added to, for its
     reversal: the user's (and the agent's) in the resolved period and the
     user's panel counters, when there is a user, then every global period."""
-    period, extra_global_periods = await _resolve_agentic_periods(
-        redis, db, user_id, period
-    )
+    period, extra_global_periods = await _resolve_agentic_periods(redis, db, user_id, period)
     period_key = _current_period_key(period)
     keys: list[str] = []
     if user_id is not None:
@@ -2550,16 +2484,11 @@ async def _load_pool_baseline(
 
     from app.models.quota import QuotaUsage
 
-    user_lock = (
-        "pg_try_advisory_xact_lock_shared(CAST(:ns AS integer), hashtext(:user))"
-    )
+    user_lock = "pg_try_advisory_xact_lock_shared(CAST(:ns AS integer), hashtext(:user))"
     params = {"ns": _POOL_CLEAR_LOCK_NS, "user": _pool_clear_scope(user_id)}
     if usage_type == _POOL_USAGE_TYPE:
         # A recharge clears every pool, never a free-credit tally.
-        lock_sql = (
-            "SELECT pg_try_advisory_xact_lock_shared("
-            f"CAST(:ns AS integer), hashtext(:platform)) AND {user_lock}"
-        )
+        lock_sql = f"SELECT pg_try_advisory_xact_lock_shared(CAST(:ns AS integer), hashtext(:platform)) AND {user_lock}"
         params["platform"] = _pool_clear_scope(_GLOBAL_REFUND_EPOCH)
     else:
         lock_sql = f"SELECT {user_lock}"
@@ -2618,9 +2547,7 @@ async def _claim_failure_pool_slot_and_refund(
     # looks like - so the durable high-water mark is folded in before any
     # claim is decided, and a wiped cache cannot refill the pool, not even for
     # two claims arriving together.
-    claimed, user_epoch, global_epoch = await _claim_pool_slot(
-        redis, pool_key, user_id, pool, None
-    )
+    claimed, user_epoch, global_epoch = await _claim_pool_slot(redis, pool_key, user_id, pool, None)
     if claimed < 0:
         baseline = await _load_pool_baseline(db, user_id, agent_id, window.key)
         if baseline is None:
@@ -2636,9 +2563,7 @@ async def _claim_failure_pool_slot_and_refund(
             )
             _report_refund_outcome(outcome_out, REFUND_OUTCOME_FAILED)
             return False
-        claimed, user_epoch, global_epoch = await _claim_pool_slot(
-            redis, pool_key, user_id, pool, baseline
-        )
+        claimed, user_epoch, global_epoch = await _claim_pool_slot(redis, pool_key, user_id, pool, baseline)
     if claimed > pool:
         logger.info(
             "Agent %s has exhausted its failure quota pool (%d per year, "
@@ -2667,8 +2592,7 @@ async def _claim_failure_pool_slot_and_refund(
         epoch_token=_cause_epoch_token(_POOL_USAGE_TYPE, user_epoch, global_epoch),
     )
     logger.info(
-        "Refunded agentic quota for a failed run of agent %s (user %s, "
-        "failure %d/%d of the pool window starting %s)%s",
+        "Refunded agentic quota for a failed run of agent %s (user %s, failure %d/%d of the pool window starting %s)%s",
         agent_id,
         user_id,
         claimed,
@@ -2810,8 +2734,7 @@ async def refund_agentic_usage_for_failure(
             )
     except Exception:
         logger.warning(
-            "Failure-pool refund failed for agent %s / user %s — the failed "
-            "run stays charged",
+            "Failure-pool refund failed for agent %s / user %s — the failed run stays charged",
             agent_id,
             user_id,
             exc_info=True,
@@ -2858,19 +2781,14 @@ async def refund_agentic_usage_for_provider_outage(
     try:
         redis = await redis_client()
         if db is None:
-            return await _apply_free_refund(
-                redis, user_id, agent_id, None, period, reason, cause
-            )
+            return await _apply_free_refund(redis, user_id, agent_id, None, period, reason, cause)
         from app.core.database import async_session
 
         async with async_session() as own_db:
-            return await _apply_free_refund(
-                redis, user_id, agent_id, own_db, period, reason, cause
-            )
+            return await _apply_free_refund(redis, user_id, agent_id, own_db, period, reason, cause)
     except Exception:
         logger.warning(
-            "Free (provider-outage) refund failed for agent %s / user %s — the "
-            "failed run keeps its action charged",
+            "Free (provider-outage) refund failed for agent %s / user %s — the failed run keeps its action charged",
             agent_id,
             user_id,
             exc_info=True,
@@ -2920,9 +2838,7 @@ async def _tally_free_credit(
     if tally < 0:
         # A counter Redis lost after its flush restarts from its durable row,
         # or the card's total stops counting while the cause tally does not.
-        baseline = await _load_pool_baseline(
-            db, user_id, agent_id, window.key, usage_type=_FREE_REFUND_USAGE_TYPE
-        )
+        baseline = await _load_pool_baseline(db, user_id, agent_id, window.key, usage_type=_FREE_REFUND_USAGE_TYPE)
         if baseline is None:
             # A reset of this user outlasted the wait, so the row it leaves is
             # unknown. The action is already credited back; the counter stays
@@ -2938,9 +2854,7 @@ async def _tally_free_credit(
                 f" ({reason})" if reason else "",
             )
             return True
-        tally, user_epoch = await _count_free_credit(
-            redis, free_key, user_id, baseline
-        )
+        tally, user_epoch = await _count_free_credit(redis, free_key, user_id, baseline)
     await _record_refund_cause(
         redis,
         _FREE_REFUND_USAGE_TYPE,
@@ -3070,16 +2984,14 @@ async def claim_own_receipt(receipt_token: str) -> bool:
         state, _ = await _redeem_receipt(redis, receipt_token)
     except Exception:
         logger.warning(
-            "Could not redeem metering receipt %s - the failed turn is not "
-            "credited back",
+            "Could not redeem metering receipt %s - the failed turn is not credited back",
             receipt_token,
             exc_info=True,
         )
         return False
     if state == RECEIPT_ALREADY_REDEEMED:
         logger.info(
-            "Failed turn of %s not credited back again: its charge was already "
-            "credited by the orchestration engine",
+            "Failed turn of %s not credited back again: its charge was already credited by the orchestration engine",
             receipt_token,
         )
         return False
@@ -3136,8 +3048,7 @@ async def credit_agentic_charge_once(
         )
     except Exception:
         logger.warning(
-            "Credit of charge %s failed before it applied - the charge stays "
-            "recorded for the next path",
+            "Credit of charge %s failed before it applied - the charge stays recorded for the next path",
             receipt_token,
             exc_info=True,
         )
@@ -3155,8 +3066,7 @@ async def credit_agentic_charge_once(
                 await _tally_free_credit(redis, user_id, agent_id, own_db, reason, cause)
     except Exception:
         logger.warning(
-            "Charge %s was credited back, but its free credit could not be "
-            "counted on the card",
+            "Charge %s was credited back, but its free credit could not be counted on the card",
             receipt_token,
             exc_info=True,
         )
@@ -3213,9 +3123,9 @@ async def get_user_quota_usage(
         # is folded in here as it is per user; the admin monitoring view keeps
         # the two apart.
         if qt == "agentic" and config and config.get("global"):
-            pool_count = await _get_global_count(
-                redis, "agentic", period_key
-            ) + await _get_global_count(redis, "sandbox", period_key)
+            pool_count = await _get_global_count(redis, "agentic", period_key) + await _get_global_count(
+                redis, "sandbox", period_key
+            )
             entries.append(
                 {
                     "usage_type": qt,
@@ -3242,9 +3152,7 @@ async def get_user_quota_usage(
         # Per-model counters (only for llm_proxy)
         if qt == "llm_proxy" and config and config.get("per_model"):
             for model_name in config["per_model"]:
-                model_count = await _get_user_count(
-                    redis, user_id, qt, model_name, period_key
-                )
+                model_count = await _get_user_count(redis, user_id, qt, model_name, period_key)
                 entries.append(
                     {
                         "usage_type": qt,
@@ -3257,9 +3165,7 @@ async def get_user_quota_usage(
     # Sandbox has no config/period of its own — it always shares agentic's
     # resolved period (spec FR-011/FR-017, revised), so the counter written
     # by increment_sandbox_usage is always found under agentic_period_key.
-    sandbox_count = await _get_user_count(
-        redis, user_id, "sandbox", None, agentic_period_key
-    )
+    sandbox_count = await _get_user_count(redis, user_id, "sandbox", None, agentic_period_key)
     entries.append(
         {
             "usage_type": "sandbox",
@@ -3626,17 +3532,13 @@ async def _open_clear_stash(redis: Redis, db: AsyncSession) -> str:
     """Register the stash of the clear running in *db*'s transaction."""
     from sqlalchemy import text as sa_text
 
-    xid = (
-        await db.execute(sa_text("SELECT CAST(pg_current_xact_id() AS text)"))
-    ).scalar()
+    xid = (await db.execute(sa_text("SELECT CAST(pg_current_xact_id() AS text)"))).scalar()
     token = uuid.uuid4().hex
     await redis.hset(_CLEAR_STASH_INDEX, token, str(xid))
     return token
 
 
-async def _stash_counters(
-    redis: Redis, token: str, keys: list[str], seeds: dict[str, int]
-) -> int:
+async def _stash_counters(redis: Redis, token: str, keys: list[str], seeds: dict[str, int]) -> int:
     """Move *keys* into the stash *token*; how many held a count."""
     if not keys:
         return 0
@@ -3666,14 +3568,10 @@ async def _restore_clear_stash(redis: Redis, token: str) -> int:
         # The script stored the counter's name as Redis holds it.
         batch.append(unprefixed_key(_as_text(field)))
         if len(batch) >= _CLEAR_STASH_BATCH:
-            restored += int(
-                await redis.eval(_RESTORE_STASHED_LUA, 1 + len(batch), stash, *batch)
-            )
+            restored += int(await redis.eval(_RESTORE_STASHED_LUA, 1 + len(batch), stash, *batch))
             batch.clear()
     if batch:
-        restored += int(
-            await redis.eval(_RESTORE_STASHED_LUA, 1 + len(batch), stash, *batch)
-        )
+        restored += int(await redis.eval(_RESTORE_STASHED_LUA, 1 + len(batch), stash, *batch))
     await _drop_clear_stash(redis, token)
     return restored
 
@@ -3694,9 +3592,7 @@ async def _settle_clear_stashes(redis: Redis, db: AsyncSession) -> None:
         try:
             status = None
             if xid.isdigit() and len(xid) <= 20:
-                status = (
-                    await db.execute(sa_text(_XACT_STATUS_SQL), {"xid": xid})
-                ).scalar()
+                status = (await db.execute(sa_text(_XACT_STATUS_SQL), {"xid": xid})).scalar()
             if status == "in progress":
                 continue
             if status == "committed":
@@ -3711,8 +3607,7 @@ async def _settle_clear_stashes(redis: Redis, db: AsyncSession) -> None:
                 )
         except Exception:
             logger.warning(
-                "Could not settle the quota clear stash %s; the next flush "
-                "tries again",
+                "Could not settle the quota clear stash %s; the next flush tries again",
                 token,
                 exc_info=True,
             )
@@ -3970,9 +3865,7 @@ async def flush_quota_usage() -> int:
                 # Redis counters are durable and get flushed by the holder.
                 got_lock = (
                     await db.execute(
-                        _sa_text(
-                            "SELECT pg_try_advisory_xact_lock(CAST(:k AS bigint))"
-                        ),
+                        _sa_text("SELECT pg_try_advisory_xact_lock(CAST(:k AS bigint))"),
                         {"k": _QUOTA_FLUSH_LOCK_KEY},
                     )
                 ).scalar()
@@ -3993,11 +3886,7 @@ async def flush_quota_usage() -> int:
                 # One pipelined read of the known keys - never the keyspace
                 # scan - so the lock does not wait on Redis. An increment that
                 # lands after it stays in Redis for the next cycle, as always.
-                rows = (
-                    await _read_usage_rows(redis, [row["key"] for row in candidates])
-                    if candidates
-                    else []
-                )
+                rows = await _read_usage_rows(redis, [row["key"] for row in candidates]) if candidates else []
                 if not rows:
                     return global_flushed
 
@@ -4071,9 +3960,7 @@ async def flush_quota_usage() -> int:
 
                 # Pre-fetch existing user IDs to avoid FK violations from stale Redis keys
                 all_uids = {row["user_id"] for row in rows}
-                valid_result = await db.execute(
-                    select(User.id).where(User.id.in_(list(all_uids)))
-                )
+                valid_result = await db.execute(select(User.id).where(User.id.in_(list(all_uids))))
                 valid_uids = {row[0] for row in valid_result.all()}
 
                 # Same guard for agent-attributed rows: a per-agent Redis key
@@ -4082,23 +3969,15 @@ async def flush_quota_usage() -> int:
                 # abort the whole flush transaction on every cycle.
                 from app.models.agent import Agent
 
-                all_agent_ids = {
-                    row["agent_id"] for row in rows if row["agent_id"] is not None
-                }
+                all_agent_ids = {row["agent_id"] for row in rows if row["agent_id"] is not None}
                 valid_agent_ids: set[uuid.UUID] = set()
                 if all_agent_ids:
-                    agent_result = await db.execute(
-                        select(Agent.id).where(Agent.id.in_(list(all_agent_ids)))
-                    )
+                    agent_result = await db.execute(select(Agent.id).where(Agent.id.in_(list(all_agent_ids))))
                     valid_agent_ids = {row[0] for row in agent_result.all()}
 
                 flushed = 0
                 for index, row in enumerate(rows):
-                    if (
-                        index
-                        and index % _FLUSH_YIELD_CHECK_ROWS == 0
-                        and await _clear_waiting(redis)
-                    ):
+                    if index and index % _FLUSH_YIELD_CHECK_ROWS == 0 and await _clear_waiting(redis):
                         raise _FlushYieldError
                     if row["user_id"] not in valid_uids:
                         logger.debug(
@@ -4106,10 +3985,7 @@ async def flush_quota_usage() -> int:
                             row["user_id"],
                         )
                         continue
-                    if (
-                        row["agent_id"] is not None
-                        and row["agent_id"] not in valid_agent_ids
-                    ):
+                    if row["agent_id"] is not None and row["agent_id"] not in valid_agent_ids:
                         logger.debug(
                             "Skipping stale quota key for agent %s (not in DB)",
                             row["agent_id"],
@@ -4117,9 +3993,7 @@ async def flush_quota_usage() -> int:
                         continue
 
                     model_filter = (
-                        QuotaUsage.model == row["model"]
-                        if row["model"] is not None
-                        else QuotaUsage.model.is_(None)
+                        QuotaUsage.model == row["model"] if row["model"] is not None else QuotaUsage.model.is_(None)
                     )
                     agent_filter = (
                         QuotaUsage.agent_id == row["agent_id"]
@@ -4204,9 +4078,7 @@ async def flush_quota_usage() -> int:
     # this point via ``break``, which fires only after ``last_exc`` has been
     # assigned, so in practice this is unreachable. It guarantees the function
     # can never ``raise None`` (a TypeError) if that invariant ever changes.
-    raise RuntimeError(
-        "flush_quota_usage exhausted all retry attempts without capturing an exception"
-    )
+    raise RuntimeError("flush_quota_usage exhausted all retry attempts without capturing an exception")
 
 
 # ---------------------------------------------------------------------------
@@ -4288,8 +4160,7 @@ async def _drop_committed_stash(redis: Redis, token: str) -> None:
         await _drop_clear_stash(redis, token)
     except Exception:
         logger.debug(
-            "Could not drop the committed quota clear stash %s; the next flush "
-            "drops it",
+            "Could not drop the committed quota clear stash %s; the next flush drops it",
             token,
             exc_info=True,
         )
@@ -4347,9 +4218,7 @@ async def reset_user_quota_usage(
                 delete(QuotaUsage)
                 .where(
                     QuotaUsage.user_id == user_id,
-                    QuotaUsage.usage_type.in_(
-                        [_POOL_USAGE_TYPE, _FREE_REFUND_USAGE_TYPE]
-                    ),
+                    QuotaUsage.usage_type.in_([_POOL_USAGE_TYPE, _FREE_REFUND_USAGE_TYPE]),
                 )
                 .returning(
                     QuotaUsage.usage_type,
@@ -4360,15 +4229,9 @@ async def reset_user_quota_usage(
             )
             for row in removed.all():
                 credited_windows.add((row.usage_type, row.period))
-                seeds[
-                    _usage_key(user_id, row.usage_type, None, row.period, row.agent_id)
-                ] = row.count
+                seeds[_usage_key(user_id, row.usage_type, None, row.period, row.agent_id)] = row.count
 
-        patterns = [
-            f"{_USAGE_PREFIX}{user_id}:{quota_type}:*"
-            if quota_type
-            else f"{_USAGE_PREFIX}{user_id}:*"
-        ]
+        patterns = [f"{_USAGE_PREFIX}{user_id}:{quota_type}:*" if quota_type else f"{_USAGE_PREFIX}{user_id}:*"]
         # Clear the agent failure pools too. A full reset (quota_type None)
         # sweeps them with everything else via the pattern above; an "agentic"
         # reset does not (``agentic:`` never matches ``agentic_failure_pool:``)
@@ -4507,11 +4370,7 @@ async def reset_platform_quota_usage(
     from app.models.quota import QuotaGlobalUsage
 
     slots = sorted(
-        {
-            (quota_type, period, _current_period_key(period))
-            for quota_type in quota_types
-            for period in periods
-        }
+        {(quota_type, period, _current_period_key(period)) for quota_type in quota_types for period in periods}
     )
     redis = await redis_client()
     if not await _wait_for_flush_lock(db, redis):
@@ -4539,10 +4398,7 @@ async def reset_platform_quota_usage(
 
         keys = [_global_usage_key(quota_type, key) for quota_type, _p, key in slots]
         live = {row["key"]: row["count"] for row in await _read_usage_rows(redis, keys)}
-        seeds = {
-            _global_usage_key(quota_type, key): saved.get((quota_type, key), 0)
-            for quota_type, _p, key in slots
-        }
+        seeds = {_global_usage_key(quota_type, key): saved.get((quota_type, key), 0) for quota_type, _p, key in slots}
         keys_cleared = await _stash_counters(redis, stash, keys, seeds)
         await db.commit()
     except Exception:
@@ -4564,8 +4420,7 @@ async def reset_platform_quota_usage(
             }
         )
     logger.info(
-        "Platform-wide quota counters reset: %d live counter(s) and %d saved "
-        "row(s) cleared (%s)",
+        "Platform-wide quota counters reset: %d live counter(s) and %d saved row(s) cleared (%s)",
         keys_cleared,
         len(saved),
         ", ".join(f"{c['quota_type']}/{c['period_key']}" for c in counters),
@@ -4633,8 +4488,7 @@ async def invalidate_membership_quota_cache(
 
 def _log_quota_cache_not_invalidated(exc: Exception) -> None:
     logger.warning(
-        "Quota config cache not invalidated (%s): the previous resolution "
-        "stays cached for up to %ds",
+        "Quota config cache not invalidated (%s): the previous resolution stays cached for up to %ds",
         format_exception_message(exc),
         _CONFIG_CACHE_TTL,
     )
@@ -4660,14 +4514,9 @@ async def _resolve_per_user_limits(
     if not valid_uuids:
         return {uid: platform_default for uid in uid_list}
 
-    user_result = await db.execute(
-        select(User.id, User.quota_config).where(
-            User.id.in_(list(valid_uuids.values()))
-        )
-    )
+    user_result = await db.execute(select(User.id, User.quota_config).where(User.id.in_(list(valid_uuids.values()))))
     user_cfgs: dict[str, dict | None] = {
-        str(row.id): read_override_config(row.quota_config)
-        for row in user_result.all()
+        str(row.id): read_override_config(row.quota_config) for row in user_result.all()
     }
 
     group_result = await db.execute(
@@ -4728,9 +4577,7 @@ async def get_platform_quota_monitoring(
 
     platform_cfg = await _load_global_quota_config(db) or {}
 
-    user_count_res = await db.execute(
-        select(sa_func.count()).select_from(User).where(User.is_active.is_(True))
-    )
+    user_count_res = await db.execute(select(sa_func.count()).select_from(User).where(User.is_active.is_(True)))
     total_users = user_count_res.scalar() or 0
 
     xtm_agentic_cfg = None
@@ -4782,9 +4629,7 @@ async def get_platform_quota_monitoring(
             .group_by(QuotaUsage.user_id)
         )
         db_result = await db.execute(db_query)
-        user_totals: dict[str, int] = {
-            str(row.user_id): row.total or 0 for row in db_result.all()
-        }
+        user_totals: dict[str, int] = {str(row.user_id): row.total or 0 for row in db_result.all()}
 
         # Supplement with Redis for any not-yet-flushed increments.
         # Per user: take MAX(db, redis) since the flush replaces DB with Redis.
@@ -4881,9 +4726,7 @@ async def get_platform_quota_monitoring(
             ("yearly", xtm_info.yearly_quota),
         ):
             limit_val = quota_val if quota_val > 0 else None
-            quotas_summary.append(
-                await _scan_period("agentic", period, limit_val, is_global=True)
-            )
+            quotas_summary.append(await _scan_period("agentic", period, limit_val, is_global=True))
     elif settings.is_xtm_one and xtm_agentic_cfg:
         from app.enterprise.licensing import (
             DEFAULT_AGENTIC_DAILY_QUOTA as _EE_DAILY,
@@ -4900,9 +4743,9 @@ async def get_platform_quota_monitoring(
             ("monthly", _EE_MONTHLY),
             ("yearly", _EE_YEARLY),
         ):
-            quotas_summary.append(
-                await _scan_period("agentic", period, quota_val, is_global=True)
-            )
+            # None is no ceiling for the period, as for a license period above.
+            limit_val = quota_val if quota_val else None
+            quotas_summary.append(await _scan_period("agentic", period, limit_val, is_global=True))
     else:
         for qt in ("agentic", "llm_proxy"):
             cfg = platform_cfg.get(qt) or {}
@@ -4926,9 +4769,7 @@ async def get_platform_quota_monitoring(
             limit_val = cfg.get("default")
             period = cfg.get("period", "monthly")
             is_global = bool(cfg.get("global"))
-            quotas_summary.append(
-                await _scan_period(qt, period, limit_val, is_global=is_global)
-            )
+            quotas_summary.append(await _scan_period(qt, period, limit_val, is_global=is_global))
 
     # Sandbox usage has no enforceable limit or configurable period of its
     # own (spec 002-sandbox-quota-usage-tracking FR-011/FR-014, revised —
@@ -4940,9 +4781,7 @@ async def get_platform_quota_monitoring(
     # agentic period to mirror here (XTM One mode scans agentic under up to
     # three periods — daily/monthly/yearly — simultaneously above), so it
     # keeps its own fixed monthly bucket rather than trying to track one.
-    quotas_summary.append(
-        await _scan_period("sandbox", "monthly", None, is_global=True)
-    )
+    quotas_summary.append(await _scan_period("sandbox", "monthly", None, is_global=True))
 
     period_lengths: set[int] = set()
     for qs in quotas_summary:
@@ -4968,9 +4807,7 @@ async def get_platform_quota_monitoring(
         .order_by(QuotaUsage.period.asc())
     )
     if period_lengths:
-        length_filters = [
-            sa_func.length(QuotaUsage.period) == pl for pl in period_lengths
-        ]
+        length_filters = [sa_func.length(QuotaUsage.period) == pl for pl in period_lengths]
         from sqlalchemy import or_ as sa_or
 
         history_query = history_query.where(sa_or(*length_filters))
@@ -5020,10 +4857,7 @@ async def get_platform_quota_monitoring(
             .order_by(sa_func.sum(QuotaUsage.count).desc())
             .limit(10)
         )
-        top_consumers[qt] = [
-            {"name": r.full_name, "email": r.email, "count": r.total or 0}
-            for r in tc_result.all()
-        ]
+        top_consumers[qt] = [{"name": r.full_name, "email": r.email, "count": r.total or 0} for r in tc_result.all()]
 
     all_flagged_uids: set[str] = set()
     for qs in quotas_summary:
@@ -5037,9 +4871,7 @@ async def get_platform_quota_monitoring(
         valid_uuids = [safe_uuid(u) for u in all_flagged_uids if safe_uuid(u)]
         if valid_uuids:
             detail_result = await db.execute(
-                select(User.id, User.full_name, User.email).where(
-                    User.id.in_(valid_uuids)
-                )
+                select(User.id, User.full_name, User.email).where(User.id.in_(valid_uuids))
             )
             for row in detail_result.all():
                 uid_details[str(row.id)] = {
@@ -5055,9 +4887,7 @@ async def get_platform_quota_monitoring(
             continue
         qt = qs["type"]
         entries: list[dict] = []
-        for uid, (count, user_limit) in sorted(
-            over_uids.items(), key=lambda x: -x[1][0]
-        ):
+        for uid, (count, user_limit) in sorted(over_uids.items(), key=lambda x: -x[1][0]):
             info = uid_details.get(uid, {})
             entries.append(
                 {
@@ -5068,9 +4898,7 @@ async def get_platform_quota_monitoring(
                     "status": "over",
                 }
             )
-        for uid, (count, user_limit) in sorted(
-            near_uids.items(), key=lambda x: -x[1][0]
-        ):
+        for uid, (count, user_limit) in sorted(near_uids.items(), key=lambda x: -x[1][0]):
             info = uid_details.get(uid, {})
             entries.append(
                 {

@@ -171,10 +171,7 @@ def _silent_swallows(path: Path) -> list[int]:
         body = [stmt for stmt in node.body if not isinstance(stmt, ast.Pass)]
         # A handler whose body is nothing but ``pass`` (docstring-only
         # bodies count as silent too).
-        if not body or all(
-            isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant)
-            for stmt in body
-        ):
+        if not body or all(isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) for stmt in body):
             lines.append(node.lineno)
     return lines
 

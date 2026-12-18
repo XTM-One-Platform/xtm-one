@@ -89,9 +89,7 @@ async def test_build_and_cache_is_singleflight(monkeypatch):
     client = _FakeRedis()
     user = SimpleNamespace(id="u-singleflight")
 
-    results = await asyncio.gather(
-        *[ctem_metrics._build_and_cache(None, user, "cyber", client) for _ in range(8)]
-    )
+    results = await asyncio.gather(*[ctem_metrics._build_and_cache(None, user, "cyber", client) for _ in range(8)])
 
     assert calls == 1, "singleflight must collapse concurrent same-key builds onto one"
     # Every caller gets the single build's payload + the cached facts.
@@ -124,9 +122,7 @@ async def test_build_and_cache_caps_global_concurrency(monkeypatch):
     client = _FakeRedis()
 
     users = [SimpleNamespace(id=f"u-cap-{i}") for i in range(12)]
-    await asyncio.gather(
-        *[ctem_metrics._build_and_cache(None, u, "cyber", client) for u in users]
-    )
+    await asyncio.gather(*[ctem_metrics._build_and_cache(None, u, "cyber", client) for u in users])
 
     assert peak <= ctem_metrics._MAX_CONCURRENT_BUILDS
     assert peak > 1, "the fake build should have actually overlapped"
@@ -146,9 +142,7 @@ async def test_build_and_cache_evicts_idle_locks(monkeypatch):
     client = _FakeRedis()
 
     users = [SimpleNamespace(id=f"u-evict-{i}") for i in range(5)]
-    await asyncio.gather(
-        *[ctem_metrics._build_and_cache(None, u, "cyber", client) for u in users]
-    )
+    await asyncio.gather(*[ctem_metrics._build_and_cache(None, u, "cyber", client) for u in users])
 
     assert ctem_metrics._build_locks == {}, "idle singleflight locks must be evicted"
     assert ctem_metrics._build_lock_refs == {}
@@ -287,9 +281,7 @@ async def test_sync_force_rebuilds_active_vertical(monkeypatch):
     monkeypatch.setattr(ctem_metrics, "_build_and_cache", _build)
 
     user = SimpleNamespace(id=uuid.uuid4(), ctem_vertical="cyber")
-    result = await ctem_metrics.refresh_ctem_posture(
-        vertical=None, db=SimpleNamespace(), user=user
-    )
+    result = await ctem_metrics.refresh_ctem_posture(vertical=None, db=SimpleNamespace(), user=user)
 
     assert result["status"] == "refreshed"
     assert built["vertical"] == "cyber"  # active vertical rebuilt inline
@@ -322,9 +314,7 @@ async def test_sync_rebuild_failure_returns_503(monkeypatch):
 
     user = SimpleNamespace(id=uuid.uuid4(), ctem_vertical="cyber")
     with pytest.raises(HTTPException) as exc_info:
-        await ctem_metrics.refresh_ctem_posture(
-            vertical=None, db=SimpleNamespace(), user=user
-        )
+        await ctem_metrics.refresh_ctem_posture(vertical=None, db=SimpleNamespace(), user=user)
 
     assert exc_info.value.status_code == 503
     assert len(fake.deleted) > 0  # cache still cleared (best-effort) before the failed build
@@ -351,14 +341,10 @@ async def test_build_and_cache_force_skips_fresh_cache(monkeypatch):
     user = SimpleNamespace(id="u-force")
     posture_key, facts_key = ctem_metrics._posture_cache_keys("u-force", "cyber")
     # Seed a FRESH cache entry (age ~0) that a non-forced build would serve as-is.
-    client.store[posture_key] = json.dumps(
-        {"generated_at": datetime.now(UTC).isoformat(), "build": 0}
-    )
+    client.store[posture_key] = json.dumps({"generated_at": datetime.now(UTC).isoformat(), "build": 0})
     client.store[facts_key] = json.dumps({})
 
-    payload, facts = await ctem_metrics._build_and_cache(
-        None, user, "cyber", client, force=True
-    )
+    payload, facts = await ctem_metrics._build_and_cache(None, user, "cyber", client, force=True)
 
     assert calls == 1, "force=True must rebuild even when a fresh cache entry exists"
     assert payload["build"] == 1

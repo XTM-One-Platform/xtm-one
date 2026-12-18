@@ -63,7 +63,9 @@ def test_overlapping_lines_are_one_region_and_many_words_at_most_four():
     assert 1 <= len(kept) <= MAX_KEPT_REGIONS
     # Every word is inside a kept region.
     for x, y, w, h in words:
-        assert any(kx <= x and ky <= y and x + w <= kx + kw + 1e-4 and y + h <= ky + kh + 1e-4 for kx, ky, kw, kh in kept)
+        assert any(
+            kx <= x and ky <= y and x + w <= kx + kw + 1e-4 and y + h <= ky + kh + 1e-4 for kx, ky, kw, kh in kept
+        )
 
 
 def test_the_picture_itself_and_what_is_not_a_box_are_left_out():
@@ -207,7 +209,9 @@ def test_redrawn_lettering_is_drawn_back_and_read_again_before_the_shot_fails(ru
     kept = row.params[text_drift.LETTERING_KEY]
     assert kept["drawn_file_id"] == str(row.file_id) and kept["boxes"] == run.boxes
     notes = " ".join(row.params["notes"])
-    assert "The model redrew the start picture's lettering: it was drawn back from the start picture (1 region)" in notes
+    assert (
+        "The model redrew the start picture's lettering: it was drawn back from the start picture (1 region)" in notes
+    )
     # The take's frames record what it passed: the text check holds no threshold.
     assert row.params[frame_qc.QC_KEY][frame_qc.CHECKED_WITH] == {}
 
@@ -238,7 +242,9 @@ def test_lettering_that_cannot_be_located_or_followed_fails_saying_so(run):
 def test_a_picture_without_words_is_not_rescued(run):
     run.row = _row()
     # Text the frames garble that the picture never had: unreadable places, no words to draw back.
-    garbled = text_drift.TextCheck(True, [], texts={"start_picture": "", "first_frame": "", "last_frame": ""}, unreadable=[("last_frame", 3)])
+    garbled = text_drift.TextCheck(
+        True, [], texts={"start_picture": "", "first_frame": "", "last_frame": ""}, unreadable=[("last_frame", 3)]
+    )
     run.verdicts = [garbled]
     asyncio.run(runners.run_clip(str(run.row.id)))
     assert run.row.status == JOB_FAILED and run.order == ["text"]

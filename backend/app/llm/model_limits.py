@@ -234,12 +234,27 @@ _FAMILY_CONTEXT_WINDOWS: tuple[tuple[str, int], ...] = (
 # the geographic profiles included (Japan ``jp.``, Australia ``au.``,
 # GovCloud ``us-gov.``).
 _BEDROCK_REGION_PREFIXES = (
-    "us.", "eu.", "apac.", "global.", "ap.", "ca.", "sa.", "jp.", "au.", "us-gov.",
+    "us.",
+    "eu.",
+    "apac.",
+    "global.",
+    "ap.",
+    "ca.",
+    "sa.",
+    "jp.",
+    "au.",
+    "us-gov.",
 )
 # Vendor dotted prefixes used by Bedrock model ids (``anthropic.claude-...``).
 _VENDOR_DOT_PREFIXES = (
-    "anthropic.", "amazon.", "meta.", "mistral.", "cohere.", "ai21.",
-    "deepseek.", "google.",
+    "anthropic.",
+    "amazon.",
+    "meta.",
+    "mistral.",
+    "cohere.",
+    "ai21.",
+    "deepseek.",
+    "google.",
 )
 
 
@@ -344,11 +359,11 @@ def _normalize_family_key(model: str) -> str:
     # Bedrock "region.vendor.model" -> strip the leading region then vendor.
     for region in _BEDROCK_REGION_PREFIXES:
         if key.startswith(region):
-            key = key[len(region):]
+            key = key[len(region) :]
             break
     for vendor in _VENDOR_DOT_PREFIXES:
         if key.startswith(vendor):
-            key = key[len(vendor):]
+            key = key[len(vendor) :]
             break
     return key
 
@@ -489,11 +504,14 @@ def resolve_provider_answer_budget(provider: object, model: str | None) -> int:
     fallback, so a model with no known ceiling gets the room the agentic loop
     gives it, never an unbounded request.
     """
-    return resolve_effective_max_output_tokens(
-        model=model or getattr(provider, "default_model", None),
-        overrides=getattr(provider, "max_output_tokens_overrides", None),
-        provider_default=getattr(provider, "max_output_tokens", None),
-    ) or _FALLBACK_MAX_OUTPUT_TOKENS
+    return (
+        resolve_effective_max_output_tokens(
+            model=model or getattr(provider, "default_model", None),
+            overrides=getattr(provider, "max_output_tokens_overrides", None),
+            provider_default=getattr(provider, "max_output_tokens", None),
+        )
+        or _FALLBACK_MAX_OUTPUT_TOKENS
+    )
 
 
 def retry_output_budget(provider: object, model: str | None, budget: int) -> int:

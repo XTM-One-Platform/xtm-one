@@ -133,11 +133,7 @@ def awaits_pass(reading: object, content: str | None) -> bool:
 def reading_applies(reading: object, content: str | None, *, digest: str | None = None) -> bool:
     """Whether *reading* has descriptions made for this very *content*."""
     current = reading_of(reading)
-    return (
-        current is not None
-        and _bound_to(current, content, digest)
-        and bool(current.get("pages"))
-    )
+    return current is not None and _bound_to(current, content, digest) and bool(current.get("pages"))
 
 
 def figure_state(
@@ -346,9 +342,7 @@ def scan_pdf(data: bytes, content: str) -> PdfScan:
         return _scan_locked(pdfium, data, content, texts, aligned, ends)
 
 
-def _scan_locked(
-    pdfium: Any, data: bytes, content: str, texts: list[str], aligned: bool, ends: list[int]
-) -> PdfScan:
+def _scan_locked(pdfium: Any, data: bytes, content: str, texts: list[str], aligned: bool, ends: list[int]) -> PdfScan:
     """The object scan of :func:`scan_pdf`, under ``core.pdfium_lock.PDFIUM_LOCK``."""
     document = pdfium.PdfDocument(data)
     try:
@@ -391,8 +385,7 @@ NOTE_IMPORTED_PARTIAL = (
     "knowledge base was exported; the other pages are indexed as text only."
 )
 NOTE_IMPORTED_FAILED = (
-    "Figures were not described before this knowledge base was exported, so the "
-    "document is indexed as text only."
+    "Figures were not described before this knowledge base was exported, so the document is indexed as text only."
 )
 
 
@@ -402,7 +395,12 @@ def export_fields(reading: object, content: str | None) -> dict[str, object]:
     if status not in (STATUS_COMPLETE, STATUS_PARTIAL, STATUS_FAILED):
         return {}
     pages = [
-        {"page": entry["page"], "offset": entry["offset"], "mode": entry.get("mode", MODE_FIGURES), "text": entry["text"]}
+        {
+            "page": entry["page"],
+            "offset": entry["offset"],
+            "mode": entry.get("mode", MODE_FIGURES),
+            "text": entry["text"],
+        }
         for entry in (reading.get("pages") or [])  # type: ignore[union-attr]
         if isinstance(entry, dict)
         and isinstance(entry.get("page"), int)

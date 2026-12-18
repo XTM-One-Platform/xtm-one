@@ -1085,6 +1085,19 @@ export interface A2ARefusedTokenRequest {
   what_to_do: string | null;
 }
 
+/** A pending sign-in handoff on an integration (#6106): one person signs it in with their own account. */
+export interface IntegrationSignInHandoff {
+  signer_user_id: string;
+  signer_name: string | null;
+  requested_by_user_id: string;
+  requested_by_name: string | null;
+  message: string | null;
+  created_at: string | null;
+  expires_at: string | null;
+  /** The viewer is the designated signer. */
+  is_viewer_signer: boolean;
+}
+
 export interface Integration {
   id: string;
   user_id: string | null;
@@ -1170,6 +1183,10 @@ export interface Integration {
   /** The stored OAuth token was connected by someone else than the owner. */
   oauth_connected_by_other?: boolean;
   oauth_token_owner_name?: string | null;
+  /** The pending sign-in handoff (#6106), for its managers and its signer. */
+  sign_in_handoff?: IntegrationSignInHandoff | null;
+  /** The response is the designated signer's sign-in view: name, status and Connect only. */
+  sign_in_only?: boolean;
   /** The token's recorded owner when not the integration's owner (may consent to share it). */
   oauth_token_owner_id?: string | null;
   /** Whether it runs on the admin's OAuth app: the recorded value, or for an
@@ -1530,7 +1547,8 @@ export interface BuiltinToolGroup {
   category: string;
   /** A lucide-react icon name. */
   icon: string;
-  gate: "code_interpreter" | "runners" | "dashboard_studio" | "health" | "flow_builder" | "deep_investigation" | "video_studio" | "mobile_companion" | null;
+  /** `ctem`: the CTEM loop, withheld by the server in the Copilot modes (`offered` false, #6123). */
+  gate: "code_interpreter" | "runners" | "dashboard_studio" | "health" | "ctem" | "flow_builder" | "deep_investigation" | "video_studio" | "mobile_companion" | null;
   default_on: boolean;
   admin_only: boolean;
   /** Only an administrator adds it to an agent: a picker shows it locked to anyone else. */

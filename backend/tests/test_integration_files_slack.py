@@ -76,7 +76,10 @@ def _slack(request: httpx.Request) -> httpx.Response:
     if path == "/api/files.completeUploadExternal":
         return httpx.Response(
             200,
-            json={"ok": True, "files": [{"id": "F9", "title": "notes", "permalink": "https://acme.slack.com/files/U1/F9"}]},
+            json={
+                "ok": True,
+                "files": [{"id": "F9", "title": "notes", "permalink": "https://acme.slack.com/files/U1/F9"}],
+            },
         )
     if path == "/api/files.upload":
         return httpx.Response(200, json={"ok": False, "error": "method_deprecated"})
@@ -208,9 +211,7 @@ async def test_upload_of_text_content_still_works_and_needs_exactly_one_source()
 async def test_a_thread_upload_to_several_channels_is_refused_before_any_bytes_move():
     executor = _slack_tools()
     with fake_api(_slack) as sent:
-        result = await call(
-            executor, "upload_slack_file", channels="C1,C2", content="hello", thread_ts="1.0"
-        )
+        result = await call(executor, "upload_slack_file", channels="C1,C2", content="hello", thread_ts="1.0")
     assert result.is_error
     assert "exactly one channel" in result.content
     assert sent == []

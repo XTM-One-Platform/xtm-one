@@ -141,9 +141,7 @@ def _names(rows: list[dict], key: str = "name", cap: int = 20) -> str:
     return shown
 
 
-def _fmt_threat_detail(
-    detail: dict, outcomes: list[dict], base_url: str, tenant_id: str
-) -> str:
+def _fmt_threat_detail(detail: dict, outcomes: list[dict], base_url: str, tenant_id: str) -> str:
     a = detail.get("analysis") or {}
     threat_id = a.get("id", "N/A")
     lines = [f"[Threat] {_label(a)}", f"  ID: {threat_id}"]
@@ -186,10 +184,7 @@ def _fmt_threat_detail(
         lines.append(f"  Exploited CVEs ({len(cves)}): {_names(cves, 'cveId')}")
     techniques = detail.get("techniques") or []
     if techniques:
-        shown = [
-            f"{t.get('mitreExternalId')} {t.get('name')}".strip()
-            for t in techniques
-        ]
+        shown = [f"{t.get('mitreExternalId')} {t.get('name')}".strip() for t in techniques]
         text = "; ".join(shown[:20])
         if len(shown) > 20:
             text += f"; ... and {len(shown) - 20} more"
@@ -206,9 +201,7 @@ def _fmt_threat_detail(
     return "\n".join(lines)
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def list_opencrq_threats(
         search: str = "",
         entity_type: str = "",
@@ -246,26 +239,25 @@ def register(
         if attack_outcome_id:
             payload["outcomeId"] = attack_outcome_id
         result, err = await _trpc(
-            base_url, headers, "threats.list", "list threats",
-            input=payload, tenant_id=tenant,
+            base_url,
+            headers,
+            "threats.list",
+            "list threats",
+            input=payload,
+            tenant_id=tenant,
         )
         if err:
             return err
         items = (result or {}).get("items") or []
         total = (result or {}).get("total", len(items))
         if not items:
-            return _fmt_empty_page(
-                "No threats matched in the OpenCRQ threat catalog.", page, total
-            )
+            return _fmt_empty_page("No threats matched in the OpenCRQ threat catalog.", page, total)
         scope = " matching the attack outcome" if attack_outcome_id else ""
         lines = [f"Threats{scope} (page {page}, showing {len(items)} of {total}):"]
         lines += [_fmt_threat_row(t, bool(attack_outcome_id)) for t in items]
         pending = (result or {}).get("pending") or 0
         if pending:
-            lines.append(
-                f"{pending} threats are not scored yet: their counts and outcome "
-                "match are blank, not zero."
-            )
+            lines.append(f"{pending} threats are not scored yet: their counts and outcome match are blank, not zero.")
         return "\n".join(lines)
 
     async def get_opencrq_threat(threat_id: str = "", tenant_id: str = "") -> str:
@@ -273,32 +265,37 @@ def register(
         if not threat_id:
             return "threat_id is required."
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             detail, err = await _trpc(
-                base_url, headers, "threats.getDetail", "get threat",
-                input={"id": threat_id}, tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "threats.getDetail",
+                "get threat",
+                input={"id": threat_id},
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return _client_only_hint(err)
             if not detail:
                 return f"Threat {threat_id} not found."
             outcomes, err = await _trpc(
-                base_url, headers, "threats.getOutcomeScoresForAnalysis",
+                base_url,
+                headers,
+                "threats.getOutcomeScoresForAnalysis",
                 "get threat outcome scores",
-                input={"analysisId": threat_id}, tenant_id=tenant, client=client,
+                input={"analysisId": threat_id},
+                tenant_id=tenant,
+                client=client,
             )
         text = _fmt_threat_detail(detail, outcomes or [], base_url, tenant)
         if err:
             text += f"\n  (Attack outcome scores unavailable: {err})"
         return text
 
-    async def list_opencrq_scenario_threats(
-        risk_scenario_id: str = "", offset: int = 0, tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_scenario_threats(risk_scenario_id: str = "", offset: int = 0, tenant_id: str = "") -> str:
         risk_scenario_id = _text(risk_scenario_id)
         if not risk_scenario_id:
             return "risk_scenario_id is required."
@@ -309,9 +306,12 @@ def register(
         if err:
             return err
         result, err = await _trpc(
-            base_url, headers, "threats.getRelevantForScenario",
+            base_url,
+            headers,
+            "threats.getRelevantForScenario",
             "get threats relevant to scenario",
-            input={"scenarioId": risk_scenario_id}, tenant_id=tenant,
+            input={"scenarioId": risk_scenario_id},
+            tenant_id=tenant,
         )
         if err:
             return _client_only_hint(err)
@@ -320,10 +320,7 @@ def register(
         if not items:
             text = "No threat in the catalog is relevant to this risk scenario."
             if below_gate:
-                text += (
-                    f" {below_gate} targeting claims were left out for low "
-                    "confidence."
-                )
+                text += f" {below_gate} targeting claims were left out for low confidence."
             return text
         ranked = sorted(
             items,
@@ -332,8 +329,7 @@ def register(
         )
         shown, more = _page(ranked, offset, _PAGE_SIZE)
         lines = [
-            f"Threats relevant to the risk scenario ({len(items)}), by threat "
-            "score (relevance x activity, out of 100):"
+            f"Threats relevant to the risk scenario ({len(items)}), by threat score (relevance x activity, out of 100):"
         ]
         for t in shown:
             matches = [
@@ -354,14 +350,10 @@ def register(
         if more:
             lines.append(more)
         if below_gate:
-            lines.append(
-                f"{below_gate} targeting claims were left out for low confidence."
-            )
+            lines.append(f"{below_gate} targeting claims were left out for low confidence.")
         return "\n".join(lines)
 
-    async def list_opencrq_cve_threats(
-        cve_id: str = "", offset: int = 0, tenant_id: str = ""
-    ) -> str:
+    async def list_opencrq_cve_threats(cve_id: str = "", offset: int = 0, tenant_id: str = "") -> str:
         cve_id = _text(cve_id).upper()
         if not CVE_ID_PATTERN.match(cve_id):
             return "cve_id is required, as a CVE identifier (e.g. 'CVE-2024-3400')."
@@ -372,8 +364,12 @@ def register(
         if err:
             return err
         rows, err = await _trpc(
-            base_url, headers, "threats.getByCveId", "get threats citing CVE",
-            input={"cveId": cve_id}, tenant_id=tenant,
+            base_url,
+            headers,
+            "threats.getByCveId",
+            "get threats citing CVE",
+            input={"cveId": cve_id},
+            tenant_id=tenant,
         )
         if err:
             return _client_only_hint(err)
@@ -466,8 +462,7 @@ def register(
                 "List the threats relevant to an OpenCRQ risk scenario, ranked "
                 "as OpenCRQ ranks them, by threat score (relevance times "
                 "activity), with what makes each relevant (attack outcome, "
-                "targeted country, targeted sector) and its activity."
-                + _USER_SESSION
+                "targeted country, targeted sector) and its activity." + _USER_SESSION
             ),
             input_schema={
                 "type": "object",

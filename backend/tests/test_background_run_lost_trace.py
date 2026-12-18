@@ -300,7 +300,9 @@ async def _turn_with_two_tool_calls(task_id):
     with background_run.recording_spans(task_id):
         ctx = await lft.trace_llm_call(SimpleNamespace(), name="agent-chat:worker", user_id="u", source="worker")
         for index, tool in enumerate(("search_knowledge", "get_github_file"), start=1):
-            span = lft.start_tool_span(tool_name=tool, tool_call_id=f"call-{index}", arguments={"n": index}, parent_ctx=ctx)
+            span = lft.start_tool_span(
+                tool_name=tool, tool_call_id=f"call-{index}", arguments={"n": index}, parent_ctx=ctx
+            )
             lft.end_tool_span(span, output=f"result {index}")
         # A trace a consult opens inside the turn is its own, not the turn's.
         helper = await lft.trace_llm_call(

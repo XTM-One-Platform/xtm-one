@@ -51,7 +51,9 @@ def _local_sandbox(monkeypatch, tmp_path):
     monkeypatch.setattr(local, "_cache", BlobCache(root=str(tmp_path / "cache"), max_bytes=64 * MB))
 
 
-def _session(store: MemoryWorkspaceStore, *, user=None, conversation=None, quota=8 * MB, max_files=100) -> WorkspaceSession:
+def _session(
+    store: MemoryWorkspaceStore, *, user=None, conversation=None, quota=8 * MB, max_files=100
+) -> WorkspaceSession:
     scope = WorkspaceScope(user_id=user or uuid.uuid4(), conversation_id=conversation or uuid.uuid4())
     return WorkspaceSession(scope, store=store, limits=Limits(quota_bytes=quota, max_files=max_files), manifest_limit=5)
 

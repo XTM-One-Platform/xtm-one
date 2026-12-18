@@ -35,7 +35,9 @@ def _label(text: str, size: int, *, angle: float = 0.0, lean: float = 0.0, line:
         tile = Image.new("L", (400, 120), 0)
         ImageDraw.Draw(tile).text((200, 60), text, font=font, anchor="mm", fill=255, stroke_width=halo, stroke_fill=255)
         if lean:
-            tile = tile.transform(tile.size, Image.Transform.AFFINE, (1, lean, -lean * 60, 0, 1, 0), Image.Resampling.BICUBIC)
+            tile = tile.transform(
+                tile.size, Image.Transform.AFFINE, (1, lean, -lean * 60, 0, 1, 0), Image.Resampling.BICUBIC
+            )
         if angle:
             tile = tile.rotate(angle, resample=Image.Resampling.BICUBIC)
         return tile
@@ -122,14 +124,19 @@ def test_a_menu_headed_with_the_node_passes(titles):
 
 
 def test_a_menu_headed_with_something_else_fails_naming_the_title_the_point_and_the_stage():
-    menu = {"items": ["Select all", "Select by type", "Clear selection", "Show the hidden", "Ungroup all", "Reset"], "titles": ["Graph"]}
+    menu = {
+        "items": ["Select all", "Select by type", "Clear selection", "Show the hidden", "Ungroup all", "Reset"],
+        "titles": ["Graph"],
+    }
     checked, failed = pointer.menu_check(menu, _node("Storm-1567", "Intrusion Set Storm-1567"))
     assert checked == {"title": "Graph", "node": False}
     assert failed == (
         "the menu it opened is headed 'Graph', 6 entries, not the node 'Storm-1567': the point it resolved by ocr, "
         "(812, 433), is not on the node"
     )
-    _checked, said = pointer.menu_check({"items": ["Open", "Select this relationship"], "titles": ["Uses", "Graph"]}, _node("Paris", by="highlight"))
+    _checked, said = pointer.menu_check(
+        {"items": ["Open", "Select this relationship"], "titles": ["Uses", "Graph"]}, _node("Paris", by="highlight")
+    )
     assert said is not None and said.startswith("the menu it opened is headed 'Uses' (then 'Graph'), 2 entries")
     assert "resolved by highlight" in said
 
@@ -251,7 +258,9 @@ async def test_the_highlight_is_read_only_once_the_lists_active_entry_is_the_nod
     entries = [f"City {name}, 1 relationships" for name in ("Paris", "Berlin", "Madrid", "Vienna", "Lisbon", "Geneva")]
     page = _ListPage(entries, stop=3)
     before = _shot(np.full((40, 60), 20, dtype=np.uint8))
-    found, picture, logged = await node_locate._highlight(page, Entry(entries[5], list=0, index=5, count=6, pos=5), before)
+    found, picture, logged = await node_locate._highlight(
+        page, Entry(entries[5], list=0, index=5, count=6, pos=5), before
+    )
     assert found == "the list's active entry stopped on 'City Vienna', not on the node's ('City Geneva')"
     assert picture is None and logged["keys"] >= 5
 
@@ -260,7 +269,9 @@ async def test_a_list_that_reaches_the_node_reads_it_moving_onto_it_and_off_it()
     entries = [f"City {name}, 1 relationships" for name in ("Paris", "Berlin", "Madrid", "Vienna")]
     page = _ListPage(entries, stop=3)
     before = _shot(np.full((40, 60), 20, dtype=np.uint8))
-    found, picture, logged = await node_locate._highlight(page, Entry(entries[1], list=0, index=1, count=4, pos=1), before)
+    found, picture, logged = await node_locate._highlight(
+        page, Entry(entries[1], list=0, index=1, count=4, pos=1), before
+    )
     # Paris, then Berlin, then Madrid active: three shots, the keys of each move counted.
     began, ended = logged.pop("probed_at")
     assert began <= ended

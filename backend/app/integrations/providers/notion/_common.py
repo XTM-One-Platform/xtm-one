@@ -230,9 +230,7 @@ _REQUIRED_CHILD_LEVELS = {"column_list": 2, "column": 1, "table": 1}
 # alignment it never applied (the tool executor silently drops kwargs a
 # handler does not declare, which is what happened before ``alignment``
 # became an explicit, refused argument).
-_NOTION_ALIGNMENT_UI_ONLY = (
-    "alignment is a UI-only setting in Notion and cannot be set through the API"
-)
+_NOTION_ALIGNMENT_UI_ONLY = "alignment is a UI-only setting in Notion and cannot be set through the API"
 _NOTION_ALIGNMENT_NOTE = "Note: alignment is UI-only; the block is centered by default."
 # API versions whose block schemas were checked for an ``alignment`` field
 # (none has one). ``tests/test_notion_image_alignment.py`` pins
@@ -258,9 +256,7 @@ def _alignment_refusal(what: str, retry: str) -> str:
     )
 
 
-def _alignment_argument_refusal(
-    alignment: Any, what: str, *, nothing_done: str
-) -> str | None:
+def _alignment_argument_refusal(alignment: Any, what: str, *, nothing_done: str) -> str | None:
     """Refuse an explicit ``alignment`` tool ARGUMENT, or ``None`` when it is blank.
 
     Every Notion write tool declares an ``alignment`` parameter ONLY to run
@@ -534,10 +530,7 @@ def _json_error_excerpt(text: str, pos: int) -> str:
     start = max(0, end - _JSON_ERROR_EXCERPT_CHARS)
 
     def visible(part: str) -> str:
-        return "".join(
-            ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
-            for ch in part
-        )
+        return "".join(ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in part)
 
     return (
         f"{'...' if start else ''}{visible(text[start:pos])}>>>"
@@ -545,9 +538,7 @@ def _json_error_excerpt(text: str, pos: int) -> str:
     )
 
 
-def _unsupported_json_arg_error(
-    what: str, value: Any, expected: _ExpectedJsonShape
-) -> str:
+def _unsupported_json_arg_error(what: str, value: Any, expected: _ExpectedJsonShape) -> str:
     """Render the unsupported-type error string for ``_parse_json_arg``.
 
     The ``expected`` shape gates which JSON containers are mentioned so
@@ -573,19 +564,12 @@ NOTION_UNNAMED_PERSON = "@Anonymous"
 # The ids of the people a tool call met whose names Notion withheld; ``None``
 # outside a call wrapped by ``with_unnamed_people_note`` (a KB sync renders the
 # same text and keeps Notion's wording as is).
-_unnamed_people: ContextVar[set[str] | None] = ContextVar(
-    "notion_unnamed_people", default=None
-)
+_unnamed_people: ContextVar[set[str] | None] = ContextVar("notion_unnamed_people", default=None)
 
 
 def _is_unnamed_user(user: object) -> bool:
     """True for a user object Notion cut to its id (no name, no type)."""
-    return (
-        isinstance(user, dict)
-        and bool(user.get("id"))
-        and not user.get("name")
-        and not user.get("type")
-    )
+    return isinstance(user, dict) and bool(user.get("id")) and not user.get("name") and not user.get("type")
 
 
 def _record_unnamed_person(user: dict) -> None:
@@ -959,16 +943,10 @@ def _format_comment_scope_error(
         # optional for users who plan to use both comment tools.
         if required_scope == "comments:read":
             needed = "'Read comments' (comments:read)"
-            optional = (
-                "'Insert comments' (comments:write) if the agent should "
-                "also add comments"
-            )
+            optional = "'Insert comments' (comments:write) if the agent should also add comments"
         else:
             needed = "'Insert comments' (comments:write)"
-            optional = (
-                "'Read comments' (comments:read) if the agent should "
-                "also read comments"
-            )
+            optional = "'Read comments' (comments:read) if the agent should also read comments"
         return (
             f"Error: The connected Notion integration was not allowed to "
             f"{action}. It may be missing the '{required_scope}' capability, "
@@ -1189,10 +1167,7 @@ def _split_request_nesting(blocks: list) -> tuple[list, list[DeferredChildren]]:
             rest = children
         else:
             for idx, child in enumerate(children):
-                if (
-                    idx >= _NOTION_BLOCK_LIMIT
-                    or level + 1 + _required_child_levels(child) > _REQUEST_NESTING_LEVELS
-                ):
+                if idx >= _NOTION_BLOCK_LIMIT or level + 1 + _required_child_levels(child) > _REQUEST_NESTING_LEVELS:
                     rest = children[idx:]
                     break
                 kept.append(trim(child, (*path, idx), level + 1))
@@ -1238,8 +1213,7 @@ async def clear_stale_ref_counters(integration_id: str) -> int:
             deleted += await r.delete(*batch)
         if deleted:
             logger.info(
-                "Notion: cleared %d stale-reference counter(s) for "
-                "integration %s after a successful connectivity test",
+                "Notion: cleared %d stale-reference counter(s) for integration %s after a successful connectivity test",
                 deleted,
                 integration_id,
             )
@@ -1364,9 +1338,7 @@ class NotionContext:
         caching that would wrongly blacklist the page for the rest of the run.
         """
         parts = [p for p in urlparse(url).path.split("/") if p]
-        return len(parts) == 3 or (
-            len(parts) == 4 and parts[1] == "blocks" and parts[3] == "children"
-        )
+        return len(parts) == 3 or (len(parts) == 4 and parts[1] == "blocks" and parts[3] == "children")
 
     def _cached_missing_resource_error(self, url: str) -> str | None:
         key = self._resource_key_from_url(url)
@@ -1414,11 +1386,7 @@ class NotionContext:
         key = self._resource_key_from_url(url)
         if not key:
             return err
-        not_found = (
-            status_code == 404
-            or error_code == "object_not_found"
-            or "resource not found" in err.lower()
-        )
+        not_found = status_code == 404 or error_code == "object_not_found" or "resource not found" in err.lower()
         if not not_found:
             return err
         resource_type, _ = key
@@ -1439,9 +1407,7 @@ class NotionContext:
         )
         return f"{err}\n{guidance}"
 
-    async def _bump_stale_ref(
-        self, key: tuple[str, str], url: str, *, report: bool = True
-    ) -> None:
+    async def _bump_stale_ref(self, key: tuple[str, str], url: str, *, report: bool = True) -> None:
         """Increment the cross-run 404-failure counter for a Notion resource.
 
         Uses a Redis counter keyed by integration ID and normalised resource
@@ -1476,9 +1442,7 @@ class NotionContext:
         if resource_id in self._stale_ref_bumped:
             return
         self._stale_ref_bumped.add(resource_id)
-        redis_key = (
-            f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}"
-        )
+        redis_key = f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}"
         try:
             count = await asyncio.wait_for(
                 self._incr_stale_counter(redis_key, resource_id),
@@ -1565,9 +1529,7 @@ class NotionContext:
         re-bumps the counter (sliding TTL), and re-arms suppression for
         another window.  Never raises (fail-open on any error).
         """
-        redis_key = (
-            f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}"
-        )
+        redis_key = f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}"
         try:
             from app.core.redis import redis_client  # lazy import — keeps the test surface small
 
@@ -1625,17 +1587,14 @@ class NotionContext:
         Best-effort: a Redis error is logged at debug level and
         swallowed.
         """
-        redis_key = (
-            f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}"
-        )
+        redis_key = f"{_STALE_REF_REDIS_KEY_PREFIX}{self._integration_id}:{resource_id}"
         try:
             from app.core.redis import redis_client  # lazy import — keeps the test surface small
 
             r = await redis_client()
             await r.delete(redis_key)
             logger.info(
-                "Notion: cleared stale-reference counter for recovered "
-                "resource %s (integration %s)",
+                "Notion: cleared stale-reference counter for recovered resource %s (integration %s)",
                 resource_id,
                 self._integration_id,
             )
@@ -1675,9 +1634,7 @@ class NotionContext:
         resource_id = str(resource_id or "").strip().replace("-", "").lower()
         if not self._integration_id or not resource_id:
             return
-        confirm_reference_alive(
-            provider="notion", integration_id=self._integration_id, key=resource_id
-        )
+        confirm_reference_alive(provider="notion", integration_id=self._integration_id, key=resource_id)
         if resource_id not in self._stale_counter_present:
             return
         self._stale_counter_present.discard(resource_id)
@@ -1726,9 +1683,7 @@ class NotionContext:
                 format_exception_message(exc),
             )
 
-    async def _suppress_if_cross_run_stale(
-        self, method: str, url: str, *, report: bool = True
-    ) -> str | None:
+    async def _suppress_if_cross_run_stale(self, method: str, url: str, *, report: bool = True) -> str | None:
         """Pre-call cross-run stale guard shared by ``request``/``request_meta``.
 
         For GET requests on unambiguous resource paths, checks the Redis
@@ -1755,9 +1710,7 @@ class NotionContext:
             method.upper(),
             urlparse(url).path,
         )
-        self._sustained_counts[key[1]] = self._stale_counts.get(
-            key[1], _STALE_REF_WARN_THRESHOLD
-        )
+        self._sustained_counts[key[1]] = self._stale_counts.get(key[1], _STALE_REF_WARN_THRESHOLD)
         if report:
             self._report_sustained_stale_ref(key, url, self._sustained_counts[key[1]])
         return stale_err
@@ -1777,9 +1730,7 @@ class NotionContext:
             return
         self._report_sustained_stale_ref(key, url, self._sustained_counts[key[1]])
 
-    def _report_sustained_stale_ref(
-        self, key: tuple[str, str], url: str, failing_runs: int
-    ) -> None:
+    def _report_sustained_stale_ref(self, key: tuple[str, str], url: str, failing_runs: int) -> None:
         """Report a sustained stale reference to the run, if one is listening."""
         if not self._integration_id:
             return
@@ -1890,9 +1841,7 @@ class NotionContext:
         # Cross-run stale short-circuit: suppress the call before touching the
         # API when the resource has already exceeded the stale threshold
         # across previous runs (see _suppress_if_cross_run_stale).
-        stale_err = await self._suppress_if_cross_run_stale(
-            method, url, report=report_stale
-        )
+        stale_err = await self._suppress_if_cross_run_stale(method, url, report=report_stale)
         if stale_err:
             if kwargs.get("expected_statuses") is not None:
                 synthetic = httpx.Response(
@@ -1917,9 +1866,7 @@ class NotionContext:
             status_code = resp.status_code if resp is not None else None
             key = self._resource_key_from_url(url)
             was_cached_before = key is not None and key in self._missing_resources
-            result_err = self._cache_missing_resource_error(
-                method, url, err, status_code=status_code
-            )
+            result_err = self._cache_missing_resource_error(method, url, err, status_code=status_code)
             # Bump the cross-run stale counter when this resource was JUST
             # added to the in-run missing cache (once per run per resource
             # — subsequent calls hit the cached fast-path above).
@@ -1977,9 +1924,7 @@ class NotionContext:
                 self._report_if_known_sustained(method, url)
             return None, cached_err, 404, "object_not_found"
         # Cross-run stale short-circuit (same guard as request()).
-        stale_err = await self._suppress_if_cross_run_stale(
-            method, url, report=report_stale
-        )
+        stale_err = await self._suppress_if_cross_run_stale(method, url, report=report_stale)
         if stale_err:
             return None, stale_err, 404, "object_not_found"
         log_path = urlparse(url).path
@@ -2090,18 +2035,13 @@ class NotionContext:
             results = data.get("results", [])
 
             # Identify blocks that need children fetched
-            expandable = [
-                b for b in results if b.get("has_children") and depth < _MAX_BLOCK_DEPTH
-            ]
+            expandable = [b for b in results if b.get("has_children") and depth < _MAX_BLOCK_DEPTH]
 
             # Fetch all children in parallel instead of one-by-one
             children_map: dict[str, list[dict]] = {}
             if expandable:
                 child_lists = await asyncio.gather(
-                    *[
-                        self.fetch_all_blocks(client, b["id"], depth=depth + 1)
-                        for b in expandable
-                    ]
+                    *[self.fetch_all_blocks(client, b["id"], depth=depth + 1) for b in expandable]
                 )
                 children_map = dict(
                     zip(
@@ -2164,9 +2104,7 @@ class NotionContext:
             if after_block_id and created and created[-1]:
                 current_after = created[-1]
             if deferred:
-                nested_err = await self.append_deferred_children(
-                    client, deferred, created_ids=created, action=action
-                )
+                nested_err = await self.append_deferred_children(client, deferred, created_ids=created, action=action)
                 if nested_err:
                     return appended, nested_err
         return appended, None
@@ -2379,8 +2317,7 @@ class NotionContext:
             # unexpected here — surface it explicitly so it stays diagnosable
             # before falling through to the data_source probe.
             logger.warning(
-                "Notion: unexpected 400 while resolving data source for %s "
-                "(not the page-not-database case): %s",
+                "Notion: unexpected 400 while resolving data source for %s (not the page-not-database case): %s",
                 database_id,
                 err,
             )
@@ -2526,8 +2463,7 @@ class NotionContext:
             relation.pop("database_id", None)
             relation["data_source_id"] = ds_id
             logger.info(
-                "Notion: rewrote relation property %r to data_source_id %s "
-                "(from database_id %s)",
+                "Notion: rewrote relation property %r to data_source_id %s (from database_id %s)",
                 name,
                 ds_id,
                 db_id,

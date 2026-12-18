@@ -82,7 +82,9 @@ def _composite(result: ToolResult | None = None, *, name: str = "produce") -> Co
 
 async def test_a_result_carrying_an_unnamed_stored_file_names_its_id_and_marker():
     ref = _stored_ref()
-    composite = _composite(ToolResult(tool_call_id="", content="[Binary content: export.csv (text/csv, 34 bytes)]", files=[ref]))
+    composite = _composite(
+        ToolResult(tool_call_id="", content="[Binary content: export.csv (text/csv, 34 bytes)]", files=[ref])
+    )
 
     out = await composite.execute_tool(ToolCall(id="c1", name="produce", arguments={}))
 
@@ -118,7 +120,9 @@ async def test_an_in_memory_file_and_an_error_are_left_as_they_are():
 
     stored = _stored_ref()
     failing = _composite(ToolResult(tool_call_id="", content="Error: upstream failed", is_error=True, files=[stored]))
-    assert (await failing.execute_tool(ToolCall(id="c2", name="produce", arguments={}))).content == "Error: upstream failed"
+    assert (
+        await failing.execute_tool(ToolCall(id="c2", name="produce", arguments={}))
+    ).content == "Error: upstream failed"
 
 
 async def test_every_stored_file_of_a_result_is_named():
@@ -152,7 +156,10 @@ async def test_a_custom_tool_output_file_is_named_where_the_model_reads_it(monke
 
     async def _fake_exec(*_args, **_kwargs):
         return json.dumps(
-            {"result": "done", "$output_files": [{"filename": "export.csv", "content": "a,b\n1,2", "content_type": "text/csv"}]}
+            {
+                "result": "done",
+                "$output_files": [{"filename": "export.csv", "content": "a,b\n1,2", "content_type": "text/csv"}],
+            }
         )
 
     async def _fake_persist(**_kwargs):
@@ -247,7 +254,9 @@ async def _store(arguments: dict, file_context: FileContext | None):
 
 
 async def test_store_knowledge_takes_a_conversation_file():
-    ref = _stored_ref(name="policy.md", content_type="text/markdown", data=b"# Policy\n\nRotate the keys every 90 days.\n")
+    ref = _stored_ref(
+        name="policy.md", content_type="text/markdown", data=b"# Policy\n\nRotate the keys every 90 days.\n"
+    )
     ctx = FileContext.from_file_refs([ref])
 
     content, session, enqueue = await _store({"title": "", "file_id": f"[[FILE:{ref.file_id}]]"}, ctx)
@@ -330,19 +339,30 @@ async def test_a_document_read_is_also_a_file_of_the_conversation(monkeypatch):
 
     async def _persist(**kwargs):
         stored.append(kwargs)
-        ref = _stored_ref(name=kwargs["filename"], content_type=kwargs["content_type"], data=kwargs["raw_bytes"], source=kwargs["source"])
+        ref = _stored_ref(
+            name=kwargs["filename"],
+            content_type=kwargs["content_type"],
+            data=kwargs["raw_bytes"],
+            source=kwargs["source"],
+        )
         kwargs["file_context"].add(ref)
         return ref
 
     monkeypatch.setattr("app.core.database.async_session", lambda: _DocSession(doc, kb))
     monkeypatch.setattr("app.services.builtin_tools.kb.persist_tool_artifact", _persist)
     conversation_id = str(uuid.uuid4())
-    _, executor = build_kb_document_read_tools(None, str(uuid.uuid4()), [(str(kb.id), kb.name)], conversation_id=conversation_id)
+    _, executor = build_kb_document_read_tools(
+        None, str(uuid.uuid4()), [(str(kb.id), kb.name)], conversation_id=conversation_id
+    )
     ctx = FileContext()
     executor.file_context = ctx
 
-    first = await executor.execute_tool(ToolCall(id="d1", name="get_knowledge_document", arguments={"document_id": str(doc.id)}))
-    second = await executor.execute_tool(ToolCall(id="d2", name="get_knowledge_document", arguments={"document_id": str(doc.id)}))
+    first = await executor.execute_tool(
+        ToolCall(id="d1", name="get_knowledge_document", arguments={"document_id": str(doc.id)})
+    )
+    second = await executor.execute_tool(
+        ToolCall(id="d2", name="get_knowledge_document", arguments={"document_id": str(doc.id)})
+    )
 
     (copy,) = ctx.list_files()
     assert copy.filename == "Key policy.pdf.txt"
@@ -363,7 +383,9 @@ async def test_a_document_read_without_any_scope_stores_no_copy(monkeypatch):
     monkeypatch.setattr("app.services.builtin_tools.kb.persist_tool_artifact", persist)
     _, executor = build_kb_document_read_tools(None, "anonymous", [(str(kb.id), kb.name)])
 
-    out = await executor.execute_tool(ToolCall(id="d1", name="get_knowledge_document", arguments={"document_id": str(doc.id)}))
+    out = await executor.execute_tool(
+        ToolCall(id="d1", name="get_knowledge_document", arguments={"document_id": str(doc.id)})
+    )
 
     assert doc.content in out.content
     persist.assert_not_awaited()
@@ -402,7 +424,9 @@ async def test_a_capture_not_shown_to_the_user_is_a_working_file(monkeypatch):
 
     async def _persist(**kwargs):
         sources.append(kwargs["source"])
-        return _stored_ref(name=kwargs["filename"], content_type="image/png", data=kwargs["raw_bytes"], source=kwargs["source"])
+        return _stored_ref(
+            name=kwargs["filename"], content_type="image/png", data=kwargs["raw_bytes"], source=kwargs["source"]
+        )
 
     async def _shot(_key, full_page=False, selector=None):
         return b"\x89PNG not really"
@@ -414,7 +438,9 @@ async def test_a_capture_not_shown_to_the_user_is_a_working_file(monkeypatch):
     )
 
     for show in (True, False):
-        await executor.execute_tool(ToolCall(id="s", name="browser", arguments={"action": "screenshot", "show_to_user": show}))
+        await executor.execute_tool(
+            ToolCall(id="s", name="browser", arguments={"action": "screenshot", "show_to_user": show})
+        )
 
     assert sources == ["agent", "agent_working"]
 
@@ -436,7 +462,9 @@ async def test_the_channel_message_and_the_reply_show_their_files(monkeypatch):
     attached: list[tuple[str, list]] = []
 
     async def _store_message(_db, conversation_id, role, content, **_kwargs):
-        message = SimpleNamespace(id=uuid.uuid4(), role=role, content=content, conversation_id=conversation_id, channel="slack")
+        message = SimpleNamespace(
+            id=uuid.uuid4(), role=role, content=content, conversation_id=conversation_id, channel="slack"
+        )
         stored.append(message)
         return message
 
@@ -547,7 +575,9 @@ async def test_the_widget_binds_integration_downloads_to_its_conversation(monkey
     )
     session_id = str(uuid.uuid4())
 
-    answer = await public_chat._run_public_agent_chat(_FakeDB(), agent, [], "export it", session_id=session_id, file_context=FileContext())
+    answer = await public_chat._run_public_agent_chat(
+        _FakeDB(), agent, [], "export it", session_id=session_id, file_context=FileContext()
+    )
 
     (context,) = contexts
     assert context["conversation_id"] == session_id

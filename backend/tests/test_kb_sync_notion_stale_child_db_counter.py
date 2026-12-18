@@ -64,9 +64,7 @@ def _make_kb() -> SimpleNamespace:
 
 def _make_db() -> AsyncMock:
     db = AsyncMock()
-    db.begin_nested = MagicMock(
-        return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock())
-    )
+    db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
     db.commit = AsyncMock()
     db.flush = AsyncMock()
     return db
@@ -89,22 +87,15 @@ def _page_and_blocks_responses(child_db_count: int = 1):
             "properties": {},
             "parent": {"type": "page_id"},
         },
-        request=httpx.Request(
-            "GET", f"https://api.notion.com/v1/pages/{_PAGE_ID}"
-        ),
+        request=httpx.Request("GET", f"https://api.notion.com/v1/pages/{_PAGE_ID}"),
     )
     blocks_resp = httpx.Response(
         200,
         json={
-            "results": [
-                {"type": "child_database", "id": _CHILD_DB_ID}
-                for _ in range(child_db_count)
-            ],
+            "results": [{"type": "child_database", "id": _CHILD_DB_ID} for _ in range(child_db_count)],
             "has_more": False,
         },
-        request=httpx.Request(
-            "GET", f"https://api.notion.com/v1/blocks/{_PAGE_ID}/children"
-        ),
+        request=httpx.Request("GET", f"https://api.notion.com/v1/blocks/{_PAGE_ID}/children"),
     )
 
     async def fake_request(self, client, method, url, **kwargs):
@@ -125,9 +116,7 @@ def _sync_patches(query_mock):
             new=AsyncMock(return_value="tok"),
         ),
         patch("app.services.kb_sync._query_notion_database_pages", new=query_mock),
-        patch(
-            "app.services.kb_sync._persist_stale_child_dbs", new=AsyncMock()
-        ),
+        patch("app.services.kb_sync._persist_stale_child_dbs", new=AsyncMock()),
         patch(
             "app.services.kb_sync._delete_stale_documents",
             new=AsyncMock(return_value=0),
@@ -197,9 +186,7 @@ async def test_counter_increments_once_per_run() -> None:
         stale=stale,
         child_db_count=2,
     )
-    assert stale.get(_CHILD_DB_ID, 0) == 1, (
-        "The counter must grow at most once per sync cycle"
-    )
+    assert stale.get(_CHILD_DB_ID, 0) == 1, "The counter must grow at most once per sync cycle"
 
 
 @pytest.mark.asyncio
@@ -214,14 +201,8 @@ async def test_quarantine_warning_at_threshold(
             stale=stale,
         )
     assert stale[_CHILD_DB_ID] == _NOTION_STALE_CHILD_DB_THRESHOLD
-    quarantine_logs = [
-        r
-        for r in caplog.records
-        if "consecutive sync cycle" in r.message and _CHILD_DB_ID in r.message
-    ]
-    assert quarantine_logs, (
-        "Expected a quarantine-trigger warning naming the child DB"
-    )
+    quarantine_logs = [r for r in caplog.records if "consecutive sync cycle" in r.message and _CHILD_DB_ID in r.message]
+    assert quarantine_logs, "Expected a quarantine-trigger warning naming the child DB"
 
 
 @pytest.mark.asyncio
@@ -241,15 +222,11 @@ async def test_quarantined_child_db_is_skipped() -> None:
 @pytest.mark.asyncio
 async def test_below_threshold_success_resets_counter() -> None:
     """Below the threshold the DB is still queried; success removes the entry."""
-    stale: dict[str, int] = {
-        _CHILD_DB_ID: _NOTION_STALE_CHILD_DB_THRESHOLD - 1
-    }
+    stale: dict[str, int] = {_CHILD_DB_ID: _NOTION_STALE_CHILD_DB_THRESHOLD - 1}
     query_mock = AsyncMock(return_value=[])
     await _run_sync(query_mock=query_mock, stale=stale)
     query_mock.assert_awaited()
-    assert _CHILD_DB_ID not in stale, (
-        "A successful query must remove the child DB from stale_child_databases"
-    )
+    assert _CHILD_DB_ID not in stale, "A successful query must remove the child DB from stale_child_databases"
 
 
 @pytest.mark.asyncio
@@ -260,9 +237,7 @@ async def test_404_takes_counted_404_path_not_counter() -> None:
         query_mock=AsyncMock(side_effect=_make_http_error(404)),
         stale=stale,
     )
-    assert _CHILD_DB_ID not in stale, (
-        "404s are handled by stale_child_dbs, not the non-404 failure counter"
-    )
+    assert _CHILD_DB_ID not in stale, "404s are handled by stale_child_dbs, not the non-404 failure counter"
 
 
 @pytest.mark.asyncio
@@ -330,9 +305,7 @@ async def test_prior_non_404_failures_do_not_seed_when_404_already_tracked() -> 
     stale_non404: dict[str, int] = {_CHILD_DB_ID: _NOTION_CHILD_DB_STALE_THRESHOLD - 1}
     # Child DB already has one prior 404 run tracked
     now_str = datetime.now(UTC).isoformat()
-    stale_404: dict = {
-        _CHILD_DB_ID: {"count": 1, "first_failed_at": now_str, "last_failed_at": now_str}
-    }
+    stale_404: dict = {_CHILD_DB_ID: {"count": 1, "first_failed_at": now_str, "last_failed_at": now_str}}
 
     await _run_sync(
         query_mock=AsyncMock(side_effect=_make_http_error(404)),
@@ -366,8 +339,7 @@ async def test_corrupt_404_entry_does_not_block_seeding() -> None:
     )
 
     assert stale_404[_CHILD_DB_ID]["count"] == _NOTION_CHILD_DB_STALE_THRESHOLD, (
-        "A corrupt existing entry must be treated as absent so the prior "
-        "non-404 streak still seeds the 404 counter"
+        "A corrupt existing entry must be treated as absent so the prior non-404 streak still seeds the 404 counter"
     )
 
 
@@ -381,17 +353,9 @@ async def test_tracking_disabled_when_none(
             query_mock=AsyncMock(side_effect=_make_http_error(400)),
             stale=None,
         )
-    quarantine_logs = [
-        r for r in caplog.records if "consecutive sync cycle" in r.message
-    ]
-    assert not quarantine_logs, (
-        "No quarantine log expected when stale_child_databases=None"
-    )
-    failure_logs = [
-        r
-        for r in caplog.records
-        if "Failed to query child database" in r.message
-    ]
+    quarantine_logs = [r for r in caplog.records if "consecutive sync cycle" in r.message]
+    assert not quarantine_logs, "No quarantine log expected when stale_child_databases=None"
+    failure_logs = [r for r in caplog.records if "Failed to query child database" in r.message]
     assert failure_logs, "Standard failure warning must still be emitted"
 
 
@@ -438,9 +402,7 @@ async def _run_isolated_notion_sync(
     """
     from app.services.kb_sync_scheduler import _run_sync_in_isolated_session
 
-    sync_db, src_row, session_factory = _make_isolated_session_mocks(
-        dict(source_config)
-    )
+    sync_db, src_row, session_factory = _make_isolated_session_mocks(dict(source_config))
 
     async def _fake_sync_notion_pages(
         *_a,
@@ -456,12 +418,8 @@ async def _run_isolated_notion_sync(
 
     with (
         patch("app.core.database.async_session", session_factory),
-        patch(
-            "app.services.kb_sync._apply_sync_statement_timeout", new=AsyncMock()
-        ),
-        patch(
-            "app.services.kb_sync.sync_notion_pages", new=_fake_sync_notion_pages
-        ),
+        patch("app.services.kb_sync._apply_sync_statement_timeout", new=AsyncMock()),
+        patch("app.services.kb_sync.sync_notion_pages", new=_fake_sync_notion_pages),
     ):
         await _run_sync_in_isolated_session(
             source_type="notion",

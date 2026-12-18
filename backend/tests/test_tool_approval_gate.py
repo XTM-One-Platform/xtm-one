@@ -170,14 +170,12 @@ def test_a_different_integration_still_gates():
 
 def test_exemption_does_not_leak_to_builtin_tools():
     """A source of "" must never accidentally match an exempt entry."""
-    decision = _evaluate(
-        tool_source="", exempt_sources=frozenset({"", "integration:notion"})
-    )
+    decision = _evaluate(tool_source="", exempt_sources=frozenset({"", "integration:notion"}))
     assert decision.action == "pause"
 
 
 def test_integration_exemption_is_distinguishable_in_the_audit_trail():
-    """"the operator exempted this connection" is not "this tool is whitelisted"."""
+    """ "the operator exempted this connection" is not "this tool is whitelisted"."""
     from app.tools.approval import OUTCOME_INTEGRATION_EXEMPT, OUTCOME_WHITELISTED
 
     assert OUTCOME_INTEGRATION_EXEMPT != OUTCOME_WHITELISTED

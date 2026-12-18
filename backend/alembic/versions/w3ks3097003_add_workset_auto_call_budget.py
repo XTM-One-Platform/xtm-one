@@ -63,8 +63,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": name},
         ).scalar()
@@ -76,9 +75,7 @@ def upgrade() -> None:
     if not _has_table(conn, _TABLE):
         return
 
-    missing = [
-        (name, ddl) for name, ddl in _COLUMNS if not _has_column(conn, _TABLE, name)
-    ]
+    missing = [(name, ddl) for name, ddl in _COLUMNS if not _has_column(conn, _TABLE, name)]
     # Steady-state re-run (a fresh install stamped head, a replica retried)
     # takes no lock at all.
     if not missing:
@@ -87,9 +84,7 @@ def upgrade() -> None:
     terminate_lock_holders(conn, _TABLE)
     set_lock_timeout(conn)
     for name, ddl in missing:
-        op.execute(
-            sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {name} {ddl}")
-        )
+        op.execute(sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {name} {ddl}"))
 
 
 def downgrade() -> None:

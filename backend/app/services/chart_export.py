@@ -327,9 +327,7 @@ def _own_decimals(amount: float) -> int:
     return min(MAX_AUTO_DECIMALS, 1 - math.floor(math.log10(magnitude)))
 
 
-def run_decimals(
-    values: Iterable[float], *, compact: bool, pinned: tuple[float, str, str] | None = None
-) -> int:
+def run_decimals(values: Iterable[float], *, compact: bool, pinned: tuple[float, str, str] | None = None) -> int:
     """The decimals a run of values is written with when its chart sets none -
     the values one axis writes together, its ticks or its labels
     (``chartValueWriter`` in chart-format.ts): those its smallest amount
@@ -526,9 +524,7 @@ def axis_number_format(chart: Mapping[str, object], ticks: Sequence[float], *, w
     if fmt == "percent":
         return f'{_digits(ticks, 1, precision)}"%"'
     if fmt == "currency":
-        return compact_format(
-            ticks, prefix=_currency_prefix(unit_text), precision=precision, pinned=pinned_tier(chart)
-        )
+        return compact_format(ticks, prefix=_currency_prefix(unit_text), precision=precision, pinned=pinned_tier(chart))
     suffix = _unit_suffix(unit_text) if with_unit else ""
     if compact:
         return compact_format(ticks, suffix=suffix, precision=precision)

@@ -110,4 +110,3 @@ def test_a_code_source_scope_refusal_is_the_preview_reason(source: str, label: s
     plan = imp.ImportPlan(section="assets", source=source, source_total=None, read=0, error=error)
     reason = plan.as_dict()["error_reason"]
     assert reason is not None and reason.startswith(f"{label} refused the read (HTTP 403): grant the token")
-

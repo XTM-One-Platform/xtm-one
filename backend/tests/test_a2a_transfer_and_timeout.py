@@ -67,21 +67,36 @@ def run_task(monkeypatch):
 
     def _drive(*, returns=("answer", None), error_out=None, raises=None):
         agent_id, run_id = uuid.uuid4(), uuid.uuid4()
-        task = type("T", (), {"id": uuid.uuid4(), "run_id": run_id,
-                              "exposure_id": uuid.uuid4(),
-                              "context_id": uuid.uuid4(),
-                              "caller_question": None,
-                              "clarification_count": 0,
-                              "lease_heartbeat_at": None})()
-        run = type("R", (), {"id": run_id, "status": "pending",
-                             "agent_id": agent_id,
-                             "trigger_context": {"client_id": "partner-1"},
-                             "trigger_payload": {"message": "go"}})()
-        exposure = type("E", (), {"id": task.exposure_id, "revoked_at": None,
-                                  "run_as_user_id": uuid.uuid4()})()
-        agent = type("A", (), {"id": agent_id, "name": "Exposed",
-                               "builtin_tool_ids": [], "handover_agent_ids": [],
-                               "handover_types": {}})()
+        task = type(
+            "T",
+            (),
+            {
+                "id": uuid.uuid4(),
+                "run_id": run_id,
+                "exposure_id": uuid.uuid4(),
+                "context_id": uuid.uuid4(),
+                "caller_question": None,
+                "clarification_count": 0,
+                "lease_heartbeat_at": None,
+            },
+        )()
+        run = type(
+            "R",
+            (),
+            {
+                "id": run_id,
+                "status": "pending",
+                "agent_id": agent_id,
+                "trigger_context": {"client_id": "partner-1"},
+                "trigger_payload": {"message": "go"},
+            },
+        )()
+        exposure = type("E", (), {"id": task.exposure_id, "revoked_at": None, "run_as_user_id": uuid.uuid4()})()
+        agent = type(
+            "A",
+            (),
+            {"id": agent_id, "name": "Exposed", "builtin_tool_ids": [], "handover_agent_ids": [], "handover_types": {}},
+        )()
         finalised: dict = {}
 
         async def _fake_chat(**kwargs):
@@ -94,9 +109,7 @@ def run_task(monkeypatch):
             return returns
 
         async def _fake_finalise(_db, _task, _run_id, status, summary, error, **kw):
-            finalised.update(
-                status=status, summary=summary, error=error, **kw
-            )
+            finalised.update(status=status, summary=summary, error=error, **kw)
 
         async def _noop(*_a, **_k):
             return None
@@ -154,9 +167,7 @@ class TestATimeoutIsAFailureNotAnAnswer:
         """A FAILED task's reason is whitelisted before it crosses the trust
         boundary; an unlisted one becomes a generic line the partner cannot
         tell from any other failure."""
-        assert task_svc.TIMEOUT_ERROR_TEXT.startswith(
-            task_svc._PARTNER_VISIBLE_ERROR_PREFIXES
-        )
+        assert task_svc.TIMEOUT_ERROR_TEXT.startswith(task_svc._PARTNER_VISIBLE_ERROR_PREFIXES)
 
     def test_the_chat_loop_reports_the_timeout_it_swallows(self):
         """The producing half of the contract: the loop catches
@@ -238,34 +249,35 @@ class TestATransferredAnswerIsAttributed:
 
 class TestTheArtifactSaysWhoAnswered:
     def _task(self, run_id, responder=None):
-        return type("T", (), {"id": uuid.uuid4(), "context_id": uuid.uuid4(),
-                              "run_id": run_id, "rejected_reason": None,
-                              "cancel_requested_at": None, "client_id": "c1",
-                              "responding_agent_id": responder})()
+        return type(
+            "T",
+            (),
+            {
+                "id": uuid.uuid4(),
+                "context_id": uuid.uuid4(),
+                "run_id": run_id,
+                "rejected_reason": None,
+                "cancel_requested_at": None,
+                "client_id": "c1",
+                "responding_agent_id": responder,
+            },
+        )()
 
     def _run(self, run_id, result="answer"):
-        return type("R", (), {"id": run_id, "status": "completed",
-                              "result_summary": result, "error": None})()
+        return type("R", (), {"id": run_id, "status": "completed", "result_summary": result, "error": None})()
 
     def _agent(self, agent_id):
-        return type("A", (), {"id": agent_id, "name": "Addressed",
-                              "output_format": "text"})()
+        return type("A", (), {"id": agent_id, "name": "Addressed", "output_format": "text"})()
 
     async def test_a_transferred_artifact_names_the_peer(self):
         run_id, agent_id, peer = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
         db = _DB(self._run(run_id), "Peer Specialist")
-        arts = await task_svc.build_artifacts(
-            db, self._task(run_id, peer), self._agent(agent_id), "1.0"
-        )
-        assert arts[0]["metadata"] == {
-            "respondingAgent": {"id": str(peer), "name": "Peer Specialist"}
-        }
+        arts = await task_svc.build_artifacts(db, self._task(run_id, peer), self._agent(agent_id), "1.0")
+        assert arts[0]["metadata"] == {"respondingAgent": {"id": str(peer), "name": "Peer Specialist"}}
 
     async def test_an_untransferred_artifact_carries_no_metadata(self):
         run_id, agent_id = uuid.uuid4(), uuid.uuid4()
-        arts = await task_svc.build_artifacts(
-            _DB(self._run(run_id)), self._task(run_id), self._agent(agent_id), "1.0"
-        )
+        arts = await task_svc.build_artifacts(_DB(self._run(run_id)), self._task(run_id), self._agent(agent_id), "1.0")
         assert "metadata" not in arts[0]
 
     async def test_a_deleted_peer_still_attributes_by_id(self):
@@ -307,9 +319,7 @@ class TestAPipelineEntryIsTaskable:
         from app.services.agent_chat import filter_handover_agents_by_type
 
         peer = type("A", (), {"id": uuid.uuid4()})()
-        assert filter_handover_agents_by_type(
-            [peer], {str(peer.id): handover_type}, None
-        ) == [peer]
+        assert filter_handover_agents_by_type([peer], {str(peer.id): handover_type}, None) == [peer]
 
     async def test_the_terminal_stage_answers_and_is_named(self, run_task):
         """A pipeline's reply is the last stage's, under the addressed agent's
@@ -412,7 +422,8 @@ class TestNothingAfterTheLoopRunsOnACancelledTurn:
 
         assert (
             await _turn_was_cancelled(
-                self._db("cancelled"), "11111111-1111-1111-1111-111111111111",
+                self._db("cancelled"),
+                "11111111-1111-1111-1111-111111111111",
                 asyncio.Event(),
             )
             is True
@@ -425,7 +436,8 @@ class TestNothingAfterTheLoopRunsOnACancelledTurn:
 
         assert (
             await _turn_was_cancelled(
-                self._db("running"), "11111111-1111-1111-1111-111111111111",
+                self._db("running"),
+                "11111111-1111-1111-1111-111111111111",
                 asyncio.Event(),
             )
             is False
@@ -454,7 +466,7 @@ class TestNothingAfterTheLoopRunsOnACancelledTurn:
             ("── Pipeline: FINALIZE stage", "_load_pipeline_tool("),
             (
                 "── Mandatory transfer: evaluate conditions post-loop",
-                "transfer_result[\"mandatory\"]",
+                'transfer_result["mandatory"]',
             ),
             (
                 "── Handle transfer (if the agent decided to transfer)",
@@ -465,9 +477,7 @@ class TestNothingAfterTheLoopRunsOnACancelledTurn:
             block = src[start : start + 2500]
             guard = block.find("await _turn_was_cancelled(")
             assert guard != -1, f"{section} is not guarded"
-            assert guard < block.index(work), (
-                f"{section} does its work before checking"
-            )
+            assert guard < block.index(work), f"{section} does its work before checking"
 
     def test_the_cancelled_loop_reply_is_what_would_have_been_forwarded(self):
         """Not a guess about the content: the loop's own constant is the thing

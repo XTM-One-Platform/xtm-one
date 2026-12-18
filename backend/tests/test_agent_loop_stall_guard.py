@@ -209,9 +209,7 @@ def test_collapse_redundant_keeps_newest_duplicate():
         ChatMessage(role="user", content="q"),
         ChatMessage(role="tool", content=dup, tool_call_id="t1", name="list_x"),
         ChatMessage(role="tool", content=dup, tool_call_id="t2", name="list_x"),
-        ChatMessage(
-            role="tool", content="OTHER-" + ("C" * 800), tool_call_id="t3", name="list_y"
-        ),
+        ChatMessage(role="tool", content="OTHER-" + ("C" * 800), tool_call_id="t3", name="list_y"),
     ]
 
     freed = _collapse_redundant_tool_results(messages)
@@ -227,12 +225,8 @@ def test_collapse_redundant_keeps_newest_duplicate():
 def test_collapse_redundant_leaves_distinct_results_untouched():
     messages = [
         ChatMessage(role="user", content="q"),
-        ChatMessage(
-            role="tool", content="A" * 800, tool_call_id="t1", name="list_x"
-        ),
-        ChatMessage(
-            role="tool", content="B" * 800, tool_call_id="t2", name="list_x"
-        ),
+        ChatMessage(role="tool", content="A" * 800, tool_call_id="t1", name="list_x"),
+        ChatMessage(role="tool", content="B" * 800, tool_call_id="t2", name="list_x"),
     ]
     assert _collapse_redundant_tool_results(messages) == 0
     assert messages[1].content == "A" * 800
@@ -275,9 +269,7 @@ _TINY_PNG = (
 )
 
 
-def _shot_file(
-    name: str = "desktop.png", *, size: int | None = None, file_id: str | None = None
-) -> FileRef:
+def _shot_file(name: str = "desktop.png", *, size: int | None = None, file_id: str | None = None) -> FileRef:
     ref = FileRef.from_bytes(_TINY_PNG, name, "image/png", file_id=file_id)
     if size is not None:
         # The retention budget reads the stored size, not the bytes.
@@ -291,9 +283,7 @@ def _shot_file(
 # ---------------------------------------------------------------------------
 
 
-def _image_batch(
-    batch: int, count: int, *, size: int | None = None
-) -> list[ChatMessage]:
+def _image_batch(batch: int, count: int, *, size: int | None = None) -> list[ChatMessage]:
     """One assistant ``tool_calls`` turn answered by ``count`` image results —
     the shape of a parallel batch of ``download_notion_file`` calls."""
     calls = [
@@ -310,15 +300,10 @@ def _image_batch(
         out.append(
             ChatMessage(
                 role="tool",
-                content=(
-                    f"Downloaded 'diagram-{batch}-{i}.png' from Notion as a "
-                    f"reusable file. [[FILE:{file_id}]]"
-                ),
+                content=(f"Downloaded 'diagram-{batch}-{i}.png' from Notion as a reusable file. [[FILE:{file_id}]]"),
                 tool_call_id=f"b{batch}-c{i}",
                 name="download_notion_file",
-                files=[
-                    _shot_file(f"diagram-{batch}-{i}.png", size=size, file_id=file_id)
-                ],
+                files=[_shot_file(f"diagram-{batch}-{i}.png", size=size, file_id=file_id)],
             )
         )
     return out
@@ -367,10 +352,7 @@ def test_clear_stale_tool_result_files_counts_groups_not_messages():
     dropped = _clear_stale_tool_result_files(messages)
 
     assert dropped == 3
-    by_batch = {
-        b: [m for m in _tool_msgs(messages) if m.tool_call_id.startswith(f"b{b}-")]
-        for b in (1, 2, 3)
-    }
+    by_batch = {b: [m for m in _tool_msgs(messages) if m.tool_call_id.startswith(f"b{b}-")] for b in (1, 2, 3)}
     assert all(m.files is None for m in by_batch[1])
     assert all(m.files for m in by_batch[2])
     assert all(m.files for m in by_batch[3])
@@ -420,9 +402,9 @@ def test_dropped_files_remove_the_tools_own_attachment_claim_sentence():
     are untouched, and a body without such a claim is unchanged."""
     messages = [ChatMessage(role="user", content="q")]
     messages += _image_batch(1, 1)
-    messages[-1].content = (
-        "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to "
-        "this result. [[FILE:file-1-0]]"
+    last = messages[-1]
+    last.content = (
+        "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to this result. [[FILE:file-1-0]]"
     )
     messages += [
         ChatMessage(
@@ -453,9 +435,7 @@ def test_dropped_files_remove_the_tools_own_attachment_claim_sentence():
     _assert_states_one_thing_about_the_pixels(first)
     # The screenshot keeps its instructions and the Markdown the reply must
     # carry; only the attachment sentence is removed.
-    assert shot.content.startswith(
-        "Captured. Include this EXACT Markdown: ![shot](/api/v1/chat/files/shot-1/download)"
-    )
+    assert shot.content.startswith("Captured. Include this EXACT Markdown: ![shot](/api/v1/chat/files/shot-1/download)")
     _assert_states_one_thing_about_the_pixels(shot)
     _assert_self_describing_stub(first, "diagram-1-0.png", "file-1-0")
     _assert_self_describing_stub(shot, "desktop.png", "shot-1")
@@ -474,10 +454,7 @@ def test_dropped_files_note_is_the_only_statement_when_the_body_was_the_claim():
     messages = [ChatMessage(role="user", content="q")]
     messages += _image_batch(1, 1)
     messages[-1].name = "read_file_content"
-    messages[-1].content = (
-        "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to "
-        "this result."
-    )
+    messages[-1].content = "File: diagram-1-0.png (image/png, 377.5 KB) - the image is attached to this result."
     messages += _image_batch(2, 1)
     messages += _image_batch(3, 1)
 
@@ -580,8 +557,7 @@ def test_mark_tool_results_consumed_dates_a_result_once():
             "Full-desktop screenshot captured on runner 'audit-box'.\nThe PNG is "
             "attached as a native vision block on this tool result - you can see "
             "the pixels. Read the URL bar yourself.\nsource_file_id: abc",
-            "Full-desktop screenshot captured on runner 'audit-box'.\nRead the URL "
-            "bar yourself.\nsource_file_id: abc",
+            "Full-desktop screenshot captured on runner 'audit-box'.\nRead the URL bar yourself.\nsource_file_id: abc",
         ),
         # Rendered pages: plural claim spanning to "LOOK at them."
         (
@@ -597,8 +573,7 @@ def test_mark_tool_results_consumed_dates_a_result_once():
             "attached to this result, so you can see which one is the logo. Bind it "
             "with attach_template_asset using its file id:\n- logo.png (file_id a)\n"
             "- mark.png (file_id b)",
-            "Bind it with attach_template_asset using its file id:\n- logo.png "
-            "(file_id a)\n- mark.png (file_id b)",
+            "Bind it with attach_template_asset using its file id:\n- logo.png (file_id a)\n- mark.png (file_id b)",
         ),
         # download_opencti_file: the claim is the last line of a metadata block.
         (
@@ -608,8 +583,7 @@ def test_mark_tool_results_consumed_dates_a_result_once():
         ),
         # HackerOne report PDF: "attached to this conversation" variant.
         (
-            "Generated the PDF for HackerOne report #4242 (47 KB). It is attached "
-            "to this conversation for analysis.",
+            "Generated the PDF for HackerOne report #4242 (47 KB). It is attached to this conversation for analysis.",
             "Generated the PDF for HackerOne report #4242 (47 KB).",
         ),
         # No claim: untouched, whitespace included.
@@ -648,15 +622,12 @@ def test_claims_are_only_stripped_from_a_body_that_is_losing_files():
         name="read_file_content",
     )
     assert _drop_tool_result_files(error) == ""
-    assert error.content == (
-        "Error: no file 'x.png' is attached to this conversation. Use list_files."
-    )
+    assert error.content == ("Error: no file 'x.png' is attached to this conversation. Use list_files.")
 
     pdf = ChatMessage(
         role="tool",
         content=(
-            "Generated the PDF for HackerOne report #4242 (47 KB). It is attached "
-            "to this conversation for analysis."
+            "Generated the PDF for HackerOne report #4242 (47 KB). It is attached to this conversation for analysis."
         ),
         tool_call_id="p1",
         name="download_hackerone_report_pdf",
@@ -685,9 +656,7 @@ def test_clear_stale_tool_result_files_oversize_batch_keeps_first_that_fit():
     # (recency cliff — nothing smaller slips back under the budget).
     messages += _image_batch(1, 5, size=1024 * 1024)
 
-    dropped = _clear_stale_tool_result_files(
-        messages, files_budget_bytes=int(2.5 * 1024 * 1024)
-    )
+    dropped = _clear_stale_tool_result_files(messages, files_budget_bytes=int(2.5 * 1024 * 1024))
 
     assert dropped == 3
     tool_msgs = _tool_msgs(messages)
@@ -744,9 +713,7 @@ def _unseen_latest_batch(messages: list[ChatMessage]):
 
     consumed: dict[int, ChatMessage] = {}
     groups = _tool_groups(messages)
-    _mark_tool_results_consumed(
-        [m for g in groups[:-1] for m in g], consumed
-    )
+    _mark_tool_results_consumed([m for g in groups[:-1] for m in g], consumed)
     return _unseen_tool_result_predicate(consumed)
 
 
@@ -773,9 +740,7 @@ def test_unseen_files_are_never_stripped_whatever_the_budget():
     messages += _image_batch(2, 2, size=1024 * 1024)  # unseen: the just-returned batch
     is_unseen = _unseen_latest_batch(messages)
 
-    dropped = _clear_stale_tool_result_files(
-        messages, files_budget_bytes=1024, is_unseen=is_unseen
-    )
+    dropped = _clear_stale_tool_result_files(messages, files_budget_bytes=1024, is_unseen=is_unseen)
 
     latest = [m for m in _tool_msgs(messages) if m.tool_call_id.startswith("b2-")]
     older = [m for m in _tool_msgs(messages) if m.tool_call_id.startswith("b1-")]
@@ -794,9 +759,7 @@ def test_unseen_oversize_batch_is_kept_whole_and_the_floor_yields_to_it():
     messages += _image_batch(1, 5, size=1024 * 1024)
     is_unseen = _unseen_latest_batch(messages)
 
-    dropped = _clear_stale_tool_result_files(
-        messages, files_budget_bytes=int(2.5 * 1024 * 1024), is_unseen=is_unseen
-    )
+    dropped = _clear_stale_tool_result_files(messages, files_budget_bytes=int(2.5 * 1024 * 1024), is_unseen=is_unseen)
 
     assert dropped == 0
     assert all(m.files for m in _tool_msgs(messages))
@@ -1086,16 +1049,12 @@ class _ScriptedLLM(BaseLLMProvider):
         self._script = script
         self.calls = 0
 
-    async def chat(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs
-    ):
+    async def chat(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
         idx = self.calls
         self.calls += 1
         return self._script(idx, model)
 
-    async def chat_stream(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs
-    ):
+    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, tools=None, **kwargs):
         yield "x"
 
     async def embed(self, text, model=None):
@@ -1114,7 +1073,9 @@ async def test_stall_guard_reprompts_then_finishes():
     def script(idx, model):
         if idx == 0:
             return ChatResponse(
-                content="", model=model or "stub", tool_calls=[tool_call],
+                content="",
+                model=model or "stub",
+                tool_calls=[tool_call],
                 stop_reason="tool_use",
             )
         if idx == 1:
@@ -1122,9 +1083,7 @@ async def test_stall_guard_reprompts_then_finishes():
                 content="Done analyzing. Executing the writes now.",
                 model=model or "stub",
             )
-        return ChatResponse(
-            content="All owners assigned. Task complete.", model=model or "stub"
-        )
+        return ChatResponse(content="All owners assigned. Task complete.", model=model or "stub")
 
     llm = _ScriptedLLM(script)
     tools, executor = _work_tools()
@@ -1140,9 +1099,7 @@ async def test_stall_guard_reprompts_then_finishes():
 
     assert response.content == "All owners assigned. Task complete."
     assert llm.calls == 3  # tool call -> narration (nudged) -> real answer
-    assert any(
-        _STALL_CONTINUATION_NUDGE in (m.content or "") for m in messages
-    )
+    assert any(_STALL_CONTINUATION_NUDGE in (m.content or "") for m in messages)
 
 
 @pytest.mark.asyncio
@@ -1156,7 +1113,9 @@ async def test_stall_guard_is_bounded_when_model_keeps_narrating():
     def script(idx, model):
         if idx == 0:
             return ChatResponse(
-                content="", model=model or "stub", tool_calls=[tool_call],
+                content="",
+                model=model or "stub",
+                tool_calls=[tool_call],
                 stop_reason="tool_use",
             )
         return ChatResponse(content=narration, model=model or "stub")
@@ -1174,9 +1133,7 @@ async def test_stall_guard_is_bounded_when_model_keeps_narrating():
     )
 
     assert response.content == narration
-    nudges = sum(
-        1 for m in messages if (m.content or "") == _STALL_CONTINUATION_NUDGE
-    )
+    nudges = sum(1 for m in messages if (m.content or "") == _STALL_CONTINUATION_NUDGE)
     assert nudges == _MAX_STALL_CONTINUATIONS
 
 
@@ -1190,7 +1147,9 @@ async def test_stall_guard_composing_event_carries_stall_reason():
     def script(idx, model):
         if idx == 0:
             return ChatResponse(
-                content="", model=model or "stub", tool_calls=[tool_call],
+                content="",
+                model=model or "stub",
+                tool_calls=[tool_call],
                 stop_reason="tool_use",
             )
         if idx == 1:
@@ -1198,9 +1157,7 @@ async def test_stall_guard_composing_event_carries_stall_reason():
                 content="Done analyzing. Executing the writes now.",
                 model=model or "stub",
             )
-        return ChatResponse(
-            content="All owners assigned. Task complete.", model=model or "stub"
-        )
+        return ChatResponse(content="All owners assigned. Task complete.", model=model or "stub")
 
     llm = _ScriptedLLM(script)
     tools, executor = _work_tools()
@@ -1239,18 +1196,23 @@ async def test_budget_driven_composing_event_has_no_stall_reason():
         """Calls a tool on every turn until tools are stripped."""
 
         async def chat(
-            self, messages, model=None, temperature=0.7, max_tokens=4096,
-            tools=None, **kwargs,
+            self,
+            messages,
+            model=None,
+            temperature=0.7,
+            max_tokens=4096,
+            tools=None,
+            **kwargs,
         ):
             self.calls += 1
             if tools:
                 return ChatResponse(
-                    content="", model=model or "stub", tool_calls=[tool_call],
+                    content="",
+                    model=model or "stub",
+                    tool_calls=[tool_call],
                     stop_reason="tool_use",
                 )
-            return ChatResponse(
-                content="Best-effort summary.", model=model or "stub"
-            )
+            return ChatResponse(content="Best-effort summary.", model=model or "stub")
 
     llm = _ToolHungryLLM(lambda idx, model: None)
     tools, executor = _work_tools()
@@ -1281,9 +1243,7 @@ async def test_no_stall_nudge_without_prior_tool_use():
     matches the present-tense execution pattern (gated on had_tool_calls_this_run)."""
 
     def script(idx, model):
-        return ChatResponse(
-            content="Executing the writes now.", model=model or "stub"
-        )
+        return ChatResponse(content="Executing the writes now.", model=model or "stub")
 
     llm = _ScriptedLLM(script)
     tools, executor = _work_tools()
@@ -1299,9 +1259,7 @@ async def test_no_stall_nudge_without_prior_tool_use():
 
     assert response.content == "Executing the writes now."
     assert llm.calls == 1  # returned immediately, no nudge
-    assert not any(
-        _STALL_CONTINUATION_NUDGE in (m.content or "") for m in messages
-    )
+    assert not any(_STALL_CONTINUATION_NUDGE in (m.content or "") for m in messages)
 
 
 # ---------------------------------------------------------------------------
@@ -1320,9 +1278,7 @@ class _TranscriptRecordingLLM(BaseLLMProvider):
         self.tool_bodies_per_request: list[list[str]] = []
 
     async def chat(self, messages, model=None, tools=None, **kwargs):
-        self.tool_bodies_per_request.append(
-            [m.content or "" for m in messages if m.role == "tool"]
-        )
+        self.tool_bodies_per_request.append([m.content or "" for m in messages if m.role == "tool"])
         return self._script(len(self.tool_bodies_per_request) - 1, model)
 
     async def chat_stream(self, messages, **kwargs):
@@ -1370,16 +1326,11 @@ async def test_compaction_gate_prune_keeps_the_unseen_batch_whole(monkeypatch):
     ]
 
     def _batch(first: int) -> list[ToolCall]:
-        return [
-            ToolCall(id=f"c{first + i}", name="read_chunk", arguments={"n": first + i})
-            for i in range(6)
-        ]
+        return [ToolCall(id=f"c{first + i}", name="read_chunk", arguments={"n": first + i}) for i in range(6)]
 
     def script(idx, model):
         if idx == 0:
-            return ChatResponse(
-                content="", model=model or "stub", tool_calls=_batch(0), stop_reason="tool_use"
-            )
+            return ChatResponse(content="", model=model or "stub", tool_calls=_batch(0), stop_reason="tool_use")
         if idx == 1:
             # Substantive text about batch A: the model has USED it, so the
             # gate may stub it on the next pass.
@@ -1391,7 +1342,8 @@ async def test_compaction_gate_prune_keeps_the_unseen_batch_whole(monkeypatch):
                     "putting the whole picture together for the answer. "
                     # Past the loop's preamble line (``_PREAMBLE_HOLDBACK_CHARS``):
                     # an account of the batch, not a stage plan.
-                    + "What the first half says: " + "the work blocks agree. " * 32
+                    + "What the first half says: "
+                    + "the work blocks agree. " * 32
                 ),
                 model=model or "stub",
                 tool_calls=_batch(10),
@@ -1485,9 +1437,7 @@ async def test_forced_answer_prune_keeps_the_unseen_batch_whole(monkeypatch):
                 content="",
                 model=model or "stub",
                 stop_reason="tool_use",
-                tool_calls=[
-                    ToolCall(id=f"c{i}", name="read_chunk", arguments={"n": i}) for i in range(6)
-                ],
+                tool_calls=[ToolCall(id=f"c{i}", name="read_chunk", arguments={"n": i}) for i in range(6)],
             )
 
         async def chat_stream(self, messages, **kwargs):

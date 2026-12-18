@@ -110,9 +110,7 @@ class Verdict:
 
 
 def _unusable(reason: str, detail: str | None = None, **kw) -> Verdict:
-    return Verdict(
-        usability=USABILITY_UNUSABLE, unusable_reason=reason, error_detail=detail, **kw
-    )
+    return Verdict(usability=USABILITY_UNUSABLE, unusable_reason=reason, error_detail=detail, **kw)
 
 
 def fingerprint_card(card: PartnerCard) -> str:
@@ -195,24 +193,14 @@ def select_interface(card: PartnerCard, pinned_origin: str) -> Selection | Refus
         on_origin.append(interface)
 
     if not on_origin:
-        return Refusal(
-            UNUSABLE_ORIGIN_MISMATCH, first_off_origin or "off-origin endpoint"
-        )
+        return Refusal(UNUSABLE_ORIGIN_MISMATCH, first_off_origin or "off-origin endpoint")
 
     speakable = [i for i in on_origin if transport_supported(i.transport)]
     if not speakable:
-        offered = ", ".join(
-            sorted(
-                {
-                    i.declared_transport or i.transport or "an unnamed binding"
-                    for i in on_origin
-                }
-            )
-        )
+        offered = ", ".join(sorted({i.declared_transport or i.transport or "an unnamed binding" for i in on_origin}))
         return Refusal(
             UNUSABLE_NO_COMMON_TRANSPORT,
-            f"Partner serves {offered}; this platform speaks "
-            f"{', '.join(SUPPORTED_TRANSPORTS)}.",
+            f"Partner serves {offered}; this platform speaks {', '.join(SUPPORTED_TRANSPORTS)}.",
         )
 
     for transport in SUPPORTED_TRANSPORTS:
@@ -224,19 +212,22 @@ def select_interface(card: PartnerCard, pinned_origin: str) -> Selection | Refus
                 return Selection(url=interface.url, transport=transport, version=agreed)
 
     offered = sorted({v for i in speakable for v in i.protocol_versions})
-    return Refusal(
-        UNUSABLE_NO_COMMON_VERSION, f"Partner offers {offered or 'no versions'}"
-    )
-
+    return Refusal(UNUSABLE_NO_COMMON_VERSION, f"Partner offers {offered or 'no versions'}")
 
 
 #: Asymmetric only. A symmetric algorithm here would let a partner sign its own
 #: card with a key we published, which is the algorithm-confusion attack the
 #: SDK's ``algorithms`` argument exists to prevent.
 _SIGNATURE_ALGORITHMS = [
-    "RS256", "RS384", "RS512",
-    "PS256", "PS384", "PS512",
-    "ES256", "ES384", "ES512",
+    "RS256",
+    "RS384",
+    "RS512",
+    "PS256",
+    "PS384",
+    "PS512",
+    "ES256",
+    "ES384",
+    "ES512",
     "EdDSA",
 ]
 
@@ -263,9 +254,7 @@ def _signature_headers(raw: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-async def _fetch_jwks(
-    url: str, *, http_client, pinned_origin: str, resolve_dns: bool
-) -> dict[str, Any] | None:
+async def _fetch_jwks(url: str, *, http_client, pinned_origin: str, resolve_dns: bool) -> dict[str, Any] | None:
     """One key set, or ``None`` when we will not or cannot fetch it.
 
     The ``jku`` comes out of the card's own protected header, so it is a
@@ -299,9 +288,7 @@ async def _fetch_jwks(
     return body if isinstance(body, dict) else None
 
 
-async def _card_signature_state(
-    raw: dict[str, Any], *, http_client, pinned_origin: str, resolve_dns: bool
-) -> str:
+async def _card_signature_state(raw: dict[str, Any], *, http_client, pinned_origin: str, resolve_dns: bool) -> str:
     """``verified`` or ``unsigned``; raises on a signature that does not verify.
 
     The keys are fetched BEFORE handing anything to the SDK, because its
@@ -398,9 +385,7 @@ async def verify_card(
     except Exception as exc:
         return _unusable(UNUSABLE_CARD_UNFETCHABLE, f"{type(exc).__name__}: {exc}")
     if response.status_code != 200:
-        return _unusable(
-            UNUSABLE_CARD_UNFETCHABLE, f"HTTP {response.status_code} from card URL"
-        )
+        return _unusable(UNUSABLE_CARD_UNFETCHABLE, f"HTTP {response.status_code} from card URL")
 
     # 3. Parse.
     try:
@@ -433,9 +418,7 @@ async def verify_card(
     #     cannot read is a malformed verdict — this function never raises,
     #     and nothing above it catches one.
     try:
-        card = project_card(
-            raw, signature_verified=signature_state == SIGNATURE_VERIFIED
-        )
+        card = project_card(raw, signature_verified=signature_state == SIGNATURE_VERIFIED)
     except Exception as exc:
         return _unusable(
             UNUSABLE_CARD_MALFORMED,
@@ -452,9 +435,7 @@ async def verify_card(
     #      JSON-RPC has two of each. See :func:`select_interface`.
     chosen = select_interface(card, pinned_origin)
     if isinstance(chosen, Refusal):
-        return _unusable(
-            chosen.reason, chosen.detail, signature_state=signature_state
-        )
+        return _unusable(chosen.reason, chosen.detail, signature_state=signature_state)
 
     return Verdict(
         usability=USABILITY_USABLE,
@@ -483,26 +464,18 @@ def detect_downgrade(settings, verdict: Verdict) -> Refusal | None:
     An UPGRADE — a newer version appearing — needs no permission and does not
     reach here.
     """
-    if (
-        settings.signature_state == SIGNATURE_VERIFIED
-        and verdict.signature_state == SIGNATURE_UNSIGNED
-    ):
+    if settings.signature_state == SIGNATURE_VERIFIED and verdict.signature_state == SIGNATURE_UNSIGNED:
         return Refusal(
             UNUSABLE_SIGNATURE_DOWNGRADED,
-            "This partner's card used to carry a signature that verified, and "
-            "now carries none.",
+            "This partner's card used to carry a signature that verified, and now carries none.",
         )
     if (
         settings.agreed_protocol_version
         and verdict.card is not None
-        and not still_offers(
-            verdict.card.protocol_versions, settings.agreed_protocol_version
-        )
+        and not still_offers(verdict.card.protocol_versions, settings.agreed_protocol_version)
         # Newer versions only is an upgrade off the agreed one, not a
         # withdrawal of it; ``apply_verdict`` renegotiates.
-        and not only_newer_than(
-            verdict.card.protocol_versions, settings.agreed_protocol_version
-        )
+        and not only_newer_than(verdict.card.protocol_versions, settings.agreed_protocol_version)
     ):
         # Compared through ``still_offers``, never by exact string:
         # negotiation normalises a partner's patch level (``0.3.0`` -> ``0.3``)

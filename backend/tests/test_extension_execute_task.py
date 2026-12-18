@@ -43,9 +43,7 @@ class _ScalarOneResult:
 
 class _FakeDb:
     async def execute(self, _stmt):
-        return _ScalarOneResult(
-            SimpleNamespace(id=uuid.uuid4(), slug="browser-scan-all", enabled=True)
-        )
+        return _ScalarOneResult(SimpleNamespace(id=uuid.uuid4(), slug="browser-scan-all", enabled=True))
 
     async def commit(self):
         return None

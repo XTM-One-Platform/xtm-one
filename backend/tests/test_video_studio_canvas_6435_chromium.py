@@ -153,7 +153,13 @@ def site(monkeypatch) -> Iterator[str]:
 async def _record(start_url: str, workdir: str, steps: list[dict], *, pixel_ratio: float = 1) -> capture.CaptureResult:
     script = spec.parse_take_script(
         spec.validate_take_script(
-            {"viewport": {"width": 1600, "height": 900}, "pixel_ratio": pixel_ratio, "settle_ms": 0, "end_hold_ms": 300, "steps": steps}
+            {
+                "viewport": {"width": 1600, "height": 900},
+                "pixel_ratio": pixel_ratio,
+                "settle_ms": 0,
+                "end_hold_ms": 300,
+                "steps": steps,
+            }
         )
     )
     return await _take(script, workdir, start_url, max_seconds=60)
@@ -162,7 +168,9 @@ async def _record(start_url: str, workdir: str, steps: list[dict], *, pixel_rati
 async def _take(script: spec.TakeScript, workdir: str, start_url: str, **options) -> capture.CaptureResult:
     """``capture.record_take``, skipped where Playwright's Chromium is missing - a failure under ``REQUIRE_CHROMIUM=1``."""
     try:
-        return await capture.record_take(script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), **options)
+        return await capture.record_take(
+            script, workdir=workdir, profile=None, start_url=start_url, policy=TargetPolicy(), **options
+        )
     except Exception as exc:
         if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc).lower():
             if os.environ.get("REQUIRE_CHROMIUM") == "1":
@@ -185,7 +193,11 @@ async def test_the_cursor_clicks_right_clicks_drags_and_wheels_the_canvas(site):
                 {"action": "click", "node": {"label": "B"}},
                 {"action": "right_click", "node": {"label": "C"}},
                 {"action": "press", "key": "Escape"},
-                {"action": "drag", "at": {"x": 0.2, "y": 0.2, "in": "#graph"}, "to": {"x": 0.6, "y": 0.6, "in": "#graph"}},
+                {
+                    "action": "drag",
+                    "at": {"x": 0.2, "y": 0.2, "in": "#graph"},
+                    "to": {"x": 0.6, "y": 0.6, "in": "#graph"},
+                },
                 {"action": "click", "node": {"label": "E"}, "modifiers": ["Control"]},
                 {"action": "wheel", "node": {"label": "A"}, "by": -360, "seconds": 0.6},
                 {"action": "wait", "seconds": 0.5},
@@ -199,7 +211,10 @@ async def test_the_cursor_clicks_right_clicks_drags_and_wheels_the_canvas(site):
     clicks = [e for e in logged if e["type"] == "click"]
     assert abs(clicks[0]["x"] - bx) <= 2 and abs(clicks[0]["y"] - by) <= 2
     before = logged[: logged.index(clicks[0])]
-    assert sum(1 for e in before[-12:] if e["type"] == "pointermove" and abs(e["x"] - bx) <= 2 and abs(e["y"] - by) <= 2) >= 3
+    assert (
+        sum(1 for e in before[-12:] if e["type"] == "pointermove" and abs(e["x"] - bx) <= 2 and abs(e["y"] - by) <= 2)
+        >= 3
+    )
     click = events[1]
     assert click["target"] == {"node": "B"} and click["point"] == {"x": bx, "y": by}
     assert click["box"] == {"x": bx - 24, "y": by - 24, "w": 48.0, "h": 48.0}
@@ -221,14 +236,33 @@ async def test_the_cursor_clicks_right_clicks_drags_and_wheels_the_canvas(site):
 
     # A recording scene on this take zooms toward B at the click.
     media = timeline.TakeMedia(
-        "t", result.duration, *result.viewport, result.pixel_ratio, 60, 60, events=result.events, cursor=[tuple(c) for c in result.cursor]
+        "t",
+        result.duration,
+        *result.viewport,
+        result.pixel_ratio,
+        60,
+        60,
+        events=result.events,
+        cursor=[tuple(c) for c in result.cursor],
     )
     time_map = timeline.build_time_map(
-        duration=result.duration, trim_start=0.0, trim_end=None, speed=1.0, idle_mode="off", idle_threshold=1.2, idle_speed=6.0,
+        duration=result.duration,
+        trim_start=0.0,
+        trim_end=None,
+        speed=1.0,
+        idle_mode="off",
+        idle_threshold=1.2,
+        idle_speed=6.0,
         events=result.events,
     )
     camera = timeline.plan_camera(
-        mode="auto", max_zoom=1.8, zoom_on=["click"], keyframes=[], media=media, time_map=time_map, trim_start=0.0,
+        mode="auto",
+        max_zoom=1.8,
+        zoom_on=["click"],
+        keyframes=[],
+        media=media,
+        time_map=time_map,
+        trim_start=0.0,
         out_duration=time_map[-1][0],
     )
     first = next(frame for frame in camera if frame[3] > 1.2)
@@ -258,7 +292,13 @@ async def test_a_relayout_is_captured_frame_after_frame_and_its_rate_logged(site
     The rate a loaded machine reaches is its own: what is judged is that the take says it."""
     with tempfile.TemporaryDirectory() as workdir:
         result = await _record(
-            site, workdir, [{"action": "wait", "seconds": 0.3}, {"action": "click", "selector": "#relayout"}, {"action": "wait", "seconds": 1.8}]
+            site,
+            workdir,
+            [
+                {"action": "wait", "seconds": 0.3},
+                {"action": "click", "selector": "#relayout"},
+                {"action": "wait", "seconds": 1.8},
+            ],
         )
         captured = capture_rate.measure(result.frames, result.events, duration=result.duration, fps=30, workdir=workdir)
         relayout = result.events[1]
@@ -281,7 +321,9 @@ async def test_a_relayout_is_captured_frame_after_frame_and_its_rate_logged(site
 
 
 @pytest.mark.parametrize(("rates", "lowered"), [({2.0: 14.0, 1.5: 40.0}, True), ({2.0: 4.7, 1.5: 8.0}, False)])
-async def test_a_worker_short_of_the_takes_rate_records_at_1_5_or_refuses_before_step_1(site, monkeypatch, rates, lowered):
+async def test_a_worker_short_of_the_takes_rate_records_at_1_5_or_refuses_before_step_1(
+    site, monkeypatch, rates, lowered
+):
     """The warm-up measured at the take's size before step 1 (here a worker said to capture *rates*): a take it cannot
     capture at pixel ratio 2 is recorded at 1.5 when that sustains it, else refused - never recorded as asked - naming
     the window measured sustaining it, where the worker captures the 1.5 rate's frames by their pixels."""
@@ -294,18 +336,31 @@ async def test_a_worker_short_of_the_takes_rate_records_at_1_5_or_refuses_before
     monkeypatch.setattr(capture_rate, "warm_up", warm_up)
     monkeypatch.setattr(capture_rate, "_TABLE", {})
     script = spec.parse_take_script(
-        spec.validate_take_script({"viewport": {"width": 1600, "height": 900}, "pixel_ratio": 2, "settle_ms": 0, "steps": [{"action": "wait", "seconds": 0.3}]})
+        spec.validate_take_script(
+            {
+                "viewport": {"width": 1600, "height": 900},
+                "pixel_ratio": 2,
+                "settle_ms": 0,
+                "steps": [{"action": "wait", "seconds": 0.3}],
+            }
+        )
     )
     with tempfile.TemporaryDirectory() as workdir:
         if not lowered:
             with pytest.raises(capture.TakeError) as refused:
                 await _take(script, workdir, site, max_seconds=30, warm_up=True)
-            assert str(refused.value).startswith("Refused before recording: this worker captures 3200x1800 frames at 5 fps")
-            assert re.search(r"sustaining 30 fps on this worker \(.*\) is a \d+x\d+ window at pixel ratio 1 \(", str(refused.value))
+            assert str(refused.value).startswith(
+                "Refused before recording: this worker captures 3200x1800 frames at 5 fps"
+            )
+            assert re.search(
+                r"sustaining 30 fps on this worker \(.*\) is a \d+x\d+ window at pixel ratio 1 \(", str(refused.value)
+            )
             return
         result = await _take(script, workdir, site, max_seconds=30, warm_up=True)
     assert result.frame_size == (2400, 1350) and result.pixel_ratio == 1.5
-    assert result.capture["pixel_ratio"] == {"asked": 2.0, "recorded": 1.5} and result.capture["preflight"]["fps"] == 14.0
+    assert (
+        result.capture["pixel_ratio"] == {"asked": 2.0, "recorded": 1.5} and result.capture["preflight"]["fps"] == 14.0
+    )
     assert any(note.startswith("This worker captured 3200x1800 frames at 14 fps") for note in result.notes)
 
 
@@ -325,7 +380,13 @@ async def test_a_take_captured_too_slowly_says_low_capture_rate_at_its_step(site
     monkeypatch.setattr(capture._Screencast, "_on_frame", on_frame)
     with tempfile.TemporaryDirectory() as workdir:
         result = await _record(
-            site, workdir, [{"action": "wait", "seconds": 0.3}, {"action": "click", "selector": "#relayout"}, {"action": "wait", "seconds": 1.8}]
+            site,
+            workdir,
+            [
+                {"action": "wait", "seconds": 0.3},
+                {"action": "click", "selector": "#relayout"},
+                {"action": "wait", "seconds": 1.8},
+            ],
         )
         captured = capture_rate.measure(result.frames, result.events, duration=result.duration, fps=30, workdir=workdir)
     # The stretch is judged on the frames this take recorded, never on the wall clock of the runner: a loaded runner's

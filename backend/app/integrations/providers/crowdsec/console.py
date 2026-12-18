@@ -50,6 +50,7 @@ _OUTPUT_FORMATS = (
     "sophos",
 )
 
+
 def _format_integration(i: dict[str, Any]) -> str:
     blocklists = i.get("blocklists") or []
     allowlists = i.get("allowlists") or []
@@ -118,8 +119,7 @@ def register(
             noun="integration endpoint",
             total=data.get("total"),
             empty_msg=(
-                "No integration endpoints exist yet - create one with "
-                "manage_crowdsec_integration action='create'."
+                "No integration endpoints exist yet - create one with manage_crowdsec_integration action='create'."
             ),
         )
         return out + page_footer(data)
@@ -141,13 +141,8 @@ def register(
         if act not in _ACTIONS:
             return f"Error: action must be one of {', '.join(_ACTIONS)}."
         integration_id = str(integration_id or "").strip()
-        if act != "create" and (
-            not integration_id or any(c in integration_id for c in "/?#% \t")
-        ):
-            return (
-                "Error: integration_id (from list_crowdsec_integrations) is "
-                f"required for action '{act}'."
-            )
+        if act != "create" and (not integration_id or any(c in integration_id for c in "/?#% \t")):
+            return f"Error: integration_id (from list_crowdsec_integrations) is required for action '{act}'."
         base = f"{SERVICE_API}/integrations"
 
         async with client(timeout=60) as http:
@@ -168,9 +163,7 @@ def register(
                     subs = i.get(kind) or []
                     if subs:
                         shown = ", ".join(
-                            str(s.get("name") or s.get("id") or "?")
-                            for s in subs[:8]
-                            if isinstance(s, dict)
+                            str(s.get("name") or s.get("id") or "?") for s in subs[:8] if isinstance(s, dict)
                         )
                         lines.append(f"  Subscribed {kind}: {shown}")
                 return "\n".join(lines)
@@ -182,14 +175,10 @@ def register(
                     return "Error: 'name' and 'description' are required for 'create'."
                 etype = str(entity_type or "firewall_integration").strip().lower()
                 if etype not in _INTEGRATION_TYPES:
-                    return (
-                        f"Error: entity_type must be one of {', '.join(_INTEGRATION_TYPES)}."
-                    )
+                    return f"Error: entity_type must be one of {', '.join(_INTEGRATION_TYPES)}."
                 fmt = str(output_format or "plain_text").strip().lower()
                 if fmt not in _OUTPUT_FORMATS:
-                    return (
-                        f"Error: output_format must be one of {', '.join(_OUTPUT_FORMATS)}."
-                    )
+                    return f"Error: output_format must be one of {', '.join(_OUTPUT_FORMATS)}."
                 body: dict[str, Any] = {
                     "name": name,
                     "description": description,
@@ -210,10 +199,7 @@ def register(
                 if err:
                     return err
                 created = resp.json() or {}
-                out = (
-                    f"Integration endpoint created: {name} "
-                    f"[{created.get('id', '?')}] ({etype}, {fmt})."
-                )
+                out = f"Integration endpoint created: {name} [{created.get('id', '?')}] ({etype}, {fmt})."
                 creds = created.get("credentials") or {}
                 if creds:
                     out += (
@@ -236,18 +222,12 @@ def register(
                 fmt = str(output_format or "").strip().lower()
                 if fmt:
                     if fmt not in _OUTPUT_FORMATS:
-                        return (
-                            "Error: output_format must be one of "
-                            f"{', '.join(_OUTPUT_FORMATS)}."
-                        )
+                        return f"Error: output_format must be one of {', '.join(_OUTPUT_FORMATS)}."
                     body["output_format"] = fmt
                 if pull_limit:
                     body["pull_limit"] = max(1, int(pull_limit))
                 if not body:
-                    return (
-                        "Error: nothing to update - pass name, description, "
-                        "output_format, or pull_limit."
-                    )
+                    return "Error: nothing to update - pass name, description, output_format, or pull_limit."
                 _, err = await safe_request(
                     http,
                     "patch",
@@ -295,9 +275,7 @@ def register(
                 f"Integration endpoint {integration_id} would serve",
             )
 
-    async def get_crowdsec_remediation_metrics(
-        start_date: str = "", end_date: str = ""
-    ) -> str:
+    async def get_crowdsec_remediation_metrics(start_date: str = "", end_date: str = "") -> str:
         """How much malicious traffic the blocklists dropped (ROI reporting)."""
         if service_headers is None:
             return MISSING_SERVICE_KEY_MSG
@@ -327,10 +305,7 @@ def register(
         stats = data.get("stats") or {}
         lines = ["CrowdSec remediation metrics"]
         if params:
-            lines[0] += (
-                f" ({params.get('start_date', 'default')} -> "
-                f"{params.get('end_date', 'now')})"
-            )
+            lines[0] += f" ({params.get('start_date', 'default')} -> {params.get('end_date', 'now')})"
         if isinstance(stats, dict) and stats:
             dropped = stats.get("dropped_rate")
             allowed = stats.get("allowed_rate")
@@ -343,9 +318,7 @@ def register(
             for key in ("dropped", "processed", "blocked"):
                 lines += _format_metric_block(key, raw.get(key) or [])
         if isinstance(computed, dict):
-            lines += _format_metric_block(
-                "estimated dropped", computed.get("dropped") or []
-            )
+            lines += _format_metric_block("estimated dropped", computed.get("dropped") or [])
             saved = computed.get("saved") or {}
             if isinstance(saved, dict) and saved:
                 saved_bits: list[str] = []
@@ -353,9 +326,7 @@ def register(
                     metric = saved.get(key)
                     if isinstance(metric, dict) and metric.get("total") is not None:
                         unit = metric.get("unit")
-                        unit_str = (
-                            unit if isinstance(unit, str) else (unit or {}).get("name", "")
-                        )
+                        unit_str = unit if isinstance(unit, str) else (unit or {}).get("name", "")
                         saved_bits.append(f"{key}: {metric['total']} {unit_str}".rstrip())
                 if saved_bits:
                     lines.append("  Estimated savings - " + " | ".join(saved_bits))
@@ -367,9 +338,7 @@ def register(
 
     executor.register("list_crowdsec_integrations", list_crowdsec_integrations)
     executor.register("manage_crowdsec_integration", manage_crowdsec_integration)
-    executor.register(
-        "get_crowdsec_remediation_metrics", get_crowdsec_remediation_metrics
-    )
+    executor.register("get_crowdsec_remediation_metrics", get_crowdsec_remediation_metrics)
 
     return [
         ToolDefinition(

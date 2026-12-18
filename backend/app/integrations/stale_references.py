@@ -72,9 +72,7 @@ class StaleReferenceCollector:
 
     def __init__(self, integration_ids: Iterable[str] | None = None) -> None:
         self._allowed: frozenset[str] | None = (
-            None
-            if integration_ids is None
-            else frozenset(_normalized(i) for i in integration_ids if i)
+            None if integration_ids is None else frozenset(_normalized(i) for i in integration_ids if i)
         )
         self._references: dict[tuple[str, str, str], StaleReference] = {}
         self._alive: set[tuple[str, str, str]] = set()
@@ -85,9 +83,7 @@ class StaleReferenceCollector:
     def add(self, reference: StaleReference, *, key: str | None = None) -> None:
         if self._allowed is not None and _normalized(reference.integration_id) not in self._allowed:
             return
-        entry = self._key(
-            reference.provider, reference.integration_id, key or reference.resource_id
-        )
+        entry = self._key(reference.provider, reference.integration_id, key or reference.resource_id)
         if entry in self._alive:
             return
         known = self._references.get(entry)
@@ -104,9 +100,7 @@ class StaleReferenceCollector:
         return tuple(self._references.values())
 
 
-_collector: ContextVar[StaleReferenceCollector | None] = ContextVar(
-    "stale_reference_collector", default=None
-)
+_collector: ContextVar[StaleReferenceCollector | None] = ContextVar("stale_reference_collector", default=None)
 
 
 @contextmanager
@@ -213,16 +207,9 @@ class StaleIntegrationReferenceError(Exception):
                 f"{ref.provider_label}, or update the assignment so it no longer "
                 "uses it."
             )
-        lines = [
-            "Stale integration references - these resources cannot be found "
-            "through their integration:"
-        ]
+        lines = ["Stale integration references - these resources cannot be found through their integration:"]
         lines += [
-            f"- {describe_reference(ref, self.integration_names)} ({_runs_phrase(ref)})"
-            for ref in self.references
+            f"- {describe_reference(ref, self.integration_names)} ({_runs_phrase(ref)})" for ref in self.references
         ]
-        lines.append(
-            "Share each one with its integration, or update the assignment so it "
-            "no longer uses them."
-        )
+        lines.append("Share each one with its integration, or update the assignment so it no longer uses them.")
         return "\n".join(lines)

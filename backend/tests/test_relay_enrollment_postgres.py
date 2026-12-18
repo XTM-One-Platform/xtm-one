@@ -62,7 +62,9 @@ async def _enroll(scratch, raw_key: str, machine_id: str) -> int:
 
 async def _relays_in(scratch, group_id: uuid.UUID) -> int:
     async with scratch.sessions() as db:
-        return await db.scalar(select(func.count(Relay.id)).where(Relay.group_id == group_id, Relay.is_active.is_(True)))
+        return await db.scalar(
+            select(func.count(Relay.id)).where(Relay.group_id == group_id, Relay.is_active.is_(True))
+        )
 
 
 @pytest.mark.asyncio

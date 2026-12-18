@@ -286,7 +286,11 @@ async def _drawn_as(
 
     def scored(asset: Asset, *without: Asset) -> list[tuple[Asset, Tone]]:
         skipped = {asset.id, *(other.id for other in without)}
-        return [(other, tones[other.id]) for other in names.get(asset.id, []) if other.id in tones and other.id not in skipped]
+        return [
+            (other, tones[other.id])
+            for other in names.get(asset.id, [])
+            if other.id in tones and other.id not in skipped
+        ]
 
     mine = tones.get(picture.id)
     if mine is None:
@@ -393,4 +397,6 @@ async def themed(db: Any, source: Any, *, scheme: str, user: Any) -> Any:
     if not twins:
         return source
     slide = _swapped(source.slide, {raw: twin.twin for raw, twin in twins.items()})
-    return dataclasses.replace(source, slide=slide, files=frozenset(figure_file_ids(slide)), twins=tuple(twins.values()))
+    return dataclasses.replace(
+        source, slide=slide, files=frozenset(figure_file_ids(slide)), twins=tuple(twins.values())
+    )

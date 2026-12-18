@@ -150,7 +150,11 @@ class Cooling:
             "refusals": self.refusals,
             "status_code": self.status_code,
             "detail": self.detail,
-            **({"remaining": self.remaining, "needed": self.needed} if self.remaining is not None or self.needed is not None else {}),
+            **(
+                {"remaining": self.remaining, "needed": self.needed}
+                if self.remaining is not None or self.needed is not None
+                else {}
+            ),
             "message": self.sentence(now),
         }
 
@@ -351,10 +355,14 @@ async def note_refusal(
             )
             ttl = max(1, math.ceil((cooling.until - moment).total_seconds() + STREAK_SECONDS))
             if int(await client.eval(_CAS_SCRIPT, 1, key, raw or "", cooling.dumps(), ttl) or 0):
-                logger.info("Video provider %s cools until %s: %s", cooling.who, cooling.until.isoformat(), cooling.reason)
+                logger.info(
+                    "Video provider %s cools until %s: %s", cooling.who, cooling.until.isoformat(), cooling.reason
+                )
                 return cooling
     except Exception as exc:
-        logger.warning("The cooling of video provider %s was not recorded: %s", provider_id, format_exception_message(exc))
+        logger.warning(
+            "The cooling of video provider %s was not recorded: %s", provider_id, format_exception_message(exc)
+        )
         return None
     logger.warning("The cooling of video provider %s was not recorded: every write met another one", provider_id)
     return None

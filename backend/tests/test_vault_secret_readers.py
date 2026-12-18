@@ -318,7 +318,9 @@ def _tainted_names(function: ast.AST) -> dict[str, set[str]]:
         changed = False
         for node in ast.walk(function):
             if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
-                pairs = [(target, node.value) for target in (node.targets if isinstance(node, ast.Assign) else [node.target])]
+                pairs = [
+                    (target, node.value) for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+                ]
             elif isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
                 pairs = [(node.target, node.iter)]
             else:
@@ -378,7 +380,9 @@ def _decrypting_readers() -> dict[str, list[str]]:
 
 def test_a_wrapper_handing_its_parameter_to_a_thread_is_a_decrypter():
     call = ast.parse("asyncio.to_thread(decrypt_value, enc)").body[0].value
-    assert any(_passes_parameter(argument, {"enc"}) for argument in _decrypt_call_args(call, BASE_DECRYPTERS, keywords=False))
+    assert any(
+        _passes_parameter(argument, {"enc"}) for argument in _decrypt_call_args(call, BASE_DECRYPTERS, keywords=False)
+    )
     assert not _passes_parameter(ast.parse("row.api_key_enc").body[0].value, {"row"})
 
 
@@ -453,7 +457,9 @@ def test_browser_profile_credentials_reach_a_browser_only_through_the_resolving_
             continue
         for node in app_sources.walk(module):
             if isinstance(node, ast.ImportFrom) and node.module == "app.services.browser_profiles.profiles":
-                offenders.extend(f"{rel}: imports {alias.name}" for alias in node.names if alias.name in _PROFILE_STORED_READERS)
+                offenders.extend(
+                    f"{rel}: imports {alias.name}" for alias in node.names if alias.name in _PROFILE_STORED_READERS
+                )
             elif (
                 isinstance(node, ast.Attribute)
                 and node.attr in _PROFILE_STORED_READERS

@@ -262,7 +262,9 @@ def test_search_finds_exactly_what_replace_text_counts():
         counted += sum(pp._count_strings(spec[name], query, name) for name in pp.TEXT_DECK_FIELDS if name in spec)
         assert found == counted, query
         if found:
-            out = apply_operations(spec, [{"op": "replace_text", "find": query, "replace": query + "#", "count": found}])
+            out = apply_operations(
+                spec, [{"op": "replace_text", "find": query, "replace": query + "#", "count": found}]
+            )
             assert out.replacements == found, query
 
 
@@ -378,7 +380,9 @@ def test_the_search_tool_lists_every_occurrence_and_writes_nothing(monkeypatch):
     session = _FakeSession(results=_deck_lookup(deck))
     _patch_session(monkeypatch, session)
 
-    result = _run(owner, "search_presentation_text", {"presentation_id": str(deck.id), "query": "core", "whole_word": True})
+    result = _run(
+        owner, "search_presentation_text", {"presentation_id": str(deck.id), "query": "core", "whole_word": True}
+    )
 
     assert not result.is_error, result.content
     content = result.content
@@ -559,7 +563,12 @@ def test_the_owner_deletes_a_deck_through_the_library_delete(monkeypatch):
     assert "FOR UPDATE OF presentations" in deck_select
     [audit] = session.added
     assert isinstance(audit, AuditLog)
-    assert (audit.action, audit.entity_type, audit.entity_id, audit.user_id) == ("delete", "presentation", deck.id, owner)
+    assert (audit.action, audit.entity_type, audit.entity_id, audit.user_id) == (
+        "delete",
+        "presentation",
+        deck.id,
+        owner,
+    )
     assert audit.details == {"slide_count": 5, "revision": 4, "is_company_managed": False, "via": "agent"}
     assert audit.summary == "Deleted presentation 'Quarterly review' through an agent"
     content = result.content

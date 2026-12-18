@@ -87,9 +87,7 @@ async def test_the_notice_lists_an_unfilled_secret_until_it_has_a_value(monkeypa
         async def _missing(user_id):
             async with session() as db:
                 user = await db.get(User, user_id)
-                return await agents_api.list_agent_missing_variables(
-                    installed.id, user=user, db=db
-                )
+                return await agents_api.list_agent_missing_variables(installed.id, user=user, db=db)
 
         assert [v.id for v in await _missing(installer_id)] == [needed.id]
 
@@ -100,9 +98,7 @@ async def test_the_notice_lists_an_unfilled_secret_until_it_has_a_value(monkeypa
 
         # Filled in: the notice goes away.
         async with session() as db:
-            copy = (
-                await db.execute(select(Variable).where(Variable.id == uuid.UUID(needed.id)))
-            ).scalar_one()
+            copy = (await db.execute(select(Variable).where(Variable.id == uuid.UUID(needed.id)))).scalar_one()
             assert copy.user_id == installer_id and copy.value_enc is None
             copy.value_enc = "installer-cipher"
             await db.commit()

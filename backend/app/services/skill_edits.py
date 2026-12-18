@@ -106,7 +106,9 @@ def resolve_section(content: str, selector: object, *, noun: str = "skill") -> S
     """
     raw = str(selector if selector is not None else "").strip()
     if not raw:
-        raise SkillEditError("'section' is empty: give a heading text, a heading path or an outline index such as '#3'.")
+        raise SkillEditError(
+            "'section' is empty: give a heading text, a heading path or an outline index such as '#3'."
+        )
     sections = skill_sections(content)
     if not sections:
         raise SkillEditError(f"the {noun} has no Markdown heading, so it has no section to address.")
@@ -116,7 +118,9 @@ def resolve_section(content: str, selector: object, *, noun: str = "skill") -> S
         index = int(index_match.group(1))
         if 1 <= index <= len(sections):
             return sections[index - 1]
-        raise SkillEditError(f"section index {index} is out of range: the outline has {len(sections)} headings (#1 to #{len(sections)}).")
+        raise SkillEditError(
+            f"section index {index} is out of range: the outline has {len(sections)} headings (#1 to #{len(sections)})."
+        )
 
     if _PATH_SEPARATOR in raw:
         parts = [_norm(p) for p in raw.split(_PATH_SEPARATOR)]
@@ -128,7 +132,7 @@ def resolve_section(content: str, selector: object, *, noun: str = "skill") -> S
             if _norm(section.title) != wanted:
                 continue
             chain = [_norm(a.title) for a in _ancestors(sections, section)]
-            if len(chain) >= len(parents) and chain[-len(parents):] == parents:
+            if len(chain) >= len(parents) and chain[-len(parents) :] == parents:
                 hits.append(section)
     else:
         hits = find_sections(sections, raw)

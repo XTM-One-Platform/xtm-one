@@ -76,7 +76,9 @@ async def recorded(provider_id: object, models: list[str]) -> dict[str, str]:
     try:
         values = await (await redis_client()).mget([_key(provider_id, model) for model in models])
     except Exception as exc:
-        logger.debug("Video provider %s: its unserved models were not read: %s", provider_id, format_exception_message(exc))
+        logger.debug(
+            "Video provider %s: its unserved models were not read: %s", provider_id, format_exception_message(exc)
+        )
         return {}
     return {
         model: value.decode() if isinstance(value, bytes) else str(value)

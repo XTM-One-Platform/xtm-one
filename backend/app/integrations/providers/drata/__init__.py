@@ -161,9 +161,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     tools += register_personnel(base_url, headers, upload_headers, executor)
     tools += register_vendors(base_url, headers, upload_headers, executor)
     tools += register_assets(base_url, headers, upload_headers, executor)
-    tools += register_evidence(
-        base_url, headers, upload_headers, executor, persist_file_fn=persist_file_fn
-    )
+    tools += register_evidence(base_url, headers, upload_headers, executor, persist_file_fn=persist_file_fn)
     tools += register_monitoring(base_url, headers, upload_headers, executor)
     tools += register_user_identities(base_url, headers, upload_headers, executor)
     tools += register_account(base_url, headers, upload_headers, executor)

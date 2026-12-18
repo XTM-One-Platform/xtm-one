@@ -709,8 +709,7 @@ def report_consult_retry(
     if prior < CONSULT_RETRY_WARN_AFTER:
         return prior
     logger.warning(
-        "consult_agent: re-asking %s (%s) after %d consecutive failed consult(s) "
-        "in the same turn (parent run %s)",
+        "consult_agent: re-asking %s (%s) after %d consecutive failed consult(s) in the same turn (parent run %s)",
         target_name,
         target_id,
         prior,

@@ -136,9 +136,7 @@ def redis(monkeypatch) -> _FakeRedis:
 
 
 async def _enqueue(cause: str | None = "stop", **kw) -> bool:
-    return await enqueue_cut_turn(
-        CONV, user_id=USER, user_message_id=MSG, turn_id="turn-1", cause=cause, **kw
-    )
+    return await enqueue_cut_turn(CONV, user_id=USER, user_message_id=MSG, turn_id="turn-1", cause=cause, **kw)
 
 
 @pytest.mark.parametrize("cause", ["stop", "recycle"])
@@ -261,9 +259,7 @@ def test_a_record_of_an_earlier_release_spans_from_its_cut():
 
 
 def test_a_record_of_an_earlier_release_counts_its_resumes_as_stalled():
-    old = CutTurn.from_raw(
-        json.dumps({"conversation_id": CONV, "user_id": USER, "resumes": 2, "cause": "stop"})
-    )
+    old = CutTurn.from_raw(json.dumps({"conversation_id": CONV, "user_id": USER, "resumes": 2, "cause": "stop"}))
 
     assert old is not None
     assert old.stalled is None

@@ -211,8 +211,7 @@ async def test_the_cap_is_a_final_partial_reading_that_drops_the_pdf(monkeypatch
     assert len(vision.calls) == 2
     assert reading["status"] == kb_figures.STATUS_PARTIAL
     assert reading["note"] == (
-        "Figures were described on at most 2 of the 3 pages that carry them; "
-        "the other pages are indexed as text only."
+        "Figures were described on at most 2 of the 3 pages that carry them; the other pages are indexed as text only."
     )
     assert reading["source"] is None and reading["retry"] is False
 

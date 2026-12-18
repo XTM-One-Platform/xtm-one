@@ -96,7 +96,8 @@ PLATFORM_PROVIDERS = frozenset({"opencti", "openaev", "opencrq"})
 #: a provider declares belongs here, which
 #: ``test_every_read_classified_download_tool_is_hand_gated`` enforces, and so
 #: does a tool that downloads under another verb
-#: (``get_defender_investigation_package`` stores the ZIP it fetches).
+#: (``get_defender_investigation_package`` stores the ZIP it fetches; the
+#: Legora legal-hold snapshot export tools bring the snapshot zip in).
 _DOWNLOAD_REASON = (
     "Pulls a file's bytes into the model's context. Reading platform data "
     "the user can already see is one thing; loading an arbitrary "
@@ -165,6 +166,8 @@ HAND_GATED: dict[str, str] = {
     "download_xtm_hub_resource": _DOWNLOAD_REASON,
     "download_youtrack_attachment": _DOWNLOAD_REASON,
     "get_defender_investigation_package": _DOWNLOAD_REASON,
+    "export_legora_legal_hold_snapshot": _DOWNLOAD_REASON,
+    "get_legora_snapshot_export": _DOWNLOAD_REASON,
 }
 
 
@@ -242,19 +245,14 @@ def _derive_platform_read_tools() -> tuple[dict[str, frozenset[str]], bool]:
             )
         except Exception:
             logger.exception(
-                "Could not introspect %s tools — its read tools will keep "
-                "asking for approval",
+                "Could not introspect %s tools — its read tools will keep asking for approval",
                 provider,
             )
             derived[provider] = frozenset()
             complete = False
             continue
         derived[provider] = frozenset(
-            d.name
-            for d in definitions
-            if d.name
-            and d.name not in HAND_GATED
-            and infer_tool_type(d.name) == "read"
+            d.name for d in definitions if d.name and d.name not in HAND_GATED and infer_tool_type(d.name) == "read"
         )
     return derived, complete
 
@@ -270,9 +268,7 @@ def read_tools_for(providers: frozenset[str]) -> frozenset[str]:
     """
     by_provider = platform_read_tools()
     return frozenset(
-        name
-        for provider in providers & PLATFORM_PROVIDERS
-        for name in by_provider.get(provider, frozenset())
+        name for provider in providers & PLATFORM_PROVIDERS for name in by_provider.get(provider, frozenset())
     )
 
 

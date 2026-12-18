@@ -247,9 +247,7 @@ async def typing_keepalive(
             try:
                 await channel.send_typing_indicator(channel_thread_id)
             except Exception:
-                logger.debug(
-                    "typing_keepalive: failed to send indicator", exc_info=True
-                )
+                logger.debug("typing_keepalive: failed to send indicator", exc_info=True)
             try:
                 await asyncio.wait_for(stop.wait(), timeout=interval)
             except TimeoutError:
@@ -686,9 +684,7 @@ def _find_tables(text: str, fences: list[_Fence]) -> list[_Table]:
     return tables
 
 
-def _table_split_point(
-    tables: list[_Table], split_at: int, pos: int, prefix_len: int, limit: int
-) -> int:
+def _table_split_point(tables: list[_Table], split_at: int, pos: int, prefix_len: int, limit: int) -> int:
     """Move a split that falls inside a table to a row boundary.
 
     *split_at* indexes the pending chunk, whose first *prefix_len* characters are
@@ -769,9 +765,7 @@ def _find_split_point(text: str, max_chars: int) -> int:
 # Matches markdown images pointing to internal API paths:
 #   ![alt](/api/v1/chat/images/{uuid})
 #   ![alt](/api/v1/chat/files/{uuid}/download)
-_INTERNAL_IMAGE_RE = re.compile(
-    r"!\[([^\]]*)\]\((/api/v1/chat/(images|files)/([0-9a-fA-F\-]{36})(?:/download)?)\)"
-)
+_INTERNAL_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((/api/v1/chat/(images|files)/([0-9a-fA-F\-]{36})(?:/download)?)\)")
 
 # A Markdown image naming a file of the conversation by its id, the form the
 # file tools document (``![alt](file:<uuid>)``). Angle brackets and a
@@ -1098,10 +1092,7 @@ async def resolve_channel_file_markers(
                 or_(*scope_filters),
             )
         )
-        filenames = {
-            str(fa.id).lower(): (fa.filename or label)
-            for fa in result.scalars().all()
-        }
+        filenames = {str(fa.id).lower(): (fa.filename or label) for fa in result.scalars().all()}
 
         def _replace(match: re.Match[str]) -> str:
             file_id = match.group(1).lower()
@@ -1115,10 +1106,7 @@ async def resolve_channel_file_markers(
             # text (the URL itself is platform-generated and safe).
             filename = sanitize_md_link_text(filename, label)
             token, expires = generate_image_token(file_id)
-            url = (
-                f"{base_url.rstrip('/')}/api/v1/chat/files/{file_id}/public"
-                f"?token={token}&expires={expires}"
-            )
+            url = f"{base_url.rstrip('/')}/api/v1/chat/files/{file_id}/public?token={token}&expires={expires}"
             return f"[{filename}]({url})"
 
         return _FILE_MARKER_RE.sub(_replace, text)
@@ -1212,10 +1200,7 @@ async def _resolve_channel_artifact_markers(
                 scope,
             )
         )
-        titles = {
-            str(row.id).lower(): (row.title or fallback_label)
-            for row in result.scalars().all()
-        }
+        titles = {str(row.id).lower(): (row.title or fallback_label) for row in result.scalars().all()}
         base = frontend_url.rstrip("/")
 
         def _absolutize(match: re.Match[str]) -> str:
@@ -1235,10 +1220,7 @@ async def _resolve_channel_artifact_markers(
             # has no such group.
             focus = match.group(2) if match.re.groups >= 2 else None
             fragment = f"#/{focus}" if focus else ""
-            return (
-                f"[{sanitize_md_link_text(title, fallback_label)}]"
-                f"({base}/{viewer_path}/{artifact_id}{fragment})"
-            )
+            return f"[{sanitize_md_link_text(title, fallback_label)}]({base}/{viewer_path}/{artifact_id}{fragment})"
 
         # Markers first: the links they produce are absolute, and the
         # lookbehind keeps the second pass off them.
@@ -1570,9 +1552,7 @@ def resolve_channel_images(
     return resolved_text, [image for _, image in found]
 
 
-async def fetch_image_bytes(
-    resource_id: str, source: str = "images"
-) -> tuple[bytes, str] | None:
+async def fetch_image_bytes(resource_id: str, source: str = "images") -> tuple[bytes, str] | None:
     """Fetch image/file bytes from the database or S3 by ID.
 
     ``source`` should be ``"images"`` (ChatImage table) or ``"files"``
@@ -1593,11 +1573,7 @@ async def fetch_image_bytes(
             from app.services.file_storage import file_storage
 
             async with async_session() as db:
-                result = await db.execute(
-                    select(FileAttachment).where(
-                        FileAttachment.id == _uuid.UUID(resource_id)
-                    )
-                )
+                result = await db.execute(select(FileAttachment).where(FileAttachment.id == _uuid.UUID(resource_id)))
                 file_att = result.scalar_one_or_none()
                 if file_att and file_att.s3_object_name:
                     data = await file_storage.download(file_att.s3_object_name)
@@ -1607,16 +1583,12 @@ async def fetch_image_bytes(
             from app.models.chat_image import ChatImage
 
             async with async_session() as db:
-                result = await db.execute(
-                    select(ChatImage).where(ChatImage.id == _uuid.UUID(resource_id))
-                )
+                result = await db.execute(select(ChatImage).where(ChatImage.id == _uuid.UUID(resource_id)))
                 image = result.scalar_one_or_none()
                 if image and image.image_data:
                     return image.image_data, image.content_type or "image/png"
     except Exception as exc:
-        logger.debug(
-            "Failed to fetch image bytes for %s (%s): %s", resource_id, source, format_exception_message(exc)
-        )
+        logger.debug("Failed to fetch image bytes for %s (%s): %s", resource_id, source, format_exception_message(exc))
     return None
 
 

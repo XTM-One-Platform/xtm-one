@@ -43,7 +43,9 @@ async def _owner(db) -> User:
 
 
 async def _video(db, owner: User, title: str) -> VideoProject:
-    project = VideoProject(user_id=owner.id, title=title, spec={"title": title, "freestyle": True, "scenes": []}, scene_count=6)
+    project = VideoProject(
+        user_id=owner.id, title=title, spec={"title": title, "freestyle": True, "scenes": []}, scene_count=6
+    )
     db.add(project)
     await db.flush()
     return project
@@ -54,7 +56,12 @@ async def _previews(db, project: VideoProject, owner: User, count: int) -> list[
     rows = []
     for index in range(count):
         row = VideoRender(
-            project_id=project.id, user_id=owner.id, revision=1, quality="draft", status=JOB_PENDING, scene_id=f"s{index}"
+            project_id=project.id,
+            user_id=owner.id,
+            revision=1,
+            quality="draft",
+            status=JOB_PENDING,
+            scene_id=f"s{index}",
         )
         db.add(row)
         await db.flush()
@@ -82,7 +89,9 @@ async def test_two_videos_queuing_six_previews_each_alternate_in_the_action_log(
                 [claimed] = await engine.claim_due(
                     db, adapter=jobs.PREVIEW_ADAPTER, worker_id="w1", limit=1, deal=VideoPreviewAdapter().deal_claims
                 )
-                render = (await db.execute(select(VideoRender).where(VideoRender.execution_id == claimed.id))).scalar_one()
+                render = (
+                    await db.execute(select(VideoRender).where(VideoRender.execution_id == claimed.id))
+                ).scalar_one()
                 log.append(titles[render.project_id])
                 # Drawn, then done: the slot frees for the next claim.
                 render.started_at = started + timedelta(seconds=turn)
@@ -145,6 +154,8 @@ async def test_a_queued_previews_line_names_the_video_ahead_and_its_remaining_pr
             row = await db.get(VideoRender, queued.id)
             place = await jobs.queue_place("render", row, db=db)
         assert (place.ahead, place.position, place.lane) == (1, 2, "preview")
-        assert [(video["title"], video["previews"], video["own"]) for video in place.as_dict()["videos_ahead"]] == [("X", 1, False)]
+        assert [(video["title"], video["previews"], video["own"]) for video in place.as_dict()["videos_ahead"]] == [
+            ("X", 1, False)
+        ]
         line = jobs.describe(jobs.job_state("render", row, queue=place))
         assert line == "waiting for a worker: 1 preview of video X ahead (a worker makes 2 at a time)"

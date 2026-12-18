@@ -61,16 +61,20 @@ def _binding_kwargs(field: str, uid: str) -> dict:
 # Core security: invisible resource must be rejected
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("field", [
-    "knowledge_base_ids",
-    "mcp_server_ids",
-    "integration_bindings",
-    "handover_agent_ids",
-    "custom_tool_ids",
-    "skill_ids",
-    "prompt_ids",
-])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "knowledge_base_ids",
+        "mcp_server_ids",
+        "integration_bindings",
+        "handover_agent_ids",
+        "custom_tool_ids",
+        "skill_ids",
+        "prompt_ids",
+    ],
+)
 async def test_binding_invisible_resource_raises_400(field):
     """Binding any resource type invisible to the user must raise 400.
 
@@ -111,6 +115,7 @@ async def test_admin_can_bind_any_resource():
 # ---------------------------------------------------------------------------
 # Input validation
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bad_id", ["", "not-a-uuid", "12345"])

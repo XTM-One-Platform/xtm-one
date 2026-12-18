@@ -25,9 +25,7 @@ from app.services.handover_types import (
 )
 
 FRONTEND_ROOT = pathlib.Path(__file__).resolve().parents[2] / "frontend"
-CASES = json.loads(
-    (FRONTEND_ROOT / "tests_e2e" / "fixtures" / "handover-type-cases.json").read_text(encoding="utf-8")
-)
+CASES = json.loads((FRONTEND_ROOT / "tests_e2e" / "fixtures" / "handover-type-cases.json").read_text(encoding="utf-8"))
 
 
 def _runs(type_map: dict[str, str], agent_id: str) -> str:

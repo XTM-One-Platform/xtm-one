@@ -122,6 +122,50 @@ def test_normalize_names_the_valid_functions(monkeypatch):
         bat.normalize_builtin_allowed_tools(["grp"])
 
 
+# #6120: on a Copilot-mode deployment the inventory reads build nothing, so the
+# deployment's inventory list omits them; an agent whose stored list names them
+# (migration t5222tiles01) could save no change to its tools any more.
+_COPILOT_INVENTORY = ("get_inventory_summary", "list_exposure_findings")
+_PLATFORM = ("list_agents", "request_integration_sign_in", "cancel_integration_sign_in")
+
+
+def _copilot_groups(group: str) -> tuple[str, ...]:
+    return {"inventory": _COPILOT_INVENTORY, "platform": _PLATFORM}.get(group, ())
+
+
+def test_adding_to_one_group_passes_with_stale_reads_stored_in_another(monkeypatch):
+    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+
+    monkeypatch.setattr(bat, "builtin_group_functions", _copilot_groups)
+    stored = {"inventory": list(INVENTORY_QUERY_TOOLS), "platform": ["list_agents"]}
+    written = {**stored, "platform": list(_PLATFORM)}
+    assert bat.normalize_builtin_allowed_tools(written, stored) == written
+    # Hidden by the mode, never unknown: the reads pass on a first write too.
+    assert bat.normalize_builtin_allowed_tools(written) == written
+
+
+def test_a_name_already_stored_passes_while_a_new_unknown_name_is_refused(monkeypatch):
+    monkeypatch.setattr(bat, "builtin_group_functions", _copilot_groups)
+    stored = {"platform": ["list_agents", "retired_function"]}
+    kept = {"platform": ["list_agents", "retired_function", "request_integration_sign_in"]}
+    assert bat.normalize_builtin_allowed_tools(kept, stored) == kept
+    with pytest.raises(bat.BuiltinAllowedToolsError) as exc:
+        bat.normalize_builtin_allowed_tools({"platform": ["list_agents", "typo_function"]}, stored)
+    assert "typo_function" in str(exc.value) and "retired_function" not in str(exc.value)
+    assert "Valid functions: list_agents" in str(exc.value)
+
+
+def test_known_functions_add_the_inventory_reads_the_mode_hides(monkeypatch):
+    from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+
+    monkeypatch.setattr(bat, "builtin_group_functions", _copilot_groups)
+    known = bat.builtin_group_known_functions("inventory")
+    assert set(INVENTORY_QUERY_TOOLS) <= set(known)
+    assert known[: len(_COPILOT_INVENTORY)] == _COPILOT_INVENTORY
+    assert bat.builtin_group_known_functions("platform") == _PLATFORM
+    assert bat.builtin_group_known_functions("nope") == ()
+
+
 def test_the_field_travels_with_copies_and_bundles():
     assert "builtin_allowed_tools" in AGENT_COPY_FIELDS
     assert "builtin_allowed_tools" in AGENT_BUNDLE_PORTABLE_FIELDS

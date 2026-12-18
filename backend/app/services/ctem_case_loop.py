@@ -362,6 +362,9 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         # still joined, and gets the id key added there.
         names = [signal.subject_ref, signal.subject_label, *(evidence.get("threat_aliases") or [])]
         former = [_bounded_key(f"{kind}:{axis}/{_norm(n)}") for n in names if isinstance(n, str) and _norm(n)]
+        # #6138: a PIR desk signal that named another object (the report it read) as its source keys on its
+        # threat; a case opened on that source key before is still joined, and gets the threat key added.
+        former += opencti_source_aliases(signal, kind)
         return CaseFix(
             key=threat,
             kind=kind,
@@ -485,22 +488,44 @@ def opencti_threat_key(signal: Any, kind: str) -> str:
         return ""
     evidence = getattr(signal, "evidence", None)
     stix_type = str(evidence.get("stix_type") or "").lower() if isinstance(evidence, dict) else ""
-    internal = str(getattr(signal, "source_external_id", "") or "").strip()
+    desk = pir_desk_threat_id(signal)
+    # #6138: a PIR desk hunt or hits signal keys on the threat it names, whatever its source external id
+    # holds (the desk may fill it with the report it read); any other signal keys on its source external id.
+    internal = desk or str(getattr(signal, "source_external_id", "") or "").strip()
+    if (stix_type not in OPENCTI_THREAT_TYPES and not desk) or not internal:
+        return ""
+    return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
+
+
+def pir_desk_threat_id(signal: Any) -> str:
+    """The OpenCTI id of the threat a PIR desk hunt or hits signal names, ``""`` for any other signal (pure).
+
+    #4968: a hunt signal names it in its dedupe key (``pir-desk:hunt:`` then the id); #5178: a hits
+    signal's dedupe key names the rule and its subject is the threat's id.
+    """
     from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hits, pir_desk_hunt
 
     dedupe = str(getattr(signal, "dedupe_key", "") or "").strip()
     provider, subject_kind = getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None)
-    hunt = pir_desk_hunt(provider, subject_kind, dedupe)
-    if hunt and not internal:
-        # #4968: a PIR desk hunt signal names its threat's OpenCTI id in its dedupe key and subject.
-        internal = dedupe[len(PIR_DESK_HUNT_PREFIX) :].strip()
-    hits = pir_desk_hits(provider, subject_kind, dedupe)
-    if hits and not internal:
-        # #5178: a hits signal's dedupe key names the rule; its subject is the threat's OpenCTI id.
-        internal = str(getattr(signal, "subject_ref", "") or "").strip()
-    if (stix_type not in OPENCTI_THREAT_TYPES and not hunt and not hits) or not internal:
-        return ""
-    return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
+    if pir_desk_hunt(provider, subject_kind, dedupe):
+        return dedupe[len(PIR_DESK_HUNT_PREFIX) :].strip()
+    if pir_desk_hits(provider, subject_kind, dedupe):
+        return str(getattr(signal, "subject_ref", "") or "").strip()
+    return ""
+
+
+def opencti_source_aliases(signal: Any, kind: str) -> list[str]:
+    """#6138: the threat key a PIR desk signal's source external id spelled before, when it names another object.
+
+    A hunt or hits signal that carried the report it was read from as its source external id opened its
+    case on that report's key; the signal now keys on its threat, and the former key is an alias so that
+    open case is joined (and gets the threat key) instead of a second case opening.
+    """
+    desk = pir_desk_threat_id(signal)
+    source = str(getattr(signal, "source_external_id", "") or "").strip()
+    if not desk or not source or source.lower() == desk.lower():
+        return []
+    return [_bounded_key(f"{kind}:threat/opencti:{source.lower()}")]
 
 
 def coverage_cause(signal: Any) -> tuple[str, str] | None:
@@ -4340,7 +4365,11 @@ async def reopen_signal_members(
         member.open = True
         reopened += 1
         reason = (note or f"{REOPENED_AT_SOURCE}: {provider} {external_id}")[:300]
-        db.add(_event(case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason))
+        db.add(
+            _event(
+                case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason
+            )
+        )
         if case.state in OPEN_STATES or not await _closed_by_source(db, case):
             await db.flush()
             continue
@@ -4348,7 +4377,11 @@ async def reopen_signal_members(
         case.resolution_kind = None
         logger.info("CTEM case %s reopened: %s", case.id, reason)
         if events is not None:
-            events.add(CASE_REOPENED, case_data(case), _event_id(CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"))
+            events.add(
+                CASE_REOPENED,
+                case_data(case),
+                _event_id(CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"),
+            )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)
         await db.flush()
@@ -7309,8 +7342,10 @@ async def _fold_cases(
 def is_device_patch_case(case: Any) -> bool:
     """Whether *case* is a patch case keyed on a device alone (``patch:asset/...`` keys only, #5409, pure)."""
     keys = list(case.keys or [])
-    return getattr(case, "remediation_kind", None) == "patch" and bool(keys) and all(
-        k.startswith("patch:asset/") for k in keys
+    return (
+        getattr(case, "remediation_kind", None) == "patch"
+        and bool(keys)
+        and all(k.startswith("patch:asset/") for k in keys)
     )
 
 

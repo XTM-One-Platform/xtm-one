@@ -54,9 +54,7 @@ logger = logging.getLogger(__name__)
 _UNTRUSTED_TRIGGER_TYPES = frozenset({"webhook", "integration_event", "platform_event"})
 
 
-def assignment_untrusted_policy_needed(
-    agent: Agent, assignment: Assignment, *, untrusted_trigger: bool
-) -> bool:
+def assignment_untrusted_policy_needed(agent: Agent, assignment: Assignment, *, untrusted_trigger: bool) -> bool:
     """Whether an assignment run's system prompt carries the quarantine-marker policy.
 
     Quarantined content can reach the run through an untrusted trigger payload
@@ -69,17 +67,14 @@ def assignment_untrusted_policy_needed(
     from app.services.integration_tools import flatten_bindings
 
     bindings = (
-        agent.integration_bindings
-        if assignment.integration_bindings is None
-        else assignment.integration_bindings
+        agent.integration_bindings if assignment.integration_bindings is None else assignment.integration_bindings
     )
     return untrusted_policy_needed(
         quarantined=untrusted_trigger,
         builtin_tool_ids=agent.builtin_tool_ids,
-        integration_tools=bool(
-            flatten_bindings(bindings or {}) or agent.integration_template_bindings
-        ),
+        integration_tools=bool(flatten_bindings(bindings or {}) or agent.integration_template_bindings),
     )
+
 
 # ---------------------------------------------------------------------------
 # Default system prompt additions for assignment toggles.
@@ -100,9 +95,7 @@ _TEMPLATED_SECTION_NAMES = {
     "skills": "pinned skills",
 }
 
-DEFAULT_AI_LABEL_PROMPT = (
-    "\nAI Label: prepend '🤖 [AI-generated]' to all outgoing messages and content."
-)
+DEFAULT_AI_LABEL_PROMPT = "\nAI Label: prepend '🤖 [AI-generated]' to all outgoing messages and content."
 
 DEFAULT_HITL_PROMPT = (
     "\nHuman in the Loop: use `request_human_input` when unsure, need approval, "
@@ -125,9 +118,7 @@ def resolve_hitl(agent, assignment) -> tuple[bool, str | None]:
     else:
         enabled = getattr(agent, "human_in_the_loop", False)
 
-    prompt = assignment.human_in_the_loop_prompt or getattr(
-        agent, "human_in_the_loop_prompt", None
-    )
+    prompt = assignment.human_in_the_loop_prompt or getattr(agent, "human_in_the_loop_prompt", None)
     return enabled, prompt
 
 
@@ -138,9 +129,7 @@ def resolve_hitl(agent, assignment) -> tuple[bool, str | None]:
 #: reading that field alone called a scheduled run interactive. The rest never
 #: set the field today and so change nothing — they are listed because the same
 #: mistake made through any of them would look identical.
-_UNATTENDED_TRIGGERS = frozenset(
-    {"schedule", "schedule_fanout", "webhook", "integration_event", "event"}
-)
+_UNATTENDED_TRIGGERS = frozenset({"schedule", "schedule_fanout", "webhook", "integration_event", "event"})
 
 
 def _trigger_kind(run) -> str:
@@ -369,9 +358,7 @@ async def publish_action_proposal(
         else:
             await redis.publish("activity:company", _payload(redact_proposals(proposals) or []))
     except Exception as exc:
-        logger.warning(
-            "SSE action_proposal publish failed: %s", format_exception_message(exc)
-        )
+        logger.warning("SSE action_proposal publish failed: %s", format_exception_message(exc))
 
 
 async def _publish_run_status(
@@ -533,8 +520,7 @@ def select_best_result_summary(
             longest_earlier = max(earlier, key=len)
             if (
                 len(longest_earlier.strip()) >= min_substantial_chars
-                and len(final.strip())
-                <= len(longest_earlier.strip()) * short_recap_ratio
+                and len(final.strip()) <= len(longest_earlier.strip()) * short_recap_ratio
             ):
                 logger.info(
                     "result_summary: final message (%d chars) is a brief recap "
@@ -592,8 +578,7 @@ def select_best_chat_reply(
             run_messages = [
                 m
                 for m in run_messages
-                if getattr(m, "role", None) != "assistant"
-                or (getattr(m, "content", None) or "") not in delivered
+                if getattr(m, "role", None) != "assistant" or (getattr(m, "content", None) or "") not in delivered
             ]
     return select_best_result_summary(final_content, run_messages)
 
@@ -651,11 +636,7 @@ def _build_trigger_information(run) -> str:
     #    user, provider, cron expression, etc.). Raw headers/body are excluded
     #    (body duplicates the payload below).
     if run.trigger_context:
-        ctx_display = {
-            k: v
-            for k, v in run.trigger_context.items()
-            if k not in ("headers", "body")
-        }
+        ctx_display = {k: v for k, v in run.trigger_context.items() if k not in ("headers", "body")}
         if ctx_display:
             sections.append("Trigger Context:\n" + _serialize_payload(ctx_display))
 
@@ -667,9 +648,7 @@ def _build_trigger_information(run) -> str:
     #    untrusted-content block (see content_safety.py). Manual/schedule
     #    payloads are user-authored and stay unwrapped.
     if run.trigger_payload:
-        display_payload = {
-            k: v for k, v in run.trigger_payload.items() if k != "_webhook_meta"
-        }
+        display_payload = {k: v for k, v in run.trigger_payload.items() if k != "_webhook_meta"}
         # The provider's trim of what the run is shown (a GitHub push without
         # its duplicated head commit, whole messages and URL templates); the
         # stored payload, the template context and the filter keep it whole.
@@ -681,9 +660,7 @@ def _build_trigger_information(run) -> str:
             payload_text = _serialize_payload(display_payload)
             trigger_type = (run.trigger_context or {}).get("type")
             if trigger_type in _UNTRUSTED_TRIGGER_TYPES:
-                payload_text = wrap_untrusted(
-                    payload_text, source=f"{trigger_type} trigger"
-                )
+                payload_text = wrap_untrusted(payload_text, source=f"{trigger_type} trigger")
             sections.append("Trigger Payload:\n" + payload_text)
 
     if not sections:
@@ -722,11 +699,7 @@ def _render_prompt(
         parts = path.split(".")
         value = context
         for part in parts:
-            value = (
-                value.get(part, "")
-                if isinstance(value, dict)
-                else getattr(value, part, "")
-            )
+            value = value.get(part, "") if isinstance(value, dict) else getattr(value, part, "")
         if value is None or value == "":
             return ""
         rendered = str(value)
@@ -792,9 +765,7 @@ async def _warn_unresolved_placeholders(
     # Debounced before the variable lookup, so a repeated run queries nothing.
     # The variable finding depends on the identity it names; the other does not.
     key = f"unresolved_placeholders:{assignment_id}:{where}"
-    if variable_ids and not should_log_prompt_warning(
-        f"{key}:{resolved_as}:{'|'.join(variable_ids)}"
-    ):
+    if variable_ids and not should_log_prompt_warning(f"{key}:{resolved_as}:{'|'.join(variable_ids)}"):
         variable_ids = []
     if others and not should_log_prompt_warning(f"{key}:{'|'.join(others)}"):
         others = []
@@ -803,10 +774,7 @@ async def _warn_unresolved_placeholders(
         hidden = [vid for vid in variable_ids if vid not in missing]
         causes = []
         if missing:
-            causes.append(
-                "no such variable (deleted, or copied from another install): "
-                + ", ".join(sorted(missing))
-            )
+            causes.append("no such variable (deleted, or copied from another install): " + ", ".join(sorted(missing)))
         if hidden:
             causes.append(
                 "not visible to that identity (share them with it or one of "
@@ -864,9 +832,7 @@ def _build_elements_context(element_bindings: dict) -> dict[str, str]:
     return elements_context
 
 
-def assignment_memory_scope(
-    run_user_id: uuid.UUID | str | None, agent_owner_id: uuid.UUID | str | None
-) -> str | None:
+def assignment_memory_scope(run_user_id: uuid.UUID | str | None, agent_owner_id: uuid.UUID | str | None) -> str | None:
     """The agent-memory lane an assignment run reads and writes: its acting user's.
 
     The acting user is the run's identity (``run.user_id``), else the agent's
@@ -954,9 +920,7 @@ async def _load_memory_context(
         try:
             from app.services.agent_memory import format_memory_for_prompt, load_memory
 
-            return format_memory_for_prompt(
-                await load_memory(str(agent.id), scope_id=scope_id), agent_label=agent.name
-            )
+            return format_memory_for_prompt(await load_memory(str(agent.id), scope_id=scope_id), agent_label=agent.name)
         except Exception as e:
             logger.warning(
                 "Failed to load agent memory (agent=%s): %s",
@@ -1035,9 +999,7 @@ async def _load_memory_context(
         )
 
     agent_memory_text = (
-        f"{agent_mem}\n\n{persistent_mem}"
-        if agent_mem and persistent_mem
-        else agent_mem or persistent_mem
+        f"{agent_mem}\n\n{persistent_mem}" if agent_mem and persistent_mem else agent_mem or persistent_mem
     )
 
     # Backstop for the Redis tiers: the medium-term cap in
@@ -1063,9 +1025,7 @@ async def _load_memory_context(
         notice = "\n[...memory truncated to fit the prompt budget...]"
         # Keep the final block (notice included) within the cap so the
         # constant is a strict upper bound for prompt-size budgeting.
-        agent_memory_text = (
-            agent_memory_text[: _MAX_ASSIGNMENT_MEMORY_CHARS - len(notice)] + notice
-        )
+        agent_memory_text = agent_memory_text[: _MAX_ASSIGNMENT_MEMORY_CHARS - len(notice)] + notice
 
     return agent_memory_text, user_memory_text
 
@@ -1123,9 +1083,7 @@ async def _build_system_message(
     from app.services.variable_resolver import substitute_variables
 
     # A built-in's organization notes follow its seeded persona (#914).
-    _persona_text = substitute_variables(
-        persona_with_customer_notes(agent, agent.persona), variables or {}
-    )
+    _persona_text = substitute_variables(persona_with_customer_notes(agent, agent.persona), variables or {})
     system_parts = [_persona_text]
     # *organization_summary* (``organization_context_injection``, #11533)
     # opens the prompt; the engine passes "" when the cascade resolves off or
@@ -1138,9 +1096,7 @@ async def _build_system_message(
     _prompt_sections: list[tuple[str, str]] = [("persona", _persona_text)]
 
     if agent.guardrails:
-        _guardrails_text = "\n\nGuardrails:\n" + substitute_variables(
-            agent.guardrails, variables or {}
-        )
+        _guardrails_text = "\n\nGuardrails:\n" + substitute_variables(agent.guardrails, variables or {})
         system_parts.append(_guardrails_text)
         _prompt_sections.append(("guardrails", _guardrails_text))
 
@@ -1148,9 +1104,7 @@ async def _build_system_message(
     if agent.prompt_ids:
         from app.services.builtin_tools import load_agent_prompts
 
-        prompts_text = await load_agent_prompts(
-            db, agent.prompt_ids, variables=variables
-        )
+        prompts_text = await load_agent_prompts(db, agent.prompt_ids, variables=variables)
         if prompts_text:
             system_parts.append(prompts_text)
             _prompt_sections.append(("attached_prompts", prompts_text))
@@ -1159,9 +1113,7 @@ async def _build_system_message(
     if resolved_skills:
         _cap_parts: list[str] = []
         if agent.integration_bindings:
-            _cap_parts.append(
-                f"integrations: {', '.join(agent.integration_bindings.keys())}"
-            )
+            _cap_parts.append(f"integrations: {', '.join(agent.integration_bindings.keys())}")
         if agent.mcp_server_ids:
             _cap_parts.append(f"{len(agent.mcp_server_ids)} MCP server(s)")
         if agent.custom_tool_ids:
@@ -1178,9 +1130,7 @@ async def _build_system_message(
             _cap_parts.append(f"built-in tools: {', '.join(_callable_builtins)}")
         if agent.knowledge_base_ids:
             _cap_parts.append(f"{len(agent.knowledge_base_ids)} knowledge base(s)")
-        _capabilities = (
-            "; ".join(_cap_parts) if _cap_parts else "assignment execution capabilities"
-        )
+        _capabilities = "; ".join(_cap_parts) if _cap_parts else "assignment execution capabilities"
 
         from app.services.builtin_tools import (
             build_pinned_skills_prompt,
@@ -1191,9 +1141,7 @@ async def _build_system_message(
         if pinned_prompt:
             system_parts.append(pinned_prompt)
             _prompt_sections.append(("skills", pinned_prompt))
-        catalog_prompt = build_skills_catalog_prompt(
-            resolved_skills, agent_capabilities=_capabilities
-        )
+        catalog_prompt = build_skills_catalog_prompt(resolved_skills, agent_capabilities=_capabilities)
         if catalog_prompt:
             system_parts.append(catalog_prompt)
             _prompt_sections.append(("skills_catalog", catalog_prompt))
@@ -1256,11 +1204,7 @@ async def _build_system_message(
     # ── Channel publish context (whitelisted channels) ────────────────
     # Resolve effective channel_config (assignment overrides agent if set)
     # and inject channel names/IDs so the LLM can send messages directly.
-    effective_ch_config = (
-        assignment.channel_config
-        if assignment.channel_config is not None
-        else agent.channel_config
-    )
+    effective_ch_config = assignment.channel_config if assignment.channel_config is not None else agent.channel_config
     if effective_ch_config:
         from app.services.integration_tools import format_channel_context
 
@@ -1322,11 +1266,7 @@ async def _build_system_message(
     # when an authenticated user was actually resolved (``_u_record``). On a
     # schedule/manual run with no acting user there is no identity line "shown
     # above", so the clause would be misleading and is omitted.
-    system_parts.append(
-        build_security_policy(
-            include_identity=agent.is_company_managed and _u_record is not None
-        )
-    )
+    system_parts.append(build_security_policy(include_identity=agent.is_company_managed and _u_record is not None))
 
     full_prompt = "\n".join(system_parts)
 
@@ -1346,9 +1286,7 @@ async def _build_system_message(
 
     _prompt_chars = len(full_prompt)
     _prompt_est_tokens = estimate_tokens(full_prompt)
-    if _prompt_est_tokens > LARGE_PROMPT_TOKEN_THRESHOLD and (
-        should_log_large_prompt(f"assignment:{assignment.id}")
-    ):
+    if _prompt_est_tokens > LARGE_PROMPT_TOKEN_THRESHOLD and (should_log_large_prompt(f"assignment:{assignment.id}")):
         logger.warning(
             "Large assignment system prompt for agent '%s' / assignment "
             "'%s': ~%d tokens (%d chars). Breakdown: %s. Very large "
@@ -1400,22 +1338,14 @@ def resolve_assignment_kb_access(
     # Read: refine to the selected subset; fall back to ALL agent KBs whenever
     # the selection is empty or fully stale. There is intentionally no "read
     # nothing" state — a bound agent always remains searchable.
-    read_ids = [
-        str(k)
-        for k in (assignment.read_knowledge_base_ids or [])
-        if str(k) in agent_kb_set
-    ]
+    read_ids = [str(k) for k in (assignment.read_knowledge_base_ids or []) if str(k) in agent_kb_set]
     if not read_ids:
         read_ids = list(agent_kb_ids)
 
     agent_writable = agent.writable_knowledge_base_ids
     writable_set = set(agent_writable)
     if assignment.write_knowledge_base_ids is not None:
-        write_ids = [
-            str(k)
-            for k in assignment.write_knowledge_base_ids
-            if str(k) in writable_set
-        ]
+        write_ids = [str(k) for k in assignment.write_knowledge_base_ids if str(k) in writable_set]
     else:
         write_ids = list(agent_writable)
 

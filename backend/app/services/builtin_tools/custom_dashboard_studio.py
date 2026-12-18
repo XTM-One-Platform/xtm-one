@@ -180,7 +180,9 @@ def describe_choices(options: dict, data: object) -> str:
         value_key = value_field or (keys[0] if keys else "")
     else:
         return ""
-    values = {str(e.get(value_key)) for e in entries[:200] if isinstance(e, dict) and e.get(value_key) not in (None, "")}
+    values = {
+        str(e.get(value_key)) for e in entries[:200] if isinstance(e, dict) and e.get(value_key) not in (None, "")
+    }
     line = f"{len(values)} choices from {len(entries)} rows (value: {value_key or 'none'})"
     if len(entries) >= 3 and len(values) * 2 < min(len(entries), 200):
         line += f"; collapsed: most rows give the same value - set valueField / labelField among {', '.join(keys[:15])}"
@@ -222,7 +224,12 @@ def _place(definition: dict, layout_id: str, viz_type: str) -> dict:
     bottom = max((p.get("y", 0) + p.get("h", 0) for p in boxes), default=0)
     if layout.get("type") == "absolute":
         return {"x": 40, "y": bottom + 40, "w": 480, "h": 320}
-    return {"x": 0, "y": bottom, "w": 6, "h": default_rows({"kind": "platform", "view": TYPE_TO_VIEW.get(viz_type, "number")})}
+    return {
+        "x": 0,
+        "y": bottom,
+        "w": 6,
+        "h": default_rows({"kind": "platform", "view": TYPE_TO_VIEW.get(viz_type, "number")}),
+    }
 
 
 def build_dashboard_studio_tools(
@@ -253,7 +260,9 @@ def build_dashboard_studio_tools(
         async with async_session() as db:
             found = await load_dashboard_for(db, target, user_id=user_uuid, need=need)
             if found is None:
-                return _error(f"No dashboard `{dashboard_id}` you can {'edit' if need == 'edit' else 'open'} was found.")
+                return _error(
+                    f"No dashboard `{dashboard_id}` you can {'edit' if need == 'edit' else 'open'} was found."
+                )
             return found[0], upgrade(found[0].spec)
 
     async def _read(definition: dict, source_id: str, range_key: str | None = None) -> dict:
@@ -284,13 +293,16 @@ def build_dashboard_studio_tools(
             forms = "\n".join(f"- {shape}: {SHAPE_FORMS[shape]}" for shape in shapes if shape in SHAPE_FORMS)
             return ToolResult(
                 tool_call_id="",
-                content=f"{type} draws {', '.join(shapes) or 'text'}" + (f", data of the form:\n{forms}" if forms else ".")
+                content=f"{type} draws {', '.join(shapes) or 'text'}"
+                + (f", data of the form:\n{forms}" if forms else ".")
                 + "\nIts options (camelCase, in visualization.options):\n"
                 + json.dumps(option_names(type), ensure_ascii=False),
             )
         catalog = visualization_catalog(shape)
         if not catalog:
-            return _error("No visualization draws that shape: number, series, distribution, rows, geo, graph, events, tree, text, outcomes.")
+            return _error(
+                "No visualization draws that shape: number, series, distribution, rows, geo, graph, events, tree, text, outcomes."
+            )
         lines = [f"- {v['type']}: {', '.join(v['shapes'])}" for v in catalog]
         return ToolResult(
             tool_call_id="",
@@ -299,7 +311,11 @@ def build_dashboard_studio_tools(
         )
 
     async def _find(
-        kind: str, search: str | None = None, integration_id: str | None = None, knowledge_base_id: str | None = None, **_kw: object
+        kind: str,
+        search: str | None = None,
+        integration_id: str | None = None,
+        knowledge_base_id: str | None = None,
+        **_kw: object,
     ) -> ToolResult:
         from app.core.database import async_session
         from app.services.content_safety import wrap_untrusted
@@ -313,7 +329,9 @@ def build_dashboard_studio_tools(
             async with async_session() as db:
                 if kind == "integrations" and integration_id:
                     try:
-                        tools = await read_tools(db, user_uuid, safe_uuid(str(integration_id).strip()) or integration_id)
+                        tools = await read_tools(
+                            db, user_uuid, safe_uuid(str(integration_id).strip()) or integration_id
+                        )
                     except LiveError as exc:
                         return _error(f"That integration cannot be read: {REMEDIES.get(exc.code, exc.code)}.")
                     lines = [
@@ -324,7 +342,11 @@ def build_dashboard_studio_tools(
                     ]
                     header = f"{len(lines)} tools of that integration only read (an integration source calls one with fixed arguments):"
                 elif kind == "integrations":
-                    rows = [r for r in await readable_integrations(db, user_uuid) if not needle or needle in f"{r.name} {r.provider}".lower()]
+                    rows = [
+                        r
+                        for r in await readable_integrations(db, user_uuid)
+                        if not needle or needle in f"{r.name} {r.provider}".lower()
+                    ]
                     lines = [f"- {r.name} ({r.provider}): integration_id {r.id}" for r in rows]
                     header = f"{len(lines)} integrations a source can read through (find_dashboard_data integration_id=... lists one's read tools):"
                 else:
@@ -339,8 +361,13 @@ def build_dashboard_studio_tools(
             logger.error("find_dashboard_data failed: %s", format_exception_message(exc), exc_info=True)
             return _error("Error: the data could not be listed. Please try again.")
         if not lines:
-            return ToolResult(tool_call_id="", content="Nothing matches: try without search, or ask the user where the data is.")
-        return ToolResult(tool_call_id="", content=header + "\n" + wrap_untrusted("\n".join(lines)[: _SAMPLE_CHARS * 2], f"{kind} the user can read"))
+            return ToolResult(
+                tool_call_id="", content="Nothing matches: try without search, or ask the user where the data is."
+            )
+        return ToolResult(
+            tool_call_id="",
+            content=header + "\n" + wrap_untrusted("\n".join(lines)[: _SAMPLE_CHARS * 2], f"{kind} the user can read"),
+        )
 
     async def _describe(source: str, widget_type: str | None = None, **_kw: object) -> ToolResult:
         from app.services.dashboard_platform import NativeError, describe_widget
@@ -388,8 +415,12 @@ def build_dashboard_studio_tools(
             async with async_session() as db:
                 row = next((r for r in await visible_platform_integrations(db, user_uuid) if r.id == integration), None)
                 if row is None:
-                    return _error("No integration you can read a platform widget through has that id: list_platform_integrations.")
-                result = await read_schema(db, user_uuid, integration, row.provider, kind, {k: v for k, v in params.items() if v})
+                    return _error(
+                        "No integration you can read a platform widget through has that id: list_platform_integrations."
+                    )
+                result = await read_schema(
+                    db, user_uuid, integration, row.provider, kind, {k: v for k, v in params.items() if v}
+                )
         except Exception as exc:
             logger.error("lookup_platform_values failed: %s", format_exception_message(exc), exc_info=True)
             return _error("Error: the platform could not be read. Please try again.")
@@ -421,7 +452,11 @@ def build_dashboard_studio_tools(
         if problem:
             return _error(problem)
         try:
-            checked = TypeAdapter(DataSource).validate_python(source).model_dump(mode="json", by_alias=True, exclude_none=True)
+            checked = (
+                TypeAdapter(DataSource)
+                .validate_python(source)
+                .model_dump(mode="json", by_alias=True, exclude_none=True)
+            )
         except ValidationError as exc:
             first = exc.errors()[0]
             where = ".".join(str(p) for p in first["loc"] if not str(p).startswith(("function-", "tagged-union")))
@@ -440,14 +475,23 @@ def build_dashboard_studio_tools(
         # The sources a derived one reads that are not saved yet: read with it, never saved.
         unsaved, problem = _parse("sources", sources) if sources is not None else ({}, None)
         if problem or not isinstance(unsaved, dict) or len(unsaved) > 10:
-            return _error(problem or "sources is {id: source}, at most 10: the unsaved sources the previewed one extends.")
+            return _error(
+                problem or "sources is {id: source}, at most 10: the unsaved sources the previewed one extends."
+            )
         extra: dict = {}
         for sid, raw in unsaved.items():
             try:
-                extra[str(sid)] = TypeAdapter(DataSource).validate_python(raw).model_dump(mode="json", by_alias=True, exclude_none=True)
+                extra[str(sid)] = (
+                    TypeAdapter(DataSource)
+                    .validate_python(raw)
+                    .model_dump(mode="json", by_alias=True, exclude_none=True)
+                )
             except ValidationError as exc:
                 return _error(f"sources.{sid} is invalid: {str(exc.errors()[0].get('msg', ''))[:200]}")
-        definition = {**definition, "dataSources": {**(definition.get("dataSources") or {}), **extra, _PREVIEW_ID: checked}}
+        definition = {
+            **definition,
+            "dataSources": {**(definition.get("dataSources") or {}), **extra, _PREVIEW_ID: checked},
+        }
         try:
             result = await _read(definition, _PREVIEW_ID, range)
         except Exception as exc:
@@ -468,7 +512,10 @@ def build_dashboard_studio_tools(
         sample = json.dumps(result.get("data"), ensure_ascii=False)[:_SAMPLE_CHARS]
         return ToolResult(
             tool_call_id="",
-            content=f"The source reads {line}, as the user sees it:\n" + wrap_untrusted(sample, "data source data") + unread + pace,
+            content=f"The source reads {line}, as the user sees it:\n"
+            + wrap_untrusted(sample, "data source data")
+            + unread
+            + pace,
         )
 
     async def _add(
@@ -496,15 +543,21 @@ def build_dashboard_studio_tools(
         # The sources the new one extends, saved with it under the ids given: a base no widget draws itself.
         bases, problem = _parse("sources", sources) if sources is not None else ({}, None)
         if problem or not isinstance(bases, dict) or len(bases) > 10:
-            return _error(problem or "sources is {id: source}, at most 10: the sources the new one extends, saved with it.")
+            return _error(
+                problem or "sources is {id: source}, at most 10: the sources the new one extends, saved with it."
+            )
         if not isinstance(visualization, dict) or not isinstance(visualization.get("type"), str):
             return _error("visualization is {type, title?, description?, options?}: dashboard_catalog lists the types.")
         viz_type = visualization["type"]
         draws_data = viz_type in DATA_TYPES
         if not draws_data and viz_type not in CONTENT_TYPES:
-            return _error("visualization.type must be a type of dashboard_catalog, or an xtm.WIDGET_KIND holding its own content.")
+            return _error(
+                "visualization.type must be a type of dashboard_catalog, or an xtm.WIDGET_KIND holding its own content."
+            )
         if draws_data and (source is None) == (source_id is None):
-            return _error("A visualization drawing data takes either 'source' (a new data source) or 'source_id' (one of the dashboard's).")
+            return _error(
+                "A visualization drawing data takes either 'source' (a new data source) or 'source_id' (one of the dashboard's)."
+            )
         working = await _working(dashboard_id, need="edit")
         if isinstance(working, ToolResult):
             return working
@@ -512,18 +565,31 @@ def build_dashboard_studio_tools(
         sources = definition.get("dataSources") or {}
         clash = sorted(set(bases) & (set(sources) | set(definition.get("visualizations") or {})))
         if clash:
-            return _error(f"sources would replace what the dashboard has: {', '.join(clash)}. Use other ids, or source_id.")
+            return _error(
+                f"sources would replace what the dashboard has: {', '.join(clash)}. Use other ids, or source_id."
+            )
         if source_id is not None and source_id not in sources:
             return _error(f"The dashboard has no data source '{source_id}': {', '.join(sources) or 'none yet'}.")
         layouts = definition["layout"]["layoutDefinitions"]
         layout_id = tab or definition["layout"]["tabs"]["items"][0]["layoutId"]
         if layout_id not in layouts:
             return _error(f"tab must be a layout id of the dashboard: {', '.join(layouts)}.")
-        taken = set(sources) | set(bases) | set(definition.get("visualizations") or {}) | set(definition.get("inputs") or {})
+        taken = (
+            set(sources)
+            | set(bases)
+            | set(definition.get("visualizations") or {})
+            | set(definition.get("inputs") or {})
+        )
         title = str(visualization.get("title") or "")
         vid = _new_id(title or viz_type.removeprefix("xtm."), taken)
-        operations: list[dict] = [{"op": "set", "path": f"dataSources.{bid}", "value": base} for bid, base in bases.items()]
-        viz = {k: v for k, v in visualization.items() if k in ("type", "title", "description", "options", "context", "eventHandlers", "containerOptions")}
+        operations: list[dict] = [
+            {"op": "set", "path": f"dataSources.{bid}", "value": base} for bid, base in bases.items()
+        ]
+        viz = {
+            k: v
+            for k, v in visualization.items()
+            if k in ("type", "title", "description", "options", "context", "eventHandlers", "containerOptions")
+        }
         if draws_data:
             sid = source_id or _new_id(vid, taken | {vid}, prefix="ds_")
             if source is not None:
@@ -531,7 +597,13 @@ def build_dashboard_studio_tools(
             viz["dataSources"] = {"primary": sid}
         operations.append({"op": "set", "path": f"visualizations.{vid}", "value": viz})
         box = place if isinstance(place, dict) else _place(definition, layout_id, viz_type)
-        operations.append({"op": "layout", "items": [{"id": vid, **{k: box.get(k) for k in ("x", "y", "w", "h")}}], "layoutId": layout_id})
+        operations.append(
+            {
+                "op": "layout",
+                "items": [{"id": vid, **{k: box.get(k) for k in ("x", "y", "w", "h")}}],
+                "layoutId": layout_id,
+            }
+        )
         saved = await edit(dashboard_id=dashboard_id, operations=operations, revision=revision)
         if not saved.is_error:
             previews["since_add"] = 0
@@ -545,7 +617,9 @@ def build_dashboard_studio_tools(
         except Exception as exc:
             logger.warning("add_widget could not read the new source: %s", format_exception_message(exc))
             reads = "not read (check_dashboard reads it again)"
-        return ToolResult(tool_call_id="", content=f"{saved.content}\nWidget `{vid}` added; its data: {reads}.", files=saved.files)
+        return ToolResult(
+            tool_call_id="", content=f"{saved.content}\nWidget `{vid}` added; its data: {reads}.", files=saved.files
+        )
 
     async def _feed(
         dashboard_id: str,
@@ -581,7 +655,11 @@ def build_dashboard_studio_tools(
         working = await _working(dashboard_id, need="edit")
         if isinstance(working, ToolResult):
             return working
-        lines = [prompt.strip(), "", f"End your answer with this JSON alone, in a ```json block: {_FEED_SHAPES[shape]}."]
+        lines = [
+            prompt.strip(),
+            "",
+            f"End your answer with this JSON alone, in a ```json block: {_FEED_SHAPES[shape]}.",
+        ]
         if isinstance(knowledge, dict) and knowledge.get("document_id"):
             lines.append(
                 f"Before it, keep the consolidated table in the knowledge base document `{knowledge['document_id']}` "
@@ -593,7 +671,9 @@ def build_dashboard_studio_tools(
         async with async_session() as db:
             # Checked first, with what to do: told only "Cannot add an assignment to built-in agents", the agent
             # retried the same one.
-            _agent, refused = await _load_writable_agent_for_builder(db, user_uuid, agent_uuid, action="add an assignment to", assignment_write=True)
+            _agent, refused = await _load_writable_agent_for_builder(
+                db, user_uuid, agent_uuid, action="add an assignment to", assignment_write=True
+            )
             if refused:
                 return _error(
                     f"The feed cannot run on this agent: {refused} A feed runs on an agent the user may give an "
@@ -610,7 +690,9 @@ def build_dashboard_studio_tools(
             if created.is_error or found is None:
                 return _error(f"The feed's assignment was not created: {created.content}")
             assignment_id = found.group(1)
-            started = await builder.execute_tool(ToolCall(id="feed-run", name="trigger_assignment", arguments={"assignment_id": assignment_id}))
+            started = await builder.execute_tool(
+                ToolCall(id="feed-run", name="trigger_assignment", arguments={"assignment_id": assignment_id})
+            )
         source = {"type": "assignment", "name": name[:80], "options": {
             "assignment_id": assignment_id, "shape": "series" if history else shape, **({"history": history} if history else {}),
         }}  # fmt: skip
@@ -650,7 +732,11 @@ def build_dashboard_studio_tools(
                     result = await _read(definition, sid)
                     read[sid] = describe_read(result)
                     data = result.get("data") if result.get("status") == "ok" else None
-                    columns[sid] = len(data.get("columns") or []) if isinstance(data, dict) and isinstance(data.get("rows"), list) else 0
+                    columns[sid] = (
+                        len(data.get("columns") or [])
+                        if isinstance(data, dict) and isinstance(data.get("rows"), list)
+                        else 0
+                    )
                 except Exception as exc:
                     logger.warning("check_dashboard could not read %s: %s", sid, format_exception_message(exc))
                     read[sid] = "error upstream_error: the source could not be read"
@@ -673,11 +759,19 @@ def build_dashboard_studio_tools(
             except Exception as exc:
                 logger.warning("check_dashboard could not read %s: %s", sid, format_exception_message(exc))
                 continue
-            told = describe_choices(entry.get("options") or {}, result.get("data") if result.get("status") == "ok" else None)
+            told = describe_choices(
+                entry.get("options") or {}, result.get("data") if result.get("status") == "ok" else None
+            )
             if told:
                 lines.append(f"- input {token} [{entry['type']} <- {sid}]: {told}")
         problems = sum(
-            1 for line in lines if ": error" in line or ": empty" in line or "; cramped:" in line or "; misread:" in line or "; collapsed:" in line
+            1
+            for line in lines
+            if ": error" in line
+            or ": empty" in line
+            or "; cramped:" in line
+            or "; misread:" in line
+            or "; collapsed:" in line
         )
         summary = (
             f"Dashboard **{definition.get('title')}** (revision {row.revision}): "  # type: ignore[attr-defined]
@@ -685,15 +779,21 @@ def build_dashboard_studio_tools(
         )
         content = summary + ("\n" + "\n".join(lines) if lines else "")
         if not capture:
-            return ToolResult(tool_call_id="", content=content + "\ncapture=true adds a picture of the tab as rendered.")
+            return ToolResult(
+                tool_call_id="", content=content + "\ncapture=true adds a picture of the tab as rendered."
+            )
         files = []
         try:
             files = [await _capture(row, definition, tab)]
-            content += "\nThe attached picture is the tab as the user sees it: look at it before saying the dashboard is done."
+            content += (
+                "\nThe attached picture is the tab as the user sees it: look at it before saying the dashboard is done."
+            )
         except Exception as exc:
             logger.warning("check_dashboard capture failed: %s", format_exception_message(exc))
             # Its own reason: "the headless browser is unavailable" sent the agent waiting for a browser that was up.
-            content += f"\nThe tab could not be rendered ({format_exception_message(exc)[:200]}): say so, do not describe it."
+            content += (
+                f"\nThe tab could not be rendered ({format_exception_message(exc)[:200]}): say so, do not describe it."
+            )
         return ToolResult(tool_call_id="", content=content, files=files)
 
     async def _capture(row: object, definition: dict, tab: str | None) -> object:
@@ -764,7 +864,10 @@ def build_dashboard_studio_tools(
             ),
             input_schema={
                 "type": "object",
-                "properties": {"source": {"type": "string", "enum": list(PLATFORM_SOURCES)}, "widget_type": {"type": "string"}},
+                "properties": {
+                    "source": {"type": "string", "enum": list(PLATFORM_SOURCES)},
+                    "widget_type": {"type": "string"},
+                },
                 "required": ["source"],
             },
             source=source,
@@ -838,13 +941,19 @@ def build_dashboard_studio_tools(
                         "type": "object",
                         "description": "{type (dashboard_catalog), title?, description?, options?, eventHandlers?, containerOptions?}",
                     },
-                    "source": {"type": "object", "description": "A new data source {type, name?, options} (preview_source's)."},
+                    "source": {
+                        "type": "object",
+                        "description": "A new data source {type, name?, options} (preview_source's).",
+                    },
                     "source_id": {"type": "string"},
                     "sources": {
                         "type": "object",
                         "description": "{id: source}: the sources the new one extends, saved with it - a base no widget draws.",
                     },
-                    "place": {"type": "object", "description": "{x, y, w, h}: grid cells (82 px rows), or pixels on a canvas tab."},
+                    "place": {
+                        "type": "object",
+                        "description": "{x, y, w, h}: grid cells (82 px rows), or pixels on a canvas tab.",
+                    },
                     "tab": {"type": "string", "description": "The layout id of the tab (default: the first)."},
                     "revision": {"type": "integer"},
                 },
@@ -861,7 +970,11 @@ def build_dashboard_studio_tools(
             ),
             input_schema={
                 "type": "object",
-                "properties": {"dashboard_id": {"type": "string"}, "capture": {"type": "boolean"}, "tab": {"type": "string"}},
+                "properties": {
+                    "dashboard_id": {"type": "string"},
+                    "capture": {"type": "boolean"},
+                    "tab": {"type": "string"},
+                },
                 "required": ["dashboard_id"],
             },
             source=source,
@@ -893,7 +1006,10 @@ def build_dashboard_studio_tools(
                     "trigger": {"type": "object"},
                     "shape": {"type": "string", "enum": list(_FEED_SHAPES)},
                     "history": {"type": "integer"},
-                    "knowledge": {"type": "object", "description": "{document_id}: a knowledge base document the agent may write."},
+                    "knowledge": {
+                        "type": "object",
+                        "description": "{document_id}: a knowledge base document the agent may write.",
+                    },
                     "visualization": {"type": "object", "description": "{type, title?, options?} (default: by shape)."},
                 },
                 "required": ["dashboard_id", "agent_id", "name", "prompt"],

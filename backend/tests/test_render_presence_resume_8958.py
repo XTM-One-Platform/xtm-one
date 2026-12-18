@@ -91,11 +91,15 @@ async def _run(document, audits, placed, *, workdir, place=None, stop_after=None
 
 def _verdict(result: insert_checks.Presence) -> tuple:
     by_key = {key: {k: v for k, v in summary.items() if k != "first_missing"} for key, summary in result.by_key.items()}
-    return [(finding.kind, finding.data.get("frame"), finding.data.get("frames")) for finding, _ in result.findings], by_key
+    return [
+        (finding.kind, finding.data.get("frame"), finding.data.get("frames")) for finding, _ in result.findings
+    ], by_key
 
 
 @pytest.mark.parametrize("gone", [frozenset(), "last_two"])
-async def test_stopped_twice_the_read_back_goes_on_from_its_place_and_ends_with_the_same_verdict(decoder, tmp_path, gone):
+async def test_stopped_twice_the_read_back_goes_on_from_its_place_and_ends_with_the_same_verdict(
+    decoder, tmp_path, gone
+):
     probe = _setup()
     cut = probe[3].stop - 4
     missing = frozenset({cut - 2, cut - 1}) if gone == "last_two" else frozenset()
@@ -133,7 +137,14 @@ async def test_a_place_of_another_video_is_never_taken(decoder, tmp_path):
     decoder["pictures"] = pictures
     path = tmp_path / "presence-place.npz"
     with pytest.raises(_StopError):
-        await _run(document, audits, placed, workdir=tmp_path, place=insert_checks.PresencePlace(path, "one"), stop_after=frames.start + 20)
+        await _run(
+            document,
+            audits,
+            placed,
+            workdir=tmp_path,
+            place=insert_checks.PresencePlace(path, "one"),
+            stop_after=frames.start + 20,
+        )
     assert path.is_file()
     decoder["judged"].clear()
     await _run(document, audits, placed, workdir=tmp_path, place=insert_checks.PresencePlace(path, "another"))

@@ -76,9 +76,7 @@ _BOUND_CASES = [pytest.param(*case.values[:2], id=case.id) for case in [*_CASES,
 
 def _database_url() -> str:
     # CRLF-safe: a .env dragged through Windows leaves \r on the value.
-    return os.environ.get(
-        "DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot"
-    ).strip()
+    return os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot").strip()
 
 
 @pytest.fixture
@@ -92,13 +90,22 @@ async def session():
         await engine.dispose()
         pytest.skip(f"Cannot connect to PostgreSQL: {exc}")
     tables = (
-        User.__table__, Group.__table__, GroupMember.__table__, RelayGroup.__table__, Integration.__table__,
+        User.__table__,
+        Group.__table__,
+        GroupMember.__table__,
+        RelayGroup.__table__,
+        Integration.__table__,
         # A knowledge base may belong to a workspace, whose visibility it then follows.
-        Workspace.__table__, KnowledgeBase.__table__, KBSyncSource.__table__, Agent.__table__, Assignment.__table__,
+        Workspace.__table__,
+        KnowledgeBase.__table__,
+        KBSyncSource.__table__,
+        Agent.__table__,
+        Assignment.__table__,
         IntegrationUserCredential.__table__,
         # The agent builder reads the organization context default (Settings > Organization)
         # from platform_settings, which references a template container.
-        TemplateContainer.__table__, PlatformSettings.__table__,
+        TemplateContainer.__table__,
+        PlatformSettings.__table__,
         # get_agent and list_agents name the agent's intent bindings.
         Intent.__table__,
         IntentBinding.__table__,
@@ -113,8 +120,11 @@ async def session():
             for user_id in (_OUTSIDER, _MEMBER, _GRANTEE, _ADMIN, _CREATOR):
                 db.add(
                     User(
-                        id=user_id, email=f"{user_id}@example.com", full_name="u",
-                        hashed_password="x", role="admin" if user_id == _ADMIN else "user",
+                        id=user_id,
+                        email=f"{user_id}@example.com",
+                        full_name="u",
+                        hashed_password="x",
+                        role="admin" if user_id == _ADMIN else "user",
                     )
                 )
             db.add(Group(id=_GROUP, name=f"restricted-{_GROUP}"))
@@ -134,8 +144,12 @@ async def session():
 
 async def _add(session, provider: str, columns: dict) -> Integration:
     row = Integration(
-        id=uuid.uuid4(), provider=provider, name=f"{provider}-{uuid.uuid4().hex[:6]}",
-        status="connected", api_key_enc=encrypt_value(f"key-{provider}"), **columns,
+        id=uuid.uuid4(),
+        provider=provider,
+        name=f"{provider}-{uuid.uuid4().hex[:6]}",
+        status="connected",
+        api_key_enc=encrypt_value(f"key-{provider}"),
+        **columns,
     )
     session.add(row)
     await session.flush()
@@ -157,16 +171,16 @@ async def _add(session, provider: str, columns: dict) -> Integration:
 )
 async def test_the_filter_sees_a_restricted_row_through_a_grant_only(session, actor, expected):
     for name, columns in {
-        "to_group": _TO_GROUP, "to_grantee": _TO_GRANTEE, "unrestricted": _COMPANY,
+        "to_group": _TO_GROUP,
+        "to_grantee": _TO_GRANTEE,
+        "unrestricted": _COMPANY,
         "outsider_own": {"auth_type": "api_key", "user_id": _OUTSIDER},
     }.items():
         session.add(Integration(id=uuid.uuid4(), provider="x", name=name, status="connected", **columns))
     await session.flush()
 
     rows = await session.execute(
-        select(Integration.name).where(
-            await helpers.integration_visible_filter(session, _ACTORS.get(actor))
-        )
+        select(Integration.name).where(await helpers.integration_visible_filter(session, _ACTORS.get(actor)))
     )
 
     assert set(rows.scalars().all()) == expected
@@ -176,9 +190,7 @@ async def test_the_filter_sees_a_restricted_row_through_a_grant_only(session, ac
 
 
 @pytest.mark.parametrize(("columns", "actor", "resolves"), [*_CASES, _OWN])
-async def test_kb_sync_falls_back_only_to_a_company_integration_its_owner_may_see(
-    session, columns, actor, resolves
-):
+async def test_kb_sync_falls_back_only_to_a_company_integration_its_owner_may_see(session, columns, actor, resolves):
     await _add(session, "notion", columns)
 
     if resolves:
@@ -193,17 +205,13 @@ async def test_kb_sync_falls_back_only_to_a_company_integration_its_owner_may_se
 async def test_kb_sync_uses_a_bound_integration_as_bound(session, columns, actor):
     row = await _add(session, "github", columns)
 
-    token = await kb_sync._get_integration_token(
-        session, _ACTORS[actor], "github", integration_id=str(row.id)
-    )
+    token = await kb_sync._get_integration_token(session, _ACTORS[actor], "github", integration_id=str(row.id))
 
     assert token == "key-github"
 
 
 @pytest.mark.parametrize(("columns", "actor", "resolves"), _CASES)
-async def test_kb_sync_drata_falls_back_to_a_restricted_row_for_its_grantees_only(
-    session, columns, actor, resolves
-):
+async def test_kb_sync_drata_falls_back_to_a_restricted_row_for_its_grantees_only(session, columns, actor, resolves):
     await _add(session, "drata", columns)
 
     fallback = await kb_sync._get_drata_integration(session, _ACTORS[actor])
@@ -225,8 +233,13 @@ async def test_kb_sync_drata_uses_a_bound_integration_as_bound(session, columns,
 
 async def _bound_source(session, base, integration, *, user_id, enabled=True) -> KBSyncSource:
     source = KBSyncSource(
-        id=uuid.uuid4(), knowledge_base_id=base.id, user_id=user_id, source_type="github",
-        config={}, integration_id=integration.id, enabled=enabled,
+        id=uuid.uuid4(),
+        knowledge_base_id=base.id,
+        user_id=user_id,
+        source_type="github",
+        config={},
+        integration_id=integration.id,
+        enabled=enabled,
     )
     session.add(source)
     await session.flush()
@@ -234,9 +247,7 @@ async def _bound_source(session, base, integration, *, user_id, enabled=True) ->
 
 
 @pytest.mark.parametrize(("columns", "actor", "resolves"), [*_CASES, _OWN])
-async def test_a_sync_names_a_bound_integration_its_user_cannot_see(
-    session, caplog, columns, actor, resolves
-):
+async def test_a_sync_names_a_bound_integration_its_user_cannot_see(session, caplog, columns, actor, resolves):
     row = await _add(session, "github", columns)
 
     with caplog.at_level(logging.WARNING, logger=access.__name__):
@@ -255,9 +266,7 @@ async def test_a_check_that_fails_leaves_the_sync_session_usable(session, monkey
 
     monkeypatch.setattr(access.TriggerIntegrationVisibility, "hides", _broken)
 
-    await kb_sync_scheduler._report_unseen_bound_integration(
-        session, str(uuid.uuid4()), str(row.id), _OUTSIDER
-    )
+    await kb_sync_scheduler._report_unseen_bound_integration(session, str(uuid.uuid4()), str(row.id), _OUTSIDER)
 
     # The check ran in a savepoint: the sync's own transaction carries on.
     assert (await session.execute(select(Integration.id).where(Integration.id == row.id))).scalar_one() == row.id
@@ -329,15 +338,11 @@ async def test_a_sync_source_binds_a_company_integration_only_for_its_grantees(
     body = CreateSyncSourceRequest(source_type="github", config={}, integration_id=str(row.id))
 
     if resolves:
-        created = await knowledge_bases.create_sync_source(
-            str(kb.id), body, user=user, db=session, _ai_gate=None
-        )
+        created = await knowledge_bases.create_sync_source(str(kb.id), body, user=user, db=session, _ai_gate=None)
         assert str(created.integration_id) == str(row.id)
     else:
         with pytest.raises(HTTPException) as refused:
-            await knowledge_bases.create_sync_source(
-                str(kb.id), body, user=user, db=session, _ai_gate=None
-            )
+            await knowledge_bases.create_sync_source(str(kb.id), body, user=user, db=session, _ai_gate=None)
         assert refused.value.status_code == 403
 
 
@@ -347,17 +352,13 @@ async def test_a_sync_source_is_rebound_to_a_company_integration_only_for_its_gr
 ):
     row = await _add(session, "github", columns)
     user = await session.get(User, _ACTORS[actor])
-    source = KBSyncSource(
-        id=uuid.uuid4(), knowledge_base_id=kb.id, user_id=user.id, source_type="github", config={}
-    )
+    source = KBSyncSource(id=uuid.uuid4(), knowledge_base_id=kb.id, user_id=user.id, source_type="github", config={})
     session.add(source)
     await session.flush()
     body = UpdateSyncSourceRequest(integration_id=str(row.id))
 
     if resolves:
-        await knowledge_bases.update_sync_source(
-            str(kb.id), str(source.id), body, user=user, db=session, _ai_gate=None
-        )
+        await knowledge_bases.update_sync_source(str(kb.id), str(source.id), body, user=user, db=session, _ai_gate=None)
         assert source.integration_id == row.id
     else:
         with pytest.raises(HTTPException) as refused:
@@ -371,9 +372,7 @@ async def test_a_sync_source_is_rebound_to_a_company_integration_only_for_its_gr
 
 
 @pytest.mark.parametrize(("columns", "actor", "resolves"), _CASES)
-async def test_ctem_reads_a_restricted_platform_only_for_its_grantees(
-    session, monkeypatch, columns, actor, resolves
-):
+async def test_ctem_reads_a_restricted_platform_only_for_its_grantees(session, monkeypatch, columns, actor, resolves):
     row = await _add(session, "opencti", columns)
     minted: list[str] = []
 
@@ -417,9 +416,7 @@ def run_anonymously(session, monkeypatch):
     return run
 
 
-async def test_the_agent_builder_never_lists_a_restricted_integration_to_an_anonymous_caller(
-    session, run_anonymously
-):
+async def test_the_agent_builder_never_lists_a_restricted_integration_to_an_anonymous_caller(session, run_anonymously):
     restricted = await _add(session, "slack", _TO_GROUP)
     unrestricted = await _add(session, "jira", _COMPANY)
 
@@ -435,13 +432,13 @@ async def test_the_agent_builder_never_lists_a_restricted_integration_to_an_anon
     assert str(unrestricted.id) in visible_detail
 
 
-async def test_the_agent_builder_never_names_a_restricted_integration_to_an_anonymous_caller(
-    session, run_anonymously
-):
+async def test_the_agent_builder_never_names_a_restricted_integration_to_an_anonymous_caller(session, run_anonymously):
     restricted = await _add(session, "slack", _TO_GROUP)
     unrestricted = await _add(session, "jira", _COMPANY)
     agent = Agent(
-        name="Company helper", user_id=_CREATOR, is_company_managed=True,
+        name="Company helper",
+        user_id=_CREATOR,
+        is_company_managed=True,
         integration_bindings={"slack": [str(restricted.id)], "jira": [str(unrestricted.id)]},
     )
     session.add(agent)

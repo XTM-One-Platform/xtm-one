@@ -68,7 +68,9 @@ def tries(params: dict) -> int:
     return int(_pending(params).get("tries") or 0)
 
 
-def waited(params: dict, *, reason: str, label: str | None, model: str | None, until: datetime, now: datetime | None = None) -> dict:
+def waited(
+    params: dict, *, reason: str, label: str | None, model: str | None, until: datetime, now: datetime | None = None
+) -> dict:
     """The shot's waits (``params[KEY]``) with one more try turned away for *reason*, its next one at *until*."""
     moment = now or _now()
     ongoing = _pending(params)
@@ -93,7 +95,11 @@ def taken(params: dict, now: datetime | None = None) -> bool:
 
 def row_changes(record: dict, until: datetime) -> dict[str, Any]:
     """The row of a shot waiting in the queue for its busy provider (``jobs.job_state``: queued, held)."""
-    who = f"{record.get('label')} ({record.get('model')})" if record.get("model") else str(record.get("label") or "The provider")
+    who = (
+        f"{record.get('label')} ({record.get('model')})"
+        if record.get("model")
+        else str(record.get("label") or "The provider")
+    )
     return {
         "stage": f"Waiting for the provider: {who} is busy"[:200],
         "provider_state": WAITING,

@@ -195,7 +195,11 @@ def test_agent_builder_listing_is_the_runtime_builders_own():
     )
     assert {"create_fleet", "create_flow"} <= set(listed[len(runtime_names) :])
     for name in runtime_names:
-        owner = "observability" if name in {"inspect_my_traces", "inspect_agent_traces", "get_trace_payload"} else "platform"
+        owner = (
+            "observability"
+            if name in {"inspect_my_traces", "inspect_agent_traces", "get_trace_payload"}
+            else "platform"
+        )
         assert resolve_builtin_tool(name) == BuiltinTool(name, owner)
 
 

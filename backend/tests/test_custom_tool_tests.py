@@ -37,9 +37,7 @@ def test_no_cases_is_none():
 
 
 def test_case_is_normalized():
-    cases = validate_test_cases(
-        [{"name": " dry ", "inputs": {"a": 1}, "dry_run": True, "expect": {"contains": "ok"}}]
-    )
+    cases = validate_test_cases([{"name": " dry ", "inputs": {"a": 1}, "dry_run": True, "expect": {"contains": "ok"}}])
     assert cases == [
         {
             "name": "dry",
@@ -187,9 +185,7 @@ class Raises(unittest.TestCase):
         with self.assertRaises(ToolError):
             run_tool({})
 """
-    report = await run_tool_tests(
-        code=PY_TOOL, language="python", timeout=60, test_cases=cases, test_code=code
-    )
+    report = await run_tool_tests(code=PY_TOOL, language="python", timeout=60, test_cases=cases, test_code=code)
     by_name = {r["name"]: r for r in report["results"]}
     assert by_name["dry"]["status"] == "passed"
     assert by_name["missing input"]["status"] == "passed"
@@ -243,9 +239,7 @@ it("json", async () => { assert.deepEqual(JSON.parse(await runTool({ domain: "b"
 test("fails", async () => { assert.equal(1, 2); });
 test("tool error", async () => { await assert.rejects(runTool({}), ToolError); });
 """
-    report = await run_tool_tests(
-        code=tool, language="javascript", timeout=60, test_cases=cases, test_code=code
-    )
+    report = await run_tool_tests(code=tool, language="javascript", timeout=60, test_cases=cases, test_code=code)
     assert [(r["name"], r["status"]) for r in report["results"]] == [
         ("json", "passed"),
         ("dry", "passed"),
@@ -254,7 +248,10 @@ test("tool error", async () => { await assert.rejects(runTool({}), ToolError); }
         ("tool error", "passed"),
     ]
     forced = await run_tool_tests(
-        code=tool, language="javascript", timeout=60, test_cases=None,
+        code=tool,
+        language="javascript",
+        timeout=60,
+        test_cases=None,
         test_code='test("forced", async () => { assert.equal(await runTool({ domain: "c" }), "DRY c"); });',
         dry_run_only=True,
     )

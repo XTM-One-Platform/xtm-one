@@ -305,6 +305,9 @@ if [[ $RUN_BACKEND -eq 1 ]]; then
   echo "==> Backend lint (ruff)"
   (cd "$ROOT/backend" && "$BACKEND_PY" -m ruff check .)
 
+  echo "==> Backend format (ruff format --check)"
+  (cd "$ROOT/backend" && "$BACKEND_PY" -m ruff format --check .)
+
   # Scoped to app/services/evaluation/extraction by [tool.mypy], as in CI.
   echo "==> Backend type check (mypy)"
   (cd "$ROOT/backend" && "$BACKEND_PY" -m mypy)

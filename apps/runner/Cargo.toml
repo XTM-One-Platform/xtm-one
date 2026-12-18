@@ -209,7 +209,7 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # runtime itself (`WindowsAttributes::static_vc_runtime`, see build.rs): the
 # Tauri CLI stopped asking for it in 2.12.
 [build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 # The transport's retry tests run on tokio's paused clock (`test-util`) and
 # answer the real HTTP client from a local socket (`net`). Both are features of

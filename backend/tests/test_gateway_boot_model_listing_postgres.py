@@ -180,7 +180,6 @@ async def test_a_models_list_in_the_environment_is_not_replaced(monkeypatch):
         assert gateway.calls == 0
 
 
-
 @pytest.mark.asyncio
 async def test_another_chat_provider_keeps_the_gateway_unlisted(monkeypatch):
     """A gateway key set for embeddings next to a chat provider adds no chat model."""

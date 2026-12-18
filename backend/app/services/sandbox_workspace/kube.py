@@ -95,7 +95,9 @@ class KubeConfig:
             with open(self.token_path, encoding="utf-8") as fh:
                 return fh.read().strip()
         except OSError as exc:
-            raise KubeError(f"the service-account token could not be read at {self.token_path}: {exc.strerror}") from exc
+            raise KubeError(
+                f"the service-account token could not be read at {self.token_path}: {exc.strerror}"
+            ) from exc
 
     def ssl_context(self) -> ssl.SSLContext | bool:
         if self.api_url.startswith("http://"):
@@ -175,7 +177,11 @@ class KubeClient:
             "Content-Type": "application/merge-patch+json",
         }
         async with httpx.AsyncClient(
-            base_url=self.config.api_url, verify=self.config.ssl_context(), timeout=30.0, trust_env=False, transport=self._transport
+            base_url=self.config.api_url,
+            verify=self.config.ssl_context(),
+            timeout=30.0,
+            trust_env=False,
+            transport=self._transport,
         ) as client:
             try:
                 response = await client.patch(
@@ -184,7 +190,9 @@ class KubeClient:
             except httpx.HTTPError as exc:
                 raise KubeError(_transport_failure("PATCH", self._pods(name), exc)) from exc
         if response.status_code >= 400:
-            raise KubeError(f"PATCH {self._pods(name)}: {response.status_code} {_reason(response)}", response.status_code)
+            raise KubeError(
+                f"PATCH {self._pods(name)}: {response.status_code} {_reason(response)}", response.status_code
+            )
 
     async def delete_pod(self, name: str) -> bool:
         """Delete pod *name*; ``False`` when it was already gone."""
@@ -226,17 +234,26 @@ class KubeClient:
 
     async def logs(self, name: str, container: str, *, tail_lines: int, limit_bytes: int) -> str:
         response = await self._request(
-            "GET", self._pods(name, "log"), params={"container": container, "tailLines": tail_lines, "limitBytes": limit_bytes}
+            "GET",
+            self._pods(name, "log"),
+            params={"container": container, "tailLines": tail_lines, "limitBytes": limit_bytes},
         )
         return response.text
 
     def exec_url(self, name: str, container: str, command: list[str], *, stdin: bool) -> str:
-        query = [("container", container), ("stdout", "true"), ("stderr", "true"), ("stdin", "true" if stdin else "false")]
+        query = [
+            ("container", container),
+            ("stdout", "true"),
+            ("stderr", "true"),
+            ("stdin", "true" if stdin else "false"),
+        ]
         query += [("command", part) for part in command]
         base = self.config.api_url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
         return f"{base}{self._pods(name, 'exec')}?{urlencode(query)}"
 
-    async def exec(self, name: str, container: str, command: list[str], *, stdin: bytes | None = None, timeout: float = 600.0) -> ExecResult:
+    async def exec(
+        self, name: str, container: str, command: list[str], *, stdin: bytes | None = None, timeout: float = 600.0
+    ) -> ExecResult:
         """Run *command* in *container* of pod *name*, *stdin* written first; its exit code and output."""
         import asyncio
 

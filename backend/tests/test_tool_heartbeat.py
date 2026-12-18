@@ -96,9 +96,7 @@ def _heartbeats(events: list[dict]) -> list[dict]:
 async def test_heartbeat_emitted_during_slow_single_tool(monkeypatch):
     monkeypatch.setattr(agent_loop, "_TOOL_HEARTBEAT_INTERVAL_S", 0.05)
     definitions, composite = _build_executor(delay_s=0.3)
-    llm = _ToolThenAnswerLLM(
-        [ToolCall(id="tc-1", name="slow_tool", arguments={"i": 1})]
-    )
+    llm = _ToolThenAnswerLLM([ToolCall(id="tc-1", name="slow_tool", arguments={"i": 1})])
 
     events = await _run(llm, definitions, composite)
 
@@ -136,9 +134,7 @@ async def test_heartbeat_emitted_during_parallel_batch(monkeypatch):
 async def test_fast_tool_emits_no_heartbeat():
     # Default 10s interval: a fast tool must complete without any heartbeat.
     definitions, composite = _build_executor(delay_s=0.0)
-    llm = _ToolThenAnswerLLM(
-        [ToolCall(id="tc-1", name="slow_tool", arguments={"i": 1})]
-    )
+    llm = _ToolThenAnswerLLM([ToolCall(id="tc-1", name="slow_tool", arguments={"i": 1})])
 
     events = await _run(llm, definitions, composite)
 

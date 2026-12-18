@@ -36,10 +36,7 @@ def upgrade() -> None:
         return
     terminate_lock_holders(conn, "channel_bots")
     set_lock_timeout(conn)
-    op.execute(
-        "ALTER TABLE channel_bots ADD COLUMN IF NOT EXISTS "
-        "requires_approval BOOLEAN NOT NULL DEFAULT TRUE"
-    )
+    op.execute("ALTER TABLE channel_bots ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT TRUE")
 
 
 def downgrade() -> None:

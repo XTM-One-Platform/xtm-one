@@ -74,25 +74,15 @@ def build_tools(
     # case — see ``build_channel_tools``), falling back to the publish
     # whitelist.
     _publish_channels: list[dict] | None = _kwargs.get("publish_channels")
-    _read_channels: list[dict] | None = (
-        _kwargs.get("read_channels") or _publish_channels
-    )
+    _read_channels: list[dict] | None = _kwargs.get("read_channels") or _publish_channels
     _allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _publish_channels if ch.get("id")}
-        if _publish_channels
-        else None
+        {ch["id"] for ch in _publish_channels if ch.get("id")} if _publish_channels else None
     )
-    _read_allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _read_channels if ch.get("id")}
-        if _read_channels
-        else None
-    )
+    _read_allowed_ids: set[str] | None = {ch["id"] for ch in _read_channels if ch.get("id")} if _read_channels else None
 
     # ── Write tools ───────────────────────────────────────────────────────
 
-    async def send_telegram_bot_message(
-        chat_id: str, text: str, parse_mode: str = "Markdown"
-    ) -> str:
+    async def send_telegram_bot_message(chat_id: str, text: str, parse_mode: str = "Markdown") -> str:
         """Send a text message to a Telegram chat.
 
         *chat_id* can be a numeric user/group chat ID, or a ``@channel``
@@ -165,18 +155,24 @@ def build_tools(
         async with egress_client(timeout=60) as client:
             if url.strip():
                 resp, err = await safe_request(
-                    client, "post", f"{base_url}/{method}", _PROVIDER, f"send {field}",
+                    client,
+                    "post",
+                    f"{base_url}/{method}",
+                    _PROVIDER,
+                    f"send {field}",
                     json={**fields, field: url.strip()},
                 )
             else:
-                piped = await read_pipe_file(
-                    file_context, file_id, max_bytes=max_bytes, target="Telegram"
-                )
+                piped = await read_pipe_file(file_context, file_id, max_bytes=max_bytes, target="Telegram")
                 if isinstance(piped, str):
                     return ToolResult(tool_call_id="", content=piped, is_error=True)
                 data, piped_name, mime = piped
                 resp, err = await safe_request(
-                    client, "post", f"{base_url}/{method}", _PROVIDER, f"send {field}",
+                    client,
+                    "post",
+                    f"{base_url}/{method}",
+                    _PROVIDER,
+                    f"send {field}",
                     data={k: str(v) for k, v in fields.items()},
                     files={field: ((filename or "").strip() or piped_name, data, mime)},
                 )
@@ -194,8 +190,15 @@ def build_tools(
     ) -> str | ToolResult:
         """Send a photo to a Telegram chat: by URL, or a file of the run by file_id."""
         return await _send_media(
-            "sendPhoto", "photo", chat_id, url=photo_url, file_id=file_id, caption=caption,
-            filename="", max_bytes=_MAX_PHOTO_BYTES, file_context=file_context,
+            "sendPhoto",
+            "photo",
+            chat_id,
+            url=photo_url,
+            file_id=file_id,
+            caption=caption,
+            filename="",
+            max_bytes=_MAX_PHOTO_BYTES,
+            file_context=file_context,
         )
 
     async def send_telegram_bot_document(
@@ -208,14 +211,18 @@ def build_tools(
     ) -> str | ToolResult:
         """Send any file (PDF, spreadsheet, archive...) to a Telegram chat."""
         return await _send_media(
-            "sendDocument", "document", chat_id, url=document_url, file_id=file_id,
-            caption=caption, filename=filename, max_bytes=_MAX_DOCUMENT_BYTES,
+            "sendDocument",
+            "document",
+            chat_id,
+            url=document_url,
+            file_id=file_id,
+            caption=caption,
+            filename=filename,
+            max_bytes=_MAX_DOCUMENT_BYTES,
             file_context=file_context,
         )
 
-    async def edit_telegram_bot_message(
-        chat_id: str, message_id: str, text: str
-    ) -> str:
+    async def edit_telegram_bot_message(chat_id: str, message_id: str, text: str) -> str:
         """Edit a previously sent message."""
         if not is_publish_allowed(chat_id, _allowed_ids):
             return f"Access denied: chat {chat_id} is not in the publish channels list for this channel bot."
@@ -487,8 +494,16 @@ def build_tools(
                     "chat_id": {"type": "string", "description": "Telegram chat ID or @channel username"},
                     "file_id": {"type": "string", "description": "A file of this conversation to upload"},
                     "document_url": {"type": "string", "description": "Public URL of the file (instead of file_id)"},
-                    "caption": {"type": "string", "default": "", "description": "Optional caption (max 1024 characters)"},
-                    "filename": {"type": "string", "default": "", "description": "Optional file name shown in Telegram"},
+                    "caption": {
+                        "type": "string",
+                        "default": "",
+                        "description": "Optional caption (max 1024 characters)",
+                    },
+                    "filename": {
+                        "type": "string",
+                        "default": "",
+                        "description": "Optional file name shown in Telegram",
+                    },
                 },
                 "required": ["chat_id"],
             },

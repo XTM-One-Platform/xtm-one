@@ -132,9 +132,7 @@ def test_the_sql_form_is_the_negation_of_the_instance_form():
     """Company-managed, or no inactive owner row: ``NOT EXISTS`` lets an
     ownerless assignment through, as the instance form does. No grant is read:
     a shared assignment pauses like any other private one."""
-    sql = " ".join(
-        str(owner_not_deactivated().compile(dialect=postgresql.dialect())).split()
-    )
+    sql = " ".join(str(owner_not_deactivated().compile(dialect=postgresql.dialect())).split())
     assert sql.startswith("assignments.is_company_managed IS true OR NOT (EXISTS")
     assert "users.id = assignments.user_id AND users.is_active IS false" in sql
     assert "shared_" not in sql
@@ -150,9 +148,7 @@ def test_the_sql_form_is_the_negation_of_the_instance_form():
     ],
     ids=["deactivated", "company_managed", "active", "ownerless"],
 )
-def test_the_in_memory_session_answers_the_rule_like_postgres(
-    owner_active, company_managed, owned, fires
-):
+def test_the_in_memory_session_answers_the_rule_like_postgres(owner_active, company_managed, owned, fires):
     """The delivery tests' in-memory session runs this clause itself; its
     correlated ``NOT EXISTS`` reads the session's own user rows."""
     from app.models.assignment import Assignment
@@ -244,9 +240,7 @@ async def test_a_direct_webhook_delivery_is_ignored_with_the_reason(monkeypatch)
 
 
 @pytest.mark.parametrize("queue_enabled", [True, False], ids=["queue", "legacy drop"])
-async def test_a_direct_delivery_racing_the_deactivation_is_ignored_uncached(
-    monkeypatch, queue_enabled
-):
+async def test_a_direct_delivery_racing_the_deactivation_is_ignored_uncached(monkeypatch, queue_enabled):
     """Active at the pre-claim check, deactivated before the trigger: the
     funnel's refusal becomes the same ``ignored``, the slot released."""
     from app.api.v1 import webhooks
@@ -278,9 +272,7 @@ async def test_a_direct_delivery_racing_the_deactivation_is_ignored_uncached(
     monkeypatch.setattr(webhooks.settings, "assignment_queue_enabled", queue_enabled)
     monkeypatch.setattr(webhooks, "_clear_direct_webhook_drift_state", AsyncMock())
     monkeypatch.setattr(webhooks, "_handle_direct_webhook_miss", AsyncMock())
-    monkeypatch.setattr(
-        webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, "k"))
-    )
+    monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", AsyncMock(return_value=(False, None, "k")))
     release = AsyncMock()
     monkeypatch.setattr(webhooks, "_release_webhook_dedup_slot", release)
     cache = AsyncMock(side_effect=AssertionError("the answer must not be cached"))
@@ -303,9 +295,7 @@ async def test_a_direct_delivery_racing_the_deactivation_is_ignored_uncached(
     refusal.assert_awaited_once()
 
 
-@pytest.mark.parametrize(
-    "raced", [False, True], ids=["inactive at the check", "deactivated after it"]
-)
+@pytest.mark.parametrize("raced", [False, True], ids=["inactive at the check", "deactivated after it"])
 @pytest.mark.parametrize(
     ("provider", "body"),
     [
@@ -314,9 +304,7 @@ async def test_a_direct_delivery_racing_the_deactivation_is_ignored_uncached(
     ],
     ids=["single event", "HubSpot batch"],
 )
-async def test_a_per_assignment_delivery_is_answered_without_caching(
-    monkeypatch, provider, body, raced
-):
+async def test_a_per_assignment_delivery_is_answered_without_caching(monkeypatch, provider, body, raced):
     """This URL answers after claiming the dedup slot, so it releases it: a
     cached ``ignored`` would answer the same delivery retried once the owner is
     back, and it would never run. An owner deactivated between the check and
@@ -324,9 +312,7 @@ async def test_a_per_assignment_delivery_is_answered_without_caching(
     from app.api.v1 import webhooks
 
     wf = _assignment()
-    integration = SimpleNamespace(
-        id=uuid.uuid4(), provider=provider, extra_config_enc=None
-    )
+    integration = SimpleNamespace(id=uuid.uuid4(), provider=provider, extra_config_enc=None)
 
     class _One:
         def __init__(self, value):
@@ -365,9 +351,7 @@ async def test_a_per_assignment_delivery_is_answered_without_caching(
     queue = AsyncMock(side_effect=AssertionError("no trigger expected"))
     monkeypatch.setattr(webhooks, "trigger_or_queue_assignment", queue)
     trigger = AsyncMock(
-        side_effect=AssignmentOwnerDeactivatedError(wf)
-        if raced
-        else AssertionError("no trigger expected")
+        side_effect=AssignmentOwnerDeactivatedError(wf) if raced else AssertionError("no trigger expected")
     )
     monkeypatch.setattr(webhooks, "trigger_assignment", trigger)
 
@@ -378,9 +362,7 @@ async def test_a_per_assignment_delivery_is_answered_without_caching(
         client=SimpleNamespace(host="203.0.113.9"),
         body=AsyncMock(return_value=body),
     )
-    response = await webhooks.receive_assignment_webhook(
-        str(integration.id), str(wf.id), request
-    )
+    response = await webhooks.receive_assignment_webhook(str(integration.id), str(wf.id), request)
 
     assert response == {"status": "ignored", "reason": webhooks._OWNER_DEACTIVATED_REASON}
     release.assert_awaited_once_with("dedup-key")
@@ -402,15 +384,11 @@ async def test_an_event_polled_before_the_owner_was_deactivated_is_given_back(mo
 
     _pin(monkeypatch, **ENTERPRISE)
     wf, agent, integration = _poller_rows()
-    redis, _poll = _patch_poller(
-        monkeypatch, trigger=AsyncMock(side_effect=AssignmentOwnerDeactivatedError(wf))
-    )
+    redis, _poll = _patch_poller(monkeypatch, trigger=AsyncMock(side_effect=AssignmentOwnerDeactivatedError(wf)))
     cursor_key = f"event_cursor:{wf.id}"
     redis.values[cursor_key] = "before-this-poll"
 
-    triggered = await event_poller.poll_integration_events(
-        _Session([[wf], [agent], integration])
-    )
+    triggered = await event_poller.poll_integration_events(_Session([[wf], [agent], integration]))
 
     assert triggered == 0
     assert redis.claimed == ["m-1"] and redis.released == ["m-1"]
@@ -448,18 +426,14 @@ async def test_a_flow_node_that_starts_it_fails_with_the_reason(monkeypatch):
         user=SimpleNamespace(id=uuid.uuid4()),
     )
 
-    result = await FlowWalker._exec_trigger_assignment(
-        walker, {"id": "node-1"}, {"assignment_id": str(assignment.id)}
-    )
+    result = await FlowWalker._exec_trigger_assignment(walker, {"id": "node-1"}, {"assignment_id": str(assignment.id)})
 
     assert result.error is not None
     assert OWNER_DEACTIVATED_MESSAGE in result.error
     assert result.park is None
 
 
-@pytest.mark.parametrize(
-    "raced", [False, True], ids=["paused at the check", "deactivated after it"]
-)
+@pytest.mark.parametrize("raced", [False, True], ids=["paused at the check", "deactivated after it"])
 async def test_the_agent_builder_refuses_to_trigger_it(monkeypatch, raced):
     """Deactivated after the tool's own check, the funnel's refusal gets the
     same answer, never the generic support message."""
@@ -507,9 +481,7 @@ async def test_the_agent_builder_refuses_to_trigger_it(monkeypatch, raced):
     )
     monkeypatch.setattr(assignment_engine, "find_active_run", AsyncMock(return_value=None))
     trigger = AsyncMock(
-        side_effect=AssignmentOwnerDeactivatedError(assignment)
-        if raced
-        else AssertionError("no trigger expected")
+        side_effect=AssignmentOwnerDeactivatedError(assignment) if raced else AssertionError("no trigger expected")
     )
     monkeypatch.setattr(assignment_engine, "trigger_assignment", trigger)
 
@@ -527,9 +499,7 @@ async def test_the_agent_builder_refuses_to_trigger_it(monkeypatch, raced):
     assert OWNER_DEACTIVATED_MESSAGE in body
 
 
-@pytest.mark.parametrize(
-    "raced", [False, True], ids=["paused at the check", "deactivated after it"]
-)
+@pytest.mark.parametrize("raced", [False, True], ids=["paused at the check", "deactivated after it"])
 async def test_a_delegation_to_it_is_refused(monkeypatch, raced):
     """Checked past the shared manual-trigger gate, before the overlap guard;
     deactivated after that check, the funnel's refusal gets the same answer."""
@@ -562,9 +532,7 @@ async def test_a_delegation_to_it_is_refused(monkeypatch, raced):
             return _Result(answers.pop(0))
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
-    monkeypatch.setattr(
-        api_helpers, "find_user_assignment", AsyncMock(return_value=assignment)
-    )
+    monkeypatch.setattr(api_helpers, "find_user_assignment", AsyncMock(return_value=assignment))
     monkeypatch.setattr(
         assignment_pause,
         "is_paused_by_deactivated_owner",
@@ -572,9 +540,7 @@ async def test_a_delegation_to_it_is_refused(monkeypatch, raced):
     )
     monkeypatch.setattr(assignment_engine, "find_active_run", AsyncMock(return_value=None))
     trigger = AsyncMock(
-        side_effect=AssignmentOwnerDeactivatedError(assignment)
-        if raced
-        else AssertionError("no trigger expected")
+        side_effect=AssignmentOwnerDeactivatedError(assignment) if raced else AssertionError("no trigger expected")
     )
     monkeypatch.setattr(assignment_engine, "trigger_assignment", trigger)
 
@@ -646,10 +612,7 @@ def test_every_query_that_picks_assignments_to_fire_applies_the_rule(label):
 @pytest.mark.parametrize("label", list(_sources()[1]))
 def test_every_path_that_starts_one_assignment_asks_the_rule(label):
     source = inspect.getsource(_sources()[1][label])
-    assert (
-        "refuse_if_owner_deactivated(" in source
-        or "is_paused_by_deactivated_owner(" in source
-    ), label
+    assert "refuse_if_owner_deactivated(" in source or "is_paused_by_deactivated_owner(" in source, label
 
 
 def _automatic_callers():

@@ -52,9 +52,7 @@ from app.models.variable import Variable
 from app.services import agent_bundle_projection
 from app.services.agentschema import build_agentschema_export, prepare_agent_import
 
-FRONTEND_TYPES = (
-    Path(__file__).resolve().parents[2] / "frontend" / "src" / "types" / "index.ts"
-)
+FRONTEND_TYPES = Path(__file__).resolve().parents[2] / "frontend" / "src" / "types" / "index.ts"
 
 
 class _Result:
@@ -112,9 +110,7 @@ def _populated_agent_and_rows():
     """An agent with every bundle field set, and one row of each kind it names."""
     owner = uuid.uuid4()
     peer = _uid()
-    variable = Variable(
-        id=uuid.uuid4(), user_id=owner, name="REGION", value="emea", is_secret=False
-    )
+    variable = Variable(id=uuid.uuid4(), user_id=owner, name="REGION", value="emea", is_secret=False)
     tool = CustomTool(
         id=uuid.uuid4(),
         name="Lookup",
@@ -135,9 +131,7 @@ def _populated_agent_and_rows():
         url="https://mcp.example.invalid",
         tags=["docs"],
     )
-    integration = Integration(
-        id=uuid.uuid4(), provider="github", name="Shared GitHub", is_company_managed=True
-    )
+    integration = Integration(id=uuid.uuid4(), provider="github", name="Shared GitHub", is_company_managed=True)
     skill = AgentSkill(
         id=uuid.uuid4(),
         name="Triage skill",
@@ -147,9 +141,7 @@ def _populated_agent_and_rows():
         compatibility="any",
         tags=["s"],
     )
-    prompt = Prompt(
-        id=uuid.uuid4(), name="Tone", description="House tone", content="Be brief", tags=[]
-    )
+    prompt = Prompt(id=uuid.uuid4(), name="Tone", description="House tone", content="Be brief", tags=[])
     kb = KnowledgeBase(id=uuid.uuid4(), name="Runbooks", description="Ops runbooks")
 
     values = {name: None for name in AGENT_BUNDLE_PORTABLE_FIELDS}
@@ -270,15 +262,10 @@ async def _real_public_download():
 
 def test_public_download_agent_classification_is_disjoint():
     assert set(PUBLIC_DOWNLOAD_AGENT_FIELDS) & set(PUBLIC_DOWNLOAD_DROPPED_AGENT_FIELDS) == set()
-    assert (
-        set(PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS) & set(PUBLIC_DOWNLOAD_DROPPED_ASSIGNMENT_FIELDS)
-        == set()
-    )
+    assert set(PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS) & set(PUBLIC_DOWNLOAD_DROPPED_ASSIGNMENT_FIELDS) == set()
 
 
-@pytest.mark.parametrize(
-    "reasons", [PUBLIC_DOWNLOAD_DROPPED_AGENT_FIELDS, PUBLIC_DOWNLOAD_DROPPED_ASSIGNMENT_FIELDS]
-)
+@pytest.mark.parametrize("reasons", [PUBLIC_DOWNLOAD_DROPPED_AGENT_FIELDS, PUBLIC_DOWNLOAD_DROPPED_ASSIGNMENT_FIELDS])
 def test_every_field_a_public_download_drops_states_a_reason(reasons):
     for name, reason in reasons.items():
         assert isinstance(reason, str) and len(reason.strip()) > 20, name
@@ -300,9 +287,7 @@ async def test_every_key_the_export_builder_emits_is_classified_for_public_downl
     )
 
     [assignment] = bundle["assignments"]
-    assignment_classified = set(PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS) | set(
-        PUBLIC_DOWNLOAD_DROPPED_ASSIGNMENT_FIELDS
-    )
+    assignment_classified = set(PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS) | set(PUBLIC_DOWNLOAD_DROPPED_ASSIGNMENT_FIELDS)
     assert set(assignment) == assignment_classified, (
         f"unclassified {sorted(set(assignment) - assignment_classified)}, "
         f"stale {sorted(assignment_classified - set(assignment))}"
@@ -353,11 +338,7 @@ async def test_a_public_download_carries_no_id_of_the_publishers_rows():
     assert stripped["agent"]["runner_ids"] == [REDACTED_RUNNER_ID]
     assert assignment["runner_ids"] == [REDACTED_RUNNER_ID]
     assert REDACTED_MCP_SERVER_ID in assignment["tool_sources"]
-    assert all(
-        entry == REDACTED_MCP_SERVER_ID
-        for entry in assignment["tool_sources"]
-        if _is_uuid(entry)
-    )
+    assert all(entry == REDACTED_MCP_SERVER_ID for entry in assignment["tool_sources"] if _is_uuid(entry))
 
     # No id of a publisher's row survives anywhere but the variable ids the
     # prompts reference (the import remaps them) and the redaction sentinels.
@@ -398,9 +379,7 @@ def test_a_public_download_drops_every_key_it_does_not_know():
 
     assert "future_section" not in stripped
     assert stripped["agent"] == {"name": "Published", "tool_deny_list": ["x"]}
-    assert stripped["assignments"] == [
-        {"name": "a", "trigger_config": {"cron": "0 9 * * 1"}}
-    ]
+    assert stripped["assignments"] == [{"name": "a", "trigger_config": {"cron": "0 9 * * 1"}}]
     assert stripped["custom_tools"] == [{"name": "t", "js_function": "x"}]
     assert stripped["mcp_servers"] == [{"name": "m"}]
     assert "value_enc" not in stripped["variables"][0]
@@ -456,23 +435,24 @@ async def test_a_reader_outside_the_audience_neither_sees_nor_downloads_a_narrow
     from app.api.v1 import public_catalog
 
     owner = uuid.uuid4()
-    audience_variable = Variable(
-        id=uuid.uuid4(), user_id=owner, name="AUDIENCE_HOST", value="h", is_secret=False
-    )
+    audience_variable = Variable(id=uuid.uuid4(), user_id=owner, name="AUDIENCE_HOST", value="h", is_secret=False)
     narrowed = {"is_company_managed": True, "access_restricted": True}
     tool = CustomTool(
-        id=uuid.uuid4(), name="Audience tool",
-        js_function=f"return '{{{{var_id.{audience_variable.id}}}}}'", **narrowed,
+        id=uuid.uuid4(),
+        name="Audience tool",
+        js_function=f"return '{{{{var_id.{audience_variable.id}}}}}'",
+        **narrowed,
     )
     server = MCPServer(
-        id=uuid.uuid4(), name="Audience MCP", transport="http",
-        url="https://audience.invalid", **narrowed,
+        id=uuid.uuid4(),
+        name="Audience MCP",
+        transport="http",
+        url="https://audience.invalid",
+        **narrowed,
     )
     skill = AgentSkill(id=uuid.uuid4(), name="Audience skill", content="audience playbook", **narrowed)
     prompt = Prompt(id=uuid.uuid4(), name="Audience prompt", content="audience tone", **narrowed)
-    open_tool = CustomTool(
-        id=uuid.uuid4(), name="Company lookup", js_function="return 1", is_company_managed=True
-    )
+    open_tool = CustomTool(id=uuid.uuid4(), name="Company lookup", js_function="return 1", is_company_managed=True)
     now = datetime.now(UTC)
     agent = Agent(
         id=uuid.uuid4(),
@@ -504,13 +484,9 @@ async def test_a_reader_outside_the_audience_neither_sees_nor_downloads_a_narrow
             Variable: [audience_variable],
         }
     )
-    reader = SimpleNamespace(
-        id=uuid.uuid4(), email="r@example.com", full_name="Reader", is_admin=False, role="user"
-    )
+    reader = SimpleNamespace(id=uuid.uuid4(), email="r@example.com", full_name="Reader", is_admin=False, role="user")
 
-    detail = json.loads(
-        (await public_catalog.get_public_agent(agent_id=str(agent.id), user=reader, db=db)).body
-    )
+    detail = json.loads((await public_catalog.get_public_agent(agent_id=str(agent.id), user=reader, db=db)).body)
     bundle = json.loads(
         (
             await public_catalog.download_catalog_item(
@@ -545,31 +521,29 @@ async def test_a_published_mcp_server_never_shows_downloads_or_copies_a_credenti
     token = "sk-" + "b" * 40
     now = datetime.now(UTC)
     server = MCPServer(
-        id=uuid.uuid4(), name="Search", transport="http", command=None,
+        id=uuid.uuid4(),
+        name="Search",
+        transport="http",
+        command=None,
         args=["--api-key", "short-key", token],
         url="https://search.example.com/mcp?token=live-token&region=eu",
-        tags=[], is_public_catalog=True, is_company_managed=True,
-        created_at=now, updated_at=now,
+        tags=[],
+        is_public_catalog=True,
+        is_company_managed=True,
+        created_at=now,
+        updated_at=now,
     )
     db = _BundleDB({MCPServer: [server]})
-    reader = SimpleNamespace(
-        id=uuid.uuid4(), email="r@example.com", full_name="Reader", is_admin=False, role="user"
-    )
+    reader = SimpleNamespace(id=uuid.uuid4(), email="r@example.com", full_name="Reader", is_admin=False, role="user")
     masked_args = ["--api-key", "***", mask_secret_arg(token)]
     masked_url = "https://search.example.com/mcp?token=***&region=eu"
 
     listed = json.loads(
         (
-            await public_catalog.list_public_mcp_servers(
-                search=None, tags=None, offset=0, limit=20, user=reader, db=db
-            )
+            await public_catalog.list_public_mcp_servers(search=None, tags=None, offset=0, limit=20, user=reader, db=db)
         ).body
     )
-    page = json.loads(
-        (
-            await public_catalog.get_public_mcp_server(server_id=str(server.id), user=reader, db=db)
-        ).body
-    )
+    page = json.loads((await public_catalog.get_public_mcp_server(server_id=str(server.id), user=reader, db=db)).body)
     download = json.loads(
         (
             await public_catalog.download_catalog_item(
@@ -629,13 +603,9 @@ def test_every_trigger_config_key_the_frontend_writes_is_classified():
     match = re.search(r"export interface TriggerConfig \{(.*?)\n\}", source, re.S)
     assert match, "TriggerConfig moved - point this test at it"
     keys = set(re.findall(r"^  (\w+)\??:", match.group(1), re.M))
-    classified = (
-        set(TRIGGER_CONFIG_PORTABLE_KEYS) | set(TRIGGER_CONFIG_INTERNAL_ID_KEYS) | {"webhook_secret"}
-    )
+    classified = set(TRIGGER_CONFIG_PORTABLE_KEYS) | set(TRIGGER_CONFIG_INTERNAL_ID_KEYS) | {"webhook_secret"}
     assert keys, "no TriggerConfig key parsed"
-    assert keys - classified == set(), (
-        f"unclassified trigger_config key(s): {sorted(keys - classified)}"
-    )
+    assert keys - classified == set(), f"unclassified trigger_config key(s): {sorted(keys - classified)}"
 
 
 # --- The download stays importable (no breaking change) ----------------------
@@ -666,9 +636,7 @@ async def test_a_public_download_imports_through_every_path(monkeypatch):
     assert "integration_id" not in wf.trigger_config
     assert "owner_agent_id" not in wf.trigger_config
     # The imported MCP scope stays narrow: no entry names the publisher's server.
-    assert wf.tool_sources and all(
-        entry != str(_agent.mcp_server_ids[0]) for entry in wf.tool_sources
-    )
+    assert wf.tool_sources and all(entry != str(_agent.mcp_server_ids[0]) for entry in wf.tool_sources)
     # Custom tools keep their language and timeout.
     [tool] = [obj for obj in db.added if isinstance(obj, CustomTool)]
     assert tool.language == "python"
@@ -684,8 +652,7 @@ async def test_a_variable_only_a_custom_tool_names_travels_with_the_bundle(monke
     must travel, or the imported tool runs with a placeholder naming nothing."""
     owner = uuid.uuid4()
     in_code, in_description = (
-        Variable(id=uuid.uuid4(), user_id=owner, name=name, value="v", is_secret=False)
-        for name in ("API_HOST", "TEAM")
+        Variable(id=uuid.uuid4(), user_id=owner, name=name, value="v", is_secret=False) for name in ("API_HOST", "TEAM")
     )
     tool = CustomTool(
         id=uuid.uuid4(),
@@ -739,9 +706,7 @@ async def test_an_agent_without_an_owner_discloses_what_every_user_may_see():
         return str(stmt.compile(dialect=postgresql.dialect()))
 
     [stmt] = db.statements
-    expected = select(Variable).where(
-        Variable.id.in_([variable_id]), company_wide_visible_filter(Variable)
-    )
+    expected = select(Variable).where(Variable.id.in_([variable_id]), company_wide_visible_filter(Variable))
     assert _sql(stmt) == _sql(expected)
 
 
@@ -769,9 +734,8 @@ async def _import(monkeypatch, db, bundle):
         bundle=bundle,
     )
 
-_UUID_RE = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
-)
+
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 def _is_uuid(value) -> bool:

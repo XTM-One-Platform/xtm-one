@@ -79,8 +79,13 @@ def test_a_panel_watched_from_the_first_sample_is_paceable_whatever_the_page_s_c
 def test_a_panel_scrolled_to_its_end_then_the_page_is_two_scrolls_each_paceable():
     panel = (2, (240, 80, 1100, 760), lambda t: max(0.0, min(t - 1.0, 0.5)) * 600)
     window = lambda t: max(0.0, min(t - 1.8, 1.0)) * 900  # noqa: E731
-    scrolls = scroll_pacing.read_scrolls({"t": [0.9, 3.0], "samples": _samples(window, 0.9, 3.0, panel=panel), "names": {"2": "div#list"}})
-    assert [(s.scroller, s.element, s.unpaceable) for s in scrolls] == [("element", "div#list", None), ("window", None, None)]
+    scrolls = scroll_pacing.read_scrolls(
+        {"t": [0.9, 3.0], "samples": _samples(window, 0.9, 3.0, panel=panel), "names": {"2": "div#list"}}
+    )
+    assert [(s.scroller, s.element, s.unpaceable) for s in scrolls] == [
+        ("element", "div#list", None),
+        ("window", None, None),
+    ]
     assert scrolls[0].span[1] == scrolls[1].span[0] and 1.5 < scrolls[0].span[1] < 1.8
     # Moving together, they are one scroll, not paced.
     together = lambda t: max(0.0, min(t - 1.0, 1.0)) * 900  # noqa: E731
@@ -137,7 +142,11 @@ def test_a_page_painting_every_300_ms_scrolled_600_px_over_2_5_s_plays_at_30_fps
         previous = shown
     rate = scroll_pacing.take_rate(events, captured_frames=len(frames), duration=frames[-1][0])
     assert not rate.steps and rate.words() == "scrolls at 30 fps (27 frames a second synthesised between keyframes)"
-    assert (events[0]["painted_fps"], events[0]["fps"], events[0]["scrolled_element"]) == (scroll["painted"], 30.0, "window")
+    assert (events[0]["painted_fps"], events[0]["fps"], events[0]["scrolled_element"]) == (
+        scroll["painted"],
+        30.0,
+        "window",
+    )
     assert paced.notes == []
 
 
@@ -155,14 +164,22 @@ def test_a_scroll_that_outran_its_paints_plays_at_the_share_that_moved_and_names
     assert scroll["paced"] and scroll["held"] > 0 and scroll["fps"] < 30.0
     assert scroll["outran"]["moved"] > scroll["outran"]["shows"] == VIEW[1] - HEADER
     # Slower by how far it outran: every two paints then share 40% of its rows.
-    assert scroll["seconds"] >= 1.5 * scroll["outran"]["moved"] / (scroll_pacing.OVERLAPPING * scroll["outran"]["shows"]) - 0.5
+    assert (
+        scroll["seconds"]
+        >= 1.5 * scroll["outran"]["moved"] / (scroll_pacing.OVERLAPPING * scroll["outran"]["shows"]) - 0.5
+    )
     [note] = paced.notes
     assert note.startswith(f"Step 2's scroll moved {scroll['outran']['moved']} px between two paints 0.50 s apart")
-    assert note.endswith(f"Record it again with seconds: {scroll['seconds']:g} on step 2 - slower, every two paints overlapping.")
+    assert note.endswith(
+        f"Record it again with seconds: {scroll['seconds']:g} on step 2 - slower, every two paints overlapping."
+    )
     rate = scroll_pacing.take_rate(events, captured_frames=len(frames), duration=frames[-1][0])
     if rate.steps:
         assert rate.where() == "step 2 (scroll)"
-        assert rate.remedy() == f"record it again with seconds: {scroll['seconds']:g} on step 2 (its scroll outran the page's paints)"
+        assert (
+            rate.remedy()
+            == f"record it again with seconds: {scroll['seconds']:g} on step 2 (its scroll outran the page's paints)"
+        )
 
 
 # ── A hover's transition ──────────────────────────────────────────────────
@@ -178,7 +195,12 @@ def _tooltip_take(tmp_path):
     _jpeg(shown, tmp_path / "f000001.jpg")
     _jpeg(shown, tmp_path / "f000002.jpg")
     frames = [(0.9, "f000000.jpg"), (1.5, "f000001.jpg"), (2.4, "f000002.jpg")]
-    event = {"step": 1, "action": "hover", "ok": True, "motion": [[1.0, 1.3, "div#tip.tooltip[tooltip]"], [1.05, 1.2, "button#save"]]}
+    event = {
+        "step": 1,
+        "action": "hover",
+        "ok": True,
+        "motion": [[1.0, 1.3, "div#tip.tooltip[tooltip]"], [1.05, 1.2, "button#save"]],
+    }
     return frames, [event], base, shown
 
 
@@ -223,10 +245,18 @@ TAKE = "38f88e75-0000-4000-8000-000000000001"
 
 
 def test_a_hover_take_under_24_fps_is_a_save_finding_naming_its_step():
-    authored = validate_video_spec({"title": "Brand film", "freestyle": True, "scenes": [{"id": "demo", "type": "recording", "take_id": TAKE}]})
+    authored = validate_video_spec(
+        {"title": "Brand film", "freestyle": True, "scenes": [{"id": "demo", "type": "recording", "take_id": TAKE}]}
+    )
     spec = parse_video_spec(authored)
     document = timeline.estimate_plan(spec, {}, {}).document
-    unpaced = [{"step": 3, "action": "hover", "motion": [{"t": [1.0, 1.3], "painted": 3.3, "fps": 3.3, "paced": False, "why": "it could not be drawn"}]}]
+    unpaced = [
+        {
+            "step": 3,
+            "action": "hover",
+            "motion": [{"t": [1.0, 1.3], "painted": 3.3, "fps": 3.3, "paced": False, "why": "it could not be drawn"}],
+        }
+    ]
     take = timeline.TakeMedia(TAKE, 14.8, 1600, 900, 2.0, 60, 888, events=unpaced, captured_frames=21)
     found = quality.content_findings(spec, document, quality.ContentFacts(takes={TAKE: take}), authored)
     [finding] = [f for f in found if f.kind == "take_frame_rate"]
@@ -235,17 +265,36 @@ def test_a_hover_take_under_24_fps_is_a_save_finding_naming_its_step():
         "at its rate (it could not be drawn): record it again"
     )
     # Its clicks and its hovers with nothing moving step nowhere (the take of hovers, 1.0 to 1.4 fps painted).
-    still = [{"step": 3, "action": "hover", "scrolled": [1.0, 1.2], "scrolls": [{"t": [1.0, 1.2], "fps": 1.2, "why": scroll_pacing.DID_NOT_MOVE}]}]
+    still = [
+        {
+            "step": 3,
+            "action": "hover",
+            "scrolled": [1.0, 1.2],
+            "scrolls": [{"t": [1.0, 1.2], "fps": 1.2, "why": scroll_pacing.DID_NOT_MOVE}],
+        }
+    ]
     take = timeline.TakeMedia(TAKE, 14.8, 1600, 900, 2.0, 60, 888, events=still, captured_frames=18)
-    assert not [f for f in quality.content_findings(spec, document, quality.ContentFacts(takes={TAKE: take}), authored) if f.kind == "take_frame_rate"]
+    assert not [
+        f
+        for f in quality.content_findings(spec, document, quality.ContentFacts(takes={TAKE: take}), authored)
+        if f.kind == "take_frame_rate"
+    ]
 
 
 def test_the_take_s_answer_says_each_step_s_rates_and_what_it_scrolled():
     events = [
         {"step": 0, "action": "goto"},
-        {"step": 1, "action": "scroll", "scrolls": [{"scroller": "element", "element": "main#panel", "painted": 2.1, "fps": 30.0, "paced": True}]},
+        {
+            "step": 1,
+            "action": "scroll",
+            "scrolls": [{"scroller": "element", "element": "main#panel", "painted": 2.1, "fps": 30.0, "paced": True}],
+        },
         {"step": 2, "action": "hover", "motion": [{"element": "div#tip", "painted": 0.0, "fps": 30.0, "paced": True}]},
-        {"step": 3, "action": "click", "motion": [{"element": "span.ripple", "painted": 0.0, "fps": 0.0, "why": scroll_pacing.NOTHING_CHANGED}]},
+        {
+            "step": 3,
+            "action": "click",
+            "motion": [{"element": "span.ripple", "painted": 0.0, "fps": 0.0, "why": scroll_pacing.NOTHING_CHANGED}],
+        },
     ]
     assert scroll_pacing.scroll_steps_words(events) == (
         "Scroll steps: step 1 (scroll) scrolled main#panel: painted at 2.1 fps, drawn again from its keyframes at 30 fps. "

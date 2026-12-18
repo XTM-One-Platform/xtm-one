@@ -161,7 +161,9 @@ def test_a_shot_not_ready_refuses_the_render_with_what_a_render_would_do(world):
     # A shot deleted since: said so.
     del world.db.rows[INSERT_SHOT]
     world.db.rows[SHOT] = _shot(SHOT)
-    assert [r.message.split(" - ")[0] for r in _gate(world)] == [f"scene shot: its screen insert's AI shot `{INSERT_SHOT}` was deleted"]
+    assert [r.message.split(" - ")[0] for r in _gate(world)] == [
+        f"scene shot: its screen insert's AI shot `{INSERT_SHOT}` was deleted"
+    ]
 
 
 def test_the_saved_quality_check_refuses_on_what_the_audience_would_see(world):
@@ -200,7 +202,9 @@ def test_render_video_never_forces_on_a_false_string(monkeypatch):
 
     async def start(_db, _project, _user, **kwargs):
         seen.append(kwargs["force"])
-        raise render_checks.RenderGateError([render_checks.GateReason("media_not_ready", "scene shot: its AI shot is still being made")])
+        raise render_checks.RenderGateError(
+            [render_checks.GateReason("media_not_ready", "scene shot: its AI shot is still being made")]
+        )
 
     class _Session:
         async def __aenter__(self):

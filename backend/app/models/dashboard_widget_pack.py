@@ -75,7 +75,9 @@ def _read_stored_widgets(target: Any) -> None:
     if (isinstance(meta, dict) and meta.get("grid") == GRID_UNIT) or not isinstance(widgets, list):
         return
     if any(isinstance(w, dict) and "layout" in w for w in widgets):
-        read = [{**w, "layout": legacy_layout(w["layout"])} if isinstance(w, dict) and "layout" in w else w for w in widgets]
+        read = [
+            {**w, "layout": legacy_layout(w["layout"])} if isinstance(w, dict) and "layout" in w else w for w in widgets
+        ]
         set_committed_value(target, "widgets", read)
 
 

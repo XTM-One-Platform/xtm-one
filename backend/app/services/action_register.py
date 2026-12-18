@@ -157,9 +157,7 @@ def parse_action_register(text: str) -> list[dict]:
     lines = text.splitlines()
     # Find the first line that mentions the Action Register, then scan forward
     # for the first markdown table after it.
-    start = next(
-        (i for i, ln in enumerate(lines) if _ACTION_REGISTER_RE.search(ln)), None
-    )
+    start = next((i for i, ln in enumerate(lines) if _ACTION_REGISTER_RE.search(ln)), None)
     if start is None:
         return []
 
@@ -278,16 +276,12 @@ async def materialize_action_register(
         # Normalize here so the candidate key, the batch existence query, and the
         # eventual create all use the identical stored value (keeps re-run
         # idempotency intact even when the prefix + slug would exceed 200 chars).
-        corr = normalize_correlation_key(
-            f"{correlation_prefix}:{slugify(title)[:60] or idx}"
-        )
+        corr = normalize_correlation_key(f"{correlation_prefix}:{slugify(title)[:60] or idx}")
         if not corr:
             continue
         candidates.append((row, title, status, corr))
 
-    already = await existing_correlation_keys(
-        user_id=user_id, keys=[corr for _, _, _, corr in candidates]
-    )
+    already = await existing_correlation_keys(user_id=user_id, keys=[corr for _, _, _, corr in candidates])
 
     # Set of real agent ids (from the name/slug lookup) so an owner cell that is
     # a literal agent UUID still resolves. Used by ``_resolve_owner``.
@@ -346,8 +340,7 @@ async def materialize_action_register(
 
     if created or skipped_unowned:
         logger.info(
-            "Action Register %s: materialized %d owned work item(s), skipped %d "
-            "unowned row(s) (no known owning agent)",
+            "Action Register %s: materialized %d owned work item(s), skipped %d unowned row(s) (no known owning agent)",
             correlation_prefix,
             created,
             skipped_unowned,
@@ -405,9 +398,7 @@ async def _resolve_agent_names(user_id: str | None) -> dict[str, str]:
         else:
             group_ids = await get_user_group_ids(db, uid)
             clause = user_visible_filter(Agent, uid, group_ids)
-        rows = (
-            await db.execute(select(Agent.id, Agent.name, Agent.slug).where(clause))
-        ).all()
+        rows = (await db.execute(select(Agent.id, Agent.name, Agent.slug).where(clause))).all()
     # Index by both name and slug (lower-cased). Last-wins on a duplicate label
     # is acceptable for a soft owner resolution.
     lookup: dict[str, str] = {}

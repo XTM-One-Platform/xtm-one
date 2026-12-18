@@ -31,8 +31,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :table"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :table"
             ),
             {"table": table},
         ).scalar()
@@ -70,9 +69,7 @@ def upgrade() -> None:
             )
             """
         )
-        op.execute(
-            "CREATE INDEX IF NOT EXISTS ix_agent_tombstones_user_id ON agent_tombstones (user_id)"
-        )
+        op.execute("CREATE INDEX IF NOT EXISTS ix_agent_tombstones_user_id ON agent_tombstones (user_id)")
     if not _has_column(conn, "conversations", "deleted_agent_id"):
         terminate_lock_holders(conn, "conversations")
         set_lock_timeout(conn)

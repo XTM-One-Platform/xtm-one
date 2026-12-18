@@ -94,8 +94,7 @@ def _names_any(allow_list: list, names: set[str]) -> bool:
     """Whether *allow_list* names one of *names* (a ``__<slug>`` suffixed entry included)."""
     listed = {str(n) for n in allow_list}
     return any(
-        name in listed or any(entry.startswith(f"{name}{INSTANCE_SUFFIX_SEP}") for entry in listed)
-        for name in names
+        name in listed or any(entry.startswith(f"{name}{INSTANCE_SUFFIX_SEP}") for entry in listed) for name in names
     )
 
 
@@ -164,14 +163,10 @@ def filter_integration_tools(tool_defs: list, allowed_map: dict) -> list:
         provider = source.split(":", 1)[1] if source.startswith("integration:") else None
         entity_id = getattr(td, "entity_id", None)
         if provider in instance_scoped and entity_id:
-            entity_names.setdefault((provider, str(entity_id)), set()).update(
-                {td.name, instance_base_tool_name(td)}
-            )
+            entity_names.setdefault((provider, str(entity_id)), set()).update({td.name, instance_base_tool_name(td)})
     filtered = []
     for td in tool_defs:
-        provider = (
-            td.source.split(":", 1)[1] if td.source.startswith("integration:") else None
-        )
+        provider = td.source.split(":", 1)[1] if td.source.startswith("integration:") else None
         if provider:
             entity_id = getattr(td, "entity_id", None)
             provider_list = allowed_map.get(provider)
@@ -184,13 +179,9 @@ def filter_integration_tools(tool_defs: list, allowed_map: dict) -> list:
                 provider_list = None
             allow_lists = [provider_list]
             if entity_id:
-                allow_lists.append(
-                    allowed_map.get(instance_scope_key(provider, str(entity_id)))
-                )
+                allow_lists.append(allowed_map.get(instance_scope_key(provider, str(entity_id))))
             if any(
-                allow_list is not None
-                and td.name not in allow_list
-                and instance_base_tool_name(td) not in allow_list
+                allow_list is not None and td.name not in allow_list and instance_base_tool_name(td) not in allow_list
                 for allow_list in allow_lists
             ):
                 continue
@@ -392,9 +383,7 @@ AGENT_KEYED_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
 _TRACE_GROUP_IDS: frozenset[str] = frozenset({"observability"})
 
 
-def agent_keyed_session_additions(
-    session_tool_ids: Iterable[str], agent_tool_ids: Iterable[str] | None
-) -> set[str]:
+def agent_keyed_session_additions(session_tool_ids: Iterable[str], agent_tool_ids: Iterable[str] | None) -> set[str]:
     """What a chat session's built-in selection adds that would act as the agent.
 
     A session selection REPLACES the agent's own list, so every id it names
@@ -508,18 +497,14 @@ _OPENAEV_ADVISORY_ALLOWED_WRITE_TOOLS = frozenset({"manage_openaev_threat_arsena
 # "dumb PC double-dup" this removes. create / update (of an original) stay
 # allowed. The allowlisted tool still supports every action for the orchestrator
 # and for chat - this set only narrows the advisory surface.
-_OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS = frozenset(
-    {"delete", "bulk_delete", "fork", "duplicate"}
-)
+_OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS = frozenset({"delete", "bulk_delete", "fork", "duplicate"})
 
 # EVERY arsenal mutation. A CONSULT (advise-only, WS10 / D3) refuses all of
 # these: "consult is consult, not creation". The DELEGATE path (identity-forced
 # restrict) keeps create / update - it is exactly where the Payload Creator
 # authors ORIGINALS out-of-band - so this wider set is gated on the read-only
 # flag below, not on the plain advisory flag.
-_OPENAEV_ARSENAL_WRITE_ACTIONS = frozenset(
-    {"create", "update", "delete", "bulk_delete", "fork", "duplicate"}
-)
+_OPENAEV_ARSENAL_WRITE_ACTIONS = frozenset({"create", "update", "delete", "bulk_delete", "fork", "duplicate"})
 
 # Set for the duration of a restrict_openaev_writes consult so the arsenal
 # handler can reject forbidden sub-actions even if the LLM hallucinates them
@@ -715,8 +700,8 @@ def is_orchestrator_forbidden_arsenal_action(action: str | None) -> bool:
 # phase counter: one set created before the loop, then MUTATED in place by every
 # asyncio.gather child (we add to the set, never rebind the ContextVar, so the
 # children's copied context still points at the same set object).
-_orchestrator_session_actions: contextvars.ContextVar[set[str] | None] = (
-    contextvars.ContextVar("orchestrator_session_actions", default=None)
+_orchestrator_session_actions: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar(
+    "orchestrator_session_actions", default=None
 )
 
 
@@ -787,8 +772,8 @@ def orchestrator_may_delete_action(action_id: str | None) -> bool:
 # never throttled.
 PHASE_GATE_LEAD = 3
 
-_orchestrator_phase_counter: contextvars.ContextVar[dict[str, int] | None] = (
-    contextvars.ContextVar("orchestrator_phase_counter", default=None)
+_orchestrator_phase_counter: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar(
+    "orchestrator_phase_counter", default=None
 )
 
 
@@ -804,9 +789,7 @@ def set_orchestrator_phase_counter(
     else, so a nested Payload Creator run on the same task does not inherit the
     parent's live counter.
     """
-    return _orchestrator_phase_counter.set(
-        {"arsenal": 0, "steps": 0} if enabled else None
-    )
+    return _orchestrator_phase_counter.set({"arsenal": 0, "steps": 0} if enabled else None)
 
 
 def reset_orchestrator_phase_counter(
@@ -985,11 +968,7 @@ def _narrow_advisory_arsenal_tool(td):
     enum = action_prop.get("enum")
     if not isinstance(enum, list):
         return td
-    action_prop["enum"] = [
-        item
-        for item in enum
-        if item not in _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS
-    ]
+    action_prop["enum"] = [item for item in enum if item not in _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS]
     return replace(td, input_schema=schema)
 
 
@@ -1023,9 +1002,7 @@ def _read_only_arsenal_tool(td):
     enum = action_prop.get("enum")
     if not isinstance(enum, list):
         return replace(td, description=_ADVISORY_READONLY_ARSENAL_DESCRIPTION)
-    action_prop["enum"] = [
-        item for item in enum if item not in _OPENAEV_ARSENAL_WRITE_ACTIONS
-    ]
+    action_prop["enum"] = [item for item in enum if item not in _OPENAEV_ARSENAL_WRITE_ACTIONS]
     return replace(
         td,
         input_schema=schema,
@@ -1084,11 +1061,7 @@ def _narrow_orchestrator_arsenal_tool(td):
     if isinstance(action_prop, dict):
         enum = action_prop.get("enum")
         if isinstance(enum, list):
-            action_prop["enum"] = [
-                item
-                for item in enum
-                if item not in _ORCHESTRATOR_FORBIDDEN_ARSENAL_ACTIONS
-            ]
+            action_prop["enum"] = [item for item in enum if item not in _ORCHESTRATOR_FORBIDDEN_ARSENAL_ACTIONS]
     return replace(
         td,
         input_schema=schema,
@@ -1148,10 +1121,7 @@ def strip_openaev_write_tools(tool_defs: list, *, allow_arsenal: bool = True) ->
     for td in tool_defs:
         if not is_openaev_write_tool(td):
             kept.append(td)
-        elif any(
-            b in _OPENAEV_ADVISORY_ALLOWED_WRITE_TOOLS
-            for b in _openaev_gate_bases(td)
-        ):
+        elif any(b in _OPENAEV_ADVISORY_ALLOWED_WRITE_TOOLS for b in _openaev_gate_bases(td)):
             # Instance-base match: a multi-instance suffixed arsenal
             # tool must be narrowed like its base, not silently dropped.
             if allow_arsenal:

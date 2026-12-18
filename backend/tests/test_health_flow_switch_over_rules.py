@@ -46,10 +46,15 @@ def test_human_change_detection():
     paused = SimpleNamespace(enabled=False, paused_reason=SWITCH_OVER_PAUSE_REASON)
     active = SimpleNamespace(status="active", version_number=2)
     assert human_change(shadow, paused, active, 2) is None
-    assert human_change(shadow, SimpleNamespace(enabled=True, paused_reason=None), active, 2) == "the assignment was resumed"
+    assert (
+        human_change(shadow, SimpleNamespace(enabled=True, paused_reason=None), active, 2)
+        == "the assignment was resumed"
+    )
     assert (
         human_change(shadow, SimpleNamespace(enabled=False, paused_reason="panic_stop"), active, 2)
         == "the assignment was paused for another reason"
     )
-    assert human_change(shadow, paused, SimpleNamespace(status="draft", version_number=2), 2) == "the flow was deactivated"
+    assert (
+        human_change(shadow, paused, SimpleNamespace(status="draft", version_number=2), 2) == "the flow was deactivated"
+    )
     assert human_change(shadow, paused, SimpleNamespace(status="active", version_number=3), 2) == "the flow was edited"

@@ -76,15 +76,10 @@ def _canonical_integration_id(integration_id: str) -> str:
 
 
 def _key(integration_id: str, repo: str, number: int | str) -> str:
-    return (
-        f"{_KEY_PREFIX}:{_canonical_integration_id(integration_id)}:"
-        f"{repo.strip().lower()}#{number}"
-    )
+    return f"{_KEY_PREFIX}:{_canonical_integration_id(integration_id)}:{repo.strip().lower()}#{number}"
 
 
-async def record_self_action(
-    integration_id: str, repo: str, number: int | str
-) -> None:
+async def record_self_action(integration_id: str, repo: str, number: int | str) -> None:
     """Mark that the agent just wrote to ``repo#number`` via ``integration_id``.
 
     Best-effort: any failure (bad args, Redis down) is swallowed so a tool call
@@ -111,9 +106,7 @@ async def record_self_action(
         logger.debug("Failed to record GitHub self-action marker: %s", format_exception_message(exc))
 
 
-async def was_self_action(
-    integration_id: str, repo: str, number: int | str
-) -> bool:
+async def was_self_action(integration_id: str, repo: str, number: int | str) -> bool:
     """Return True when ``repo#number`` has a live self-action marker.
 
     Fails open (returns False) on any error so loop protection can never block
@@ -157,9 +150,7 @@ def extract_github_target(payload: dict | None) -> tuple[str, int] | None:
 
     # Some PR events surface the number at the top level alongside the object.
     top_number = payload.get("number")
-    if isinstance(top_number, int) and isinstance(
-        payload.get("pull_request"), dict
-    ):
+    if isinstance(top_number, int) and isinstance(payload.get("pull_request"), dict):
         return repo, top_number
 
     return None

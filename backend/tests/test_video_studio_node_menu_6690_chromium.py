@@ -256,13 +256,17 @@ def _under(box: dict, node: tuple[float, float]) -> bool:
 async def test_an_edge_label_holding_a_nodes_title_is_left_out_and_the_node_right_clicked(site, label, node, edge):
     with tempfile.TemporaryDirectory() as workdir:
         result = await _record(
-            site + "?card=0", workdir, [{"action": "wait", "seconds": 0.2}, {"action": "right_click", "node": {"label": label}}]
+            site + "?card=0",
+            workdir,
+            [{"action": "wait", "seconds": 0.2}, {"action": "right_click", "node": {"label": label}}],
         )
     right = result.events[1]
     located = right["located"]
     assert located["by"] == "ocr" and _under(located["ocr"]["box"], node), located
     # The edge's label as OCR read it (the line it is drawn on may add a stray glyph), and why it is not the node's.
-    assert any(said.startswith(f"'{label}") and said.endswith(f"' {edge}") for said in located["ocr"].get("left_out", [])), located
+    assert any(
+        said.startswith(f"'{label}") and said.endswith(f"' {edge}") for said in located["ocr"].get("left_out", [])
+    ), located
     assert located["point"] == right["point"]
     assert right["menu"]["titles"] == [label] and right["menu_check"] == {"title": label, "node": True}
     assert [e["node"] for e in await _hits("contextmenu")] == [label]
@@ -307,14 +311,20 @@ async def test_the_highlight_is_the_nodes_not_the_one_hovered_before_nor_the_car
     assert located["highlight"]["shots"] == 3 and located["highlight"]["masked"] >= 1, located
     # Lisbon, Geneva and Zurich made active in turn, then the cursor hovered Geneva and its menu opened.
     assert [e["node"] for e in await _hits("active")][-3:] == ["Lisbon", "Geneva", "Zurich"]
-    assert abs(right["point"]["x"] - (LEFT + 640)) <= 10 and abs(right["point"]["y"] - (TOP + 620)) <= 10, right["point"]
+    assert abs(right["point"]["x"] - (LEFT + 640)) <= 10 and abs(right["point"]["y"] - (TOP + 620)) <= 10, right[
+        "point"
+    ]
     assert right["menu_check"] == {"title": "Geneva", "node": True}
     assert [e["node"] for e in await _hits("contextmenu")] == ["Geneva"]
 
 
 async def test_a_list_whose_active_entry_stops_short_of_the_node_fails_naming_where(site):
     with tempfile.TemporaryDirectory() as workdir, pytest.raises(capture.StepFailedError) as failed:
-        await _record(site + "?stuck=1", workdir, [{"action": "wait", "seconds": 0.2}, {"action": "click", "node": {"label": "Geneva"}}])
+        await _record(
+            site + "?stuck=1",
+            workdir,
+            [{"action": "wait", "seconds": 0.2}, {"action": "click", "node": {"label": "Geneva"}}],
+        )
     message = str(failed.value)
     assert "the list's active entry stopped on 'City Vienna', not on the node's ('City Geneva')" in message, message
     assert not await _hits("click")
@@ -334,7 +344,10 @@ async def test_a_right_click_whose_menu_is_not_the_nodes_fails_there_naming_the_
             )
         message = str(failed.value)
         assert failed.value.step == 1, message
-        assert "the menu it opened is headed 'Graph', 6 entries, not the node 'Bergen': the point it resolved by ocr, (" in message
+        assert (
+            "the menu it opened is headed 'Graph', 6 entries, not the node 'Bergen': the point it resolved by ocr, ("
+            in message
+        )
         assert message.split("), is not on the node")[0]
         # The canvas the node was read on, the point marked, ends the failed take's contact sheet.
         [(name, said)] = failed.value.attached

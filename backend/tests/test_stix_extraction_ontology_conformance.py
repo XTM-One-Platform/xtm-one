@@ -122,7 +122,9 @@ def test_resolve_relation_keeps_only_relationships_read_as_given():
 
 
 def _bundle(objects, relations):
-    return build_bundle(objects, relations, document_name="r", include_report=False, now=datetime(2026, 1, 1, tzinfo=UTC))
+    return build_bundle(
+        objects, relations, document_name="r", include_report=False, now=datetime(2026, 1, 1, tzinfo=UTC)
+    )
 
 
 def _relationships(bundle):

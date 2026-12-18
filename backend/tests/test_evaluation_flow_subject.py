@@ -92,7 +92,9 @@ async def _seed(s, *, with_agent: bool = True):
 
     evaluation = Evaluation(name="Eval", family="PROSE", scorer_selection=None, execution_mode="llm_only")
     dataset = Dataset(name="ds", family="PROSE")
-    flow = Flow(name="Flow", graph={"nodes": [{"id": "start", "kind": "trigger.manual", "config": {}}]}, version_number=4)
+    flow = Flow(
+        name="Flow", graph={"nodes": [{"id": "start", "kind": "trigger.manual", "config": {}}]}, version_number=4
+    )
     s.add_all([evaluation, dataset, flow])
     agent = None
     if with_agent:
@@ -123,9 +125,7 @@ async def test_a_launch_gives_a_flow_one_model_independent_run():
     ):
         evaluation, flow, agent = await _seed(s)
         plan = await plan_launch(s, evaluation, model_ids=["gpt-x", "gpt-y"], use_default=False)
-        runs = await add_launch_runs(
-            s, evaluation, plan, trigger_reason="manual", owner_execution_id=uuid.uuid4()
-        )
+        runs = await add_launch_runs(s, evaluation, plan, trigger_reason="manual", owner_execution_id=uuid.uuid4())
         await s.commit()
         rows = {
             (run.agent_id, run.flow_id, run.model_id, run.flow_version_number)

@@ -314,9 +314,7 @@ _NOT_SENT_AGAIN = (
 )
 
 #: Why the wait ended when it was the agent run's limit, not the command's.
-_CALL_LIMIT_REACHED = (
-    "this tool call reached the time limit the agent run sets for one tool call"
-)
+_CALL_LIMIT_REACHED = "this tool call reached the time limit the agent run sets for one tool call"
 
 
 def _undelivered_reason(runner_name: str, *, cut_short: bool) -> str:
@@ -340,14 +338,8 @@ def _unfinished_result(runner_name: str, *, cut_short: bool) -> str:
     if cut_short:
         reason = f"{_CALL_LIMIT_REACHED} before its result came back"
         if fixed is None:
-            reason += (
-                f" (the machine has up to {default_result_wait_seconds()} s from "
-                "delivery to report it)"
-            )
-        return (
-            f"Runner '{runner_name}' took the command and may still be running "
-            f"it: {reason}." + _NOT_SENT_AGAIN
-        )
+            reason += f" (the machine has up to {default_result_wait_seconds()} s from delivery to report it)"
+        return f"Runner '{runner_name}' took the command and may still be running it: {reason}." + _NOT_SENT_AGAIN
     if fixed is not None:
         return (
             f"Runner '{runner_name}' took the command but reported no result "
@@ -413,9 +405,7 @@ def build_computer_use_tools(
 
     def _may_decide_inline(target: Runner) -> bool:
         """Whether the acting user could press the card's buttons for *target*."""
-        return interactive_approval and can_manage_as(
-            user_uuid, approver_is_admin, target, user_group_ids
-        )
+        return interactive_approval and can_manage_as(user_uuid, approver_is_admin, target, user_group_ids)
 
     async def _eligible_runners() -> list[Runner]:
         """Runners this agent may target, after every scoping layer.
@@ -440,9 +430,7 @@ def build_computer_use_tools(
                 # applying it here would let an admin's agent drive another
                 # user's PRIVATE machine, which the runner contract forbids. So
                 # is_admin is deliberately NOT passed through to this query.
-                query = user_visible_query(
-                    Runner, user_uuid, user_group_ids, is_admin=False
-                )
+                query = user_visible_query(Runner, user_uuid, user_group_ids, is_admin=False)
             else:
                 query = select(Runner).where(Runner.is_company_managed.is_(True))
             result = await db.execute(query)
@@ -457,9 +445,7 @@ def build_computer_use_tools(
         )
 
     def _select(eligible: list[Runner], runner_id: str | None) -> Runner | str:
-        return select_target_runner(
-            eligible, runner_id, local_runner_id=local_runner_id
-        )
+        return select_target_runner(eligible, runner_id, local_runner_id=local_runner_id)
 
     async def _run_command(
         kind: str,
@@ -542,9 +528,7 @@ def build_computer_use_tools(
                 "retry."
             )
         try:
-            return await _follow_command(
-                activity, target, kind, payload, command_id, status, file_context
-            )
+            return await _follow_command(activity, target, kind, payload, command_id, status, file_context)
         except asyncio.CancelledError:
             # The turn is ending (Stop, deadline, tool ceiling) while the
             # command exists: nobody will read its result, so it must not run
@@ -580,11 +564,7 @@ def build_computer_use_tools(
             if decided is not None:
                 activity.settle(
                     _DECISION_STATUSES.get(decision, STATUS_FAILED),
-                    error=(
-                        "The command could not be found after dispatch."
-                        if decision == "missing"
-                        else None
-                    ),
+                    error=("The command could not be found after dispatch." if decision == "missing" else None),
                 )
                 await activity.report()
                 return decided
@@ -599,12 +579,8 @@ def build_computer_use_tools(
             cut_short = not_after is not None and time.monotonic() >= not_after
             # The row as it stands once the give-up is recorded: it may hold
             # the real result that landed meanwhile.
-            result = await _give_up_in_time(
-                command_id, _undelivered_reason(target.name, cut_short=cut_short), result
-            )
-        outcome = await _format_result(
-            target, kind, result, file_context, payload, cut_short=cut_short
-        )
+            result = await _give_up_in_time(command_id, _undelivered_reason(target.name, cut_short=cut_short), result)
+        outcome = await _format_result(target, kind, result, file_context, payload, cut_short=cut_short)
         activity.settle_from_result(result)
         await activity.report()
         return outcome
@@ -631,9 +607,7 @@ def build_computer_use_tools(
             expires_in_seconds=DESKTOP_APPROVAL_WAIT_SECONDS,
         )
         try:
-            status = await await_approval_decision(
-                command_id, DESKTOP_APPROVAL_WAIT_SECONDS
-            )
+            status = await await_approval_decision(command_id, DESKTOP_APPROVAL_WAIT_SECONDS)
         except asyncio.CancelledError:
             # The turn is ending under the card (Stop, deadline, tool
             # ceiling): a command offered with THIS chat's context must not
@@ -641,9 +615,7 @@ def build_computer_use_tools(
             # the cancellation that brought us here would cut the cleanup too.
             await asyncio.shield(abandon_inline_approval(command_id))
             raise
-        await emit_tool_event(
-            RUNNER_APPROVAL_RESOLVED_EVENT, command_id=command_id, status=status
-        )
+        await emit_tool_event(RUNNER_APPROVAL_RESOLVED_EVENT, command_id=command_id, status=status)
         if status == "pending_approval":
             return status, (
                 f"The user has not approved '{summary}' yet (command id "
@@ -693,9 +665,7 @@ def build_computer_use_tools(
 
         result_file_id = result.get("result_file_id")
         if result_file_id:
-            return await _file_result(
-                runner, kind, result, result_file_id, file_context, request
-            )
+            return await _file_result(runner, kind, result, result_file_id, file_context, request)
 
         payload = result.get("result") or {}
         return _format_text_result(runner, kind, payload, request)
@@ -742,11 +712,7 @@ def build_computer_use_tools(
                     if file_context is not None:
                         file_context.add(sidecar_ref)
 
-            label = (
-                "Full-desktop screenshot"
-                if kind == "screenshot"
-                else "Browser page screenshot"
-            )
+            label = "Full-desktop screenshot" if kind == "screenshot" else "Browser page screenshot"
             lines = [
                 f"{label} captured on runner '{runner.name}' ({att.size} "
                 "bytes, stored byte-for-byte — never re-rendered).",
@@ -759,10 +725,7 @@ def build_computer_use_tools(
                 if verified is True:
                     verdict = "verified against the runner's capture-time hash"
                 elif verified is False:
-                    verdict = (
-                        "MISMATCH vs the runner's capture-time hash — treat "
-                        "as tampered and recapture"
-                    )
+                    verdict = "MISMATCH vs the runner's capture-time hash — treat as tampered and recapture"
                 else:
                     verdict = "no capture-time hash reported by the runner"
                 lines.append(f"- SHA-256: {meta['sha256']} ({verdict}).")
@@ -807,9 +770,7 @@ def build_computer_use_tools(
         return _ToolResult(
             tool_call_id="",
             content=(
-                _runner_warning(meta)
-                + cut
-                + f"File retrieved from '{runner.name}' ({att.size} bytes). "
+                _runner_warning(meta) + cut + f"File retrieved from '{runner.name}' ({att.size} bytes). "
                 f"Download / reference it here: [[FILE:{file_ref.file_id}]] "
                 f"({url})"
             ),
@@ -833,10 +794,7 @@ def build_computer_use_tools(
             return ""
         truncated = payload.get("truncated")
         if truncated is True:
-            notice = (
-                f"Only the first {size} bytes were read: the file is longer, so "
-                "this content is incomplete."
-            )
+            notice = f"Only the first {size} bytes were read: the file is longer, so this content is incomplete."
         elif truncated is None:
             asked = delivery_payload(runner, "read_file", request).get("max_bytes")
             if isinstance(asked, bool) or not isinstance(asked, int) or not 0 < asked <= size:
@@ -852,8 +810,7 @@ def build_computer_use_tools(
         # result (``inline_text_limit``), reads that did not need it included:
         # its text reads are not capped at that limit, up to the inline size.
         inline = "content" in payload and any(
-            isinstance(payload.get(key), int)
-            for key in (INLINE_TEXT_LIMIT_KEY, MAX_INLINE_BYTES_KEY)
+            isinstance(payload.get(key), int) for key in (INLINE_TEXT_LIMIT_KEY, MAX_INLINE_BYTES_KEY)
         )
         ceiling = max(limit, RUNNER_INLINE_TEXT_BYTES) if limit > 0 and inline else limit
         if limit > 0 and size >= ceiling > limit:
@@ -918,9 +875,7 @@ def build_computer_use_tools(
             parts.append("It had printed nothing.")
         return "\n\n".join(parts)
 
-    def _format_text_result(
-        runner: Runner, kind: str, payload: dict, request: dict | None = None
-    ) -> str:
+    def _format_text_result(runner: Runner, kind: str, payload: dict, request: dict | None = None) -> str:
         import json as _json
 
         if kind == "run_shell" and payload.get("background"):
@@ -1226,10 +1181,7 @@ def filter_eligible_runners(
     """
     allowed_ids = {str(x) for x in (agent_runner_ids or [])}
     allowed_labels = {str(x) for x in (agent_runner_labels or [])}
-    refine = (
-        None if assignment_runner_ids is None
-        else {str(x) for x in assignment_runner_ids}
-    )
+    refine = None if assignment_runner_ids is None else {str(x) for x in assignment_runner_ids}
 
     eligible: list[Runner] = []
     for r in rows:
@@ -1241,9 +1193,7 @@ def filter_eligible_runners(
             continue
         eligible.append(r)
 
-    if local_runner_id is not None and not any(
-        str(r.id) == local_runner_id for r in eligible
-    ):
+    if local_runner_id is not None and not any(str(r.id) == local_runner_id for r in eligible):
         local = next((r for r in rows if str(r.id) == local_runner_id), None)
         if local is not None:
             eligible.append(local)
@@ -1274,10 +1224,7 @@ def select_target_runner(
                 "agent. Call list_runners to see targetable machines."
             )
         if not is_runner_online(match):
-            return (
-                f"Runner '{match.name}' is offline right now. Start it on "
-                "the machine and retry."
-            )
+            return f"Runner '{match.name}' is offline right now. Start it on the machine and retry."
         return match
     if local_runner_id is not None:
         local = next((r for r in eligible if str(r.id) == local_runner_id), None)
@@ -1299,16 +1246,10 @@ def select_target_runner(
                 "XTM One Desktop (or the headless runner on a server) from "
                 f"{DESKTOP_PAGE_HINT}, then enroll the machine."
             )
-        return (
-            "The runner(s) for this agent are offline. Start the runner on "
-            "the target machine and retry."
-        )
+        return "The runner(s) for this agent are offline. Start the runner on the target machine and retry."
     if len(online) > 1:
         listing = "; ".join(f"{r.name} (id {r.id})" for r in online)
-        return (
-            "Multiple runners are online — pass runner_id to choose one: "
-            f"{listing}."
-        )
+        return f"Multiple runners are online — pass runner_id to choose one: {listing}."
     return online[0]
 
 

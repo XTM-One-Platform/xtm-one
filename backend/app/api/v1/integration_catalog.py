@@ -384,15 +384,10 @@ def credential_fields_by_auth_type(entry: Mapping[str, Any] | None) -> dict[str,
 
 def unsupported_auth_type_message(auth_type: str, provider: str, supported: list[str]) -> str:
     """The refusal every create / update path answers for an unsupported type."""
-    return (
-        f"Auth type '{auth_type}' is not supported for provider '{provider}'. "
-        f"Supported: {', '.join(supported)}"
-    )
+    return f"Auth type '{auth_type}' is not supported for provider '{provider}'. Supported: {', '.join(supported)}"
 
 
-PLATFORM_MANAGED_NEEDS_BASE_URL = (
-    "A platform-managed integration needs the platform's base_url in extra_config."
-)
+PLATFORM_MANAGED_NEEDS_BASE_URL = "A platform-managed integration needs the platform's base_url in extra_config."
 
 
 def platform_base_url(extra: dict | None) -> str:
@@ -507,9 +502,7 @@ def normalize_typed_extra_fields(provider: str, extra: dict[str, Any]) -> dict[s
     return normalized if normalized != extra else extra
 
 
-def newly_missing_required_extra_fields(
-    provider: str, stored: dict | None, merged: dict | None
-) -> list[str]:
+def newly_missing_required_extra_fields(provider: str, stored: dict | None, merged: dict | None) -> list[str]:
     """The required keys an update would newly leave missing (#9898).
 
     A key already missing before the write is not held against it, so an edit of
@@ -993,11 +986,20 @@ PROVIDER_CATALOG = {
                 "Open the integration's Usage, Projects and Policies tabs, feed the platform's Abliteration LLM provider from its Models tab (an admin, on a company-managed integration), or create the Abliteration dashboard from its Overview tab.",
             ],
             "permissions": [
-                {"scope": "billing:read", "description": "Read the balance, the costs and the completion usage (Usage tab, dashboard)"},
+                {
+                    "scope": "billing:read",
+                    "description": "Read the balance, the costs and the completion usage (Usage tab, dashboard)",
+                },
                 {"scope": "organization:read", "description": "Read the organization's name (Test Connection)"},
-                {"scope": "spend_limits:read / spend_limits:write", "description": "Read, set and remove the organization's and the projects' monthly spend limits"},
+                {
+                    "scope": "spend_limits:read / spend_limits:write",
+                    "description": "Read, set and remove the organization's and the projects' monthly spend limits",
+                },
                 {"scope": "projects:read", "description": "List the projects"},
-                {"scope": "project_api_keys:read / :create / :revoke", "description": "List, create and revoke the projects' API keys"},
+                {
+                    "scope": "project_api_keys:read / :create / :revoke",
+                    "description": "List, create and revoke the projects' API keys",
+                },
                 {"scope": "policies:read", "description": "List the policies and their state"},
             ],
             "notes": (
@@ -3446,8 +3448,14 @@ PROVIDER_CATALOG = {
                 "Click 'Test Connection': it reads the account and, in application key mode, the access rules the consumer key grants.",
             ],
             "permissions": [
-                {"scope": "GET /*", "description": "Read every resource the tools list (servers, projects, VPS, Hosted Private Cloud, IPs, DNS)"},
-                {"scope": "POST /dedicated/server/*/reboot, /vps/*/reboot, /cloud/project/*/instance/*/reboot|start|stop", "description": "Optional: the lifecycle actions"},
+                {
+                    "scope": "GET /*",
+                    "description": "Read every resource the tools list (servers, projects, VPS, Hosted Private Cloud, IPs, DNS)",
+                },
+                {
+                    "scope": "POST /dedicated/server/*/reboot, /vps/*/reboot, /cloud/project/*/instance/*/reboot|start|stop",
+                    "description": "Optional: the lifecycle actions",
+                },
             ],
         },
     },
@@ -5769,6 +5777,71 @@ PROVIDER_CATALOG = {
             "notes": "Each person can connect their own key or OAuth grant, so their XTM One agents reach their own Wordsmith agents, sessions and tasks. OAuth needs this platform's redirect URI on Wordsmith's allowlist (support@wordsmith.ai); until then, use an API key. Rate limit: 400 requests a minute per organisation.",
         },
     },
+    "legora": {
+        "name": "Legora",
+        "description": "Legal AI platform — Ask Legora (per-user OAuth) and the whole Public API: client matters and metadata, members, groups, audit logs, AI actions, projects, legal holds and snapshot exports",
+        "logo": "/logos/legora.svg",
+        "category": "integration",
+        "integration_category": "business_operations",
+        "integration_types": ["legal"],
+        # API key (an organisation key a Legora admin creates) reaches the
+        # Public API; OAuth signs one person in to Ask Legora, the remote MCP
+        # server https://mcp.legora.com/mcp. Its authorization server
+        # (https://token.legora.com, read from the server's protected resource
+        # metadata) takes PKCE S256 and dynamic client registration, so the
+        # platform registers itself (oauth_registration).
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key", "oauth"],
+        "fields": ["api_key"],
+        "authorize_url": "https://token.legora.com/mcp/oauth/authorize",
+        "token_url": "https://token.legora.com/mcp/oauth/token",
+        "oauth_registration": {
+            "registration_url": "https://token.legora.com/mcp/oauth/register",
+            "resource": "https://mcp.legora.com/mcp",
+        },
+        "scopes": "agent:invoke offline_access",
+        "extra_fields": {"region": "API Region"},
+        "extra_field_options": {
+            "region": [
+                {"value": "eu", "label": "EU — api.eu.legora.com"},
+                {"value": "us", "label": "US — api.us.legora.com"},
+                {"value": "ap", "label": "AP — api.ap.legora.com"},
+                {"value": "au", "label": "AU — api.au.legora.com"},
+            ],
+        },
+        "setup_guide": {
+            "title": "Legora Setup",
+            "url": "https://support.legora.com/api/index.md",
+            "steps": [
+                "API key (the Public API): in Legora, an admin opens Settings > Advanced > Keys and creates a key named like '{APP_NAME}'.",
+                "Tick only the scopes the agents need (matters, users, groups, audit logs, AI actions, AI actions content, projects, legal holds) and pick a validity of 90 or 365 days.",
+                "Copy the key (shown once), paste it below and pick your organisation's region: a key works in its own region only.",
+                "Ask Legora instead: choose the OAuth mode, leave the API key empty, save, then Authorize and sign in to Legora. Ask Legora must be enabled for the organisation by Legora support.",
+            ],
+            "permissions": [
+                {
+                    "scope": "matters:read / matters:write",
+                    "description": "Read client matters and their metadata / create, update and delete matters and clients",
+                },
+                {
+                    "scope": "users:read / groups:read",
+                    "description": "Members with their roles, groups and their members",
+                },
+                {"scope": "audit-logs:read", "description": "The organisation's audit log"},
+                {
+                    "scope": "ai-actions:read / ai-actions-content:read",
+                    "description": "AI action activity / the prompts and answers of AI actions",
+                },
+                {"scope": "projects:read", "description": "Projects with their client and matter"},
+                {
+                    "scope": "legal-holds:read / legal-holds:write",
+                    "description": "Legal holds, their people, snapshots and exports / putting people on hold or releasing them",
+                },
+                {"scope": "agent:invoke (OAuth)", "description": "Ask Legora as the signed-in user"},
+            ],
+            "notes": "An API key integration offers the Public API tools; an OAuth integration offers Ask Legora. Deleting matters or clients and changing legal holds ask a person on every call; a read-only binding withholds every write. Rate limit: 300 requests a minute per organisation.",
+        },
+    },
     "concord": {
         "name": "Concord",
         "description": "Contract Lifecycle Management — Agreements, Documents (PDF / Word, versions, attachments), Signatures, Templates, Negotiation",
@@ -6199,41 +6272,55 @@ PROVIDER_CATALOG = {
     },
     "carta": {
         "name": "Carta",
-        "description": "Equity, Cap Table, Valuations",
+        "description": (
+            "Carta equity management for the whole company account: issuers, cap table and stakeholder "
+            "cap table, share classes, stakeholders and their equity summary, certificates, option grants, "
+            "RSUs, RSAs, warrants, convertibles (SAFEs and notes), SARs, PIUs, phantoms, 409A fair market "
+            "values, option exercises and transactions. One write, a draft option grant, asks a person on "
+            "every call; holder-level reads are people data."
+        ),
         "logo": "/logos/carta.svg",
         "category": "integration",
         "integration_category": "business_operations",
-        "integration_types": [],
+        "integration_types": ["finance"],
+        # OAuth2 client credentials of the company's API app: the client secret
+        # is the stored (encrypted) secret, the client id an extra field.
         "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
         "fields": ["api_key"],
+        "extra_fields": {
+            "client_id": "Client ID of the Carta app",
+            "environment": "Carta environment",
+            "scopes": "Scopes (space-separated; default read_issuer_info read_issuer_securities)",
+        },
+        "extra_field_options": {
+            "environment": [
+                {"value": "production", "label": "Production - api.carta.com"},
+                {"value": "playground", "label": "Playground - api.playground.carta.team"},
+            ],
+        },
         "setup_guide": {
-            "title": "Carta API Setup",
-            "url": "https://carta.com/developers/",
+            "title": "Carta API app (client credentials)",
+            "url": "https://docs.carta.com/api-platform/guides/guides/authorization/using-the-client-credentials-flow/",
             "steps": [
-                "Contact your Carta account representative to enable API access.",
-                "Once approved, go to Carta > Settings > API.",
-                "Generate a new API key.",
-                "Copy the API key and paste it below.",
+                "In Carta, as a company admin, open the company settings > API access and create (or open) the app for this platform. It uses client credentials: the whole company account, not one user.",
+                "Paste the app's Client ID in 'Client ID of the Carta app' and its client secret in the 'API key' field (stored encrypted, never shown again).",
+                "Keep the default scopes unless the app was granted others; pick Playground only for a Carta sandbox app.",
+                "The draft option grant tool asks a person before it runs; bind the integration read-only to withhold it from an agent.",
+                "Click 'Test Connection': it signs in and lists the companies (issuers) the app reaches.",
+                "An integration created with the former API key form is re-entered: client ID plus client secret.",
             ],
             "permissions": [
                 {
-                    "scope": "Cap Table",
-                    "description": "Read stakeholders, securities, and ownership",
+                    "scope": "read_issuer_info",
+                    "description": "Read the company profile, share classes, valuations and points of contact",
                 },
                 {
-                    "scope": "Valuations",
-                    "description": "Read 409A valuations and fair market value",
-                },
-                {
-                    "scope": "Equity Plans",
-                    "description": "Read stock option plans and grants",
-                },
-                {
-                    "scope": "Transactions",
-                    "description": "Read exercise and transfer history",
+                    "scope": "read_issuer_securities",
+                    "description": "Read the cap table, stakeholders, securities, exercises and transactions",
                 },
             ],
-            "notes": "Carta API access may require an enterprise plan. Contact Carta support if the API section is not visible in your settings.",
+            "notes": "Carta grants API access per company; the app's scopes are set by Carta when it is enabled. A bearer lasts about an hour and is renewed automatically.",
         },
     },
     "figma": {
@@ -11432,6 +11519,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "airwallex": "production||__dummy__||||__dummy__",
     # Rydoo's token is client_id||client_secret.
     "rydoo": "__dummy__||__dummy__",
+    # Carta's token is environment||client_id||scopes||client_secret.
+    "carta": "production||__dummy__||read_issuer_info||__dummy__",
     # WorkRamp's token is base_url||academy_id||api_token.
     "workramp": "https://app.workramp.com||__dummy__||__dummy__",
     # Spendesk's token is environment||client_id||client_secret.
@@ -11507,9 +11596,7 @@ def build_tools_for_provider(provider: str) -> list[ProviderTool] | None:
     if builder is None:
         return None
     try:
-        defs = builder(
-            build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None
-        )
+        defs = builder(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)
     except Exception:
         logger.debug("Failed to build tools for provider %s", provider, exc_info=True)
         return []

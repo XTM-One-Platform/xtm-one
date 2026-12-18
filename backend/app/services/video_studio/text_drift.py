@@ -199,7 +199,9 @@ class Invented:
         if not isinstance(raw, dict) or not str(raw.get("word") or "").strip():
             return None
         crop = raw.get("crop_file_id")
-        return cls(str(raw["word"]), str(raw.get("frame") or ""), _word_box(raw.get("box")), str(crop) if crop else None)
+        return cls(
+            str(raw["word"]), str(raw.get("frame") or ""), _word_box(raw.get("box")), str(crop) if crop else None
+        )
 
     @property
     def where(self) -> str:
@@ -331,7 +333,8 @@ class TextCheck:
             found.append(shown + (f" and {len(self.drifts) - 6} more" if len(self.drifts) > 6 else ""))
         if self.unreadable:
             places = ", ".join(
-                f"{count} place{'s' if count > 1 else ''} in the {frame.replace('_', ' ')}" for frame, count in self.unreadable
+                f"{count} place{'s' if count > 1 else ''} in the {frame.replace('_', ' ')}"
+                for frame, count in self.unreadable
             )
             found.append(f"text the start picture reads drawn unreadable ({places})")
         advice = []
@@ -528,7 +531,11 @@ def new_words(start: list[str], frames: dict[str, list[Word]], heights: dict[str
                 continue
             for seen in words(word.text):
                 low = seen.lower()
-                if low in known or any(low in w or w in low for w in known) or _drift_of(seen, known, frame) is not None:
+                if (
+                    low in known
+                    or any(low in w or w in low for w in known)
+                    or _drift_of(seen, known, frame) is not None
+                ):
                     continue
                 found.setdefault((low, frame), NewText(seen, frame, word.box))
     return list(found.values())
@@ -882,7 +889,10 @@ async def check(
         return TextCheck(False, note=f"The text of the shot was not checked: {format_exception_message(exc)[:200]}")
     if reading is None:
         return TextCheck(False, note="The text of the shot was not checked: the reading came back unusable.")
-    heights = {"start_picture": picture_height(picture[0]), **{name: picture_height(data) for name, (data, _m) in frames.items()}}
+    heights = {
+        "start_picture": picture_height(picture[0]),
+        **{name: picture_height(data) for name, (data, _m) in frames.items()},
+    }
     found = verdict(reading, heights, frame_paths=paths, duration=duration)
     found.covered = covered
     return found
@@ -994,7 +1004,9 @@ def crop_word(frame_path: str, box: tuple[float, float, float, float]) -> bytes:
     grow = height * 0.5
     left, top = max(0.0, x - grow) * picture.width, max(0.0, y - grow) * picture.height
     right, bottom = min(1.0, x + width + grow) * picture.width, min(1.0, y + height + grow) * picture.height
-    crop = picture.crop((round(left), round(top), max(round(left) + 2, round(right)), max(round(top) + 2, round(bottom))))
+    crop = picture.crop(
+        (round(left), round(top), max(round(left) + 2, round(right)), max(round(top) + 2, round(bottom)))
+    )
     out = io.BytesIO()
     crop.save(out, format="JPEG", quality=92)
     return out.getvalue()
@@ -1201,7 +1213,9 @@ def lettering_boxes(located: Any) -> list[list[float]]:
                 break
     while len(boxes) > MAX_KEPT_REGIONS:
         pairs = [(i, j) for i in range(len(boxes)) for j in range(i + 1, len(boxes))]
-        i, j = min(pairs, key=lambda p: _area(_union(boxes[p[0]], boxes[p[1]])) - _area(boxes[p[0]]) - _area(boxes[p[1]]))
+        i, j = min(
+            pairs, key=lambda p: _area(_union(boxes[p[0]], boxes[p[1]])) - _area(boxes[p[0]]) - _area(boxes[p[1]])
+        )
         boxes[i] = _union(boxes[i], boxes.pop(j))
     boxes.sort(key=lambda b: (b[1], b[0]))
     return kept_boxes([[b[0], b[1], b[2] - b[0], b[3] - b[1]] for b in boxes])

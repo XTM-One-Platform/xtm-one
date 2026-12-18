@@ -273,7 +273,9 @@ def _lucas_kanade(before: list[Any], after: list[Any], points: Any) -> tuple[Any
     found = points + shift
     height, width = before[0].shape
     half = WINDOW // 2
-    inside = (found[:, 0] >= half) & (found[:, 0] < width - half) & (found[:, 1] >= half) & (found[:, 1] < height - half)
+    inside = (
+        (found[:, 0] >= half) & (found[:, 0] < width - half) & (found[:, 1] >= half) & (found[:, 1] < height - half)
+    )
     return found, alive & inside & (residual < MAX_RESIDUAL) & np.isfinite(found).all(axis=1)
 
 

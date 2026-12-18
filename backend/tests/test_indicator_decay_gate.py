@@ -26,7 +26,9 @@ def _seeded() -> dict:
 
 
 def _listing(*nodes: dict) -> dict:
-    return {"data": {"stixDomainObjects": {"edges": [{"node": n} for n in nodes], "pageInfo": {"globalCount": len(nodes)}}}}
+    return {
+        "data": {"stixDomainObjects": {"edges": [{"node": n} for n in nodes], "pageInfo": {"globalCount": len(nodes)}}}
+    }
 
 
 async def _run_check_tool(answer: dict):

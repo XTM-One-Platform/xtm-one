@@ -57,11 +57,21 @@ class _Db:
 
 
 def _render(music: dict | None) -> VideoRender:
-    return VideoRender(id=uuid.uuid4(), project_id=uuid.uuid4(), status=JOB_READY, quality="high", revision=4, music=music)
+    return VideoRender(
+        id=uuid.uuid4(), project_id=uuid.uuid4(), status=JOB_READY, quality="high", revision=4, music=music
+    )
 
 
 def _track(status: str, file_id: uuid.UUID | None) -> VideoMusic:
-    return VideoMusic(id=uuid.UUID(TRACK_ID), user_id=USER_ID, provider="elevenlabs", model="music_v1", prompt="calm", status=status, file_id=file_id)
+    return VideoMusic(
+        id=uuid.UUID(TRACK_ID),
+        user_id=USER_ID,
+        provider="elevenlabs",
+        model="music_v1",
+        prompt="calm",
+        status=status,
+        file_id=file_id,
+    )
 
 
 def _note(render, music, rows=None, **options):
@@ -107,7 +117,10 @@ def test_the_line_is_said_only_for_a_current_render_that_is_ready():
     line = asyncio.run(projects.render_music_line(_Db({(VideoRender, str(render.id)): render}), project, _user(), spec))
     assert line.endswith("was made with the music the video plays now.")
     render.status = JOB_RUNNING
-    assert asyncio.run(projects.render_music_line(_Db({(VideoRender, str(render.id)): render}), project, _user(), spec)) is None
+    assert (
+        asyncio.run(projects.render_music_line(_Db({(VideoRender, str(render.id)): render}), project, _user(), spec))
+        is None
+    )
     assert asyncio.run(projects.render_music_line(_Db(), SimpleNamespace(latest_render_id=None), _user(), spec)) is None
 
 
@@ -198,7 +211,9 @@ def test_generate_music_refits_at_the_margin_and_says_what_the_current_render_pl
     render = VideoRender(id=uuid.uuid4(), status=JOB_READY, revision=7, duration_ms=180_000)
     project.latest_render_id = render.id
     monkeypatch.setattr(
-        tool, "async_session", lambda: _session_with({(VideoMusic, TRACK_ID): row, (VideoRender, str(render.id)): render})
+        tool,
+        "async_session",
+        lambda: _session_with({(VideoMusic, TRACK_ID): row, (VideoRender, str(render.id)): render}),
     )
     result = asyncio.run(executor.execute_tool(ToolCall(id="m2", name="generate_music", arguments=arguments)))
     assert not result.is_error and asked["duration_seconds"] == 188
@@ -345,10 +360,28 @@ def test_a_changed_keep_starts_a_new_animation_and_the_same_one_keeps_its_shot(m
 
     monkeypatch.setattr(clips, "start_clip", start)
     db = _Db({(VideoClip, CLIP_ID): clip})
-    same = {"scenes": [{"id": "team", "type": "image", "file_id": PICTURE_ID, "animate": {"clip_id": CLIP_ID, "keep": [[0.1, 0.05, 0.8, 0.15]]}}]}
+    same = {
+        "scenes": [
+            {
+                "id": "team",
+                "type": "image",
+                "file_id": PICTURE_ID,
+                "animate": {"clip_id": CLIP_ID, "keep": [[0.1, 0.05, 0.8, 0.15]]},
+            }
+        ]
+    }
     count, notes = asyncio.run(projects.start_animations(db, _user(), same, {}))
     assert (count, notes, started) == (0, [], [])
-    moved = {"scenes": [{"id": "team", "type": "image", "file_id": PICTURE_ID, "animate": {"clip_id": CLIP_ID, "keep": [[0.1, 0.1, 0.8, 0.15]]}}]}
+    moved = {
+        "scenes": [
+            {
+                "id": "team",
+                "type": "image",
+                "file_id": PICTURE_ID,
+                "animate": {"clip_id": CLIP_ID, "keep": [[0.1, 0.1, 0.8, 0.15]]},
+            }
+        ]
+    }
     count, notes = asyncio.run(projects.start_animations(db, _user(), moved, {}))
     assert count == 1 and started[0]["keep_regions"] == [[0.1, 0.1, 0.8, 0.15]]
     assert notes == ["Scene team: its kept regions changed, so a new animation was started."]

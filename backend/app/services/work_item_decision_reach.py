@@ -95,7 +95,6 @@ def group_inactive_reason(member_logins: Sequence[datetime | None], *, now: date
     return f"no member of its recipient groups signed in within {days} days"
 
 
-
 # ── Reads ────────────────────────────────────────────────────────────────────
 
 

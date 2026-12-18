@@ -202,7 +202,9 @@ def canvas_key(name: str, box: tuple[float, float, float, float]) -> str:
     return f"{name}@{','.join(str(round(v)) for v in box)}"
 
 
-def canvas_crops(jpeg: bytes, viewport_width: int, canvases: Iterable[tuple[str, tuple[float, float, float, float]]]) -> dict[str, np.ndarray]:
+def canvas_crops(
+    jpeg: bytes, viewport_width: int, canvases: Iterable[tuple[str, tuple[float, float, float, float]]]
+) -> dict[str, np.ndarray]:
     """The gray pixels each canvas shows on the frame *jpeg* (the page's viewport, *viewport_width* CSS px wide), read
     about :data:`READ_WIDTH` wide, by :func:`canvas_key`."""
     from PIL import Image
@@ -214,7 +216,10 @@ def canvas_crops(jpeg: bytes, viewport_width: int, canvases: Iterable[tuple[str,
     crops: dict[str, np.ndarray] = {}
     for name, (x, y, width, height) in canvases:
         left, top = max(0, math.floor(x * scale)), max(0, math.floor(y * scale))
-        right, bottom = min(gray.shape[1], math.ceil((x + width) * scale)), min(gray.shape[0], math.ceil((y + height) * scale))
+        right, bottom = (
+            min(gray.shape[1], math.ceil((x + width) * scale)),
+            min(gray.shape[0], math.ceil((y + height) * scale)),
+        )
         if right - left >= 2 and bottom - top >= 2:
             crops[canvas_key(name, (x, y, width, height))] = gray[top:bottom, left:right]
     return crops
@@ -277,7 +282,14 @@ class PageWatch:
     #: alone: a starved runner's screencast hands the same frame over for seconds while the canvas still repaints.
     canvas_frame: float | None = None
 
-    def observe(self, read: PageRead, crops: dict[str, np.ndarray] | None = None, *, frame_t: float | None = None, gap: float = 0.0) -> None:
+    def observe(
+        self,
+        read: PageRead,
+        crops: dict[str, np.ndarray] | None = None,
+        *,
+        frame_t: float | None = None,
+        gap: float = 0.0,
+    ) -> None:
         """Take one read of the page and the pixels of its canvases on the frame painted at *frame_t*, *gap* after
         the frame before it."""
         t = read.t
@@ -285,7 +297,9 @@ class PageWatch:
             self._from_start = {name for name, _box in read.looping}
         if self._open:
             self.loading[-1][1] = round(t, 2)
-        self.dom_moved = max(self.dom_moved if self.dom_moved is not None else -math.inf, t if read.changed is None else read.changed)
+        self.dom_moved = max(
+            self.dom_moved if self.dom_moved is not None else -math.inf, t if read.changed is None else read.changed
+        )
         if read.busy:
             self.busy_at = t
         shows = list(read.busy)
@@ -654,7 +668,9 @@ def holds_words(events: Iterable[dict]) -> str:
     holds = loading_holds(events)
     if not holds:
         return ""
-    return f"Holds on a loading page: {'; '.join(hold_words(h) for h in holds)}. Before placing it in a video, {REMEDY}."
+    return (
+        f"Holds on a loading page: {'; '.join(hold_words(h) for h in holds)}. Before placing it in a video, {REMEDY}."
+    )
 
 
 def settled_words(settled: Any) -> str:

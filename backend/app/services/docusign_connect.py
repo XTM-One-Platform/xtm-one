@@ -101,7 +101,11 @@ def _signatures(headers: Mapping[str, str]) -> list[str]:
     found: list[str] = []
     for name, value in headers.items():
         lowered = name.lower()
-        if lowered.startswith(_SIGNATURE_HEADER_PREFIX) and lowered[len(_SIGNATURE_HEADER_PREFIX) :].isdigit() and value:
+        if (
+            lowered.startswith(_SIGNATURE_HEADER_PREFIX)
+            and lowered[len(_SIGNATURE_HEADER_PREFIX) :].isdigit()
+            and value
+        ):
             found.append(value.strip())
     return found[:_MAX_SIGNATURES]
 
@@ -236,7 +240,9 @@ async def provider_assignments(db, integration_id: str, provider: str, events: A
             continue
         acting = agent_acting_user_id(agent)
         if acting not in readable:
-            row = await db.execute(select(Integration.id).where(Integration.id == integration_id, reader_clause(acting)))
+            row = await db.execute(
+                select(Integration.id).where(Integration.id == integration_id, reader_clause(acting))
+            )
             readable[acting] = row.scalar_one_or_none() is not None
         if not readable[acting]:
             continue
@@ -259,7 +265,9 @@ async def dispatch_connect_delivery(integration_id: str, extra: Mapping[str, Any
             reason="not a DocuSign Connect envelope delivery (JSON, REST v2.1, with the envelope data and recipients)",
         )
     if delivery_too_old(payload):
-        logger.info("DocuSign Connect delivery for integration %s older than the replay window: ignored", integration_id)
+        logger.info(
+            "DocuSign Connect delivery for integration %s older than the replay window: ignored", integration_id
+        )
         return _answer("ignored", reason="delivery older than the replay window")
     environment = str(extra.get("environment") or "production").strip().lower() or "production"
     redis = await redis_client()
@@ -314,6 +322,9 @@ async def dispatch_connect_delivery(integration_id: str, extra: Mapping[str, Any
     for assignment_id, count in filtered.items():
         await record_filtered_events(assignment_id, count)
     logger.info(
-        "DocuSign Connect delivery for integration %s (%s): %d run(s)", integration_id, payload.get("event"), len(triggered)
+        "DocuSign Connect delivery for integration %s (%s): %d run(s)",
+        integration_id,
+        payload.get("event"),
+        len(triggered),
     )
     return _answer("ok", triggered)

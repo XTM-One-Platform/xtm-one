@@ -137,6 +137,7 @@ from app.tools.base import (
     CallableToolExecutor,
     CompositeToolExecutor,
     FileContext,
+    FinalizeTurnCall,
     HumanInputRequestedError,
     InterceptedExecutor,
     ScopedToolExecutor,
@@ -178,21 +179,11 @@ _USER_MEMORY_CONSOLIDATION_THRESHOLD = 6
 # of the generic continuation label, so a future reason added to the shared
 # set is labelled as a continuation here even before it gets its own entry.
 _CONTINUATION_COMPOSING_DESCRIPTIONS: dict[str, str] = {
-    "stall_continuation": (
-        "narrated without executing; re-prompted to act (stall guard)"
-    ),
-    "resume_promise_continuation": (
-        "promised to resume steered-over work; re-prompted to act "
-        "(resume-promise guard)"
-    ),
-    "frictions_continuation": (
-        "left frictions undisposed; one round to dispose of them "
-        "(friction finalisation guard)"
-    ),
+    "stall_continuation": ("narrated without executing; re-prompted to act (stall guard)"),
+    "resume_promise_continuation": ("promised to resume steered-over work; re-prompted to act (resume-promise guard)"),
+    "frictions_continuation": ("left frictions undisposed; one round to dispose of them (friction finalisation guard)"),
 }
-_GENERIC_CONTINUATION_DESCRIPTION = (
-    "mid-loop re-prompt; the run continues with its full budget"
-)
+_GENERIC_CONTINUATION_DESCRIPTION = "mid-loop re-prompt; the run continues with its full budget"
 
 
 class _FirstTokenTimer:
@@ -271,9 +262,7 @@ class _FirstTokenTimer:
                 await aclose()
 
 
-def _relabel_retracted_llm_span(
-    traces: list[dict], call_count: int, reason: object
-) -> bool:
+def _relabel_retracted_llm_span(traces: list[dict], call_count: int, reason: object) -> bool:
     """Relabel the latest LLM span after a guard retracted a streamed answer.
 
     A provisionally streamed answer (e.g. the plain-streaming empty-response
@@ -326,12 +315,12 @@ def _patch_rescued_llm_span(traces: list[dict], payload: dict) -> bool:
                     "system_prompt": payload.get("system_prompt"),
                     "user_prompt": payload.get("user_prompt"),
                     "raw_response": payload.get("raw_response"),
-                    "iteration": payload.get("iteration")
-                    or entry.get("iteration"),
+                    "iteration": payload.get("iteration") or entry.get("iteration"),
                 }
             )
             return True
     return False
+
 
 # Cross-turn persistence of the session variable store ($collected from
 # collect_task_results). Without this, a mid-orchestration pause — e.g. the
@@ -395,6 +384,7 @@ async def _save_session_vars(conversation_id: str | None, session_vars: dict) ->
             exc_info=True,
         )
 
+
 # Chat activity tracking
 # Must outlive a plan-mode cycle (up to ~25 min) or the XTM One agent-flow
 # spinner dies while the loop is still running.
@@ -457,11 +447,7 @@ async def _store_chat_memories(
                 scope_id=scope_id,
                 **replacing,
             )
-            if (
-                consolidate
-                and counter >= _AGENT_MEMORY_CONSOLIDATION_THRESHOLD
-                and store_medium
-            ):
+            if consolidate and counter >= _AGENT_MEMORY_CONSOLIDATION_THRESHOLD and store_medium:
                 # Keep a strong reference: asyncio only holds weak refs, so a
                 # bare create_task can be GC'd mid-run once the parent task
                 # completes.
@@ -507,9 +493,7 @@ async def _store_chat_memories(
                 **replacing,
             )
             if consolidate and u_counter >= _USER_MEMORY_CONSOLIDATION_THRESHOLD:
-                _user_consolidate_task = asyncio.create_task(
-                    consolidate_user_memory(user_id, llm, model=model)
-                )
+                _user_consolidate_task = asyncio.create_task(consolidate_user_memory(user_id, llm, model=model))
                 _BACKGROUND_MEMORY_TASKS.add(_user_consolidate_task)
                 _user_consolidate_task.add_done_callback(_BACKGROUND_MEMORY_TASKS.discard)
         except Exception as mem_err:
@@ -520,19 +504,16 @@ async def _store_chat_memories(
                 format_exception_message(mem_err),
             )
 
+
 # ---------------------------------------------------------------------------
 # File-content stripping — remove inlined file blocks from past messages
 # so the LLM only trusts the *current* FileContext, not stale history.
 # ---------------------------------------------------------------------------
 # Matches ``[File: something.csv]\n\n<content>`` blocks injected by the
 # file-upload flow.
-_FILE_BLOCK_RE = re.compile(
-    r"\[File:\s*[^\]]+\]\s*\n\n.*?(?=\n\[File:|\Z)", re.DOTALL
-)
+_FILE_BLOCK_RE = re.compile(r"\[File:\s*[^\]]+\]\s*\n\n.*?(?=\n\[File:|\Z)", re.DOTALL)
 # Matches ``some text\n\n---\n\n[File: …]`` separator + block tail.
-_FILE_REF_RE = re.compile(
-    r"\n{0,2}---\n\n\[File:\s*[^\]]+\]\s*\n\n.*?(?=\n---\n\n\[File:|\Z)", re.DOTALL
-)
+_FILE_REF_RE = re.compile(r"\n{0,2}---\n\n\[File:\s*[^\]]+\]\s*\n\n.*?(?=\n---\n\n\[File:|\Z)", re.DOTALL)
 # Trailing ``\n\n---`` left after all file blocks have been stripped.
 _SEPARATOR_TAIL_RE = re.compile(r"(\n\n---)+\s*$")
 
@@ -622,15 +603,14 @@ async def load_conversation_files(
             from app.models.file_attachment import FileAttachment
 
             _fa_result = await db.execute(
-                select(FileAttachment).where(
-                    FileAttachment.conversation_id == uuid.UUID(conversation_id)
-                )
+                select(FileAttachment).where(FileAttachment.conversation_id == uuid.UUID(conversation_id))
             )
             for _fa in _fa_result.scalars().all():
                 file_context.add(FileRef.from_attachment(_fa))
         except Exception:
             logger.debug(
-                "Failed to load conversation files for %s", conversation_id,
+                "Failed to load conversation files for %s",
+                conversation_id,
                 exc_info=True,
             )
     # Inline / current-turn files (e.g. OpenAEV's platform /chat/messages
@@ -707,7 +687,12 @@ async def _load_pipeline_tool_unbound(
     tool_name = tool_ref.get("tool_name", "")
     logger.info(
         "Pipeline LOAD: source=%s tool_name=%s full_ref=%s agent=%s user=%s scope_headers=%s",
-        source, tool_name, tool_ref, agent.name, user_id, scope_headers,
+        source,
+        tool_name,
+        tool_ref,
+        agent.name,
+        user_id,
+        scope_headers,
     )
     if not tool_name:
         logger.warning("Pipeline LOAD: no tool_name in ref, aborting")
@@ -732,7 +717,8 @@ async def _load_pipeline_tool_unbound(
         integ_id_str = tool_ref.get("integration_id", "")
         logger.info(
             "Pipeline LOAD: provider=%s integration_id=%s",
-            provider, integ_id_str or "(none)",
+            provider,
+            integ_id_str or "(none)",
         )
 
         # Fast path: if the tool ref includes a specific integration_id
@@ -749,7 +735,10 @@ async def _load_pipeline_tool_unbound(
             if integ:
                 logger.info(
                     "Pipeline LOAD: ✅ resolved '%s' via integration_id=%s (name=%s, provider=%s)",
-                    provider, integ_id_str, integ.name, integ.provider,
+                    provider,
+                    integ_id_str,
+                    integ.name,
+                    integ.provider,
                 )
             else:
                 logger.warning(
@@ -813,9 +802,7 @@ async def _load_pipeline_tool_unbound(
                 .where(
                     Integration.provider == provider,
                     connected_for_clause(_acting_uuid),
-                    await template_candidate_filter(
-                        db, _acting_uuid, company_automation=company_automation
-                    ),
+                    await template_candidate_filter(db, _acting_uuid, company_automation=company_automation),
                 )
                 .order_by(Integration.created_at, Integration.id)
             )
@@ -836,7 +823,8 @@ async def _load_pipeline_tool_unbound(
             if integ:
                 logger.info(
                     "Pipeline LOAD: ✅ scope resolved to integration=%s (name=%s)",
-                    str(integ.id), integ.name,
+                    str(integ.id),
+                    integ.name,
                 )
             else:
                 logger.warning(
@@ -852,7 +840,8 @@ async def _load_pipeline_tool_unbound(
 
         logger.info(
             "Pipeline LOAD: building tools for provider=%s integration=%s",
-            provider, str(integ.id),
+            provider,
+            str(integ.id),
         )
         from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
         from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
@@ -888,9 +877,7 @@ async def _load_pipeline_tool_unbound(
                 "user_id": user_id,
                 "scope_headers": scope_headers,
                 "element_scope": element_scope,
-                READ_ONLY_CONTEXT_KEY: read_only_integration_ids(
-                    agent, {provider: [str(integ.id)]}
-                ),
+                READ_ONLY_CONTEXT_KEY: read_only_integration_ids(agent, {provider: [str(integ.id)]}),
                 SIGNATURE_CONTEXT_KEY: getattr(agent, "integration_signatures", None),
                 LIVE_WRITES_CONTEXT_KEY: live_writes_overrides(agent, {provider: [str(integ.id)]}),
             },
@@ -898,7 +885,8 @@ async def _load_pipeline_tool_unbound(
         if defs:
             logger.info(
                 "Pipeline LOAD: ✅ built %d tools: %s",
-                len(defs), [d.name for d in defs],
+                len(defs),
+                [d.name for d in defs],
             )
         else:
             logger.warning("Pipeline LOAD: ❌ build_integration_tools returned no definitions")
@@ -986,6 +974,24 @@ def _turn_tool_call_names(messages: list[ChatMessage], trace_ctx: dict[str, Any]
     for name in dict.fromkeys([*logged, *traced]):
         names.extend([name] * max(logged[name], traced[name]))
     return names
+
+
+def _turn_tool_call_results(messages: list[ChatMessage]) -> list[FinalizeTurnCall]:
+    """The turn's logged tool calls with their arguments and result texts, for its FINALIZE step (#6164).
+
+    A call whose result the log no longer holds (pruned, compacted) carries ``result`` None.
+    """
+    results = {m.tool_call_id: m.content for m in messages if m.role == "tool" and m.tool_call_id}
+    return [
+        FinalizeTurnCall(
+            name=call.name,
+            arguments=dict(call.arguments) if isinstance(call.arguments, dict) else {},
+            result=results.get(call.id),
+        )
+        for message in messages
+        for call in (message.tool_calls or [])
+        if getattr(call, "name", None)
+    ]
 
 
 def _build_native_structured_output(
@@ -1136,9 +1142,7 @@ async def enforce_agentic_quota_ex(
         # task). The charge then leaves a durable receipt so that path can
         # credit the action back knowing it was really charged. Ordinary chat
         # turns pass nothing: they die with their own handlers.
-        period = await increment_agentic_usage(
-            uid, db=db, agent_id=aid, receipt_token=receipt_token
-        )
+        period = await increment_agentic_usage(uid, db=db, agent_id=aid, receipt_token=receipt_token)
         _report(1, "charged" if uid is not None else "charged_no_account")
         if quota_out is not None and isinstance(period, str) and period:
             quota_out["period"] = period
@@ -1165,8 +1169,7 @@ async def enforce_agentic_quota_ex(
         # doesn't take down chat.
         if quota_fail_closed():
             logger.error(
-                "Quota check failed for user %s — refusing request "
-                "(quotas fail closed)",
+                "Quota check failed for user %s — refusing request (quotas fail closed)",
                 user_id or "none",
                 exc_info=True,
             )
@@ -1177,8 +1180,7 @@ async def enforce_agentic_quota_ex(
                 return ACCOUNTLESS_QUOTA_UNAVAILABLE_MESSAGE, False
             return QUOTA_UNAVAILABLE_MESSAGE, False
         logger.error(
-            "Quota check failed for user %s — request proceeds without "
-            "quota accounting (unmetered)",
+            "Quota check failed for user %s — request proceeds without quota accounting (unmetered)",
             user_id or "none",
             exc_info=True,
         )
@@ -1215,9 +1217,7 @@ async def enforce_agentic_quota(
     return refusal
 
 
-async def announce_agentic_action(
-    on_event: OnEventCallback | None, quota_out: dict
-) -> None:
+async def announce_agentic_action(on_event: OnEventCallback | None, quota_out: dict) -> None:
     """Tell this turn's live viewers the action ``quota_out`` says it was charged.
 
     The ``AGENTIC_ACTION_STATUS`` event, sent to the web chat as its own
@@ -1287,12 +1287,10 @@ def filter_handover_agents_by_type(
 
     offered = offered_handover_types(allowed_types=allowed)
     return [
-        ha for ha in agents
+        ha
+        for ha in agents
         if peer_tool_types(type_map, str(ha.id), offered)
-        or (
-            "mandatory_transfer" in allowed
-            and (type_map or {}).get(str(ha.id)) == "mandatory_transfer"
-        )
+        or ("mandatory_transfer" in allowed and (type_map or {}).get(str(ha.id)) == "mandatory_transfer")
     ]
 
 
@@ -1376,9 +1374,7 @@ async def _turn_was_cancelled(db, run_id, cancel_event) -> bool:
     # needs nothing this session has pending — so it must not flush one.
     with db.no_autoflush:
         status = (
-            await db.execute(
-                select(AssignmentRun.status).where(AssignmentRun.id == run_uuid)
-            )
+            await db.execute(select(AssignmentRun.status).where(AssignmentRun.id == run_uuid))
         ).scalar_one_or_none()
     return status == "cancelled"
 
@@ -1704,8 +1700,7 @@ async def _bound_chat_session_builtin_tool_ids(
     if not additions or await _may_configure_agent(db, user_record, agent, user_group_ids):
         return session_tool_ids
     logger.info(
-        "Chat session on agent %s: dropped %s, which act as the agent, for a "
-        "user who may not configure it",
+        "Chat session on agent %s: dropped %s, which act as the agent, for a user who may not configure it",
         agent.id,
         sorted(additions),
     )
@@ -2255,9 +2250,7 @@ async def run_agent_chat(
     # ``handover_context`` (sub-agent tasks, consults, assignment handovers).
     from app.services.builtin_tools import extract_visited_agents
 
-    _visited_agents: list[str] = extract_visited_agents(
-        handover_context, transfer_chain
-    )
+    _visited_agents: list[str] = extract_visited_agents(handover_context, transfer_chain)
     _visited_agents.append(str(agent.id))
 
     # The run's Scope(s): the agent's selection is the prompt's
@@ -2287,9 +2280,7 @@ async def run_agent_chat(
     # When file_context is passed directly (internal callers: consult,
     # transfer, delegate), use it as-is.  Otherwise build from DB.
     if file_context is None:
-        file_context = await load_conversation_files(
-            db, conversation_id, current_turn_files
-        )
+        file_context = await load_conversation_files(db, conversation_id, current_turn_files)
 
     # Bind structured context for all downstream log records
     _ctx: dict[str, str] = {
@@ -2315,9 +2306,7 @@ async def run_agent_chat(
         try:
             await on_event({"status": "preparing", "phase": phase})
         except Exception:
-            logger.debug(
-                "preparing event emit failed (phase=%s)", phase, exc_info=True
-            )
+            logger.debug("preparing event emit failed (phase=%s)", phase, exc_info=True)
 
     # ── Agentic quota enforcement ────────────────────────────────────────
     # Nested handover calls (consult / transfer) pass ``meter_quota=False``
@@ -2354,9 +2343,7 @@ async def run_agent_chat(
             error_out["error"] = _quota_refusal
             error_out.setdefault(
                 "error_code",
-                "quota_unavailable"
-                if _quota_out.get("reason") == "quota_unavailable"
-                else "quota_exceeded",
+                "quota_unavailable" if _quota_out.get("reason") == "quota_unavailable" else "quota_exceeded",
             )
             if _quota_out.get(QUOTA_STORE_OUTAGE_KEY):
                 error_out[QUOTA_STORE_OUTAGE_KEY] = True
@@ -2407,7 +2394,6 @@ async def run_agent_chat(
 
     _decision_agent = is_decision_agent(agent)
     if agent.skip_llm or _decision_agent:
-
         _skip_output: str | None = None
         # Set when any pipeline stage refuses/fails so the failure is surfaced
         # (envelope + user-visible error) instead of a silent 200.
@@ -2474,11 +2460,7 @@ async def run_agent_chat(
         if _decision_agent:
             from app.services.decision_agent import DECISION_FAILED_CODE, run_decision_turn
 
-            _dec_input = (
-                handover_context.get("source_agent_response", "")
-                if handover_context
-                else ""
-            ) or user_message
+            _dec_input = (handover_context.get("source_agent_response", "") if handover_context else "") or user_message
             _dec_t0 = time.perf_counter()
             _dec_turn = await run_decision_turn(db, agent, state=_dec_input, user_id=user_id)
             _dec_t1 = time.perf_counter()
@@ -2507,7 +2489,12 @@ async def run_agent_chat(
                 _prep_ref = agent.prepare_tool_ref
                 _prep_tool_name = _prep_ref.get("tool_name", "")
                 _prep_loaded = await _load_pipeline_tool_standalone(
-                    db, _prep_ref, user_id, agent, scope_headers, element_scope=_element_scope,
+                    db,
+                    _prep_ref,
+                    user_id,
+                    agent,
+                    scope_headers,
+                    element_scope=_element_scope,
                     company_automation=company_automation,
                     for_no_one=_for_no_one,
                 )
@@ -2516,9 +2503,7 @@ async def run_agent_chat(
                     if hasattr(_prep_exec, "file_context"):
                         _prep_exec.file_context = file_context
                     _prep_input = (
-                        handover_context.get("source_agent_response", "")
-                        if handover_context
-                        else ""
+                        handover_context.get("source_agent_response", "") if handover_context else ""
                     ) or user_message
                     _skip_prep_args: dict[str, Any] = {}
                     for _td in _prep_defs:
@@ -2581,7 +2566,12 @@ async def run_agent_chat(
                 _fin_ref = agent.finalize_tool_ref
                 _fin_tool_name = _fin_ref.get("tool_name", "")
                 _fin_loaded = await _load_pipeline_tool_standalone(
-                    db, _fin_ref, user_id, agent, scope_headers, element_scope=_element_scope,
+                    db,
+                    _fin_ref,
+                    user_id,
+                    agent,
+                    scope_headers,
+                    element_scope=_element_scope,
                     company_automation=company_automation,
                     for_no_one=_for_no_one,
                 )
@@ -2646,9 +2636,7 @@ async def run_agent_chat(
             try:
                 from app.services.quota import refund_agentic_usage
 
-                await refund_agentic_usage(
-                    safe_uuid(_quota_user_id), db=db, agent_id=agent.id
-                )
+                await refund_agentic_usage(safe_uuid(_quota_user_id), db=db, agent_id=agent.id)
             except Exception:
                 logger.warning(
                     "Failed to refund agentic quota after pipeline refusal",
@@ -2661,9 +2649,7 @@ async def run_agent_chat(
         # anonymous turns are counted too. The count is the platform's for the
         # day, so reversing one this request never recorded (an evaluation
         # entry) would remove another user's execution.
-        if _refund_safe and _execution_is_recorded(
-            meter_quota=meter_quota, evaluation_mode=evaluation_mode
-        ):
+        if _refund_safe and _execution_is_recorded(meter_quota=meter_quota, evaluation_mode=evaluation_mode):
             await refund_agentic_execution(SOURCE_AGENT_CHAT)
 
         # Publish the deterministic execution timeline for the evaluation
@@ -2726,9 +2712,7 @@ async def run_agent_chat(
     # When a model override is provided (evaluation), do not force provider.
     # Let get_llm_for_user resolve the owning provider from the model.
     _effective_provider_override = None if model_id_override else _agent_model.provider
-    _effective_provider_id_override = (
-        None if model_id_override else _agent_model.provider_id
-    )
+    _effective_provider_id_override = None if model_id_override else _agent_model.provider_id
     # An evaluation run measures the models it runs: no call of its
     # chain goes to another model, by failover or by budget downgrade. A model
     # that fails fails its call: the evaluated turn's fails the entry, and a
@@ -2793,8 +2777,7 @@ async def run_agent_chat(
                     )
                 except Exception:
                     logger.warning(
-                        "Failed to refund agentic quota after LLM-resolution "
-                        "failure",
+                        "Failed to refund agentic quota after LLM-resolution failure",
                         exc_info=True,
                     )
             # This ``raise`` leaves run_agent_chat BEFORE the outer try/finally
@@ -2812,8 +2795,7 @@ async def run_agent_chat(
                     _activity_tracked = False
                 except Exception:
                     logger.warning(
-                        "Failed to decrement chat activity counter after "
-                        "LLM-resolution failure",
+                        "Failed to decrement chat activity counter after LLM-resolution failure",
                         exc_info=True,
                     )
             raise
@@ -2825,9 +2807,7 @@ async def run_agent_chat(
     if is_anonymous_user:
         user_record = None
     else:
-        user_result = await db.execute(
-            select(UserModel).where(UserModel.id == uuid.UUID(user_id))
-        )
+        user_result = await db.execute(select(UserModel).where(UserModel.id == uuid.UUID(user_id)))
         user_record = user_result.scalar_one_or_none()
     # Whom the turn talks to, as the prompt presents them: the running user,
     # unless the platform sender writes on an account the user operates.
@@ -2921,9 +2901,7 @@ async def run_agent_chat(
                 track_in_process_run(_run.id, conversation_id=conversation_id)
                 return str(_run.id)
             except Exception as _run_err:
-                logger.warning(
-                    "Failed to create chat handover parent run: %s", format_exception_message(_run_err)
-                )
+                logger.warning("Failed to create chat handover parent run: %s", format_exception_message(_run_err))
                 return None
 
     async def _fail_chat_parent_run(error_text: str) -> None:
@@ -3035,9 +3013,7 @@ async def run_agent_chat(
     # once its pool is spent.
     _turn_refunded = False
 
-    async def _refund_failed_turn(
-        reason: str, exc: BaseException | None = None, *, free: bool = False
-    ) -> None:
+    async def _refund_failed_turn(reason: str, exc: BaseException | None = None, *, free: bool = False) -> None:
         """Credit this failed turn's agentic action back.
 
         Two reasons, two budgets — the split the whole feature turns on:
@@ -3075,13 +3051,9 @@ async def run_agent_chat(
         )
 
         if free or (exc is not None and is_provider_unavailable_error(exc)):
-            await refund_agentic_usage_for_provider_outage(
-                safe_uuid(_quota_user_id), agent.id, db=db, reason=reason
-            )
+            await refund_agentic_usage_for_provider_outage(safe_uuid(_quota_user_id), agent.id, db=db, reason=reason)
             return
-        await refund_agentic_usage_for_failure(
-            safe_uuid(_quota_user_id), agent.id, db=db, reason=reason
-        )
+        await refund_agentic_usage_for_failure(safe_uuid(_quota_user_id), agent.id, db=db, reason=reason)
 
     all_kb_ids = list(dict.fromkeys((agent.knowledge_base_ids or []) + user_kb_ids))
     if session_knowledge_base_ids is not None:
@@ -3217,9 +3189,7 @@ async def run_agent_chat(
         from app.services.builtin_tools import is_tradecraft_writer_agent
         from app.services.persistent_memory import in_autonomous_run_context
 
-        is_agent_level_writer = is_tradecraft_writer_agent(
-            agent.slug, is_builtin=agent.is_builtin
-        )
+        is_agent_level_writer = is_tradecraft_writer_agent(agent.slug, is_builtin=agent.is_builtin)
         is_trusted_run = in_autonomous_run_context()
         # Anonymous -> conversation scope; designated agent-level writer in a
         # trusted run -> AGENT-LEVEL (shared pool, WS5); everyone else identified
@@ -3293,9 +3263,7 @@ async def run_agent_chat(
             user_id=user_id,
             source=agent.slug or agent.name,
             model=resolved_model,
-            input_data=build_trace_input(
-                extra={"agent": agent.name, "user_message": user_message}
-            ),
+            input_data=build_trace_input(extra={"agent": agent.name, "user_message": user_message}),
             agent_id=str(agent.id),
             agent_name=agent.name,
             agent_slug=agent.slug,
@@ -3381,9 +3349,7 @@ async def run_agent_chat(
             short_entries = loaded.get("short_term") or []
             _agent_mem_sizes.update(
                 short_term_entries=len(short_entries),
-                short_term_chars=sum(
-                    len(entry.get("summary") or "") for entry in short_entries
-                ),
+                short_term_chars=sum(len(entry.get("summary") or "") for entry in short_entries),
                 medium_term_chars=len(loaded.get("medium_term") or ""),
             )
             return format_memory_for_prompt(loaded, agent_label=agent.name)
@@ -3481,8 +3447,7 @@ async def run_agent_chat(
             # being lost in warning noise.
             end_span(_mem_span_ctx, error=mem_err)
             logger.error(
-                "Failed to load memory for chat (agent=%s, user=%s) — "
-                "agent will run WITHOUT memory context: %s",
+                "Failed to load memory for chat (agent=%s, user=%s) — agent will run WITHOUT memory context: %s",
                 agent.name,
                 user_id,
                 format_exception_message(mem_err),
@@ -3499,17 +3464,13 @@ async def run_agent_chat(
         )
 
         _var_user = user_id if user_id and not is_anonymous_user else None
-        _user_group_ids = (
-            await _get_groups(db, user_id) if user_id and not is_anonymous_user else []
-        )
+        _user_group_ids = await _get_groups(db, user_id) if user_id and not is_anonymous_user else []
         _variables = await load_variables(db, _var_user, _user_group_ids)
         # Stored text handed back to this turn (a sub-agent's task, a parent's
         # wake-up, the gated calls a reviewer approved) holds secret markers;
         # what a person sent is never restored.
         user_message = (
-            restore_known_secrets(user_message)
-            if restore_user_message
-            else defuse_secret_markers(user_message)
+            restore_known_secrets(user_message) if restore_user_message else defuse_secret_markers(user_message)
         )
         resume_proposals = restore_known_secrets(resume_proposals)
 
@@ -3517,18 +3478,12 @@ async def run_agent_chat(
         # `evaluation_overrides`; a flow's agent node passes `persona_override`
         # directly (per-node, no evaluation semantics attached).
         _has_persona_override = (
-            evaluation_mode
-            and isinstance(evaluation_overrides, dict)
-            and "persona" in evaluation_overrides
+            evaluation_mode and isinstance(evaluation_overrides, dict) and "persona" in evaluation_overrides
         ) or (persona_override is not None and persona_override.strip() != "")
         _override_persona = (
             persona_override
             if persona_override is not None and persona_override.strip() != ""
-            else (
-                evaluation_overrides.get("persona")
-                if isinstance(evaluation_overrides, dict)
-                else None
-            )
+            else (evaluation_overrides.get("persona") if isinstance(evaluation_overrides, dict) else None)
         )
         if _has_persona_override:
             _persona_source = (
@@ -3540,9 +3495,7 @@ async def run_agent_chat(
             # A built-in's organization notes follow its seeded persona (#914).
             from app.services.builtin_customer_layer import persona_with_customer_notes
 
-            _persona_source = (
-                persona_with_customer_notes(agent, agent.persona) or "You are a helpful AI assistant."
-            )
+            _persona_source = persona_with_customer_notes(agent, agent.persona) or "You are a helpful AI assistant."
         _persona = substitute_variables(_persona_source, _variables)
         system_parts = [_persona]
         # The organization summary opens the prompt when the cascade agent >
@@ -3578,11 +3531,10 @@ async def run_agent_chat(
             if not session_output_schema_from_caller:
                 return None
             return caller_schema_transfer_refusal(target, session_output_schema)
+
         # A transfer makes this agent's answer the chat message: an HTML
         # agent answers that chat in the Markdown it renders.
-        _effective_output_format = chat_handover_output_format(
-            _effective_output_format, handover_context
-        )
+        _effective_output_format = chat_handover_output_format(_effective_output_format, handover_context)
 
         # Labelled user-content sections for the large-prompt breakdown
         # warning below (everything unlabelled counts as platform scaffolding).
@@ -3605,14 +3557,10 @@ async def run_agent_chat(
             else None
         )
         _has_guardrails_override = (
-            evaluation_mode
-            and isinstance(evaluation_overrides, dict)
-            and "guardrails" in evaluation_overrides
+            evaluation_mode and isinstance(evaluation_overrides, dict) and "guardrails" in evaluation_overrides
         )
         if _has_guardrails_override:
-            _guardrails_source = (
-                _override_guardrails if isinstance(_override_guardrails, str) else None
-            )
+            _guardrails_source = _override_guardrails if isinstance(_override_guardrails, str) else None
         elif guardrails_override is not None:
             # Direct per-call override (a flow's `capability.guardrails` node).
             # An explicit empty string clears the agent's guardrails for this run.
@@ -3620,10 +3568,7 @@ async def run_agent_chat(
         else:
             _guardrails_source = agent.guardrails
         if _guardrails_source:
-            _guardrails_text = (
-                "\n\nGuardrails:\n"
-                + substitute_variables(_guardrails_source, _variables)
-            )
+            _guardrails_text = "\n\nGuardrails:\n" + substitute_variables(_guardrails_source, _variables)
             system_parts.append(_guardrails_text)
             _prompt_sections.append(("guardrails", _guardrails_text))
 
@@ -3646,8 +3591,7 @@ async def run_agent_chat(
         _call_parts: list[str] = []
         if page_context:
             _call_parts.append(
-                "\nPage context (where the user is in the application):\n"
-                + json.dumps(page_context, default=str)
+                "\nPage context (where the user is in the application):\n" + json.dumps(page_context, default=str)
             )
 
         # ── Presentation Studio ────────────────────────────────
@@ -3664,9 +3608,7 @@ async def run_agent_chat(
         # Present at all, the fragment REPLACES the attached prompts: an
         # evaluation's no-target arm sends it empty to run without them.
         _has_prompt_fragment_override = (
-            evaluation_mode
-            and isinstance(evaluation_overrides, dict)
-            and "prompt_fragment" in evaluation_overrides
+            evaluation_mode and isinstance(evaluation_overrides, dict) and "prompt_fragment" in evaluation_overrides
         )
         _override_prompt_fragment = (
             evaluation_overrides.get("prompt_fragment") if _has_prompt_fragment_override else None
@@ -3687,9 +3629,7 @@ async def run_agent_chat(
             # system prompt that a non-versioned run would.  Variables
             # are runtime/user state (not snapshot artefacts) so they
             # MUST be applied at execute time on the override path too.
-            _override_fragment_text = substitute_variables(
-                _override_prompt_fragment, _variables
-            )
+            _override_fragment_text = substitute_variables(_override_prompt_fragment, _variables)
             system_parts.append(_override_fragment_text)
             _prompt_sections.append(("attached_prompts", _override_fragment_text))
         elif agent.prompt_ids and not _has_prompt_fragment_override:
@@ -3702,22 +3642,14 @@ async def run_agent_chat(
         # follows the same REPLACE semantics as every other session_* override
         # (a flow's capability nodes pass the union of the agent's own skills
         # + wired ones).
-        _effective_skill_ids = (
-            session_skill_ids if session_skill_ids is not None else agent.skill_ids
-        )
+        _effective_skill_ids = session_skill_ids if session_skill_ids is not None else agent.skill_ids
         # An evaluation's control arms: a no-target arm removes skills,
         # a placebo arm stands neutral ones in for them (``SkillSubstitute``),
         # through the same resolution as every real skill.
-        _eval_overrides = (
-            evaluation_overrides
-            if evaluation_mode and isinstance(evaluation_overrides, dict)
-            else {}
-        )
+        _eval_overrides = evaluation_overrides if evaluation_mode and isinstance(evaluation_overrides, dict) else {}
         _removed_skill_ids = {str(sid) for sid in _eval_overrides.get("skill_ids_removed") or ()}
         if _removed_skill_ids and _effective_skill_ids:
-            _effective_skill_ids = [
-                sid for sid in _effective_skill_ids if str(sid) not in _removed_skill_ids
-            ]
+            _effective_skill_ids = [sid for sid in _effective_skill_ids if str(sid) not in _removed_skill_ids]
         _skill_substitutes = _eval_overrides.get("skill_substitutes") or None
         _resolved_skills: list = []
         _skill_access = None
@@ -3731,9 +3663,7 @@ async def run_agent_chat(
         if _effective_skill_ids or _ws_skill_ids:
             _cap_parts: list[str] = []
             if agent.integration_bindings:
-                _cap_parts.append(
-                    f"integrations: {', '.join(agent.integration_bindings.keys())}"
-                )
+                _cap_parts.append(f"integrations: {', '.join(agent.integration_bindings.keys())}")
             if agent.mcp_server_ids:
                 _cap_parts.append(f"{len(agent.mcp_server_ids)} MCP server(s)")
             if agent.custom_tool_ids:
@@ -3750,9 +3680,7 @@ async def run_agent_chat(
                 _cap_parts.append(f"built-in tools: {', '.join(_callable_builtins)}")
             if agent.knowledge_base_ids:
                 _cap_parts.append(f"{len(agent.knowledge_base_ids)} knowledge base(s)")
-            _capabilities = (
-                "; ".join(_cap_parts) if _cap_parts else "general chat capabilities"
-            )
+            _capabilities = "; ".join(_cap_parts) if _cap_parts else "general chat capabilities"
 
             # Catalog in the prompt, bodies through ``load_skill``. Only skills
             # explicitly pinned via ``skill_load_modes`` keep their body inline.
@@ -3770,9 +3698,7 @@ async def run_agent_chat(
                     resolve_agent_skills,
                 )
 
-                access = await build_skill_access_context(
-                    db, agent.user_id, fallback_user_id=user_id
-                )
+                access = await build_skill_access_context(db, agent.user_id, fallback_user_id=user_id)
                 extra_groups: tuple = ()
                 if _ws_skill_ids:
                     extra_groups = ((_ws_skill_ids, _ws_knowledge.person_access),)
@@ -3883,9 +3809,7 @@ async def run_agent_chat(
                         "to 'contribute' or 'help' means contribute to THIS "
                         "topic. Refer to participants by name when relevant and "
                         "ignore prior history that contradicts this thread.\n\n"
-                        + wrap_untrusted(
-                            str(prior_conversation), source=f"{platform} channel thread"
-                        )
+                        + wrap_untrusted(str(prior_conversation), source=f"{platform} channel thread")
                     )
                 else:
                     _call_parts.append(
@@ -4240,10 +4164,7 @@ async def run_agent_chat(
                 _slot: _iid
                 for _slot, _iid in _listed_slots.items()
                 if _listed_origins.get(_slot) != DIRECT_BINDING_ORIGIN
-                and (
-                    allowed_integration_providers is None
-                    or _slot.split("#", 1)[0] in allowed_integration_providers
-                )
+                and (allowed_integration_providers is None or _slot.split("#", 1)[0] in allowed_integration_providers)
                 and is_valid_uuid(_iid)
             }
             if session_integration_ids is None
@@ -4280,8 +4201,7 @@ async def run_agent_chat(
                     )
             if agent.handover_agent_ids and not h_ids:
                 logger.warning(
-                    "All handover agent ids were invalid and will be skipped "
-                    "(agent=%s slug=%s)",
+                    "All handover agent ids were invalid and will be skipped (agent=%s slug=%s)",
                     agent.id,
                     agent.slug,
                 )
@@ -4312,9 +4232,7 @@ async def run_agent_chat(
             if not kb_uuids:
                 return {}
             async with _new_session() as _db:
-                r = await _db.execute(
-                    select(KnowledgeBase).where(KnowledgeBase.id.in_(kb_uuids))
-                )
+                r = await _db.execute(select(KnowledgeBase).where(KnowledgeBase.id.in_(kb_uuids)))
                 return {str(kb.id): kb for kb in r.scalars().all()}
 
         async def _fetch_handover_agents() -> list[Agent]:
@@ -4379,9 +4297,7 @@ async def run_agent_chat(
         )
 
         _agent_writable_kb_ids = set(agent.writable_knowledge_base_ids)
-        _granted_kbs = [
-            kb_map[k] for k in kb_ids if k in _agent_writable_kb_ids and k in kb_map
-        ]
+        _granted_kbs = [kb_map[k] for k in kb_ids if k in _agent_writable_kb_ids and k in kb_map]
         _kb_locks = await content_locked_knowledge_base_ids(db, _granted_kbs)
         writable_kbs: list[tuple[str, str]] = [
             (str(kb.id), kb.name) for kb in _granted_kbs if str(kb.id) not in _kb_locks
@@ -4396,19 +4312,13 @@ async def run_agent_chat(
         # Direct bindings the turn resolved first, then the template bindings
         # resolved above, each as (provider, integration id).
         _listed_bindings: list[tuple[str, str]] = list(_direct_resolved)
-        _listed_bindings.extend(
-            (_slot.split("#", 1)[0], _iid) for _slot, _iid in _template_resolved.items()
-        )
+        _listed_bindings.extend((_slot.split("#", 1)[0], _iid) for _slot, _iid in _template_resolved.items())
         if _listed_bindings:
             # The agent builds its links from the URL listed here: a platform
             # reached on an internal URL is listed on its registered one.
             _internally_reached = await platforms_reached_internally(
                 db,
-                [
-                    integ.id
-                    for integ in integ_map.values()
-                    if integ.auth_type == "platform_managed"
-                ],
+                [integ.id for integ in integ_map.values() if integ.auth_type == "platform_managed"],
             )
             _seen_integrations: set[str] = set()
             for provider, iid in _listed_bindings:
@@ -4416,9 +4326,7 @@ async def run_agent_chat(
                 if integ and iid not in _seen_integrations:
                     _seen_integrations.add(iid)
                     desc_part = f": {integ.description}" if integ.description else ""
-                    public_url = get_integration_public_url(
-                        integ, _internally_reached.get(str(integ.id))
-                    )
+                    public_url = get_integration_public_url(integ, _internally_reached.get(str(integ.id)))
                     # Wrap the URL in angle brackets so:
                     #   1. Markdown renders it as an autolink (clickable).
                     #   2. Any URL content that *did* slip past the validator
@@ -4432,13 +4340,9 @@ async def run_agent_chat(
                     route = PROVIDER_CATALOG.get(provider, {}).get("entity_link_route")
                     if public_url and route:
                         url_part += f" [entity link: <{public_url}{route}>]"
-                    integration_names.append(
-                        f"- {integ.name} ({provider}){url_part}{desc_part}"
-                    )
+                    integration_names.append(f"- {integ.name} ({provider}){url_part}{desc_part}")
             if integration_names:
-                system_parts.append(
-                    "\nConnected integrations:\n" + "\n".join(integration_names)
-                )
+                system_parts.append("\nConnected integrations:\n" + "\n".join(integration_names))
                 # Link policy: the most visible hallucination pattern is
                 # fabricated platform deep links (wrong route segments, invented
                 # entity IDs). Tool results already embed canonical links, so
@@ -4497,15 +4401,11 @@ async def run_agent_chat(
                         )
                     else:
                         writable_tag = ""
-                    kb_names.append(
-                        f"- {kb.name}{writable_tag}"
-                        + (f": {kb.description}" if kb.description else "")
-                    )
+                    kb_names.append(f"- {kb.name}{writable_tag}" + (f": {kb.description}" if kb.description else ""))
             if kb_names:
                 system_parts.append(
                     "\nKnowledge bases (`search_knowledge` for fragments, "
-                    "`get_knowledge_document` for a whole document):\n"
-                    + "\n".join(kb_names)
+                    "`get_knowledge_document` for a whole document):\n" + "\n".join(kb_names)
                 )
                 if writable_kbs:
                     _writable_names = ", ".join(name for _, name in writable_kbs)
@@ -4518,8 +4418,7 @@ async def run_agent_chat(
                     )
                 else:
                     system_parts.append(
-                        "Your knowledge base access is read-only — you cannot write "
-                        "to any knowledge base."
+                        "Your knowledge base access is read-only — you cannot write to any knowledge base."
                     )
 
         _turn_stages.mark("integrations_kb_handover_load")
@@ -4589,10 +4488,7 @@ async def run_agent_chat(
         # (an identified user, a flow allowing delegation, the tool not denied),
         # when both the platform and the agent allow it.
         _self_fanout_allowed = (
-            self_fanout_enabled(agent)
-            and allow_handover
-            and delegation_depth == 0
-            and "delegate" in _offered_types
+            self_fanout_enabled(agent) and allow_handover and delegation_depth == 0 and "delegate" in _offered_types
         )
 
         # Defaults so the background-task tool block below is safe even when the
@@ -4605,9 +4501,7 @@ async def run_agent_chat(
             handover_type_map = agent.handover_types or {}
 
             # Pre-compute which tool types are needed (reused by tool injection below).
-            _h_types = handover_tool_types(
-                handover_agents, handover_type_map, offered=_offered_types
-            )
+            _h_types = handover_tool_types(handover_agents, handover_type_map, offered=_offered_types)
 
             type_instructions = {
                 "consult": "Use `consult_agent` to ask a question and get an answer back (you stay in control).",
@@ -4631,9 +4525,7 @@ async def run_agent_chat(
                     type_instructions,
                     offered=_offered_types,
                 )
-                system_parts.append(
-                    f'- "{ha.name}" (id: {ha.id}{slug_part}){tag} [{type_label}]: {desc} — {instr}'
-                )
+                system_parts.append(f'- "{ha.name}" (id: {ha.id}{slug_part}){tag} [{type_label}]: {desc} — {instr}')
 
             if "consult" in _h_types:
                 system_parts.append(
@@ -4648,9 +4540,7 @@ async def run_agent_chat(
         if _self_fanout_allowed:
             from app.services.builtin_tools import format_self_fanout_prompt
 
-            system_parts.append(
-                format_self_fanout_prompt(has_peers=bool(handover_agents))
-            )
+            system_parts.append(format_self_fanout_prompt(has_peers=bool(handover_agents)))
 
         # ── File attachment context ────────────────────────────────────────
         # When files are attached to the conversation, inject their IDs so
@@ -4660,9 +4550,7 @@ async def run_agent_chat(
         # (the ones the user explicitly attached to THIS message) from earlier
         # conversation files — all remain accessible, but the LLM knows which
         # ones the user is asking about right now.
-        _current_turn_file_ids: set[str] = {
-            ref.file_id for ref in current_turn_files if hasattr(ref, "file_id")
-        }
+        _current_turn_file_ids: set[str] = {ref.file_id for ref in current_turn_files if hasattr(ref, "file_id")}
         if not file_context.is_empty:
             # What is actually inlined for this turn: the current message's
             # attachments plus the files rehydrated on earlier USER messages
@@ -4674,8 +4562,7 @@ async def run_agent_chat(
             # and saved notes are quarantined in this system prompt.
             _files_section = file_context.to_prompt_section(
                 current_turn_file_ids=_current_turn_file_ids or None,
-                inlined_file_ids=_current_turn_file_ids
-                | inlined_user_message_file_ids(history),
+                inlined_file_ids=_current_turn_file_ids | inlined_user_message_file_ids(history),
                 quarantine=True,
             )
             _call_parts.append(_files_section)
@@ -5112,17 +4999,13 @@ async def run_agent_chat(
                 build_kb_store_tool,
             )
 
-            store_result = build_kb_store_tool(
-                db, user_id, writable_kbs, source_type="agent"
-            )
+            store_result = build_kb_store_tool(db, user_id, writable_kbs, source_type="agent")
             if store_result:
                 composite.add_tools(*store_result)
 
             # Revising an existing document (with automatic re-embed) is the same
             # write grant as creating one, so it rides on writable_kbs too.
-            doc_update_result = build_kb_document_update_tool(
-                db, user_id, writable_kbs
-            )
+            doc_update_result = build_kb_document_update_tool(db, user_id, writable_kbs)
             if doc_update_result:
                 composite.add_tools(*doc_update_result)
 
@@ -5137,9 +5020,7 @@ async def run_agent_chat(
                 build_memory_store_tool,
             )
 
-            mem_search_defs, mem_search_exec = build_memory_search_tool(
-                str(agent.id), memory_scope_id or ""
-            )
+            mem_search_defs, mem_search_exec = build_memory_search_tool(str(agent.id), memory_scope_id or "")
             composite.add_tools(mem_search_defs, mem_search_exec)
 
             # Agent-level tradecraft is a cross-user publish: the row is stored
@@ -5152,9 +5033,9 @@ async def run_agent_chat(
             from app.services.builtin_tools import is_tradecraft_writer_agent
             from app.services.persistent_memory import in_tradecraft_run_context
 
-            _allow_tradecraft = is_tradecraft_writer_agent(
-                agent.slug, is_builtin=agent.is_builtin
-            ) and in_tradecraft_run_context()
+            _allow_tradecraft = (
+                is_tradecraft_writer_agent(agent.slug, is_builtin=agent.is_builtin) and in_tradecraft_run_context()
+            )
 
             # ``store_memory`` writes to the durable PostgreSQL store, whose
             # ``user_id`` column has a foreign key to ``users``. For anonymous
@@ -5380,11 +5261,7 @@ async def run_agent_chat(
             from app.services.workspaces import workspace_namespace
 
             _workspace_scope_id = (
-                await db.execute(
-                    select(Conversation.workspace_id).where(
-                        Conversation.id == _scope_conversation_id
-                    )
-                )
+                await db.execute(select(Conversation.workspace_id).where(Conversation.id == _scope_conversation_id))
             ).scalar_one_or_none()
             if _workspace_scope_id is not None and shared_state_namespace is None:
                 # No visibility re-check: filing the conversation already went
@@ -5655,9 +5532,7 @@ async def run_agent_chat(
             db,
             user_id,
             agent,
-            await _turn_trace_tool_ids(
-                db, user_record, agent, agent_builtin_tool_ids, user_group_ids=_user_group_ids
-            ),
+            await _turn_trace_tool_ids(db, user_record, agent, agent_builtin_tool_ids, user_group_ids=_user_group_ids),
         )
 
         # --- FIMI analytics tools (built-in, opt-in) ---
@@ -5769,9 +5644,7 @@ async def run_agent_chat(
                 effective_bindings,
                 refused=_unshared_oauth_bindings,
             )
-            binding_origin_map = {
-                _provider: "session_override" for _provider in effective_bindings
-            }
+            binding_origin_map = {_provider: "session_override" for _provider in effective_bindings}
         if _turn_pins:
             from app.services.integration_tools import pin_bindings
 
@@ -5785,9 +5658,7 @@ async def run_agent_chat(
                 usable=_usable_pins,
             )
             _withheld_integration_bindings = [
-                entry
-                for entry in _withheld_integration_bindings
-                if entry.get("provider") not in _pinned
+                entry for entry in _withheld_integration_bindings if entry.get("provider") not in _pinned
             ]
         if allowed_integration_providers is not None:
             # Narrowed on purpose, so nothing to report as withheld either.
@@ -5802,9 +5673,7 @@ async def run_agent_chat(
         if _withheld_integration_bindings and unavailable_integrations_out is not None:
             from app.services.integration_credentials import unavailable_integrations_notice
 
-            unavailable_integrations_out.extend(
-                unavailable_integrations_notice(_withheld_integration_bindings)
-            )
+            unavailable_integrations_out.extend(unavailable_integrations_notice(_withheld_integration_bindings))
         if _withheld_integration_bindings:
             from app.services.integration_credentials import unavailable_integration_reasons
 
@@ -5833,9 +5702,7 @@ async def run_agent_chat(
             if _prebuilt_refusal is not None:
                 # Never a credential this turn's person may not use: the turn
                 # builds its own tools from its own resolution instead.
-                logger.error(
-                    "Prebuilt integration tools refused for agent %s: %s", agent.id, _prebuilt_refusal
-                )
+                logger.error("Prebuilt integration tools refused for agent %s: %s", agent.id, _prebuilt_refusal)
                 prebuilt_integration_tools = None
         if prebuilt_integration_tools is not None:
             integ_defs, integ_exec = prebuilt_integration_tools[0], prebuilt_integration_tools[1]
@@ -5864,25 +5731,25 @@ async def run_agent_chat(
             from app.services.integration_tools import ATTACK_SOURCES_CONTEXT_KEY, PLATFORM_NAMES_CONTEXT_KEY
 
             _integration_build_context: dict = {
-                    "source": "agent_chat",
-                    "agent": agent.name,
-                    # A2A delegation records WHO delegated at submission time
-                    # (FR-042), so the id has to travel with the name.
-                    "agent_id": str(agent.id),
-                    "user_id": user_id,
-                    "conversation_id": conversation_id,
-                    "binding_origin_map": binding_origin_map,
-                    "scope_headers": scope_headers,
-                    # The run's enforced Scope(s) is a hard boundary on the
-                    # providers that enforce one.
-                    "element_scope": _element_scope,
-                    # Resolved bindings: a template-bound provider marked
-                    # read-only narrows the integration resolved for it.
-                    READ_ONLY_CONTEXT_KEY: read_only_integration_ids(agent, effective_bindings),
-                    SIGNATURE_CONTEXT_KEY: getattr(agent, "integration_signatures", None),
-                    LIVE_WRITES_CONTEXT_KEY: live_writes_overrides(agent, effective_bindings),
-                    PLATFORM_NAMES_CONTEXT_KEY: _platform_names,
-                    ATTACK_SOURCES_CONTEXT_KEY: _attack_sources,
+                "source": "agent_chat",
+                "agent": agent.name,
+                # A2A delegation records WHO delegated at submission time
+                # (FR-042), so the id has to travel with the name.
+                "agent_id": str(agent.id),
+                "user_id": user_id,
+                "conversation_id": conversation_id,
+                "binding_origin_map": binding_origin_map,
+                "scope_headers": scope_headers,
+                # The run's enforced Scope(s) is a hard boundary on the
+                # providers that enforce one.
+                "element_scope": _element_scope,
+                # Resolved bindings: a template-bound provider marked
+                # read-only narrows the integration resolved for it.
+                READ_ONLY_CONTEXT_KEY: read_only_integration_ids(agent, effective_bindings),
+                SIGNATURE_CONTEXT_KEY: getattr(agent, "integration_signatures", None),
+                LIVE_WRITES_CONTEXT_KEY: live_writes_overrides(agent, effective_bindings),
+                PLATFORM_NAMES_CONTEXT_KEY: _platform_names,
+                ATTACK_SOURCES_CONTEXT_KEY: _attack_sources,
             }
             from app.services.integration_tools import BindingBasis, ToolBindings
 
@@ -5963,17 +5830,11 @@ async def run_agent_chat(
         # --- Missing integration warning (inject into system prompt) ---
         if agent.integration_template_bindings:
             _resolved_providers = set(effective_bindings.keys())
-            _missing_providers = [
-                p
-                for p in agent.integration_template_bindings
-                if p not in _resolved_providers
-            ]
+            _missing_providers = [p for p in agent.integration_template_bindings if p not in _resolved_providers]
             if _missing_providers:
                 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
-                _missing_names = [
-                    PROVIDER_CATALOG.get(p, {}).get("name", p) for p in _missing_providers
-                ]
+                _missing_names = [PROVIDER_CATALOG.get(p, {}).get("name", p) for p in _missing_providers]
                 _names_str = ", ".join(_missing_names)
                 # ``system_prompt`` was already joined above — insert the
                 # warning before the safety anchor (UNTRUSTED_CONTENT_POLICY,
@@ -6023,11 +5884,7 @@ async def run_agent_chat(
 
         mcp_manager = await load_custom_and_mcp_tools(
             db,
-            custom_tool_ids=(
-                all_custom_tool_ids
-                if not security_option("disable_custom_tools")
-                else []
-            ),
+            custom_tool_ids=(all_custom_tool_ids if not security_option("disable_custom_tools") else []),
             mcp_ids=all_mcp_ids,
             composite=composite,
             variables=_variables,
@@ -6127,10 +5984,7 @@ async def run_agent_chat(
 
         _owned_consult = (
             _consult_owned(agent_builtin_tool_ids, user_id)
-            if "consult" in _offered_types
-            and allow_handover
-            and not is_anonymous_user
-            and delegation_depth == 0
+            if "consult" in _offered_types and allow_handover and not is_anonymous_user and delegation_depth == 0
             else None
         )
 
@@ -6145,9 +5999,7 @@ async def run_agent_chat(
 
             # Display names for friendly cycle-error chains (ancestor ids not in
             # this map fall back to raw ids).
-            _handover_names: dict[str, str] = {
-                str(ha.id): ha.name for ha in handover_agents
-            }
+            _handover_names: dict[str, str] = {str(ha.id): ha.name for ha in handover_agents}
             _handover_names[str(agent.id)] = agent.name
 
             # Determine which tool types are needed from the configured handover types.
@@ -6166,9 +6018,7 @@ async def run_agent_chat(
                 # agent setup. Without a cap, one turn can burst-consume many
                 # pooled connections at once. Reuses the same
                 # per-run fan-out limit as spawn_background_task.
-                _consult_sem = asyncio.Semaphore(
-                    max(1, _app_settings.max_concurrent_sub_agent_tasks_per_run)
-                )
+                _consult_sem = asyncio.Semaphore(max(1, _app_settings.max_concurrent_sub_agent_tasks_per_run))
                 # Consecutive failed consults per peer in this turn:
                 # a parent re-asking a failing peer is logged and traced.
                 from app.services.consult_watchdog import (
@@ -6214,11 +6064,11 @@ async def run_agent_chat(
                 async def _consult_agent(agent_id: str, question: str, output_schema: object = None) -> str:
                     """Ask another agent a question and get its answer back.
 
-                Uses an isolated DB session so multiple parallel consult
-                calls don't interfere with each other or the parent session.
-                Bounded by a per-run semaphore so a burst of parallel
-                consults cannot monopolise the connection pool.
-                """
+                    Uses an isolated DB session so multiple parallel consult
+                    calls don't interfere with each other or the parent session.
+                    Bounded by a per-run semaphore so a burst of parallel
+                    consults cannot monopolise the connection pool.
+                    """
                     if not question or not question.strip():
                         return (
                             "Consultation failed: missing required question. "
@@ -6316,22 +6166,16 @@ async def run_agent_chat(
                                 # owner/run-as user_id, so keying on anonymity alone
                                 # would mark this consult child private and hide it
                                 # from shared run/status views.
-                                _consult_company_managed = (
-                                    await resolve_child_run_is_company_managed(
-                                        consult_db,
-                                        _consult_parent,
-                                        fallback=is_anonymous_user,
-                                    )
+                                _consult_company_managed = await resolve_child_run_is_company_managed(
+                                    consult_db,
+                                    _consult_parent,
+                                    fallback=is_anonymous_user,
                                 )
 
                                 _child = AssignmentRun(
                                     assignment_id=None,
                                     agent_id=target.id,
-                                    user_id=(
-                                        uuid.UUID(user_id)
-                                        if not is_anonymous_user
-                                        else None
-                                    ),
+                                    user_id=(uuid.UUID(user_id) if not is_anonymous_user else None),
                                     is_company_managed=_consult_company_managed,
                                     parent_run_id=uuid.UUID(_consult_parent),
                                     trigger_payload={
@@ -6428,81 +6272,77 @@ async def run_agent_chat(
                         try:
                             consulted_text, _ = await run_watched(
                                 _run_helper_turn(
-                                consult_db,
-                                user_id,
-                                target,
-                                [],
-                                question,
-                                allow_handover=_nested_handover,
-                                allowed_handover_types=_nested_types,
-                                for_no_one=_hands_down_no_one,
-                                session_output_schema=_call_schema,
-                                session_output_schema_from_caller=True,
-                                max_iterations_override=(
-                                    PARENT_CONSULT_MAX_ITERATIONS if _asks_parent else None
-                                ),
-                                delegation_depth=delegation_depth + 1,
-                                handover_context={
-                                    "type": "consult",
-                                    "source_agent": f'"{agent.name}" (id: {agent.id})',
-                                    "original_question": question,
-                                    # Chain inheritance: the consulted agent's
-                                    # own handovers cannot loop back to an
-                                    # ancestor.
-                                    "visited_agents": _visited_agents,
-                                    # ... nor reach past a boundary of this run.
-                                    "element_scope": _element_scope,
-                                },
-                                parent_run_id=_consult_run_id,
-                                messages_out=_consult_msgs,
-                                loop_outcome_out=_consult_outcome,
-                                degraded_out=_eval_degraded,
-                                on_event=_consult_on_event,
-                                # The consulted agent holds no thread of its
-                                # own, so an investigation it starts would be
-                                # created unattached — and an unattached run
-                                # has no workspace to file its report into.
-                                investigations_conversation_id=_consult_conversation_id,
-                                # Nor a conversation to read its workspace
-                                # from: it works in the parent's,
-                                # for the same person.
-                                session_workspace_id=(
-                                    _ws_knowledge.workspace_id
-                                    if _ws_knowledge is not None
-                                    else None
-                                ),
-                                # The SAME list the parent turn was given, so
-                                # a run started by a consulted agent attaches
-                                # its block to the assistant message the user
-                                # actually sees. This is the guarantee that
-                                # does not depend on a model: the consulting
-                                # agent is free to rewrite the report — and on
-                                # the first real run it did, dropping all 16
-                                # citations — but the record of what was
-                                # queried stays attached either way.
-                                investigations_out=investigations_out,
-                                scope_headers=scope_headers,
-                                file_context=file_context,
-                                # Parent request already metered — do not
-                                # double-count the nested consult (OBS-3).
-                                meter_quota=False,
-                                evaluation_chain=_evaluation_chain,
-                                # The consulted turn follows the evaluation's
-                                # prompt guard setting.
-                                evaluation_prompt_guards=evaluation_prompt_guards,
-                                # And its tool approval setting, its held calls
-                                # marking the evaluated entry. The list
-                                # is shared on purpose: the entry names every
-                                # tool held while its answer was made, whoever
-                                # held it. Chat passes neither: the peer's held
-                                # calls stay its own.
-                                evaluation_tool_approval=evaluation_tool_approval,
-                                approvals_out=approvals_out if _evaluation_chain else None,
-                                # Advisory contract: a specialist consulted during
-                                # an autonomous run may never write to OpenAEV — the
-                                # orchestrator is the single author of the path.
-                                restrict_openaev_writes=_consult_restricts_openaev,
-                                unavailable_integrations_out=unavailable_integrations_out,
+                                    consult_db,
+                                    user_id,
+                                    target,
+                                    [],
+                                    question,
+                                    allow_handover=_nested_handover,
+                                    allowed_handover_types=_nested_types,
+                                    for_no_one=_hands_down_no_one,
+                                    session_output_schema=_call_schema,
+                                    session_output_schema_from_caller=True,
+                                    max_iterations_override=(PARENT_CONSULT_MAX_ITERATIONS if _asks_parent else None),
+                                    delegation_depth=delegation_depth + 1,
+                                    handover_context={
+                                        "type": "consult",
+                                        "source_agent": f'"{agent.name}" (id: {agent.id})',
+                                        "original_question": question,
+                                        # Chain inheritance: the consulted agent's
+                                        # own handovers cannot loop back to an
+                                        # ancestor.
+                                        "visited_agents": _visited_agents,
+                                        # ... nor reach past a boundary of this run.
+                                        "element_scope": _element_scope,
+                                    },
+                                    parent_run_id=_consult_run_id,
+                                    messages_out=_consult_msgs,
+                                    loop_outcome_out=_consult_outcome,
+                                    degraded_out=_eval_degraded,
+                                    on_event=_consult_on_event,
+                                    # The consulted agent holds no thread of its
+                                    # own, so an investigation it starts would be
+                                    # created unattached — and an unattached run
+                                    # has no workspace to file its report into.
+                                    investigations_conversation_id=_consult_conversation_id,
+                                    # Nor a conversation to read its workspace
+                                    # from: it works in the parent's,
+                                    # for the same person.
+                                    session_workspace_id=(
+                                        _ws_knowledge.workspace_id if _ws_knowledge is not None else None
+                                    ),
+                                    # The SAME list the parent turn was given, so
+                                    # a run started by a consulted agent attaches
+                                    # its block to the assistant message the user
+                                    # actually sees. This is the guarantee that
+                                    # does not depend on a model: the consulting
+                                    # agent is free to rewrite the report — and on
+                                    # the first real run it did, dropping all 16
+                                    # citations — but the record of what was
+                                    # queried stays attached either way.
+                                    investigations_out=investigations_out,
+                                    scope_headers=scope_headers,
+                                    file_context=file_context,
+                                    # Parent request already metered — do not
+                                    # double-count the nested consult (OBS-3).
+                                    meter_quota=False,
+                                    evaluation_chain=_evaluation_chain,
+                                    # The consulted turn follows the evaluation's
+                                    # prompt guard setting.
+                                    evaluation_prompt_guards=evaluation_prompt_guards,
+                                    # And its tool approval setting, its held calls
+                                    # marking the evaluated entry. The list
+                                    # is shared on purpose: the entry names every
+                                    # tool held while its answer was made, whoever
+                                    # held it. Chat passes neither: the peer's held
+                                    # calls stay its own.
+                                    evaluation_tool_approval=evaluation_tool_approval,
+                                    approvals_out=approvals_out if _evaluation_chain else None,
+                                    # Advisory contract: a specialist consulted during
+                                    # an autonomous run may never write to OpenAEV — the
+                                    # orchestrator is the single author of the path.
+                                    restrict_openaev_writes=_consult_restricts_openaev,
+                                    unavailable_integrations_out=unavailable_integrations_out,
                                 ),
                                 _watchdog,
                                 child_run_id=_consult_run_id,
@@ -6514,9 +6354,7 @@ async def run_agent_chat(
                                 budget_check=consult_budget_cut_reason,
                             )
                             _consult_retries.succeeded(str(target.id))
-                            elapsed = int(
-                                (datetime.now(UTC) - start_ts).total_seconds() * 1000
-                            )
+                            elapsed = int((datetime.now(UTC) - start_ts).total_seconds() * 1000)
 
                             if _consult_run_id:
                                 try:
@@ -6526,11 +6364,7 @@ async def run_agent_chat(
                                         consult_db,
                                         _consult_run_id,
                                         "completed",
-                                        result_summary=(
-                                            consulted_text[:10_000]
-                                            if consulted_text
-                                            else None
-                                        ),
+                                        result_summary=(consulted_text[:10_000] if consulted_text else None),
                                         messages=_consult_msgs,
                                     )
                                 except Exception as _ur_err:
@@ -6549,11 +6383,7 @@ async def run_agent_chat(
                                     target_agent_id=str(target.id),
                                     description=question[:TRUNCATE_QUESTION],
                                     status="completed",
-                                    result=(
-                                        consulted_text[:TRUNCATE_RESULT]
-                                        if consulted_text
-                                        else None
-                                    ),
+                                    result=(consulted_text[:TRUNCATE_RESULT] if consulted_text else None),
                                     conversation_id=_consult_conversation_id,
                                     duration_ms=elapsed,
                                     metadata={
@@ -6646,10 +6476,7 @@ async def run_agent_chat(
                                     "openaev-payload-creator) and wire the returned "
                                     "injector_contract_id into an authored step."
                                 )
-                            elif (
-                                advisory_consult_specialists
-                                and len(_return_text) > ADVISORY_CONSULT_RETURN_CAP
-                            ):
+                            elif advisory_consult_specialists and len(_return_text) > ADVISORY_CONSULT_RETURN_CAP:
                                 _return_text = (
                                     _return_text[:ADVISORY_CONSULT_RETURN_CAP]
                                     + "\n\n[advisory consult truncated - full "
@@ -6674,9 +6501,7 @@ async def run_agent_chat(
                                 format_exception_message(e),
                                 exc_info=not isinstance(e, ConsultStalledError),
                             )
-                            elapsed = int(
-                                (datetime.now(UTC) - start_ts).total_seconds() * 1000
-                            )
+                            elapsed = int((datetime.now(UTC) - start_ts).total_seconds() * 1000)
                             if isinstance(e, ConsultStalledError):
                                 # The stopped turn may have left its session
                                 # inside a transaction.
@@ -6868,10 +6693,7 @@ async def run_agent_chat(
                 if not text:
                     return "Ask a specific question, or answer with what you have."
                 ask_caller_out["question"] = text[:TRUNCATE_QUESTION]
-                return (
-                    "Recorded. Say nothing further — the caller sees this "
-                    "question and nothing else you write now."
-                )
+                return "Recorded. Say nothing further — the caller sees this question and nothing else you write now."
 
             ask_exec.register("ask_the_caller", _ask_the_caller)
             composite.add_tools(
@@ -6920,18 +6742,14 @@ async def run_agent_chat(
         from app.services.builtin_tools import owned_target_resolver
 
         _owned_resolver = (
-            owned_target_resolver(agent_builtin_tool_ids, user_id)
-            if "delegate" in _offered_types
-            else None
+            owned_target_resolver(agent_builtin_tool_ids, user_id) if "delegate" in _offered_types else None
         )
         if (
             (handover_agents or _self_fanout_allowed or _owned_resolver)
             and allow_handover
             and _delegation_user_id is not None
         ):
-            _needs_bg = (
-                _self_fanout_allowed or "delegate" in _h_types or _owned_resolver is not None
-            )
+            _needs_bg = _self_fanout_allowed or "delegate" in _h_types or _owned_resolver is not None
 
             if _needs_bg:
                 from app.services.builtin_tools import build_sub_agent_tools
@@ -6952,9 +6770,7 @@ async def run_agent_chat(
                     conversation_id,
                     parent_run_id=parent_run_id,
                     delegation_depth=delegation_depth,
-                    parent_run_id_resolver=(
-                        _ensure_chat_parent_run if not parent_run_id else None
-                    ),
+                    parent_run_id_resolver=(_ensure_chat_parent_run if not parent_run_id else None),
                     session_vars=_session_vars,
                     session_persist=_persist_session_vars,
                     scope_headers=scope_headers,
@@ -7167,11 +6983,7 @@ async def run_agent_chat(
         # identity claim in the message, inject a one-shot system
         # reminder right before the LLM processes the message.  This
         # makes the anti-impersonation policy "top of mind" for the LLM.
-        if (
-            interlocutor_record
-            and injection_scan.flagged
-            and "identity_override" in injection_scan.reasons
-        ):
+        if interlocutor_record and injection_scan.flagged and "identity_override" in injection_scan.reasons:
             logger.warning(
                 "Identity override attempt detected (agent=%s, authenticated_user=%s)",
                 agent.name,
@@ -7228,9 +7040,7 @@ async def run_agent_chat(
         if not restrict_openaev_writes:
             from app.services.builtin_tools import is_openaev_arsenal_advisory_agent
 
-            if is_openaev_arsenal_advisory_agent(
-                agent.slug, is_builtin=agent.is_builtin
-            ):
+            if is_openaev_arsenal_advisory_agent(agent.slug, is_builtin=agent.is_builtin):
                 restrict_openaev_writes = True
 
         from app.services.builtin_tools import is_openaev_orchestrator_agent
@@ -7375,18 +7185,11 @@ async def run_agent_chat(
                 if failure is not None:
                     desc = f"LLM call #{_eval_llm_call_count} — failed ({failure})"
                 elif _eval_tool_names and not _eval_used_tools:
-                    desc = (
-                        f"LLM call #{_eval_llm_call_count} — agent decided to respond "
-                        "directly without using tools"
-                    )
+                    desc = f"LLM call #{_eval_llm_call_count} — agent decided to respond directly without using tools"
                 elif _eval_used_tools:
-                    desc = (
-                        f"LLM call #{_eval_llm_call_count} — final response after tool usage"
-                    )
+                    desc = f"LLM call #{_eval_llm_call_count} — final response after tool usage"
                 else:
-                    desc = (
-                        f"LLM call #{_eval_llm_call_count} — direct response (no tools available)"
-                    )
+                    desc = f"LLM call #{_eval_llm_call_count} — direct response (no tools available)"
                 _eval_traces.append(
                     {
                         "type": "llm",
@@ -7396,11 +7199,13 @@ async def run_agent_chat(
                         **({"error_type": failure} if failure is not None else {}),
                         "model": llm_payload.get("model") or (response.model if response else resolved_model),
                         "stop_reason": llm_payload.get("stop_reason") or (response.stop_reason if response else None),
-                        "usage": llm_payload.get("usage") or (response.usage if response and isinstance(response.usage, dict) else {}),
+                        "usage": llm_payload.get("usage")
+                        or (response.usage if response and isinstance(response.usage, dict) else {}),
                         "system_prompt": llm_payload.get("system_prompt"),
                         "user_prompt": llm_payload.get("user_prompt"),
                         # The friendly text of a failed exit is not what the model said.
-                        "raw_response": llm_payload.get("raw_response") or ("" if failure is not None else result or ""),
+                        "raw_response": llm_payload.get("raw_response")
+                        or ("" if failure is not None else result or ""),
                         "iteration": llm_payload.get("iteration"),
                     }
                 )
@@ -7442,9 +7247,7 @@ async def run_agent_chat(
                     # ``perf_counter`` instant the engine turns into the time
                     # to first token. A transferred answer is the target's,
                     # written by a turn this one does not time.
-                    "answer_started_at": None
-                    if transfer_result.get("agent_id")
-                    else _eval_answer_started_at,
+                    "answer_started_at": None if transfer_result.get("agent_id") else _eval_answer_started_at,
                     "tool_names": _eval_tool_names,
                     # The list itself, not a copy: a transfer publishes before
                     # its target runs, and the target's states, which the
@@ -7614,11 +7417,7 @@ async def run_agent_chat(
                 # tool step, so the pause is not recorded twice.
                 _eval_wait_start = None
                 _phase = event.get("phase")
-                _phase_prefix = (
-                    f"Pipeline {_phase.upper()} - "
-                    if isinstance(_phase, str) and _phase
-                    else ""
-                )
+                _phase_prefix = f"Pipeline {_phase.upper()} - " if isinstance(_phase, str) and _phase else ""
                 # The loop sends each tool's own time. The batch's one
                 # ``tool_start`` times only an event that carries none; for a
                 # batch it gives the first done the batch's time, the rest 0.
@@ -7672,9 +7471,7 @@ async def run_agent_chat(
                 # than leave the abandoned promise recorded as the final answer.
                 # Applies only to a step closed before the guard by other means:
                 # ``streaming`` records nothing.
-                _relabel_retracted_llm_span(
-                    _eval_traces, _eval_llm_call_count, event.get("reason")
-                )
+                _relabel_retracted_llm_span(_eval_traces, _eval_llm_call_count, event.get("reason"))
             elif status in ("composing", "wind_down") and _eval_llm_start is not None:
                 t_end = time.perf_counter()
                 llm_payload = _consume_llm_payload()
@@ -7686,17 +7483,11 @@ async def run_agent_chat(
                 # labeller can never drift from the truncation latches.
                 _composing_reason = event.get("reason")
                 if _composing_reason in CONTINUATION_COMPOSING_REASONS:
-                    _composing_desc = (
-                        f"LLM call #{_eval_llm_call_count} — "
-                        + _CONTINUATION_COMPOSING_DESCRIPTIONS.get(
-                            _composing_reason, _GENERIC_CONTINUATION_DESCRIPTION
-                        )
+                    _composing_desc = f"LLM call #{_eval_llm_call_count} — " + _CONTINUATION_COMPOSING_DESCRIPTIONS.get(
+                        _composing_reason, _GENERIC_CONTINUATION_DESCRIPTION
                     )
                 else:
-                    _composing_desc = (
-                        f"LLM call #{_eval_llm_call_count} — composing "
-                        "final answer (tools stripped)"
-                    )
+                    _composing_desc = f"LLM call #{_eval_llm_call_count} — composing final answer (tools stripped)"
                 _eval_traces.append(
                     {
                         "type": "llm",
@@ -7730,9 +7521,7 @@ async def run_agent_chat(
             if on_event:
                 await on_event(event)
 
-        _effective_on_event = (
-            _on_event_with_eval if evaluation_mode and eval_result_out is not None else on_event
-        )
+        _effective_on_event = _on_event_with_eval if evaluation_mode and eval_result_out is not None else on_event
 
         if _activity_tracked:
             _inner_on_event = _effective_on_event
@@ -7793,9 +7582,7 @@ async def run_agent_chat(
             async def _collect_agent_base_urls() -> list[str]:
                 return await resolve_binding_base_urls(effective_bindings)
 
-            _resolve_seg_base_urls = make_lazy_base_url_resolver(
-                _collect_agent_base_urls
-            )
+            _resolve_seg_base_urls = make_lazy_base_url_resolver(_collect_agent_base_urls)
 
             async def _on_event_with_segment_finalize(event: dict) -> None:
                 if (
@@ -7871,13 +7658,19 @@ async def run_agent_chat(
         )
 
         _turn_stages.mark("tool_assembly_and_guards")
+
         # ── Pipeline tool helper ──────────────────────────────────────
         # Thin wrapper around the module-level standalone function.
         async def _load_pipeline_tool(
             tool_ref: dict,
         ) -> tuple[list[ToolDefinition], object] | None:
             return await _load_pipeline_tool_standalone(
-                db, tool_ref, user_id, agent, scope_headers, element_scope=_element_scope,
+                db,
+                tool_ref,
+                user_id,
+                agent,
+                scope_headers,
+                element_scope=_element_scope,
                 company_automation=company_automation,
             )
 
@@ -7896,16 +7689,12 @@ async def run_agent_chat(
                     _prep_defs, _prep_exec = _prep_loaded
                     if hasattr(_prep_exec, "file_context"):
                         _prep_exec.file_context = file_context
-                    logger.info(
-                        "Pipeline PREPARE: invoking tool '%s'", _prep_tool_name
-                    )
+                    logger.info("Pipeline PREPARE: invoking tool '%s'", _prep_tool_name)
                     # Build arguments: pass the source agent response
                     # (handover) or the user message (direct chat) to the
                     # prepare tool, resolved into its first parameter.
                     _prep_input = (
-                        handover_context.get("source_agent_response", "")
-                        if handover_context
-                        else ""
+                        handover_context.get("source_agent_response", "") if handover_context else ""
                     ) or user_message
                     _prep_args: dict = {}
                     if _prep_input:
@@ -7947,9 +7736,7 @@ async def run_agent_chat(
                     )
                     _pipeline_step_failed("prepare", agent.prepare_tool_ref)
             except Exception as _prep_err:
-                logger.warning(
-                    "Pipeline PREPARE failed: %s", format_exception_message(_prep_err), exc_info=True
-                )
+                logger.warning("Pipeline PREPARE failed: %s", format_exception_message(_prep_err), exc_info=True)
                 _pipeline_step_failed("prepare", agent.prepare_tool_ref)
 
         # Replace the user message with the prepare output
@@ -7958,7 +7745,6 @@ async def run_agent_chat(
                 if _msg.role == "user":
                     _msg.content = _prepare_output
                     break
-
 
         # Always run the agentic loop (even with just KB tools)
         try:
@@ -7975,9 +7761,7 @@ async def run_agent_chat(
 
             _ga_result = await db.execute(select(GeneralAssistantConfig).limit(1))
             _ga_cfg = _ga_result.scalar_one_or_none()
-            platform_max_iterations = (
-                _ga_cfg.max_iterations if _ga_cfg else DEFAULT_MAX_ITERATIONS
-            )
+            platform_max_iterations = _ga_cfg.max_iterations if _ga_cfg else DEFAULT_MAX_ITERATIONS
             # The agent's home fleet: its run defaults sit between the
             # agent and the platform, and its id goes on the trace. An agent
             # in no fleet reads NO_FLEET and resolves exactly as before.
@@ -8013,21 +7797,15 @@ async def run_agent_chat(
             from app.services.wait_settings import resolve_run_wait_policy
 
             _wait_policy = await resolve_run_wait_policy(db, agent=agent)
-            _wait_condition = make_task_condition(
-                user_id, conversation_id=conversation_id, agent_id=str(agent.id)
-            )
+            _wait_condition = make_task_condition(user_id, conversation_id=conversation_id, agent_id=str(agent.id))
             _has_max_iterations_override = (
-                evaluation_mode
-                and isinstance(evaluation_overrides, dict)
-                and "max_iterations" in evaluation_overrides
+                evaluation_mode and isinstance(evaluation_overrides, dict) and "max_iterations" in evaluation_overrides
             )
             if _has_max_iterations_override:
                 # A replayed snapshot supplies the value under test, and the
                 # turn gets the floor a chat turn with that value would.
                 effective_max_iterations = chat_loop_max_iterations(
-                    configured_max_iterations(
-                        agent.max_iterations, platform_max_iterations, evaluation_overrides
-                    )
+                    configured_max_iterations(agent.max_iterations, platform_max_iterations, evaluation_overrides)
                 )
             elif max_iterations_override is not None:
                 # Explicit caller pin (background sub-agent tasks spawned from
@@ -8036,13 +7814,9 @@ async def run_agent_chat(
                 # Clamped into [1, MAX_ITERATIONS_CEILING] like every other
                 # max_iterations write/resolve path, so a future caller can't
                 # bypass the platform safety ceiling with a huge value.
-                effective_max_iterations = clamp_max_iterations(
-                    int(max_iterations_override)
-                )
+                effective_max_iterations = clamp_max_iterations(int(max_iterations_override))
             else:
-                _configured = configured_max_iterations(
-                    _member_max_iterations, platform_max_iterations
-                )
+                _configured = configured_max_iterations(_member_max_iterations, platform_max_iterations)
                 # Chat turns, chat-spawned specialists (override is None) and
                 # evaluated agents get the iteration floor so a 5-iteration
                 # agent is not stripped of tools after 3 rounds: an
@@ -8059,10 +7833,7 @@ async def run_agent_chat(
             # evaluated agent delegates runs on its cap, as the evaluated turn.
             _iteration_reach = (
                 iteration_reach(effective_max_iterations)
-                if meter_quota
-                and not _evaluation_chain
-                and max_iterations_override is None
-                and not is_anonymous_user
+                if meter_quota and not _evaluation_chain and max_iterations_override is None and not is_anonymous_user
                 else effective_max_iterations
             )
             # Resolve reasoning effort: evaluation override (snapshot replay)
@@ -8078,15 +7849,10 @@ async def run_agent_chat(
                 and "reasoning_effort" in evaluation_overrides
             )
             _override_reasoning_effort = (
-                evaluation_overrides.get("reasoning_effort")
-                if _has_reasoning_effort_override
-                else None
+                evaluation_overrides.get("reasoning_effort") if _has_reasoning_effort_override else None
             )
             if _has_reasoning_effort_override:
-                if (
-                    isinstance(_override_reasoning_effort, str)
-                    and _override_reasoning_effort.strip()
-                ):
+                if isinstance(_override_reasoning_effort, str) and _override_reasoning_effort.strip():
                     effective_reasoning_effort = _override_reasoning_effort
                 else:
                     from app.api.v1.platform_settings_helpers import get_platform_settings
@@ -8143,9 +7909,7 @@ async def run_agent_chat(
             from app.services.hitl_whitelist import gate_off_outcome, resolve_approve_tool_calls
 
             _chat_gate_on = (
-                hitl_off_outcome is None
-                and not _skips_tool_approval
-                and await resolve_approve_tool_calls(db, agent)
+                hitl_off_outcome is None and not _skips_tool_approval and await resolve_approve_tool_calls(db, agent)
             )
             try:
                 from app.services.hitl_whitelist import build_approval_gate
@@ -8178,10 +7942,7 @@ async def run_agent_chat(
                 # somebody watching, which is false for the embed, and the spec
                 # promises the GA fails closed. Divergent on purpose —
                 # do not unify these three by copying one into the others.
-                logger.exception(
-                    "Could not install the approval gate for this chat; "
-                    "tool calls will not pause"
-                )
+                logger.exception("Could not install the approval gate for this chat; tool calls will not pause")
             # The home fleet's gates at its autonomy level pause their tool
             # calls here too, not only in assignment runs (#10140): a chat, a
             # channel thread, a consult, a sub-agent or a work-item turn of a
@@ -8225,9 +7986,7 @@ async def run_agent_chat(
                 ),
             )
 
-            async def _grant_chat_standing_approval(
-                proposal: dict, decision: dict | None
-            ) -> None:
+            async def _grant_chat_standing_approval(proposal: dict, decision: dict | None) -> None:
                 """Persist the preference behind a chat's "Yes, always".
 
                 The reviewer is told, before they confirm, that this also covers
@@ -8304,11 +8063,7 @@ async def run_agent_chat(
                         for _cid, _d in resume_decisions.items()
                     }
                 await _apply_approval_decisions(
-                    executor=(
-                        ScopedToolExecutor(composite, effective_tools)
-                        if effective_tools
-                        else None
-                    ),
+                    executor=(ScopedToolExecutor(composite, effective_tools) if effective_tools else None),
                     messages=messages,
                     proposals=resume_proposals,
                     decisions=_resume_verdicts,
@@ -8333,9 +8088,7 @@ async def run_agent_chat(
                         and event.get("status") == "segment_complete"
                         and str(event.get("content") or "").strip()
                     ):
-                        _delivered_segment_texts.append(
-                            str(event.get("content") or "")
-                        )
+                        _delivered_segment_texts.append(str(event.get("content") or ""))
                     await _rescue_inner_on_event(event)
 
                 _effective_on_event = _on_event_with_segment_tracking
@@ -8390,11 +8143,7 @@ async def run_agent_chat(
                 # ran unasked and what a human decided.
                 approval_outcomes=_chat_gate_outcomes,
                 tools=effective_tools or None,
-                executor=(
-                    ScopedToolExecutor(composite, effective_tools)
-                    if effective_tools
-                    else None
-                ),
+                executor=(ScopedToolExecutor(composite, effective_tools) if effective_tools else None),
                 max_iterations=effective_max_iterations,
                 model=resolved_model,
                 on_event=_effective_on_event,
@@ -8468,20 +8217,12 @@ async def run_agent_chat(
             if _slot_preload:
                 loop_kwargs["preload_tool_groups"] = _slot_preload
             _has_temperature_override = (
-                evaluation_mode
-                and isinstance(evaluation_overrides, dict)
-                and "temperature" in evaluation_overrides
+                evaluation_mode and isinstance(evaluation_overrides, dict) and "temperature" in evaluation_overrides
             )
-            _override_temperature = (
-                evaluation_overrides.get("temperature")
-                if _has_temperature_override
-                else None
-            )
+            _override_temperature = evaluation_overrides.get("temperature") if _has_temperature_override else None
             if _has_temperature_override:
                 _effective_temperature = (
-                    float(_override_temperature)
-                    if isinstance(_override_temperature, (int, float))
-                    else None
+                    float(_override_temperature) if isinstance(_override_temperature, (int, float)) else None
                 )
             elif temperature_override is not None:
                 # Direct per-call pin (a flow's agent node), no eval snapshot.
@@ -8498,9 +8239,7 @@ async def run_agent_chat(
             # Build native structured output config when agent has a JSON schema
             _structured_output_kwarg: dict | None = None
             if _effective_output_format == "json" and _effective_output_schema:
-                _structured_output_kwarg = _build_native_structured_output(
-                    llm, _effective_output_schema
-                )
+                _structured_output_kwarg = _build_native_structured_output(llm, _effective_output_schema)
             if _structured_output_kwarg:
                 loop_kwargs["structured_output"] = _structured_output_kwarg
 
@@ -8538,9 +8277,7 @@ async def run_agent_chat(
                 from app.tools.run_budget import build_run_budget_for_run
 
                 if _model_pinned:
-                    _budget_overrides = dataclasses.replace(
-                        _budget_overrides, fallback_enabled=False
-                    )
+                    _budget_overrides = dataclasses.replace(_budget_overrides, fallback_enabled=False)
 
                 _run_budget = await build_run_budget_for_run(
                     db,
@@ -8565,9 +8302,7 @@ async def run_agent_chat(
 
             if _iteration_reach > effective_max_iterations:
                 loop_kwargs["extend_iterations_to"] = _iteration_reach
-            chat_loop_timeout = chat_loop_timeout_within(
-                _iteration_reach, wall_clock_deadline
-            )
+            chat_loop_timeout = chat_loop_timeout_within(_iteration_reach, wall_clock_deadline)
             # Propagate the wall-clock deadline so the loop's forced-final-
             # answer backstop caps its per-LLM-call timeout to the remaining
             # budget instead of the full 900 s _LLM_CALL_TIMEOUT — otherwise
@@ -8601,9 +8336,7 @@ async def run_agent_chat(
             # Set from THIS agent, not inherited. Nested consult_agent calls
             # run_agent_chat for the target on the same asyncio task, so a
             # leftover True would block the Payload Creator's create/update.
-            _is_orchestrator = is_openaev_orchestrator_agent(
-                agent.slug, is_builtin=agent.is_builtin
-            )
+            _is_orchestrator = is_openaev_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
             _orchestrator_token = set_orchestrator_arsenal_writes(_is_orchestrator)
             # The duplicate-send guard's cross-run window is per agent:
             # bound from THIS agent, a nested consult binds its own.
@@ -8629,9 +8362,7 @@ async def run_agent_chat(
             # contract.
             _findings_required_token = set_arsenal_findings_required(
                 is_openaev_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
-                or is_openaev_arsenal_advisory_agent(
-                    agent.slug, is_builtin=agent.is_builtin
-                )
+                or is_openaev_arsenal_advisory_agent(agent.slug, is_builtin=agent.is_builtin)
             )
             if restrict_openaev_writes:
                 from app.services.builtin_tools import set_advisory_openaev_writes
@@ -8722,9 +8453,7 @@ async def run_agent_chat(
                 from app.llm.base import ChatResponse as _ChatApprovalResp
 
                 _proposals = getattr(_hitl, "proposals", None) or []
-                _names = ", ".join(
-                    p.get("tool_name", "?") for p in _proposals
-                ) or "a tool"
+                _names = ", ".join(p.get("tool_name", "?") for p in _proposals) or "a tool"
                 logger.info(
                     "Agent chat paused for approval: %s (%d proposal(s))",
                     _names,
@@ -8788,9 +8517,7 @@ async def run_agent_chat(
                 # A2A task reported COMPLETED carrying this apology as its
                 # artifact while its work was still running.
                 if error_out is not None:
-                    error_out["error"] = (
-                        f"Agent loop timed out after {chat_loop_timeout}s"
-                    )
+                    error_out["error"] = f"Agent loop timed out after {chat_loop_timeout}s"
                     error_out.setdefault("error_code", "loop_timeout")
             except asyncio.CancelledError as _loop_cancel:
                 # Cut by uvicorn's bounded drain: the turn would have
@@ -8892,9 +8619,7 @@ async def run_agent_chat(
 
                 await track_tool_usage(db, messages, composite)
             except Exception as _track_err:
-                logger.warning(
-                    "Tool usage tracking failed: %s", format_exception_message(_track_err), exc_info=True
-                )
+                logger.warning("Tool usage tracking failed: %s", format_exception_message(_track_err), exc_info=True)
 
             # ── Gate outcomes and stale standing approvals ────────
             # Drained here rather than inside the gate, which is synchronous by
@@ -8930,9 +8655,7 @@ async def run_agent_chat(
             # redundant message).  The frontend needs no change: the stream's
             # ``done`` frame carries this content and replaces the
             # streaming bubble with it.
-            if _effective_output_format != "json" and not transfer_result.get(
-                "agent"
-            ):
+            if _effective_output_format != "json" and not transfer_result.get("agent"):
                 from app.services.assignment_helpers import select_best_chat_reply
 
                 _rescued_reply = select_best_chat_reply(
@@ -8955,9 +8678,7 @@ async def run_agent_chat(
             # Cut at its ``max_tokens``, or given from partial work after the
             # budget stopped tool use: the loop records either on the budget.
             _turn_budget = loop_kwargs.get("budget")
-            if answer_cut_by_budget(response) or (
-                _turn_budget is not None and _turn_budget.stopped_by is not None
-            ):
+            if answer_cut_by_budget(response) or (_turn_budget is not None and _turn_budget.stopped_by is not None):
                 _eval_degraded.append({"kind": DEGRADED_BUDGET_CUT})
             elif _loop_timed_out:
                 # The turn's own timeout cancelled the loop: its apology ends
@@ -9016,9 +8737,7 @@ async def run_agent_chat(
 
             # ── Pipeline: FINALIZE stage ─────────────────────────────────
             # Not on a cancelled turn: this loads and runs a tool.
-            if agent.finalize_tool_ref and not await _turn_was_cancelled(
-                db, parent_run_id, cancel_event
-            ):
+            if agent.finalize_tool_ref and not await _turn_was_cancelled(db, parent_run_id, cancel_event):
                 try:
                     _fin_ref = agent.finalize_tool_ref
                     _fin_tool_name = _fin_ref.get("tool_name", "")
@@ -9027,9 +8746,7 @@ async def run_agent_chat(
                         _fin_defs, _fin_exec = _fin_loaded
                         if hasattr(_fin_exec, "file_context"):
                             _fin_exec.file_context = file_context
-                        logger.info(
-                            "Pipeline FINALIZE: invoking tool '%s'", _fin_tool_name
-                        )
+                        logger.info("Pipeline FINALIZE: invoking tool '%s'", _fin_tool_name)
                         # Resolve the parameter name from the tool's input_schema
                         # so any single-parameter tool works as a finalize tool
                         # without requiring a specific naming convention.
@@ -9058,7 +8775,9 @@ async def run_agent_chat(
                                 }
                             )
                         # The step reads what the turn really called (#5381).
-                        with finalizing_after(_turn_tool_call_names(messages, trace_ctx)):
+                        with finalizing_after(
+                            _turn_tool_call_names(messages, trace_ctx), _turn_tool_call_results(messages)
+                        ):
                             _fin_result = await _fin_exec.execute_tool(_fin_call)
                         if _effective_on_event:
                             await _effective_on_event(
@@ -9098,9 +8817,7 @@ async def run_agent_chat(
                         )
                         _pipeline_step_failed("finalize", agent.finalize_tool_ref)
                 except Exception as _fin_err:
-                    logger.warning(
-                        "Pipeline FINALIZE failed: %s", format_exception_message(_fin_err), exc_info=True
-                    )
+                    logger.warning("Pipeline FINALIZE failed: %s", format_exception_message(_fin_err), exc_info=True)
                     _pipeline_step_failed("finalize", agent.finalize_tool_ref)
 
             # ── Mandatory transfer: evaluate conditions post-loop ─────
@@ -9108,9 +8825,7 @@ async def run_agent_chat(
             # ``source_response``, so the receiving agent would be handed the
             # cancellation notice as its input — and with several targets it
             # spends a routing model call choosing between them first.
-            if _mandatory_transfer_targets and not await _turn_was_cancelled(
-                db, parent_run_id, cancel_event
-            ):
+            if _mandatory_transfer_targets and not await _turn_was_cancelled(db, parent_run_id, cancel_event):
                 _mt_target: Agent | None = None
                 if len(_mandatory_transfer_targets) == 1:
                     _mt_target = _mandatory_transfer_targets[0]
@@ -9128,17 +8843,13 @@ async def run_agent_chat(
                 if _mt_target and (_mt_refusal := _transfer_contract_refusal(_mt_target)):
                     # The answer already holds the caller's contract: it is
                     # delivered rather than handed to a target that opted out.
-                    logger.info(
-                        "Mandatory transfer to agent %s skipped: %s", _mt_target.id, _mt_refusal
-                    )
+                    logger.info("Mandatory transfer to agent %s skipped: %s", _mt_target.id, _mt_refusal)
                     _mt_target = None
                 if _mt_target:
                     transfer_result["agent_id"] = str(_mt_target.id)
                     transfer_result["agent"] = _mt_target
                     transfer_result["mandatory"] = True
-                    _mt_reason = (
-                    "Mandatory transfer (automatic post-execution)"
-                )
+                    _mt_reason = "Mandatory transfer (automatic post-execution)"
                     _mt_cond = _mandatory_transfer_conditions.get(str(_mt_target.id))
                     if _mt_cond:
                         _mt_reason += f" — matched: {_mt_cond[:200]}"
@@ -9169,9 +8880,7 @@ async def run_agent_chat(
                     transfer_result["agent_id"],
                     _visited_agents,
                     agent_names={str(agent.id): agent.name},
-                    target_name=getattr(
-                        transfer_result.get("agent"), "name", None
-                    ),
+                    target_name=getattr(transfer_result.get("agent"), "name", None),
                 )
                 if _post_cycle_msg:
                     logger.warning(
@@ -9186,9 +8895,7 @@ async def run_agent_chat(
             # the row re-read from the database.
             if transfer_result and session_output_schema_from_caller:
                 _fresh_target = (
-                    await db.execute(
-                        select(Agent).where(Agent.id == uuid.UUID(transfer_result["agent_id"]))
-                    )
+                    await db.execute(select(Agent).where(Agent.id == uuid.UUID(transfer_result["agent_id"])))
                 ).scalar_one_or_none() or transfer_result["agent"]
                 _late_refusal = _transfer_contract_refusal(_fresh_target)
                 if _late_refusal:
@@ -9203,21 +8910,16 @@ async def run_agent_chat(
             # Both kinds arrive here: the mandatory one above, and one the
             # agent asked for by tool. Executing either creates a child run
             # and hands the turn on.
-            if transfer_result and not await _turn_was_cancelled(
-                db, parent_run_id, cancel_event
-            ):
+            if transfer_result and not await _turn_was_cancelled(db, parent_run_id, cancel_event):
                 target_agent_id = transfer_result["agent_id"]
                 reason = transfer_result.get("reason", "")
 
                 # Re-fetch the target agent from DB to guarantee all
                 # attributes (persona, guardrails, etc.) are fresh.
-                _ta_result = await db.execute(
-                    select(Agent).where(Agent.id == uuid.UUID(target_agent_id))
-                )
+                _ta_result = await db.execute(select(Agent).where(Agent.id == uuid.UUID(target_agent_id)))
                 target_agent = _ta_result.scalar_one_or_none()
                 if not target_agent:
                     target_agent = transfer_result["agent"]
-
 
                 # Create child AssignmentRun for transfer tracing
                 _transfer_run_id: str | None = None
@@ -9234,18 +8936,14 @@ async def run_agent_chat(
                         # delegation chain) now carries an owner/run-as user_id,
                         # so keying on anonymity alone would mark this transfer
                         # child private and hide it from shared run/status views.
-                        _transfer_company_managed = (
-                            await resolve_child_run_is_company_managed(
-                                db, _transfer_parent, fallback=is_anonymous_user
-                            )
+                        _transfer_company_managed = await resolve_child_run_is_company_managed(
+                            db, _transfer_parent, fallback=is_anonymous_user
                         )
 
                         _t_child = AssignmentRun(
                             assignment_id=None,
                             agent_id=uuid.UUID(target_agent_id),
-                            user_id=(
-                                uuid.UUID(user_id) if not is_anonymous_user else None
-                            ),
+                            user_id=(uuid.UUID(user_id) if not is_anonymous_user else None),
                             is_company_managed=_transfer_company_managed,
                             parent_run_id=uuid.UUID(_transfer_parent),
                             trigger_payload={
@@ -9278,9 +8976,7 @@ async def run_agent_chat(
 
                         track_in_process_run(_transfer_run_id)
                     except Exception as _tr_err:
-                        logger.warning(
-                            "Failed to create transfer child run: %s", format_exception_message(_tr_err)
-                        )
+                        logger.warning("Failed to create transfer child run: %s", format_exception_message(_tr_err))
 
                 _transfer_msgs: list = []
                 transfer_start = datetime.now(UTC)
@@ -9333,11 +9029,7 @@ async def run_agent_chat(
                             "reason": reason,
                             "original_question": user_message,
                             **(
-                                {
-                                    "source_agent_response": transfer_result.get(
-                                        "source_response", ""
-                                    )
-                                }
+                                {"source_agent_response": transfer_result.get("source_response", "")}
                                 if transfer_result.get("source_response")
                                 else {}
                             ),
@@ -9393,9 +9085,7 @@ async def run_agent_chat(
                         reference_brief=reference_brief,
                         agents_after=agents_after,
                     )
-                    transfer_elapsed = int(
-                        (datetime.now(UTC) - transfer_start).total_seconds() * 1000
-                    )
+                    transfer_elapsed = int((datetime.now(UTC) - transfer_start).total_seconds() * 1000)
 
                     # Flow-visible trace: recorded on SUCCESS only —
                     # a transfer whose target errored must not fire the
@@ -9405,13 +9095,9 @@ async def run_agent_chat(
                             {
                                 "type": "transfer",
                                 "target_agent_id": target_agent_id,
-                                "target_agent_name": getattr(
-                                    target_agent, "name", ""
-                                ),
+                                "target_agent_name": getattr(target_agent, "name", ""),
                                 "reason": (reason or "")[:500],
-                                "mandatory": bool(
-                                    transfer_result.get("mandatory")
-                                ),
+                                "mandatory": bool(transfer_result.get("mandatory")),
                             }
                         )
 
@@ -9425,26 +9111,18 @@ async def run_agent_chat(
                             # report stopped work as finished.
                             _child_ended = (
                                 "cancelled"
-                                if await _turn_was_cancelled(
-                                    db, _transfer_run_id, cancel_event
-                                )
+                                if await _turn_was_cancelled(db, _transfer_run_id, cancel_event)
                                 else "completed"
                             )
                             await update_assignment_run(
                                 db,
                                 _transfer_run_id,
                                 _child_ended,
-                                result_summary=(
-                                    transferred_text[:10_000]
-                                    if transferred_text
-                                    else None
-                                ),
+                                result_summary=(transferred_text[:10_000] if transferred_text else None),
                                 messages=_transfer_msgs,
                             )
                         except Exception as _ur_err:
-                            logger.warning(
-                                "Failed to update transfer child run: %s", format_exception_message(_ur_err)
-                            )
+                            logger.warning("Failed to update transfer child run: %s", format_exception_message(_ur_err))
 
                     try:
                         from app.services.delegation import log_delegation
@@ -9461,11 +9139,7 @@ async def run_agent_chat(
                                 else f"Transfer conversation for: {user_message[:TRUNCATE_SNIPPET]}"
                             ),
                             status="completed",
-                            result=(
-                                transferred_text[:TRUNCATE_RESULT]
-                                if transferred_text
-                                else None
-                            ),
+                            result=(transferred_text[:TRUNCATE_RESULT] if transferred_text else None),
                             conversation_id=conversation_id,
                             duration_ms=transfer_elapsed,
                             metadata={
@@ -9476,9 +9150,7 @@ async def run_agent_chat(
                             },
                         )
                     except Exception as deleg_err:
-                        logger.warning(
-                            "Failed to log transfer delegation: %s", format_exception_message(deleg_err)
-                        )
+                        logger.warning("Failed to log transfer delegation: %s", format_exception_message(deleg_err))
 
                     # Finalize parent run before returning
                     if "id" in _chat_run_state and not parent_run_id:
@@ -9499,9 +9171,7 @@ async def run_agent_chat(
                                 messages=messages,
                             )
                         except Exception as _fin_err:
-                            logger.warning(
-                                "Failed to finalize chat parent run: %s", format_exception_message(_fin_err)
-                            )
+                            logger.warning("Failed to finalize chat parent run: %s", format_exception_message(_fin_err))
 
                     # The transferred answer is this turn's: a no-op
                     # unless the security option turns it on. An evaluated turn
@@ -9537,9 +9207,7 @@ async def run_agent_chat(
                         format_exception_message(e),
                         exc_info=True,
                     )
-                    transfer_elapsed = int(
-                        (datetime.now(UTC) - transfer_start).total_seconds() * 1000
-                    )
+                    transfer_elapsed = int((datetime.now(UTC) - transfer_start).total_seconds() * 1000)
 
                     if _transfer_run_id:
                         try:
@@ -9553,9 +9221,7 @@ async def run_agent_chat(
                                 messages=_transfer_msgs or None,
                             )
                         except Exception as _ur_err:
-                            logger.warning(
-                                "Failed to update transfer child run: %s", format_exception_message(_ur_err)
-                            )
+                            logger.warning("Failed to update transfer child run: %s", format_exception_message(_ur_err))
 
                     try:
                         from app.services.delegation import log_delegation
@@ -9766,20 +9432,14 @@ async def run_agent_chat(
                     await _mem_task
 
             if loop_outcome_out is not None:
-                loop_outcome_out["stop_reason"] = getattr(
-                    response, "stop_reason", None
-                )
+                loop_outcome_out["stop_reason"] = getattr(response, "stop_reason", None)
                 # A deadline stop no model call wrote a token of: the caller
                 # (a delegated task) fails it instead of completing on the
                 # forced-answer notice.
                 from app.tools.agent_loop import deadline_stop_without_output
 
-                loop_outcome_out["deadline_stop_without_output"] = (
-                    deadline_stop_without_output(response)
-                )
-                loop_outcome_out["pending_task_ids"] = list(
-                    getattr(response, "pending_task_ids", None) or []
-                )
+                loop_outcome_out["deadline_stop_without_output"] = deadline_stop_without_output(response)
+                loop_outcome_out["pending_task_ids"] = list(getattr(response, "pending_task_ids", None) or [])
 
             return result, None
         except ContextOverflowError as coe:
@@ -9829,8 +9489,7 @@ async def run_agent_chat(
                 # chat stream receives a clean (response, None) return instead
                 # of a propagated exception that ends the session abruptly.
                 logger.warning(
-                    "Agent '%s': request-too-large error (HTTP 413), "
-                    "conversation context may be oversized: %s",
+                    "Agent '%s': request-too-large error (HTTP 413), conversation context may be oversized: %s",
                     agent.name,
                     format_exception_message(exc),
                 )

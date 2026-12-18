@@ -53,8 +53,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -92,16 +91,10 @@ def upgrade() -> None:
         sa.Column("name", sa.String(200), nullable=False),
         sa.Column("slug", sa.String(200), nullable=False),
         sa.Column("description", sa.Text(), nullable=False, server_default=""),
-        sa.Column(
-            "icon", sa.String(50), nullable=False, server_default="LayoutGrid"
-        ),
+        sa.Column("icon", sa.String(50), nullable=False, server_default="LayoutGrid"),
         sa.Column("color", sa.String(30), nullable=False, server_default=""),
-        sa.Column(
-            "is_default", sa.Boolean(), nullable=False, server_default=sa.false()
-        ),
-        sa.Column(
-            "is_archived", sa.Boolean(), nullable=False, server_default=sa.false()
-        ),
+        sa.Column("is_default", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("is_archived", sa.Boolean(), nullable=False, server_default=sa.false()),
         # Three-tier visibility. Present in full: `user_visible_filter`
         # references shared_user_ids / access_restricted unconditionally on its
         # non-admin branch, so a missing column here is a 500 for every
@@ -140,9 +133,7 @@ def upgrade() -> None:
     )
 
     op.create_index("ix_workspaces_user_id", "workspaces", ["user_id"])
-    op.create_index(
-        "ix_workspaces_is_company_managed", "workspaces", ["is_company_managed"]
-    )
+    op.create_index("ix_workspaces_is_company_managed", "workspaces", ["is_company_managed"])
     op.create_index("ix_workspaces_is_archived", "workspaces", ["is_archived"])
 
     # At most one default per owner: two concurrent first-use requests on

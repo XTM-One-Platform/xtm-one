@@ -57,9 +57,7 @@ def test_assignment_engine_builtin_tool_parity_with_chat():
     growing the allowlist.
     """
     chat_ids = _gated_builtin_ids(inspect.getsource(agent_chat))
-    engine_ids = _gated_builtin_ids(
-        inspect.getsource(assignment_engine.execute_assignment_run)
-    )
+    engine_ids = _gated_builtin_ids(inspect.getsource(assignment_engine.execute_assignment_run))
     known_chat_only = {"generate_image"}
 
     missing = chat_ids - known_chat_only - engine_ids

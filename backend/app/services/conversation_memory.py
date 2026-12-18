@@ -166,19 +166,13 @@ def _build_transcript(messages: list[ChatMessage], *, max_entries: int = 30) -> 
             parts.append(f"{prefix}: {(msg.content or '')[:_TRANSCRIPT_CONTENT_CAP]}")
         elif msg.role == "tool":
             tool_label = msg.name or "unknown"
-            parts.append(
-                f"Tool ({tool_label}): {(msg.content or '')[:_TOOL_CONTENT_CAP]}"
-            )
+            parts.append(f"Tool ({tool_label}): {(msg.content or '')[:_TOOL_CONTENT_CAP]}")
     return "\n".join(parts[-max_entries:])
 
 
 def _is_compaction_message(msg: ChatMessage) -> bool:
     """True when *msg* is a previously injected compaction system message."""
-    return (
-        msg.role == "system"
-        and isinstance(msg.content, str)
-        and msg.content.startswith(_COMPACTION_MARKER)
-    )
+    return msg.role == "system" and isinstance(msg.content, str) and msg.content.startswith(_COMPACTION_MARKER)
 
 
 # ── Pause after repeated compactions cut at max_tokens ────────────
@@ -371,9 +365,7 @@ def compaction_state_is_stale(state: dict, max_sequence: int | None) -> bool:
     return max_sequence is None or max_sequence < through_sequence
 
 
-async def clear_compaction_state(
-    conversation_id: str, *, observed_through_sequence: int | None = None
-) -> None:
+async def clear_compaction_state(conversation_id: str, *, observed_through_sequence: int | None = None) -> None:
     """Clear ``conversations.compaction_state_json`` (best-effort).
 
     Uses a fresh session (like ``_persist_compaction_state``) so callers
@@ -405,10 +397,7 @@ async def clear_compaction_state(
                     )
                 ).scalar_one_or_none()
                 current = parse_compaction_state(stored)
-                if (
-                    current is not None
-                    and current["through_sequence"] != observed_through_sequence
-                ):
+                if current is not None and current["through_sequence"] != observed_through_sequence:
                     logger.info(
                         "Kept the compaction state of %s (through_sequence=%d): it "
                         "was persisted after the stale one (through_sequence=%d) "
@@ -419,9 +408,7 @@ async def clear_compaction_state(
                     )
                     return
             await db.execute(
-                _sa_update(_Conv)
-                .where(_Conv.id == _uuid.UUID(conversation_id))
-                .values(compaction_state_json=None)
+                _sa_update(_Conv).where(_Conv.id == _uuid.UUID(conversation_id)).values(compaction_state_json=None)
             )
             await db.commit()
         logger.info(
@@ -493,9 +480,7 @@ async def _persist_compaction_state(
                 )
                 return
             await db.execute(
-                _sa_update(_Conv)
-                .where(_Conv.id == _uuid.UUID(conversation_id))
-                .values(compaction_state_json=payload)
+                _sa_update(_Conv).where(_Conv.id == _uuid.UUID(conversation_id)).values(compaction_state_json=payload)
             )
             await db.commit()
         logger.info(
@@ -510,8 +495,7 @@ async def _persist_compaction_state(
         )
     except Exception:
         logger.warning(
-            "Failed to persist compaction state for conversation %s — the "
-            "next turn will re-compact",
+            "Failed to persist compaction state for conversation %s — the next turn will re-compact",
             conversation_id,
             exc_info=True,
         )
@@ -519,9 +503,7 @@ async def _persist_compaction_state(
 
 # Extracts the cumulative compacted-message count from a rendered
 # compaction message preamble so a roll-forward can keep the running total.
-_COMPACTED_COUNT_RE = re.compile(
-    rf"^{re.escape(_COMPACTION_MARKER)} — (\d+) earlier"
-)
+_COMPACTED_COUNT_RE = re.compile(rf"^{re.escape(_COMPACTION_MARKER)} — (\d+) earlier")
 
 
 def _parse_compaction_message(content: str) -> tuple[str, str]:
@@ -694,8 +676,7 @@ async def _precompute(
         raise
     except Exception as exc:
         logger.warning(
-            "Compaction precompute for conversation %s failed, the next turn "
-            "compacts on its own: %s",
+            "Compaction precompute for conversation %s failed, the next turn compacts on its own: %s",
             conversation_id,
             format_exception_message(exc),
             exc_info=True,
@@ -705,9 +686,7 @@ async def _precompute(
         await _release_compaction_claim(conversation_id, token)
 
 
-async def _apply_precomputed(
-    conversation_id: str, history: list[ChatMessage]
-) -> list[ChatMessage]:
+async def _apply_precomputed(conversation_id: str, history: list[ChatMessage]) -> list[ChatMessage]:
     """*history* caught up with the conversation's precomputed compaction.
 
     A turn that loaded its history before the precompute persisted waits for
@@ -743,19 +722,11 @@ def _catch_up(history: list[ChatMessage], result: _Precomputed) -> list[ChatMess
     """
     rest = history[1:] if history and _is_compaction_message(history[0]) else history
     covered = [
-        m
-        for m in rest
-        if getattr(m, "db_sequence", None) is not None
-        and m.db_sequence <= result.through_sequence
+        m for m in rest if getattr(m, "db_sequence", None) is not None and m.db_sequence <= result.through_sequence
     ]
     if not covered:
         return history
-    newer = [
-        m
-        for m in rest
-        if getattr(m, "db_sequence", None) is None
-        or m.db_sequence > result.through_sequence
-    ]
+    newer = [m for m in rest if getattr(m, "db_sequence", None) is None or m.db_sequence > result.through_sequence]
     return [result.message, *newer]
 
 
@@ -774,12 +745,10 @@ _CLAIM_POLL_SECS = 0.25
 _CLAIM_TTL_SECS = 30
 _CLAIM_RENEW_SECS = 10
 _RELEASE_IF_OWNER_LUA = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] then "
-    "return redis.call('del', KEYS[1]) else return 0 end"
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 )
 _RENEW_IF_OWNER_LUA = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] then "
-    "return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
 )
 _claim_renewers: dict[str, asyncio.Task[None]] = {}
 _orphan_claim_releases: set[asyncio.Task[None]] = set()
@@ -855,9 +824,7 @@ async def _claim_compaction(conversation_id: str) -> tuple[bool, str | None]:
             format_exception_message(exc),
         )
         return False, None
-    _claim_renewers[token] = asyncio.create_task(
-        _renew_claim(key, token), name=f"compaction-claim:{conversation_id}"
-    )
+    _claim_renewers[token] = asyncio.create_task(_renew_claim(key, token), name=f"compaction-claim:{conversation_id}")
     return False, token
 
 
@@ -909,11 +876,7 @@ async def _load_stored_compaction(conversation_id: str) -> dict | None:
 
         async with async_session() as db:
             raw = (
-                await db.execute(
-                    _sa_select(_Conv.compaction_state_json).where(
-                        _Conv.id == _uuid.UUID(conversation_id)
-                    )
-                )
+                await db.execute(_sa_select(_Conv.compaction_state_json).where(_Conv.id == _uuid.UUID(conversation_id)))
             ).scalar_one_or_none()
         return parse_compaction_state(raw)
     except Exception as exc:
@@ -925,9 +888,7 @@ async def _load_stored_compaction(conversation_id: str) -> dict | None:
         return None
 
 
-async def _catch_up_with_stored(
-    conversation_id: str, history: list[ChatMessage]
-) -> list[ChatMessage]:
+async def _catch_up_with_stored(conversation_id: str, history: list[ChatMessage]) -> list[ChatMessage]:
     """*history* caught up with a compaction another process persisted."""
     state = await _load_stored_compaction(conversation_id)
     if state is None:
@@ -1077,9 +1038,7 @@ async def _compact_history(
     prior_compacted_count = 0
     rest = history
     if _is_compaction_message(history[0]):
-        prior_directives, prior_summary = _parse_compaction_message(
-            history[0].content or ""
-        )
+        prior_directives, prior_summary = _parse_compaction_message(history[0].content or "")
         _count_match = _COMPACTED_COUNT_RE.match(history[0].content or "")
         if _count_match:
             prior_compacted_count = int(_count_match.group(1))
@@ -1093,9 +1052,7 @@ async def _compact_history(
             "Compaction of conversation %s paused after repeated max_tokens cuts",
             conversation_id,
         )
-        return _keep_previous_compaction(
-            history, prior_directives, prior_summary, recent_messages
-        ), None
+        return _keep_previous_compaction(history, prior_directives, prior_summary, recent_messages), None
 
     # ── Memory auto-flush: reconcile key facts into durable memory ──
     # Scoped per-user when a user is identified; skipped for anonymous
@@ -1147,11 +1104,7 @@ async def _compact_history(
         persisted: _Precomputed | None = None
         if conversation_id is not None:
             _through_sequence = max(
-                (
-                    m.db_sequence
-                    for m in old_messages
-                    if getattr(m, "db_sequence", None) is not None
-                ),
+                (m.db_sequence for m in old_messages if getattr(m, "db_sequence", None) is not None),
                 default=None,
             )
             if _through_sequence is not None:
@@ -1165,8 +1118,7 @@ async def _compact_history(
                 persisted = _Precomputed(compaction_msg, _through_sequence)
             else:
                 logger.debug(
-                    "Compaction for conversation %s not persisted — no DB "
-                    "sequence watermark on the compacted messages",
+                    "Compaction for conversation %s not persisted — no DB sequence watermark on the compacted messages",
                     conversation_id,
                 )
         if conversation_id is not None:
@@ -1179,35 +1131,25 @@ async def _compact_history(
         # provider-resolved token counts; surface them in the log so
         # operators can size deployments accordingly.
         logger.warning(
-            "Skipping compaction: conversation exceeds context window "
-            "(%s tokens vs %s limit)",
+            "Skipping compaction: conversation exceeds context window (%s tokens vs %s limit)",
             exc.estimated_tokens,
             exc.context_window,
         )
-        return _keep_previous_compaction(
-            history, prior_directives, prior_summary, recent_messages
-        ), None
+        return _keep_previous_compaction(history, prior_directives, prior_summary, recent_messages), None
     except CompactionTruncatedError as exc:
         pause = _record_compaction_cut(conversation_id)
         logger.warning(
-            "Compaction of conversation %s skipped, previous compaction kept: %s "
-            "(%s)",
+            "Compaction of conversation %s skipped, previous compaction kept: %s (%s)",
             conversation_id,
             format_exception_message(exc),
-            f"compactor paused for {pause // 60} min after repeated cuts"
-            if pause
-            else "retried on the next turn",
+            f"compactor paused for {pause // 60} min after repeated cuts" if pause else "retried on the next turn",
         )
-        return _keep_previous_compaction(
-            history, prior_directives, prior_summary, recent_messages
-        ), None
+        return _keep_previous_compaction(history, prior_directives, prior_summary, recent_messages), None
     except Exception as exc:
         logger.warning("Failed to compact conversation: %s", format_exception_message(exc), exc_info=True)
         # Fallback: drop to the recent window but preserve the previous
         # compaction message if we had one so the directives don't die.
-        return _keep_previous_compaction(
-            history, prior_directives, prior_summary, recent_messages
-        ), None
+        return _keep_previous_compaction(history, prior_directives, prior_summary, recent_messages), None
 
 
 def _keep_previous_compaction(
@@ -1299,8 +1241,7 @@ async def _flush_facts_to_memory(
                 )
             if result["added"] or result["superseded"] or result.get("merged"):
                 logger.info(
-                    "Auto-flush (agent %s): %d added, %d superseded, %d merged, "
-                    "%d old facts deleted, %d skipped",
+                    "Auto-flush (agent %s): %d added, %d superseded, %d merged, %d old facts deleted, %d skipped",
                     agent_id,
                     result["added"],
                     result["superseded"],
@@ -1529,9 +1470,7 @@ async def _run_compactor_chat(
             # must never ride the provider SDK's 600 s HTTP read timeout.  A
             # TimeoutError propagates to ``manage_conversation_memory``'s
             # fallback, which preserves the prior directives.
-            _gen.response = await asyncio.wait_for(
-                llm.chat(**kw), timeout=_COMPACTOR_TIMEOUT_SECS
-            )
+            _gen.response = await asyncio.wait_for(llm.chat(**kw), timeout=_COMPACTOR_TIMEOUT_SECS)
         except TypeError as exc:
             message = str(exc)
             # Optional provider hints that an old provider without ``**kwargs``
@@ -1545,9 +1484,7 @@ async def _run_compactor_chat(
                 raise
             for hint in optional_hints:
                 kw.pop(hint, None)
-            _gen.response = await asyncio.wait_for(
-                llm.chat(**kw), timeout=_COMPACTOR_TIMEOUT_SECS
-            )
+            _gen.response = await asyncio.wait_for(llm.chat(**kw), timeout=_COMPACTOR_TIMEOUT_SECS)
     return _gen.response
 
 
@@ -1582,14 +1519,10 @@ async def _compact_messages(
     user_blocks: list[str] = []
     if prior_directives:
         user_blocks.append(
-            "Previous Pinned Directives (still active unless contradicted "
-            "by new messages below):\n" + prior_directives
+            "Previous Pinned Directives (still active unless contradicted by new messages below):\n" + prior_directives
         )
     if prior_summary:
-        user_blocks.append(
-            "Previous Rolling Summary (extend / refine with new info below):\n"
-            + prior_summary
-        )
+        user_blocks.append("Previous Rolling Summary (extend / refine with new info below):\n" + prior_summary)
     user_blocks.append("New conversation excerpt to compact:\n\n" + transcript)
     user_content = "\n\n".join(user_blocks)
 
@@ -1624,9 +1557,7 @@ async def _compact_messages(
     if structured_output_cfg is not None:
         chat_kwargs["structured_output"] = structured_output_cfg
 
-    response = await _run_compactor_chat(
-        llm, compaction_messages, chat_kwargs, trace_name="compaction_summary"
-    )
+    response = await _run_compactor_chat(llm, compaction_messages, chat_kwargs, trace_name="compaction_summary")
     raw = (response.content or "").strip()
     parsed = _parse_compaction_response(raw)
     # An answer cut at ``max_tokens`` is never used, however clean it parses:
@@ -1649,8 +1580,7 @@ async def _compact_messages(
         if cut:
             retry_budget = retry_output_budget(llm, model, _COMPACTOR_MAX_TOKENS)
             logger.warning(
-                "Compactor answer hit the %d-token output budget (model=%r) - "
-                "retrying once with max_tokens=%d",
+                "Compactor answer hit the %d-token output budget (model=%r) - retrying once with max_tokens=%d",
                 _COMPACTOR_MAX_TOKENS,
                 getattr(response, "model", None),
                 retry_budget,
@@ -1686,8 +1616,7 @@ async def _compact_messages(
             cut = False
     if cut:
         raise CompactionTruncatedError(
-            "Compactor answer still cut at max_tokens after a retry with "
-            f"max_tokens={retry_budget}"
+            f"Compactor answer still cut at max_tokens after a retry with max_tokens={retry_budget}"
         )
 
     # ── Preserve prior directives when the compactor failed ───────────
@@ -1744,12 +1673,8 @@ async def _compact_messages(
     # and downgrade to INFO when no data was actually lost.
     if not parsed.clean:
         target = unwrap_failover_llm(llm)
-        provider = getattr(target, "provider_name", None) or getattr(
-            llm, "provider_name", None
-        )
-        used_model = getattr(response, "model", None) or getattr(
-            target, "default_model", None
-        )
+        provider = getattr(target, "provider_name", None) or getattr(llm, "provider_name", None)
+        used_model = getattr(response, "model", None) or getattr(target, "default_model", None)
         if prior_list:
             # Common case in long conversations: the model returned prose,
             # but we kept every prior directive and used the prose as the
@@ -1896,11 +1821,7 @@ def _preview_raw_output(raw: str, *, max_chars: int = _RAW_PREVIEW_CAP) -> str:
     # 1. Redact credential-shaped tokens FIRST — see docstring.
     redacted = _redact_sensitive(raw)
     # 2. Now flatten control characters to literal escapes.
-    flat = (
-        redacted.replace("\r\n", "\\n")
-        .replace("\n", "\\n")
-        .replace("\t", "\\t")
-    )
+    flat = redacted.replace("\r\n", "\\n").replace("\n", "\\n").replace("\t", "\\t")
     # 3. Strip any other ASCII control characters (keep printable + the
     # backslash escapes we just introduced).
     flat = "".join(ch for ch in flat if ch >= " " or ch == "\\")
@@ -2000,9 +1921,7 @@ def _parse_compaction_response(raw: str) -> _CompactionParse:
     :func:`_parse_compaction_json` compatibility wrapper.
     """
     if not raw:
-        return _CompactionParse(
-            directives=[], summary="", clean=False, raw_len=0, parse_error=None
-        )
+        return _CompactionParse(directives=[], summary="", clean=False, raw_len=0, parse_error=None)
 
     from app.services.structured_output import validate_and_parse
 
@@ -2220,9 +2139,7 @@ async def generate_conversation_title(
         nonlocal deadline
         if deadline is not None and deadline <= _title_clock():
             raise TimeoutError("conversation title time budget spent")
-        async with traced_generation(
-            name="conversation_title", messages=title_messages
-        ) as _gen:
+        async with traced_generation(name="conversation_title", messages=title_messages) as _gen:
             if deadline is None:
                 deadline = _title_clock() + _TITLE_TIMEOUT_SECONDS
             _gen.response = await asyncio.wait_for(
@@ -2238,9 +2155,7 @@ async def generate_conversation_title(
         return _gen.response
 
     try:
-        response, cut = await chat_retrying_a_cut(
-            llm, model, _TITLE_MAX_TOKENS, _title, label="Conversation title"
-        )
+        response, cut = await chat_retrying_a_cut(llm, model, _TITLE_MAX_TOKENS, _title, label="Conversation title")
         if cut:
             # A title cut mid-word is not a title: keep the fallback.
             return None

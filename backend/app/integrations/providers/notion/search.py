@@ -109,14 +109,10 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             await ctx.note_resources_listed(r["id"] for r in trimmed if r.get("id"))
 
             # ── Phase 3: Parallel content previews ─────────────────────
-            page_ids = [
-                r["id"] for r in trimmed if r.get("object") == "page" and "id" in r
-            ]
+            page_ids = [r["id"] for r in trimmed if r.get("object") == "page" and "id" in r]
             previews: dict[str, str] = {}
             if page_ids:
-                preview_tasks = {
-                    pid: _fetch_page_preview(client, pid) for pid in page_ids
-                }
+                preview_tasks = {pid: _fetch_page_preview(client, pid) for pid in page_ids}
                 previews = dict(
                     zip(
                         preview_tasks.keys(),
@@ -256,9 +252,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                         # etc.) transparently: keep the same page ``depth`` but
                         # advance ``container_depth`` so the ceiling still bounds
                         # a pathologically deep container chain.
-                        recurse_tasks.append(
-                            _walk(client, b["id"], depth, container_depth + 1)
-                        )
+                        recurse_tasks.append(_walk(client, b["id"], depth, container_depth + 1))
 
                 if recurse_tasks:
                     await asyncio.gather(*recurse_tasks)
@@ -324,13 +318,9 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 "nested containers, so deeply-nested children may be missing"
             )
         if errors:
-            notes.append(
-                f"some branches could not be read in full (first error: {errors[0]})"
-            )
+            notes.append(f"some branches could not be read in full (first error: {errors[0]})")
         if notes:
-            lines.append(
-                "\n(Note: this listing may be incomplete - " + "; ".join(notes) + ".)"
-            )
+            lines.append("\n(Note: this listing may be incomplete - " + "; ".join(notes) + ".)")
         return "\n".join(lines)
 
     executor.register("search_notion", search_notion)

@@ -109,11 +109,14 @@ def member_verdict(
     status = row.get("status")
     if status == "fixed":
         return Verdict(name, NOT_AFFECTED, f"{name}: not affected, on the fix; {seen_text}{tail}")
-    unread = not status and not row.get("version_reading")
+    signal_version = str(row.get("signal_version") or "")
+    # #6143: a running version the member's own signal reports is a version reading.
+    unread = not status and not row.get("version_reading") and not signal_version
     limit = now - timedelta(days=stale_days)
     if unread and last is not None and last[1] < limit and asset_id not in set(live):
         return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
-    return Verdict(name, EXPOSED, f"{name}: exposed ({status or 'version not read'}){tail}")
+    read = status or (f"version {signal_version} read by its signal" if signal_version else "version not read")
+    return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}")
 
 
 def settles(verdicts: list[Verdict]) -> bool:
@@ -191,6 +194,61 @@ async def read_case_rows(db: AsyncSession, case: Any, signals: list[Any]) -> lis
     return list(answer.get("assets") or [])
 
 
+def _signal_sightings(signals: list[Any]) -> dict[str, tuple[str, datetime | None, str]]:
+    """Per asset key, the newest sighting the case's own signals give it (#6143, pure).
+
+    ``(provider, newest observed_at / last_seen_at, running version)``: a signal that names a device
+    proves its source saw that device then, whatever the inventory sync last wrote.
+    """
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.ctem_cases_source import signal_running_version
+
+    out: dict[str, tuple[str, datetime | None, str]] = {}
+    for signal in signals:
+        stamps = [
+            s
+            for s in (_aware(getattr(signal, "observed_at", None)), _aware(getattr(signal, "last_seen_at", None)))
+            if s is not None
+        ]
+        at = max(stamps) if stamps else None
+        version = signal_running_version(getattr(signal, "evidence", None)) or ""
+        provider = str(getattr(signal, "source_provider", "") or "")
+        for name in case_signal_asset_names(signal):
+            key = asset_key(name)
+            best = out.get(key)
+            if best is None:
+                out[key] = (provider, at, version)
+                continue
+            newer = at is not None and (best[1] is None or at > best[1])
+            out[key] = (provider if newer else best[0], at if newer else best[1], best[2] or version)
+    return out
+
+
+def fold_sightings(
+    rows: list[dict[str, Any]],
+    seen: dict[str, tuple[str, datetime]],
+    sightings: Mapping[str, tuple[str, datetime | None, str]],
+) -> list[dict[str, Any]]:
+    """The *rows* with their signal's running version; *seen* takes the newest of inventory and signal reads (#6143)."""
+    from app.services.ctem_case_assets import asset_key
+
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        sighting = sightings.get(asset_key(row.get("name")))
+        if sighting is None:
+            out.append(row)
+            continue
+        provider, at, version = sighting
+        asset_id = str(row.get("asset_id") or "")
+        if asset_id and at is not None:
+            best = seen.get(asset_id)
+            if best is None or at > best[1]:
+                seen[asset_id] = (provider, at)
+        out.append({**row, "signal_version": version} if version else row)
+    return out
+
+
 def _signal_of_name(signals: list[Any]) -> dict[str, str]:
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_owner import case_signal_asset_names
@@ -211,6 +269,9 @@ async def decide_case(
     rows = await read_case_rows(db, case, signals)
     ids = [str(r["asset_id"]) for r in rows if r.get("asset_id")]
     seen = await _last_seen(db, ids)
+    # #6143: the member's own signal is a sighting and its running version a reading; a stalled
+    # inventory sync never makes a device its source reported today look stale.
+    rows = fold_sightings(rows, seen, _signal_sightings(signals))
     limit = now - timedelta(days=stale_days)
     old = [a for a in ids if a in seen and seen[a][1] < limit]
     live = await _live_assets(db, case.organization_id, old, since=limit) if old else set()

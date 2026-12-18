@@ -164,9 +164,7 @@ async def _pairing_problems(messages: list[ChatMessage]) -> list[str]:
     for i, entry in enumerate(payload):
         ids = [tc["id"] for tc in entry.get("tool_calls") or []]
         if entry["role"] == "assistant" and ids:
-            answered = _answered_right_after(
-                payload, i, lambda e: [e["tool_call_id"]] if e["role"] == "tool" else []
-            )
+            answered = _answered_right_after(payload, i, lambda e: [e["tool_call_id"]] if e["role"] == "tool" else [])
             if answered != ids:
                 problems.append(f"openai: calls {ids} answered by {answered}")
 
@@ -196,7 +194,9 @@ async def _pairing_problems(messages: list[ChatMessage]) -> list[str]:
     _instruction, contents = await GeminiProvider(api_key="dummy")._build_gemini_contents(messages)
     result_of = {m.tool_call_id: m.content for m in messages if m.role == "tool"}
     turns = [
-        m for m in messages if m.role == "assistant" and (getattr(m, "_provider_extra", None) or {}).get(GEMINI_PARTS_KEY)
+        m
+        for m in messages
+        if m.role == "assistant" and (getattr(m, "_provider_extra", None) or {}).get(GEMINI_PARTS_KEY)
     ]
     calling = [
         i

@@ -132,9 +132,7 @@ async def narrowed_ids(
     managed = {str(row.id) for row in rows.scalars().all() if row.is_company_managed}
     if not managed:
         return frozenset()
-    return frozenset(
-        managed - await bindable_ids(db, model, sorted(managed), user, user_group_ids)
-    )
+    return frozenset(managed - await bindable_ids(db, model, sorted(managed), user, user_group_ids))
 
 
 async def omitted_personal_custom_tools(db: AsyncSession, agent: Agent) -> list[CustomTool]:
@@ -193,9 +191,7 @@ async def build_reader_agent_bundle(
     return bundle
 
 
-def _export_tool_sources(
-    value: object, ref_by_id: dict[str, str]
-) -> list[str] | None:
+def _export_tool_sources(value: object, ref_by_id: dict[str, str]) -> list[str] | None:
     """An assignment's MCP scope as the bundle carries it.
 
     A server of the bundle is named by its ``ref``, which the import maps onto
@@ -207,10 +203,7 @@ def _export_tool_sources(
     that names no server), so the file still imports.
     """
     if isinstance(value, list):
-        return [
-            ref_by_id.get(canonical_id(entry) or str(entry), str(entry))
-            for entry in value
-        ]
+        return [ref_by_id.get(canonical_id(entry) or str(entry), str(entry)) for entry in value]
     return [str(value)] if value else None
 
 
@@ -241,9 +234,7 @@ async def build_agent_export_bundle(
     """
     # --- Assignments ---
     wf_result = await db.execute(
-        select(Assignment)
-        .where(Assignment.agent_id == agent.id)
-        .order_by(Assignment.created_at)
+        select(Assignment).where(Assignment.agent_id == agent.id).order_by(Assignment.created_at)
     )
     assignments = wf_result.scalars().all()
 
@@ -257,9 +248,7 @@ async def build_agent_export_bundle(
             except ValueError:
                 continue
         if ct_uuids:
-            ct_result = await db.execute(
-                select(CustomTool).where(CustomTool.id.in_(ct_uuids))
-            )
+            ct_result = await db.execute(select(CustomTool).where(CustomTool.id.in_(ct_uuids)))
             for ct in ct_result.scalars().all():
                 if str(ct.id) in omit_custom_tool_ids:
                     continue
@@ -289,9 +278,7 @@ async def build_agent_export_bundle(
             except ValueError:
                 continue
         if mcp_uuids:
-            mcp_result = await db.execute(
-                select(MCPServer).where(MCPServer.id.in_(mcp_uuids))
-            )
+            mcp_result = await db.execute(select(MCPServer).where(MCPServer.id.in_(mcp_uuids)))
             # Per-server tool scoping travels WITH the server entry rather than
             # as the id-keyed ``mcp_allowed_tools`` map, for the same reason as
             # the skills' ``load_mode`` below: the bundle carries no server ids
@@ -335,9 +322,7 @@ async def build_agent_export_bundle(
             for int_id in ids_list:
                 try:
                     int_uuid = uuid.UUID(int_id) if isinstance(int_id, str) else int_id
-                    int_result = await db.execute(
-                        select(Integration).where(Integration.id == int_uuid)
-                    )
+                    int_result = await db.execute(select(Integration).where(Integration.id == int_uuid))
                     integration = int_result.scalar_one_or_none()
                     if integration:
                         integration_providers.append(
@@ -360,9 +345,7 @@ async def build_agent_export_bundle(
             except ValueError:
                 continue
         if skill_uuids:
-            sk_result = await db.execute(
-                select(AgentSkill).where(AgentSkill.id.in_(skill_uuids))
-            )
+            sk_result = await db.execute(select(AgentSkill).where(AgentSkill.id.in_(skill_uuids)))
             # Per-skill load mode travels WITH the skill entry rather than as
             # a separate id-keyed map: the bundle carries no skill ids (they
             # don't resolve in the target tenant), so an id-keyed map would be
@@ -395,9 +378,7 @@ async def build_agent_export_bundle(
             except ValueError:
                 continue
         if prompt_uuids:
-            pr_result = await db.execute(
-                select(Prompt).where(Prompt.id.in_(prompt_uuids))
-            )
+            pr_result = await db.execute(select(Prompt).where(Prompt.id.in_(prompt_uuids)))
             for pr in pr_result.scalars().all():
                 if str(pr.id) in omit_prompt_ids:
                     continue
@@ -420,16 +401,13 @@ async def build_agent_export_bundle(
             except ValueError:
                 continue
         if kb_uuids:
-            kb_result = await db.execute(
-                select(KnowledgeBase).where(KnowledgeBase.id.in_(kb_uuids))
-            )
+            kb_result = await db.execute(select(KnowledgeBase).where(KnowledgeBase.id.in_(kb_uuids)))
             for kb in kb_result.scalars().all():
                 kb_notes.append(
                     {
                         "name": kb.name,
                         "description": kb.description,
-                        "note": "Knowledge bases are not included in exports. "
-                        "Create and configure them separately.",
+                        "note": "Knowledge bases are not included in exports. Create and configure them separately.",
                     }
                 )
 
@@ -461,9 +439,7 @@ async def build_agent_export_bundle(
         # Only what the agent's owner can resolve: an id typed into the text
         # that names someone else's variable is not the export's to hand out
         # (this bundle is also the public catalog download).
-        var_records = await load_owner_visible_variable_records(
-            db, referenced_ids, agent.user_id
-        )
+        var_records = await load_owner_visible_variable_records(db, referenced_ids, agent.user_id)
         for v in var_records:
             entry: dict = {
                 "id": str(v.id),
@@ -502,12 +478,8 @@ async def build_agent_export_bundle(
             # Id-shaped lists are stringified: the column holds JSON that may
             # carry UUID objects, which are not JSON-serialisable.
             "runner_ids": [str(i) for i in (agent.runner_ids or [])],
-            "work_item_owner_agent_ids": [
-                str(i) for i in (agent.work_item_owner_agent_ids or [])
-            ],
-            "trace_supervision_target_agent_ids": [
-                str(i) for i in (agent.trace_supervision_target_agent_ids or [])
-            ],
+            "work_item_owner_agent_ids": [str(i) for i in (agent.work_item_owner_agent_ids or [])],
+            "trace_supervision_target_agent_ids": [str(i) for i in (agent.trace_supervision_target_agent_ids or [])],
         },
         "assignments": [
             {
@@ -524,9 +496,7 @@ async def build_agent_export_bundle(
                 "prompt": wf.prompt,
                 "delay": wf.delay,
                 "tool_sources": _export_tool_sources(wf.tool_sources, mcp_ref_by_id),
-                ASSIGNMENT_INTEGRATION_OVERRIDE_KEY: export_integration_override(
-                    wf.integration_bindings
-                ),
+                ASSIGNMENT_INTEGRATION_OVERRIDE_KEY: export_integration_override(wf.integration_bindings),
                 "ai_label": wf.ai_label,
                 "ai_label_prompt": wf.ai_label_prompt,
                 "notify_on_complete": wf.notify_on_complete,

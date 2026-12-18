@@ -52,8 +52,7 @@ def _has_table(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": table},
         ).scalar()
@@ -73,19 +72,13 @@ def _has_column(conn, table: str, column: str) -> bool:
 
 
 def _has_constraint(conn, name: str) -> bool:
-    return bool(
-        conn.execute(
-            sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}
-        ).scalar()
-    )
+    return bool(conn.execute(sa.text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).scalar())
 
 
 def _has_index(conn, name: str) -> bool:
     return bool(
         conn.execute(
-            sa.text(
-                "SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = :n"
-            ),
+            sa.text("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = :n"),
             {"n": name},
         ).scalar()
     )
@@ -97,9 +90,7 @@ def upgrade() -> None:
     if not _has_column(conn, "workspaces", "instructions"):
         terminate_lock_holders(conn, "workspaces")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS instructions TEXT NOT NULL DEFAULT ''"
-        )
+        op.execute("ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS instructions TEXT NOT NULL DEFAULT ''")
 
     if not _has_column(conn, "knowledge_bases", "owner_workspace_id"):
         terminate_lock_holders(conn, "knowledge_bases")
@@ -111,9 +102,7 @@ def upgrade() -> None:
     if not _has_column(conn, "knowledge_bases", "workspace_role"):
         terminate_lock_holders(conn, "knowledge_bases")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS workspace_role VARCHAR(20)"
-        )
+        op.execute("ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS workspace_role VARCHAR(20)")
     if not _has_constraint(conn, "ck_knowledge_bases_workspace_role"):
         terminate_lock_holders(conn, "knowledge_bases")
         set_lock_timeout(conn)
@@ -135,12 +124,9 @@ def upgrade() -> None:
             """
         )
         op.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS uq_workspace_skills_pair "
-            "ON workspace_skills (workspace_id, skill_id)"
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_workspace_skills_pair ON workspace_skills (workspace_id, skill_id)"
         )
-        op.execute(
-            "CREATE INDEX IF NOT EXISTS ix_workspace_skills_skill ON workspace_skills (skill_id)"
-        )
+        op.execute("CREATE INDEX IF NOT EXISTS ix_workspace_skills_skill ON workspace_skills (skill_id)")
 
     if not _has_column(conn, "platform_settings", "workspace_sources_context_percent"):
         terminate_lock_holders(conn, "platform_settings")
@@ -170,9 +156,7 @@ def downgrade() -> None:
     if _has_column(conn, "platform_settings", "workspace_sources_context_percent"):
         terminate_lock_holders(conn, "platform_settings")
         set_lock_timeout(conn)
-        op.execute(
-            "ALTER TABLE platform_settings DROP COLUMN IF EXISTS workspace_sources_context_percent"
-        )
+        op.execute("ALTER TABLE platform_settings DROP COLUMN IF EXISTS workspace_sources_context_percent")
     if _has_table(conn, "workspace_skills"):
         terminate_lock_holders(conn, "workspace_skills")
         set_lock_timeout(conn)
@@ -184,9 +168,7 @@ def downgrade() -> None:
         set_lock_timeout(conn)
         op.execute("DELETE FROM knowledge_bases WHERE owner_workspace_id IS NOT NULL")
         op.execute("DROP INDEX IF EXISTS uq_knowledge_bases_workspace_role")
-        op.execute(
-            "ALTER TABLE knowledge_bases DROP CONSTRAINT IF EXISTS ck_knowledge_bases_workspace_role"
-        )
+        op.execute("ALTER TABLE knowledge_bases DROP CONSTRAINT IF EXISTS ck_knowledge_bases_workspace_role")
         op.execute("ALTER TABLE knowledge_bases DROP COLUMN IF EXISTS workspace_role")
         op.execute("ALTER TABLE knowledge_bases DROP COLUMN IF EXISTS owner_workspace_id")
     if _has_column(conn, "workspaces", "instructions"):

@@ -338,9 +338,7 @@ async def test_a_403_names_the_permission_to_grant(monkeypatch):
     graph = _Graph((403, {}), (403, {}), (403, {}), (403, {}))
     executor = _executor(monkeypatch, graph)
 
-    write = await _call(
-        executor, "create_defender_detection_rule", display_name="x", query=_QUERY, alert_title="x"
-    )
+    write = await _call(executor, "create_defender_detection_rule", display_name="x", query=_QUERY, alert_title="x")
     read = await _call(executor, "list_defender_detection_rules")
 
     assert "CustomDetection.ReadWrite.All" in write

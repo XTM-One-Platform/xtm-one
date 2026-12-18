@@ -202,9 +202,7 @@ class TestSwitchOffIsMain:
         for schema in schemas:
             assert now.openapi()["components"]["schemas"][schema] == main.openapi()["components"]["schemas"][schema]
 
-    def test_an_unconfirmed_transport_is_reported_once_like_the_other_credential_routes(
-        self, spent, caplog
-    ):
+    def test_an_unconfirmed_transport_is_reported_once_like_the_other_credential_routes(self, spent, caplog):
         # The one addition off: the log line enroll and token already write,
         # so "no unconfirmed-transport warning left" still names every request
         # the switch would refuse.
@@ -245,9 +243,7 @@ class TestSwitchOn:
         assert (spent.rate_limit_calls, len(spent.sessions)) == before
 
     def test_the_refusal_is_rfc_7591_s_error_shape(self, spent):
-        response = TestClient(_app(mcp_oauth.router, spent), base_url="http://testserver").post(
-            _REGISTER, json=_PUBLIC
-        )
+        response = TestClient(_app(mcp_oauth.router, spent), base_url="http://testserver").post(_REGISTER, json=_PUBLIC)
         assert response.status_code == 400
         body = response.json()
         assert set(body) == {"error", "error_description"}

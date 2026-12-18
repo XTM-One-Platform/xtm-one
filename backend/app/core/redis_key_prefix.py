@@ -453,8 +453,16 @@ class _PrefixedPubSub(PubSub):
                 return None
             shown = self.encoder.decode(self.encoder.encode(self._shown(pattern)))
             return [response[0], shown, self._shown(channel), *response[3:]]
-        if kind in ("message", "smessage", "subscribe", "unsubscribe", "ssubscribe", "sunsubscribe",
-                    "psubscribe", "punsubscribe"):
+        if kind in (
+            "message",
+            "smessage",
+            "subscribe",
+            "unsubscribe",
+            "ssubscribe",
+            "sunsubscribe",
+            "psubscribe",
+            "punsubscribe",
+        ):
             return [response[0], self._shown(response[1]), *response[2:]]
         return response
 

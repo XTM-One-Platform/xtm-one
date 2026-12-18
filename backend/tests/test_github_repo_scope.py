@@ -72,9 +72,7 @@ def test_scope_reads_full_names_case_insensitively():
 
 
 def test_a_scope_of_unusable_entries_allows_nothing_instead_of_everything():
-    scope = repo_scope_from_bindings(
-        {GITHUB_REPOSITORY_SCOPE_KEY: [{"id": "not a repo"}, "junk"]}
-    )
+    scope = repo_scope_from_bindings({GITHUB_REPOSITORY_SCOPE_KEY: [{"id": "not a repo"}, "junk"]})
     assert scope == frozenset()
 
 
@@ -131,9 +129,7 @@ async def test_a_write_outside_the_scope_is_refused():
     _, executor = _scoped_tools()
     request = AsyncMock(return_value=_ok({}))
     with patch.object(_common, "safe_request", request):
-        result = await _call(
-            executor, "create_github_issue", repo="other/repo", title="x", body="y"
-        )
+        result = await _call(executor, "create_github_issue", repo="other/repo", title="x", body="y")
     assert result.is_error is True
     request.assert_not_awaited()
 
@@ -141,9 +137,7 @@ async def test_a_write_outside_the_scope_is_refused():
 @pytest.mark.asyncio
 async def test_a_repository_inside_the_scope_runs_whatever_its_case():
     _, executor = _scoped_tools()
-    request = AsyncMock(
-        return_value=_ok({"full_name": "acme/api", "default_branch": "main"})
-    )
+    request = AsyncMock(return_value=_ok({"full_name": "acme/api", "default_branch": "main"}))
     with patch.object(_common, "safe_request", request):
         result = await _call(executor, "get_github_repository", repo="ACME/api")
     assert result.is_error is False
@@ -155,9 +149,7 @@ async def test_creating_a_repository_is_refused_under_a_scope():
     _, executor = _scoped_tools()
     request = AsyncMock(return_value=_ok({}))
     with patch.object(_common, "safe_request", request):
-        result = await _call(
-            executor, "manage_github_repository", action="create", name="new-repo"
-        )
+        result = await _call(executor, "manage_github_repository", action="create", name="new-repo")
     assert result.is_error is True
     assert "creating a repository" in result.content
     request.assert_not_awaited()
@@ -229,9 +221,7 @@ async def test_search_issues_drops_a_widening_qualifier_from_the_query():
     _, executor = _scoped_tools()
     request = AsyncMock(return_value=_ok({"items": [], "total_count": 0}))
     with patch.object(_common, "safe_request", request):
-        await _call(
-            executor, "search_github_issues", repo="acme/api", query="bug repo:evil/x"
-        )
+        await _call(executor, "search_github_issues", repo="acme/api", query="bug repo:evil/x")
     q = request.await_args.kwargs["params"]["q"]
     assert "evil/x" not in q
     assert q.startswith("repo:acme/api ")
@@ -285,9 +275,7 @@ def test_the_ui_offers_enforcement_for_exactly_the_enforceable_scopes():
     declared = {
         key
         for path in (backend / "app/integrations/providers").rglob("*.py")
-        for key in re.findall(
-            r'(?m)^[A-Z_]+_SCOPE_KEY\s*=\s*"([a-z_]+:[a-z_]+)"', path.read_text(encoding="utf-8")
-        )
+        for key in re.findall(r'(?m)^[A-Z_]+_SCOPE_KEY\s*=\s*"([a-z_]+:[a-z_]+)"', path.read_text(encoding="utf-8"))
     }
     assert GITHUB_REPOSITORY_SCOPE_KEY in declared
     assert enforceable == declared == enforceable_scope_keys()
@@ -496,8 +484,18 @@ def _search_items(request: httpx.Request) -> httpx.Response:
             json={
                 "total_count": 2,
                 "items": [
-                    {**issue, "number": 1, "title": "our bug", "repository_url": "https://api.github.com/repos/acme/api"},
-                    {**issue, "number": 9, "title": "SECRET plan", "repository_url": "https://api.github.com/repos/evil/x"},
+                    {
+                        **issue,
+                        "number": 1,
+                        "title": "our bug",
+                        "repository_url": "https://api.github.com/repos/acme/api",
+                    },
+                    {
+                        **issue,
+                        "number": 9,
+                        "title": "SECRET plan",
+                        "repository_url": "https://api.github.com/repos/evil/x",
+                    },
                 ],
             },
         )
@@ -583,23 +581,39 @@ def _project(request: httpx.Request) -> httpx.Response:
     if "items(first" in query:
         base = {"isArchived": False, "fieldValues": {"nodes": []}}
         nodes = [
-            {**base, "id": "PVTI_ours", "content": {"number": 1, "title": "our card", "state": "OPEN", "repository": {"nameWithOwner": "acme/api"}}},
-            {**base, "id": "PVTI_theirs", "content": {"number": 7, "title": "SECRET roadmap", "state": "OPEN", "repository": {"nameWithOwner": "evil/x"}}},
+            {
+                **base,
+                "id": "PVTI_ours",
+                "content": {
+                    "number": 1,
+                    "title": "our card",
+                    "state": "OPEN",
+                    "repository": {"nameWithOwner": "acme/api"},
+                },
+            },
+            {
+                **base,
+                "id": "PVTI_theirs",
+                "content": {
+                    "number": 7,
+                    "title": "SECRET roadmap",
+                    "state": "OPEN",
+                    "repository": {"nameWithOwner": "evil/x"},
+                },
+            },
             {**base, "id": "PVTI_draft", "content": {"title": "draft idea"}},
             {**base, "id": "PVTI_hidden", "content": None},
         ]
-        return httpx.Response(200, json={"data": {"node": {"items": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}})
+        return httpx.Response(
+            200, json={"data": {"node": {"items": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}}
+        )
     if "fields(first: 50)" in query:
         field = {"id": "F1", "name": "Status", "dataType": "SINGLE_SELECT", "options": [{"id": "O1", "name": "Done"}]}
         return httpx.Response(200, json={"data": {"node": {"fields": {"nodes": [field]}}}})
     # The item's own repository, as the scope resolves it before a write.
     variables = json.loads(request.content).get("variables") or {}
     repo = {"PVTI_ours": "acme/api", "PVTI_theirs": "evil/x"}.get(variables.get("i"))
-    content = (
-        {"__typename": "Issue", "repository": {"nameWithOwner": repo}}
-        if repo
-        else {"__typename": "DraftIssue"}
-    )
+    content = {"__typename": "Issue", "repository": {"nameWithOwner": repo}} if repo else {"__typename": "DraftIssue"}
     return httpx.Response(200, json={"data": {"node": {"content": content}}})
 
 
@@ -731,8 +745,18 @@ async def test_sub_issues_from_other_repositories_are_not_listed():
         return httpx.Response(
             200,
             json=[
-                {"number": 2, "title": "our part", "state": "open", "repository_url": "https://api.github.com/repos/acme/api"},
-                {"number": 9, "title": "SECRET part", "state": "open", "repository_url": "https://api.github.com/repos/evil/x"},
+                {
+                    "number": 2,
+                    "title": "our part",
+                    "state": "open",
+                    "repository_url": "https://api.github.com/repos/acme/api",
+                },
+                {
+                    "number": 9,
+                    "title": "SECRET part",
+                    "state": "open",
+                    "repository_url": "https://api.github.com/repos/evil/x",
+                },
             ],
         )
 

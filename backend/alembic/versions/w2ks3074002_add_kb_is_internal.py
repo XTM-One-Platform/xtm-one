@@ -68,12 +68,7 @@ def upgrade() -> None:
     set_lock_timeout(conn)
 
     # 4. The guarded DDL. A constant default is metadata-only — no rewrite.
-    op.execute(
-        sa.text(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} "
-            "BOOLEAN NOT NULL DEFAULT false"
-        )
-    )
+    op.execute(sa.text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} BOOLEAN NOT NULL DEFAULT false"))
 
 
 def downgrade() -> None:

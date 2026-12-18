@@ -349,8 +349,7 @@ class DeepInvestigationOrchestrator:
         except BaseException as exc:
             await self._finalize_shielded(
                 "aborted",
-                f"the run stopped on an unrecoverable error: "
-                f"{format_exception_message(exc)}",
+                f"the run stopped on an unrecoverable error: {format_exception_message(exc)}",
             )
             raise
 
@@ -506,11 +505,7 @@ class DeepInvestigationOrchestrator:
         # anyone having asked for a smaller run. Summing keeps a lone pack
         # exactly as it was, including one that deliberately declares fewer
         # iterations than it has sources.
-        budget = (
-            max_iterations
-            if max_iterations is not None
-            else sum(p.max_iterations for p in packs)
-        )
+        budget = max_iterations if max_iterations is not None else sum(p.max_iterations for p in packs)
 
         # A built pack's version and plan, recorded: the pack lives in the
         # database and may change or go after the run (`run_goal_plan`).
@@ -771,9 +766,7 @@ class DeepInvestigationOrchestrator:
             summary=summary,
         )
 
-    async def _resolve_packs(
-        self, subject_type: str, slugs: Sequence[str] | None, user_id
-    ) -> list[SourcePack]:
+    async def _resolve_packs(self, subject_type: str, slugs: Sequence[str] | None, user_id) -> list[SourcePack]:
         """The packs this run will use.
 
         Async because the offer is no longer code alone: a knowledge base and
@@ -853,9 +846,7 @@ class DeepInvestigationOrchestrator:
             }
         )
         if refused:
-            raise ValueError(
-                "sources not permitted for this caller: " + ", ".join(refused)
-            )
+            raise ValueError("sources not permitted for this caller: " + ", ".join(refused))
 
     async def _load_user(self, user_id):
         """The caller, for visibility. None when the run has no user.

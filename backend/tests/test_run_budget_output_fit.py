@@ -190,9 +190,7 @@ def test_the_floor_never_exceeds_the_call_s_own_allowance():
     budget = RunBudget(max_total_tokens=1_500, final_answer_reserve_fraction=0.0)
     budget.record_llm_usage({"total_tokens": 1_000})
 
-    sized = budget.try_reserve(
-        estimated_input_tokens=100, max_output_tokens=600, min_output_tokens=MIN_OUTPUT_TOKENS
-    )
+    sized = budget.try_reserve(estimated_input_tokens=100, max_output_tokens=600, min_output_tokens=MIN_OUTPUT_TOKENS)
     assert sized.granted is False, "600 + 100 do not fit in 500: nothing below 600 is offered"
     assert budget.affordable_output_tokens(estimated_input_tokens=100, max_output_tokens=300) == 300
 
@@ -279,9 +277,7 @@ def _executor(description: str = "lookup") -> CompositeToolExecutor:
 
     callable_exec.register("lookup", _handler)
     composite = CompositeToolExecutor()
-    composite.add_tools(
-        [ToolDefinition(name="lookup", description=description, source="custom:test")], callable_exec
-    )
+    composite.add_tools([ToolDefinition(name="lookup", description=description, source="custom:test")], callable_exec)
     return composite
 
 
@@ -295,9 +291,7 @@ def _tool_round(call_id: str, usage: dict | None = None) -> ChatResponse:
     )
 
 
-async def _run(
-    llm, budget, *, model=None, max_tokens=None, with_tools=True, tool_description="lookup", on_token=None
-):
+async def _run(llm, budget, *, model=None, max_tokens=None, with_tools=True, tool_description="lookup", on_token=None):
     composite = _executor(tool_description)
     return await al.run_agent_loop(
         llm=llm,
@@ -378,9 +372,7 @@ async def test_a_run_that_spends_its_worst_case_never_reserves_past_its_budget(_
             return ChatResponse(content="Synthesised." + _PADDING, model="stub", usage={"output_tokens": max_tokens})
         reserved = budget._reserved_tokens()
         held.append(budget.spent_tokens + reserved)
-        return _tool_round(
-            f"c{len(held)}", {"input_tokens": reserved - max_tokens, "output_tokens": max_tokens}
-        )
+        return _tool_round(f"c{len(held)}", {"input_tokens": reserved - max_tokens, "output_tokens": max_tokens})
 
     llm = _ScriptedLLM([step])
     response = await _run(llm, budget, max_tokens=16_384)
@@ -696,7 +688,10 @@ async def test_a_sized_synthesis_still_cut_when_its_continuations_run_out_is_a_b
 
     def step(messages, max_tokens):
         return ChatResponse(
-            content="Part of the report." + _PADDING, model="stub", stop_reason="max_tokens", usage={"output_tokens": 10}
+            content="Part of the report." + _PADDING,
+            model="stub",
+            stop_reason="max_tokens",
+            usage={"output_tokens": 10},
         )
 
     llm = _ScriptedLLM([step])
@@ -942,7 +937,10 @@ async def test_a_sized_synthesis_cut_at_its_allowance_is_charged_once_at_the_mod
     fallback = _RecordingServed(
         "openai",
         "gpt-test",
-        chats=[_reply("gpt-test", _OPENAI_CALL, _LONG_ANSWER, "max_tokens"), _reply("gpt-test", continuation, " The end.")],
+        chats=[
+            _reply("gpt-test", _OPENAI_CALL, _LONG_ANSWER, "max_tokens"),
+            _reply("gpt-test", continuation, " The end."),
+        ],
     )
     # One tool call, then the next call is refused and the run synthesises.
     budget = RunBudget(max_total_tokens=40_000, max_tool_calls=1)

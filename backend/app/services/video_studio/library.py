@@ -291,10 +291,14 @@ async def delete_assets(
                 named = AssetFilters(ids=ids[start : start + DELETE_BATCH])
                 used = replace(named, usage="used")
                 done.kept += (
-                    await db.execute(select(func.count()).select_from(model).where(*_asset_filters(model, label, user, used)))
+                    await db.execute(
+                        select(func.count()).select_from(model).where(*_asset_filters(model, label, user, used))
+                    )
                 ).scalar_one()
                 unused = replace(named, usage="unused")
-                rows = (await db.execute(select(model).where(*_asset_filters(model, label, user, unused)))).scalars().all()
+                rows = (
+                    (await db.execute(select(model).where(*_asset_filters(model, label, user, unused)))).scalars().all()
+                )
                 held = [row for row in rows if label == "take" and str(row.id) in repairing]
                 done.kept += len(held)
                 rows = [row for row in rows if row not in held]

@@ -39,8 +39,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _SHADOW_STATUSES = (
-    "'running', 'held', 'not_held', 'incomplete', 'watching', 'kept', "
-    "'rolled_back', 'regression_kept', 'cancelled'"
+    "'running', 'held', 'not_held', 'incomplete', 'watching', 'kept', 'rolled_back', 'regression_kept', 'cancelled'"
 )
 
 
@@ -48,8 +47,7 @@ def _has_table(conn, name: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :n"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"
             ),
             {"n": name},
         ).scalar()
@@ -152,9 +150,7 @@ def upgrade() -> None:
                 "status IN ('pending', 'compared', 'incomplete', 'skipped')", name="ck_flow_shadow_pairs_status"
             ),
         )
-        op.create_index(
-            "ix_flow_shadow_pairs_shadow_status", "flow_shadow_pairs", ["shadow_id", "status"]
-        )
+        op.create_index("ix_flow_shadow_pairs_shadow_status", "flow_shadow_pairs", ["shadow_id", "status"])
     # Databases that ran an earlier draft of this revision (nullable, no default:
     # metadata only); probed first so a steady-state re-run takes no lock.
     for table, column, kind in (("flow_shadows", "cycle_id", "uuid"), ("flow_shadow_pairs", "reservation", "json")):

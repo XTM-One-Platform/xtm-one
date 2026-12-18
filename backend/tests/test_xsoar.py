@@ -59,8 +59,7 @@ def test_build_tools_registers_sixteen_tools():
     tools = build_tools(token=_TOKEN_V8, executor=executor)
     names = {t.name for t in tools}
     assert len(tools) == 16
-    assert {"get_xsoar_status", "list_xsoar_incidents", "run_xsoar_command",
-            "create_xsoar_indicator"} <= names
+    assert {"get_xsoar_status", "list_xsoar_incidents", "run_xsoar_command", "create_xsoar_indicator"} <= names
 
 
 def test_build_tools_returns_empty_without_creds():
@@ -78,9 +77,7 @@ async def test_list_incidents_severity_filter_uses_level(monkeypatch):
     """The XSOAR incidents/search filter keys severity as ``level`` (numeric
     array), distinct from the incident object's ``severity`` field. Renaming it
     to ``severity`` would silently drop the filter — guard against that."""
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": [], "total": 0}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": [], "total": 0})
     result = await executor.execute_tool(
         ToolCall(
             id="i1",
@@ -97,9 +94,7 @@ async def test_list_incidents_severity_filter_uses_level(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_incidents_query_overrides_structured_filters(monkeypatch):
-    executor, recorder = _build(
-        monkeypatch, lambda m, u: {"data": [], "total": 0}
-    )
+    executor, recorder = _build(monkeypatch, lambda m, u: {"data": [], "total": 0})
     result = await executor.execute_tool(
         ToolCall(
             id="i2",
@@ -144,9 +139,7 @@ def test_v8_advanced_headers_hash_and_replay_fields():
 
 
 def test_api_base_prefix_per_generation():
-    assert xs.xsoar_api_base("https://api-x.example/", "4242").endswith(
-        "/xsoar/public/v1"
-    )
+    assert xs.xsoar_api_base("https://api-x.example/", "4242").endswith("/xsoar/public/v1")
     assert xs.xsoar_api_base("https://xsoar.example/", "") == "https://xsoar.example"
 
 
@@ -158,9 +151,7 @@ def test_api_base_prefix_per_generation():
 @pytest.mark.asyncio
 async def test_list_incidents_clamps_nonpositive_size(monkeypatch):
     executor, recorder = _build(monkeypatch, lambda m, u: {"data": [], "total": 0})
-    await executor.execute_tool(
-        ToolCall(id="c1", name="list_xsoar_incidents", arguments={"size": 0})
-    )
+    await executor.execute_tool(ToolCall(id="c1", name="list_xsoar_incidents", arguments={"size": 0}))
     assert recorder.calls[0]["json"]["filter"]["size"] == 1
 
 

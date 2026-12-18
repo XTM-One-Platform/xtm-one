@@ -78,7 +78,9 @@ def _push(t: int, *, zoom: float = 0.05, dx: float = 4.0, dy: float = 2.0) -> mo
 
 def _shot(picture: Image.Image, t: int, **move) -> np.ndarray:
     return np.asarray(
-        picture.transform((W, H), Image.Transform.AFFINE, _push(t, **move).coefficients(), resample=Image.Resampling.BICUBIC)
+        picture.transform(
+            (W, H), Image.Transform.AFFINE, _push(t, **move).coefficients(), resample=Image.Resampling.BICUBIC
+        )
     ).copy()
 
 
@@ -93,7 +95,13 @@ def _encode(path: Path, frames: list[np.ndarray]) -> str:
         names.append((index / FPS, name))
     asyncio.run(
         encoder.frames_to_mezzanine(
-            names, end_time=len(frames) / FPS, out_path=str(path), fps=FPS, crf=12, preset="ultrafast", workdir=str(workdir)
+            names,
+            end_time=len(frames) / FPS,
+            out_path=str(path),
+            fps=FPS,
+            crf=12,
+            preset="ultrafast",
+            workdir=str(workdir),
         )
     )
     return str(path)
@@ -187,7 +195,11 @@ def test_a_stray_screen_is_flattened_in_every_frame_following_the_camera(tmp_pat
     shot = _office_shot(tmp_path / "office.mp4")
     cleaned = asyncio.run(stray_screens.clean(shot, str(tmp_path / "out.mp4"), _located(), {"mode": "flatten"}))
     before, after = asyncio.run(_decoded(shot)), asyncio.run(_decoded(str(tmp_path / "out.mp4")))
-    assert (cleaned.screens, cleaned.frames, cleaned.followed) == (1, len(before), len(before)) == (1, len(after), len(after))
+    assert (
+        (cleaned.screens, cleaned.frames, cleaned.followed)
+        == (1, len(before), len(before))
+        == (1, len(after), len(after))
+    )
     assert _detail(before[0], 0) > 20
     assert max(_detail(frame, t) for t, frame in enumerate(after)) < 2.0
     # The room is the shot's own: only the screen was drawn.
@@ -232,7 +244,9 @@ def _wide_room() -> np.ndarray:
     draw.rectangle((x0, y0, x1, y1), fill=(230, 232, 236))
     rng = np.random.default_rng(8)
     for row in range(8):
-        draw.line([(x0 + 6, y0 + 6 + row * 6), (x0 + 6 + int(rng.integers(20, 70)), y0 + 6 + row * 6)], fill=(30, 30, 40))
+        draw.line(
+            [(x0 + 6, y0 + 6 + row * 6), (x0 + 6 + int(rng.integers(20, 70)), y0 + 6 + row * 6)], fill=(30, 30, 40)
+        )
     return np.asarray(room)
 
 
@@ -245,7 +259,9 @@ def _pan(offsets: list[int], *, crossing: tuple[int, ...] = ()) -> tuple[list[np
         if t in crossing:
             frame[y0 - 10 : y1 + 10, x0 - offset + 10 : x0 - offset + 60] = (150, 90, 70)
         greys.append(motion.grey(frame)[0].astype(np.uint8))
-        quads.append(np.array([(x0 - offset, y0), (x1 - offset, y0), (x1 - offset, y1), (x0 - offset, y1)], dtype=float))
+        quads.append(
+            np.array([(x0 - offset, y0), (x1 - offset, y0), (x1 - offset, y1), (x0 - offset, y1)], dtype=float)
+        )
     return greys, quads
 
 
@@ -331,7 +347,8 @@ def test_a_term_shown_only_on_located_screens_is_cleanable_and_one_shown_elsewhe
     cleaned = {"first_frame": [[[0.39, 0.31], [0.67, 0.33], [0.67, 0.63], [0.39, 0.62]]]}
     assert on_screen.failing_after(cleaned) == []
     missed = content_drift.ContentCheck(
-        True, content_drift.drifted([], ["screens"], _answer(corners=[[0.05, 0.1], [0.2, 0.1], [0.2, 0.3], [0.05, 0.3]]))
+        True,
+        content_drift.drifted([], ["screens"], _answer(corners=[[0.05, 0.1], [0.2, 0.1], [0.2, 0.3], [0.05, 0.3]])),
     )
     assert missed.failing_after(cleaned) == missed.failing()
 
@@ -342,9 +359,15 @@ def test_the_same_term_listed_once_per_screen_keeps_every_screen():
     right = [[0.6, 0.1], [0.9, 0.1], [0.9, 0.4], [0.6, 0.4]]
 
     def reading(*entries) -> content_drift.ContentCheck:
-        seen = [{"term": "screens", "noticeable": noticeable, "screens": [c], "elsewhere": e} for c, e, noticeable in entries]
+        seen = [
+            {"term": "screens", "noticeable": noticeable, "screens": [c], "elsewhere": e}
+            for c, e, noticeable in entries
+        ]
         return content_drift.ContentCheck(
-            True, content_drift.drifted([], ["screens"], {"frames": {"first_frame": {"subjects": [], "excluded_seen": seen}}})
+            True,
+            content_drift.drifted(
+                [], ["screens"], {"frames": {"first_frame": {"subjects": [], "excluded_seen": seen}}}
+            ),
         )
 
     both = reading((left, False, False), (right, False, True))
@@ -395,7 +418,9 @@ def test_a_kept_region_is_drawn_back_from_the_still_where_the_camera_takes_it(tm
     assert (kept.frames, kept.found) == (len(after), len(after)) and "their text is the picture's own" in kept.notes[0]
     for t, frame in enumerate(after):
         expected = _shot(photo, t).astype(np.float32) * 0.92 + 8
-        (x0, y0), (x1, y1) = _push(t).apply([(BANNER[0] + 4, BANNER[1] + 4), (BANNER[2] - 4, BANNER[3] - 4)]).astype(int)
+        (x0, y0), (x1, y1) = (
+            _push(t).apply([(BANNER[0] + 4, BANNER[1] + 4), (BANNER[2] - 4, BANNER[3] - 4)]).astype(int)
+        )
         assert np.abs(frame[y0:y1, x0:x1] - expected[y0:y1, x0:x1]).mean() < 10, t
 
 
@@ -540,7 +565,9 @@ def _office_row(**params) -> VideoClip:
 
 
 def _reading(*, elsewhere: bool = False, corners=None) -> content_drift.ContentCheck:
-    return content_drift.ContentCheck(True, content_drift.drifted([], ["screens"], _answer(elsewhere=elsewhere, corners=corners)))
+    return content_drift.ContentCheck(
+        True, content_drift.drifted([], ["screens"], _answer(elsewhere=elsewhere, corners=corners))
+    )
 
 
 def test_a_take_showing_the_term_only_on_screens_is_cleaned_read_again_and_kept(run):
@@ -579,7 +606,13 @@ def test_a_take_cleaned_by_a_run_that_died_is_not_cleaned_twice(run):
     cleaned_id = uuid.uuid4()
     corners = [[0.39, 0.31], [0.67, 0.33], [0.67, 0.63], [0.39, 0.62]]
     run.row = _office_row(
-        **{stray_screens.KEY: {"mode": "flatten", "cleaned_file_id": str(cleaned_id), "cleaned": {"first_frame": [corners]}}}
+        **{
+            stray_screens.KEY: {
+                "mode": "flatten",
+                "cleaned_file_id": str(cleaned_id),
+                "cleaned": {"first_frame": [corners]},
+            }
+        }
     )
     run.row.file_id = cleaned_id
     run.readings = [_reading()]

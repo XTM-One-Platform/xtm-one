@@ -218,7 +218,9 @@ class SyncsNothing(str):
     track not made yet) stay notes."""
 
 
-async def video_grid(spec: Any, *, db: Any = None, music_path: str | None = None, file_id: object = None) -> tuple[BeatGrid | None, str | None]:
+async def video_grid(
+    spec: Any, *, db: Any = None, music_path: str | None = None, file_id: object = None
+) -> tuple[BeatGrid | None, str | None]:
     """The beats a video lands its cuts and builds on, and the note when it asks for beats it cannot have
     (:class:`SyncsNothing` when it can have none).
 

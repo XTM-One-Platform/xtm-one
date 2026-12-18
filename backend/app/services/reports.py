@@ -77,15 +77,9 @@ def serialize_report(
         "theme": report.theme,
         "block_count": report.block_count,
         "revision": report.revision,
-        "conversation_id": (
-            str(report.conversation_id) if report.conversation_id else None
-        ),
-        "assignment_run_id": (
-            str(report.assignment_run_id) if report.assignment_run_id else None
-        ),
-        "template_container_id": (
-            str(report.template_container_id) if report.template_container_id else None
-        ),
+        "conversation_id": (str(report.conversation_id) if report.conversation_id else None),
+        "assignment_run_id": (str(report.assignment_run_id) if report.assignment_run_id else None),
+        "template_container_id": (str(report.template_container_id) if report.template_container_id else None),
         "spec": report.spec or {},
         "theme_config": theme_config or {},
         "created_at": (report.created_at.isoformat() if report.created_at else None),
@@ -310,7 +304,5 @@ async def load_owned_report(
     """
     if user_id is None:
         return None
-    result = await db.execute(
-        select(Report).where(Report.id == report_id, Report.user_id == user_id)
-    )
+    result = await db.execute(select(Report).where(Report.id == report_id, Report.user_id == user_id))
     return result.scalar_one_or_none()

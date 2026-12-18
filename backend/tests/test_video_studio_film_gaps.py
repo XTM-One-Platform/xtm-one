@@ -49,7 +49,9 @@ USER_ID = uuid.UUID("00000000-0000-0000-0000-00000000e001")
 
 
 def _spec(*scenes: dict, **top) -> object:
-    return parse_video_spec(validate_video_spec({"title": "Brand film", "freestyle": True, "scenes": list(scenes), **top}))
+    return parse_video_spec(
+        validate_video_spec({"title": "Brand film", "freestyle": True, "scenes": list(scenes), **top})
+    )
 
 
 def _still(digest: str, scene_id: str = "fig") -> figures.FigurePreview:
@@ -222,7 +224,16 @@ STEPS = [["Collect"], ["Enrich"], ["Respond"]]
 
 
 def test_a_narrated_figure_lasts_its_last_step_and_its_hold_past_its_narration():
-    spec = _spec({"id": "fig", "type": "figure", "block_spec": FLOW, "duration": 2, "reveal": "narration", "narration": NARRATION})
+    spec = _spec(
+        {
+            "id": "fig",
+            "type": "figure",
+            "block_spec": FLOW,
+            "duration": 2,
+            "reveal": "narration",
+            "narration": NARRATION,
+        }
+    )
     plan = timeline.plan(spec, timeline.PlanMedia(), fps=30, theme={})
     scene = plan.document["scenes"][0]
     _said_from, said_to = plan.narration_spans["fig"]
@@ -230,7 +241,9 @@ def test_a_narrated_figure_lasts_its_last_step_and_its_hold_past_its_narration()
     # Spread evenly, a figure keeps its own length.
     even = _spec({"id": "fig", "type": "figure", "block_spec": FLOW, "duration": 2, "narration": NARRATION})
     planned = timeline.plan(even, timeline.PlanMedia(), fps=30, theme={})
-    assert planned.document["scenes"][0]["end"] - planned.narration_spans["fig"][1] == pytest.approx(timeline.NARRATION_TAIL, abs=1e-3)
+    assert planned.document["scenes"][0]["end"] - planned.narration_spans["fig"][1] == pytest.approx(
+        timeline.NARRATION_TAIL, abs=1e-3
+    )
 
 
 def test_a_step_named_last_is_built_when_it_is_said():
@@ -243,7 +256,9 @@ def test_a_step_named_last_is_built_when_it_is_said():
     short = figures.reveal_times(STEPS, length=start + seconds + timeline.NARRATION_TAIL, mode="narration", words=words)
     assert short[-1] < said - 0.5
     # As long as it lasts now: it comes in as it is said.
-    planned = figures.reveal_times(STEPS, length=start + seconds + figures.narrated_hold(), mode="narration", words=words)
+    planned = figures.reveal_times(
+        STEPS, length=start + seconds + figures.narrated_hold(), mode="narration", words=words
+    )
     assert planned[-1] == pytest.approx(said, abs=1e-3) and planned == sorted(planned)
 
 
@@ -262,8 +277,16 @@ def test_a_camera_term_is_never_asked_of_the_frames(monkeypatch, tmp_path):
 
     asked: list[str] = []
     answers = [
-        json.dumps({"subjects": [{"name": "monitor", "kind": "a screen"}], "camera": "locked", "camera_terms": ["camera movement"]}),
-        json.dumps({"frames": {"first_frame": {"subjects": [{"name": "monitor", "present": True, "kind_matches": True}]}}}),
+        json.dumps(
+            {
+                "subjects": [{"name": "monitor", "kind": "a screen"}],
+                "camera": "locked",
+                "camera_terms": ["camera movement"],
+            }
+        ),
+        json.dumps(
+            {"frames": {"first_frame": {"subjects": [{"name": "monitor", "present": True, "kind_matches": True}]}}}
+        ),
     ]
 
     class _Llm:
@@ -368,7 +391,11 @@ def test_a_video_file_s_frame_past_its_end_is_its_last(monkeypatch, tmp_path):
     monkeypatch.setattr(encoder, "extract_still", extract_still)
     source = {"kind": "file", "id": IMAGE_ID, "file_id": IMAGE_ID, "name": "scene.mp4", "at_seconds": 7.0}
     assert asyncio.run(clips.frame_picture(source, str(tmp_path))) == b"PNG"
-    assert stills == [None] and source["clamped_from"] == 7.0 and "asked at 7.0 s; it lasts 5.0 s" in clips.frame_label(source)
+    assert (
+        stills == [None]
+        and source["clamped_from"] == 7.0
+        and "asked at 7.0 s; it lasts 5.0 s" in clips.frame_label(source)
+    )
 
 
 # ── 7: text turned unreadable ─────────────────────────────────────────────
@@ -394,14 +421,18 @@ def test_text_an_animation_turned_unreadable_is_a_text_drift():
     assert text_drift.unreadable_frames({"start_picture": 2, "last_frame": 2}, "Leader") == []
     assert text_drift.unreadable_frames({"last_frame": 4}, "") == []
     # The answer of a model reading the old way still reads.
-    old = text_drift._parse('{"start_picture": "Orchestration", "first_frame": "", "last_frame": ""}', ["start_picture", *text_drift.FRAMES])
+    old = text_drift._parse(
+        '{"start_picture": "Orchestration", "first_frame": "", "last_frame": ""}', ["start_picture", *text_drift.FRAMES]
+    )
     assert old is not None and old.texts["start_picture"] == "Orchestration" and old.unreadable["last_frame"] == 0
 
 
 def test_an_animation_that_failed_is_a_finding_and_the_scene_plays_its_still():
     spec = _spec({"id": "meetup", "type": "image", "file_id": IMAGE_ID, "animate": {"clip_id": CLIP_ID}})
     document = timeline.plan(spec, timeline.PlanMedia(), fps=30, theme={}).document
-    facts = quality.ContentFacts(shots={CLIP_ID: quality.ShotFacts("Meetup", JOB_FAILED, error="text drift: the video model redrew the text")})
+    facts = quality.ContentFacts(
+        shots={CLIP_ID: quality.ShotFacts("Meetup", JOB_FAILED, error="text drift: the video model redrew the text")}
+    )
     found = quality.content_findings(spec, document, facts, None)
     assert [(f.scene_id, f.kind, f.severity) for f in found] == [("meetup", "shot_state", "advisory")]
     assert found[0].message.startswith('plays as its still image: its animation "Meetup" failed (text drift')
@@ -433,7 +464,13 @@ def test_a_shot_for_a_video_dropping_clip_sound_is_asked_silent(monkeypatch):
 
 def test_the_media_key_moves_when_a_shot_is_made_again_in_place():
     take_id, music_id = uuid.uuid4(), uuid.uuid4()
-    clip = VideoClip(id=uuid.UUID(CLIP_ID), status=JOB_READY, file_id=uuid.uuid4(), finished_at=datetime(2026, 10, 19, tzinfo=UTC), params={})
+    clip = VideoClip(
+        id=uuid.UUID(CLIP_ID),
+        status=JOB_READY,
+        file_id=uuid.uuid4(),
+        finished_at=datetime(2026, 10, 19, tzinfo=UTC),
+        params={},
+    )
     rows = {
         uuid.UUID(CLIP_ID): clip,
         take_id: VideoTake(id=take_id, status=JOB_READY, file_id=uuid.uuid4()),

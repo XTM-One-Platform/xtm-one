@@ -523,9 +523,7 @@ class TestConcurrentWrites:
 
         assert user_memory._entries_key(USER_ID) not in redis.data
 
-    async def test_a_deleted_account_recreated_under_its_id_gets_nothing_from_a_stale_consolidation(
-        self, monkeypatch
-    ):
+    async def test_a_deleted_account_recreated_under_its_id_gets_nothing_from_a_stale_consolidation(self, monkeypatch):
         """A platform account comes back under its deterministic id and lifts
         its tombstone: the consolidation that read the deleted profile must
         still write nothing into the new account."""
@@ -809,9 +807,7 @@ class TestSweep:
         assert counts["expired"] == 1
         assert [entry.text for entry in _stored(redis)] == [PROFILE_FACTS[0]]
 
-    async def test_a_free_text_profile_is_split_by_the_model_given_the_agents_the_user_worked_with(
-        self, monkeypatch
-    ):
+    async def test_a_free_text_profile_is_split_by_the_model_given_the_agents_the_user_worked_with(self, monkeypatch):
         redis = MemoryRedis()
         use_memory_redis(monkeypatch, redis)
         await redis.set(user_memory._medium_term_key(USER_ID), PROFILE_2026_10_03)

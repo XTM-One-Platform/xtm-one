@@ -30,6 +30,7 @@ import type {
   DeviceAuthorization,
   DevicePollResult,
   IntegrationUserCredential,
+  IntegrationSignInHandoff,
   OpenCrqCompatibility,
   WhatsAppPairing,
 } from "@/types";
@@ -122,6 +123,48 @@ export function useDeleteIntegration() {
       invalidateIntegrationsAndUser(qc);
       dropFromFlowNodeCatalog(qc, "integration", id);
     },
+  });
+}
+
+/**
+ * One integration read by id, for a person the list does not hold it for: the
+ * designated signer of a sign-in handoff (#6106) gets its sign-in view only.
+ */
+export function useIntegrationById(id: string | undefined, enabled: boolean) {
+  return useQuery<Integration>({
+    queryKey: ["integrations", "by-id", id],
+    queryFn: () => api.get(`/integrations/${id}`),
+    enabled: enabled && !!id,
+    retry: false,
+  });
+}
+
+// --- Sign-in handoff (#6106) ---
+
+/** Hand an integration's sign-in to one person (owner or admin). */
+export function useRequestSignInHandoff() {
+  const qc = useQueryClient();
+  return useMutation<
+    { sign_in_handoff: IntegrationSignInHandoff | null },
+    Error,
+    { integrationId: string; user: string; message?: string; expiresInDays?: number }
+  >({
+    mutationFn: ({ integrationId, user, message, expiresInDays }) =>
+      api.post(`/integrations/${integrationId}/sign-in-handoff`, {
+        user,
+        message: message || null,
+        expires_in_days: expiresInDays ?? null,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["integrations"] }),
+  });
+}
+
+/** Withdraw an integration's pending sign-in handoff. */
+export function useCancelSignInHandoff() {
+  const qc = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (integrationId) => api.delete(`/integrations/${integrationId}/sign-in-handoff`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["integrations"] }),
   });
 }
 

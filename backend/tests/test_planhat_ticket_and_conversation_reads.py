@@ -61,9 +61,7 @@ _TICKETS = [
 
 async def _list(**kwargs):
     fn, _ = _tool("list_planhat_tickets")
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json=_TICKETS), None)
         result = await fn(**kwargs)
     return result, mock_req.call_args.kwargs["params"]
@@ -113,9 +111,7 @@ async def test_get_planhat_ticket_shows_custom_severity_and_updated_at():
         "createDate": "2026-11-03T01:00:00.000Z",
         "updatedAt": "2026-11-04T22:15:00.000Z",
     }
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json=payload), None)
         result = await fn(ticket_id="t1")
     assert "Severity: 3 (Low impact)" in result
@@ -137,9 +133,7 @@ async def test_get_planhat_conversation_reads_full_body_and_send_time():
         "companyName": "Acme",
         "users": [{"id": "u1", "name": "Jane Doe"}],
     }
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json=payload), None)
         result = await fn(conversation_id="c1")
 
@@ -157,9 +151,7 @@ async def test_get_planhat_conversation_reads_full_body_and_send_time():
 @pytest.mark.asyncio
 async def test_get_planhat_conversation_rejects_placeholder_id_without_a_call():
     fn, _ = _tool("get_planhat_conversation")
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         result = await fn(conversation_id="unknown")
     assert result.startswith("Error:")
     assert "list_planhat_conversations" in result
@@ -173,9 +165,7 @@ async def test_list_planhat_conversations_shows_the_send_time():
         {"_id": "c1", "type": "email", "subject": "Hi", "date": "2026-11-04T06:44:57.000Z"},
         {"_id": "c2", "type": "note", "subject": "Day only", "date": "2026-11-03"},
     ]
-    with patch(
-        "app.integrations.providers.planhat.safe_request", new_callable=AsyncMock
-    ) as mock_req:
+    with patch("app.integrations.providers.planhat.safe_request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (httpx.Response(200, json=payload), None)
         result = await fn()
     assert "2026-11-04 06:44 UTC" in result

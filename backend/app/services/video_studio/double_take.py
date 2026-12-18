@@ -213,7 +213,12 @@ async def attribute_causes(
     out: list[Finding] = []
     for finding in found:
         scene = scenes.get(str(finding.scene_id or ""))
-        if finding.kind != DOUBLE_IMAGE or finding.data.get("cause") or scene is None or scene.get("type") not in READ_TYPES:
+        if (
+            finding.kind != DOUBLE_IMAGE
+            or finding.data.get("cause")
+            or scene is None
+            or scene.get("type") not in READ_TYPES
+        ):
             out.append(finding)
             continue
         cause = "source_take" if finding.data.get("take_frame") is not None else None

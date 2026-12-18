@@ -90,9 +90,7 @@ def _ts(value: Any) -> str:
     if value in (None, "", 0):
         return ""
     try:
-        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError, OSError):
         return str(value)
 
@@ -267,17 +265,14 @@ def build_tools(
                 return err
             o = resp.json() or {}
             rules = ", ".join(str(r.get("id")) for r in (o.get("rules") or [])[:10])
-            sources = ", ".join(
-                ls.get("name", "?") for ls in (o.get("log_sources") or [])[:8]
-            )
+            sources = ", ".join(ls.get("name", "?") for ls in (o.get("log_sources") or [])[:8])
             lines = [
                 f"Offense #{o.get('id', offense_id)}: {_trunc(o.get('description'), 200)}",
                 f"Status: {o.get('status', '?')} | "
                 f"Magnitude: {_mag_icon(o.get('magnitude'))} {o.get('magnitude', '?')} | "
                 f"Severity: {o.get('severity', '?')} | Credibility: {o.get('credibility', '?')} | "
                 f"Relevance: {o.get('relevance', '?')}",
-                f"Offense source: {o.get('offense_source', '?')} "
-                f"(type id {o.get('offense_type', '?')})",
+                f"Offense source: {o.get('offense_source', '?')} (type id {o.get('offense_type', '?')})",
                 f"Assigned to: {o.get('assigned_to') or 'Unassigned'} | "
                 f"Follow-up: {o.get('follow_up', False)} | Protected: {o.get('protected', False)}",
                 f"Events: {o.get('event_count', 0)} | Flows: {o.get('flow_count', 0)} | "
@@ -286,8 +281,7 @@ def build_tools(
                 f"Start: {_ts(o.get('start_time'))} | "
                 f"Last updated: {_ts(o.get('last_updated_time'))} | "
                 f"Close: {_ts(o.get('close_time'))}",
-                f"Domain id: {o.get('domain_id', '?')} | "
-                f"Closing reason id: {o.get('closing_reason_id') or 'N/A'}",
+                f"Domain id: {o.get('domain_id', '?')} | Closing reason id: {o.get('closing_reason_id') or 'N/A'}",
             ]
             if rules:
                 lines.append(f"Contributing rule ids: {rules}")
@@ -368,8 +362,7 @@ def build_tools(
             lines = [f"Notes on offense {offense_id} ({len(notes)}):"]
             for n in notes:
                 lines.append(
-                    f"\n  [{_ts(n.get('create_time'))}] {n.get('username', '?')}:\n"
-                    f"  {_trunc(n.get('note_text'), 400)}"
+                    f"\n  [{_ts(n.get('create_time'))}] {n.get('username', '?')}:\n  {_trunc(n.get('note_text'), 400)}"
                 )
             return "\n".join(lines)
 
@@ -444,18 +437,12 @@ def build_tools(
                     return []
                 return [a.get(ip_field, "?") for a in (resp.json() or [])]
 
-            sources = await _resolve(
-                "source_addresses", src_ids, "source_ip"
-            )
-            dests = await _resolve(
-                "local_destination_addresses", dst_ids, "local_destination_ip"
-            )
+            sources = await _resolve("source_addresses", src_ids, "source_ip")
+            dests = await _resolve("local_destination_addresses", dst_ids, "local_destination_ip")
 
         lines = [f"Addresses for offense {offense_id}:"]
         lines.append(f"  Source IPs ({len(sources)}): {', '.join(sources) or 'None'}")
-        lines.append(
-            f"  Local destination IPs ({len(dests)}): {', '.join(dests) or 'None'}"
-        )
+        lines.append(f"  Local destination IPs ({len(dests)}): {', '.join(dests) or 'None'}")
         return "\n".join(lines)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -481,9 +468,7 @@ def build_tools(
             lines.append(f"\n... [{len(rows) - max_rows} more rows not shown]")
         return "\n".join(lines)
 
-    async def _fetch_results(
-        client: httpx.AsyncClient, search_id: str, limit: int
-    ) -> tuple[dict | None, str | None]:
+    async def _fetch_results(client: httpx.AsyncClient, search_id: str, limit: int) -> tuple[dict | None, str | None]:
         resp, err = await safe_request(
             client,
             "get",
@@ -639,8 +624,7 @@ def build_tools(
             s = resp.json() or {}
             data = s.get("data") or []
             lines = [
-                f"Reference set '{s.get('name', name)}' "
-                f"[{s.get('element_type', '?')}]",
+                f"Reference set '{s.get('name', name)}' [{s.get('element_type', '?')}]",
                 f"Elements: {s.get('number_of_elements', len(data))} | "
                 f"Namespace: {s.get('namespace', '?')} | TTL: {s.get('time_to_live') or 'none'}",
             ]
@@ -681,9 +665,7 @@ def build_tools(
                 return err
             return f"Value '{value}' removed from reference set '{name}'."
 
-    async def create_qradar_reference_set(
-        name: str, element_type: str = "ALNIC"
-    ) -> str:
+    async def create_qradar_reference_set(name: str, element_type: str = "ALNIC") -> str:
         """Create a new QRadar reference set.
 
         element_type: ALN (alphanumeric), ALNIC (alphanumeric, case-insensitive),
@@ -736,10 +718,7 @@ def build_tools(
                     for ip in iface.get("ip_addresses") or []:
                         if ip.get("value"):
                             ips.append(ip["value"])
-                props = {
-                    p.get("name"): p.get("value")
-                    for p in (a.get("properties") or [])
-                }
+                props = {p.get("name"): p.get("value") for p in (a.get("properties") or [])}
                 hostname = props.get("Unified Name") or props.get("Name") or "?"
                 return (
                     f"  asset #{a.get('id', '?')} {hostname} — "
@@ -749,9 +728,7 @@ def build_tools(
 
             return format_entity_list(assets, _fmt, noun="asset")
 
-    async def list_qradar_rules(
-        enabled_only: bool = False, rule_filter: str = "", limit: int = 30
-    ) -> str:
+    async def list_qradar_rules(enabled_only: bool = False, rule_filter: str = "", limit: int = 30) -> str:
         """List QRadar detection rules (CRE/ADE/building blocks)."""
         clauses: list[str] = []
         if rule_filter:
@@ -829,9 +806,7 @@ def build_tools(
     executor.register("list_qradar_reference_sets", list_qradar_reference_sets)
     executor.register("get_qradar_reference_set", get_qradar_reference_set)
     executor.register("add_qradar_reference_set_value", add_qradar_reference_set_value)
-    executor.register(
-        "delete_qradar_reference_set_value", delete_qradar_reference_set_value
-    )
+    executor.register("delete_qradar_reference_set_value", delete_qradar_reference_set_value)
     executor.register("create_qradar_reference_set", create_qradar_reference_set)
     executor.register("list_qradar_assets", list_qradar_assets)
     executor.register("list_qradar_rules", list_qradar_rules)
@@ -842,8 +817,7 @@ def build_tools(
         ToolDefinition(
             name="get_qradar_status",
             description=(
-                "Validate the IBM QRadar connection and report console version. "
-                "Use first if other QRadar tools fail."
+                "Validate the IBM QRadar connection and report console version. Use first if other QRadar tools fail."
             ),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -968,7 +942,7 @@ def build_tools(
                 "Run an AQL (Ariel Query Language) query against QRadar for threat "
                 "hunting and wait for results. Must be a SELECT; put the time window "
                 "in the query. Example: 'SELECT sourceip, destinationip, username, "
-                "\"Magnitude\" FROM events WHERE magnitude >= 5 LAST 24 HOURS'. "
+                '"Magnitude" FROM events WHERE magnitude >= 5 LAST 24 HOURS\'. '
                 "Common tables: events, flows."
             ),
             input_schema={

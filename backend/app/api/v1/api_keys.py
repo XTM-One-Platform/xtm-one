@@ -275,10 +275,7 @@ def _scope_summary(row: UserApiKey) -> dict[str, Any]:
 
 async def _agent_names(db: AsyncSession, rows: list[UserApiKey]) -> dict[str, str]:
     ids = {
-        canonical
-        for row in rows
-        for entry in (row.agent_ids or [])
-        if (canonical := access.canonical_agent_id(entry))
+        canonical for row in rows for entry in (row.agent_ids or []) if (canonical := access.canonical_agent_id(entry))
     }
     if not ids:
         return {}
@@ -699,9 +696,7 @@ async def admin_list_api_keys(
             for row, key_owner in (await db.execute(base.order_by(UserApiKey.created_at.desc()))).all()
             if issue not in ("full_scope", "beyond_max_lifetime")
             or (
-                access.has_full_scope(row)
-                if issue == "full_scope"
-                else access.beyond_max_lifetime(row.expires_at, now)
+                access.has_full_scope(row) if issue == "full_scope" else access.beyond_max_lifetime(row.expires_at, now)
             )
         ]
         total = len(pairs)
@@ -721,9 +716,7 @@ async def admin_list_api_keys(
                 )
             ).scalar_one()
         )
-        pairs = list(
-            (await db.execute(base.order_by(UserApiKey.created_at.desc()).offset(offset).limit(limit))).all()
-        )
+        pairs = list((await db.execute(base.order_by(UserApiKey.created_at.desc()).offset(offset).limit(limit))).all())
     rows = [row for row, _owner in pairs]
     if summary is None:
         stats = await _buffered_stats(rows)

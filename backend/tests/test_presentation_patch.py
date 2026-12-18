@@ -137,9 +137,7 @@ def test_the_baseline_normalisation_is_idempotent():
 
 def test_replacing_one_word_changes_exactly_one_slide():
     spec = _deck()
-    out = apply_operations(
-        spec, [{"op": "replace_text", "slide": 3, "find": "12 MEUR", "replace": "12.4 MEUR"}]
-    )
+    out = apply_operations(spec, [{"op": "replace_text", "slide": 3, "find": "12 MEUR", "replace": "12.4 MEUR"}])
     patched = validate_spec(out.spec)
     assert [r.index for r in out.changed] == [3]
     assert out.unchanged_count == 4
@@ -158,7 +156,12 @@ def test_replacing_one_word_changes_exactly_one_slide():
         {"op": "delete_slide", "slide": 2},
         {"op": "move_slide", "slide": 5, "to": 2},
         {"op": "update_block", "slide": 3, "block": "2", "fields": {"items": ["Churn 2.8%"]}},
-        {"op": "replace_block", "slide": 3, "block": "1", "content": {"type": "quote", "content": "Wow", "attribution": "CFO"}},
+        {
+            "op": "replace_block",
+            "slide": 3,
+            "block": "1",
+            "content": {"type": "quote", "content": "Wow", "attribution": "CFO"},
+        },
         {"op": "insert_block", "slide": 3, "content": {"type": "text", "content": "Appended."}},
         {"op": "delete_block", "slide": 3, "block": "3"},
         {"op": "replace_text", "find": "Pipeline", "replace": "Sales pipeline", "count": 2},
@@ -212,14 +215,10 @@ def test_untouched_slides_survive_a_burst_of_mixed_operations():
     # Agenda (slide 2) was never named and never moved: it is the ONE slide
     # both untouched and in place; Pipeline moved but its content is intact.
     assert out.unchanged_count == 2
-    assert summarize_patch(out) == (
-        "Edited slides 1, 5; Inserted slide 4; Deleted slide 5; Moved slide 4 to 3"
-    )
+    assert summarize_patch(out) == ("Edited slides 1, 5; Inserted slide 4; Deleted slide 5; Moved slide 4 to 3")
     # The history line follows the kind: a portrait page never says "slide".
     page = dict(out.spec, aspect_ratio="A4")
-    assert summarize_patch(out, page) == (
-        "Edited pages 1, 5; Inserted page 4; Deleted page 5; Moved page 4 to 3"
-    )
+    assert summarize_patch(out, page) == ("Edited pages 1, 5; Inserted page 4; Deleted page 5; Moved page 4 to 3")
     assert summarize_patch(out, out.spec) == summarize_patch(out)
 
 
@@ -311,7 +310,10 @@ def test_a_columns_block_is_addressed_block_column_position():
                             "type": "columns",
                             "columns": [
                                 [{"type": "text", "content": "EMEA strong"}],
-                                [{"type": "text", "content": "APAC building"}, {"type": "text", "content": "LATAM new"}],
+                                [
+                                    {"type": "text", "content": "APAC building"},
+                                    {"type": "text", "content": "LATAM new"},
+                                ],
                             ],
                         },
                     ],
@@ -377,8 +379,18 @@ def test_a_comparison_panel_is_addressed_by_side_then_position():
 def _dashboard_deck() -> dict:
     """A title slide and a three-panel dashboard: a span-2 bar chart
     and a donut on the first row, a table on the second."""
-    bars = {"type": "chart", "kind": "bar", "categories": ["Q1", "Q2", "Q3"], "series": [{"name": "ARR", "values": [4, 5, 7]}]}
-    mix = {"type": "chart", "kind": "donut", "categories": ["EE", "CE"], "series": [{"name": "Mix", "values": [40, 60]}]}
+    bars = {
+        "type": "chart",
+        "kind": "bar",
+        "categories": ["Q1", "Q2", "Q3"],
+        "series": [{"name": "ARR", "values": [4, 5, 7]}],
+    }
+    mix = {
+        "type": "chart",
+        "kind": "donut",
+        "categories": ["EE", "CE"],
+        "series": [{"name": "Mix", "values": [40, 60]}],
+    }
     table = {"type": "table", "headers": ["Region", "ARR"], "rows": [["EMEA", "7"], ["APAC", "3"]]}
     return validate_spec(
         {
@@ -416,7 +428,12 @@ def test_a_dashboard_panel_is_block_n_and_its_neighbours_stay_byte_identical():
                 "op": "update_block",
                 "slide": "2",
                 "block": "1",
-                "fields": {"value_label_fit": "stagger", "legend_position": "bottom", "title": "ARR by quarter", "span": 1},
+                "fields": {
+                    "value_label_fit": "stagger",
+                    "legend_position": "bottom",
+                    "title": "ARR by quarter",
+                    "span": 1,
+                },
             }
         ],
     )
@@ -440,7 +457,14 @@ def test_a_dashboard_panel_is_block_n_and_its_neighbours_stay_byte_identical():
     # The footer of a dashboard is still block 'footer'.
     footed = apply_operations(
         spec,
-        [{"op": "insert_block", "slide": "2", "at": "footer", "content": {"type": "callout", "content": "Plan beaten."}}],
+        [
+            {
+                "op": "insert_block",
+                "slide": "2",
+                "at": "footer",
+                "content": {"type": "callout", "content": "Plan beaten."},
+            }
+        ],
     )
     assert validate_spec(footed.spec)["slides"][1]["footer_block"]["content"] == "Plan beaten."
 
@@ -451,7 +475,12 @@ def test_a_dashboard_panel_is_replaced_added_and_removed_in_place():
     delete_block removes the panel with its figure; an address inside a
     figure, past the panels or nested in an insert is refused by name."""
     spec = _dashboard_deck()
-    trials = {"type": "chart", "kind": "bar", "categories": ["Q1", "Q2"], "series": [{"name": "Trials", "values": [91, 112]}]}
+    trials = {
+        "type": "chart",
+        "kind": "bar",
+        "categories": ["Q1", "Q2"],
+        "series": [{"name": "Trials", "values": [91, 112]}],
+    }
 
     out = apply_operations(spec, [{"op": "replace_block", "slide": "2", "block": "3", "content": trials}])
     third = validate_spec(out.spec)["slides"][1]["panels"][2]
@@ -474,7 +503,10 @@ def test_a_dashboard_panel_is_replaced_added_and_removed_in_place():
     assert len(appended.spec["slides"][1]["panels"]) == 4
 
     for op, message in (
-        ({"op": "update_block", "slide": "2", "block": "1.1", "fields": {"x": 1}}, r"block '1' \(chart\) has no nested blocks"),
+        (
+            {"op": "update_block", "slide": "2", "block": "1.1", "fields": {"x": 1}},
+            r"block '1' \(chart\) has no nested blocks",
+        ),
         ({"op": "delete_block", "slide": "2", "block": "4"}, r"panel 4 does not exist: the dashboard has 3 panel"),
         ({"op": "insert_block", "slide": "2", "at": "1.2", "content": trials}, "a block is added as a panel"),
         ({"op": "insert_block", "slide": "2", "at": "5", "content": trials}, "or 4 to add one at the end"),
@@ -571,7 +603,13 @@ def test_a_delta_tone_is_set_in_place_and_never_rewritten_as_text():
     is replaced in the text only - never in the field, which would then fail
     validation and lose the whole edit."""
     tiles = [
-        {"value": "EUR 1.7M", "label": "Loss, Q3", "sublabel": "success in cost control", "delta": "-18.4% QoQ", "trend": "down"},
+        {
+            "value": "EUR 1.7M",
+            "label": "Loss, Q3",
+            "sublabel": "success in cost control",
+            "delta": "-18.4% QoQ",
+            "trend": "down",
+        },
         {"value": "1.27x", "label": "Burn multiple"},
     ]
     spec = validate_spec(
@@ -603,13 +641,23 @@ def test_a_dashboard_tile_size_is_set_in_place_and_never_rewritten_as_text():
         {"value": "EUR 12.3M", "label": "Region A ARR", "sublabel": "Plan: sm tier"},
         {"value": "EUR 7.8M", "label": "Region B ARR"},
     ]
-    chart = {"type": "chart", "kind": "bar", "categories": ["Q2", "Q3"], "series": [{"name": "ARR", "values": [6.7, 12.3]}]}
+    chart = {
+        "type": "chart",
+        "kind": "bar",
+        "categories": ["Q2", "Q3"],
+        "series": [{"name": "ARR", "values": [6.7, 12.3]}],
+    }
     spec = validate_spec(
         {
             "title": "Regional ARR, Q3 2026",
             "slides": [
                 {"layout": "title", "title": "Q3 2026"},
-                {"layout": "dashboard", "title": "Regional ARR", "tiles": tiles, "panels": [{"title": "ARR", "block": chart}]},
+                {
+                    "layout": "dashboard",
+                    "title": "Regional ARR",
+                    "tiles": tiles,
+                    "panels": [{"title": "ARR", "block": chart}],
+                },
             ],
         }
     )
@@ -683,8 +731,7 @@ def test_insert_slide_positions_and_bounds():
     almost = _deck(extra_slides=DEFAULT_SLIDE_CAP - 6)
     assert len(almost["slides"]) == DEFAULT_SLIDE_CAP - 1
     assert (
-        len(apply_operations(almost, [{"op": "insert_slide", "content": section}]).spec["slides"])
-        == DEFAULT_SLIDE_CAP
+        len(apply_operations(almost, [{"op": "insert_slide", "content": section}]).spec["slides"]) == DEFAULT_SLIDE_CAP
     )
 
 
@@ -735,12 +782,16 @@ def test_delete_and_move_are_accounted_by_their_original_position():
     assert out.moved == [] and out.is_noop
     assert canonical(out.spec) == canonical(spec)
     with pytest.raises(PresentationPatchError, match="only slide"):
-        apply_operations(validate_spec({"title": "One", "slides": [spec["slides"][0]]}), [{"op": "delete_slide", "slide": 1}])
+        apply_operations(
+            validate_spec({"title": "One", "slides": [spec["slides"][0]]}), [{"op": "delete_slide", "slide": 1}]
+        )
 
 
 def test_update_deck_merges_chrome_and_refuses_unknown_fields():
     spec = validate_spec({**_deck(), "chrome": {"show_logo": True, "footer_text": "Filigran"}})
-    out = apply_operations(spec, [{"op": "update_deck", "fields": {"chrome": {"show_footer": False}, "theme": "light"}}])
+    out = apply_operations(
+        spec, [{"op": "update_deck", "fields": {"chrome": {"show_footer": False}, "theme": "light"}}]
+    )
     patched = validate_spec(out.spec)
     assert patched["chrome"]["footer_text"] == "Filigran"  # merged, not replaced
     assert patched["chrome"]["show_footer"] is False
@@ -772,7 +823,9 @@ def test_update_deck_moves_the_logo_without_touching_the_rest_of_the_chrome():
     # A placement the renderer does not know is refused before anything is saved.
     with pytest.raises(PresentationSpecError, match="logo_position"):
         validate_spec(
-            apply_operations(spec, [{"op": "update_deck", "fields": {"chrome": {"logo_position": "bottom-right"}}}]).spec
+            apply_operations(
+                spec, [{"op": "update_deck", "fields": {"chrome": {"logo_position": "bottom-right"}}}]
+            ).spec
         )
 
 
@@ -1017,7 +1070,9 @@ def test_edit_presentation_sets_one_dashboard_chart_in_place(monkeypatch):
         {
             "presentation_id": str(existing.id),
             "expected_revision": "1",
-            "operations": [{"op": "update_block", "slide": "2", "block": "1", "fields": {"value_label_fit": "stagger"}}],
+            "operations": [
+                {"op": "update_block", "slide": "2", "block": "1", "fields": {"value_label_fit": "stagger"}}
+            ],
         },
     )
     assert not result.is_error, result.content
@@ -1240,9 +1295,7 @@ def test_edit_presentation_unlinks_with_none_and_refuses_a_bad_template_id(monke
     before = copy.deepcopy(existing.spec)
     session = _FakeSession(results=_deck_lookup(existing))
     _patch_session(monkeypatch, session)
-    result = _run_tool(
-        executor, "edit_presentation", {"presentation_id": str(existing.id), "template_id": "none"}
-    )
+    result = _run_tool(executor, "edit_presentation", {"presentation_id": str(existing.id), "template_id": "none"})
     assert not result.is_error, result.content
     assert existing.template_container_id is None
     assert existing.revision == 2
@@ -1291,7 +1344,10 @@ def test_edit_presentation_unlinks_with_none_and_refuses_a_bad_template_id(monke
     library = uuid.uuid4()
     existing = _existing_row(user_id)
     session = _FakeSession(
-        results=[*_deck_lookup(existing), *_template_lookup(_template_row(library, name="Partner logos", kind="asset-library"))]
+        results=[
+            *_deck_lookup(existing),
+            *_template_lookup(_template_row(library, name="Partner logos", kind="asset-library")),
+        ]
     )
     _patch_session(monkeypatch, session)
     result = _run_tool(
@@ -1321,7 +1377,15 @@ def test_edit_presentation_links_the_slides_it_wrote(monkeypatch):
             "presentation_id": str(existing.id),
             "operations": [
                 {"op": "replace_text", "slide": 3, "find": "12 MEUR", "replace": "12.4 MEUR"},
-                {"op": "insert_slide", "after": 3, "content": {"layout": "content", "title": "Risks", "blocks": [{"type": "text", "content": "None."}]}},
+                {
+                    "op": "insert_slide",
+                    "after": 3,
+                    "content": {
+                        "layout": "content",
+                        "title": "Risks",
+                        "blocks": [{"type": "text", "content": "None."}],
+                    },
+                },
             ],
         },
     )
@@ -1333,7 +1397,10 @@ def test_edit_presentation_links_the_slides_it_wrote(monkeypatch):
     assert f"  3. [content] Numbers  link: /presentations/{deck}#/{numbers_id}" in result.content
     assert f"  4. [content] Risks  link: /presentations/{deck}#/{risks_id}" in result.content
     # One instruction, on the first slide written, as a ready-made Markdown link.
-    assert f"Point the user at the change: put the slide's link in your reply, e.g. [slide 3](/presentations/{deck}#/{numbers_id})" in result.content
+    assert (
+        f"Point the user at the change: put the slide's link in your reply, e.g. [slide 3](/presentations/{deck}#/{numbers_id})"
+        in result.content
+    )
     # The marker carries the same focus, and only one marker is emitted.
     assert result.content.count("[[PRESENTATION:") == 1
     assert result.content.rstrip().endswith(f"[[PRESENTATION:{deck}#/{numbers_id}]]")
@@ -1381,9 +1448,7 @@ def test_edit_presentation_without_a_written_slide_keeps_the_plain_marker(monkey
     assert f"[[PRESENTATION:{existing.id}]]" in result.content
     assert "link: /presentations/" not in result.content
     assert "Point the user at the change" not in result.content
-    assert reported == [
-        {"event": PRESENTATION_SAVED_EVENT, "presentation_id": str(existing.id), "revision": 2}
-    ]
+    assert reported == [{"event": PRESENTATION_SAVED_EVENT, "presentation_id": str(existing.id), "revision": 2}]
 
     # No-op: nothing written, nothing to point at.
     session = _FakeSession(results=_deck_lookup(existing))
@@ -1551,7 +1616,11 @@ def test_edit_presentation_checks_file_references_on_the_written_slides_only(mon
         {
             "title": "Deck",
             "slides": [
-                {"layout": "content", "title": "Diagram", "blocks": [{"type": "image", "file_id": image_id, "alt": "x"}]},
+                {
+                    "layout": "content",
+                    "title": "Diagram",
+                    "blocks": [{"type": "image", "file_id": image_id, "alt": "x"}],
+                },
                 {"layout": "content", "title": "Words", "blocks": [{"type": "text", "content": "Old words."}]},
             ],
         }
@@ -1784,7 +1853,9 @@ def test_edit_presentation_no_op_never_measures(monkeypatch):
         "edit_presentation",
         {
             "presentation_id": str(existing.id),
-            "operations": [{"op": "update_slide", "slide": 1, "fields": {"title": existing.spec["slides"][0]["title"]}}],
+            "operations": [
+                {"op": "update_slide", "slide": 1, "fields": {"title": existing.spec["slides"][0]["title"]}}
+            ],
         },
     )
     assert not result.is_error, result.content
@@ -2260,9 +2331,7 @@ def test_get_presentation_slides_selector_returns_the_named_slides_whole(monkeyp
     session = _FakeSession(results=_deck_lookup(existing))
     _patch_session(monkeypatch, session)
     _defs, executor = _build_tools(str(user_id))
-    content = _run_tool(
-        executor, "get_presentation", {"presentation_id": str(existing.id), "slides": "3, 5"}
-    ).content
+    content = _run_tool(executor, "get_presentation", {"presentation_id": str(existing.id), "slides": "3, 5"}).content
     # The outline is always complete, with ids.
     for i, slide in enumerate(existing.spec["slides"]):
         assert f"{i + 1}. [{slide['layout']}]" in content
@@ -2322,9 +2391,7 @@ def test_get_presentation_rejects_a_selector_that_names_nothing(monkeypatch):
     session = _FakeSession(results=_deck_lookup(existing))
     _patch_session(monkeypatch, session)
     _defs, executor = _build_tools(str(user_id))
-    content = _run_tool(
-        executor, "get_presentation", {"presentation_id": str(existing.id), "slides": "40-45"}
-    ).content
+    content = _run_tool(executor, "get_presentation", {"presentation_id": str(existing.id), "slides": "40-45"}).content
     assert content.startswith("Error:") and "out of bounds" in content
 
 
@@ -2420,7 +2487,9 @@ def test_replace_text_never_rewrites_a_hero_or_an_overlay():
     with pytest.raises(PresentationPatchError):
         apply_operations(baseline, [{"op": "replace_text", "find": "accent", "replace": "error"}])
     # The colour IS an edit through update_slide, like the hero itself.
-    result = apply_operations(baseline, [{"op": "update_slide", "slide": "1", "fields": {"hero_tone": "gradient_from"}}])
+    result = apply_operations(
+        baseline, [{"op": "update_slide", "slide": "1", "fields": {"hero_tone": "gradient_from"}}]
+    )
     assert result.spec["slides"][0]["hero_tone"] == "gradient_from"
     assert result.spec["slides"][0]["hero"] == "gradient"
 
@@ -2527,7 +2596,13 @@ def test_update_slide_leaves_an_absent_look_field_alone_and_a_null_one_falls_bac
                 {
                     "op": "update_slide",
                     "slide": "1",
-                    "fields": {"theme": None, "hero": None, "hero_tone": None, "overlay": None, "hero_accent_word": None},
+                    "fields": {
+                        "theme": None,
+                        "hero": None,
+                        "hero_tone": None,
+                        "overlay": None,
+                        "hero_accent_word": None,
+                    },
                 }
             ],
         ).spec
@@ -2560,8 +2635,7 @@ def test_edit_presentation_refuses_a_slide_theme_the_linked_template_cannot_dres
     )
     assert result.is_error, result.content
     assert result.content.startswith(
-        "Nothing was changed: Slide 1 theme 'light': not supported by the template "
-        "'XTM One Brand Deck' (dark only)."
+        "Nothing was changed: Slide 1 theme 'light': not supported by the template 'XTM One Brand Deck' (dark only)."
     )
     assert existing.revision == 1
     assert "theme" not in existing.spec["slides"][0]
@@ -2666,7 +2740,11 @@ def test_edit_presentation_sets_a_supported_slide_theme_and_the_outline_marks_it
         {
             "presentation_id": str(existing.id),
             "operations": [
-                {"op": "update_slide", "slide": "1", "fields": {"theme": "dark", "hero": "gradient", "hero_accent_word": True}}
+                {
+                    "op": "update_slide",
+                    "slide": "1",
+                    "fields": {"theme": "dark", "hero": "gradient", "hero_accent_word": True},
+                }
             ],
         },
     )
@@ -2758,7 +2836,9 @@ def test_edit_presentation_template_change_gives_each_cover_the_new_templates_de
     _patch_session(monkeypatch, session)
 
     _defs, executor = _build_tools(str(user_id))
-    result = _run_tool(executor, "edit_presentation", {"presentation_id": str(existing.id), "template_id": str(template_id)})
+    result = _run_tool(
+        executor, "edit_presentation", {"presentation_id": str(existing.id), "template_id": str(template_id)}
+    )
     assert not result.is_error, result.content
     assert existing.spec["slides"][0]["hero"] == "split"
     assert existing.spec["slides"][4]["hero"] == "gradient" and existing.spec["slides"][4]["theme"] == "dark"
@@ -2785,7 +2865,10 @@ def test_edit_presentation_update_deck_theme_reports_how_far_it_reached(monkeypa
     )
     assert not result.is_error, result.content
     assert "0 slides changed, 5 unchanged" in result.content
-    assert "Deck theme 'dark': 3 slides inherited the change; 2 kept their own theme and were left as they are: slides 1 (dark), 5 (light)" in result.content
+    assert (
+        "Deck theme 'dark': 3 slides inherited the change; 2 kept their own theme and were left as they are: slides 1 (dark), 5 (light)"
+        in result.content
+    )
     assert existing.spec["slides"][0]["theme"] == "dark" and existing.spec["slides"][4]["theme"] == "light"
 
 
@@ -2832,4 +2915,7 @@ def test_generate_presentation_applies_the_templates_slide_defaults(monkeypatch)
     assert payload["slides"][2]["hero_tone"] == "muted"
     validate_spec(payload)
     # Nothing readable: no defaults at all.
-    assert template_deck_defaults({"deck_defaults": {"hero_defaults": "gradient", "slide_themes": [], "hero_tones": 3}}) == {}
+    assert (
+        template_deck_defaults({"deck_defaults": {"hero_defaults": "gradient", "slide_themes": [], "hero_tones": 3}})
+        == {}
+    )

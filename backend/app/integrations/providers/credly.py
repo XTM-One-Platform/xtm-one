@@ -98,9 +98,7 @@ async def _paginated_fetch(
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     organization_id, token = parse_compound_token(token, 2)
     headers = _headers(token)
     org_base = f"{_BASE_URL}/organizations/{organization_id}" if organization_id else ""
@@ -232,9 +230,7 @@ def build_tools(
 
             owner = t.get("owner", {})
             if owner:
-                lines.append(
-                    f"\nOwner: {owner.get('name', 'N/A')} (ID: {owner.get('id', 'N/A')})"
-                )
+                lines.append(f"\nOwner: {owner.get('name', 'N/A')} (ID: {owner.get('id', 'N/A')})")
 
             alignments = t.get("alignments", [])
             if alignments:
@@ -335,11 +331,7 @@ def build_tools(
             template_id = template.get("id", "N/A") if template else "N/A"
 
             user = b.get("user", {})
-            user_name = (
-                f"{user.get('first_name', '')} {user.get('last_name', '')}".strip()
-                if user
-                else "N/A"
-            )
+            user_name = f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() if user else "N/A"
             user_email = user.get("email", "N/A") if user else "N/A"
 
             lines = [
@@ -374,21 +366,13 @@ def build_tools(
                 for e in evidence:
                     etype = e.get("type", "Unknown")
                     if etype == "UrlEvidence":
-                        lines.append(
-                            f"  [{etype}] {e.get('name', 'N/A')} — {e.get('value', 'N/A')}"
-                        )
+                        lines.append(f"  [{etype}] {e.get('name', 'N/A')} — {e.get('value', 'N/A')}")
                     elif etype == "PlainTextEvidence":
-                        lines.append(
-                            f"  [{etype}] {e.get('title', 'N/A')} — {e.get('description', 'N/A')[:200]}"
-                        )
+                        lines.append(f"  [{etype}] {e.get('title', 'N/A')} — {e.get('description', 'N/A')[:200]}")
                     elif etype == "IdEvidence":
-                        lines.append(
-                            f"  [{etype}] {e.get('title', 'N/A')} — {e.get('description', 'N/A')}"
-                        )
+                        lines.append(f"  [{etype}] {e.get('title', 'N/A')} — {e.get('description', 'N/A')}")
                     else:
-                        lines.append(
-                            f"  [{etype}] {e.get('name', e.get('title', 'N/A'))}"
-                        )
+                        lines.append(f"  [{etype}] {e.get('name', e.get('title', 'N/A'))}")
 
             if template:
                 skills = ", ".join(template.get("skills", [])) or "None"

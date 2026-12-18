@@ -80,12 +80,13 @@ _TAB_KEYS = {
     "title": "titleTabs",
     "text": "textTabs",
 }
-_ENVELOPE_STATUSES = frozenset(
-    {"created", "sent", "delivered", "completed", "declined", "voided", "signed", "deleted"}
-)
-# listStatusChanges user_filter: whose envelopes the listing covers. Without it DocuSign returns
-# the envelopes the caller sent or receives; shared_with_me adds those other users shared with them.
-_ENVELOPE_USER_FILTERS = frozenset({"all", "owned_by_me", "sent_by_me", "shared_with_me"})
+_ENVELOPE_STATUSES = frozenset({"created", "sent", "delivered", "completed", "declined", "voided", "signed", "deleted"})
+# listStatusChanges user_filter (eSignature REST v2.1): narrows the listing to the envelopes the
+# caller sent, receives, or receives without having sent. Without it DocuSign returns both. It never
+# widens the listing to other users' envelopes: user_id (the sender's account user id) does that.
+_ENVELOPE_USER_FILTERS = frozenset({"sender", "recipient", "recipient_only"})
+_USER_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_FOLDER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 # ---------------------------------------------------------------------------
@@ -95,11 +96,7 @@ _ENVELOPE_USER_FILTERS = frozenset({"all", "owned_by_me", "sent_by_me", "shared_
 
 def auth_host(environment: str) -> str:
     """The OAuth host of *environment*: ``demo`` or anything else (production)."""
-    return (
-        "account-d.docusign.com"
-        if (environment or "").strip().lower() == "demo"
-        else "account.docusign.com"
-    )
+    return "account-d.docusign.com" if (environment or "").strip().lower() == "demo" else "account.docusign.com"
 
 
 def normalize_private_key(key: str) -> str:
@@ -116,9 +113,7 @@ def normalize_private_key(key: str) -> str:
     return "\n".join([head, *lines, tail])
 
 
-def compound_credential(
-    secret: str, extra: dict, *, jwt_grant: bool, integration_key: str = ""
-) -> str:
+def compound_credential(secret: str, extra: dict, *, jwt_grant: bool, integration_key: str = "") -> str:
     """The compound credential the tools and the connection test run on.
 
     *secret* is the OAuth access token, or the RSA private key of the JWT Grant;
@@ -142,9 +137,7 @@ def compound_credential(
 
 def parse_token(token: str) -> dict[str, str]:
     """The fields of the compound credential (see the module docstring)."""
-    environment, account_id, mode, rest = parse_compound_token(
-        token or "", 4, greedy_last=True
-    )
+    environment, account_id, mode, rest = parse_compound_token(token or "", 4, greedy_last=True)
     mode = mode.strip().lower()
     if mode not in ("oauth", "jwt"):
         # A bare token (the catalog's dummy, a legacy row): an OAuth access
@@ -178,8 +171,7 @@ async def jwt_grant_token(
     """An access token minted with the JWT Grant, cached until shortly before it expires."""
     if not (integration_key and user_id and private_key):
         return None, (
-            "Error: DocuSign JWT Grant needs the integration key, the user ID to "
-            "impersonate and the RSA private key."
+            "Error: DocuSign JWT Grant needs the integration key, the user ID to impersonate and the RSA private key."
         )
     cache_key = app_token_cache_key("docusign", environment, integration_key, user_id, private_key)
     cached = get_cached_app_token(cache_key)
@@ -203,8 +195,7 @@ async def jwt_grant_token(
     except Exception as exc:
         logger.warning("DocuSign: cannot sign the JWT assertion: %s", format_exception_message(exc))
         return None, (
-            "Error: DocuSign JWT Grant failed - the RSA private key could not sign the "
-            "assertion (check the key)."
+            "Error: DocuSign JWT Grant failed - the RSA private key could not sign the assertion (check the key)."
         )
     async with egress_client(timeout=20) as client:
         resp, err = await safe_request(
@@ -275,9 +266,7 @@ async def resolve_account(
     else:
         chosen = next((a for a in accounts if a.get("is_default")), accounts[0] if accounts else None)
     if chosen is None or not chosen.get("base_uri"):
-        return None, (
-            "Error: DocuSign returned no account for this token - check the user and the account ID."
-        )
+        return None, ("Error: DocuSign returned no account for this token - check the user and the account ID.")
     base_uri = str(chosen["base_uri"]).rstrip("/")
     account = {
         "account_id": str(chosen.get("account_id", "")),
@@ -628,9 +617,7 @@ def _fmt_recipient(r: dict) -> str:
     return " | ".join(parts)
 
 
-def format_envelope(
-    envelope: dict, recipients: dict | None = None, documents: list | None = None
-) -> str:
+def format_envelope(envelope: dict, recipients: dict | None = None, documents: list | None = None) -> str:
     """A readable envelope: status, dates, sender, recipients, documents."""
     lines = [
         f"Envelope {envelope.get('envelopeId', '?')} - {envelope.get('emailSubject', '')} - "
@@ -777,9 +764,7 @@ def envelope_event_payload(
     }
 
 
-def envelope_events(
-    envelope: dict, event: str, *, since: str = "", environment: str = "production"
-) -> list[dict]:
+def envelope_events(envelope: dict, event: str, *, since: str = "", environment: str = "production") -> list[dict]:
     """The payloads of *event* that *envelope* carries.
 
     An envelope event when the envelope has its status; ``recipient_completed``
@@ -803,9 +788,7 @@ def envelope_events(
     return payloads
 
 
-async def list_envelope_changes(
-    token: str, from_date: str, count: int
-) -> tuple[list[dict], str, str | None]:
+async def list_envelope_changes(token: str, from_date: str, count: int) -> tuple[list[dict], str, str | None]:
     """``(envelopes, environment, error)``: the envelopes changed since *from_date*,
     oldest first, with their recipients (``GET /envelopes``, listStatusChanges)."""
     fields = parse_token(token)
@@ -848,9 +831,7 @@ async def list_envelope_changes(
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build the DocuSign tools from the compound credential (module docstring)."""
     fields = parse_token(token)
     if not (fields.get("access_token") or fields.get("private_key")):
@@ -869,9 +850,7 @@ def build_tools(
         return access, account["base_url"], None
 
     def _headers(access: str) -> dict[str, str]:
-        return bearer_auth_headers(
-            access, extra={"Accept": "application/json", "Content-Type": "application/json"}
-        )
+        return bearer_auth_headers(access, extra={"Accept": "application/json", "Content-Type": "application/json"})
 
     async def _call(
         method: str,
@@ -926,9 +905,7 @@ def build_tools(
             return None, {}, f"Error: at most {_MAX_DOCUMENTS} documents per envelope."
         documents: list[dict] = []
         for index, file_id in enumerate(ids, start=1):
-            piped = await read_pipe_file(
-                file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="DocuSign"
-            )
+            piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_FILE_BYTES, target="DocuSign")
             if isinstance(piped, str):
                 return None, {}, piped
             data, filename, content_type = piped
@@ -1076,9 +1053,7 @@ def build_tools(
                 else "anchor_occurrence applied before sending."
             )
         if not anchor_tabs:
-            lines.append(
-                "No anchor tabs given: the signers place their signature themselves (free-form signing)."
-            )
+            lines.append("No anchor tabs given: the signers place their signature themselves (free-form signing).")
         if embedded and envelope_id:
             lines.append("Embedded signing URLs (valid 5 minutes):")
             lines.extend(await _signing_urls(envelope_id, payload["recipients"], return_url.strip()))
@@ -1129,6 +1104,8 @@ def build_tools(
         search_text: str = "",
         count: int = 20,
         user_filter: str = "",
+        sent_by: str = "",
+        folder_ids: str = "",
     ) -> str:
         """List envelopes changed since from_date (default: the last 30 days), newest first."""
         params: dict[str, Any] = {
@@ -1153,6 +1130,27 @@ def build_tools(
             if scope not in _ENVELOPE_USER_FILTERS:
                 return f"Error: user_filter must be one of {', '.join(sorted(_ENVELOPE_USER_FILTERS))}."
             params["user_filter"] = scope
+        folders = [f.strip() for f in (folder_ids or "").split(",") if f.strip()]
+        if folders:
+            if any(not _FOLDER_ID.match(f) for f in folders):
+                return "Error: folder_ids must be folder ids separated by commas."
+            params["folder_ids"] = ",".join(folders)
+        sender = (sent_by or "").strip()
+        if sender:
+            if _USER_GUID.match(sender):
+                params["user_id"] = sender
+            elif "@" in sender:
+                found, u_err = await _call(
+                    "get", "users", f"find the account user {sender}", params={"email": sender}, read=True
+                )
+                if u_err:
+                    return u_err
+                users = [u for u in (found or {}).get("users", []) if isinstance(u, dict) and u.get("userId")]
+                if not users:
+                    return f"Error: no user of this DocuSign account has the email {sender}."
+                params["user_id"] = users[0]["userId"]
+            else:
+                return "Error: sent_by must be an account user id (GUID) or an email."
         data, err = await _call("get", "envelopes", "list envelopes", params=params, read=True)
         if err:
             return err
@@ -1195,8 +1193,7 @@ def build_tools(
             persist_file_fn=persist_file_fn,
             links=[("Envelope", _web_link(environment, eid))],
             details=[
-                f"Document {doc} of envelope {eid}"
-                + (" with the certificate of completion." if certificate else ".")
+                f"Document {doc} of envelope {eid}" + (" with the certificate of completion." if certificate else ".")
             ],
         )
 
@@ -1324,9 +1321,7 @@ def build_tools(
             body["emailSubject"] = email_subject.strip()[:100]
         if (email_message or "").strip():
             body["emailBlurb"] = email_message.strip()[:10000]
-        data, err = await _call(
-            "post", "envelopes", f"create an envelope from template {template_id}", body=body
-        )
+        data, err = await _call("post", "envelopes", f"create an envelope from template {template_id}", body=body)
         if err:
             return err
         envelope_id = str(data.get("envelopeId", ""))
@@ -1451,8 +1446,7 @@ def build_tools(
         ToolDefinition(
             name="send_docusign_envelope",
             description=(
-                "Send a DocuSign envelope created as a draft (status 'created'): the signers receive "
-                "the signing email."
+                "Send a DocuSign envelope created as a draft (status 'created'): the signers receive the signing email."
             ),
             input_schema={
                 "type": "object",
@@ -1481,9 +1475,9 @@ def build_tools(
             description=(
                 "List DocuSign envelopes changed since from_date (ISO 8601; default the last 30 days), newest "
                 "first, optionally until to_date, with a status filter (sent, delivered, completed, declined, "
-                "voided, created) and a search text over subjects and recipients. user_filter widens or narrows "
-                "whose envelopes are listed: shared_with_me for the envelopes other users shared with you "
-                "(Shared Access), all, owned_by_me or sent_by_me; default: the ones you sent or receive."
+                "voided, created) and a search text over subjects and recipients. Default: the envelopes you "
+                "sent or receive; user_filter narrows them, sent_by lists another account user's envelopes "
+                "(Shared Access), folder_ids one or more folders."
             ),
             input_schema={
                 "type": "object",
@@ -1496,8 +1490,13 @@ def build_tools(
                     "user_filter": {
                         "type": "string",
                         "enum": sorted(_ENVELOPE_USER_FILTERS),
-                        "description": "shared_with_me: envelopes other users shared with you.",
+                        "description": "sender: sent by you; recipient: you receive; recipient_only: you receive, not sent.",
                     },
+                    "sent_by": {
+                        "type": "string",
+                        "description": "User id (GUID) or email of the account user whose sent envelopes to list.",
+                    },
+                    "folder_ids": {"type": "string", "description": "Folder ids, separated by commas."},
                 },
             },
             source=_SOURCE,
@@ -1536,8 +1535,7 @@ def build_tools(
         ToolDefinition(
             name="resend_docusign_envelope",
             description=(
-                "Resend the DocuSign signing notification to the signers of an envelope who have not "
-                "completed it."
+                "Resend the DocuSign signing notification to the signers of an envelope who have not completed it."
             ),
             input_schema={
                 "type": "object",

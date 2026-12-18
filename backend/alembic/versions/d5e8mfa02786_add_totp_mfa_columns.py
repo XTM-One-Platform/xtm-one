@@ -88,9 +88,7 @@ def upgrade() -> None:
     set_lock_timeout(conn)
     for column, ddl_type in _COLUMNS:
         if column in missing:
-            op.execute(
-                f"ALTER TABLE {_USERS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"
-            )
+            op.execute(f"ALTER TABLE {_USERS} ADD COLUMN IF NOT EXISTS {column} {ddl_type}")
 
 
 def downgrade() -> None:

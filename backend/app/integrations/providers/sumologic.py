@@ -97,8 +97,7 @@ _INDICATOR_ACTIONS: frozenset[str] = frozenset({"list", "create"})
 # Monitor status filter values map lowercase input -> the canonical CamelCase the
 # monitors search DSL expects (monitorStatus:Critical, etc.).
 _MONITOR_STATUSES: dict[str, str] = {
-    s.lower(): s
-    for s in ("Normal", "Critical", "Warning", "MissingData", "Disabled", "AllTriggered")
+    s.lower(): s for s in ("Normal", "Critical", "Warning", "MissingData", "Disabled", "AllTriggered")
 }
 # Collector state filter values accepted by the Collector Management API.
 _COLLECTOR_FILTERS: frozenset[str] = frozenset({"installed", "hosted", "dead", "alive"})
@@ -138,9 +137,7 @@ def _epoch_ms(value: Any) -> str:
     if value in (None, "", 0, "0"):
         return ""
     try:
-        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError, OSError):
         return str(value)
 
@@ -283,9 +280,7 @@ def build_tools(
 
     async def get_sumologic_status() -> str:
         """Validate the Sumo Logic connection (cheap authenticated collectors probe)."""
-        data, err = await _api(
-            "get", "/v1/collectors", "verify connection", params={"limit": 1}
-        )
+        data, err = await _api("get", "/v1/collectors", "verify connection", params={"limit": 1})
         if err:
             return err
         collectors = (data or {}).get("collectors", []) if isinstance(data, dict) else []
@@ -378,10 +373,7 @@ def build_tools(
                 return start_err
             start_json = _safe_json(start_resp)
             if not isinstance(start_json, dict):
-                return (
-                    "Error: Sumo Logic returned an unreadable response when "
-                    "creating the search job."
-                )
+                return "Error: Sumo Logic returned an unreadable response when creating the search job."
             job_id = start_json.get("id")
             if not job_id:
                 return "Error: Sumo Logic did not return a search job id."
@@ -404,10 +396,7 @@ def build_tools(
                 status = _safe_json(poll_resp)
                 if not isinstance(status, dict):
                     await _delete_search_job(client, job_id)
-                    return (
-                        "Error: Sumo Logic returned an unreadable response while "
-                        f"polling search job {job_id}."
-                    )
+                    return f"Error: Sumo Logic returned an unreadable response while polling search job {job_id}."
                 state = status.get("state", "")
                 record_count = status.get("recordCount", 0) or 0
                 if state in ("DONE GATHERING RESULTS", "CANCELLED"):
@@ -442,10 +431,7 @@ def build_tools(
                 return page_err
             page_json = _safe_json(page_resp)
             if not isinstance(page_json, dict):
-                return (
-                    "Error: Sumo Logic returned an unreadable response when "
-                    f"fetching search {kind}."
-                )
+                return f"Error: Sumo Logic returned an unreadable response when fetching search {kind}."
             return _format_search_page(page_json, kind, limit)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -519,8 +505,7 @@ def build_tools(
             return f"Insight {insight_id} not found."
         signals = i.get("signals") or []
         lines = [
-            f"Insight {i.get('readableId') or i.get('id', insight_id)}: "
-            f"{_trunc(i.get('name'), 200)}",
+            f"Insight {i.get('readableId') or i.get('id', insight_id)}: {_trunc(i.get('name'), 200)}",
             f"Severity: {_sev_icon(i.get('severity'))} {i.get('severity', '?')} | "
             f"Status: {_status_name(i.get('status'))} | "
             f"Resolution: {i.get('resolution') or 'N/A'}",
@@ -541,9 +526,7 @@ def build_tools(
                 )
         return "\n".join(lines)
 
-    async def update_sumologic_insight_status(
-        insight_id: str, status: str, resolution: str = ""
-    ) -> str:
+    async def update_sumologic_insight_status(insight_id: str, status: str, resolution: str = "") -> str:
         """Set the status of a Cloud SIEM insight (new, inprogress, closed).
 
         Closing an insight (status=closed) records a resolution - one of
@@ -599,9 +582,7 @@ def build_tools(
             f"    Created: {_dt(s.get('timestamp') or s.get('created'))}"
         )
 
-    async def list_sumologic_signals(
-        query: str = "", offset: int = 0, limit: int = 20
-    ) -> str:
+    async def list_sumologic_signals(query: str = "", offset: int = 0, limit: int = 20) -> str:
         """List Cloud SIEM signals (the building blocks of insights).
 
         ``query`` is the Cloud SIEM search DSL (e.g.
@@ -624,9 +605,7 @@ def build_tools(
 
     async def get_sumologic_signal(signal_id: str) -> str:
         """Get full detail of a Cloud SIEM signal by id."""
-        data, err = await _api(
-            "get", f"/sec/v1/signals/{signal_id}", f"get signal {signal_id}"
-        )
+        data, err = await _api("get", f"/sec/v1/signals/{signal_id}", f"get signal {signal_id}")
         if err:
             return err
         s = _cse_data(data)
@@ -653,9 +632,7 @@ def build_tools(
             f"    First seen: {_dt(e.get('firstSeen'))} | Last seen: {_dt(e.get('lastSeen'))}"
         )
 
-    async def list_sumologic_entities(
-        query: str = "", offset: int = 0, limit: int = 20
-    ) -> str:
+    async def list_sumologic_entities(query: str = "", offset: int = 0, limit: int = 20) -> str:
         """List Cloud SIEM entities (hosts, users, IPs) with their activity scores.
 
         ``query`` is the Cloud SIEM search DSL (e.g.
@@ -694,15 +671,13 @@ def build_tools(
             f"Activity score: {e.get('activityScore', 'N/A')} | "
             f"Whitelisted: {e.get('isWhitelisted', e.get('whitelisted', False))} | "
             f"Inventory data: {e.get('inventoryData', e.get('hasInventoryData', False))}",
-            f"Hostname: {e.get('hostname') or 'N/A'} | "
-            f"OS: {_trunc(e.get('operatingSystem'), 80) or 'N/A'}",
+            f"Hostname: {e.get('hostname') or 'N/A'} | OS: {_trunc(e.get('operatingSystem'), 80) or 'N/A'}",
             f"First seen: {_dt(e.get('firstSeen'))} | Last seen: {_dt(e.get('lastSeen'))}",
         ]
         tags = e.get("tags") or []
         if tags:
             rendered = ", ".join(
-                f"{t.get('key')}={t.get('value')}" if isinstance(t, dict) else str(t)
-                for t in tags[:8]
+                f"{t.get('key')}={t.get('value')}" if isinstance(t, dict) else str(t) for t in tags[:8]
             )
             lines.append(f"Tags: {rendered}")
         return "\n".join(lines)
@@ -711,17 +686,13 @@ def build_tools(
     # 4. CLOUD SIEM - THREAT INTELLIGENCE (creating intelligence)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_sumologic_threat_intel_sources(
-        offset: int = 0, limit: int = 20
-    ) -> str:
+    async def list_sumologic_threat_intel_sources(offset: int = 0, limit: int = 20) -> str:
         """List Cloud SIEM threat-intel sources (needed to create indicators)."""
         params = {
             "offset": max(0, int(offset or 0)),
             "limit": max(1, min(int(limit or 20), _MAX_PAGE)),
         }
-        data, err = await _api(
-            "get", "/sec/v1/threat-intel-sources", "list threat intel sources", params=params
-        )
+        data, err = await _api("get", "/sec/v1/threat-intel-sources", "list threat intel sources", params=params)
         if err:
             return err
         sources = _cse_objects(data)
@@ -788,12 +759,11 @@ def build_tools(
         # create
         if not source_id or not value:
             return (
-                "Error: creating an indicator requires source_id (from "
-                "list_sumologic_threat_intel_sources) and value."
+                "Error: creating an indicator requires source_id (from list_sumologic_threat_intel_sources) and value."
             )
-        default_expiry = (
-            datetime.now(UTC) + timedelta(days=_INDICATOR_DEFAULT_TTL_DAYS)
-        ).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        default_expiry = (datetime.now(UTC) + timedelta(days=_INDICATOR_DEFAULT_TTL_DAYS)).strftime(
+            "%Y-%m-%dT%H:%M:%S.000Z"
+        )
         indicator = {
             "value": value,
             "active": bool(active),
@@ -839,9 +809,7 @@ def build_tools(
             "limit": max(1, min(int(limit or 25), _MAX_PAGE)),
             "offset": max(0, int(offset or 0)),
         }
-        data, err = await _api(
-            "get", "/v1/monitors/search", "list monitors", params=params
-        )
+        data, err = await _api("get", "/v1/monitors/search", "list monitors", params=params)
         if err:
             return err
         rows = data if isinstance(data, list) else []
@@ -862,9 +830,7 @@ def build_tools(
 
         return format_entity_list(rows, _fmt, noun="monitor")
 
-    async def list_sumologic_collectors(
-        collector_filter: str = "", limit: int = 25, offset: int = 0
-    ) -> str:
+    async def list_sumologic_collectors(collector_filter: str = "", limit: int = 25, offset: int = 0) -> str:
         """List Sumo Logic collectors (data inputs). Optionally filter by state.
 
         ``collector_filter`` is one of installed, hosted, dead, alive
@@ -882,9 +848,7 @@ def build_tools(
                     f"values are {', '.join(sorted(_COLLECTOR_FILTERS))}."
                 )
             params["filter"] = normalized
-        data, err = await _api(
-            "get", "/v1/collectors", "list collectors", params=params
-        )
+        data, err = await _api("get", "/v1/collectors", "list collectors", params=params)
         if err:
             return err
         collectors = (data or {}).get("collectors", []) if isinstance(data, dict) else []
@@ -913,12 +877,8 @@ def build_tools(
     executor.register("get_sumologic_signal", get_sumologic_signal)
     executor.register("list_sumologic_entities", list_sumologic_entities)
     executor.register("get_sumologic_entity", get_sumologic_entity)
-    executor.register(
-        "list_sumologic_threat_intel_sources", list_sumologic_threat_intel_sources
-    )
-    executor.register(
-        "manage_sumologic_threat_indicators", manage_sumologic_threat_indicators
-    )
+    executor.register("list_sumologic_threat_intel_sources", list_sumologic_threat_intel_sources)
+    executor.register("manage_sumologic_threat_indicators", manage_sumologic_threat_indicators)
     executor.register("list_sumologic_monitors", list_sumologic_monitors)
     executor.register("list_sumologic_collectors", list_sumologic_collectors)
 
@@ -1098,8 +1058,7 @@ def build_tools(
         ToolDefinition(
             name="get_sumologic_entity",
             description=(
-                "Get full detail of a Cloud SIEM entity by id (activity score, "
-                "first/last seen, OS, inventory tags)."
+                "Get full detail of a Cloud SIEM entity by id (activity score, first/last seen, OS, inventory tags)."
             ),
             input_schema={
                 "type": "object",

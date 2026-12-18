@@ -82,22 +82,16 @@ class TestExposureAuthority:
         narrowing the authority."""
         gid = str(uuid.uuid4())
         groups["ids"] = [gid]
-        agent = _Agent(
-            shared_group_ids=[gid], shared_group_permissions={gid: "config"}
-        )
+        agent = _Agent(shared_group_ids=[gid], shared_group_permissions={gid: "config"})
         assert await expo.user_can_expose(None, _User(), agent) is True
 
     async def test_read_only_group_member_may_not_expose(self, groups):
         gid = str(uuid.uuid4())
         groups["ids"] = [gid]
-        agent = _Agent(
-            shared_group_ids=[gid], shared_group_permissions={gid: "read_only"}
-        )
+        agent = _Agent(shared_group_ids=[gid], shared_group_permissions={gid: "read_only"})
         assert await expo.user_can_expose(None, _User(), agent) is False
 
-    async def test_builtin_agent_is_exposable_in_xtm_one_mode(
-        self, groups, monkeypatch
-    ):
+    async def test_builtin_agent_is_exposable_in_xtm_one_mode(self, groups, monkeypatch):
         """XTM One's read-only rule for built-ins does not reach exposure.
 
         That rule exists because ``seed._sync_agent_fields`` overwrites a
@@ -125,9 +119,7 @@ class TestExposureAuthority:
         agent = _Agent(company_managed=True, builtin=True)
         assert await expo.user_can_expose(None, _User(), agent) is False
 
-    async def test_builtin_agent_stays_exposable_outside_xtm_one_mode(
-        self, groups, monkeypatch
-    ):
+    async def test_builtin_agent_stays_exposable_outside_xtm_one_mode(self, groups, monkeypatch):
         """Unchanged in copilot/dev mode, where the read-only rule never
         applied in the first place."""
         from app.core.config import settings
@@ -136,9 +128,7 @@ class TestExposureAuthority:
         agent = _Agent(company_managed=True, builtin=True)
         assert await expo.user_can_expose(None, _User(role="admin"), agent) is True
 
-    async def test_builtin_read_only_rule_still_holds_for_ordinary_edits(
-        self, groups, monkeypatch
-    ):
+    async def test_builtin_read_only_rule_still_holds_for_ordinary_edits(self, groups, monkeypatch):
         """The carve-out is opt-in per call site, not a change to the gate.
 
         Without ``allow_builtin`` the same agent is refused, so every other
@@ -149,10 +139,7 @@ class TestExposureAuthority:
 
         monkeypatch.setattr(settings, "platform_mode", "xtm_one")
         agent = _Agent(company_managed=True, builtin=True)
-        assert (
-            writable_agent_error(agent, _User(role="admin"), [], action="edit")
-            == "Cannot edit built-in agents."
-        )
+        assert writable_agent_error(agent, _User(role="admin"), [], action="edit") == "Cannot edit built-in agents."
 
     async def test_company_managed_agent_is_admin_only(self, groups):
         owner = _User()

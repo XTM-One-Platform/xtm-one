@@ -58,14 +58,10 @@ def _is_vt_upload_url(url: str) -> bool:
     except ValueError:
         return False
     host = (parts.hostname or "").lower()
-    return parts.scheme == "https" and (
-        host == "virustotal.com" or host.endswith(".virustotal.com")
-    )
+    return parts.scheme == "https" and (host == "virustotal.com" or host.endswith(".virustotal.com"))
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register submission + analysis tools and return their definitions."""
 
     async def scan_vt_url(url: str) -> str:

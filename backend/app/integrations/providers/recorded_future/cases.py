@@ -24,23 +24,17 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._common import _PROVIDER, _SOURCE, clamp, client, csv_list, dt, trunc
 
 # Case workflow vocabularies (Case API OpenAPI).
-_CASE_STATUSES: frozenset[str] = frozenset(
-    {"New", "InProgress", "Dismissed", "Resolved"}
-)
+_CASE_STATUSES: frozenset[str] = frozenset({"New", "InProgress", "Dismissed", "Resolved"})
 _CASE_PRIORITIES: frozenset[str] = frozenset({"Informational", "Moderate", "High"})
 # Case create context types: reference_alert (document-based) or signal_alert
 # (entity risk-based).
 _CASE_CONTEXT_TYPES: frozenset[str] = frozenset({"reference_alert", "signal_alert"})
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register case management tools and return their definitions."""
 
-    async def _lookup_cases(
-        c: Any, ids: list[str], panels: list[str]
-    ) -> tuple[dict[str, Any], str | None]:
+    async def _lookup_cases(c: Any, ids: list[str], panels: list[str]) -> tuple[dict[str, Any], str | None]:
         resp, err = await safe_request(
             c,
             "post",
@@ -63,14 +57,10 @@ def register(
         title = summary.get("title") or "?"
         status = summary.get("status", "?")
         priority = summary.get("priority", "?")
-        assignee = (
-            summary.get("assignee_name") or summary.get("assignee") or "Unassigned"
-        )
+        assignee = summary.get("assignee_name") or summary.get("assignee") or "Unassigned"
         created = dt(summary.get("created"))
-        return (
-            f"  [{priority}/{status}] {trunc(title, 100)}\n"
-            f"    id: {case_id} | assignee: {assignee}"
-            + (f" | created: {created}" if created else "")
+        return f"  [{priority}/{status}] {trunc(title, 100)}\n    id: {case_id} | assignee: {assignee}" + (
+            f" | created: {created}" if created else ""
         )
 
     async def search_rf_cases(
@@ -129,9 +119,7 @@ def register(
             if lerr:
                 # Search succeeded but hydration failed - still return the ids.
                 id_lines = "\n".join(f"  {cid}" for cid in ids)
-                return (
-                    f"Found {total} case(s) (details lookup failed: {lerr}):\n{id_lines}"
-                )
+                return f"Found {total} case(s) (details lookup failed: {lerr}):\n{id_lines}"
         lines = [_fmt_case_summary(cid, details.get(cid) or {}) for cid in ids]
         out = f"Found {total} case(s):\n" + "\n".join(lines)
         if payload.get("next_offset"):
@@ -169,10 +157,7 @@ def register(
                     lines.append("Alert context: " + ", ".join(bits))
             entity = detail.get("entity") or {}
             if isinstance(entity, dict) and entity.get("name"):
-                lines.append(
-                    f"Entity: {entity.get('name')} ({entity.get('type', '?')}) "
-                    f"- id: {entity.get('id', '?')}"
-                )
+                lines.append(f"Entity: {entity.get('name')} ({entity.get('type', '?')}) - id: {entity.get('id', '?')}")
         log = case.get("panel_log") or case.get("log") or []
         if isinstance(log, list) and log:
             lines.append(f"\nActivity log ({len(log)} entries, most recent first):")
@@ -184,10 +169,7 @@ def register(
                 changes = entry.get("changes")
                 what = ""
                 if isinstance(changes, list) and changes:
-                    what = "; ".join(
-                        f"{ch.get('type', 'change')}" for ch in changes[:3]
-                        if isinstance(ch, dict)
-                    )
+                    what = "; ".join(f"{ch.get('type', 'change')}" for ch in changes[:3] if isinstance(ch, dict))
                 note = entry.get("message") or entry.get("comment") or ""
                 text = what or trunc(note, 120) or "entry"
                 lines.append(f"  - {created} {author}: {text}")
@@ -236,8 +218,7 @@ def register(
         if context_type == "reference_alert":
             if not refs:
                 return (
-                    "Error: references (comma-separated document ids) is required "
-                    "when context_type='reference_alert'."
+                    "Error: references (comma-separated document ids) is required when context_type='reference_alert'."
                 )
             context["references"] = refs
         else:
@@ -310,10 +291,7 @@ def register(
         if description.strip():
             body["description"] = description.strip()[:1000]
         if len(body) == 1:
-            return (
-                "Error: provide at least one of status, priority, assignee, "
-                "title, or description."
-            )
+            return "Error: provide at least one of status, priority, assignee, title, or description."
         async with client() as c:
             resp, err = await safe_request(
                 c,

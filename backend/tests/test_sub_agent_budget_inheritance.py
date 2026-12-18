@@ -167,9 +167,7 @@ def test_engine_passes_assignment_budget_to_spawn_tools():
     None``) case so the worker resolves it to "no per-task deadline" instead
     of the standalone 900 s default."""
     source = inspect.getsource(assignment_engine.execute_assignment_run)
-    call = source.split("build_sub_agent_tools(", 1)[1].split(
-        "composite.add_tools", 1
-    )[0]
+    call = source.split("build_sub_agent_tools(", 1)[1].split("composite.add_tools", 1)[0]
     assert "task_timeout_seconds=(" in call
     assert "assignment.timeout_seconds" in call
     assert "if timeout is None" in call
@@ -212,9 +210,7 @@ def test_create_task_disabled_timeout_sets_no_deadline():
     """timeout 0/negative (parent timeout disabled) must NOT set an
     orchestration deadline — sweep_deadlines would dead-letter the task."""
     source = inspect.getsource(sub_agent_module.create_sub_agent_task)
-    segment = source.split("_effective_timeout = ", 1)[1].split(
-        "await create_execution", 1
-    )[0]
+    segment = source.split("_effective_timeout = ", 1)[1].split("await create_execution", 1)[0]
     assert "None" in segment and "deadline_at" in segment
 
 
@@ -263,9 +259,7 @@ def test_agent_chat_uses_shared_chat_loop_timeout_helper():
     formula so they cannot drift."""
     source = inspect.getsource(agent_chat.run_agent_chat)
     assert "chat_loop_timeout_within(" in source
-    assert "chat_loop_timeout_seconds(" in inspect.getsource(
-        agent_chat.chat_loop_timeout_within
-    )
+    assert "chat_loop_timeout_seconds(" in inspect.getsource(agent_chat.chat_loop_timeout_within)
     assert "chat_loop_max_iterations(" in source
     assert "max(600, effective_max_iterations * 120)" not in source
 
@@ -320,9 +314,7 @@ async def test_an_evaluation_chain_task_is_sized_for_its_cap_alone(monkeypatch):
     monkeypatch.setattr(config_module.settings, "agent_loop_auto_extend_iterations", True)
     db = AsyncMock()
     db.execute = AsyncMock(return_value=_ScalarResult(25))
-    timeout = await resolve_chat_sub_agent_timeout(
-        db, str(uuid.uuid4()), evaluation_chain=True
-    )
+    timeout = await resolve_chat_sub_agent_timeout(db, str(uuid.uuid4()), evaluation_chain=True)
     assert timeout == 25 * 120
 
 
@@ -374,9 +366,7 @@ async def test_chat_timeout_uses_already_loaded_agent():
     db = AsyncMock()
     db.execute = AsyncMock(side_effect=AssertionError("must not hit the DB for the agent"))
     agent = SimpleNamespace(max_iterations=100)
-    timeout = await resolve_chat_sub_agent_timeout(
-        db, str(uuid.uuid4()), agent=agent
-    )
+    timeout = await resolve_chat_sub_agent_timeout(db, str(uuid.uuid4()), agent=agent)
     assert timeout == 12_000
     db.execute.assert_not_awaited()
 
@@ -390,8 +380,6 @@ async def test_chat_timeout_loaded_agent_without_override_queries_platform():
     db = AsyncMock()
     db.execute = AsyncMock(return_value=_ScalarResult(25))
     agent = SimpleNamespace(max_iterations=None)
-    timeout = await resolve_chat_sub_agent_timeout(
-        db, str(uuid.uuid4()), agent=agent
-    )
+    timeout = await resolve_chat_sub_agent_timeout(db, str(uuid.uuid4()), agent=agent)
     assert timeout == 3_000
     db.execute.assert_awaited_once()

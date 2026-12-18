@@ -124,7 +124,11 @@ def _block(name: str, keyword: str) -> str:
 
 def _owned(source, name: str, action: str = "block") -> SimpleNamespace:
     return SimpleNamespace(
-        name=name, rule_text=_block(name, "old"), category="Jailbreak", action=action, enabled=True,
+        name=name,
+        rule_text=_block(name, "old"),
+        category="Jailbreak",
+        action=action,
+        enabled=True,
         tags=[nova_rule_sync._sync_tag(source.id)],
     )
 
@@ -141,7 +145,9 @@ def _github(monkeypatch, files: dict[str, str | None]) -> None:
 
 
 def _sync_source() -> SimpleNamespace:
-    return SimpleNamespace(id=uuid.uuid4(), repo="Nova-Hunting/nova-rules", branch="main", path="", last_sync_error=None)
+    return SimpleNamespace(
+        id=uuid.uuid4(), repo="Nova-Hunting/nova-rules", branch="main", path="", last_sync_error=None
+    )
 
 
 @pytest.mark.asyncio
@@ -206,8 +212,13 @@ async def test_a_complete_sync_clears_the_previous_report(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_scheduled_run_keeps_what_the_sync_reported(monkeypatch):
     source = SimpleNamespace(
-        id=uuid.uuid4(), integration_id=uuid.uuid4(), repo="r", sync_failure_count=2,
-        sync_next_retry_at=None, last_sync_status="error", last_sync_error="old failure",
+        id=uuid.uuid4(),
+        integration_id=uuid.uuid4(),
+        repo="r",
+        sync_failure_count=2,
+        sync_next_retry_at=None,
+        last_sync_status="error",
+        last_sync_error="old failure",
     )
 
     async def _sync(_db, src):

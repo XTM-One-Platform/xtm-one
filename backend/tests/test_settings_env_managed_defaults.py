@@ -147,9 +147,7 @@ def test_env_managed_fields_locks_general_assistant_model(monkeypatch):
     (the agent default), which locks the ``agent_default_*`` trio instead.
     """
     _reset_defaults(monkeypatch)
-    monkeypatch.setattr(
-        app_settings, "default_general_assistant_model", "claude-sonnet-4-6"
-    )
+    monkeypatch.setattr(app_settings, "default_general_assistant_model", "claude-sonnet-4-6")
     # ``llm_provider_id`` joins the pair: a provider name and its config id
     # lock together, or an admin could point an env-pinned model at a config
     # the env never chose.
@@ -169,9 +167,7 @@ def test_env_managed_fields_ga_model_independent_of_agent_default(monkeypatch):
     """
     _reset_defaults(monkeypatch)
     monkeypatch.setattr(app_settings, "default_model", "gpt-4.1")
-    monkeypatch.setattr(
-        app_settings, "default_general_assistant_model", "claude-sonnet-4-6"
-    )
+    monkeypatch.setattr(app_settings, "default_general_assistant_model", "claude-sonnet-4-6")
     locked = _env_managed_ga_fields()
     assert {"llm_provider", "llm_model"} <= locked
     assert {"agent_default_provider", "agent_default_model"} <= locked
@@ -323,7 +319,13 @@ def test_env_managed_fields_a_capability_the_seed_always_refuses_locks_nothing(m
 
 @pytest.mark.parametrize(
     "attr",
-    ["default_video_model", "default_speech_model", "default_speech_voice", "default_music_model", "default_decision_model"],
+    [
+        "default_video_model",
+        "default_speech_model",
+        "default_speech_voice",
+        "default_music_model",
+        "default_decision_model",
+    ],
 )
 def test_env_managed_fields_a_capability_model_alone_locks_nothing(monkeypatch, attr):
     """Without its provider the seed refuses the value and stores nothing, so

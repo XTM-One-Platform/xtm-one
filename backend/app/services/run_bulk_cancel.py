@@ -63,9 +63,7 @@ class BulkCancelFilter:
 
     def __post_init__(self) -> None:
         if not self.statuses:
-            raise BulkCancelFilterError(
-                "statuses must name at least one of: " + ", ".join(CANCELLABLE_RUN_STATUSES)
-            )
+            raise BulkCancelFilterError("statuses must name at least one of: " + ", ".join(CANCELLABLE_RUN_STATUSES))
         unknown = sorted(set(self.statuses) - set(CANCELLABLE_RUN_STATUSES))
         if unknown:
             raise BulkCancelFilterError(
@@ -102,10 +100,7 @@ def _matching(filters: BulkCancelFilter):
 
 async def count_cancellable_runs(db: AsyncSession, filters: BulkCancelFilter) -> int:
     """How many runs ``cancel_waiting_runs`` would cancel now. Writes nothing."""
-    return int(
-        await db.scalar(select(func.count()).select_from(AssignmentRun).where(*_matching(filters)))
-        or 0
-    )
+    return int(await db.scalar(select(func.count()).select_from(AssignmentRun).where(*_matching(filters))) or 0)
 
 
 async def cancel_waiting_runs(db: AsyncSession, filters: BulkCancelFilter, *, actor: str) -> int:

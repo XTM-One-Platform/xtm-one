@@ -55,6 +55,7 @@ DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+
 class StaleSettingsError(Exception):
     """A save named a revision another save already replaced (answered 409)."""
 

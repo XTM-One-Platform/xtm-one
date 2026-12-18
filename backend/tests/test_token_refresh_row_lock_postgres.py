@@ -194,7 +194,9 @@ async def _wait_for_a_writer_blocked_on_the_row(sessionmaker) -> None:
     ],
 )
 @pytest.mark.parametrize("path", ["sweep", "chat"])
-async def test_a_reauthorization_landing_during_a_refused_refresh_waits_and_wins(monkeypatch, path, status_code, payload):
+async def test_a_reauthorization_landing_during_a_refused_refresh_waits_and_wins(
+    monkeypatch, path, status_code, payload
+):
     """The callback had read the row (``connected``) and was exchanging its code
     when the refresh, answered ``refresh_token is invalid`` (or a dead refresh
     token inside a 200), locked the row to record a dead grant. The callback's

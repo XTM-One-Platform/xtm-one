@@ -24,7 +24,13 @@ SECRET = "integration-app-secret"
 def _request(payload: dict, signature: str = "") -> Request:
     body = json.dumps(payload).encode()
     headers = [(b"x-hub-signature-256", signature.encode())] if signature else []
-    scope = {"type": "http", "method": "POST", "path": "/api/channels/whatsapp/webhook", "query_string": b"", "headers": headers}
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/channels/whatsapp/webhook",
+        "query_string": b"",
+        "headers": headers,
+    }
 
     async def receive():
         return {"type": "http.request", "body": body, "more_body": False}
@@ -80,7 +86,10 @@ def routing(monkeypatch):
 
 
 def test_text_message_row_keeps_text_sender_and_conversation():
-    row = message_row({"from": "336", "id": "wamid.A", "timestamp": "1762100000", "type": "text", "text": {"body": "hi"}}, [{"wa_id": "336", "profile": {"name": "Bob"}}])
+    row = message_row(
+        {"from": "336", "id": "wamid.A", "timestamp": "1762100000", "type": "text", "text": {"body": "hi"}},
+        [{"wa_id": "336", "profile": {"name": "Bob"}}],
+    )
     assert row["text"] == "hi" and row["sender_name"] == "Bob"
     assert row["conversation_id"] == "336" and row["chat_type"] == "private"
 

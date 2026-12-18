@@ -515,9 +515,7 @@ async def test_a_merge_answered_already_contained_after_the_alignment_leaves_the
 @pytest.mark.asyncio
 async def test_a_refused_ref_update_after_an_already_contained_answer_restores_the_files_by_commit():
     ours, theirs = _sides()
-    fake = FakeGitHub(
-        ours, theirs, both=["src/a.py"], merged_answer_after_commits=True, refuse_ref_update=True
-    )
+    fake = FakeGitHub(ours, theirs, both=["src/a.py"], merged_answer_after_commits=True, refuse_ref_update=True)
     with patch(_SAFE_REQUEST, new=fake):
         result = await _merge()(repo="acme/app", branch="feat/x", resolutions=[{"path": "src/a.py", "keep": "branch"}])
 
@@ -745,7 +743,11 @@ async def test_a_workspace_file_is_a_resolution():
     [
         ([{"path": "src/a.py", "keep": "ref"}], "with no resolution (1): docs/b.md"),
         (
-            [{"path": "src/a.py", "keep": "ref"}, {"path": "docs/b.md", "keep": "ref"}, {"path": "x.md", "keep": "ref"}],
+            [
+                {"path": "src/a.py", "keep": "ref"},
+                {"path": "docs/b.md", "keep": "ref"},
+                {"path": "x.md", "keep": "ref"},
+            ],
             "not changed on both sides (1): x.md",
         ),
     ],
@@ -834,11 +836,15 @@ async def test_a_6_mb_conflict_set_lands_in_commits_each_under_the_cap():
     ours, theirs = _catalogues("branch "), _catalogues("main ")
     fake = FakeGitHub(ours, theirs, both=sorted(ours))
     with patch(_SAFE_REQUEST, new=fake):
-        result = await _merge()(repo="acme/app", branch="feat/x", resolutions=[{"path": p, "keep": "branch"} for p in ours])
+        result = await _merge()(
+            repo="acme/app", branch="feat/x", resolutions=[{"path": p, "keep": "branch"} for p in ours]
+        )
 
     assert result.startswith("Merged 'main' into 'feat/x' of acme/app with its conflicts resolved"), result
     assert fake.merged
-    sizes = [sum(len(base64.b64decode(item["contents"])) for item in commit.get("additions", [])) for commit in fake.commits]
+    sizes = [
+        sum(len(base64.b64decode(item["contents"])) for item in commit.get("additions", [])) for commit in fake.commits
+    ]
     assert len(fake.commits) == 4 and all(0 < size <= _CAP for size in sizes)
     assert [commit["headline"].endswith(f"({n}/2)") for n, commit in zip((1, 2, 1, 2), fake.commits, strict=True)] == [
         True
@@ -1060,7 +1066,9 @@ async def test_a_failed_second_alignment_commit_undoes_the_first():
         return await real(client, method, url, provider, action, **kwargs)
 
     with patch(_SAFE_REQUEST, new=refuse_second_commit):
-        result = await _merge()(repo="acme/app", branch="feat/x", resolutions=[{"path": p, "keep": "ref"} for p in ours])
+        result = await _merge()(
+            repo="acme/app", branch="feat/x", resolutions=[{"path": p, "keep": "ref"} for p in ours]
+        )
 
     assert "Nothing was merged" in result and "was moved back to" in result
     assert not fake.merged and fake.ours == ours and fake.tip == OURS
@@ -1069,10 +1077,13 @@ async def test_a_failed_second_alignment_commit_undoes_the_first():
 @pytest.mark.asyncio
 async def test_a_single_file_over_the_cap_is_named_with_its_size():
     big = "x" * (_CAP + 1)
-    fake = FakeGitHub({"a.bin": big, "b.txt": "b\n"}, {"a.bin": "small\n", "b.txt": "main b\n"}, both=["a.bin", "b.txt"])
+    fake = FakeGitHub(
+        {"a.bin": big, "b.txt": "b\n"}, {"a.bin": "small\n", "b.txt": "main b\n"}, both=["a.bin", "b.txt"]
+    )
     with patch(_SAFE_REQUEST, new=fake):
         result = await _merge()(
-            repo="acme/app", branch="feat/x",
+            repo="acme/app",
+            branch="feat/x",
             resolutions=[{"path": "a.bin", "keep": "branch"}, {"path": "b.txt", "keep": "ref"}],
         )
 
@@ -1086,7 +1097,9 @@ async def test_a_set_over_the_read_budget_names_the_split_and_writes_nothing(mon
     ours, theirs = _catalogues("branch "), _catalogues("main ")
     fake = FakeGitHub(ours, theirs, both=sorted(ours))
     with patch(_SAFE_REQUEST, new=fake):
-        result = await _merge()(repo="acme/app", branch="feat/x", resolutions=[{"path": p, "keep": "branch"} for p in ours])
+        result = await _merge()(
+            repo="acme/app", branch="feat/x", resolutions=[{"path": p, "keep": "branch"} for p in ours]
+        )
 
     assert result.startswith("Error: ") and "nothing was written" in result
     assert "would be 2 signed commits" in result and "i18n/de.json" in result

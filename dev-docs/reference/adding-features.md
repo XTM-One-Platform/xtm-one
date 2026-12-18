@@ -44,7 +44,7 @@ The root `AGENTS.md` keeps one line per entry, because every agent session loads
 38. Use `EntityActivityTab` from `components/ui/entity-activity-tab.tsx` for entity detail page Activity tabs (integrations, MCP servers, custom tools) — never duplicate the search + pagination + run filtering pattern
 39. Use `BACKEND_FETCH_LIMIT` from `constants.ts` when fetching large datasets for client-side filtering (never hardcode `500` locally)
 40. Use `build_identity_context()` from `builtin_tools` for system prompt identity injection (date/time, authenticated user profile, anonymous platform metadata, unidentified fallback) — never duplicate the identity logic in `agent_chat`, `general_chat`, or `assignment_helpers`
-41. Run `ruff check app/` and `yarn check` before committing
+41. Run `ruff check app/`, `ruff format --check .` and `yarn check` before committing
 42. Use `AssignmentRunList` from `components/ui/assignment-run-list.tsx` for paginated assignment run lists with search and actions (never duplicate the run list + search + pagination pattern)
 43. Use `TimestampGrid` from `components/ui/timestamp-grid.tsx` for detail page created/updated timestamp display (never duplicate the Calendar icon + date pair grid pattern)
 44. Use `NotFoundState` from `components/ui/not-found-state.tsx` for entity not-found states on detail pages (never duplicate the 404 card + back button pattern)

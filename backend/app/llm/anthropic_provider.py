@@ -118,12 +118,8 @@ class _StreamUsageAccumulator:
         if usage is None:
             return
         self.input_tokens = getattr(usage, "input_tokens", 0) or 0
-        self.cache_creation_input_tokens = (
-            getattr(usage, "cache_creation_input_tokens", 0) or 0
-        )
-        self.cache_read_input_tokens = (
-            getattr(usage, "cache_read_input_tokens", 0) or 0
-        )
+        self.cache_creation_input_tokens = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        self.cache_read_input_tokens = getattr(usage, "cache_read_input_tokens", 0) or 0
         # message_start may carry a small initial output token count.
         self.output_tokens = getattr(usage, "output_tokens", 0) or 0
         self._report()
@@ -150,10 +146,7 @@ class _StreamUsageAccumulator:
         so downstream consumers can keep treating "no usage" as falsy.
         """
         if not (
-            self.input_tokens
-            or self.output_tokens
-            or self.cache_creation_input_tokens
-            or self.cache_read_input_tokens
+            self.input_tokens or self.output_tokens or self.cache_creation_input_tokens or self.cache_read_input_tokens
         ):
             return {}
         usage: dict = {
@@ -228,9 +221,7 @@ def _apply_prompt_caching(params: dict, prompt_cache: bool | None = None) -> Non
     system = params.get("system")
     if isinstance(system, str) and system:
         stable, volatile = split_system_prompt(system)
-        blocks: list[dict] = [
-            {"type": "text", "text": stable, "cache_control": cache_control}
-        ]
+        blocks: list[dict] = [{"type": "text", "text": stable, "cache_control": cache_control}]
         if volatile.strip():
             blocks.append({"type": "text", "text": volatile})
         else:
@@ -295,11 +286,7 @@ def _sanitize_input_schema(schema: dict) -> dict:
         return schema
     if not any(key in schema for key in _TOP_LEVEL_UNSUPPORTED_SCHEMA_KEYS):
         return schema
-    return {
-        key: value
-        for key, value in schema.items()
-        if key not in _TOP_LEVEL_UNSUPPORTED_SCHEMA_KEYS
-    }
+    return {key: value for key, value in schema.items() if key not in _TOP_LEVEL_UNSUPPORTED_SCHEMA_KEYS}
 
 
 def _wire_tools(tools: list[ToolDefinition] | None, model: str | None = None) -> list[dict[str, Any]] | None:
@@ -342,9 +329,7 @@ def _is_retryable_anthropic(exc: Exception) -> bool:
     # 529 Overloaded (the SDK's own class for it is not an InternalServerError),
     # and an ``overloaded_error`` event mid-stream: the SDK raises it with the
     # stream's 200 response, so only the body's ``error.type`` names it.
-    if isinstance(exc, anthropic.APIStatusError) and (
-        exc.status_code == 529 or exc.type == "overloaded_error"
-    ):
+    if isinstance(exc, anthropic.APIStatusError) and (exc.status_code == 529 or exc.type == "overloaded_error"):
         return True
     # 429 Rate Limit
     if isinstance(exc, anthropic.RateLimitError):
@@ -461,9 +446,7 @@ def _refuses_disabled_thinking(exc: Exception) -> bool:
     return _DISABLED_THINKING_REFUSAL in structured_error_message(exc).lower()
 
 
-def _apply_thinking_off(
-    params: dict, model: str, *, max_output_tokens: int | None = None
-) -> None:
+def _apply_thinking_off(params: dict, model: str, *, max_output_tokens: int | None = None) -> None:
     """Turn thinking off in *params*, as far as *model* is known to allow.
 
     ``thinking: {"type": "disabled"}`` by default - thinking off shares no
@@ -505,11 +488,7 @@ def _apply_thinking_off(
             params["max_tokens"] = raised
         return
     learned_between_tools = model in _MODELS_TURNING_THINKING_OFF_BETWEEN_TOOLS
-    off = (
-        "between_tools"
-        if learned_between_tools or between_tools_thinking_off(model)
-        else "disabled"
-    )
+    off = "between_tools" if learned_between_tools or between_tools_thinking_off(model) else "disabled"
     params["thinking"] = {"type": off}
     output_config = params.get("output_config")
     if output_config and output_config.get("effort"):
@@ -519,9 +498,7 @@ def _apply_thinking_off(
         output_config["effort"] = capped_effort(output_config["effort"], ceiling)
 
 
-def _fits_in_place(
-    messages: list[ChatMessage], index: int, conversation: list[dict]
-) -> bool:
+def _fits_in_place(messages: list[ChatMessage], index: int, conversation: list[dict]) -> bool:
     """Whether the system message at *index* may be sent where it sits.
 
     The API's rule: an in-place ``system`` message must follow a ``user``
@@ -816,9 +793,7 @@ class AnthropicProvider(BaseLLMProvider):
             assistant_sources=sources,
             in_place_system=supports_in_place_system_messages(model),
         )
-        text_chars, image_count, native_file_bytes = self._measure_anthropic_payload(
-            system_msg, conversation
-        )
+        text_chars, image_count, native_file_bytes = self._measure_anthropic_payload(system_msg, conversation)
         native_bytes = max(native_file_bytes - plan.native_pdf_bytes, 0)
         self._check_resolved_overflow(
             text_chars=text_chars,
@@ -842,8 +817,7 @@ class AnthropicProvider(BaseLLMProvider):
             window = self._resolve_context_window(model)
             if estimated > window * self._OVERFLOW_THRESHOLD:
                 logger.info(
-                    "Dropping replayed thinking blocks (model=%s): ~%d tokens with "
-                    "them vs a %d-token window",
+                    "Dropping replayed thinking blocks (model=%s): ~%d tokens with them vs a %d-token window",
                     model,
                     estimated,
                     window,
@@ -893,9 +867,7 @@ class AnthropicProvider(BaseLLMProvider):
                 if in_place_system and _fits_in_place(messages, m_idx, conversation):
                     conversation.append({"role": "system", "content": msg.content})
                     continue
-                system_msg = (
-                    (system_msg + "\n\n" + msg.content) if system_msg else msg.content
-                )
+                system_msg = (system_msg + "\n\n" + msg.content) if system_msg else msg.content
 
             elif msg.role == "user":
                 if msg.files:
@@ -909,15 +881,10 @@ class AnthropicProvider(BaseLLMProvider):
                                 prepared_bytes = await prepare_image_bytes_for_llm_async(
                                     resolved.data,
                                     resolved.content_type,
-                                    source=(
-                                        f"anthropic:user_file_image:{f_idx}"
-                                        f"[{file_ref.file_id}]"
-                                    ),
+                                    source=(f"anthropic:user_file_image:{f_idx}[{file_ref.file_id}]"),
                                 )
                                 if prepared_bytes is None:
-                                    content_blocks.append(
-                                        {"type": "text", "text": IMAGE_UNAVAILABLE_TEXT}
-                                    )
+                                    content_blocks.append({"type": "text", "text": IMAGE_UNAVAILABLE_TEXT})
                                     continue
                                 opt_bytes, opt_mime = prepared_bytes
                                 content_blocks.append(
@@ -926,9 +893,7 @@ class AnthropicProvider(BaseLLMProvider):
                                         "source": {
                                             "type": "base64",
                                             "media_type": opt_mime,
-                                            "data": base64.b64encode(opt_bytes).decode(
-                                                "ascii"
-                                            ),
+                                            "data": base64.b64encode(opt_bytes).decode("ascii"),
                                         },
                                     }
                                 )
@@ -939,16 +904,12 @@ class AnthropicProvider(BaseLLMProvider):
                                         "source": {
                                             "type": "base64",
                                             "media_type": "application/pdf",
-                                            "data": base64.b64encode(
-                                                resolved.data
-                                            ).decode("ascii"),
+                                            "data": base64.b64encode(resolved.data).decode("ascii"),
                                         },
                                     }
                                 )
                         elif isinstance(resolved, FallbackText):
-                            content_blocks.append(
-                                {"type": "text", "text": resolved.text}
-                            )
+                            content_blocks.append({"type": "text", "text": resolved.text})
                     content_blocks.append({"type": "text", "text": msg.content})
                     conversation.append({"role": "user", "content": content_blocks})
                 else:
@@ -974,10 +935,7 @@ class AnthropicProvider(BaseLLMProvider):
                     )
                     text = msg.content or ""
                     if extra_texts:
-                        text = (
-                            (text + "\n\n" if text else "")
-                            + "\n\n".join(extra_texts)
-                        )
+                        text = (text + "\n\n" if text else "") + "\n\n".join(extra_texts)
                     if images:
                         blocks: list[dict] = []
                         if text:
@@ -989,9 +947,7 @@ class AnthropicProvider(BaseLLMProvider):
                                     "source": {
                                         "type": "base64",
                                         "media_type": img.mime,
-                                        "data": base64.b64encode(img.data).decode(
-                                            "ascii"
-                                        ),
+                                        "data": base64.b64encode(img.data).decode("ascii"),
                                     },
                                 }
                             )
@@ -1014,9 +970,7 @@ class AnthropicProvider(BaseLLMProvider):
                 ):
                     conversation[-1]["content"].append(tool_result_block)
                 else:
-                    conversation.append(
-                        {"role": "user", "content": [tool_result_block]}
-                    )
+                    conversation.append({"role": "user", "content": [tool_result_block]})
 
         # Newer Claude models reject assistant-message prefill. Ensure outbound
         # Anthropic conversations always end on a user turn.
@@ -1030,16 +984,10 @@ class AnthropicProvider(BaseLLMProvider):
             trimmed_assistant_tail += 1
             content = tail.get("content")
             if isinstance(content, list):
-                trimmed_tool_use_blocks += sum(
-                    1 for block in content if block.get("type") == "tool_use"
-                )
+                trimmed_tool_use_blocks += sum(1 for block in content if block.get("type") == "tool_use")
 
         if assistant_sources is not None:
-            assistant_sources[:] = [
-                (index, source)
-                for index, source in assistant_sources
-                if index < len(conversation)
-            ]
+            assistant_sources[:] = [(index, source) for index, source in assistant_sources if index < len(conversation)]
 
         if trimmed_assistant_tail:
             logger.info(
@@ -1116,9 +1064,7 @@ class AnthropicProvider(BaseLLMProvider):
     # chat (with tool support)
     # ------------------------------------------------------------------
 
-    async def _open_event_stream(
-        self, request: dict
-    ) -> anthropic.AsyncStream[anthropic.types.RawMessageStreamEvent]:
+    async def _open_event_stream(self, request: dict) -> anthropic.AsyncStream[anthropic.types.RawMessageStreamEvent]:
         """``messages.create(stream=True)``: the raw server-sent events.
 
         Not the SDK's ``messages.stream()`` helper: it rebuilds a snapshot of
@@ -1263,17 +1209,11 @@ class AnthropicProvider(BaseLLMProvider):
         # ``disabled``) ---
         replay = ThinkingReplay(
             model=model,
-            thinking=(
-                {"type": "disabled"}
-                if kwargs.get("disable_thinking")
-                else params.get("thinking")
-            ),
+            thinking=({"type": "disabled"} if kwargs.get("disable_thinking") else params.get("thinking")),
             tools=wire_tools,
             enabled=settings.anthropic_thinking_replay_enabled,
         )
-        system_msg, params["messages"] = await self._prepare_request(
-            messages, tools, model, replay=replay
-        )
+        system_msg, params["messages"] = await self._prepare_request(messages, tools, model, replay=replay)
         if system_msg:
             params["system"] = system_msg
 
@@ -1349,9 +1289,7 @@ class AnthropicProvider(BaseLLMProvider):
             tool_calls=tool_calls if tool_calls else None,
             stop_reason=stop_reason,
             thinking="\n".join(thinking_parts) if thinking_parts else None,
-            _provider_extra=replay.capture(
-                blocks_from_content(response.content), content, tool_calls
-            ),
+            _provider_extra=replay.capture(blocks_from_content(response.content), content, tool_calls),
             trace_metadata=replay.report(),
             leaked_tool_markup_unrecovered=leaked_unrecovered,
         )
@@ -1412,9 +1350,7 @@ class AnthropicProvider(BaseLLMProvider):
             tools=None,
             enabled=settings.anthropic_thinking_replay_enabled,
         )
-        system_msg, create_kwargs["messages"] = await self._prepare_request(
-            messages, tools, model, replay=replay
-        )
+        system_msg, create_kwargs["messages"] = await self._prepare_request(messages, tools, model, replay=replay)
         if system_msg:
             create_kwargs["system"] = system_msg
 
@@ -1559,9 +1495,7 @@ class AnthropicProvider(BaseLLMProvider):
             tools=wire_tools,
             enabled=settings.anthropic_thinking_replay_enabled,
         )
-        system_msg, params["messages"] = await self._prepare_request(
-            messages, tools, model, replay=replay
-        )
+        system_msg, params["messages"] = await self._prepare_request(messages, tools, model, replay=replay)
         if system_msg:
             params["system"] = system_msg
 
@@ -1709,9 +1643,7 @@ class AnthropicProvider(BaseLLMProvider):
         request = params
         while True:
             try:
-                return await retry_llm_call(
-                    lambda sent=request: _stream_once(sent), is_retryable=_retryable
-                )
+                return await retry_llm_call(lambda sent=request: _stream_once(sent), is_retryable=_retryable)
             except anthropic.APIStatusError as exc:
                 # A refusal is an HTTP 400 at stream open: nothing was emitted.
                 if emitted:

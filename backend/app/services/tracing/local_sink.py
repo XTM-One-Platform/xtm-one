@@ -182,9 +182,7 @@ async def _stamp_trace(session: AsyncSession, trace: TraceData) -> TraceStamp | 
         async with session.begin_nested():
             return (await stamp_traces(session, {trace.id: refs})).get(trace.id)
     except Exception as exc:
-        logger.warning(
-            "Trace attribution failed, left for the backfill: %s", format_exception_message(exc)
-        )
+        logger.warning("Trace attribution failed, left for the backfill: %s", format_exception_message(exc))
         return None
 
 
@@ -229,12 +227,8 @@ async def write_score_row(session: AsyncSession, score: dict[str, Any], trace_id
         "string_value": _strip_null_bytes(score.get("string_value"))
         if isinstance(score.get("string_value"), str)
         else None,
-        "comment": _strip_null_bytes(score.get("comment"))
-        if isinstance(score.get("comment"), str)
-        else None,
-        "metadata_json": _strip_null_bytes(score.get("metadata"))
-        if isinstance(score.get("metadata"), dict)
-        else None,
+        "comment": _strip_null_bytes(score.get("comment")) if isinstance(score.get("comment"), str) else None,
+        "metadata_json": _strip_null_bytes(score.get("metadata")) if isinstance(score.get("metadata"), dict) else None,
         # The time of the ACTION, when the caller says it: scores are
         # flushed by detached tasks, so they can land out of order.
         "created_at": score["created_at"] if isinstance(score.get("created_at"), datetime) else datetime.now(UTC),
@@ -324,9 +318,7 @@ class LocalPGSink:
                 return price_cache[model]
             price: ModelPrice | None = None
             if provider:
-                price = await resolve_model_price(
-                    session, model_id=model, provider=provider
-                )
+                price = await resolve_model_price(session, model_id=model, provider=provider)
             if price is None:
                 price = await resolve_model_price_any(session, model_id=model)
             price_cache[model] = price
@@ -347,9 +339,7 @@ class LocalPGSink:
         parent_trace_uuid = _coerce_uuid(trace.parent_trace_id)
         trace_metadata = trace.metadata
         if parent_trace_uuid is not None:
-            parent_exists = await session.scalar(
-                select(LLMTrace.id).where(LLMTrace.id == parent_trace_uuid)
-            )
+            parent_exists = await session.scalar(select(LLMTrace.id).where(LLMTrace.id == parent_trace_uuid))
             if parent_exists is None:
                 trace_metadata = {
                     **(trace.metadata or {}),

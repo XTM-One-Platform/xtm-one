@@ -564,3 +564,23 @@ def test_speech_reports_a_vault_it_cannot_read_rather_than_no_provider(audiences
     with pytest.raises(SecretUnavailableError):
         _key([in_vault])
     assert _key([in_vault, _keyed(key="open")]) == "open"
+
+
+class _UserRow(_Rows):
+    def one_or_none(self):
+        return ("alice@example.com", None)  # the caller's email, no stored model preference
+
+
+def test_a_uuid_caller_is_bound_and_its_preference_loads_without_error(audiences, instances, caplog):
+    # A UUID caller is bound, and its preference lookup logs no error.
+    from app.llm.identity import resolve_llm_caller
+
+    db = _Session(_Rows([_cfg()]), _UserRow())
+
+    async def _run():
+        await router.get_llm_for_user(db, uuid.UUID(ALICE), model_override="claude-sonnet-4-6")
+        return resolve_llm_caller()
+
+    caller = asyncio.run(_run())
+    assert caller.user_id == uuid.UUID(ALICE)
+    assert not [r for r in caplog.records if "Failed to load user LLM preference" in r.getMessage()]

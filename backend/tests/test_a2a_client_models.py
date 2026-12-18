@@ -71,9 +71,7 @@ class TestTargetShape:
         # Two rows for one card would verify the same agent twice and give a
         # calling model two tools that do one thing.
         constraint = next(
-            c
-            for c in A2AClientTarget.__table__.constraints
-            if getattr(c, "name", None) == "uq_a2a_target_card"
+            c for c in A2AClientTarget.__table__.constraints if getattr(c, "name", None) == "uq_a2a_target_card"
         )
         assert {c.name for c in constraint.columns} == {"integration_id", "card_url"}
 
@@ -97,7 +95,6 @@ class TestTargetShape:
             "declared_name",
         ):
             assert A2AClientTarget.__table__.c[name].nullable is True, name
-
 
     def test_deleting_the_integration_removes_the_row(self):
         # FR-008: deleting an integration removes its credentials AND this
@@ -225,10 +222,12 @@ class TestCascades:
             await session.flush()
 
             rows = (
-                await session.execute(
-                    select(A2AIntegrationSettings).where(
-                        A2AIntegrationSettings.integration_id == integration.id
+                (
+                    await session.execute(
+                        select(A2AIntegrationSettings).where(A2AIntegrationSettings.integration_id == integration.id)
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert rows == []

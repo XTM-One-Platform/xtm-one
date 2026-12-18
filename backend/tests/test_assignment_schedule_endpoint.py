@@ -158,9 +158,7 @@ def seeded(monkeypatch):
         _RowsResult([(str(run_a2), due_now)]),  # orchestration executions
     ]
     client, _fake_db = _make_client(monkeypatch, results)
-    return SimpleNamespace(
-        client=client, agent=agent, a1=a1, a2=a2, a3=a3, due_now=due_now
-    )
+    return SimpleNamespace(client=client, agent=agent, a1=a1, a2=a2, a3=a3, due_now=due_now)
 
 
 def test_schedule_endpoint_excludes_disabled_agent(monkeypatch):

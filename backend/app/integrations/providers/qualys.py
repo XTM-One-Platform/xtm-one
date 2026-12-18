@@ -123,9 +123,7 @@ def qualys_api_base(base_url: str) -> str:
     return (base_url or "").strip().rstrip("/") or _DEFAULT_BASE_URL
 
 
-def build_qualys_headers(
-    username: str, password: str, requested_with: str = ""
-) -> dict[str, str]:
+def build_qualys_headers(username: str, password: str, requested_with: str = "") -> dict[str, str]:
     """Build Qualys request headers: HTTP Basic auth + the mandatory X-Requested-With.
 
     Every classic Qualys VM API (``/api/2.0/fo/``) request requires the
@@ -560,10 +558,8 @@ def build_tools(
                 if api_err:
                     return api_err
                 text = (resp.text or "").strip()
-                return (
-                    f"Scan {scan_ref} returned no parseable JSON results "
-                    f"(it may still be running or empty)."
-                    + (f"\n{text[:500]}" if text else "")
+                return f"Scan {scan_ref} returned no parseable JSON results (it may still be running or empty)." + (
+                    f"\n{text[:500]}" if text else ""
                 )
 
         rows = data if isinstance(data, list) else []

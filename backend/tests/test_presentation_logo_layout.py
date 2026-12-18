@@ -125,7 +125,9 @@ def _cards_slide(**fields) -> dict:
 def test_columns_line_their_blocks_up_as_rows_only_when_asked():
     stored = validate_spec({"title": "Deck", "slides": [_cards_slide()]})["slides"][0]
     assert stored["equal_rows"] is False
-    assert validate_spec({"title": "Deck", "slides": [_cards_slide(equal_rows=True)]})["slides"][0]["equal_rows"] is True
+    assert (
+        validate_spec({"title": "Deck", "slides": [_cards_slide(equal_rows=True)]})["slides"][0]["equal_rows"] is True
+    )
     columns = {"type": "columns", "columns": [[{"type": "text", "content": "A"}], [{"type": "text", "content": "B"}]]}
     assert _stored_block(_deck(columns))["equal_rows"] is False
     assert _stored_block(_deck(columns | {"equal_rows": True}))["equal_rows"] is True
@@ -231,7 +233,12 @@ def test_a_wrapped_block_is_never_also_told_the_slide_is_sparse():
 
 def test_the_audit_reads_the_wrap_the_renderer_decided():
     assert '".deck-columns[data-wrapped]"' in LAYOUT_AUDIT_JS
-    for attribute in ("block.dataset.count", "block.dataset.wrapped", "block.dataset.columnNeed", "block.dataset.columnRoom"):
+    for attribute in (
+        "block.dataset.count",
+        "block.dataset.wrapped",
+        "block.dataset.columnNeed",
+        "block.dataset.columnRoom",
+    ):
         assert attribute in LAYOUT_AUDIT_JS, attribute
     # The renderer writes what the audit reads.
     fit = _read("columns-fit.ts")

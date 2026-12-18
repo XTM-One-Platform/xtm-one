@@ -120,8 +120,7 @@ def _fit(body: str) -> str:
         # The key alone does not fit. Pathological, and there is no version of
         # this that keeps the contract — say so rather than pretend.
         logger.warning(
-            "investigation report key exceeds the %d-char tool cap; the "
-            "citations handed back will be incomplete",
+            "investigation report key exceeds the %d-char tool cap; the citations handed back will be incomplete",
             MAX_RESULT_CHARS,
         )
     return body[:MAX_RESULT_CHARS]
@@ -165,9 +164,7 @@ def build_deep_investigation_tool(
         """Investigations this TURN has started, nested consults included."""
         return len(slots)
 
-    async def _deep_investigation(
-        subject: str = "", source_packs: list[str] | None = None
-    ) -> str:
+    async def _deep_investigation(subject: str = "", source_packs: list[str] | None = None) -> str:
         from app.services.deep_investigation_chat import run_deep_investigation_turn
 
         cleaned = (subject or "").strip()

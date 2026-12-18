@@ -40,6 +40,7 @@ class SecretListing:
     #: Opaque: hand it back to get the next page; ``None`` on the last one.
     next_page_token: str | None = None
 
+
 #: How long one request to a vault may take.
 REQUEST_TIMEOUT_SECONDS = 10.0
 #: How long a failed read, or a provider's failed login, is answered from memory before it is tried again.
@@ -225,7 +226,7 @@ def child_entries(prefix: str, names: list[str]) -> list[ListedSecret]:
     for full in names:
         if not full.startswith(base) or full == base:
             continue
-        rest = full[len(base):]
+        rest = full[len(base) :]
         head, slash, _ = rest.partition("/")
         if not head:
             continue

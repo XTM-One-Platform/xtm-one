@@ -137,9 +137,7 @@ async def _run_consolidation(llm) -> _FakeRedis:
         ),
         patch("app.core.database.async_session", new=_FakeSessionFactory()),
     ):
-        await agent_memory_mod.consolidate_memory(
-            AGENT_ID, llm, force=True, scope_id=None, scope_is_user_id=True
-        )
+        await agent_memory_mod.consolidate_memory(AGENT_ID, llm, force=True, scope_id=None, scope_is_user_id=True)
     return fake_redis
 
 
@@ -236,17 +234,13 @@ class _FakeSessionFactory:
 async def test_auto_heal_skipped_when_throttled():
     """A second heal within the throttle window must be a no-op — no DB
     session, no hygiene calls, no LLM."""
-    fake_redis = _FakeRedis(
-        {f"agent_mem_autoheal:{AGENT_ID}": "1", f"agent_mem_autoheal:{AGENT_ID}:scope:agent": "1"}
-    )
+    fake_redis = _FakeRedis({f"agent_mem_autoheal:{AGENT_ID}": "1", f"agent_mem_autoheal:{AGENT_ID}:scope:agent": "1"})
 
     async def fake_redis_client():
         return fake_redis
 
     with (
-        patch.object(
-            persistent_memory_mod, "prune_old_memories", new_callable=AsyncMock
-        ) as mock_prune,
+        patch.object(persistent_memory_mod, "prune_old_memories", new_callable=AsyncMock) as mock_prune,
         patch(
             "app.core.redis.redis_client",
             side_effect=fake_redis_client,
@@ -268,9 +262,7 @@ async def test_the_agent_wide_hygiene_runs_once_per_window_and_each_lane_compres
         return fake_redis
 
     with (
-        patch.object(
-            persistent_memory_mod, "prune_old_memories", new_callable=AsyncMock
-        ) as mock_prune,
+        patch.object(persistent_memory_mod, "prune_old_memories", new_callable=AsyncMock) as mock_prune,
         patch.object(persistent_memory_mod, "enforce_memory_cap", new_callable=AsyncMock),
         patch.object(persistent_memory_mod, "consolidate_agent_facts", new_callable=AsyncMock) as mock_facts,
         patch.object(persistent_memory_mod, "reembed_stale_memories", new_callable=AsyncMock),
@@ -310,18 +302,10 @@ async def test_auto_heal_runs_full_hygiene_and_compression():
 
     llm = SimpleNamespace(chat=AsyncMock())
     with (
-        patch.object(
-            persistent_memory_mod, "prune_old_memories", new_callable=AsyncMock
-        ) as mock_prune,
-        patch.object(
-            persistent_memory_mod, "enforce_memory_cap", new_callable=AsyncMock
-        ) as mock_cap,
-        patch.object(
-            persistent_memory_mod, "consolidate_agent_facts", new_callable=AsyncMock
-        ) as mock_facts,
-        patch.object(
-            persistent_memory_mod, "reembed_stale_memories", new_callable=AsyncMock
-        ) as mock_reembed,
+        patch.object(persistent_memory_mod, "prune_old_memories", new_callable=AsyncMock) as mock_prune,
+        patch.object(persistent_memory_mod, "enforce_memory_cap", new_callable=AsyncMock) as mock_cap,
+        patch.object(persistent_memory_mod, "consolidate_agent_facts", new_callable=AsyncMock) as mock_facts,
+        patch.object(persistent_memory_mod, "reembed_stale_memories", new_callable=AsyncMock) as mock_reembed,
         patch(
             "app.core.redis.redis_client",
             side_effect=fake_redis_client,
@@ -389,9 +373,7 @@ async def test_auto_heal_failure_shortens_throttle_ttl():
     # Both throttle keys were claimed, then their TTL shortened on failure.
     keys = [f"agent_mem_autoheal:{AGENT_ID}", f"agent_mem_autoheal:{AGENT_ID}:scope:agent"]
     assert all(key in fake_redis.store for key in keys)
-    assert fake_redis.expire_calls == [
-        (key, persistent_memory_mod._AUTO_HEAL_FAILURE_RETRY_SECONDS) for key in keys
-    ]
+    assert fake_redis.expire_calls == [(key, persistent_memory_mod._AUTO_HEAL_FAILURE_RETRY_SECONDS) for key in keys]
 
 
 @pytest.mark.asyncio
@@ -422,11 +404,7 @@ async def test_self_heal_task_named_and_exception_consumed(
     # Strong reference dropped, exception consumed and logged with the
     # task name for correlation.
     assert not assignment_helpers_mod._self_heal_tasks
-    warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING and "self-heal task" in r.getMessage()
-    ]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "self-heal task" in r.getMessage()]
     assert warnings, "The consumed exception must be logged as a WARNING"
     assert f"memory-self-heal-{AGENT_ID}" in warnings[0].getMessage()
     assert "broken contract" in warnings[0].getMessage()
@@ -441,9 +419,7 @@ async def test_auto_heal_skipped_when_redis_unavailable():
         raise ConnectionError("redis down")
 
     with (
-        patch.object(
-            persistent_memory_mod, "prune_old_memories", new_callable=AsyncMock
-        ) as mock_prune,
+        patch.object(persistent_memory_mod, "prune_old_memories", new_callable=AsyncMock) as mock_prune,
         patch(
             "app.core.redis.redis_client",
             side_effect=broken_redis_client,

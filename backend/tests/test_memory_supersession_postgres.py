@@ -77,9 +77,7 @@ def _stub_embeddings(monkeypatch) -> None:
 async def _world(monkeypatch):
     _stub_embeddings(monkeypatch)
     async with (
-        scratch_database(
-            "memsup", tables=ALL_TABLES, extensions=("vector",), refuse_other_databases=True
-        ) as db,
+        scratch_database("memsup", tables=ALL_TABLES, extensions=("vector",), refuse_other_databases=True) as db,
         db.sessions() as session,
     ):
         owner, other = (
@@ -120,23 +118,17 @@ async def _store(world: _World, content: str, *, user_id: str, **arguments) -> s
 
 async def _prompt(world: _World, user_id: str | None, **kwargs) -> str:
     async with world.sessions() as session:
-        return await pm.load_persistent_context(
-            session, agent_id=world.agent_id, user_id=user_id, **kwargs
-        )
+        return await pm.load_persistent_context(session, agent_id=world.agent_id, user_id=user_id, **kwargs)
 
 
 async def _search(world: _World, user_id: str | None) -> list[dict]:
     async with world.sessions() as session:
-        return await pm.search_agent_memories(
-            session, agent_id=world.agent_id, query=_QUERY, user_id=user_id, limit=10
-        )
+        return await pm.search_agent_memories(session, agent_id=world.agent_id, query=_QUERY, user_id=user_id, limit=10)
 
 
 async def _entry(world: _World, content: str) -> AgentMemoryEntry:
     async with world.sessions() as session:
-        return (
-            await session.execute(select(AgentMemoryEntry).where(AgentMemoryEntry.content == content))
-        ).scalar_one()
+        return (await session.execute(select(AgentMemoryEntry).where(AgentMemoryEntry.content == content))).scalar_one()
 
 
 async def _entries(world: _World) -> list[AgentMemoryEntry]:
@@ -465,9 +457,7 @@ async def test_a_superseded_fact_is_never_merged_back(monkeypatch):
         async def chat(self, **_kwargs):
             return SimpleNamespace(content=merged_text)
 
-    monkeypatch.setattr(
-        "app.llm.router.get_llm_for_user", AsyncMock(return_value=(_Merger(), "test-model"))
-    )
+    monkeypatch.setattr("app.llm.router.get_llm_for_user", AsyncMock(return_value=(_Merger(), "test-model")))
     async with _world(monkeypatch) as world:
         async with world.sessions() as session:
             for index in range(4):

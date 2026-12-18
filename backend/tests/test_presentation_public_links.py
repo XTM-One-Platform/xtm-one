@@ -473,7 +473,9 @@ def test_the_stored_token_decrypts_to_the_one_handed_out():
     from app.services.presentation_public_links import link_token
 
     token = mint_token()
-    link = PresentationPublicLink(presentation_id=uuid.uuid4(), token_hash=hash_token(token), token_enc=encrypt_value(token))
+    link = PresentationPublicLink(
+        presentation_id=uuid.uuid4(), token_hash=hash_token(token), token_enc=encrypt_value(token)
+    )
     assert link.token_enc != token
     assert decrypt_value(link.token_enc) == token == link_token(link)
     # A key that no longer decrypts it: the link is not shown, and nothing raises.

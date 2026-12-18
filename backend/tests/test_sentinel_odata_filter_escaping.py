@@ -73,8 +73,7 @@ async def test_list_threat_indicators_escapes_source_quote(monkeypatch):
 
     assert not result.is_error
     assert recorder.calls[0]["params"]["$filter"] == (
-        "properties/patternType eq 'ipv4-addr' and "
-        "properties/source eq 'Acme''s Feed'"
+        "properties/patternType eq 'ipv4-addr' and properties/source eq 'Acme''s Feed'"
     )
 
 

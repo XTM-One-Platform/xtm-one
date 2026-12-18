@@ -59,7 +59,6 @@ logger = logging.getLogger(__name__)
 TERMINAL_EPISODE_STATUSES = frozenset({"completed", "failed", "timed_out"})
 
 
-
 class CallbackOutcome(StrEnum):
     """What a callback's arrival actually did.
 
@@ -457,9 +456,7 @@ async def _store_resumed_answer(
     )
     eval_result = result.scalar_one_or_none()
 
-    run = (
-        await db.execute(select(EvaluationRun).where(EvaluationRun.id == episode.run_id))
-    ).scalar_one_or_none()
+    run = (await db.execute(select(EvaluationRun).where(EvaluationRun.id == episode.run_id))).scalar_one_or_none()
     # The run's own snapshot of the selection, as the first turn ran under it.
     judge_on = judge_enabled(run.scorer_selection) if run else True
 
@@ -509,9 +506,7 @@ async def _store_resumed_answer(
             except ValueError:
                 continue
             db.add(
-                EvaluationResultTrace(
-                    result_id=eval_result.id, trace_id=parsed, trace_role="agent", trace_order=order
-                )
+                EvaluationResultTrace(result_id=eval_result.id, trace_id=parsed, trace_role="agent", trace_order=order)
             )
     # Copied into the result: no second copy of the turn's tool arguments is kept. A
     # retry finds the result and updates it, so it never needs them again.
@@ -573,9 +568,7 @@ async def _score_resumed_answer(
         # A step that raises, the database refusing a read included, leaves the
         # transaction usable through its savepoint.
         async with db.begin_nested():
-            scoring = await stored_scoring_for_run(
-                db, run, judge_selected=judge_enabled(run.scorer_selection)
-            )
+            scoring = await stored_scoring_for_run(db, run, judge_selected=judge_enabled(run.scorer_selection))
             await score_stored_result(db, scoring, eval_result, is_reused=False)
             if (await _callback_generation(db, episode_id))[1] != generation:
                 raise _SupersededError
@@ -598,9 +591,7 @@ async def _score_resumed_answer(
     await db.flush()
 
 
-async def _locked_resumed_episode(
-    db: AsyncSession, episode_id: uuid.UUID
-) -> EvaluationEpisode | None:
+async def _locked_resumed_episode(db: AsyncSession, episode_id: uuid.UUID) -> EvaluationEpisode | None:
     """The episode, locked, while still ``resumed``; the caller holds its run's lock."""
     episode = (
         await db.execute(
@@ -634,18 +625,12 @@ async def process_resume_episode(db: AsyncSession, *, episode_id: str) -> None:
     episode_uuid = uuid.UUID(episode_id)
     # Which run, without locking anything yet.
     run_id = (
-        await db.execute(
-            select(EvaluationEpisode.run_id).where(
-                EvaluationEpisode.id == episode_uuid
-            )
-        )
+        await db.execute(select(EvaluationEpisode.run_id).where(EvaluationEpisode.id == episode_uuid))
     ).scalar_one_or_none()
     if run_id is None:
         return
     # Parent first.
-    await db.execute(
-        select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update()
-    )
+    await db.execute(select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update())
     episode = await _locked_resumed_episode(db, episode_uuid)
     if episode is None:
         return
@@ -704,14 +689,10 @@ async def process_resume_episode(db: AsyncSession, *, episode_id: str) -> None:
     if isinstance(final_output, str) and final_output.strip():
         result_id = await _store_resumed_answer(db, episode=episode, final_output=final_output)
         await db.commit()
-        await _score_resumed_answer(
-            db, episode_id=episode_uuid, result_id=result_id, generation=generation
-        )
+        await _score_resumed_answer(db, episode_id=episode_uuid, result_id=result_id, generation=generation)
         await db.commit()
         # Parent first, again.
-        await db.execute(
-            select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update()
-        )
+        await db.execute(select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update())
         episode = await _locked_resumed_episode(db, episode_uuid)
         if episode is None or episode.idempotency_key != generation:
             # Closed while the answer was judged (a cancel decided its state), or a
@@ -822,10 +803,7 @@ async def fail_orphaned_episodes(
     # deadlocking. The live execution path inverts it -- the ``skip_locked``
     # note on the episode select below is what makes that safe.
     await db.execute(
-        select(EvaluationRun.id)
-        .where(EvaluationRun.id.in_(run_ids))
-        .order_by(EvaluationRun.id)
-        .with_for_update()
+        select(EvaluationRun.id).where(EvaluationRun.id.in_(run_ids)).order_by(EvaluationRun.id).with_for_update()
     )
 
     episodes = (
@@ -841,9 +819,7 @@ async def fail_orphaned_episodes(
                         # work. The two arms below are this call site's own:
                         # unowned rows are admitted only when they cannot be
                         # claimed, and rows already locked here need no check.
-                        runs_this_execution_may_touch(
-                            execution_id, repeating_is_harmless=False
-                        ),
+                        runs_this_execution_may_touch(execution_id, repeating_is_harmless=False),
                         # Legacy rows have no owner and never will; strict
                         # ownership would strand them, and an unowned run that
                         # is still claimable may hold live work. Named in the
@@ -860,9 +836,7 @@ async def fail_orphaned_episodes(
                             runs_unowned_and_unclaimable(),
                             runs_no_other_live_execution_may_hold(execution_id),
                         ),
-                        EvaluationRun.id.in_(reclaimed_run_ids)
-                        if reclaimed_run_ids
-                        else false(),
+                        EvaluationRun.id.in_(reclaimed_run_ids) if reclaimed_run_ids else false(),
                     ),
                 )
                 # ``of=`` + ``skip_locked``: lock the EPISODE rows only, and
@@ -915,9 +889,7 @@ async def fail_orphaned_episodes(
     return len(affected)
 
 
-async def fail_abandoned_episode(
-    db: AsyncSession, *, episode_id: str, idempotency_key: str | None, error: str
-) -> bool:
+async def fail_abandoned_episode(db: AsyncSession, *, episode_id: str, idempotency_key: str | None, error: str) -> bool:
     """Terminalise one episode whose resume execution was abandoned.
 
     Called from ``EvaluationAdapter.on_dead_letter`` for a ``resume_episode``
@@ -942,23 +914,13 @@ async def fail_abandoned_episode(
     # the run at the end, so it needs that lock anyway.
     episode_uuid = uuid.UUID(episode_id)
     run_id = (
-        await db.execute(
-            select(EvaluationEpisode.run_id).where(
-                EvaluationEpisode.id == episode_uuid
-            )
-        )
+        await db.execute(select(EvaluationEpisode.run_id).where(EvaluationEpisode.id == episode_uuid))
     ).scalar_one_or_none()
     if run_id is None:
         return False
-    await db.execute(
-        select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update()
-    )
+    await db.execute(select(EvaluationRun.id).where(EvaluationRun.id == run_id).with_for_update())
     episode = (
-        await db.execute(
-            select(EvaluationEpisode)
-            .where(EvaluationEpisode.id == episode_uuid)
-            .with_for_update()
-        )
+        await db.execute(select(EvaluationEpisode).where(EvaluationEpisode.id == episode_uuid).with_for_update())
     ).scalar_one_or_none()
     # Both checks are under the lock, and both are about ownership rather than
     # timing: terminal means the resume landed between the engine giving up and
@@ -982,8 +944,7 @@ async def fail_abandoned_episode(
         return False
     if episode.idempotency_key != idempotency_key:
         logger.info(
-            "Skipping abandoned-resume repair for episode %s: a newer callback "
-            "owns it now",
+            "Skipping abandoned-resume repair for episode %s: a newer callback owns it now",
             episode_id,
         )
         return False
@@ -1004,18 +965,15 @@ async def fail_abandoned_episode(
 #: from a run that failed on its content. Distinct from the reclaim's "Abandoned
 #: by a worker that did not survive its attempt": that one means a worker died
 #: mid-attempt, this one means no attempt remained at all.
-STRANDED_RUN_ERROR = (
-    "Stranded: the execution that owned this run finished without completing it "
-    "— re-run to retry"
-)
+STRANDED_RUN_ERROR = "Stranded: the execution that owned this run finished without completing it — re-run to retry"
 
 #: The error a swept run with NO owner carries: the release before
 #: ``owner_execution_id`` started it, and the upgrade stopped the execution
 #: running it.
 UPGRADE_INTERRUPTED_RUN_ERROR = (
-    "Interrupted by an upgrade: no execution was left to continue this run "
-    "— re-run to retry"
+    "Interrupted by an upgrade: no execution was left to continue this run — re-run to retry"
 )
+
 
 def stranded_run_grace_floor_seconds() -> int:
     """The shortest grace period that cannot race a legitimate retry.
@@ -1037,12 +995,12 @@ def stranded_run_grace_floor_seconds() -> int:
 
     attempts = max(1, settings.orchestration_default_max_attempts)
     backoff = sum(
-        min(BASE_BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_BACKOFF_SECONDS)
-        for attempt in range(1, attempts + 1)
+        min(BASE_BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_BACKOFF_SECONDS) for attempt in range(1, attempts + 1)
     )
     # 1.25 is the jitter CEILING in ``_backoff_seconds``; the mean would leave
     # a quarter of the real cases above the floor.
     return ceil(backoff * 1.25 + settings.orchestration_lease_seconds * attempts)
+
 
 #: Episode states this sweep understands as ACTIVE: work that no longer has
 #: anyone to do it, so the sweep may finalise it. Paired with
@@ -1129,10 +1087,7 @@ async def close_episodes_for_cancelled_runs(
     # locks: the global order is execution -> run -> episode, set by the
     # worker's reclaim (``_fence_on_lease``), and run-then-episode is its tail.
     await db.execute(
-        select(EvaluationRun.id)
-        .where(EvaluationRun.id == any_(ids))
-        .order_by(EvaluationRun.id)
-        .with_for_update()
+        select(EvaluationRun.id).where(EvaluationRun.id == any_(ids)).order_by(EvaluationRun.id).with_for_update()
     )
     # The episodes are locked by the sub-select, in id order, before the
     # UPDATE writes them; an UPDATE alone would lock them in whatever order
@@ -1234,16 +1189,13 @@ async def is_callback_pending_for_run(db: AsyncSession, run_id: str) -> bool:
                         # than an equivalent ``not_in(TERMINAL)``: the planner
                         # cannot prove the latter satisfies a partial index
                         # defined with ``state IN (...)``.
-                        OrchestrationExecution.state.in_(
-                            NON_TERMINAL_EXECUTION_STATES
-                        ),
+                        OrchestrationExecution.state.in_(NON_TERMINAL_EXECUTION_STATES),
                         # ``.op("->>")`` and NOT the ``["episode_id"]``
                         # subscript: SQLAlchemy 2.0 renders the subscript as
                         # PostgreSQL's native jsonb subscripting, a different
                         # parse-tree node from the ``->>`` the index expression
                         # uses, so the index would never be chosen.
-                        OrchestrationExecution.payload.op("->>")("episode_id")
-                        == sa_cast(EvaluationEpisode.id, String),
+                        OrchestrationExecution.payload.op("->>")("episode_id") == sa_cast(EvaluationEpisode.id, String),
                     )
                     .exists(),
                 ),
@@ -1376,32 +1328,36 @@ async def sweep_stranded_runs(db: AsyncSession, *, limit: int | None = None) -> 
     # execution row is gone matches neither arm, since without the row there is
     # no clock and no evidence of abandonment.
     candidates = (
-        await db.execute(
-            select(EvaluationRun.id)
-            .outerjoin(OrchestrationExecution, run_owned_by_execution_join())
-            .where(
-                EvaluationRun.status == "running",
-                # A re-score flips an ALREADY FINISHED run back to "running":
-                # that case is not this sweep's.
-                EvaluationRun.completed_at.is_(None),
-                _no_execution_left_to_continue(cutoff),
-                # The parked veto belongs HERE, before the limit. A run
-                # parked on a callback matches every clause above (the callback
-                # endpoint never restamps ``owner_execution_id``), so it is a
-                # permanent candidate. Filtered only after the limit, enough of
-                # them would fill every pass and a stranded run sorting after
-                # them would never be selected.
-                ~select(EvaluationEpisode.id)
+        (
+            await db.execute(
+                select(EvaluationRun.id)
+                .outerjoin(OrchestrationExecution, run_owned_by_execution_join())
                 .where(
-                    EvaluationEpisode.run_id == EvaluationRun.id,
-                    EvaluationEpisode.status.in_(PARKED_EPISODE_STATUSES),
+                    EvaluationRun.status == "running",
+                    # A re-score flips an ALREADY FINISHED run back to "running":
+                    # that case is not this sweep's.
+                    EvaluationRun.completed_at.is_(None),
+                    _no_execution_left_to_continue(cutoff),
+                    # The parked veto belongs HERE, before the limit. A run
+                    # parked on a callback matches every clause above (the callback
+                    # endpoint never restamps ``owner_execution_id``), so it is a
+                    # permanent candidate. Filtered only after the limit, enough of
+                    # them would fill every pass and a stranded run sorting after
+                    # them would never be selected.
+                    ~select(EvaluationEpisode.id)
+                    .where(
+                        EvaluationEpisode.run_id == EvaluationRun.id,
+                        EvaluationEpisode.status.in_(PARKED_EPISODE_STATUSES),
+                    )
+                    .exists(),
                 )
-                .exists(),
+                .order_by(EvaluationRun.id)
+                .limit(limit)
             )
-            .order_by(EvaluationRun.id)
-            .limit(limit)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if not candidates:
         return 0
 
@@ -1409,23 +1365,27 @@ async def sweep_stranded_runs(db: AsyncSession, *, limit: int | None = None) -> 
     # qualifying in the gap -- its execution requeued, a re-score started, a
     # callback landed -- is dropped rather than acted on stale.
     locked = (
-        await db.execute(
-            select(EvaluationRun)
-            .outerjoin(OrchestrationExecution, run_owned_by_execution_join())
-            .where(
-                EvaluationRun.id.in_(candidates),
-                EvaluationRun.status == "running",
-                EvaluationRun.completed_at.is_(None),
-                _no_execution_left_to_continue(cutoff),
+        (
+            await db.execute(
+                select(EvaluationRun)
+                .outerjoin(OrchestrationExecution, run_owned_by_execution_join())
+                .where(
+                    EvaluationRun.id.in_(candidates),
+                    EvaluationRun.status == "running",
+                    EvaluationRun.completed_at.is_(None),
+                    _no_execution_left_to_continue(cutoff),
+                )
+                .order_by(EvaluationRun.id)
+                # ``skip_locked`` here too: a replica must never WAIT on
+                # another with an overlapping candidate set. A row another replica
+                # holds is one it is already sweeping. The concurrency test cannot
+                # catch its removal: serialising also sweeps each run once.
+                .with_for_update(of=EvaluationRun, skip_locked=True)
             )
-            .order_by(EvaluationRun.id)
-            # ``skip_locked`` here too: a replica must never WAIT on
-            # another with an overlapping candidate set. A row another replica
-            # holds is one it is already sweeping. The concurrency test cannot
-            # catch its removal: serialising also sweeps each run once.
-            .with_for_update(of=EvaluationRun, skip_locked=True)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if not locked:
         return 0
 
@@ -1494,8 +1454,7 @@ async def sweep_stranded_runs(db: AsyncSession, *, limit: int | None = None) -> 
             # a "running" episode under a "failed" run that this sweep never
             # selects again. Deferring costs one tick.
             logger.info(
-                "sweep_stranded_runs: deferring run %s, %d of %d episode(s) held "
-                "by another transaction",
+                "sweep_stranded_runs: deferring run %s, %d of %d episode(s) held by another transaction",
                 run.id,
                 expected - len(episodes),
                 expected,
@@ -1512,8 +1471,7 @@ async def sweep_stranded_runs(db: AsyncSession, *, limit: int | None = None) -> 
         parked_now = [e for e in episodes if e.status in PARKED_EPISODE_STATUSES]
         if parked_now:
             logger.info(
-                "sweep_stranded_runs: skipping run %s, %d episode(s) hold live "
-                "callback work",
+                "sweep_stranded_runs: skipping run %s, %d episode(s) hold live callback work",
                 run.id,
                 len(parked_now),
             )
@@ -1529,9 +1487,7 @@ async def sweep_stranded_runs(db: AsyncSession, *, limit: int | None = None) -> 
         # slot and re-logs on every tick; enough of them would crowd stranded
         # runs out of the pass. Accepted: no such status exists today, and the
         # warning names the status and where to classify it.
-        unrecognised = [
-            e for e in episodes if e.status not in _ACTIVE_EPISODE_STATUSES
-        ]
+        unrecognised = [e for e in episodes if e.status not in _ACTIVE_EPISODE_STATUSES]
         if unrecognised:
             logger.warning(
                 "sweep_stranded_runs: deferring run %s, episode status(es) %s "
@@ -1543,11 +1499,7 @@ async def sweep_stranded_runs(db: AsyncSession, *, limit: int | None = None) -> 
             continue
 
         # Read off the locked row, so it is the owner the predicate matched.
-        error = (
-            STRANDED_RUN_ERROR
-            if run.owner_execution_id is not None
-            else UPGRADE_INTERRUPTED_RUN_ERROR
-        )
+        error = STRANDED_RUN_ERROR if run.owner_execution_id is not None else UPGRADE_INTERRUPTED_RUN_ERROR
         # Every remaining episode, not only the ``"running"`` ones: a
         # ``"pending"`` one left behind would stay non-terminal under a
         # ``"failed"`` run this sweep never selects again. (``start_episode``
@@ -1605,8 +1557,7 @@ async def sweep_stranded_runs(db: AsyncSession, *, limit: int | None = None) -> 
             )
         else:
             logger.warning(
-                "sweep_stranded_runs: run %s left running by execution %s, which "
-                "is terminal — driven to failed",
+                "sweep_stranded_runs: run %s left running by execution %s, which is terminal — driven to failed",
                 run.id,
                 run.owner_execution_id,
             )

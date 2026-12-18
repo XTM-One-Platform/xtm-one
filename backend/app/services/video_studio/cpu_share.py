@@ -238,8 +238,12 @@ def shared_seconds(
             break
         got = _shares_beside(render_cpus, [job for job, _left in running], cpus, lane)
         pace = got[0] / render_cpus
-        paces = [share / job.cpus if job.cpus > 0 else 1.0 for share, (job, _left) in zip(got[1:], running, strict=True)]
-        ends = [remaining / job_pace for (_job, remaining), job_pace in zip(running, paces, strict=True) if job_pace > 0]
+        paces = [
+            share / job.cpus if job.cpus > 0 else 1.0 for share, (job, _left) in zip(got[1:], running, strict=True)
+        ]
+        ends = [
+            remaining / job_pace for (_job, remaining), job_pace in zip(running, paces, strict=True) if job_pace > 0
+        ]
         step = min([left * idle_seconds / pace if pace > 0 else math.inf, *ends])
         if not math.isfinite(step):
             break
@@ -315,7 +319,13 @@ class Shared:
             same = [job for job in self.jobs if job.kind == kind]
             running = sum(1 for job in same if job.running)
             queued = len(same) - running
-            state = _joined([text for text in (f"{running} running" if running else "", f"{queued} queued" if queued else "") if text])
+            state = _joined(
+                [
+                    text
+                    for text in (f"{running} running" if running else "", f"{queued} queued" if queued else "")
+                    if text
+                ]
+            )
             each = statistics.median(job.cpus for job in same)
             if all(job.lasting for job in same):
                 basis = (
@@ -337,7 +347,11 @@ class Shared:
                 f" Scene previews draw at background priority, and only in the preview slots a render leaves "
                 f"({self.preview_slots} of {self.preview_capacity} beside this one)"
             )
-            said += "; a recording records at the render's priority, in real time." if any(job.kind == RECORDING for job in self.jobs) else "."
+            said += (
+                "; a recording records at the render's priority, in real time."
+                if any(job.kind == RECORDING for job in self.jobs)
+                else "."
+            )
         elif any(job.kind == RECORDING for job in self.jobs):
             said += " A recording records at the render's priority, in real time."
         if any(job.lasting for job in self.jobs):
@@ -460,10 +474,16 @@ async def _typical(db: Any) -> dict[str, tuple[float, float | None]]:
     cpus = [value for _started, _finished, measured in previews if (value := measured_cpus(measured)) is not None]
     return {
         PREVIEW: (
-            _median([_seconds_between(started, finished) for started, finished, _measured in previews], DEFAULT_PREVIEW_SECONDS),
+            _median(
+                [_seconds_between(started, finished) for started, finished, _measured in previews],
+                DEFAULT_PREVIEW_SECONDS,
+            ),
             _median(cpus, 0.0) or None,
         ),
-        RECORDING: (_median([_seconds_between(started, finished) for started, finished in takes], DEFAULT_RECORDING_SECONDS), None),
+        RECORDING: (
+            _median([_seconds_between(started, finished) for started, finished in takes], DEFAULT_RECORDING_SECONDS),
+            None,
+        ),
     }
 
 
@@ -545,7 +565,10 @@ async def committed_load(db: Any, *, preview_cpus: float, now: datetime | None =
                 if workers
                 else sorted({str(owner) for _adapter, state, owner, _payload in rows if state == "running" and owner})
             )
-            busy = {owner: sum(1 for _a, state, held, _p in rows if state == "running" and str(held) == owner) for owner in owners}
+            busy = {
+                owner: sum(1 for _a, state, held, _p in rows if state == "running" and str(held) == owner)
+                for owner in owners
+            }
             target = min(owners, key=lambda owner: (busy[owner], owner)) if owners else None
             here = [
                 (adapter, payload or {})
@@ -581,7 +604,12 @@ async def committed_load(db: Any, *, preview_cpus: float, now: datetime | None =
     each = _beside_cpus((workers or {}).get(target or ""), sum(count for _adapter, count in own), recordings)
     for adapter, count in own:
         found.extend(
-            Job(job_kind(adapter), IN_PROCESS_CPUS if each is None else each, LASTS_THE_RENDER, measured=each is not None)
+            Job(
+                job_kind(adapter),
+                IN_PROCESS_CPUS if each is None else each,
+                LASTS_THE_RENDER,
+                measured=each is not None,
+            )
             for _ in range(count)
         )
     for adapter, kind in ((PREVIEW_ADAPTER, PREVIEW), (TAKE_ADAPTER, RECORDING)):
@@ -591,7 +619,9 @@ async def committed_load(db: Any, *, preview_cpus: float, now: datetime | None =
     return found
 
 
-def _job(kind: str, measured: float | None, preview_cpus: float, seconds: float, *, running: bool, job: str = "") -> Job:
+def _job(
+    kind: str, measured: float | None, preview_cpus: float, seconds: float, *, running: bool, job: str = ""
+) -> Job:
     if kind == RECORDING:
         return Job(kind, RECORDING_CPUS, seconds, running, job)
     return Job(kind, measured or preview_cpus, seconds, running, job, measured=measured is not None)
@@ -666,7 +696,10 @@ class WorkerCpu:
             spent = max(0.0, used - last[1])
             video = sum(max(0.0, seconds - last[2].get(pid, 0.0)) for pid, seconds in trees.items())
             self._spans.append((now - last[0], spent, min(spent, video)))
-        while len(self._spans) > 1 and sum(span for span, _spent, _video in self._spans) - self._spans[0][0] >= CPU_WINDOW_SECONDS:
+        while (
+            len(self._spans) > 1
+            and sum(span for span, _spent, _video in self._spans) - self._spans[0][0] >= CPU_WINDOW_SECONDS
+        ):
             self._spans.popleft()
         seconds = sum(span for span, _spent, _video in self._spans)
         if seconds <= 0:
@@ -731,7 +764,9 @@ def contention_words(contention: Any, took: float, expected: Any) -> str:
     jobs beside it did not hold it back."""
     if not isinstance(contention, dict) or contention.get("cpus_used") is None:
         return ""
-    said = f"Its pages got {float(contention['cpus_used']):.1f} of the worker's {contention.get('cpus')} CPUs on average"
+    said = (
+        f"Its pages got {float(contention['cpus_used']):.1f} of the worker's {contention.get('cpus')} CPUs on average"
+    )
     if contention.get("cpu_share") is not None:
         said += f" ({float(contention['cpu_share']):.0%} of the CPU used)"
     beside = contention.get("neighbours") or {}
@@ -879,7 +914,9 @@ async def competitors(db: Any, render: Any, user: Any) -> list[Competitor]:
     projects = {row.project_id for key, row, readable in shown if readable and key == "render_id"}
     names: dict[Any, str] = {}
     if people:
-        named = await db.execute(select(User.id, User.full_name, User.email).where(User.id.in_(sorted(people, key=str))))
+        named = await db.execute(
+            select(User.id, User.full_name, User.email).where(User.id.in_(sorted(people, key=str)))
+        )
         names = {person_id: full_name or email or "someone" for person_id, full_name, email in named.all()}
     titles: dict[Any, str | None] = {}
     if projects:

@@ -234,10 +234,10 @@ def wrap_content_as_html(content: str, title: str | None = None) -> str:
 
     return (
         "<!DOCTYPE html>"
-        "<html lang=\"en\">"
+        '<html lang="en">'
         "<head>"
-        "<meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        '<meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{safe_title}</title>"
         f"<style>{PDF_DEFAULT_STYLESHEET}</style>"
         "</head>"
@@ -304,9 +304,7 @@ async def _render_html_to_pdf(html: str, *, margin: str, page_ranges: str = "") 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True, args=list(RENDER_CHROMIUM_ARGS))
         try:
-            context = await browser.new_context(
-                java_script_enabled=False, service_workers=RENDER_SERVICE_WORKERS
-            )
+            context = await browser.new_context(java_script_enabled=False, service_workers=RENDER_SERVICE_WORKERS)
             try:
                 await context.route("**/*", _block_external)
                 page = await context.new_page()

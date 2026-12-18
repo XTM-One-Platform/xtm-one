@@ -63,15 +63,9 @@ def upgrade() -> None:
     # 3. Safety belt: fail fast (55P03) instead of wedging the lock queue.
     set_lock_timeout(conn)
     # 4. Guarded DDL - constant default: metadata-only, no rewrite.
-    op.execute(
-        f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} "
-        "BOOLEAN NOT NULL DEFAULT false"
-    )
+    op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {_COLUMN} BOOLEAN NOT NULL DEFAULT false")
     # 5. Agents already published keep including the code, as they did.
-    op.execute(
-        "UPDATE agents SET catalog_include_personal_tools = true "
-        "WHERE is_public_catalog IS TRUE"
-    )
+    op.execute("UPDATE agents SET catalog_include_personal_tools = true WHERE is_public_catalog IS TRUE")
 
 
 def downgrade() -> None:

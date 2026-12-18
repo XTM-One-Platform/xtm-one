@@ -36,9 +36,7 @@ _TRIGGER_PERIODS = ["HOUR", "DAY", "WEEK", "MONTH"]
 _NOTIFIER_TYPES = ["UI", "EMAIL", "WEBHOOK"]
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def manage_openaev_notification(
         action: str = "",
         notifier_id: str = "",
@@ -90,9 +88,7 @@ def register(
 
         # ── Notifiers (delivery channels) ─────────────────────────────────
         if action == "list_notifiers":
-            resp, err = await _api(
-                base_url, headers, "get", "/api/notifiers", "list notifiers"
-            )
+            resp, err = await _api(base_url, headers, "get", "/api/notifiers", "list notifiers")
             if err:
                 return err
             items = resp.json() or []
@@ -112,7 +108,10 @@ def register(
             if not notifier_id:
                 return "notifier_id is required for 'get_notifier'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/notifiers/{notifier_id}",
+                base_url,
+                headers,
+                "get",
+                f"/api/notifiers/{notifier_id}",
                 "get notifier",
             )
             if err:
@@ -137,20 +136,25 @@ def register(
                         f"'create_notifier' (type one of: {', '.join(_NOTIFIER_TYPES)})."
                     )
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/notifiers", "create notifier",
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/notifiers",
+                    "create notifier",
                     json=body,
                 )
             else:
                 if not notifier_id:
                     return "notifier_id is required for 'update_notifier'."
                 if not body:
-                    return (
-                        "Provide at least one field to update (name, description, "
-                        "notifier_type, or config)."
-                    )
+                    return "Provide at least one field to update (name, description, notifier_type, or config)."
                 resp, err = await _api(
-                    base_url, headers, "put", f"/api/notifiers/{notifier_id}",
-                    "update notifier", json=body,
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/notifiers/{notifier_id}",
+                    "update notifier",
+                    json=body,
                 )
             if err:
                 if "built" in err.lower():
@@ -168,7 +172,10 @@ def register(
             if not notifier_id:
                 return "notifier_id is required for 'delete_notifier'."
             _, err = await _api(
-                base_url, headers, "delete", f"/api/notifiers/{notifier_id}",
+                base_url,
+                headers,
+                "delete",
+                f"/api/notifiers/{notifier_id}",
                 "delete notifier",
             )
             if err:
@@ -179,7 +186,10 @@ def register(
             if not notifier_id:
                 return "notifier_id is required for 'test_notifier'."
             _, err = await _api(
-                base_url, headers, "post", f"/api/notifiers/{notifier_id}/test",
+                base_url,
+                headers,
+                "post",
+                f"/api/notifiers/{notifier_id}/test",
                 "test notifier",
             )
             if err:
@@ -189,7 +199,10 @@ def register(
         # ── Triggers (what to notify about) ───────────────────────────────
         if action == "list_triggers":
             resp, err = await _api(
-                base_url, headers, "post", "/api/notification-triggers/search",
+                base_url,
+                headers,
+                "post",
+                "/api/notification-triggers/search",
                 "search notification triggers",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
@@ -215,8 +228,11 @@ def register(
             if not trigger_id:
                 return "trigger_id is required for 'get_trigger'."
             resp, err = await _api(
-                base_url, headers, "get",
-                f"/api/notification-triggers/{trigger_id}", "get notification trigger",
+                base_url,
+                headers,
+                "get",
+                f"/api/notification-triggers/{trigger_id}",
+                "get notification trigger",
             )
             if err:
                 return err
@@ -258,8 +274,12 @@ def register(
                 if not body.get("notification_trigger_name"):
                     return "name is required for 'create_trigger'."
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/notification-triggers",
-                    "create notification trigger", json=body,
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/notification-triggers",
+                    "create notification trigger",
+                    json=body,
                 )
             else:
                 if not trigger_id:
@@ -271,9 +291,12 @@ def register(
                         "notifier_ids, enabled, filter_group, or config)."
                     )
                 resp, err = await _api(
-                    base_url, headers, "put",
+                    base_url,
+                    headers,
+                    "put",
                     f"/api/notification-triggers/{trigger_id}",
-                    "update notification trigger", json=body,
+                    "update notification trigger",
+                    json=body,
                 )
             if err:
                 return err
@@ -289,7 +312,9 @@ def register(
             if not trigger_id:
                 return "trigger_id is required for 'delete_trigger'."
             _, err = await _api(
-                base_url, headers, "delete",
+                base_url,
+                headers,
+                "delete",
                 f"/api/notification-triggers/{trigger_id}",
                 "delete notification trigger",
             )
@@ -300,7 +325,10 @@ def register(
         # ── Inbox ─────────────────────────────────────────────────────────
         if action == "inbox":
             resp, err = await _api(
-                base_url, headers, "post", "/api/notifications/me/search",
+                base_url,
+                headers,
+                "post",
+                "/api/notifications/me/search",
                 "search my notifications",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
@@ -324,7 +352,10 @@ def register(
 
         if action == "unread_count":
             resp, err = await _api(
-                base_url, headers, "get", "/api/notifications/me/unread-count",
+                base_url,
+                headers,
+                "get",
+                "/api/notifications/me/unread-count",
                 "get unread notification count",
             )
             if err:
@@ -333,7 +364,10 @@ def register(
 
         if action == "mark_all_read":
             _, err = await _api(
-                base_url, headers, "put", "/api/notifications/me/read-all",
+                base_url,
+                headers,
+                "put",
+                "/api/notifications/me/read-all",
                 "mark all notifications read",
             )
             if err:
@@ -344,8 +378,11 @@ def register(
             if not notification_id:
                 return "notification_id is required for 'delete_notification'."
             _, err = await _api(
-                base_url, headers, "delete",
-                f"/api/notifications/{notification_id}", "delete notification",
+                base_url,
+                headers,
+                "delete",
+                f"/api/notifications/{notification_id}",
+                "delete notification",
             )
             if err:
                 return err
@@ -388,11 +425,21 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list_notifiers", "get_notifier", "create_notifier",
-                            "update_notifier", "delete_notifier", "test_notifier",
-                            "list_triggers", "get_trigger", "create_trigger",
-                            "update_trigger", "delete_trigger", "inbox",
-                            "unread_count", "mark_all_read", "delete_notification",
+                            "list_notifiers",
+                            "get_notifier",
+                            "create_notifier",
+                            "update_notifier",
+                            "delete_notifier",
+                            "test_notifier",
+                            "list_triggers",
+                            "get_trigger",
+                            "create_trigger",
+                            "update_trigger",
+                            "delete_trigger",
+                            "inbox",
+                            "unread_count",
+                            "mark_all_read",
+                            "delete_notification",
                         ],
                     },
                     "notifier_id": {"type": "string"},
@@ -418,10 +465,20 @@ def register(
                     },
                     "resource_type": {"type": "string", "description": "Entity type the trigger watches."},
                     "instance_id": {"type": "string", "description": "Restrict the trigger to one entity instance."},
-                    "notifier_ids": {"type": "array", "items": {"type": "string"}, "description": "Notifiers that deliver this trigger."},
-                    "enabled": {"type": "boolean", "description": "Enable or pause a trigger. Omit to leave unchanged."},
+                    "notifier_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Notifiers that deliver this trigger.",
+                    },
+                    "enabled": {
+                        "type": "boolean",
+                        "description": "Enable or pause a trigger. Omit to leave unchanged.",
+                    },
                     "filter_group": {"type": "string", "description": "FilterGroup JSON narrowing which events match."},
-                    "config": {"type": "string", "description": "JSON object of raw notifier_* / notification_trigger_* fields."},
+                    "config": {
+                        "type": "string",
+                        "description": "JSON object of raw notifier_* / notification_trigger_* fields.",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
                 },

@@ -136,7 +136,9 @@ RECONCILE_STEP = (
     f"{STATE_KEY}:gaps-archive, read them there. A gap whose remediation item is done stays in "
     f"{OPEN_GAPS}, stamped remediated_at, while its re-test is due: its retest_id and result are recorded on "
     "that entry, and a passing re-run removes it; only a done gap with no re-test result after 30 days "
-    "moves to remediated_gaps in the archive (#5119)."
+    "moves to remediated_gaps in the archive (#5119). A gap whose remediation card a person answered "
+    "accept_unmet is no fix: the platform moves it to accepted_gaps in the archive (accepted as residual "
+    "risk, by whom and when), never stamped remediated_at and with no re-test (#6130)."
 )
 #: What every item of the desk carries in its payload, so a CTEM case delete cancels it (#2389).
 CASE_LINK_RULE = (
@@ -321,6 +323,34 @@ NO_RESPONSE_CHANGE_RULE = (
     "person answers. The response action proposed is one the platform can apply: checked as below "
     "before the proposal, never a process kill and never a file action on a signed system binary."
 )
+#: #6100: a defect found on another rule while settling a gap is that rule's own production change, never
+#: only a sentence of the gap's card (which accept_unmet, a fold or a re-file would then lose).
+RULE_DEFECT_RULE = (
+    "A defect found on another detection rule while settling a gap (its alerts append to an old resolved "
+    "alert so its title needs a per-run key, its grouping, its query) is that rule's own production change, "
+    "never only text in a gap's remediation or card: when a member can change that rule, file it with "
+    "record_ctem_case_detection_gap action rule_change, with the case_id, rule_id (the defective rule), "
+    "remediation (the change, alert-only) and rollback; it files or joins the one decision of that rule, "
+    f"keyed {RULE_CHANGE_PREFIX} followed by the rule id (apply, accept_unmet, declined), and a gap's "
+    "answer, fold or re-file never ends it. The gap's own remediation may point to that decision."
+)
+#: #6052: the one production change decision of an endpoint prevention control (the tool's
+#: ``PRODUCTION_CHANGE_CONTROL_PREFIX``): one decision per control, whatever the techniques and cases.
+CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
+#: A no_response gap whose fix is an endpoint prevention control (#6052, 17 Dec 2026): no response action
+#: on the rule applies, so the loop proposes the control itself under ctem.production_change.
+NO_RESPONSE_CONTROL_RULE = (
+    "A no_response gap whose fix is an endpoint prevention control, not a response action on the rule "
+    "that fired (a signed binary, a network tunnel), is a production change on that control when a member "
+    "of the fleet holds its platform: propose it with record_ctem_case_detection_gap with prevention_change "
+    "(kind: indicator for an EDR custom indicator such as a Defender one, network_block for a network "
+    "protection or web block, attack_surface_rule for an ASR rule, firewall_rule; values: the indicator "
+    "values or rule ids; action (Block); scope; expiration; rollback: delete the indicator by id or revert the "
+    "policy). The tool files no gap card: apply_now means you delegate it to the member holding the "
+    "platform at once; else it files or joins the one decision of that control, keyed "
+    f"{CONTROL_CHANGE_PREFIX}, recommending {GAP_APPLY}. Only a control no member can apply stays a "
+    "person's card, recommending accept_unmet unless a person must act."
+)
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -479,6 +509,14 @@ _REPORT_SCHEMA: dict[str, Any] = {
         "gaps_without_item": {
             "type": "array",
             "description": "Open gaps with no remediation item at all.",
+            "items": {"type": "string"},
+        },
+        "accepted_risks": {
+            "type": "array",
+            "description": (
+                "Gaps a person accepted as residual risk (accept_unmet), counted apart from the fixes "
+                "awaiting a re-test; never an open gap."
+            ),
             "items": {"type": "string"},
         },
         "silent_collectors": {"type": "array", "items": {"type": "string"}},
@@ -668,7 +706,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
             "inject and the evidence, never a second item), owned by you. "
-            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
+            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {RULE_DEFECT_RULE} {NO_RESPONSE_CONTROL_RULE} "
+            f"{APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
             "such gap is needs_human with an ask card: a person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
@@ -797,7 +836,13 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
     gate_reminder_assignment(_COMMON, inherit_switch_from="Simulation finished"),
     gate_answered_assignment(
         _COMMON,
-        prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX, EXECUTION_FAILURE_PREFIX, RULE_CHANGE_PREFIX),
+        prefixes=(
+            LAUNCH_PREFIX,
+            REMEDIATION_PREFIX,
+            EXECUTION_FAILURE_PREFIX,
+            RULE_CHANGE_PREFIX,
+            CONTROL_CHANGE_PREFIX,
+        ),
         inherit_switch_from="Simulation finished",
         description=(
             "A person answered a launch approval, a remediation or an execution failure: launch the "
@@ -814,7 +859,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"A remediation ({REMEDIATION_PREFIX}) answered: when its payload names a ctem_case_id, record "
             "the answer on the case with record_ctem_case_detection_gap (action answer). Answered accept_unmet: "
             "also record action accept with the case id, the asset, the technique, the gap's missing controls, "
-            "by the person and evidence their words; it files no re-test. Answered done on a no_rule or "
+            "by the person and evidence their words; it files no re-test, and its gap is no fix awaiting a "
+            f"re-test: never stamp it remediated_at; the platform's reconcile moves it from {OPEN_GAPS} to "
+            "accepted_gaps in the gaps archive (accepted as residual risk, by whom and when) (#6130). "
+            "Answered done on a no_rule or "
             "matching_defect gap (#6045): first read the new or changed rule back in the EDR through the "
             f"{RULE_DEPLOYER} (exists, enabled, query matching the approved change) and record the answer "
             "with rule_id and evidence naming what it read; the tool refuses the answer without them. Rule "
@@ -836,6 +884,15 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "record_ctem_case_detection_gap (action answer, outcome done) and create its re-test item keyed "
             f"{RETEST_PREFIX} followed by the same ids; answered accept_unmet: record action accept on each "
             "case it lists, no re-test; declined: record action answer, outcome declined, on each case. "
+            "Its changes of kind rule_defect (#6100) have no gap: answered apply, delegate the change of the entry "
+            "to the member holding the rule (alert-only, read back, its rollback noted on the item); answered "
+            "accept_unmet or declined, note it on the item, nothing to record on a case. "
+            f"A control change ({CONTROL_CHANGE_PREFIX}, #6052) answered {GAP_APPLY}: delegate the prevention "
+            "control of its payload prevention_change to the member holding its platform, read it back (the "
+            "indicator exists with its action, or the policy is assigned), note its id and rollback on the item, "
+            "then for each entry of its payload changes record the answer on its case (action answer, outcome "
+            f"done) and create its re-test item keyed {RETEST_PREFIX}; not read back: note why, record nothing, "
+            "file no re-test. accept_unmet and declined as for a rule change. "
             f"A configuration item ({CONFIGURATION_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation measures the control once the platform is registered. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered {EXECUTION_FAILURE_REPAIR_PAYLOAD} "

@@ -255,7 +255,9 @@ def _own_image(resolved: ResolvedService, spec: Any) -> str:
 
 
 def _probe_spec(port: int, ready_path: str) -> dict[str, Any]:
-    check: dict[str, Any] = {"httpGet": {"path": ready_path, "port": port}} if ready_path else {"tcpSocket": {"port": port}}
+    check: dict[str, Any] = (
+        {"httpGet": {"path": ready_path, "port": port}} if ready_path else {"tcpSocket": {"port": port}}
+    )
     # Generous on purpose: a probe that fails only keeps the service "not ready", it never restarts it.
     return {**check, "periodSeconds": 2, "timeoutSeconds": 3, "failureThreshold": 3}
 
@@ -338,7 +340,9 @@ def _ignored(path: str) -> bool:
     parts = path.split("/")
     dirs = [pattern for pattern in IGNORED_PATTERNS if pattern.endswith("/")]
     return any(
-        fnmatch.fnmatchcase("/".join(parts[:depth]) + "/", pattern) for depth in range(1, len(parts)) for pattern in dirs
+        fnmatch.fnmatchcase("/".join(parts[:depth]) + "/", pattern)
+        for depth in range(1, len(parts))
+        for pattern in dirs
     )
 
 
@@ -528,8 +532,14 @@ def service_states(pod: dict[str, Any], held: dict[str, Any]) -> str:
 
 
 async def _wait(
-    client: KubeClient, name: str, ready: Callable[[dict[str, Any]], bool], failed: Callable[[dict[str, Any]], str],
-    timeout: float, *, sleep: Sleep, clock: Clock,
+    client: KubeClient,
+    name: str,
+    ready: Callable[[dict[str, Any]], bool],
+    failed: Callable[[dict[str, Any]], str],
+    timeout: float,
+    *,
+    sleep: Sleep,
+    clock: Clock,
 ) -> tuple[dict[str, Any] | None, str]:
     deadline = clock() + timeout
     delay = _POLL_START
@@ -823,8 +833,12 @@ async def start_lab(
                 await _admit(pod_ip, _browsable_ports(resolved), owner=held["pod"])
                 adopted = held
             elif (
-                _live(pod) and _same_declaration(held, resolved, fingerprint) and "files" in held
-                and "ready_seconds" not in held and not held.get("timed_out") and not _chain_failed(pod or {}, resolved)
+                _live(pod)
+                and _same_declaration(held, resolved, fingerprint)
+                and "files" in held
+                and "ready_seconds" not in held
+                and not held.get("timed_out")
+                and not _chain_failed(pod or {}, resolved)
                 and start_window_left(held, _window(resolved)) > 0
             ):
                 # A lab still starting (its checkout copied, nothing ended, its window not over): followed, never
@@ -846,8 +860,16 @@ async def start_lab(
     if following is not None:
         await _touch(client, following["pod"])
         return await _await_ready(
-            resolved, following, workspace=workspace, client=client, window=start_window_left(following, _window(resolved)),
-            budget=budget, started=clock(), sleep=sleep, clock=clock, note="already starting",
+            resolved,
+            following,
+            workspace=workspace,
+            client=client,
+            window=start_window_left(following, _window(resolved)),
+            budget=budget,
+            started=clock(),
+            sleep=sleep,
+            clock=clock,
+            note="already starting",
         )
 
     image = settings.opensandbox_images.get(resolved.image, "")
@@ -864,8 +886,12 @@ async def start_lab(
     try:
         await client.create_pod(
             pod_manifest(
-                resolved, name=name, image=image, workspace_id=str(record.id) if record else "",
-                licence_env={**issued.env, **minted.env}, model_key_id=minted.key_id,
+                resolved,
+                name=name,
+                image=image,
+                workspace_id=str(record.id) if record else "",
+                licence_env={**issued.env, **minted.env},
+                model_key_id=minted.key_id,
             )
         )
     except KubeError as exc:
@@ -925,8 +951,16 @@ async def start_lab(
     # The answer budget counts from the call: what the scheduling and the copy took is no longer the readiness's.
     left = 0.0 if background else max(1.0, budget - (clock() - started))
     return await _await_ready(
-        resolved, held, workspace=workspace, client=client, window=float(sum(spec.timeout for spec in resolved.chain)),
-        budget=left, started=started, sleep=sleep, clock=clock, note=replaced,
+        resolved,
+        held,
+        workspace=workspace,
+        client=client,
+        window=float(sum(spec.timeout for spec in resolved.chain)),
+        budget=left,
+        started=started,
+        sleep=sleep,
+        clock=clock,
+        note=replaced,
     )
 
 
@@ -1199,8 +1233,17 @@ async def _if_current(workspace: WorkspaceSession, key: str, pod: str, changes: 
 
 
 async def _await_ready(
-    resolved: ResolvedService, held: dict[str, Any], *, workspace: WorkspaceSession, client: KubeClient,
-    window: float, budget: float | None, started: float, sleep: Sleep, clock: Clock, note: str = "",
+    resolved: ResolvedService,
+    held: dict[str, Any],
+    *,
+    workspace: WorkspaceSession,
+    client: KubeClient,
+    window: float,
+    budget: float | None,
+    started: float,
+    sleep: Sleep,
+    clock: Clock,
+    note: str = "",
 ) -> ServiceOutcome:
     """Wait for the lab *held* names to be ready (its target container, then the declared ``ready_log`` texts).
 
@@ -1214,8 +1257,13 @@ async def _await_ready(
     wait = min(window, budget) if capped and budget is not None else window
     deadline = clock() + wait
     pod, why = await _wait(
-        client, name, lambda p: _target_ready(p, target), lambda p: _chain_failed(p, resolved), wait,
-        sleep=sleep, clock=clock,
+        client,
+        name,
+        lambda p: _target_ready(p, target),
+        lambda p: _chain_failed(p, resolved),
+        wait,
+        sleep=sleep,
+        clock=clock,
     )
     timed_out = why.startswith(_NOT_READY_WITHIN)
     if why and pod is not None:
@@ -1246,13 +1294,19 @@ async def _await_ready(
             seconds=seconds,
             started=names,
         )
-    held = {**held, "pod_ip": pod_ip, "preview_url": f"http://{pod_ip}:{resolved.spec.port}/",
-            "ready_seconds": round(seconds, 1)}
+    held = {
+        **held,
+        "pod_ip": pod_ip,
+        "preview_url": f"http://{pod_ip}:{resolved.spec.port}/",
+        "ready_seconds": round(seconds, 1),
+    }
     await _remember(workspace, resolved.key, held)
     await _admit(pod_ip, _browsable_ports(resolved), owner=name)
     held = await _with_sessions(client, workspace, resolved.key, held)
     return ServiceOutcome(
-        text=_describe(resolved, held, note=f"{note}, ready after {seconds:.1f}s more" if note else "", seconds=seconds),
+        text=_describe(
+            resolved, held, note=f"{note}, ready after {seconds:.1f}s more" if note else "", seconds=seconds
+        ),
         service_id=name,
         preview_url=held["preview_url"],
         ready=True,
@@ -1262,8 +1316,14 @@ async def _await_ready(
 
 
 async def _answer_starting(
-    resolved: ResolvedService, held: dict[str, Any], pod: dict[str, Any] | None, *, seconds: float, left: float,
-    note: str, client: KubeClient,
+    resolved: ResolvedService,
+    held: dict[str, Any],
+    pod: dict[str, Any] | None,
+    *,
+    seconds: float,
+    left: float,
+    note: str,
+    client: KubeClient,
 ) -> ServiceOutcome:
     """The answer of a start whose budget ended before its lab was ready, nothing having ended: its id and how to follow it."""
     name = held["pod"]
@@ -1278,7 +1338,9 @@ async def _answer_starting(
     head = f"{resolved.name}: starting ({note + '; ' if note else ''}not ready after {seconds:.1f}s"
     head += f", its readiness window runs {left:.0f}s more)" if left else ")"
     lines = [head, f"service_id: {name}"]
-    lines.append(f"preview_url: {url} (serves once ready)" if url else "preview_url: not known yet (the pod has no IP yet).")
+    lines.append(
+        f"preview_url: {url} (serves once ready)" if url else "preview_url: not known yet (the pod has no IP yet)."
+    )
     states = service_states(pod or {}, held)
     if states:
         lines.append(states)
@@ -1288,14 +1350,24 @@ async def _answer_starting(
         "(never a second lab)."
     )
     return ServiceOutcome(
-        text="\n".join(lines), service_id=name, preview_url=url, starting=True, seconds=seconds,
+        text="\n".join(lines),
+        service_id=name,
+        preview_url=url,
+        starting=True,
+        seconds=seconds,
         started=[spec.name for spec in resolved.chain],
     )
 
 
 async def _answer_adopted(
-    resolved: ResolvedService, held: dict[str, Any], *, workspace: WorkspaceSession, client: KubeClient,
-    sleep: Sleep, clock: Clock, budget: float | None = None,
+    resolved: ResolvedService,
+    held: dict[str, Any],
+    *,
+    workspace: WorkspaceSession,
+    client: KubeClient,
+    sleep: Sleep,
+    clock: Clock,
+    budget: float | None = None,
 ) -> ServiceOutcome:
     """The answer to a start that found its lab running: at once when a start of it completed, else once it is done.
 
@@ -1317,7 +1389,12 @@ async def _answer_adopted(
         seconds = clock() - started
         if why and capped and why.endswith(_LOGGED_IN_TIME):
             return await _answer_starting(
-                resolved, held, None, seconds=seconds, left=max(0.0, left - seconds), note="already running",
+                resolved,
+                held,
+                None,
+                seconds=seconds,
+                left=max(0.0, left - seconds),
+                note="already running",
                 client=client,
             )
         if why:
@@ -1475,12 +1552,20 @@ async def lab_status(
         lines += _session_lines(await _with_sessions(client, workspace, key, held))
     if env:
         lines += env_presence(pod, env)
-    return ServiceOutcome(text="\n".join(lines), service_id=held["pod"], preview_url=held.get("preview_url", ""), ready=ready)
+    return ServiceOutcome(
+        text="\n".join(lines), service_id=held["pod"], preview_url=held.get("preview_url", ""), ready=ready
+    )
 
 
 async def lab_logs(
-    workspace: WorkspaceSession, service_id: str, *, service: str = "", lines: int = DEFAULT_LOG_LINES,
-    pattern: str = "", ignore_case: bool = False, client: KubeClient | None = None,
+    workspace: WorkspaceSession,
+    service_id: str,
+    *,
+    service: str = "",
+    lines: int = DEFAULT_LOG_LINES,
+    pattern: str = "",
+    ignore_case: bool = False,
+    client: KubeClient | None = None,
 ) -> ServiceOutcome:
     regex = compile_log_pattern(pattern, ignore_case=ignore_case)
     if isinstance(regex, str):
@@ -1491,7 +1576,9 @@ async def lab_logs(
     key, held = found
     names = list(held.get("services") or [])
     if service and service not in names:
-        return ServiceOutcome(text=f"Error: {service!r} is not one of {', '.join(names) or 'its services'}.", refused=True)
+        return ServiceOutcome(
+            text=f"Error: {service!r} is not one of {', '.join(names) or 'its services'}.", refused=True
+        )
     lines = max(1, min(int(lines or DEFAULT_LOG_LINES), MAX_LOG_LINES))
     # A filtered call reads the newest scan window and keeps the matches; an unfiltered one reads the tail alone.
     read_lines, read_bytes = (MAX_LOG_SCAN_LINES, MAX_LOG_CHARS * 40) if regex else (lines, MAX_LOG_CHARS * 4)
@@ -1513,7 +1600,11 @@ async def lab_logs(
 
 
 async def lab_exec(
-    workspace: WorkspaceSession, service_id: str, argv: list[str], *, timeout: float = 600.0,
+    workspace: WorkspaceSession,
+    service_id: str,
+    argv: list[str],
+    *,
+    timeout: float = 600.0,
     client: KubeClient | None = None,
 ) -> ExecResult:
     """Run *argv* in the lab's workspace container, in the checkout (the pod's exec API)."""

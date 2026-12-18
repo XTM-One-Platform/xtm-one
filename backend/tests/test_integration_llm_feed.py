@@ -45,7 +45,11 @@ def _integration(**fields) -> SimpleNamespace:
 
 def _config(key: str) -> SimpleNamespace:
     return SimpleNamespace(
-        id=uuid.uuid4(), provider="meragpt", display_name=None, api_key_enc=encrypt_value(key), source_integration_id=None
+        id=uuid.uuid4(),
+        provider="meragpt",
+        display_name=None,
+        api_key_enc=encrypt_value(key),
+        source_integration_id=None,
     )
 
 

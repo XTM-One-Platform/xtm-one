@@ -63,9 +63,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("version", name="organization_context_versions_version_key"),
-        sa.CheckConstraint(
-            "source IN ('form', 'draft', 'api')", name="ck_organization_context_versions_source_valid"
-        ),
+        sa.CheckConstraint("source IN ('form', 'draft', 'api')", name="ck_organization_context_versions_source_valid"),
         if_not_exists=True,
     )
 

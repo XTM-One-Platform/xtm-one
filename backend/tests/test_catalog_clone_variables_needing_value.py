@@ -31,12 +31,8 @@ async def test_an_install_lists_the_secrets_it_copied_without_their_value(monkey
     monkeypatch.setattr(public_catalog, "log_audit", _noop)
     monkeypatch.setattr(public_catalog, "reconcile_agent_skill_package_bindings", _noop)
     monkeypatch.setattr(public_catalog, "_seed_initial_versions", _noop)
-    secret = Variable(
-        id=uuid.uuid4(), name="API_KEY", is_secret=True, value_enc="cipher", is_company_managed=True
-    )
-    region = Variable(
-        id=uuid.uuid4(), name="REGION", is_secret=False, value="emea", is_company_managed=True
-    )
+    secret = Variable(id=uuid.uuid4(), name="API_KEY", is_secret=True, value_enc="cipher", is_company_managed=True)
+    region = Variable(id=uuid.uuid4(), name="REGION", is_secret=False, value="emea", is_company_managed=True)
     source: Agent = _published_agent()
     source.persona = f"Key {{{{var_id.{secret.id}}}}} in {{{{var_id.{region.id}}}}}"
     session = _CatalogSession(source, [], [secret, region])

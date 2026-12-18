@@ -256,6 +256,9 @@ class ResolvedCommand:
     requires: tuple[str, ...] = ()
     #: The checkout's directory in the workspace (normalized) the check was resolved in; ``""`` for an argv.
     cwd_root: str = ""
+    #: The memory the check declares (``"8Gi"``, #6128), ``""`` for the image key's default: the container is
+    #: created with it, or the run is refused up front when the key's Pool gives less (:func:`_memory_refusal`).
+    memory: str = ""
 
     @property
     def label(self) -> str:
@@ -345,7 +348,9 @@ def uncollected_note(outcome: CommandOutcome) -> str:
             "pytest stopped the whole session at collection: no test ran. Pass --continue-on-collection-errors in "
             "args (affected=true does) to run the rest."
         )
-    text = f"Not runnable in this checkout: {len(outcome.uncollected)} test file(s) not collected, the rest ran: {files}."
+    text = (
+        f"Not runnable in this checkout: {len(outcome.uncollected)} test file(s) not collected, the rest ran: {files}."
+    )
     report = outcome.report
     if report is not None and report.kind == "junit" and not report.problem:
         errors = max(0, report.errors - len(outcome.uncollected))
@@ -515,7 +520,9 @@ def install_cache_key(command: ResolvedCommand, entries: dict) -> str | None:
         locks += [(f"{here}{n}", entries[f"{here}{n}"].sha256) for n in NODE_LOCKFILES if f"{here}{n}" in entries]
     if not locks:
         return None
-    material = json.dumps({"image": command.image, "cwd": command.cwd, "argv": list(command.argv), "locks": sorted(locks)})
+    material = json.dumps(
+        {"image": command.image, "cwd": command.cwd, "argv": list(command.argv), "locks": sorted(locks)}
+    )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
 
 
@@ -806,7 +813,9 @@ class CheckoutChecks:
                 "[check.NAME] table, its services are listed below; the source of each check in parentheses):"
             )
         else:
-            head = f"Detected from the repository's own files (no {CHECKS_FILE}; the source of each check in parentheses):"
+            head = (
+                f"Detected from the repository's own files (no {CHECKS_FILE}; the source of each check in parentheses):"
+            )
         full = describe_checks(self.specs) or "(none)"
         if len(full) > LISTING_MAX_CHARS:
             # A 21k listing for one check name: the details stay one read away.
@@ -1040,7 +1049,9 @@ async def _resolve(
             found = await checkout_checks(session, root, images=known_images)
             if not found.specs:
                 raise ChecksError(_nothing(root, has_checks_file=found.has_checks_file))
-            raise ChecksError(f"check names the check to run (or argv a command, when the platform allows one). {found.listing(root)}")
+            raise ChecksError(
+                f"check names the check to run (or argv a command, when the platform allows one). {found.listing(root)}"
+            )
         if not allow_argv:
             raise ChecksError(
                 "an arbitrary argv is not allowed on this platform (CODE_INTERPRETER_COMMAND_ALLOW_ARGV): "
@@ -1116,6 +1127,7 @@ async def _resolve(
         install=install,
         requires=check_requirements(spec),
         cwd_root=root,
+        memory=spec.memory,
     )
     install_spec = spec if is_install_name(check) else (found.specs.get(install.check) if install else None)
     return bind_fallback(resolved, install_spec, known_images=known_images)
@@ -1513,8 +1525,7 @@ def install_check_for(specs: dict[str, CheckSpec], directory: str) -> str:
     candidates = [
         (_depth(other.cwd), name)
         for name, other in specs.items()
-        if is_install_name(name)
-        and (other.cwd.strip("/") == directory.strip("/") or _encloses(other.cwd, directory))
+        if is_install_name(name) and (other.cwd.strip("/") == directory.strip("/") or _encloses(other.cwd, directory))
     ]
     if not candidates:
         return ""
@@ -1562,7 +1573,11 @@ def _default_api(user_id: uuid.UUID | None) -> Any:
     async def _connect(sandbox_id: str):
         return await Sandbox.connect(sandbox_id, connection_config=_build_opensandbox_config())
 
-    async def _create(image_key: str, lifetime: float):
+    async def _create(image_key: str, lifetime: float, memory: str = "") -> Any:
+        resource = settings.sandbox_resources(image_key)
+        if memory:
+            # The check's declared need (#6128) over the key's SANDBOX_RAM; a pooled pod keeps its Pool's size.
+            resource = {**resource, "memory": memory}
         return await _create_opensandbox(
             image_key=image_key,
             timeout_seconds=int(lifetime),
@@ -1571,7 +1586,7 @@ def _default_api(user_id: uuid.UUID | None) -> Any:
             user_id=user_id,
             # Package installs reach the read-only registry mirror only, when one is set.
             egress_allow_list=command_egress(),
-            resource=settings.sandbox_resources(image_key),
+            resource=resource,
             env={
                 **command_env(),
                 "MPLBACKEND": "Agg",
@@ -1597,7 +1612,25 @@ def _default_api(user_id: uuid.UUID | None) -> Any:
             with contextlib.suppress(Exception):
                 await manager.close()
 
-    return SimpleNamespace(connect=_connect, create=_create, pool_state=_pool_state, info=_info)
+    async def _termination(sandbox_id: str, since: datetime | None = None) -> Any:
+        # The pod's own account (#6128): an OOM kill restarted in place, which the server reports as Running.
+        from app.services.sandbox_workspace.memory import last_termination
+
+        return await last_termination(sandbox_id, since=since)
+
+    async def _memory_allowed(image_key: str) -> tuple[int | None, str]:
+        from app.services.sandbox_workspace.memory import memory_allowed
+
+        return await memory_allowed(image_key)
+
+    return SimpleNamespace(
+        connect=_connect,
+        create=_create,
+        pool_state=_pool_state,
+        info=_info,
+        termination=_termination,
+        memory_allowed=_memory_allowed,
+    )
 
 
 class ContainerStartingError(Exception):
@@ -1693,9 +1726,14 @@ async def _pool_words(api: Any, image: str) -> str:
         return ""
 
 
-async def _create_and_remember(workspace: WorkspaceSession, image: str, api: Any, lifetime: float) -> Any:
-    sandbox = await api.create(image, lifetime)
+async def _create_and_remember(
+    workspace: WorkspaceSession, image: str, api: Any, lifetime: float, memory: str = ""
+) -> Any:
+    # A declared memory (#6128) only when there is one: the create of a test double takes (image, lifetime).
+    sandbox = await (api.create(image, lifetime, memory=memory) if memory else api.create(image, lifetime))
     entry = {"sandbox_id": str(sandbox.id), "started_at": datetime.now(UTC).isoformat()}
+    if memory:
+        entry["memory"] = memory
 
     def change(state: dict) -> dict:
         previous = (state.get("commands") or {}).get(image) or {}
@@ -1713,7 +1751,15 @@ async def _create_and_remember(workspace: WorkspaceSession, image: str, api: Any
     return sandbox
 
 
-async def _created(workspace: WorkspaceSession, record: Any, image: str, api: Any, lifetime: float, budget: float | None) -> Any:
+async def _created(
+    workspace: WorkspaceSession,
+    record: Any,
+    image: str,
+    api: Any,
+    lifetime: float,
+    budget: float | None,
+    memory: str = "",
+) -> Any:
     """The container a create (this call's, or one an earlier call left running) gives, within *budget* seconds.
 
     The create runs as its own task, shielded from the call: when *budget* ends first,
@@ -1726,7 +1772,7 @@ async def _created(workspace: WorkspaceSession, record: Any, image: str, api: An
     key = (str(record.id), image)
     held = _CREATES.get(key)
     if held is None:
-        created = asyncio.create_task(_create_and_remember(workspace, image, api, lifetime))
+        created = asyncio.create_task(_create_and_remember(workspace, image, api, lifetime, memory))
         # A failure nobody comes back for is still retrieved (no "exception never retrieved" at shutdown).
         created.add_done_callback(lambda t: t.cancelled() or t.exception())
         held = (created, now)
@@ -1751,23 +1797,39 @@ async def _created(workspace: WorkspaceSession, record: Any, image: str, api: An
 
 
 async def _container(
-    workspace: WorkspaceSession, image: str, api: Any, lifetime: float, *, budget: float | None = None
+    workspace: WorkspaceSession,
+    image: str,
+    api: Any,
+    lifetime: float,
+    *,
+    budget: float | None = None,
+    memory: str = "",
 ) -> tuple[Any, str]:
     """The workspace's command container for *image*, found again by id or created; its status.
 
-    A create is waited for *budget* seconds at most (:func:`_created`).
+    A create is waited for *budget* seconds at most (:func:`_created`). A check that declares more *memory*
+    than the held container was created with (#6128) gets a new container, unless a run still holds it.
     """
     from datetime import timedelta
+
+    from app.services.sandbox_workspace.memory import parse_quantity
 
     record = await workspace.record(create=True)
     if (str(record.id), image) in _CREATES:
         # An earlier call's create still running or done and not taken: that container, not a second one.
-        return await _created(workspace, record, image, api, lifetime, budget), "new"
+        return await _created(workspace, record, image, api, lifetime, budget, memory), "new"
     state = dict(record.kernel_state or {})
     held = (state.get("commands") or {}).get(image) or {}
     sandbox = None
     status = "new"
-    if held.get("sandbox_id"):
+    need = parse_quantity(memory) if memory else None
+    smaller = bool(need) and (parse_quantity(held.get("memory")) or 0) < (need or 0)
+    if held.get("sandbox_id") and smaller and not held.get("run"):
+        # Created for less than this check declares: a new container with the declared memory, the old one ended.
+        status = "restarted"
+        with contextlib.suppress(Exception):
+            await (await api.connect(held["sandbox_id"])).kill()
+    elif held.get("sandbox_id"):
         try:
             sandbox = await api.connect(held["sandbox_id"])
             await sandbox.renew(timedelta(seconds=lifetime))
@@ -1776,7 +1838,7 @@ async def _container(
             sandbox = None
             status = "restarted"
     if sandbox is None:
-        sandbox = await _created(workspace, record, image, api, lifetime, budget)
+        sandbox = await _created(workspace, record, image, api, lifetime, budget, memory)
     return sandbox, status
 
 
@@ -1856,6 +1918,7 @@ async def run_command(
         QuotaExceededError,
         enforce_combined_sandbox_quota,
     )
+
     effective_quota_user = quota_user_id if quota_user_id is not None else user_id
     try:
         await enforce_combined_sandbox_quota(effective_quota_user)
@@ -1928,7 +1991,12 @@ async def _run_claimed(
     try:
         # The create may take the call's budget less what the upload and the start need after it.
         create_budget = max(1.0, wait_budget() - UPLOAD_RESERVE_SECONDS)
-        sandbox, status = await _container(workspace, command.image, api, lifetime, budget=create_budget)
+        refusal = await _memory_refusal(command, api)
+        if refusal:
+            return CommandOutcome(text=refusal, refused=True, command=command)
+        sandbox, status = await _container(
+            workspace, command.image, api, lifetime, budget=create_budget, memory=command.memory
+        )
         created_at = time.monotonic()
     except ContainerStartingError as exc:
         pool = await _pool_words(api, command.image)
@@ -2037,7 +2105,7 @@ async def _run_claimed(
                 f"A command is still running in this workspace's {command.image!r} container "
                 f"({held_run.get('command', {}).get('check') or 'argv'}, run_id {held_run.get('run_id')}, "
                 f"{_since(held_run):.0f} s); {command.label} did not start. Wait for it with "
-                f"sandbox_run_command(run_id=\"{held_run.get('run_id')}\") (stop=true as well ends it), then run "
+                f'sandbox_run_command(run_id="{held_run.get("run_id")}") (stop=true as well ends it), then run '
                 f"{command.label}."
             ),
             busy=True,
@@ -2115,7 +2183,11 @@ async def _run_claimed(
             metrics.observe_command_stage("start", "error", time.monotonic() - stage_started)
         with contextlib.suppress(Exception):
             await sandbox.close()
-        what = "the workspace could not be put in the container" if stage == "upload" else "the command could not be started"
+        what = (
+            "the workspace could not be put in the container"
+            if stage == "upload"
+            else "the command could not be started"
+        )
         # A task group's own message ("1 sub-exception") names nothing: its first leaf does.
         cause = format_exception_message(first_leaf(exc))
         return CommandOutcome(
@@ -2367,7 +2439,10 @@ async def poll_run(
         )
     from app.services.sandbox_workspace.manifest import ManifestEntry
 
-    entries = {path: ManifestEntry(path=path, size=int(size), sha256=str(sha), mtime=float(mtime)) for path, (size, mtime, sha) in baseline.items()}
+    entries = {
+        path: ManifestEntry(path=path, size=int(size), sha256=str(sha), mtime=float(mtime))
+        for path, (size, mtime, sha) in baseline.items()
+    }
     effective_quota_user = quota_user_id if quota_user_id is not None else user_id
     if stop:
         try:
@@ -2434,10 +2509,30 @@ async def _rerun_lost(
     """
     workspace = call["workspace"]
     record = record if isinstance(record, dict) else {}
-    cause = await _loss_cause(call.get("sandbox_api"), str(record.get("sandbox_id") or ""))
+    cause, oom = await _loss_cause(
+        call.get("sandbox_api"), str(record.get("sandbox_id") or ""), started_at=record.get("started_at")
+    )
     partial = await _partial_note(workspace, run_id)
     await _record_loss(workspace, run_id, why=why, cause=cause, record=record)
     cause_words = f" Cause: {cause}." if cause else " The sandbox server gave no cause for the restart."
+    if oom:
+        # #6128: the same command in a container with the same limit is killed the same way: never started again.
+        await _forget_lost(workspace, run_id)
+        return CommandOutcome(
+            text=(
+                f"{command.label}: lost, out of memory. Run {run_id} went with its container ({why}).{cause_words} "
+                "It was not started again: a container with the same memory limit would be killed the same way. "
+                "Run a narrower selection (fewer test files as args, or the suite split with --part N/M), declare "
+                'the need in the check (memory = "8Gi" in .xtm-one/checks.toml) where the pool can give it, or push '
+                "and let CI check."
+                + (f"\n{partial}" if partial else "\nNo output of it had been staged before its container went.")
+            ),
+            lost=True,
+            repeated_loss=True,
+            run_id=run_id,
+            run_dir=f"{RUNS_DIR}/{run_id}",
+            command=command,
+        )
     previous = str(record.get("rerun_of") or "")
     if previous and _since(record) <= LOSS_WINDOW_SECONDS:
         await _forget_lost(workspace, run_id)
@@ -2457,7 +2552,9 @@ async def _rerun_lost(
         )
     outcome = await run_command(command, _rerun_of=run_id, **call)
     # A busy answer names the run holding the container, never this check's rerun: it is not linked.
-    started = bool(outcome.run_id and outcome.run_id != run_id and not (outcome.busy or outcome.refused or outcome.starting))
+    started = bool(
+        outcome.run_id and outcome.run_id != run_id and not (outcome.busy or outcome.refused or outcome.starting)
+    )
     if started:
         # A later poll of the lost run_id (a resumed turn that knew only it) is answered by this run.
         await _remember_rerun(workspace, run_id, str(outcome.run_id))
@@ -2466,7 +2563,7 @@ async def _rerun_lost(
         if attempts < _MAX_RERUN_ATTEMPTS:
             await _remember_lost(workspace, run_id, {**record, "rerun_attempts": attempts})
             outcome.text += (
-                f'\nThe rerun of run {run_id} did not start yet (attempt {attempts} of {_MAX_RERUN_ATTEMPTS - 1}): '
+                f"\nThe rerun of run {run_id} did not start yet (attempt {attempts} of {_MAX_RERUN_ATTEMPTS - 1}): "
                 f'sandbox_run_command(run_id="{run_id}") tries it again, nothing else to do.'
             )
     outcome.text = (
@@ -2546,38 +2643,81 @@ async def _partial_note(workspace: WorkspaceSession, run_id: str) -> str:
     return "\n".join([head, *tails])
 
 
-async def _loss_cause(api: Any, sandbox_id: str) -> str:
-    """Why the sandbox server says the container *sandbox_id* went, in words; empty when it does not say.
+async def _loss_cause(api: Any, sandbox_id: str, *, started_at: object = None) -> tuple[str, bool]:
+    """Why the container *sandbox_id* went, in words (empty when nothing says), and whether it ran out of memory.
 
-    The server's account (``api.info``: state, reason, message) is read within :data:`CAUSE_READ_SECONDS`;
-    a container it no longer knows at all was removed (a deploy of the sandbox server, a node gone, a reap).
+    The pod's own account comes first (``api.termination``: the command container's last terminated reason,
+    its restart count and memory limit, #6128): the kubelet restarts an OOM-killed container in place and the
+    sandbox server then reports the sandbox ``Running`` or ``CrashLoopBackOff``, never the kill. The server's
+    account (``api.info``: state, reason, message) follows; each read takes :data:`CAUSE_READ_SECONDS` at most.
+    A container the server no longer knows at all was removed (a deploy of the sandbox server, a node gone, a reap).
     """
+    if api is None or not sandbox_id:
+        return "", False
+    since = None
+    with contextlib.suppress(TypeError, ValueError, OverflowError):
+        since = datetime.fromtimestamp(float(started_at), UTC) if started_at else None  # type: ignore[arg-type]
+    pod = getattr(api, "termination", None)
+    if pod is not None:
+        with contextlib.suppress(Exception):
+            ended = await asyncio.wait_for(pod(sandbox_id, since), timeout=CAUSE_READ_SECONDS)
+            if ended is not None:
+                return ended.words(), bool(ended.oom)
     reader = getattr(api, "info", None)
-    if reader is None or not sandbox_id:
-        return ""
+    if reader is None:
+        return "", False
     try:
         info = await asyncio.wait_for(reader(sandbox_id), timeout=CAUSE_READ_SECONDS)
     except TimeoutError:
-        return ""
+        return "", False
     except Exception as exc:
         if "404" in str(exc) or "not found" in str(exc).lower():
             return (
                 f"the sandbox server no longer knows container {sandbox_id} (removed with a deploy of the sandbox "
                 "server, its node going away, or a reap)"
-            )
-        return ""
+            ), False
+        return "", False
     status = getattr(info, "status", None)
-    return loss_cause_words(
-        str(getattr(status, "state", "") or ""),
-        str(getattr(status, "reason", "") or ""),
-        str(getattr(status, "message", "") or ""),
+    state = str(getattr(status, "state", "") or "")
+    reason = str(getattr(status, "reason", "") or "")
+    message = str(getattr(status, "message", "") or "")
+    words = loss_cause_words(state, reason, message)
+    return words, bool(_OOM.search(f"{reason} {message}"))
+
+
+async def _memory_refusal(command: ResolvedCommand, api: Any) -> str:
+    """Why *command* is refused before it starts (#6128): it declares more memory than its image key may get.
+
+    ``api.memory_allowed(image_key)`` answers ``(bytes, where)``: the memory a pod of the key's Pool gives.
+    Unknown (no Pool, no namespace, a failed read) is no refusal: the run starts as before. Never raises.
+    """
+    from app.services.sandbox_workspace.memory import format_bytes, parse_quantity
+
+    need = parse_quantity(command.memory) if command.memory else None
+    reader = getattr(api, "memory_allowed", None)
+    if not need or reader is None:
+        return ""
+    try:
+        allowed, where = await asyncio.wait_for(reader(command.image), timeout=CAUSE_READ_SECONDS)
+    except Exception:
+        return ""
+    if not allowed or allowed >= need:
+        return ""
+    return (
+        f"{command.label} was not started: it declares memory = {command.memory!r} ({format_bytes(need)}) and "
+        f"{where or f'image key {command.image!r}'} gives {format_bytes(allowed)}, so the run would be killed out of "
+        "memory mid-run. Run a narrower selection (fewer test files as args, or the suite split with --part N/M), "
+        f"or push and let CI check; the pool needs at least {format_bytes(need)} for this check."
     )
 
+
+#: A reason or message that names an out-of-memory kill.
+_OOM = re.compile(r"\boom|out of memory", re.I)
 
 #: What a container state's reason or message says about why it went, the first match winning.
 _LOSS_CAUSES = (
     (
-        re.compile(r"\boom|out of memory", re.I),
+        _OOM,
         "out of memory (the command used more than the container's memory limit)",
     ),
     (
@@ -2748,7 +2888,11 @@ async def saved_outcome(workspace: WorkspaceSession, run_id: str) -> CommandOutc
         with contextlib.suppress(Exception):
             _entry, out = await workspace.get_bytes(f"{run_dir}/stdout.txt")
             tail = out.decode("utf-8", "replace")[-_SAVED_TAIL:]
-        state = "stopped" if meta.get("stopped") else ("timed out" if meta.get("timed_out") else f"exit code {meta.get('exit_code')}")
+        state = (
+            "stopped"
+            if meta.get("stopped")
+            else ("timed out" if meta.get("timed_out") else f"exit code {meta.get('exit_code')}")
+        )
         text = (
             f"{label}: ended ({state}, {meta.get('seconds')} s, finished {meta.get('finished_at')}); run {run_id} "
             f"is no longer running and its result was saved in {run_dir}/ (stdout.txt, stderr.txt, run.json)."
@@ -2756,7 +2900,9 @@ async def saved_outcome(workspace: WorkspaceSession, run_id: str) -> CommandOutc
         if tail.strip():
             text += f"\nLast output:\n{tail}"
         exit_code = meta.get("exit_code")
-        return CommandOutcome(text=text, exit_code=exit_code if isinstance(exit_code, int) else None, run_dir=run_dir, run_id=run_id)
+        return CommandOutcome(
+            text=text, exit_code=exit_code if isinstance(exit_code, int) else None, run_dir=run_dir, run_id=run_id
+        )
     return None
 
 
@@ -2845,6 +2991,9 @@ def _command_record(command: ResolvedCommand, *, rerun_install: ResolvedCommand 
         "report_path": command.report_path,
         "env": [list(pair) for pair in command.env],
     }
+    if command.memory:
+        # Kept so a rerun after a container loss asks for the same memory (#6128).
+        record["memory"] = command.memory
     install = command.install if command.install is not None else rerun_install
     if install is not None:
         # Kept so a run lost with its container reruns with its install probe (a new container has no dependencies),
@@ -2890,6 +3039,7 @@ async def _held_run(workspace: WorkspaceSession, image: str) -> dict[str, Any] |
 
 async def _remember_run(workspace: WorkspaceSession, image: str, run: dict[str, Any] | None) -> None:
     """Record (or with ``None`` clear) the detached run of the *image* container in ``kernel_state``."""
+
     def change(state: dict) -> dict | None:
         commands = dict(state.get("commands") or {})
         held = dict(commands.get(image) or {})
@@ -3058,14 +3208,15 @@ async def _wait_and_finish(
                 # still leaves this output (#5847).
                 await _stage_partial(sandbox, workspace, command, run, stdout=stdout, stderr=stderr)
                 tail = "\n".join(
-                    f"{name} so far (tail):\n{text[-RUNNING_TAIL:]}" for name, text in (("stdout", stdout), ("stderr", stderr)) if text.strip()
+                    f"{name} so far (tail):\n{text[-RUNNING_TAIL:]}"
+                    for name, text in (("stdout", stdout), ("stderr", stderr))
+                    if text.strip()
                 )
                 return CommandOutcome(
                     text=(
                         f"{command.label}: running for {_since(run):.0f} s of its {command.timeout} s timeout "
                         f"(run_id {run_id}, container {status}); this call waited {time.monotonic() - waited:.0f} s. "
-                        "It keeps running in its container."
-                        + (f"\n{tail}" if tail else "")
+                        "It keeps running in its container." + (f"\n{tail}" if tail else "")
                     ),
                     running=True,
                     run_id=run_id,
@@ -3078,7 +3229,9 @@ async def _wait_and_finish(
             await sleep(delay)
             delay = min(delay * 2, POLL_MAX)
 
-        outcome = CommandOutcome(text="", run_dir=f"{RUNS_DIR}/{run_id}", container=status, run_id=run_id, command=command)
+        outcome = CommandOutcome(
+            text="", run_dir=f"{RUNS_DIR}/{run_id}", container=status, run_id=run_id, command=command
+        )
         call = WorkspaceCall(mode=SESSION, kernel=status)
         call.mounted = True
         stdout = await _read_text(sandbox, f"{rdir}/stdout.txt")
@@ -3124,19 +3277,28 @@ async def _wait_and_finish(
                 metrics.quota_refused("sandbox_run_command")
                 call.refused = str(exc)
             except Exception as exc:
-                readback = f"stage read-back, {time.monotonic() - readback_started:.0f} s: {format_exception_message(exc)}"
+                readback = (
+                    f"stage read-back, {time.monotonic() - readback_started:.0f} s: {format_exception_message(exc)}"
+                )
             else:
                 scanned.removals, vanished = keep_vanished_checkouts(scanned.removals)
                 await commit_scan(workspace, scanned, call, bytes_read=bytes_read)
         if run.get("cache_key") and outcome.exit_code == 0 and not outcome.timed_out:
             await _cache_store(sandbox, command, run["cache_key"], run_id, outcome.seconds)
-        if not lost and outcome.exit_code not in (0, None) and not is_install(command) and is_node_dir(command, entries):
+        if (
+            not lost
+            and outcome.exit_code not in (0, None)
+            and not is_install(command)
+            and is_node_dir(command, entries)
+        ):
             if YARN_NO_INSTALL_MESSAGE in stdout or YARN_NO_INSTALL_MESSAGE in stderr:
                 no_install = True
             else:
                 # A workspace member's install state is at the workspace root, where its lockfile is (:func:`_needs_install`).
                 lock_dir = node_lock_dir(command, entries)
-                probed = command if lock_dir is None or lock_dir == command.cwd.strip("/") else _with_cwd(command, lock_dir)
+                probed = (
+                    command if lock_dir is None or lock_dir == command.cwd.strip("/") else _with_cwd(command, lock_dir)
+                )
                 present = await _present(sandbox, probed, NODE_STATE_FILES)
                 no_install = present is not None and not present
         if not lost and not survivors:
@@ -3359,7 +3521,13 @@ async def audit_run(
         workspace_id=workspace_id,
         summary=(
             f"Ran {command.label} ({shown_argv(command.argv)[:200]}) in the sandbox workspace: "
-            + ("timed out" if outcome.timed_out else "stopped on request" if outcome.stopped else f"exit {outcome.exit_code}")
+            + (
+                "timed out"
+                if outcome.timed_out
+                else "stopped on request"
+                if outcome.stopped
+                else f"exit {outcome.exit_code}"
+            )
         ),
         details={
             "check": command.check,

@@ -199,7 +199,10 @@ _ASSIGNMENT_SAMPLES: dict[str, tuple[object, str]] = {
     "trigger_type": ("manual\ud800", "trigger_type"),
     "trigger_config": ({"path": "hook", "filter": {"subject": "x\ud800"}}, "trigger_config.filter.subject"),
     "activation_prompt": ("Run?\ud800", "activation_prompt"),
-    "activation_check": ({"tool": "list_issues", "arguments": {"query": "x\ud800"}}, "activation_check.arguments.query"),
+    "activation_check": (
+        {"tool": "list_issues", "arguments": {"query": "x\ud800"}},
+        "activation_check.arguments.query",
+    ),
     "prompt": ("Summarise\ud800", "prompt"),
     "delay": ("\ud80010m", "delay"),
     "tool_sources": (["github", "\ud800"], "tool_sources[1]"),

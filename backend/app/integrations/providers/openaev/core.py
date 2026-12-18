@@ -75,6 +75,7 @@ from ._common import (
     tool_client,
     ui_tenant_id,
 )
+from .expectation_coverage import scoped_default_expectations
 from .injects import honour_asked_targets
 from .read_scope import area_scope, count_text, with_scope
 
@@ -173,10 +174,7 @@ def _resolve_expectation_types(raw_types: list[str]) -> tuple[list[str], str | N
             None,
         )
         if match is None:
-            return [], (
-                f"Unknown expectation type '{raw}'. Valid types: "
-                f"{', '.join(EXPECTATION_TYPES)}."
-            )
+            return [], (f"Unknown expectation type '{raw}'. Valid types: {', '.join(EXPECTATION_TYPES)}.")
         resolved.append(match)
     return resolved, None
 
@@ -197,9 +195,7 @@ _AUTO_SCORE_EXPECTATION_TYPES = ("PREVENTION", "DETECTION")
 #: when ``inject_content`` carries no ``expectations``), so it is never
 #: defaulted. LOGGING is OpenAEV's newer payload expectation, not one this tool
 #: writes, hence its absence from ``EXPECTATION_TYPES``.
-_SECURITY_CONTROL_EXPECTATION_TYPES = frozenset(
-    {"PREVENTION", "DETECTION", "VULNERABILITY", "LOGGING"}
-)
+_SECURITY_CONTROL_EXPECTATION_TYPES = frozenset({"PREVENTION", "DETECTION", "VULNERABILITY", "LOGGING"})
 
 
 def _contract_default_expectations(content_json: str | None) -> list[dict[str, Any]]:
@@ -387,9 +383,7 @@ def _findings_timeout_hint(err: str, scope: str, narrower: str) -> str:
     return f"Error: OpenAEV timed out searching findings scoped to {scope}. Retry narrower: {narrower}."
 
 
-def register_core(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register_core(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Build the original OpenAEV tool set (relocated, unchanged)."""
     hdrs = headers
 
@@ -642,9 +636,7 @@ def register_core(
                 headers=hdrs,
                 json=_search_body(
                     size=min(limit, 50),
-                    filter_group=_multi_contains_filter(
-                        ["user_email", "user_firstname", "user_lastname"], search
-                    ),
+                    filter_group=_multi_contains_filter(["user_email", "user_firstname", "user_lastname"], search),
                 ),
             )
         if err:
@@ -662,9 +654,7 @@ def register_core(
 
     # ── 8. Search attack patterns ─────────────────────────────────────
 
-    async def search_openaev_attack_patterns(
-        search: str = "", limit: int = 20, query: str = ""
-    ) -> str:
+    async def search_openaev_attack_patterns(search: str = "", limit: int = 20, query: str = "") -> str:
         """Search attack patterns (MITRE ATT&CK techniques) or list all."""
         # LLMs frequently call this with `query` (the common search-tool
         # convention) instead of the declared `search`. Accept it as an alias so
@@ -710,11 +700,7 @@ def register_core(
             return err
         resp = _require_response(resp)
         data = resp.json()
-        return (
-            _fmt_attack_pattern(data)
-            if data
-            else f"Attack pattern '{attack_pattern_id}' not found."
-        )
+        return _fmt_attack_pattern(data) if data else f"Attack pattern '{attack_pattern_id}' not found."
 
     # ── 10. Search scenarios ──────────────────────────────────────────
 
@@ -870,11 +856,7 @@ def register_core(
             current = _require_response(resp).json()
             if not isinstance(current, dict) or not current:
                 return f"Error: scenario {scenario_id} was not found."
-            body = {
-                field: current[field]
-                for field in _SCENARIO_UPDATE_FIELDS
-                if current.get(field) is not None
-            }
+            body = {field: current[field] for field in _SCENARIO_UPDATE_FIELDS if current.get(field) is not None}
             body.update(payload)
             resp, err = await scoped_safe_request(
                 client,
@@ -997,9 +979,7 @@ def register_core(
                         for item in cr.json().get("content", []):
                             p = item.get("injector_contract_payload")
                             if isinstance(p, dict) and p.get("payload_id") == pid:
-                                contract_id = item.get(
-                                    "injector_contract_id", "unknown"
-                                )
+                                contract_id = item.get("injector_contract_id", "unknown")
                                 break
                     if contract_id != "unknown":
                         break
@@ -1069,39 +1049,6 @@ def register_core(
 
     # ── 18. Add inject to scenario ────────────────────────────────────
 
-    async def _registered_security_platform_types() -> set[str] | None:
-        """The security platform types registered in this OpenAEV tenant, or
-        None when they cannot be read (the caller then decides nothing)."""
-        try:
-            resp, err = await _api(
-                base_url,
-                hdrs,
-                "post",
-                "/api/security_platforms/search",
-                "search security platforms for expectations scope",
-                json=_search_body(size=500),
-                retry_transient=True,
-            )
-            if err or resp is None:
-                logger.warning(
-                    "Could not read the security platforms to scope an inject's expectations (%s); "
-                    "the inject keeps the contract's predefined ones",
-                    err or "no response",
-                )
-                return None
-            data = resp.json()
-        except Exception:
-            logger.warning("Failed to read the security platforms", exc_info=True)
-            return None
-        items = data.get("content") if isinstance(data, dict) else data
-        if not isinstance(items, list):
-            return None
-        return {
-            str(p["security_platform_type"]).upper()
-            for p in items
-            if isinstance(p, dict) and isinstance(p.get("security_platform_type"), str)
-        }
-
     async def _read_contract(
         contract_id: str, cache: dict[str, dict[str, Any] | None] | None = None
     ) -> dict[str, Any] | None:
@@ -1167,28 +1114,8 @@ def register_core(
         keeps its predefined expectations, and the failure is logged so an
         unscored inject can be traced to it.
         """
-        content_json = await _contract_content_json(contract_id, cache)
-        if content_json is None:
-            return [], ""
-        defaults = _contract_default_expectations(content_json)
-        if defaults:
-            return defaults, ""
-        predefined = _contract_predefined_expectations(content_json)
-        if not any(
-            e.get("expectation_type") in _PLATFORM_SCOPED_EXPECTATION_TYPES
-            and e.get("expectation_expected_security_platform_types")
-            for e in predefined
-        ):
-            return [], ""
-        registered = await _registered_security_platform_types()
-        kept, left_out = _expectations_for_registered_platforms(content_json, registered)
-        if not left_out or registered is None:
-            return [], ""
-        if not kept:
-            # OpenAEV seeds the predefined set again when the list is empty, so
-            # an inject left with nothing measurable keeps it and says why.
-            return [], _left_out_line(left_out, registered, kept=False)
-        return kept, _left_out_line(left_out, registered)
+        # One rule for every inject creation path (#6171): expectation_coverage.scoped_default_expectations.
+        return await scoped_default_expectations(base_url, hdrs, await _contract_content_json(contract_id, cache))
 
     async def add_openaev_inject_to_scenario(
         scenario_id: str,
@@ -1266,8 +1193,8 @@ def register_core(
             if not resolved_types:
                 return (
                     "expectations cannot be an empty list: pass the types the "
-                    "inject is scored on (e.g. [\"PREVENTION\", \"DETECTION\"] for "
-                    "a technical step, [\"MANUAL\"] for a human-action step), or "
+                    'inject is scored on (e.g. ["PREVENTION", "DETECTION"] for '
+                    'a technical step, ["MANUAL"] for a human-action step), or '
                     "omit it to keep the injector contract's predefined "
                     "expectations."
                 )
@@ -1420,9 +1347,7 @@ def register_core(
             "post",
             "/api/injector_contracts/search",
             "search injector contracts",
-            json=_search_body(
-                size=size, text_search=search, filter_group=filter_group
-            ),
+            json=_search_body(size=size, text_search=search, filter_group=filter_group),
             retry_transient=True,
         )
         if err:
@@ -1454,11 +1379,7 @@ def register_core(
         # raw input - the diagnostic must reflect the query that ran.
         scope = repr(search) if search else ""
         if resolved:
-            scope = (
-                f"{scope} producing {', '.join(resolved)}"
-                if scope
-                else f"producing {', '.join(resolved)}"
-            )
+            scope = f"{scope} producing {', '.join(resolved)}" if scope else f"producing {', '.join(resolved)}"
         return format_entity_list(
             items,
             _fmt_injector_contract,
@@ -1484,11 +1405,7 @@ def register_core(
             return err
         resp = _require_response(resp)
         data = resp.json()
-        return (
-            _fmt_injector_contract(data)
-            if data
-            else f"Contract '{contract_id}' not found."
-        )
+        return _fmt_injector_contract(data) if data else f"Contract '{contract_id}' not found."
 
     # ── 21. Create atomic testing ─────────────────────────────────────
 
@@ -1628,9 +1545,7 @@ def register_core(
             path,
             action,
             params={"distinct": "true"},
-            json=_search_body(
-                size=min(limit, 50), text_search=search, filter_group=filter_group
-            ),
+            json=_search_body(size=min(limit, 50), text_search=search, filter_group=filter_group),
             retry_transient=True,
         )
         if err:
@@ -1642,11 +1557,7 @@ def register_core(
         if inject_id:
             scope = f"{scope} of inject {inject_id}" if scope else f"inject {inject_id}"
         if simulation_id:
-            scope = (
-                f"{scope} in simulation {simulation_id}"
-                if scope
-                else f"in simulation {simulation_id}"
-            )
+            scope = f"{scope} in simulation {simulation_id}" if scope else f"in simulation {simulation_id}"
         empty = f"No findings found{' for ' + scope if scope else ''}"
         if not items:
             # OpenAEV answers an empty page to an identity without ACCESS_FINDINGS (#1444).
@@ -1678,9 +1589,7 @@ def register_core(
             return err
         resp = _require_response(resp)
         data = resp.json()
-        return (
-            _fmt_vulnerability(data) if data else f"Vulnerability '{cve_id}' not found."
-        )
+        return _fmt_vulnerability(data) if data else f"Vulnerability '{cve_id}' not found."
 
     # ── 24. Full text search ──────────────────────────────────────────
 
@@ -1761,9 +1670,7 @@ def register_core(
             return "No tags found."
         lines = ["Tags:"]
         for tag in data:
-            lines.append(
-                f"  {tag.get('tag_name', '?')} (ID: {tag.get('tag_id', 'N/A')})"
-            )
+            lines.append(f"  {tag.get('tag_name', '?')} (ID: {tag.get('tag_id', 'N/A')})")
         return "\n".join(lines)
 
     # ── 27. List domains ────────────────────────────────────────────
@@ -1894,9 +1801,7 @@ def register_core(
     executor.register("get_openaev_payload", get_openaev_payload)
     executor.register("search_openaev_payloads", search_openaev_payloads)
     executor.register("add_openaev_inject_to_scenario", add_openaev_inject_to_scenario)
-    executor.register(
-        "search_openaev_injector_contracts", search_openaev_injector_contracts
-    )
+    executor.register("search_openaev_injector_contracts", search_openaev_injector_contracts)
     executor.register("get_openaev_injector_contract", get_openaev_injector_contract)
     executor.register("create_openaev_atomic_testing", create_openaev_atomic_testing)
     executor.register("search_openaev_findings", search_openaev_findings)
@@ -2049,9 +1954,7 @@ def register_core(
             description="Get full details of a specific team by ID.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "team_id": {"type": "string", "description": "The team's ID"}
-                },
+                "properties": {"team_id": {"type": "string", "description": "The team's ID"}},
                 "required": ["team_id"],
             },
             source="integration:openaev",
@@ -2091,10 +1994,7 @@ def register_core(
                 "properties": {
                     "search": {
                         "type": "string",
-                        "description": (
-                            "Search term (technique name or ID like T1059). "
-                            "Alias: 'query'."
-                        ),
+                        "description": ("Search term (technique name or ID like T1059). Alias: 'query'."),
                         "default": "",
                     },
                     "query": {
@@ -2371,9 +2271,7 @@ def register_core(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "payload_id": {"type": "string", "description": "Payload ID"}
-                },
+                "properties": {"payload_id": {"type": "string", "description": "Payload ID"}},
                 "required": ["payload_id"],
             },
             source="integration:openaev",
@@ -2672,9 +2570,7 @@ def register_core(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "search": {"type": "string", "description": "Search term"}
-                },
+                "properties": {"search": {"type": "string", "description": "Search term"}},
                 "required": ["search"],
             },
             source="integration:openaev",
@@ -2732,9 +2628,7 @@ def register_core(
             description="Get full details of a specific exercise/simulation by ID.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "exercise_id": {"type": "string", "description": "Exercise ID"}
-                },
+                "properties": {"exercise_id": {"type": "string", "description": "Exercise ID"}},
                 "required": ["exercise_id"],
             },
             source="integration:openaev",

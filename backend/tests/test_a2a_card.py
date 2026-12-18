@@ -131,11 +131,7 @@ class TestPartnerDiscoveryExtension:
         from app.a2a.extensions import PARTNER_DISCOVERY_PATH
         from app.api.v1.a2a_server import list_partner_agents, router
 
-        served = [
-            route.path
-            for route in router.routes
-            if getattr(route, "endpoint", None) is list_partner_agents
-        ]
+        served = [route.path for route in router.routes if getattr(route, "endpoint", None) is list_partner_agents]
         assert served == [PARTNER_DISCOVERY_PATH]
         advertised = _card()["capabilities"]["extensions"][0]["params"]["path"]
         assert advertised == PARTNER_DISCOVERY_PATH
@@ -220,9 +216,7 @@ class TestVersionShaping:
 class TestSecurityAndForwardCompatibility:
     @pytest.mark.parametrize("version", ["1.0"])
     def test_declares_oauth_client_credentials(self, version):
-        flows = _card(version=version)["securitySchemes"][
-            "oauth2ClientCredentials"
-        ]["flows"]
+        flows = _card(version=version)["securitySchemes"]["oauth2ClientCredentials"]["flows"]
         assert "clientCredentials" in flows
 
     def test_v1_spells_it_security_requirements(self):
@@ -258,9 +252,17 @@ class TestSecurityAndForwardCompatibility:
         A projection containing only known keys is what makes that true - and
         is also what stops an internal field leaking into a public document."""
         allowed = {
-            "name", "description", "version", "protocolVersion", "capabilities",
-            "defaultInputModes", "defaultOutputModes", "skills",
-            "securitySchemes", "securityRequirements", "supportedInterfaces",
+            "name",
+            "description",
+            "version",
+            "protocolVersion",
+            "capabilities",
+            "defaultInputModes",
+            "defaultOutputModes",
+            "skills",
+            "securitySchemes",
+            "securityRequirements",
+            "supportedInterfaces",
         }
         assert set(_card(version="1.0")) <= allowed
         # Nothing from the internal model leaked through.

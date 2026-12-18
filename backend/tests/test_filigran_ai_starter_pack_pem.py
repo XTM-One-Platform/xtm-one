@@ -63,9 +63,7 @@ async def test_resolve_connected_platform_pem_returns_healthy_validated_pem(
     and returned."""
     monkeypatch.setattr(
         "app.core.security.decrypt_value",
-        lambda blob: "-----BEGIN CERTIFICATE-----\nDECRYPTED\n-----END CERTIFICATE-----"
-        if blob == "enc-good"
-        else "",
+        lambda blob: "-----BEGIN CERTIFICATE-----\nDECRYPTED\n-----END CERTIFICATE-----" if blob == "enc-good" else "",
     )
     db = _FakeDB([_FakeReg(pem_enc="enc-good")])
 
@@ -79,9 +77,7 @@ async def test_resolve_connected_platform_pem_returns_healthy_validated_pem(
 async def test_resolve_connected_platform_pem_skips_unhealthy(monkeypatch):
     """An unhealthy (stale heartbeat) registration is not used even when it
     carries a stored PEM — a disconnected platform must not keep granting AI."""
-    monkeypatch.setattr(
-        "app.core.security.decrypt_value", lambda blob: "SHOULD-NOT-BE-USED"
-    )
+    monkeypatch.setattr("app.core.security.decrypt_value", lambda blob: "SHOULD-NOT-BE-USED")
     db = _FakeDB([_FakeReg(pem_enc="enc-good", healthy=False)])
 
     pem = await filigran_ai._resolve_connected_platform_pem(db)
@@ -141,8 +137,7 @@ async def test_call_api_refusal_is_tool_error_and_logged(monkeypatch, caplog):
     assert "error" in payload
     assert "enterprise licence" in payload["error"].lower()
     assert any(
-        r.levelname == "WARNING" and "no enterprise licence" in r.getMessage().lower()
-        for r in caplog.records
+        r.levelname == "WARNING" and "no enterprise licence" in r.getMessage().lower() for r in caplog.records
     ), f"expected a WARNING log; observed {[r.getMessage() for r in caplog.records]}"
 
 
@@ -174,10 +169,9 @@ async def test_call_api_no_files_is_tool_error(monkeypatch, caplog):
     assert result.is_error is True
     payload = json.loads(result.content)
     assert "no files attached" in payload["error"].lower()
-    assert any(
-        r.levelname == "WARNING" and "no files attached" in r.getMessage().lower()
-        for r in caplog.records
-    ), f"expected a WARNING log; observed {[r.getMessage() for r in caplog.records]}"
+    assert any(r.levelname == "WARNING" and "no files attached" in r.getMessage().lower() for r in caplog.records), (
+        f"expected a WARNING log; observed {[r.getMessage() for r in caplog.records]}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -213,8 +207,6 @@ def test_header_for_platform_pem_defaults_on_parse_error(monkeypatch):
     def _boom(_pem):
         raise ValueError("unparseable")
 
-    monkeypatch.setattr(
-        "app.enterprise.licensing.extract_license_product", _boom
-    )
+    monkeypatch.setattr("app.enterprise.licensing.extract_license_product", _boom)
 
     assert filigran_ai._header_for_platform_pem("PEM") == "X-XTMOne-Certificate"

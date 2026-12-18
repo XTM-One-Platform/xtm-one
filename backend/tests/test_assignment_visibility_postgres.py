@@ -78,9 +78,7 @@ async def _temp_database(
     prefix: str,
 ) -> AsyncIterator[tuple[async_sessionmaker, AsyncEngine]]:
     """Isolated database with the full schema, dropped on exit."""
-    async with scratch_database(
-        prefix, tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True
-    ) as db:
+    async with scratch_database(prefix, tables=ALL_TABLES, extensions=("vector",), skip_without_extensions=True) as db:
         yield db.sessions, db.engine
 
 
@@ -91,9 +89,7 @@ class World:
     assignments: dict[str, Assignment]
 
     def key_of(self, assignment_id: str) -> str:
-        return next(
-            key for key, a in self.assignments.items() if str(a.id) == assignment_id
-        )
+        return next(key for key, a in self.assignments.items() if str(a.id) == assignment_id)
 
 
 async def _seed(session_factory: async_sessionmaker) -> World:
@@ -168,10 +164,7 @@ async def _seed(session_factory: async_sessionmaker) -> World:
         db.add_all(agents.values())
         await db.flush()
 
-        assignments = {
-            key: _assignment(agent, key)
-            for key, agent in agents.items()
-        }
+        assignments = {key: _assignment(agent, key) for key, agent in agents.items()}
         # Per-user runs: the trigger gate lets a non-admin run it, which is how
         # a user outside the audience could trigger it.
         assignments["restricted"].hide_runs = True
@@ -197,9 +190,7 @@ def _assignment(agent: Agent, name: str, **overrides) -> Assignment:
     return Assignment(**fields)
 
 
-async def _add_assignment(
-    session_factory: async_sessionmaker, world: World, key: str, *, runs_by=()
-) -> Assignment:
+async def _add_assignment(session_factory: async_sessionmaker, world: World, key: str, *, runs_by=()) -> Assignment:
     """A fresh copy of the seeded assignment *key*, with a run per name in *runs_by*."""
     agent = world.agents[key]
     template = world.assignments[key]
@@ -225,9 +216,7 @@ async def _count_runs(session_factory: async_sessionmaker, assignment_id) -> int
     async with session_factory() as db:
         return (
             await db.execute(
-                select(func.count())
-                .select_from(AssignmentRun)
-                .where(AssignmentRun.assignment_id == assignment_id)
+                select(func.count()).select_from(AssignmentRun).where(AssignmentRun.assignment_id == assignment_id)
             )
         ).scalar_one()
 
@@ -240,9 +229,7 @@ async def _exists(session_factory: async_sessionmaker, assignment_id) -> bool:
 
 
 @asynccontextmanager
-async def _client(
-    session_factory: async_sessionmaker, user: User
-) -> AsyncIterator[httpx.AsyncClient]:
+async def _client(session_factory: async_sessionmaker, user: User) -> AsyncIterator[httpx.AsyncClient]:
     """The real assignments router, as *user*, on its own session per request."""
     app = FastAPI()
     app.include_router(assignments_api.router, prefix="/api/v1/assignments")
@@ -290,9 +277,7 @@ async def _tool(user: User | str, tool: str, /, **arguments: str) -> str:
     channel turn hands the builder (``"anonymous"``)."""
     caller = user if isinstance(user, str) else str(user.id)
     _, executor = build_agent_builder_tool(None, caller)
-    result = await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments)
-    )
+    result = await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=tool, arguments=arguments))
     return result.content
 
 
@@ -386,9 +371,7 @@ async def test_the_schedule_holds_what_the_caller_can_see():
         # An admin's Schedule tab reflects the whole platform.
         async with _client(session_factory, world.users["admin"]) as client:
             resp = await client.get("/api/v1/assignments/schedule")
-        assert {world.key_of(row["assignment_id"]) for row in resp.json()} == set(
-            world.assignments
-        )
+        assert {world.key_of(row["assignment_id"]) for row in resp.json()} == set(world.assignments)
 
 
 async def test_a_webhook_secret_reaches_the_managers_of_a_shared_agent_only():
@@ -462,9 +445,7 @@ async def test_the_manual_trigger_needs_the_assignment_to_be_visible(engine_trig
         # Every run went through as the caller, and none reached an assignment
         # the caller cannot see - the restricted one outside its audience above
         # all.
-        restricted_runs = {
-            user_id for name, user_id in engine_triggers if name == "A-restricted"
-        }
+        restricted_runs = {user_id for name, user_id in engine_triggers if name == "A-restricted"}
         assert restricted_runs == {world.users["audience"].id}
         assert all(name != "A-company" for name, _ in engine_triggers)
 
@@ -478,9 +459,7 @@ async def test_purging_an_assignment_s_runs_needs_the_manage_tier():
         for persona in PERSONAS:
             async with _client(session_factory, world.users[persona]) as client:
                 for key in world.assignments:
-                    copy = await _add_assignment(
-                        session_factory, world, key, runs_by=("owner", "admin")
-                    )
+                    copy = await _add_assignment(session_factory, world, key, runs_by=("owner", "admin"))
                     resp = await client.delete(f"/api/v1/assignments/{copy.id}/runs")
                     expected = _write_status(persona, key, 204)
                     assert resp.status_code == expected, (persona, key, resp.text)
@@ -488,9 +467,7 @@ async def test_purging_an_assignment_s_runs_needs_the_manage_tier():
                     assert remaining == (0 if expected == 204 else 2), (persona, key)
 
         async with _client(session_factory, world.users["admin"]) as client:
-            copy = await _add_assignment(
-                session_factory, world, "private", runs_by=("owner",)
-            )
+            copy = await _add_assignment(session_factory, world, "private", runs_by=("owner",))
             resp = await client.delete(f"/api/v1/assignments/{copy.id}/runs")
         assert resp.status_code == 204, resp.text
         assert await _count_runs(session_factory, copy.id) == 0
@@ -520,11 +497,7 @@ async def test_the_list_is_one_statement_whatever_the_number_of_rows():
         assert len(reads) == 1, reads
         assert "from agents" in reads[0], reads[0]
         # The group memberships, then the list: nothing per row.
-        app_reads = [
-            s
-            for s in statements
-            if s.startswith("select") and " from " in s and "pg_catalog" not in s
-        ]
+        app_reads = [s for s in statements if s.startswith("select") and " from " in s and "pg_catalog" not in s]
         assert len(app_reads) == 2, app_reads
 
 
@@ -543,11 +516,7 @@ async def test_the_builder_lists_and_reads_what_the_caller_can_see():
         for persona in PERSONAS:
             user = world.users[persona]
             content = await _tool(user, "list_assignments")
-            listed = {
-                key
-                for key, a in world.assignments.items()
-                if f"(id: `{a.id}`" in content
-            }
+            listed = {key for key, a in world.assignments.items() if f"(id: `{a.id}`" in content}
             assert listed == VISIBLE[persona], (persona, content)
 
             for key, a in world.assignments.items():
@@ -564,9 +533,7 @@ async def test_an_anonymous_builder_caller_gets_the_company_wide_tier_alone():
     async with _temp_database("asgvis_tool_anon") as (session_factory, _engine):
         world = await _seed(session_factory)
         content = await _tool("anonymous", "list_assignments")
-        listed = {
-            key for key, a in world.assignments.items() if f"(id: `{a.id}`" in content
-        }
+        listed = {key for key, a in world.assignments.items() if f"(id: `{a.id}`" in content}
         assert listed == {"company"}, content
 
         for key, a in world.assignments.items():
@@ -588,9 +555,11 @@ async def test_the_builder_does_not_tell_a_hidden_assignment_from_a_missing_one(
         for tool in ("get_assignment", "trigger_assignment"):
             on_hidden = await _tool(owner, tool, assignment_id=str(hidden))
             on_missing = await _tool(owner, tool, assignment_id=str(missing))
-            assert on_hidden.replace(str(hidden), "<id>") == on_missing.replace(
-                str(missing), "<id>"
-            ), (tool, on_hidden, on_missing)
+            assert on_hidden.replace(str(hidden), "<id>") == on_missing.replace(str(missing), "<id>"), (
+                tool,
+                on_hidden,
+                on_missing,
+            )
             assert _not_found(on_missing, missing), (tool, on_missing)
         assert engine_triggers == []
 
@@ -634,9 +603,7 @@ async def test_the_builder_triggers_what_the_rest_api_triggers(engine_triggers):
         for persona in PERSONAS:
             user = world.users[persona]
             for key, assignment in world.assignments.items():
-                content = await _tool(
-                    user, "trigger_assignment", assignment_id=str(assignment.id)
-                )
+                content = await _tool(user, "trigger_assignment", assignment_id=str(assignment.id))
                 status = _trigger_status(persona, key)
                 if status == 200:
                     assert "triggered successfully" in content, (persona, key, content)
@@ -713,9 +680,7 @@ def delegate_triggers(monkeypatch) -> list[tuple[str, uuid.UUID, bool]]:
         active_run_user_id=None,
         **_,
     ):
-        if skip_if_active and await assignment_engine.has_active_run(
-            db, assignment.id, user_id=active_run_user_id
-        ):
+        if skip_if_active and await assignment_engine.has_active_run(db, assignment.id, user_id=active_run_user_id):
             return None
         run = AssignmentRun(
             assignment_id=assignment.id,
@@ -775,34 +740,20 @@ async def test_every_assignment_tool_answers_like_its_rest_route(delegate_trigge
             user = world.users[caller]
             for key, assignment in world.assignments.items():
                 async with _client(session_factory, user) as client:
-                    rest_read = (
-                        await client.get(f"/api/v1/assignments/{assignment.id}")
-                    ).status_code
+                    rest_read = (await client.get(f"/api/v1/assignments/{assignment.id}")).status_code
                     rest_list = {
                         world.key_of(row["id"])
-                        for row in (
-                            await client.get(
-                                f"/api/v1/assignments?agent_id={assignment.agent_id}"
-                            )
-                        ).json()
+                        for row in (await client.get(f"/api/v1/assignments?agent_id={assignment.agent_id}")).json()
                     }
-                    rest_trigger = (
-                        await client.post(f"/api/v1/assignments/{assignment.id}/trigger")
-                    ).status_code
+                    rest_trigger = (await client.post(f"/api/v1/assignments/{assignment.id}/trigger")).status_code
 
                 read = await _tool(user, "get_assignment", assignment_id=str(assignment.id))
-                listed = await _tool(
-                    user, "list_assignments", agent_id=str(assignment.agent_id)
-                )
-                trigger = await _tool(
-                    user, "trigger_assignment", assignment_id=str(assignment.id)
-                )
+                listed = await _tool(user, "list_assignments", agent_id=str(assignment.agent_id))
+                trigger = await _tool(user, "trigger_assignment", assignment_id=str(assignment.id))
                 delegate = await _delegate(user, assignment.id)
 
                 where = (caller, key)
-                tool_list = {
-                    k for k, a in world.assignments.items() if f"(id: `{a.id}`" in listed
-                }
+                tool_list = {k for k, a in world.assignments.items() if f"(id: `{a.id}`" in listed}
                 if caller == "admin":
                     # The bypass opens everything, on REST and in the tools.
                     assert (rest_read, rest_trigger) == (200, 200), where
@@ -857,9 +808,7 @@ async def test_delegating_a_per_user_assignment_guards_on_the_caller_s_own_run(
         assert delegate_triggers == [("A-restricted", audience.id, True)]
 
 
-async def test_a_trigger_racing_past_the_overlap_check_is_still_refused(
-    delegate_triggers, monkeypatch
-):
+async def test_a_trigger_racing_past_the_overlap_check_is_still_refused(delegate_triggers, monkeypatch):
     """The overlap check is check-then-act; the engine's locked guard is what
     makes it atomic. With the check blinded (a concurrent trigger committing
     between check and insert), REST, the builder and the delegation all still
@@ -891,12 +840,8 @@ async def test_a_trigger_racing_past_the_overlap_check_is_still_refused(
         async with _client(session_factory, audience) as client:
             resp = await client.post(f"/api/v1/assignments/{restricted.id}/trigger")
         assert resp.status_code == 409, resp.text
-        assert resp.json()["detail"] == (
-            "You already have a run in progress for this assignment"
-        )
-        content = await _tool(
-            audience, "trigger_assignment", assignment_id=str(restricted.id)
-        )
+        assert resp.json()["detail"] == ("You already have a run in progress for this assignment")
+        content = await _tool(audience, "trigger_assignment", assignment_id=str(restricted.id))
         assert "You already have a run in progress" in content, content
         content = await _delegate(audience, restricted.id)
         assert "You already have a run of assignment" in content, content
@@ -923,9 +868,7 @@ async def test_an_admin_s_agent_writes_what_rest_lets_the_admin_write():
             assert "updated: name" in content, (key, content)
 
             agent_id = world.agents[key].id
-            content = await _tool(
-                admin, "add_assignment_to_agent", agent_id=str(agent_id), name=f"x {key}", prompt="p"
-            )
+            content = await _tool(admin, "add_assignment_to_agent", agent_id=str(agent_id), name=f"x {key}", prompt="p")
             assert "added to agent" in content, (key, content)
             content = await _tool(admin, "get_agent", agent_id=str(agent_id))
             assert world.agents[key].name in content, (key, content)
@@ -995,9 +938,7 @@ async def test_an_admin_manages_a_colleague_s_private_assignment_through_rest(
             base = f"/api/v1/assignments/{assignment.id}"
             async with _client(session_factory, admin) as client:
                 assert (await client.get(base)).status_code == 200, key
-                listed = await client.get(
-                    f"/api/v1/assignments?agent_id={assignment.agent_id}"
-                )
+                listed = await client.get(f"/api/v1/assignments?agent_id={assignment.agent_id}")
                 assert [r["id"] for r in listed.json()] == [str(assignment.id)], key
                 resp = await client.put(base, json={"name": f"edited by admin {key}"})
                 assert resp.status_code == 200, (key, resp.text)

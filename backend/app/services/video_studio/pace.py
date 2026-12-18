@@ -58,7 +58,11 @@ from typing import Any
 
 DYNAMIC = "dynamic"
 #: What a dynamic video presets on each recording scene, each statement and each ``auto`` transition it leaves unset.
-RECORDING_DEFAULTS: dict[str, Any] = {"idle": {"mode": "cut"}, "camera": {"pace": "dynamic", "move_seconds": 0.5}, "end_hold_ms": 300}
+RECORDING_DEFAULTS: dict[str, Any] = {
+    "idle": {"mode": "cut"},
+    "camera": {"pace": "dynamic", "move_seconds": 0.5},
+    "end_hold_ms": 300,
+}
 STATEMENT_DEFAULTS: dict[str, Any] = {"reveal": "words"}
 TRANSITION_DEFAULTS: dict[str, Any] = {"type": "auto", "pace": "dynamic"}
 #: The fastest ``fit: auto`` plays a recording longer than its narration in a dynamic video (``recording_fit``).
@@ -195,7 +199,9 @@ class PaceReport:
         parts.append(
             f"scenes {sum(lengths) / len(lengths):.1f} s on average, the longest `{longest.scene_id}` {longest.seconds:.1f} s"
         )
-        still = [f"`{scene.scene_id}` {scene.still:.1f} s" for scene in self.scenes if scene.scene_id in self.recordings]
+        still = [
+            f"`{scene.scene_id}` {scene.still:.1f} s" for scene in self.scenes if scene.scene_id in self.recordings
+        ]
         if still:
             parts.append("still screen while the voice speaks: " + ", ".join(still))
         kept = [

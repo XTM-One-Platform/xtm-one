@@ -47,6 +47,7 @@ from typing import Any
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.config import settings
 from app.core.database import async_session
@@ -740,7 +741,11 @@ def lane_counts(lane: str, running: list[tuple]) -> tuple[int, int]:
     """``(the jobs holding a slot of lane *lane*, the scene previews running on a lane of their own)`` among
     *running* - ``(adapter, lease owner, lent slot)`` of the renders and previews being made (:func:`holds_slot_of`)."""
     held = sum(1 for adapter, _owner, slot, *_ in running if holds_slot_of(lane, adapter, slot))
-    apart = sum(1 for adapter, _owner, slot, *_ in running if adapter == PREVIEW_ADAPTER and not holds_slot_of(lane, adapter, slot))
+    apart = sum(
+        1
+        for adapter, _owner, slot, *_ in running
+        if adapter == PREVIEW_ADAPTER and not holds_slot_of(lane, adapter, slot)
+    )
     return held, apart
 
 
@@ -771,7 +776,10 @@ async def _mark_lane_held(db: AsyncSession, execution: Any, now: datetime) -> No
             OrchestrationExecution.state == "pending",
             OrchestrationExecution.updated_at == execution.updated_at,
         )
-        .values(payload={**(execution.payload or {}), LANE_HELD_KEY: now.isoformat()}, updated_at=OrchestrationExecution.updated_at)
+        .values(
+            payload={**(execution.payload or {}), LANE_HELD_KEY: now.isoformat()},
+            updated_at=OrchestrationExecution.updated_at,
+        )
         .execution_options(synchronize_session=False)
     )
 
@@ -910,12 +918,16 @@ async def jobs_in_flight(user_id: object) -> dict[str, list[str]]:
     async with async_session() as db:
         for kind, model in _MODELS.items():
             ids = (
-                await db.execute(
-                    select(model.id)
-                    .where(model.user_id == user_id, model.status.in_((JOB_PENDING, JOB_RUNNING)))
-                    .order_by(model.created_at)
+                (
+                    await db.execute(
+                        select(model.id)
+                        .where(model.user_id == user_id, model.status.in_((JOB_PENDING, JOB_RUNNING)))
+                        .order_by(model.created_at)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             if ids:
                 found[kind] = [str(job_id) for job_id in ids]
     return found
@@ -1130,6 +1142,10 @@ async def mark(kind: str, job_id: object, **changes: Any) -> None:
 
     A write of the progress or the stage is the worker's heartbeat: it stamps
     ``progress_at`` too unless *changes* set it.
+
+    A row deleted between the read and the flush (its video deleted while it
+    renders) is gone: the write is dropped, never a ``StaleDataError`` that
+    fails the render on a job nobody reads any more (#6077).
     """
     if ("progress" in changes or "stage" in changes) and "progress_at" not in changes:
         changes["progress_at"] = datetime.now(UTC)
@@ -1139,7 +1155,10 @@ async def mark(kind: str, job_id: object, **changes: Any) -> None:
             return
         for key, value in changes.items():
             setattr(row, key, value)
-        await db.commit()
+        try:
+            await db.commit()
+        except StaleDataError:
+            await db.rollback()
 
 
 async def mark_if_open(kind: str, job_id: object, **changes: Any) -> bool:
@@ -1511,7 +1530,9 @@ async def queue_place(kind: str, row: Any, *, db: AsyncSession | None = None) ->
     else on a session of its own.
     """
     resuming = OrchestrationExecution.adapter_state.in_(RESUMING_STATES)
-    waiting = or_(OrchestrationExecution.adapter_state.is_(None), OrchestrationExecution.adapter_state.not_in(RESUMING_STATES))
+    waiting = or_(
+        OrchestrationExecution.adapter_state.is_(None), OrchestrationExecution.adapter_state.not_in(RESUMING_STATES)
+    )
 
     noticed: list[str] = []
 
@@ -1611,8 +1632,10 @@ async def _executions(execution_ids: list[uuid.UUID]) -> dict[uuid.UUID, Orchest
         return {}
     async with async_session() as db:
         rows = (
-            await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id.in_(execution_ids)))
-        ).scalars().all()
+            (await db.execute(select(OrchestrationExecution).where(OrchestrationExecution.id.in_(execution_ids))))
+            .scalars()
+            .all()
+        )
     return {row.id: row for row in rows}
 
 

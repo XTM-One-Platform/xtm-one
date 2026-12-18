@@ -49,7 +49,9 @@ def test_every_notice_exists_in_every_language():
         if {lang for lang, text in texts.items() if text.strip()} != set(LANGUAGES)
     }
     assert not incomplete, f"notices missing a language: {incomplete}"
-    unknown = {key: sorted(set(texts) - set(LANGUAGES)) for key, texts in NOTICES.items() if set(texts) - set(LANGUAGES)}
+    unknown = {
+        key: sorted(set(texts) - set(LANGUAGES)) for key, texts in NOTICES.items() if set(texts) - set(LANGUAGES)
+    }
     assert not unknown, f"notices in a language the platform does not ship: {unknown}"
 
 
@@ -71,9 +73,7 @@ def test_every_reply_notice_is_a_catalog_entry():
 # --- The language ------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("stored", "expected"), [("en-us", "en"), ("es-es", "es"), ("fr-fr", "fr"), ("ja-jp", "ja")]
-)
+@pytest.mark.parametrize(("stored", "expected"), [("en-us", "en"), ("es-es", "es"), ("fr-fr", "fr"), ("ja-jp", "ja")])
 def test_an_identified_user_gets_their_own_language(monkeypatch, stored, expected):
     _platform_default(monkeypatch, "ja-jp" if expected != "ja" else "fr-fr")
     assert notice_language(SimpleNamespace(language=stored)) == expected
@@ -203,7 +203,9 @@ def test_the_assignment_notifications_match_the_catalog():
     source = app_sources.source(app_sources.APP_DIR / "services" / "notify.py")
     assert "f\"Assignment '{assignment.name}' failed.\"" in source
     assert "f\"Assignment '{assignment.name}' completed.\"" in source
-    assert localized_reply("Assignment 'Daily digest' failed.", "fr") == notice("assignment_failed", "fr", name="Daily digest")
+    assert localized_reply("Assignment 'Daily digest' failed.", "fr") == notice(
+        "assignment_failed", "fr", name="Daily digest"
+    )
 
 
 # --- The per-run budget's notices (tools/agent_loop.py) -------------------------
@@ -241,8 +243,10 @@ def test_the_budget_notices_go_out_in_the_reader_language(index, language):
         "budget_exhausted_no_answer", language, reason=reason
     )
     # An answer the budget cut: the answer as written, the notice translated.
-    cut = "Here is what I found so far." + "\n\n" + agent_loop.BUDGET_EXHAUSTED_MESSAGE.format(
-        reason=violation.user_message()
+    cut = (
+        "Here is what I found so far."
+        + "\n\n"
+        + agent_loop.BUDGET_EXHAUSTED_MESSAGE.format(reason=violation.user_message())
     )
     assert localized_reply(cut, language) == f"Here is what I found so far.\n\n{stopped}"
     # The cheaper-model line (the reasoning pane today; translated wherever it is delivered).
@@ -327,13 +331,10 @@ def _spelled_notices(path) -> list[str]:
 
 def test_no_channel_module_spells_a_notice_itself():
     offenders = {
-        app_sources.relative(path): spelled
-        for path in _CHANNEL_MODULES
-        if (spelled := _spelled_notices(path))
+        app_sources.relative(path): spelled for path in _CHANNEL_MODULES if (spelled := _spelled_notices(path))
     }
     assert not offenders, (
-        "Send a notice to a channel through channel_notices.notice(key, notice_language(...)): "
-        f"{offenders}"
+        f"Send a notice to a channel through channel_notices.notice(key, notice_language(...)): {offenders}"
     )
 
 
@@ -376,7 +377,10 @@ def test_the_mirrored_notices_match_their_rest_wording():
     from app.api import deps
 
     assert NOTICES["ai_temporarily_unavailable"]["en"] == deps.AI_TEMPORARILY_UNAVAILABLE_DETAIL
-    assert NOTICES["chat_unavailable_enterprise"]["en"] == deps.CHAT_UNAVAILABLE_PREFIX + deps.ENTERPRISE_EDITION_REQUIRED_DETAIL
+    assert (
+        NOTICES["chat_unavailable_enterprise"]["en"]
+        == deps.CHAT_UNAVAILABLE_PREFIX + deps.ENTERPRISE_EDITION_REQUIRED_DETAIL
+    )
     assert NOTICES["chat_unavailable_license"]["en"] == deps.CHAT_UNAVAILABLE_PREFIX + deps.LICENSE_REQUIRED_DETAIL
 
 

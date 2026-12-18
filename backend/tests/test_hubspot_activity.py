@@ -41,7 +41,10 @@ DEFINITIONS = {
             "name": "lifecyclestage",
             "label": "Lifecycle Stage",
             "type": "enumeration",
-            "options": [{"value": "lead", "label": "Lead"}, {"value": "1491411131", "label": "Marketing Qualified Lead"}],
+            "options": [
+                {"value": "lead", "label": "Lead"},
+                {"value": "1491411131", "label": "Marketing Qualified Lead"},
+            ],
         },
         "hs_lead_status": {
             "name": "hs_lead_status",
@@ -49,7 +52,12 @@ DEFINITIONS = {
             "type": "enumeration",
             "options": [{"value": "OPEN", "label": "Open"}],
         },
-        "hubspot_owner_id": {"name": "hubspot_owner_id", "label": "Contact owner", "type": "enumeration", "referencedObjectType": "OWNER"},
+        "hubspot_owner_id": {
+            "name": "hubspot_owner_id",
+            "label": "Contact owner",
+            "type": "enumeration",
+            "referencedObjectType": "OWNER",
+        },
     },
     "deals": {"dealstage": {"name": "dealstage", "label": "Deal Stage", "type": "enumeration", "options": []}},
 }
@@ -58,7 +66,10 @@ SCOPE_403 = {
     "message": "This app hasn't been granted all required scopes to make this call.",
     "category": "MISSING_SCOPES",
     "errors": [
-        {"message": "One or more of the following scopes are required.", "context": {"requiredGranularScopes": ["crm.objects.emails.read"]}}
+        {
+            "message": "One or more of the following scopes are required.",
+            "context": {"requiredGranularScopes": ["crm.objects.emails.read"]},
+        }
     ],
 }
 
@@ -174,7 +185,13 @@ def _f5_account() -> FakeHubSpot:
         }
     )
     api.routes[("POST", "/crm/v3/objects/notes/batch/read")] = _batch(
-        {"9101": {"hs_timestamp": iso_utc(sent), "hs_note_body": "<p>Left a <b>voicemail</b> too</p>", "hubspot_owner_id": "77"}}
+        {
+            "9101": {
+                "hs_timestamp": iso_utc(sent),
+                "hs_note_body": "<p>Left a <b>voicemail</b> too</p>",
+                "hubspot_owner_id": "77",
+            }
+        }
     )
     api.routes[("GET", "/crm/v3/objects/contacts/501")] = {
         "id": "501",
@@ -182,7 +199,12 @@ def _f5_account() -> FakeHubSpot:
         "propertiesWithHistory": {
             "lifecyclestage": [{"value": "lead", "timestamp": iso_utc(T0), "sourceType": "FORM"}],
             "hubspot_owner_id": [
-                {"value": "77", "timestamp": iso_utc(T0 + timedelta(hours=1)), "sourceType": "CRM_UI", "updatedByUserId": 1077}
+                {
+                    "value": "77",
+                    "timestamp": iso_utc(T0 + timedelta(hours=1)),
+                    "sourceType": "CRM_UI",
+                    "updatedByUserId": 1077,
+                }
             ],
         },
     }
@@ -212,7 +234,10 @@ async def test_the_timeline_merges_submissions_changes_and_engagements_in_order(
     assert positions == sorted(positions), text
     assert "message: Please call me about OpenCTI" in text
     assert "page https://filigran.io/contact" in text
-    assert "2026-10-28T15:44:10Z | EMAIL outgoing | owner Ana Rep <ana@acme.example> | from Ana Rep <ana@acme.example>" in text
+    assert (
+        "2026-10-28T15:44:10Z | EMAIL outgoing | owner Ana Rep <ana@acme.example> | from Ana Rep <ana@acme.example>"
+        in text
+    )
     assert "subject 'Re: your request'" in text
     assert "Left a voicemail too" in text
     assert text.startswith("Timeline of contacts 501: 5 event(s)")
@@ -300,7 +325,9 @@ async def test_the_timeline_refuses_malformed_or_too_many_extra_properties() -> 
 @pytest.mark.asyncio
 async def test_a_type_the_app_cannot_read_names_the_missing_scope_and_the_rest_is_returned():
     api = _f5_account()
-    api.routes[("GET", "/crm/v4/objects/contacts/501/associations/emails")] = lambda r: httpx.Response(403, json=SCOPE_403)
+    api.routes[("GET", "/crm/v4/objects/contacts/501/associations/emails")] = lambda r: httpx.Response(
+        403, json=SCOPE_403
+    )
     _defs, executor = _tools()
     with fake_api(api):
         result = await call(executor, "get_hubspot_record_timeline", object_type="contacts", record_id="501")
@@ -332,11 +359,15 @@ async def test_associations_to_an_engagement_type_are_read_not_listed_as_ids():
 async def test_an_unlabelled_association_has_no_none_label():
     api = FakeHubSpot()
     api.routes[("GET", "/crm/v4/objects/contacts/501/associations/companies")] = {
-        "results": [{"toObjectId": 42, "associationTypes": [{"category": "HUBSPOT_DEFINED", "typeId": 1, "label": None}]}]
+        "results": [
+            {"toObjectId": 42, "associationTypes": [{"category": "HUBSPOT_DEFINED", "typeId": 1, "label": None}]}
+        ]
     }
     _defs, executor = _tools()
     with fake_api(api):
-        result = await call(executor, "get_hubspot_associations", object_type="contacts", object_id="501", to_object_type="companies")
+        result = await call(
+            executor, "get_hubspot_associations", object_type="contacts", object_id="501", to_object_type="companies"
+        )
     assert "  ID: 42" in result.content and "None" not in result.content
 
 
@@ -345,7 +376,12 @@ async def test_one_engagement_is_read_in_full_with_its_associations():
     api = FakeHubSpot()
     api.routes[("GET", "/crm/v3/objects/emails/9001")] = {
         "id": "9001",
-        "properties": {"hs_timestamp": iso_utc(T0), "hs_email_direction": "INCOMING_EMAIL", "hs_email_text": "x" * 30_000, "hs_attachment_ids": "7001"},
+        "properties": {
+            "hs_timestamp": iso_utc(T0),
+            "hs_email_direction": "INCOMING_EMAIL",
+            "hs_email_text": "x" * 30_000,
+            "hs_attachment_ids": "7001",
+        },
         "associations": {"contacts": {"results": [{"id": "501", "type": "email_to_contact"}]}},
     }
     _defs, executor = _tools()
@@ -387,7 +423,12 @@ async def test_engagement_search_filters_on_the_record_and_the_range():
 
     def search(request: httpx.Request) -> httpx.Response:
         bodies.append(json.loads(request.content))
-        return _ok({"total": 1, "results": [{"id": "9001", "properties": {"hs_timestamp": iso_utc(T0), "hs_email_direction": "EMAIL"}}]})
+        return _ok(
+            {
+                "total": 1,
+                "results": [{"id": "9001", "properties": {"hs_timestamp": iso_utc(T0), "hs_email_direction": "EMAIL"}}],
+            }
+        )
 
     api.routes[("POST", "/crm/v3/objects/emails/search")] = search
     _defs, executor = _tools()
@@ -445,7 +486,10 @@ async def test_a_contact_shows_labels_owner_team_and_conversion():
     text = result.content
     assert "Lifecycle Stage: Marketing Qualified Lead (1491411131)" in text
     assert "Lead Status: Open (OPEN)" in text
-    assert "Owner: Ana Rep <ana@acme.example> (owner 77) | team(s) EMEA Sales (primary) | assigned 2026-10-28T14:44:10Z" in text
+    assert (
+        "Owner: Ana Rep <ana@acme.example> (owner 77) | team(s) EMEA Sales (primary) | assigned 2026-10-28T14:44:10Z"
+        in text
+    )
     assert "Location: United States" in text
     assert "Recent conversion: Website - Contact: Contact us at 2026-10-28T13:44:10Z" in text
     assert "custom_region: NA" in text
@@ -463,7 +507,10 @@ async def test_raw_values_skip_every_lookup():
 @pytest.mark.asyncio
 async def test_a_stage_the_options_do_not_name_is_read_from_the_pipelines():
     api = FakeHubSpot()
-    api.routes[("GET", "/crm/v3/objects/deals/9")] = {"id": "9", "properties": {"dealname": "Big", "dealstage": "1234", "pipeline": "default"}}
+    api.routes[("GET", "/crm/v3/objects/deals/9")] = {
+        "id": "9",
+        "properties": {"dealname": "Big", "dealstage": "1234", "pipeline": "default"},
+    }
     api.routes[("GET", "/crm/v3/pipelines/deals")] = {
         "results": [{"id": "default", "label": "Sales Pipeline", "stages": [{"id": "1234", "label": "Demo scheduled"}]}]
     }
@@ -477,7 +524,13 @@ async def test_a_stage_the_options_do_not_name_is_read_from_the_pipelines():
 @pytest.mark.asyncio
 async def test_unreadable_definitions_leave_raw_values_and_say_why():
     api = _contact_api()
-    forbidden = lambda r: httpx.Response(403, json={"message": "no", "errors": [{"message": "x", "context": {"missingScopes": ["crm.schemas.contacts.read"]}}]})  # noqa: E731
+    forbidden = lambda r: httpx.Response(  # noqa: E731
+        403,
+        json={
+            "message": "no",
+            "errors": [{"message": "x", "context": {"missingScopes": ["crm.schemas.contacts.read"]}}],
+        },
+    )
     api.routes[("POST", "/crm/v3/properties/contacts/batch/read")] = forbidden
     api.routes[("GET", "/crm/v3/properties/contacts")] = forbidden
     _defs, executor = _tools()
@@ -506,7 +559,9 @@ async def test_batch_records_are_read_100_per_request_and_the_missing_named():
     api.routes[("POST", "/crm/v3/objects/contacts/batch/read")] = read
     _defs, executor = _tools()
     with fake_api(api):
-        result = await call(executor, "batch_get_hubspot_records", object_type="contacts", ids=[str(i) for i in range(1, 251)])
+        result = await call(
+            executor, "batch_get_hubspot_records", object_type="contacts", ids=[str(i) for i in range(1, 251)]
+        )
     assert sizes == [100, 100, 50]
     assert result.content.startswith("249 of 250 contacts:") and "Not found: 7" in result.content
 
@@ -519,13 +574,23 @@ async def test_batch_associations_read_engagements_for_each_record():
     def assoc(request: httpx.Request) -> httpx.Response:
         ids = [i["id"] for i in json.loads(request.content)["inputs"]]
         sizes.append(len(ids))
-        return _ok({"results": [{"from": {"id": "501"}, "to": [{"toObjectId": 9001, "associationTypes": []}]}] if "501" in ids else []})
+        return _ok(
+            {
+                "results": [{"from": {"id": "501"}, "to": [{"toObjectId": 9001, "associationTypes": []}]}]
+                if "501" in ids
+                else []
+            }
+        )
 
     api.routes[("POST", "/crm/v4/associations/contacts/emails/batch/read")] = assoc
     _defs, executor = _tools()
     with fake_api(api):
         result = await call(
-            executor, "batch_get_hubspot_associations", object_type="contacts", ids=",".join(str(i) for i in range(400, 550)), to_object_type="email"
+            executor,
+            "batch_get_hubspot_associations",
+            object_type="contacts",
+            ids=",".join(str(i) for i in range(400, 550)),
+            to_object_type="email",
         )
     assert sizes == [100, 50]
     assert "contacts 501: 1 emails" in result.content
@@ -616,7 +681,13 @@ async def test_reads_retry_a_rate_limit_or_a_gateway_error_and_writes_do_not(mon
         return None
 
     monkeypatch.setattr(integration_http.asyncio, "sleep", no_sleep)
-    answers = iter([httpx.Response(429, headers={"Retry-After": "1"}), httpx.Response(503), _ok({"id": "5", "properties": {"hs_note_body": "ok"}})])
+    answers = iter(
+        [
+            httpx.Response(429, headers={"Retry-After": "1"}),
+            httpx.Response(503),
+            _ok({"id": "5", "properties": {"hs_note_body": "ok"}}),
+        ]
+    )
     api = FakeHubSpot()
     api.routes[("GET", "/crm/v3/objects/notes/5")] = lambda r: next(answers)
     api.routes[("POST", "/crm/v3/objects/contacts")] = lambda r: httpx.Response(503)
@@ -642,16 +713,46 @@ def _forms_account() -> FakeHubSpot:
     }
     api.routes[("GET", f"/form-integrations/v1/submissions/forms/{FORM}")] = {
         "results": [
-            {"conversionId": "c-1", "submittedAt": epoch_ms(T0), "pageUrl": "https://filigran.io/contact", "values": [{"name": "email", "value": "F5@example.com"}]},
-            {"conversionId": "c-2", "submittedAt": epoch_ms(T0 - timedelta(days=1)), "pageUrl": "https://filigran.io/contact", "values": [{"name": "email", "value": "buyer@corp.example"}]},
-            {"conversionId": "c-3", "submittedAt": epoch_ms(T0 - timedelta(days=2)), "pageUrl": "https://filigran.io/contact", "values": [{"name": "email", "value": "ghost@nowhere.example"}]},
-            {"conversionId": "c-0", "submittedAt": epoch_ms(datetime(2026, 9, 15, tzinfo=UTC)), "values": [{"name": "email", "value": "old@x.example"}]},
+            {
+                "conversionId": "c-1",
+                "submittedAt": epoch_ms(T0),
+                "pageUrl": "https://filigran.io/contact",
+                "values": [{"name": "email", "value": "F5@example.com"}],
+            },
+            {
+                "conversionId": "c-2",
+                "submittedAt": epoch_ms(T0 - timedelta(days=1)),
+                "pageUrl": "https://filigran.io/contact",
+                "values": [{"name": "email", "value": "buyer@corp.example"}],
+            },
+            {
+                "conversionId": "c-3",
+                "submittedAt": epoch_ms(T0 - timedelta(days=2)),
+                "pageUrl": "https://filigran.io/contact",
+                "values": [{"name": "email", "value": "ghost@nowhere.example"}],
+            },
+            {
+                "conversionId": "c-0",
+                "submittedAt": epoch_ms(datetime(2026, 9, 15, tzinfo=UTC)),
+                "values": [{"name": "email", "value": "old@x.example"}],
+            },
         ],
         "paging": {"next": {"after": "never-read"}},
     }
     contacts = {
-        "f5@example.com": {"id": "501", "properties": {"email": "f5@example.com", "firstname": "Jo", "country": "United States"}},
-        "buyer@corp.example": {"id": "502", "properties": {"email": "buyer@corp.example", "firstname": "Bo", "country": "France", "hubspot_owner_id": "77"}},
+        "f5@example.com": {
+            "id": "501",
+            "properties": {"email": "f5@example.com", "firstname": "Jo", "country": "United States"},
+        },
+        "buyer@corp.example": {
+            "id": "502",
+            "properties": {
+                "email": "buyer@corp.example",
+                "firstname": "Bo",
+                "country": "France",
+                "hubspot_owner_id": "77",
+            },
+        },
     }
 
     def by_email(request: httpx.Request) -> httpx.Response:
@@ -667,7 +768,9 @@ def _forms_account() -> FakeHubSpot:
 async def test_form_submissions_come_with_values_page_and_contact():
     _defs, executor = _tools()
     with fake_api(_forms_account()):
-        result = await call(executor, "list_hubspot_form_submissions", form_id="Website - Contact", from_date="2026-10-01")
+        result = await call(
+            executor, "list_hubspot_form_submissions", form_id="Website - Contact", from_date="2026-10-01"
+        )
     text = result.content
     assert text.startswith(f"3 submission(s) of form 'Website - Contact' ({FORM}) since 2026-10-01T00:00:00Z")
     assert "contact 501 (f5@example.com)" in text and "contact 502 (buyer@corp.example)" in text
@@ -678,7 +781,9 @@ async def test_form_submissions_come_with_values_page_and_contact():
 @pytest.mark.asyncio
 async def test_an_ambiguous_form_name_is_refused():
     api = _forms_account()
-    api.routes[("GET", "/marketing/v3/forms")] = {"results": [{"id": FORM, "name": "Partner inquiry EMEA"}, {"id": DEMO_FORM, "name": "Partner inquiry US"}]}
+    api.routes[("GET", "/marketing/v3/forms")] = {
+        "results": [{"id": FORM, "name": "Partner inquiry EMEA"}, {"id": DEMO_FORM, "name": "Partner inquiry US"}]
+    }
     _defs, executor = _tools()
     with fake_api(api):
         result = await call(executor, "list_hubspot_form_submissions", form_id="Partner inquiry")
@@ -697,11 +802,15 @@ async def test_a_contacts_whole_form_history_comes_with_its_values():
 @pytest.mark.asyncio
 async def test_without_the_legacy_profile_the_conversion_history_is_read():
     api = _f5_account()
-    api.routes[("GET", "/contacts/v1/contact/vid/501/profile")] = lambda r: httpx.Response(410, json={"message": "gone"})
+    api.routes[("GET", "/contacts/v1/contact/vid/501/profile")] = lambda r: httpx.Response(
+        410, json={"message": "gone"}
+    )
     api.routes[("GET", "/crm/v3/objects/contacts/501")] = {
         "id": "501",
         "properties": {"email": "f5@example.com"},
-        "propertiesWithHistory": {"recent_conversion_event_name": [{"value": "Website - Contact: Contact us", "timestamp": iso_utc(T0)}]},
+        "propertiesWithHistory": {
+            "recent_conversion_event_name": [{"value": "Website - Contact: Contact us", "timestamp": iso_utc(T0)}]
+        },
     }
     api.routes[("GET", "/marketing/v3/forms")] = {"results": [{"id": FORM, "name": "Website - Contact"}]}
     _defs, executor = _tools()
@@ -726,7 +835,12 @@ async def test_the_inbound_report_counts_touches_replies_and_lists_the_untouched
     first = T0 - timedelta(days=1) + timedelta(hours=3)
     api.routes[("POST", "/crm/v3/objects/emails/batch/read")] = _batch(
         {
-            "9201": {"hs_timestamp": iso_utc(first), "hs_email_direction": "EMAIL", "hs_email_status": "SENT", "hubspot_owner_id": "77"},
+            "9201": {
+                "hs_timestamp": iso_utc(first),
+                "hs_email_direction": "EMAIL",
+                "hs_email_status": "SENT",
+                "hubspot_owner_id": "77",
+            },
             "9202": {"hs_timestamp": iso_utc(first + timedelta(hours=2)), "hs_email_direction": "INCOMING_EMAIL"},
         }
     )
@@ -749,7 +863,10 @@ async def test_the_inbound_report_counts_touches_replies_and_lists_the_untouched
     assert "  EMEA Sales | submitted 1 |" in text and "  (no owner) | submitted 1 |" in text
     assert "first touch by manual email 1" in text
     untouched = text.split("Untouched contacts (1), oldest submission first:")[1]
-    assert "contact 501 Jo <f5@example.com> | United States | Website - Contact at 2026-10-28T13:44:10Z | no owner" in untouched
+    assert (
+        "contact 501 Jo <f5@example.com> | United States | Website - Contact at 2026-10-28T13:44:10Z | no owner"
+        in untouched
+    )
     assert "How this is read:" in text
     assert len(sent) < 50
 
@@ -759,7 +876,9 @@ async def test_the_report_refuses_a_bad_range_or_grouping():
     _defs, executor = _tools()
     missing = await call(executor, "get_hubspot_inbound_engagement_report", from_date="")
     bad = await call(executor, "get_hubspot_inbound_engagement_report", from_date="2026-10-01", group_by="planet")
-    reversed_range = await call(executor, "get_hubspot_inbound_engagement_report", from_date="2026-10-28", to_date="2026-10-01")
+    reversed_range = await call(
+        executor, "get_hubspot_inbound_engagement_report", from_date="2026-10-28", to_date="2026-10-01"
+    )
     assert missing.is_error and bad.is_error and reversed_range.is_error
     assert "from_date is after to_date" in reversed_range.content
 
@@ -788,8 +907,24 @@ async def test_sequence_enrollments_list_history_steps_and_reply():
     api.routes[("POST", "/crm/v3/objects/emails/search")] = {
         "total": 2,
         "results": [
-            {"id": "1", "properties": {"hs_timestamp": iso_utc(enrolled + timedelta(minutes=5)), "hs_email_direction": "EMAIL", "hs_sequence_id": "555", "hs_email_subject": "Step 1", "hs_email_open_count": "3"}},
-            {"id": "2", "properties": {"hs_timestamp": iso_utc(enrolled + timedelta(days=1)), "hs_email_direction": "INCOMING_EMAIL", "hs_email_subject": "Re: Step 1"}},
+            {
+                "id": "1",
+                "properties": {
+                    "hs_timestamp": iso_utc(enrolled + timedelta(minutes=5)),
+                    "hs_email_direction": "EMAIL",
+                    "hs_sequence_id": "555",
+                    "hs_email_subject": "Step 1",
+                    "hs_email_open_count": "3",
+                },
+            },
+            {
+                "id": "2",
+                "properties": {
+                    "hs_timestamp": iso_utc(enrolled + timedelta(days=1)),
+                    "hs_email_direction": "INCOMING_EMAIL",
+                    "hs_email_subject": "Re: Step 1",
+                },
+            },
         ],
     }
     _defs, executor = _tools()
@@ -797,7 +932,10 @@ async def test_sequence_enrollments_list_history_steps_and_reply():
         result = await call(executor, "get_hubspot_sequence_enrollments", contact_id="501")
     text = result.content
     assert "Now enrolled in 'Inbound follow-up' (sequence 555) since 2026-10-28T14:44:10Z by ana@acme.example." in text
-    assert "sequence 555 'Inbound follow-up' | enrolled 2026-10-28T14:44:10Z | still enrolled | 1 email(s) sent | replied 2026-10-29T14:44:10Z" in text
+    assert (
+        "sequence 555 'Inbound follow-up' | enrolled 2026-10-28T14:44:10Z | still enrolled | 1 email(s) sent | replied 2026-10-29T14:44:10Z"
+        in text
+    )
     assert "email 1: 2026-10-28T14:49:10Z | 'Step 1' | opens 3" in text
 
 
@@ -817,7 +955,9 @@ async def test_teams_fall_back_to_the_owners_when_the_teams_scope_is_missing():
 @pytest.mark.asyncio
 async def test_teams_list_their_members():
     api = FakeHubSpot()
-    api.routes[("GET", "/settings/v3/users/teams")] = {"results": [{"id": "11", "name": "EMEA Sales", "userIds": ["1077"], "secondaryUserIds": []}]}
+    api.routes[("GET", "/settings/v3/users/teams")] = {
+        "results": [{"id": "11", "name": "EMEA Sales", "userIds": ["1077"], "secondaryUserIds": []}]
+    }
     _defs, executor = _tools()
     with fake_api(api):
         result = await call(executor, "list_hubspot_teams")
@@ -834,10 +974,23 @@ async def test_a_file_downloaded_through_its_engagement_comes_with_the_engagemen
     api = FakeHubSpot()
     api.routes[("GET", "/crm/v3/objects/notes/301")] = {
         "id": "301",
-        "properties": {"hs_timestamp": iso_utc(T0), "hs_attachment_ids": "7001", "hs_note_body": "<p>Spiky.ai meeting report: <b>next steps</b></p>"},
+        "properties": {
+            "hs_timestamp": iso_utc(T0),
+            "hs_attachment_ids": "7001",
+            "hs_note_body": "<p>Spiky.ai meeting report: <b>next steps</b></p>",
+        },
     }
-    api.routes[("GET", "/files/v3/files/7001")] = {"id": "7001", "name": "report", "extension": "pdf", "size": 9, "access": "HIDDEN_PRIVATE"}
-    api.routes[("GET", "/files/v3/files/7001/signed-url")] = {"url": "https://cdn.hubspotusercontent.example/r.pdf", "expiresAt": "2026-10-29T00:00:00Z"}
+    api.routes[("GET", "/files/v3/files/7001")] = {
+        "id": "7001",
+        "name": "report",
+        "extension": "pdf",
+        "size": 9,
+        "access": "HIDDEN_PRIVATE",
+    }
+    api.routes[("GET", "/files/v3/files/7001/signed-url")] = {
+        "url": "https://cdn.hubspotusercontent.example/r.pdf",
+        "expiresAt": "2026-10-29T00:00:00Z",
+    }
 
     def responder(request: httpx.Request) -> httpx.Response:
         if request.url.host == "cdn.hubspotusercontent.example":
@@ -847,8 +1000,12 @@ async def test_a_file_downloaded_through_its_engagement_comes_with_the_engagemen
     persist = RecordingPersist()
     _defs, executor = _tools(persist=persist)
     with fake_api(responder):
-        result = await call(executor, "download_hubspot_file", file_id="7001", engagement_type="notes", engagement_id="301")
-        other = await call(executor, "download_hubspot_file", file_id="9999", engagement_type="notes", engagement_id="301")
+        result = await call(
+            executor, "download_hubspot_file", file_id="7001", engagement_type="notes", engagement_id="301"
+        )
+        other = await call(
+            executor, "download_hubspot_file", file_id="9999", engagement_type="notes", engagement_id="301"
+        )
     assert not result.is_error, result.content
     assert "Spiky.ai meeting report: next steps" in result.content
     assert other.is_error and "file 9999 is not attached to notes 301" in other.content
@@ -862,9 +1019,18 @@ async def test_a_file_downloaded_through_its_engagement_comes_with_the_engagemen
 def test_contact_data_tools_go_with_the_contact_type():
     contact_tools, _ = _tools(frozenset({"contact"}))
     deal_tools, _ = _tools(frozenset({"deal"}))
-    for name in ("list_hubspot_form_submissions", "get_hubspot_sequence_enrollments", "get_hubspot_inbound_engagement_report"):
+    for name in (
+        "list_hubspot_form_submissions",
+        "get_hubspot_sequence_enrollments",
+        "get_hubspot_inbound_engagement_report",
+    ):
         assert name in contact_tools and name not in deal_tools
-    for name in ("list_hubspot_teams", "list_hubspot_properties", "get_hubspot_record_timeline", "get_hubspot_engagement"):
+    for name in (
+        "list_hubspot_teams",
+        "list_hubspot_properties",
+        "get_hubspot_record_timeline",
+        "get_hubspot_engagement",
+    ):
         assert name in deal_tools
 
 
@@ -875,7 +1041,11 @@ def test_contact_data_tools_go_with_the_contact_type():
         ("get_hubspot_record_timeline", {"object_type": "deals", "record_id": "9"}, "'deals' is outside the Scope(s)"),
         ("search_hubspot_engagements", {"engagement_type": "emails"}, "pass associated_object_type"),
         ("batch_get_hubspot_records", {"object_type": "emails", "ids": ["1"]}, "'emails' is outside the Scope(s)"),
-        ("get_hubspot_associations", {"object_type": "deals", "object_id": "9", "to_object_type": "emails"}, "'deals' is outside"),
+        (
+            "get_hubspot_associations",
+            {"object_type": "deals", "object_id": "9", "to_object_type": "emails"},
+            "'deals' is outside",
+        ),
     ],
 )
 async def test_activity_outside_the_scope_is_refused_before_any_request(tool, arguments, message):
@@ -890,8 +1060,12 @@ async def test_activity_outside_the_scope_is_refused_before_any_request(tool, ar
 async def test_the_activity_of_an_allowed_record_is_reachable_under_a_scope():
     _defs, executor = _tools(frozenset({"contact"}))
     with fake_api(_f5_account()):
-        associations = await call(executor, "get_hubspot_associations", object_type="contacts", object_id="501", to_object_type="emails")
-        timeline = await call(executor, "get_hubspot_record_timeline", object_type="contact", record_id="501", types="emails")
+        associations = await call(
+            executor, "get_hubspot_associations", object_type="contacts", object_id="501", to_object_type="emails"
+        )
+        timeline = await call(
+            executor, "get_hubspot_record_timeline", object_type="contact", record_id="501", types="emails"
+        )
     assert "EMAIL outgoing" in associations.content and "EMAIL outgoing" in timeline.content
 
 

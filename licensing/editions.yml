@@ -113,6 +113,7 @@ ee:
   - backend/app/services/structured_output.py
   - backend/app/services/sub_agent*.py
   - backend/app/services/template_*.py
+  - backend/app/services/time_after_write.py
   - backend/app/services/tool_*.py
   - backend/app/services/trace_*.py
   - backend/app/services/tracing/**
@@ -762,6 +763,7 @@ ce:
   - backend/app/enterprise
   - backend/app/integrations/providers/aikido  # a connector
   - backend/app/integrations/providers/airwallex  # a connector
+  - backend/app/integrations/providers/carta  # a connector
   - backend/app/integrations/providers/spendesk  # a connector
   - backend/app/integrations/providers/learnworlds  # a connector
   - backend/app/integrations/providers/ashby  # a connector
@@ -788,6 +790,7 @@ ce:
   - backend/app/integrations/providers/splunk  # a connector
   - backend/app/integrations/providers/virustotal  # a connector
   - backend/app/integrations/providers/wordsmith  # a connector
+  - backend/app/integrations/providers/legora  # a connector
   - backend/app/integrations/providers/workramp  # a connector
   - backend/app/services/inventory/connectors  # the inventory sources, one module per platform (#5251)
   - backend/app/services/vault

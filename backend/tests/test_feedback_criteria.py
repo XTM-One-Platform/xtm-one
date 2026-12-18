@@ -129,9 +129,7 @@ def test_valid_scores_of_every_type_are_accepted():
     accuracy = _criterion("scale", lo=1, hi=5)
     latency = _criterion("numeric", lo=0, hi=10, name="Latency")
 
-    validated = fc.validate_scores(
-        [tone, accuracy, latency], [(tone.id, "warm"), (accuracy.id, 4), (latency.id, 2.5)]
-    )
+    validated = fc.validate_scores([tone, accuracy, latency], [(tone.id, "warm"), (accuracy.id, 4), (latency.id, 2.5)])
 
     assert validated == [
         fc.ValidatedScore(tone.id, None, "warm"),

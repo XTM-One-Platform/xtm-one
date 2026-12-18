@@ -348,7 +348,7 @@ def start_shown_note(terms: list[str]) -> str | None:
 
 _START_INSTRUCTION = (
     "The attached image is the picture a video shot starts from. Which of these terms does it already show: {terms}? "
-    "Report only what you see. Answer with one JSON object only: {{\"shown\": [\"...\"]}}, each term copied exactly."
+    'Report only what you see. Answer with one JSON object only: {{"shown": ["..."]}}, each term copied exactly.'
 )
 
 
@@ -361,7 +361,9 @@ def parse_start_shown(content: str, terms: list[str]) -> list[str] | None:
     return [term for term in terms if term.lower() in said]
 
 
-async def read_start_picture(user_id: object, picture: tuple[bytes, str], negative_prompt: str | None) -> list[str] | None:
+async def read_start_picture(
+    user_id: object, picture: tuple[bytes, str], negative_prompt: str | None
+) -> list[str] | None:
     """The negative prompt's terms *picture* (a shot's start picture) already shows, read by the person's chat model
     before the shot is paid for; ``[]`` for none, ``None`` when it could not be read (logged)."""
     from app.core.database import async_session
@@ -394,7 +396,11 @@ async def read_start_picture(user_id: object, picture: tuple[bytes, str], negati
 
 
 async def start_shown(
-    user_id: object, params: dict, negative_prompt: str | None, start_file_id: str | None, picture: tuple[bytes, str] | None
+    user_id: object,
+    params: dict,
+    negative_prompt: str | None,
+    start_file_id: str | None,
+    picture: tuple[bytes, str] | None,
 ) -> list[str]:
     """The negative terms a shot's start picture already shows: as kept for this picture and negative prompt
     (:func:`kept_start_shown`), else read now from *picture* and kept; ``[]`` when there is none to read."""
@@ -542,7 +548,11 @@ def parse_subjects(content: str) -> list[Subject] | None:
     data = _json_of(content)
     if not isinstance(data, dict) or not isinstance(data.get("subjects"), list):
         return None
-    subjects = [Subject.from_dict(item) for item in data["subjects"] if isinstance(item, dict) and str(item.get("name") or "").strip()]
+    subjects = [
+        Subject.from_dict(item)
+        for item in data["subjects"]
+        if isinstance(item, dict) and str(item.get("name") or "").strip()
+    ]
     return grouped(list({s.name.lower(): s for s in subjects}.values()))[:MAX_SUBJECTS]
 
 
@@ -607,7 +617,9 @@ def _keep_out_of(item: Any) -> bool:
     return isinstance(item, dict) and item.get("keep_out") is True
 
 
-def drifted(subjects: list[Subject], excluded: list[str], answer: Any, *, start_shown: list[str] | None = None) -> list[Finding]:
+def drifted(
+    subjects: list[Subject], excluded: list[str], answer: Any, *, start_shown: list[str] | None = None
+) -> list[Finding]:
     """The findings of a model's observation of the frames (:data:`_FRAMES_INSTRUCTION`), decided here.
 
     A subject that shows in no frame is missing; one that shows as another
@@ -660,7 +672,9 @@ def drifted(subjects: list[Subject], excluded: list[str], answer: Any, *, start_
         # of the screen insert likewise: when every entry says so.
         both = known.screens + tuple(s for s in screens if s not in known.screens) if known.screens and screens else ()
         worse = MAJOR if MAJOR in (known.severity, severity) else MINOR
-        findings[key] = Finding(known.subject, frame, known.what, worse, both, known.excluded, known.keep_out and keep_out)
+        findings[key] = Finding(
+            known.subject, frame, known.what, worse, both, known.excluded, known.keep_out and keep_out
+        )
 
     def observation(item: Any, text_key: str) -> tuple[str, str] | None:
         """``(what was seen, its severity)`` of an anomaly or an excluded term, written either way."""
@@ -693,7 +707,11 @@ def drifted(subjects: list[Subject], excluded: list[str], answer: Any, *, start_
                 add(subject.name, frame, f"{subject.name} shows as {seen_as}, not {subject.kind}")
             if subject.several:
                 if _flag(item.get("identical")) is True:
-                    add(subject.name, frame, f"{subject.name}: two or more look identical, where each is a different one")
+                    add(
+                        subject.name,
+                        frame,
+                        f"{subject.name}: two or more look identical, where each is a different one",
+                    )
                 count = item.get("count")
                 if isinstance(count, int | float) and not isinstance(count, bool):
                     counted.setdefault(subject.name.lower(), []).append(int(count))
@@ -845,11 +863,17 @@ async def observe(
 
     names = list(frames)
     listed = ", ".join(_listed_subject(s) for s in subjects) or "none (report no subject)"
-    banned = f" The shot must not show any of: {', '.join(excluded)} - list in excluded_seen those an image shows." if excluded else ""
+    banned = (
+        f" The shot must not show any of: {', '.join(excluded)} - list in excluded_seen those an image shows."
+        if excluded
+        else ""
+    )
     opened_on = [t for t in start_shown or [] if t.lower() in {e.lower() for e in excluded}]
     if opened_on:
         banned += _START_SHOWN_INSTRUCTION.format(terms=", ".join(opened_on))
-    files = [FileRef.from_bytes(data, f"{name}.{mime.rsplit('/', 1)[-1]}", mime) for name, (data, mime) in frames.items()]
+    files = [
+        FileRef.from_bytes(data, f"{name}.{mime.rsplit('/', 1)[-1]}", mime) for name, (data, mime) in frames.items()
+    ]
     located = locate and bool(excluded)
     fenced = keep_out is not None and bool(excluded)
     several = any(s.several for s in subjects)
@@ -908,7 +932,11 @@ async def prompt_camera(user_id: object, *, prompt: str, negative_prompt: str | 
         return None
     digest = prompt_digest(prompt, negative_prompt)
     camera = kept_camera(params)
-    if _kept_subjects(params, digest) is not None and camera is not None and kept_camera_terms(params, digest) is not None:
+    if (
+        _kept_subjects(params, digest) is not None
+        and camera is not None
+        and kept_camera_terms(params, digest) is not None
+    ):
         return camera
     try:
         async with async_session() as db:
@@ -971,7 +999,9 @@ async def check(
         if subjects is None or camera is None or moves is None:
             subjects, camera, moves = await read_prompt(llm, model, prompt, excluded)
             if subjects is None:
-                return ContentCheck(False, note="The shot was not checked against its prompt: the reading came back unusable.")
+                return ContentCheck(
+                    False, note="The shot was not checked against its prompt: the reading came back unusable."
+                )
             keep_subjects(params, digest, subjects, camera, moves)
         # A camera move is not something a still frame shows: it is measured on the frames (``frame_qc``).
         moving = {term.lower() for term in moves}

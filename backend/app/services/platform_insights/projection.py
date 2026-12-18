@@ -92,7 +92,9 @@ def fit(method: str, values: list[float], *, horizon: int, last_n: int = DEFAULT
         intercept = mean_y - slope * mean_x
         fitted = [intercept + slope * index for index in range(count)]
         raw = [intercept + slope * (count - 1 + step) for step in range(1, horizon + 1)]
-        result = Fit({"slope_per_month": slope, "intercept": intercept}, fitted, [], _r2(values, fitted), _mape(values, fitted))
+        result = Fit(
+            {"slope_per_month": slope, "intercept": intercept}, fitted, [], _r2(values, fitted), _mape(values, fitted)
+        )
     elif method == "cagr":
         first, last = values[0], values[-1]
         if first <= 0 or last <= 0:
@@ -100,7 +102,13 @@ def fit(method: str, values: list[float], *, horizon: int, last_n: int = DEFAULT
         growth = (last / first) ** (1 / (count - 1)) - 1
         fitted = [first * (1 + growth) ** index for index in range(count)]
         raw = [last * (1 + growth) ** step for step in range(1, horizon + 1)]
-        result = Fit({"monthly_growth": growth, "annual_growth": (1 + growth) ** 12 - 1}, fitted, [], _r2(values, fitted), _mape(values, fitted))
+        result = Fit(
+            {"monthly_growth": growth, "annual_growth": (1 + growth) ** 12 - 1},
+            fitted,
+            [],
+            _r2(values, fitted),
+            _mape(values, fitted),
+        )
     else:
         window = values[-max(1, last_n) :]
         average = sum(window) / len(window)

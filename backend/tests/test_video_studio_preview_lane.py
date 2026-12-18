@@ -88,13 +88,19 @@ def test_a_render_goes_to_the_lane_of_its_kind():
     assert jobs.adapter_of("render", SimpleNamespace(scene_id=None, quality="ultra")) == jobs.RENDER_ADAPTER
     assert jobs.adapter_of("take", SimpleNamespace(scene_id="intro")) == jobs.TAKE_ADAPTER
     # The recordings are the render queue's third lane.
-    assert jobs.LANES == {jobs.RENDER_ADAPTER: "render", jobs.PREVIEW_ADAPTER: "preview", jobs.TAKE_ADAPTER: "recording"}
+    assert jobs.LANES == {
+        jobs.RENDER_ADAPTER: "render",
+        jobs.PREVIEW_ADAPTER: "preview",
+        jobs.TAKE_ADAPTER: "recording",
+    }
 
 
 def test_a_queued_job_says_its_lane():
     preview = jobs.QueuePlace(running=2, ahead=3, per_worker=2, lane="preview")
     assert preview.as_dict() == {"position": 4, "ahead": 3, "running": 2, "per_worker": 2, "lane": "preview"}
-    state = jobs.JobState(kind="render", id="r", status=jobs.STATE_QUEUED, percent=0, stage="Queued", last_progress_at=None, queue=preview)
+    state = jobs.JobState(
+        kind="render", id="r", status=jobs.STATE_QUEUED, percent=0, stage="Queued", last_progress_at=None, queue=preview
+    )
     assert jobs.describe(state) == (
         "waiting for a worker: 2 scene previews being made now, 3 queued ahead of it in the preview lane "
         "(a worker makes 2 at a time)"
@@ -128,7 +134,10 @@ def test_an_ultra_render_keeps_its_16_gib(monkeypatch):
     _container(monkeypatch, 24 * _GIB)
     assert render_process.memory_ceiling("ultra") == 16 * _GIB
     assert render_process.ceiling_of(SimpleNamespace(scene_id=None, quality="ultra")) == 16 * _GIB
-    assert render_process.ceiling_of(SimpleNamespace(scene_id="intro", quality="draft")) == render_process.preview_memory_ceiling()
+    assert (
+        render_process.ceiling_of(SimpleNamespace(scene_id="intro", quality="draft"))
+        == render_process.preview_memory_ceiling()
+    )
 
 
 def test_a_whole_render_never_takes_the_preview_reserve(monkeypatch):
@@ -467,13 +476,18 @@ async def test_the_preview_adapter_waits_for_its_pages_with_no_attempt_spent(lan
     execution.adapter_state, execution.payload = result.adapter_state, {**execution.payload, **result.payload_update}
     assert adapters.memory_waited(execution)[1] == since.isoformat()
     # A wait of another kind in between starts it again.
-    assert adapters.memory_waited(SimpleNamespace(payload=execution.payload, adapter_state=jobs.PREVIEW_WAITING_STATE))[0] == 0
+    assert (
+        adapters.memory_waited(SimpleNamespace(payload=execution.payload, adapter_state=jobs.PREVIEW_WAITING_STATE))[0]
+        == 0
+    )
     # Room again: it runs on its pages, its memory held while it runs and given back after, its answer saying it waited.
     del render_process._ATTEMPTS["other-preview"]
     execution.payload[adapters.MEMORY_WAIT_KEY] = (datetime.now(UTC) - timedelta(seconds=42)).isoformat()
     result = await adapters.VideoPreviewAdapter().execute(_ctx(), execution)
     assert result.kind == "completed" and lane.ran == ["p1"] and lane.admissions["p1"].pages == 2
-    assert lane.admissions["p1"].note.startswith("Drawn on its 2 pages on worker w:1, after waiting 42 s for its pages, as ")
+    assert lane.admissions["p1"].note.startswith(
+        "Drawn on its 2 pages on worker w:1, after waiting 42 s for its pages, as "
+    )
     assert "its 2 pages need " in lane.admissions["p1"].note
     assert lane.held_while_running == 16 * _GIB + render_process.preview_memory_ceiling()
     assert render_process._ADMITTED == {}

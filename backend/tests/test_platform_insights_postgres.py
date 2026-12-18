@@ -99,7 +99,10 @@ async def _platform():
                     GroupMember(group_id=sales.id, user_id=people["carol"].id),
                 ]
             )
-            agents = {key: Agent(name=f"Agent {key.upper()}", user_id=people[owner].id) for key, owner in (("a", "admin"), ("b", "alice"))}
+            agents = {
+                key: Agent(name=f"Agent {key.upper()}", user_id=people[owner].id)
+                for key, owner in (("a", "admin"), ("b", "alice"))
+            }
             session.add_all(agents.values())
             await session.flush()
             agents = {key: agent.id for key, agent in agents.items()}
@@ -232,7 +235,9 @@ async def test_analytics_totals_and_breakdowns_equal_the_dashboard_endpoints():
         assert by_user["unattributed"]["total_cost"] == pytest.approx(_expected_cost(None))
 
         by_group = await _call(admin, "query_platform_analytics", metric="cost", group_by="group", period="90d")
-        groups_view = await traces_api.analytics_cost_by_group(filters=filters, user=admin, db=session, trace_store=store)
+        groups_view = await traces_api.analytics_cost_by_group(
+            filters=filters, user=admin, db=session, trace_store=store
+        )
         assert {row["dimension"]: row["value"] for row in by_group["rows"]} == {
             item.group_name: pytest.approx(item.total_cost) for item in groups_view.items
         }
@@ -241,7 +246,9 @@ async def test_analytics_totals_and_breakdowns_equal_the_dashboard_endpoints():
         assert any("NOW" in caveat for caveat in by_group["caveats"])
 
         by_agent = await _call(admin, "query_platform_analytics", metric="cost", group_by="agent", period="90d")
-        agents_view = await traces_api.analytics_cost_by_agent(filters=filters, user=admin, db=session, trace_store=store)
+        agents_view = await traces_api.analytics_cost_by_agent(
+            filters=filters, user=admin, db=session, trace_store=store
+        )
         # The dashboard's agent table leaves the usage with no agent out; here it is a row, so the rows add up.
         assert {row["dimension_id"]: row["value"] for row in by_agent["rows"] if row["dimension_id"]} == {
             item.agent_id: pytest.approx(item.total_cost) for item in agents_view.items
@@ -252,13 +259,17 @@ async def test_analytics_totals_and_breakdowns_equal_the_dashboard_endpoints():
         ]
 
         by_model = await _call(admin, "query_platform_analytics", metric="traces", group_by="model", period="90d")
-        models_view = await traces_api.analytics_cost_by_model(filters=filters, user=admin, db=session, trace_store=store)
+        models_view = await traces_api.analytics_cost_by_model(
+            filters=filters, user=admin, db=session, trace_store=store
+        )
         assert {row["dimension"]: row["value"] for row in by_model["rows"]} == {
             item.model: item.trace_count for item in models_view.items
         }
 
         by_day = await _call(admin, "query_platform_analytics", metric="cost", group_by="day", period="90d")
-        over_time = await traces_api.analytics_cost_over_time(filters=filters, user=admin, db=session, trace_store=store)
+        over_time = await traces_api.analytics_cost_over_time(
+            filters=filters, user=admin, db=session, trace_store=store
+        )
         per_day: dict[str, float] = defaultdict(float)
         for point in over_time.series:
             per_day[point.date] += point.cost
@@ -387,7 +398,10 @@ async def test_objects_are_counted_per_week_and_filtered_by_group():
         assert all(row["dimension"] == "presentation" for row in weekly["rows"])
 
         success = await _call(
-            people["admin"], "query_platform_objects", object_types=["presentation"], group_id=["Customer Success"],
+            people["admin"],
+            "query_platform_objects",
+            object_types=["presentation"],
+            group_id=["Customer Success"],
             count_only=True,
         )
         assert success["counts_by_type"] == {"presentation": sum(1 for o, _ in DECKS if o in {"alice", "bob"})}
@@ -889,9 +903,7 @@ async def test_an_audit_log_read_is_audited_once_per_window(monkeypatch):
         await _call(admin, "query_audit_log", action=["delete"])
         await _call(admin, "query_audit_log", action=["create"])
         async with sessions() as session:
-            reads = await session.scalar(
-                select(func.count(AuditLog.id)).where(AuditLog.action == "inspect_audit_log")
-            )
+            reads = await session.scalar(select(func.count(AuditLog.id)).where(AuditLog.action == "inspect_audit_log"))
         assert reads == 2
         too_many = await _call(admin, "query_audit_log", limit=1000)
         assert len(too_many["entries"]) <= 200

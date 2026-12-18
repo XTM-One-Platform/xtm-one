@@ -76,6 +76,10 @@ THEME_COOKIE = "lab_theme"
 UNSTUBBED: set[str] = set()
 
 LAB_USER = {"id": USER_ID, "email": "lab@filigran.io", "name": "Lab User", "title": None}
+#: What auth-service-router.ts ``isLoggedIn`` adds to the user: the session left (a duration, which
+#: auth-provider.tsx adds to the answer time, so a missing one throws ``RangeError: Invalid time value`` and no page
+#: renders) and whether the session renews through XTM One (a password sign-in here, so no renewal redirect).
+LAB_SESSION = {"sessionExpiresInMs": 8 * 60 * 60 * 1000, "renewsThroughXtmOne": False}
 TENANT = {"id": TENANT_ID, "name": "Lab"}
 
 
@@ -84,7 +88,7 @@ def procedure_answer(path: str, theme: str) -> object:
     answers = {
         # auth-service-router.ts: initialized, Enterprise Edition (use-enterprise-edition.ts), no XTM sign-in.
         "authStatus": {"initialized": True, "featureFlags": [], "edition": "ee", "xtmSignIn": False},
-        "isLoggedIn": LAB_USER,
+        "isLoggedIn": {**LAB_USER, **LAB_SESSION},
         "getMe": LAB_USER,
         "users.getUserTheme": theme,
         "users.getUserLocale": "en",

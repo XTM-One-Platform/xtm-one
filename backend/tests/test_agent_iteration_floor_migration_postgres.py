@@ -25,10 +25,7 @@ from tests.scratch_database import scratch_database
 pytestmark = pytest.mark.integration
 
 _REVISION = (
-    Path(__file__).resolve().parents[1]
-    / "alembic"
-    / "versions"
-    / "i5940iter01_raise_agent_iteration_budgets.py"
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "i5940iter01_raise_agent_iteration_budgets.py"
 )
 _TABLES = [User.__table__, Agent.__table__, GeneralAssistantConfig.__table__]
 
@@ -83,9 +80,7 @@ async def _insert_settings(engine: AsyncEngine, max_iterations: int) -> uuid.UUI
     return row_id
 
 
-async def _insert_agent(
-    engine: AsyncEngine, max_iterations: int | None, *, is_builtin: bool = False
-) -> uuid.UUID:
+async def _insert_agent(engine: AsyncEngine, max_iterations: int | None, *, is_builtin: bool = False) -> uuid.UUID:
     agent_id = uuid.uuid4()
     async with engine.begin() as conn:
         await conn.execute(
@@ -118,9 +113,7 @@ async def test_the_default_moves_to_300_and_every_configured_cap_to_at_least_100
         engine = db.engine
         # The column as an install created before the revision has it.
         async with engine.begin() as conn:
-            await conn.execute(
-                text("ALTER TABLE general_assistant_config ALTER COLUMN max_iterations SET DEFAULT 25")
-            )
+            await conn.execute(text("ALTER TABLE general_assistant_config ALTER COLUMN max_iterations SET DEFAULT 25"))
         settings_rows = {
             "old-default": await _insert_settings(engine, 25),
             "below-floor": await _insert_settings(engine, 40),

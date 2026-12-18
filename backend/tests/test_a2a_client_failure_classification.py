@@ -81,16 +81,12 @@ class TestHttpStatus:
         # ...and names the REQUEST, not the card. Reported as
         # ``card_malformed``, a request-shaping bug sends operators to
         # re-check a card URL that is fine.
-        assert (
-            failures.classify_http_status(400).reason == "request_rejected_by_partner"
-        )
+        assert failures.classify_http_status(400).reason == "request_rejected_by_partner"
         assert failures.classify_http_status(422).reason == "request_rejected_by_partner"
 
 
 class TestExceptions:
-    @pytest.mark.parametrize(
-        "exc", [TimeoutError("x"), ConnectionError("x"), OSError("x")]
-    )
+    @pytest.mark.parametrize("exc", [TimeoutError("x"), ConnectionError("x"), OSError("x")])
     def test_transport_failures_are_transient(self, exc):
         assert failures.classify_exception(exc).is_transient
 
@@ -103,9 +99,7 @@ class TestExceptions:
             "transport_unverified",
             "card_unfetchable",
         ):
-            c = failures.classify_exception(
-                DestinationRefusedError("nope", reason=reason)
-            )
+            c = failures.classify_exception(DestinationRefusedError("nope", reason=reason))
             assert c.is_durable
             assert c.reason == reason
 

@@ -73,10 +73,7 @@ def _parse(raw: str | None) -> datetime | None:
 def _backfill_open_stop(conn) -> None:
     """Carry a platform stop open at upgrade time over to the new columns."""
     last_resume = conn.execute(
-        sa.text(
-            "SELECT max(created_at) FROM audit_logs "
-            "WHERE action = 'panic_resume' AND entity_type = 'platform'"
-        )
+        sa.text("SELECT max(created_at) FROM audit_logs WHERE action = 'panic_resume' AND entity_type = 'platform'")
     ).scalar()
     query = (
         "SELECT created_at, details->>'stopped_at' AS stopped_at, "
@@ -119,9 +116,7 @@ def upgrade() -> None:
     set_lock_timeout(conn)
     # 4. Guarded DDL.
     for column in missing:
-        op.execute(
-            f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {_COLUMNS[column]}"
-        )
+        op.execute(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS {column} {_COLUMNS[column]}")
     _backfill_open_stop(conn)
 
 

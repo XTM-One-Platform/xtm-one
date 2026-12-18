@@ -60,9 +60,7 @@ _COMMON_RELATIONSHIPS = (
 )
 
 
-def register(
-    api: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register Threat Landscape tools and return their definitions."""
 
     async def search_gti_threats(
@@ -75,10 +73,7 @@ def register(
         """Search the Google TI Threat Landscape (actors, malware, campaigns, reports, ...)."""
         collection_type = (collection_type or "").strip().lower()
         if collection_type and collection_type not in COLLECTION_TYPES:
-            return (
-                "Error: collection_type must be one of "
-                f"{', '.join(COLLECTION_TYPES)} (or empty for all types)."
-            )
+            return f"Error: collection_type must be one of {', '.join(COLLECTION_TYPES)} (or empty for all types)."
         filters = (query or "").strip()
         if collection_type:
             type_clause = f"collection_type:{collection_type}"
@@ -148,11 +143,7 @@ def register(
         if attrs.get("alt_names_details"):
             alt = attrs.get("alt_names_details")
             if isinstance(alt, list):
-                names = ", ".join(
-                    trunc(a.get("value"), 60)
-                    for a in alt[:8]
-                    if isinstance(a, dict) and a.get("value")
-                )
+                names = ", ".join(trunc(a.get("value"), 60) for a in alt[:8] if isinstance(a, dict) and a.get("value"))
                 if names:
                     lines.append(f"Aliases: {names}")
         if attrs.get("description"):
@@ -187,9 +178,7 @@ def register(
                     lines.append(f"{label}: {', '.join(rendered)}")
         counters = attrs.get("counters")
         if isinstance(counters, dict):
-            counts = ", ".join(
-                f"{as_int(v)} {k}" for k, v in counters.items() if isinstance(v, int) and v
-            )
+            counts = ", ".join(f"{as_int(v)} {k}" for k, v in counters.items() if isinstance(v, int) and v)
             if counts:
                 lines.append(f"Contents: {trunc(counts, 300)}")
         created = ts(attrs.get("creation_date"))
@@ -198,10 +187,7 @@ def register(
         modified = ts(attrs.get("last_modification_date"))
         if modified:
             lines.append(f"Last modified: {modified} UTC")
-        lines.append(
-            "Pivot with get_gti_threat_related_objects / search_gti_threat_iocs "
-            "/ get_gti_threat_mitre_tree."
-        )
+        lines.append("Pivot with get_gti_threat_related_objects / search_gti_threat_iocs / get_gti_threat_mitre_tree.")
         files = "Files: export_gti_collection_iocs(collection_id, format) stores its IoCs"
         if attrs.get("collection_type") == "report":
             files += "; download_gti_report(report_id) stores the report PDF"
@@ -212,13 +198,7 @@ def register(
     def _format_related(obj: dict[str, Any]) -> str:
         obj_type = trunc(obj.get("type"), 40) or "?"
         attrs = attributes_of(obj)
-        label = (
-            attrs.get("name")
-            or attrs.get("meaningful_name")
-            or attrs.get("url")
-            or attrs.get("host_name")
-            or ""
-        )
+        label = attrs.get("name") or attrs.get("meaningful_name") or attrs.get("url") or attrs.get("host_name") or ""
         stats = attrs.get("last_analysis_stats")
         verdict = ""
         if isinstance(stats, dict):
@@ -242,10 +222,7 @@ def register(
         params: dict[str, Any] = {"limit": clamp(limit)}
         if cursor.strip():
             params["cursor"] = cursor.strip()
-        url = (
-            f"{api}/collections/{quote(threat_id, safe='')}/"
-            f"{quote(relationship, safe='')}"
-        )
+        url = f"{api}/collections/{quote(threat_id, safe='')}/{quote(relationship, safe='')}"
         async with client() as c:
             resp, err = await safe_request(
                 c,
@@ -262,14 +239,8 @@ def register(
         items = data_of(payload)
         items = items if isinstance(items, list) else []
         if not items:
-            return (
-                f"No {trunc(relationship, 60)} found for threat "
-                f"'{trunc(threat_id, 80)}'."
-            )
-        lines = [
-            f"{trunc(relationship, 60)} of threat {trunc(threat_id, 80)} "
-            f"({len(items)} shown):"
-        ]
+            return f"No {trunc(relationship, 60)} found for threat '{trunc(threat_id, 80)}'."
+        lines = [f"{trunc(relationship, 60)} of threat {trunc(threat_id, 80)} ({len(items)} shown):"]
         lines.extend(_format_related(o) for o in items if isinstance(o, dict))
         return "\n".join(lines) + format_pagination_hint(cursor_of(payload), "cursor")
 
@@ -310,10 +281,7 @@ def register(
         items = data_of(payload)
         items = items if isinstance(items, list) else []
         if not items:
-            return (
-                f"No IoCs in threat '{trunc(threat_id, 80)}' match "
-                f"'{trunc(params['query'], 100)}'."
-            )
+            return f"No IoCs in threat '{trunc(threat_id, 80)}' match '{trunc(params['query'], 100)}'."
         total = None
         meta = payload.get("meta") if isinstance(payload, dict) else None
         if isinstance(meta, dict) and meta.get("total_hits") is not None:
@@ -339,10 +307,7 @@ def register(
         mitre_namespace = (mitre_namespace or "").strip().lower()
         if mitre_namespace:
             if mitre_namespace not in _MITRE_NAMESPACES:
-                return (
-                    "Error: mitre_namespace must be one of "
-                    f"{', '.join(sorted(_MITRE_NAMESPACES))}."
-                )
+                return f"Error: mitre_namespace must be one of {', '.join(sorted(_MITRE_NAMESPACES))}."
             filters.append(f"mitre_namespace:{mitre_namespace}")
         ttp_source = (ttp_source or "").strip().lower()
         if ttp_source:
@@ -375,9 +340,7 @@ def register(
         for tactic in tactics[:14]:
             if not isinstance(tactic, dict):
                 continue
-            lines.append(
-                f"  {trunc(tactic.get('id'), 20)} {trunc(tactic.get('name'), 80)}"
-            )
+            lines.append(f"  {trunc(tactic.get('id'), 20)} {trunc(tactic.get('name'), 80)}")
             techniques = tactic.get("techniques")
             if isinstance(techniques, list):
                 for technique in techniques[:10]:
@@ -387,10 +350,7 @@ def register(
                     src = ""
                     if isinstance(sources, list) and sources:
                         src = f" ({', '.join(trunc(s, 20) for s in sources[:2])})"
-                    lines.append(
-                        f"    {trunc(technique.get('id'), 20)} "
-                        f"{trunc(technique.get('name'), 90)}{src}"
-                    )
+                    lines.append(f"    {trunc(technique.get('id'), 20)} {trunc(technique.get('name'), 90)}{src}")
                 if len(techniques) > 10:
                     lines.append(f"    (+{len(techniques) - 10} more techniques)")
         return "\n".join(lines)
@@ -473,10 +433,7 @@ def register(
                     },
                     "order": {
                         "type": "string",
-                        "description": (
-                            "Sort order, e.g. relevance-, name+, creation_date-, "
-                            "last_modification_date-"
-                        ),
+                        "description": ("Sort order, e.g. relevance-, name+, creation_date-, last_modification_date-"),
                     },
                     "limit": {
                         "type": "integer",

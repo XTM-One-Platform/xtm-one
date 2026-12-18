@@ -33,15 +33,29 @@ FILTERS = {
     "filters": [{"id": "f1", "key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}],
     "filterGroups": [],
 }
-NO_IDS = {"mode": "and", "filters": [{"key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}], "filterGroups": []}
+NO_IDS = {
+    "mode": "and",
+    "filters": [{"key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}],
+    "filterGroups": [],
+}
 EMPTY = {"mode": "and", "filters": [], "filterGroups": []}
 
 
 def _cti(widget_type: str, perspective: str = "entities", selections: int = 1, **parameters) -> dict:
-    selection = {"label": "Reports", "attribute": "created-by.internal_id", "date_attribute": "created_at", "filters": FILTERS}
+    selection = {
+        "label": "Reports",
+        "attribute": "created-by.internal_id",
+        "date_attribute": "created_at",
+        "filters": FILTERS,
+    }
     return check_native(
         "opencti",
-        {"type": widget_type, "perspective": perspective, "dataSelection": [selection] * selections, "parameters": parameters},
+        {
+            "type": widget_type,
+            "perspective": perspective,
+            "dataSelection": [selection] * selections,
+            "parameters": parameters,
+        },
     ).native
 
 
@@ -117,7 +131,10 @@ def test_an_opencti_widget_does_not_send_the_filters_left_blank():
                 "key": ["regardingOf"],
                 "values": [
                     {"key": "relationship_type", "values": ["targets"]},
-                    {"key": "dynamic", "values": [{"mode": "and", "filters": [{"key": ["name"], "values": []}], "filterGroups": []}]},
+                    {
+                        "key": "dynamic",
+                        "values": [{"mode": "and", "filters": [{"key": ["name"], "values": []}], "filterGroups": []}],
+                    },
                 ],
                 "operator": "eq",
                 "mode": "or",
@@ -144,7 +161,9 @@ def test_an_opencti_widget_does_not_send_the_filters_left_blank():
                 "mode": "or",
             },
         ],
-        "filterGroups": [{"mode": "or", "filters": [{"key": ["name"], "values": ["Emotet"], "operator": "eq"}], "filterGroups": []}],
+        "filterGroups": [
+            {"mode": "or", "filters": [{"key": ["name"], "values": ["Emotet"], "operator": "eq"}], "filterGroups": []}
+        ],
     }
 
 
@@ -191,7 +210,9 @@ def test_an_opencti_radar_polar_area_and_word_cloud_read_a_donut_s_distribution(
     for widget_type in ("radar", "polar-area", "wordcloud"):
         assert live_opencti.build_query(_cti(widget_type), "distribution", range_days=30, now=NOW) == donut
     heatmap = live_opencti.build_query(_cti("heatmap", selections=2, interval="week"), "series", range_days=30, now=NOW)
-    assert heatmap == live_opencti.build_query(_cti("line", selections=2, interval="week"), "series", range_days=30, now=NOW)
+    assert heatmap == live_opencti.build_query(
+        _cti("line", selections=2, interval="week"), "series", range_days=30, now=NOW
+    )
 
 
 def test_an_opencti_bookmark_widget_lists_the_reader_s_bookmarks():
@@ -202,7 +223,20 @@ def test_an_opencti_bookmark_widget_lists_the_reader_s_bookmarks():
     assert variables == {"first": 5, "orderBy": "modified", "orderMode": "desc", "filters": NO_IDS}
     native["dataSelection"][0].update(sort_by="x_opencti_score", sort_mode="desc")
     assert live_opencti.build_query(native, "rows", range_days=None, now=NOW)[1]["orderBy"] == "created_at"
-    answer = {"edges": [{"node": {"id": "m1", "entity_type": "Malware", "created_at": "2026-01-01T00:00:00Z", "modified": "2026-10-20T08:00:00Z", "representative": {"main": "Emotet"}}}], "pageInfo": {"globalCount": 3}}
+    answer = {
+        "edges": [
+            {
+                "node": {
+                    "id": "m1",
+                    "entity_type": "Malware",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "modified": "2026-10-20T08:00:00Z",
+                    "representative": {"main": "Emotet"},
+                }
+            }
+        ],
+        "pageInfo": {"globalCount": 3},
+    }
     rows = live_opencti._rows("https://cti.example", native, answer)
     assert rows == {
         "columns": [
@@ -226,16 +260,25 @@ def test_an_opencti_bookmark_widget_lists_the_reader_s_bookmarks():
 
 def test_an_opencti_list_names_the_status_and_the_types_as_opencti_does():
     # ItemStatus: the status' template, else "Disabled" when the type has no workflow, else "Unknown".
-    assert live_opencti._cell({"status": {"template": {"name": "Analyzed", "color": "#4caf50"}}}, "x_opencti_workflow_id") == {
+    assert live_opencti._cell(
+        {"status": {"template": {"name": "Analyzed", "color": "#4caf50"}}}, "x_opencti_workflow_id"
+    ) == {
         "label": "Analyzed",
         "color": "#4caf50",
     }
-    assert live_opencti._cell({"status": None, "workflowEnabled": False}, "x_opencti_workflow_id") == {"label": "Disabled"}
+    assert live_opencti._cell({"status": None, "workflowEnabled": False}, "x_opencti_workflow_id") == {
+        "label": "Disabled"
+    }
     assert live_opencti._cell({}, "x_opencti_workflow_id") == {"label": "Disabled"}
-    assert live_opencti._cell({"status": None, "workflowEnabled": True}, "x_opencti_workflow_id") == {"label": "Unknown"}
+    assert live_opencti._cell({"status": None, "workflowEnabled": True}, "x_opencti_workflow_id") == {
+        "label": "Unknown"
+    }
     assert "workflowEnabled" in live_opencti._ENTITY_NODE
     # ItemEntityType: a relationship by its name (relationship_<type>), first letter up and no icon; an entity type by its own.
-    assert live_opencti._cell({"entity_type": "targets"}, "entity_type") == {"label": "Targets", "color": live_opencti.entity_color("targets")}
+    assert live_opencti._cell({"entity_type": "targets"}, "entity_type") == {
+        "label": "Targets",
+        "color": live_opencti.entity_color("targets"),
+    }
     assert live_opencti._cell({"entity_type": "stix-sighting-relationship"}, "entity_type")["label"] == "Sighted in/at"
     assert live_opencti._cell({"entity_type": "Threat-Actor-Individual"}, "entity_type") == {
         "label": "Threat Actor Individual",
@@ -248,7 +291,9 @@ def test_an_opencti_chart_by_entity_type_names_the_types():
     # useDistributionGraphData: grouped by entity_type, a slice is the type's name, not its key.
     native = _cti("donut")
     native["dataSelection"][0]["attribute"] = "entity_type"
-    items = live_opencti._distribution_items(native, [{"label": "Threat-Actor-Individual", "value": 3}, {"label": "IPv4-Addr", "value": 1}], "")
+    items = live_opencti._distribution_items(
+        native, [{"label": "Threat-Actor-Individual", "value": 3}, {"label": "IPv4-Addr", "value": 1}], ""
+    )
     assert [label for label, _value, _extras in items] == ["Threat Actor Individual", "IPv4 address"]
 
 
@@ -271,7 +316,9 @@ def test_an_opencti_audit_widget_is_not_queried():
 def test_opencti_answers_become_the_closed_shapes():
     native = _cti("donut")
     # ``total`` now, ``count`` a day ago: the difference is ``total - count`` over the last 24 hours.
-    assert live_opencti.normalize(native, "number", {"data": {"stixCoreObjectsNumber": {"total": 42, "count": 39}}}) == {
+    assert live_opencti.normalize(
+        native, "number", {"data": {"stixCoreObjectsNumber": {"total": 42, "count": 39}}}
+    ) == {
         "value": 42.0,
         "change": 3.0,
         "previous": 39.0,
@@ -319,14 +366,28 @@ def test_an_opencti_graphql_error_is_a_fixed_code(errors, code):
 def test_an_opencti_list_links_each_row_by_quoted_id():
     value = {
         "pageInfo": {"globalCount": 120},
-        "edges": [{"node": {"id": "a/b?c", "entity_type": "Report", "created_at": "2026-10-01T10:00:00Z", "representative": {"main": "Q3"}}}],
+        "edges": [
+            {
+                "node": {
+                    "id": "a/b?c",
+                    "entity_type": "Report",
+                    "created_at": "2026-10-01T10:00:00Z",
+                    "representative": {"main": "Q3"},
+                }
+            }
+        ],
     }
     native = _cti("list")
     native["dataSelection"][0]["columns"] = [{"attribute": "name"}, {"attribute": "created_at", "label": "Seen"}]
     assert live_opencti._rows("https://cti.example", native, value) == {
         "columns": [{"key": "name", "label": "Name"}, {"key": "created_at", "label": "Seen", "kind": "date"}],
         "rows": [
-            {"name": "Q3", "created_at": "2026-10-01T10:00:00Z", "_url": "https://cti.example/dashboard/id/a%2Fb%3Fc", "_entityType": "Report"}
+            {
+                "name": "Q3",
+                "created_at": "2026-10-01T10:00:00Z",
+                "_url": "https://cti.example/dashboard/id/a%2Fb%3Fc",
+                "_entityType": "Report",
+            }
         ],
         "total": 120,
     }
@@ -349,7 +410,11 @@ async def test_an_opencti_map_is_read_as_regions_by_alpha_2_code_and_points_wher
     _use_transport(monkeypatch, record)
     native = check_native(
         "opencti",
-        {"type": "map", "perspective": "relationships", "dataSelection": [{"attribute": "internal_id", "number": 400, "isTo": True}]},
+        {
+            "type": "map",
+            "perspective": "relationships",
+            "dataSelection": [{"attribute": "internal_id", "number": 400, "isTo": True}],
+        },
     ).native
     request = LiveRequest(source="opencti", integration_id=INTEGRATION, native=native, shape="geo")
     # As ``LocationMiniMapTargets``: countries as regions ranked by level, cities as points (a country is not one).
@@ -362,7 +427,11 @@ async def test_an_opencti_map_is_read_as_regions_by_alpha_2_code_and_points_wher
     (sent,) = seen
     body = json.loads(sent.content)
     assert "XtmOneWidgetMap" in body["query"]
-    assert {k: body["variables"][k] for k in ("field", "limit", "isTo")} == {"field": "internal_id", "limit": 300, "isTo": True}
+    assert {k: body["variables"][k] for k in ("field", "limit", "isTo")} == {
+        "field": "internal_id",
+        "limit": 300,
+        "isTo": True,
+    }
 
 
 async def test_an_opencti_relationship_list_carries_each_relationships_ends(monkeypatch):
@@ -379,14 +448,19 @@ async def test_an_opencti_relationship_list_carries_each_relationships_ends(monk
     }  # fmt: skip
     seen, record = _recording(lambda _r: httpx.Response(200, json=answer))
     _use_transport(monkeypatch, record)
-    request = LiveRequest(source="opencti", integration_id=INTEGRATION, native=_cti("list", "relationships"), shape="rows")
+    request = LiveRequest(
+        source="opencti", integration_id=INTEGRATION, native=_cti("list", "relationships"), shape="rows"
+    )
     data = await live_opencti.fetch(_client(), request)
     assert [c["key"] for c in data["columns"]] == [
         "entity_type", "from_entity_type", "from_relationship_type", "to_entity_type", "to_relationship_type", "created",
         "created_at", "createdBy", "objectMarking",
     ]  # fmt: skip
     row = data["rows"][0]
-    assert {k: row[k] for k in ("from_relationship_type", "to_relationship_type")} == {"from_relationship_type": "APT28", "to_relationship_type": "Restricted"}
+    assert {k: row[k] for k in ("from_relationship_type", "to_relationship_type")} == {
+        "from_relationship_type": "APT28",
+        "to_relationship_type": "Restricted",
+    }
     assert row["from_entity_type"] == {"label": "Intrusion Set", "color": "#FF9800", "icon": "gem"}
     # The row opens its source, and leads with its type's icon.
     assert (row["_url"], row["_icon"]) == ("https://cti.example/dashboard/id/a", "spline")
@@ -414,11 +488,28 @@ def _aev(widget_type: str, config: dict) -> dict:
     return check_native("openaev", {"widget_type": widget_type, "widget_config": config}).native
 
 
-SERIES = [{"name": "Injects", "filter": {"mode": "and", "filters": [{"key": "base_entity", "operator": "eq", "values": ["inject"], "mode": "or"}]}}]
+SERIES = [
+    {
+        "name": "Injects",
+        "filter": {
+            "mode": "and",
+            "filters": [{"key": "base_entity", "operator": "eq", "values": ["inject"], "mode": "or"}],
+        },
+    }
+]
 
 
 def test_an_openaev_widget_posts_its_configuration_to_the_matching_ad_hoc_endpoint():
-    native = _aev("number", {"widget_configuration_type": "flat", "series": SERIES, "time_range": "CUSTOM", "start": "2026-01-01", "end": "2026-02-01"})
+    native = _aev(
+        "number",
+        {
+            "widget_configuration_type": "flat",
+            "series": SERIES,
+            "time_range": "CUSTOM",
+            "start": "2026-01-01",
+            "end": "2026-02-01",
+        },
+    )
     path, body = live_openaev.build_request(native, range_days=30, tenant_id="t/1")
     assert path == "/api/tenants/t%2F1/dashboards/adhoc/count"
     assert body == {
@@ -433,11 +524,17 @@ def test_an_openaev_widget_posts_its_configuration_to_the_matching_ad_hoc_endpoi
     assert live_openaev.build_request(list_native, range_days=None)[0] == "/api/dashboards/adhoc/entities"
     # OpenAEV's own ranges by key (TimeRangeUtils), a fixed period as its custom range.
     for key, named in (("1d", "LAST_DAY"), ("3m", "LAST_QUARTER"), ("6m", "LAST_SEMESTER"), ("1y", "LAST_YEAR")):
-        config = live_openaev.build_request(native, range_days=dashboard_live.RANGES[key], range_key=key)[1]["widget_config"]
+        config = live_openaev.build_request(native, range_days=dashboard_live.RANGES[key], range_key=key)[1][
+            "widget_config"
+        ]
         assert (config["time_range"], "start" in config) == (named, False)
     start, end = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 3, 31, tzinfo=UTC)
     config = live_openaev.build_request(native, range_days=89, range_start=start, range_end=end)[1]["widget_config"]
-    assert (config["time_range"], config["start"], config["end"]) == ("CUSTOM", "2026-01-01T00:00:00Z", "2026-03-31T00:00:00Z")
+    assert (config["time_range"], config["start"], config["end"]) == (
+        "CUSTOM",
+        "2026-01-01T00:00:00Z",
+        "2026-03-31T00:00:00Z",
+    )
 
 
 def test_the_page_ranges_the_api_takes_are_the_live_layer_s():
@@ -449,13 +546,25 @@ def test_the_page_ranges_the_api_takes_are_the_live_layer_s():
 
 
 def test_a_period_is_a_range_key_or_fixed_dates():
-    assert dashboard_live.fixed_period("2026-01-01/2026-03-31") == (datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 3, 31, tzinfo=UTC))
+    assert dashboard_live.fixed_period("2026-01-01/2026-03-31") == (
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 3, 31, tzinfo=UTC),
+    )
     assert dashboard_live.fixed_period("2026-01-01/") == (datetime(2026, 1, 1, tzinfo=UTC), None)
     for wrong in ("/", "2026-03-31/2026-01-01", "2026-02-30/", "last week", None, "7d"):
         assert dashboard_live.fixed_period(wrong) is None
-    assert dashboard_live.is_range("6m") and dashboard_live.is_range("/2026-03-31") and not dashboard_live.is_range("2w")
+    assert (
+        dashboard_live.is_range("6m") and dashboard_live.is_range("/2026-03-31") and not dashboard_live.is_range("2w")
+    )
     request = request_for(
-        {"source": "openaev", "integration_id": str(INTEGRATION), "native": {"widget_type": "number", "widget_config": {"widget_configuration_type": "flat", "series": SERIES}}},
+        {
+            "source": "openaev",
+            "integration_id": str(INTEGRATION),
+            "native": {
+                "widget_type": "number",
+                "widget_config": {"widget_configuration_type": "flat", "series": SERIES},
+            },
+        },
         "2026-01-01/2026-03-31",
     )
     assert (request.range_key, request.range_start, request.range_end, request.range_days) == (
@@ -467,7 +576,10 @@ def test_a_period_is_a_range_key_or_fixed_dates():
 
 def test_all_time_sets_the_widget_s_own_period_aside():
     assert dashboard_live.is_range("all") and not dashboard_live.is_range("ALL")
-    native = {"widget_type": "number", "widget_config": {"widget_configuration_type": "flat", "time_range": "LAST_MONTH", "series": SERIES}}
+    native = {
+        "widget_type": "number",
+        "widget_config": {"widget_configuration_type": "flat", "time_range": "LAST_MONTH", "series": SERIES},
+    }
     request = request_for({"source": "openaev", "integration_id": str(INTEGRATION), "native": native}, "all")
     assert (request.range_key, request.range_days, request.range_start, request.range_end) == ("all", None, None, None)
     # OpenAEV reads every date (its ALL_TIME); OpenCTI reads without a period.
@@ -478,7 +590,9 @@ def test_all_time_sets_the_widget_s_own_period_aside():
 
 def test_openaev_answers_become_the_closed_shapes():
     flat = _aev("number", {"widget_configuration_type": "flat", "series": SERIES})
-    assert live_openaev.normalize(flat, {"interval_count": 12, "previous_interval_count": 10, "difference_count": 2}) == {
+    assert live_openaev.normalize(
+        flat, {"interval_count": 12, "previous_interval_count": 10, "difference_count": 2}
+    ) == {
         "value": 12.0,
         "change": 2.0,
         "previous": 10.0,
@@ -492,8 +606,12 @@ def test_openaev_answers_become_the_closed_shapes():
     assert live_openaev.normalize(temporal, answer) == {
         "series": [{"name": "Injects", "points": [{"x": "2026-10-01", "y": 3.0, "key": "2026-10-01T00:00:00Z"}]}]
     }
-    structural = _aev("donut", {"widget_configuration_type": "structural-histogram", "series": SERIES, "field": "inject_status"})
-    answer = [{"label": "s", "data": [{"key": "SUCCESS", "label": "Success", "value": 7}, {"key": "ERROR", "value": 1}]}]
+    structural = _aev(
+        "donut", {"widget_configuration_type": "structural-histogram", "series": SERIES, "field": "inject_status"}
+    )
+    answer = [
+        {"label": "s", "data": [{"key": "SUCCESS", "label": "Success", "value": 7}, {"key": "ERROR", "value": 1}]}
+    ]
     assert live_openaev.normalize(structural, answer) == {
         "items": [
             {"label": "Success", "value": 7.0, "key": "SUCCESS", "color": "success"},
@@ -501,14 +619,30 @@ def test_openaev_answers_become_the_closed_shapes():
         ]
     }
     entities = _aev("list", {"widget_configuration_type": "list", "perspective": {"name": "x", "filter": {}}})
-    answer = {"es_datas": [{"base_id": "e1", "base_representative": "Phishing run", "base_entity": "simulation", "base_created_at": "2026-10-02T09:00:00Z"}], "total": 9}
+    answer = {
+        "es_datas": [
+            {
+                "base_id": "e1",
+                "base_representative": "Phishing run",
+                "base_entity": "simulation",
+                "base_created_at": "2026-10-02T09:00:00Z",
+            }
+        ],
+        "total": 9,
+    }
     # No columns configured: the representative alone. A simulation row has no leading icon.
     assert live_openaev.normalize(entities, answer, "https://aev.example")["rows"] == [
-        {"base_representative": "Phishing run", "_url": "https://aev.example/admin/simulations/e1", "_entityType": "simulation"}
+        {
+            "base_representative": "Phishing run",
+            "_url": "https://aev.example/admin/simulations/e1",
+            "_entityType": "simulation",
+        }
     ]
 
 
-def _posture(widget_type: str, *series: dict, config_type: str = "structural-histogram", field: str = "inject_expectation_type") -> dict:
+def _posture(
+    widget_type: str, *series: dict, config_type: str = "structural-histogram", field: str = "inject_expectation_type"
+) -> dict:
     config = {"widget_configuration_type": config_type, "series": list(series) or SERIES}
     if config_type == "structural-histogram":
         config["field"] = field
@@ -517,18 +651,27 @@ def _posture(widget_type: str, *series: dict, config_type: str = "structural-his
 
 def _status(name: str, values: dict[str, int], key: bool = False) -> dict:
     """An ad hoc series answer: buckets labelled (and, for a technique, keyed by its id)."""
-    return {"label": name, "data": [{"key": f"id-{k}" if key else k, "label": k, "value": v} for k, v in values.items()]}
+    return {
+        "label": name,
+        "data": [{"key": f"id-{k}" if key else k, "label": k, "value": v} for k, v in values.items()],
+    }
 
 
 def test_a_posture_radar_keeps_its_series_one_axis_per_security_platform_coloured_by_meaning():
-    radar = live_openaev.normalize(_posture("posture-radar", field="base_security_platforms_side"), [_status("SUCCESS", {"EDR": 4, "SIEM": 2}), _status("FAILED", {"SIEM": 1})])
+    radar = live_openaev.normalize(
+        _posture("posture-radar", field="base_security_platforms_side"),
+        [_status("SUCCESS", {"EDR": 4, "SIEM": 2}), _status("FAILED", {"SIEM": 1})],
+    )
     assert radar == {
         "series": [
-            {"name": "Success", "color": "success", "points": [{"x": "EDR", "y": 4.0, "key": "EDR"}, {"x": "SIEM", "y": 2.0, "key": "SIEM"}]},
+            {
+                "name": "Success",
+                "color": "success",
+                "points": [{"x": "EDR", "y": 4.0, "key": "EDR"}, {"x": "SIEM", "y": 2.0, "key": "SIEM"}],
+            },
             {"name": "Failed", "color": "#f14337", "points": [{"x": "SIEM", "y": 1.0, "key": "SIEM"}]},
         ]
     }
-
 
 
 def test_the_technique_widgets_read_every_technique():
@@ -548,11 +691,37 @@ PHASES = [
     {"phase_id": "ics-impact", "phase_name": "Impact", "phase_order": 12, "phase_kill_chain_name": "mitre-ics-attack"},
 ]
 PATTERNS = [
-    {"attack_pattern_id": "ap-phish", "attack_pattern_external_id": "T1566", "attack_pattern_name": "Phishing", "attack_pattern_kill_chain_phases": ["ta-init"]},
-    {"attack_pattern_id": "ap-phish-link", "attack_pattern_external_id": "T1566.002", "attack_pattern_name": "Spearphishing Link", "attack_pattern_parent": "ap-phish", "attack_pattern_kill_chain_phases": ["ta-init"]},
-    {"attack_pattern_id": "ap-valid", "attack_pattern_external_id": "T1078", "attack_pattern_name": "Valid Accounts", "attack_pattern_kill_chain_phases": ["ta-init", "ta-exec"]},
-    {"attack_pattern_id": "ap-cmd", "attack_pattern_external_id": "T1059", "attack_pattern_name": "Command and Scripting Interpreter", "attack_pattern_kill_chain_phases": ["ta-exec"]},
-    {"attack_pattern_id": "ap-ics", "attack_pattern_external_id": "T0831", "attack_pattern_name": "Manipulation of Control", "attack_pattern_kill_chain_phases": ["ics-impact"]},
+    {
+        "attack_pattern_id": "ap-phish",
+        "attack_pattern_external_id": "T1566",
+        "attack_pattern_name": "Phishing",
+        "attack_pattern_kill_chain_phases": ["ta-init"],
+    },
+    {
+        "attack_pattern_id": "ap-phish-link",
+        "attack_pattern_external_id": "T1566.002",
+        "attack_pattern_name": "Spearphishing Link",
+        "attack_pattern_parent": "ap-phish",
+        "attack_pattern_kill_chain_phases": ["ta-init"],
+    },
+    {
+        "attack_pattern_id": "ap-valid",
+        "attack_pattern_external_id": "T1078",
+        "attack_pattern_name": "Valid Accounts",
+        "attack_pattern_kill_chain_phases": ["ta-init", "ta-exec"],
+    },
+    {
+        "attack_pattern_id": "ap-cmd",
+        "attack_pattern_external_id": "T1059",
+        "attack_pattern_name": "Command and Scripting Interpreter",
+        "attack_pattern_kill_chain_phases": ["ta-exec"],
+    },
+    {
+        "attack_pattern_id": "ap-ics",
+        "attack_pattern_external_id": "T0831",
+        "attack_pattern_name": "Manipulation of Control",
+        "attack_pattern_kill_chain_phases": ["ics-impact"],
+    },
 ]
 
 
@@ -604,16 +773,28 @@ async def test_the_reference_is_paged_bounded_and_kept_per_credential(monkeypatc
 
 
 def _attack_path(simulation: str | None = "sim-1") -> dict:
-    series = {"name": "SUCCESS", "filter": {"mode": "and", "filters": [{"key": "base_entity", "operator": "eq", "values": ["expectation-inject"], "mode": "and"}]}}
+    series = {
+        "name": "SUCCESS",
+        "filter": {
+            "mode": "and",
+            "filters": [{"key": "base_entity", "operator": "eq", "values": ["expectation-inject"], "mode": "and"}],
+        },
+    }
     if simulation:
-        series["filter"]["filters"].append({"key": "base_simulation_side", "operator": "eq", "values": [simulation], "mode": "and"})
+        series["filter"]["filters"].append(
+            {"key": "base_simulation_side", "operator": "eq", "values": [simulation], "mode": "and"}
+        )
     return _posture("attack-path", series, {**series, "name": "FAILED"}, field="base_attack_patterns_side")
 
 
 INJECTS = {
     "es_datas": [
         # Phishing leads to command execution and valid accounts; valid accounts to command execution.
-        {"base_id": "i1", "base_attack_patterns_side": ["ap-phish"], "base_attack_patterns_children_side": ["ap-cmd", "ap-valid", "ap-phish", "ap-unknown"]},
+        {
+            "base_id": "i1",
+            "base_attack_patterns_side": ["ap-phish"],
+            "base_attack_patterns_children_side": ["ap-cmd", "ap-valid", "ap-phish", "ap-unknown"],
+        },
         {"base_id": "i2", "base_attack_patterns_side": ["ap-valid"], "base_attack_patterns_children_side": ["ap-cmd"]},
         {"base_id": "i3", "base_attack_patterns_side": ["ap-cmd", "ap-unknown"]},
     ]
@@ -628,7 +809,16 @@ def test_a_distribution_item_keeps_a_valid_colour_entity_type_link_and_key_only(
 
     data = distribution_data(
         [
-            ("APT28", 4, {"color": "#ff0000", "entityType": "Intrusion-Set", "link": "https://cti.example/dashboard/id/1", "key": "x"}),
+            (
+                "APT28",
+                4,
+                {
+                    "color": "#ff0000",
+                    "entityType": "Intrusion-Set",
+                    "link": "https://cti.example/dashboard/id/1",
+                    "key": "x",
+                },
+            ),
             ("Named", 3, {"color": "danger", "entityType": "attack-pattern", "link": "/dashboards"}),
             ("Bad", 2, {"color": "red; background:url(x)", "entityType": "<script>", "link": "javascript:alert(1)"}),
             ("Odd", 1, {"color": "#ff00", "entityType": "a" * 61, "link": "//evil.example/x"}),
@@ -636,7 +826,14 @@ def test_a_distribution_item_keeps_a_valid_colour_entity_type_link_and_key_only(
         ]
     )
     assert data["items"] == [
-        {"label": "APT28", "value": 4.0, "color": "#ff0000", "entityType": "Intrusion-Set", "link": "https://cti.example/dashboard/id/1", "key": "x"},
+        {
+            "label": "APT28",
+            "value": 4.0,
+            "color": "#ff0000",
+            "entityType": "Intrusion-Set",
+            "link": "https://cti.example/dashboard/id/1",
+            "key": "x",
+        },
         {"label": "Named", "value": 3.0, "color": "danger", "entityType": "attack-pattern", "link": "/dashboards"},
         {"label": "Bad", "value": 2.0},
         {"label": "Odd", "value": 1.0},
@@ -647,17 +844,27 @@ def test_a_distribution_item_keeps_a_valid_colour_entity_type_link_and_key_only(
 def test_a_series_keeps_its_colour_and_a_point_drawn_alone_its_key():
     from app.services.dashboard_live import series_data
 
-    points = [(f"2026-01-{day:02d}", 1, f"k{day}") for day in range(1, 31)] + [(f"2026-02-{day:02d}", 1, None) for day in range(1, 29)]
+    points = [(f"2026-01-{day:02d}", 1, f"k{day}") for day in range(1, 31)] + [
+        (f"2026-02-{day:02d}", 1, None) for day in range(1, 29)
+    ]
     points += [(f"2026-03-{day:02d}", 1) for day in range(1, 31)]
-    data = series_data([("Success", points, {"color": "success"}), ("Failed", [("2026-01-01", 2, "f" * 150)], {"color": "url(x)"})])
+    data = series_data(
+        [("Success", points, {"color": "success"}), ("Failed", [("2026-01-01", 2, "f" * 150)], {"color": "url(x)"})]
+    )
     success, failed = data["series"]
     assert success["color"] == "success"
     # 88 days, two per bucket: no bucket keeps a key, since a click on it would filter on one of its days only.
     assert len(success["points"]) == 44
     assert success["points"][:2] == [{"x": "2026-01-01", "y": 2.0}, {"x": "2026-01-03", "y": 2.0}]
     # Drawn one point per bucket, each keeps its own.
-    short = series_data([("s", [("2026-01-01", 1, "a"), ("2026-01-02", 2, None), ("2026-01-03", 3, "c" * 150)])])["series"][0]["points"]
-    assert short == [{"x": "2026-01-01", "y": 1.0, "key": "a"}, {"x": "2026-01-02", "y": 2.0}, {"x": "2026-01-03", "y": 3.0, "key": "c" * 100}]
+    short = series_data([("s", [("2026-01-01", 1, "a"), ("2026-01-02", 2, None), ("2026-01-03", 3, "c" * 150)])])[
+        "series"
+    ][0]["points"]
+    assert short == [
+        {"x": "2026-01-01", "y": 1.0, "key": "a"},
+        {"x": "2026-01-02", "y": 2.0},
+        {"x": "2026-01-03", "y": 3.0, "key": "c" * 100},
+    ]
     assert "color" not in failed
     # On the shared axis of two-day buckets, its one point is in a bucket too.
     assert failed["points"] == [{"x": "2026-01-01", "y": 2.0}]
@@ -673,8 +880,14 @@ def test_a_number_keeps_its_previous_value_period_and_icon_when_they_validate():
         "period": "interval",
         "icon": {"name": "shield-check", "color": "warning"},
     }
-    assert number_data(12, None, previous="nan", period="fortnight", icon_name="no-such-icon", icon_color="warning") == {"value": 12.0, "change": None}
-    assert number_data(1, icon_name="bolt", icon_color="#12345") == {"value": 1.0, "change": None, "icon": {"name": "bolt"}}
+    assert number_data(
+        12, None, previous="nan", period="fortnight", icon_name="no-such-icon", icon_color="warning"
+    ) == {"value": 12.0, "change": None}
+    assert number_data(1, icon_name="bolt", icon_color="#12345") == {
+        "value": 1.0,
+        "change": None,
+        "icon": {"name": "bolt"},
+    }
 
 
 def test_rows_cells_are_drawn_by_their_column_kind_and_rows_keep_their_own_fields():
@@ -693,7 +906,8 @@ def test_rows_cells_are_drawn_by_their_column_kind_and_rows_keep_their_own_field
         "type": "Malware",
         "name": {"not": "text"},
         "created": "2026-10-01T10:00:00+02:00",
-        "labels": [{"label": "ransomware", "color": "#ff0000"}, "plain", {"label": ""}, 7] + [f"l{i}" for i in range(20)],
+        "labels": [{"label": "ransomware", "color": "#ff0000"}, "plain", {"label": ""}, 7]
+        + [f"l{i}" for i in range(20)],
         "status": {"label": "Not detected", "color": "danger", "icon": "ShieldCheck"},
         "score": "9.5",
         "odd": "<b>x</b>",
@@ -701,7 +915,16 @@ def test_rows_cells_are_drawn_by_their_column_kind_and_rows_keep_their_own_field
         "_entityType": "Malware",
         "_icon": "bug",
     }
-    bad = {"type": "no spaces allowed", "created": "yesterday", "labels": "a", "status": 3, "score": "many", "_url": "javascript:x", "_entityType": "!", "_icon": "nope-x"}
+    bad = {
+        "type": "no spaces allowed",
+        "created": "yesterday",
+        "labels": "a",
+        "status": 3,
+        "score": "many",
+        "_url": "javascript:x",
+        "_entityType": "!",
+        "_icon": "nope-x",
+    }
     data = rows_data(columns, [row, bad], 2)
     assert data["columns"] == [
         {"key": "type", "label": "Type", "kind": "entityType"},
@@ -722,7 +945,11 @@ def test_rows_cells_are_drawn_by_their_column_kind_and_rows_keep_their_own_field
     assert first["status"] == {"label": "Not detected", "color": "danger", "icon": "shield-check"}
     assert first["score"] == 9.5
     assert first["odd"] == "<b>x</b>"
-    assert (first["_url"], first["_entityType"], first["_icon"]) == ("https://cti.example/dashboard/id/1", "Malware", "bug")
+    assert (first["_url"], first["_entityType"], first["_icon"]) == (
+        "https://cti.example/dashboard/id/1",
+        "Malware",
+        "bug",
+    )
     assert second == {"type": None, "name": "", "created": None, "labels": [], "status": None, "score": None, "odd": ""}
 
 
@@ -730,12 +957,39 @@ def test_an_event_keeps_its_second_line_cut_and_a_region_its_level():
     from app.services.dashboard_live import MAX_SECONDARY, events_data, geo_data
 
     events = events_data(
-        [("Report", "2026-10-01", None, None, None, {"secondary": "x" * 400, "entityType": "Report", "color": "info", "link": "https://cti.example/r/1", "key": "k"})]
+        [
+            (
+                "Report",
+                "2026-10-01",
+                None,
+                None,
+                None,
+                {
+                    "secondary": "x" * 400,
+                    "entityType": "Report",
+                    "color": "info",
+                    "link": "https://cti.example/r/1",
+                    "key": "k",
+                },
+            )
+        ]
     )["events"]
     assert events == [
-        {"label": "Report", "start": "2026-10-01", "end": None, "lane": None, "value": None, "secondary": "x" * MAX_SECONDARY, "entityType": "Report", "color": "info", "link": "https://cti.example/r/1"}
+        {
+            "label": "Report",
+            "start": "2026-10-01",
+            "end": None,
+            "lane": None,
+            "value": None,
+            "secondary": "x" * MAX_SECONDARY,
+            "entityType": "Report",
+            "color": "info",
+            "link": "https://cti.example/r/1",
+        }
     ]
-    regions = geo_data([], [("FR", "France", 4, 9), ("DE", "Germany", 3, 2.5), ("IT", "Italy", 2, 10), ("ES", "Spain", 1)])["regions"]
+    regions = geo_data(
+        [], [("FR", "France", 4, 9), ("DE", "Germany", 3, 2.5), ("IT", "Italy", 2, 10), ("ES", "Spain", 1)]
+    )["regions"]
     assert regions == [
         {"code": "FR", "label": "France", "value": 4.0, "level": 9},
         {"code": "DE", "label": "Germany", "value": 3.0},
@@ -767,15 +1021,24 @@ def test_static_data_carries_the_generic_fields():
     from app.services.dashboard_live import closed_static_data
 
     assert closed_static_data(
-        "distribution", {"items": [{"label": "a", "value": 1, "color": "chart2", "entityType": "Malware", "link": "/agents"}]}
+        "distribution",
+        {"items": [{"label": "a", "value": 1, "color": "chart2", "entityType": "Malware", "link": "/agents"}]},
     ) == {"items": [{"label": "a", "value": 1.0, "color": "chart2", "entityType": "Malware", "link": "/agents"}]}
     assert closed_static_data("number", {"value": 3, "previous": 2, "period": "day", "icon": {"name": "zap", "color": "warning"}}) == {
         "value": 3.0, "change": None, "previous": 2.0, "period": "day", "icon": {"name": "zap", "color": "warning"}
     }  # fmt: skip
-    series = closed_static_data("series", {"series": [{"name": "s", "color": "success", "points": [{"x": "a", "y": 1, "key": "A"}]}]})
+    series = closed_static_data(
+        "series", {"series": [{"name": "s", "color": "success", "points": [{"x": "a", "y": 1, "key": "A"}]}]}
+    )
     assert series == {"series": [{"name": "s", "points": [{"x": "a", "y": 1.0, "key": "A"}], "color": "success"}]}
-    rows = closed_static_data("rows", {"columns": [{"key": "d", "label": "D", "kind": "date"}], "rows": [{"d": "2026-10-01"}]})
-    assert rows == {"columns": [{"key": "d", "label": "D", "kind": "date"}], "rows": [{"d": "2026-10-01"}], "total": None}
+    rows = closed_static_data(
+        "rows", {"columns": [{"key": "d", "label": "D", "kind": "date"}], "rows": [{"d": "2026-10-01"}]}
+    )
+    assert rows == {
+        "columns": [{"key": "d", "label": "D", "kind": "date"}],
+        "rows": [{"d": "2026-10-01"}],
+        "total": None,
+    }
     regions = closed_static_data("geo", {"regions": [{"code": "FR", "value": 1, "level": 3}]})["regions"]
     assert regions == [{"code": "FR", "label": "FR", "value": 1.0, "level": 3}]
 
@@ -801,22 +1064,41 @@ def test_a_pipeline_step_never_writes_a_row_s_own_field():
 def test_a_module_s_presentation_is_checked_against_the_options_of_its_view(monkeypatch):
     from app.services.dashboard_live import presentation_of
 
-    monkeypatch.setattr(live_opencti, "presentation", lambda native: {"view": "xtm.pie", "options": {"showDonutHole": True, "labelDisplay": "values"}}, raising=False)
-    assert presentation_of("opencti", {}) == {"view": "xtm.pie", "options": {"showDonutHole": True, "labelDisplay": "values"}}
-    for wrong in ({"view": "xtm.pie", "options": {"labelDisplay": "everywhere"}}, {"view": "xtm.nothing", "options": {}}, {"view": "xtm.pie", "options": []}):
+    monkeypatch.setattr(
+        live_opencti,
+        "presentation",
+        lambda native: {"view": "xtm.pie", "options": {"showDonutHole": True, "labelDisplay": "values"}},
+        raising=False,
+    )
+    assert presentation_of("opencti", {}) == {
+        "view": "xtm.pie",
+        "options": {"showDonutHole": True, "labelDisplay": "values"},
+    }
+    for wrong in (
+        {"view": "xtm.pie", "options": {"labelDisplay": "everywhere"}},
+        {"view": "xtm.nothing", "options": {}},
+        {"view": "xtm.pie", "options": []},
+    ):
         monkeypatch.setattr(live_opencti, "presentation", lambda native, wrong=wrong: wrong, raising=False)
         assert presentation_of("opencti", {}) is None
     monkeypatch.setattr(live_opencti, "presentation", lambda native: None, raising=False)
     assert presentation_of("opencti", {}) is None
     # A preset that fails on a malformed configuration is left out, never a failed read.
-    monkeypatch.setattr(live_opencti, "presentation", lambda native: {"view": "xtm.map", "options": {"zoom": float(native["zoom"])}}, raising=False)
+    monkeypatch.setattr(
+        live_opencti,
+        "presentation",
+        lambda native: {"view": "xtm.map", "options": {"zoom": float(native["zoom"])}},
+        raising=False,
+    )
     assert presentation_of("opencti", {"zoom": "far"}) is None
     assert presentation_of("opencti", {}) is None
 
 
 async def test_the_presentation_travels_with_the_data_and_is_not_cached(monkeypatch, no_cache_no_limit):
     _resolver(monkeypatch, _client())
-    _use_transport(monkeypatch, lambda _r: httpx.Response(200, json={"data": {"stixCoreObjectsNumber": {"total": 7, "count": 1}}}))
+    _use_transport(
+        monkeypatch, lambda _r: httpx.Response(200, json={"data": {"stixCoreObjectsNumber": {"total": 7, "count": 1}}})
+    )
     preset = {"view": "xtm.singlevalue", "options": {}}
     monkeypatch.setattr(live_opencti, "presentation", lambda native: preset, raising=False)
     widget = {"source": "opencti", "integration_id": str(INTEGRATION), "native": _cti("number")}
@@ -897,7 +1179,9 @@ async def test_an_opencrq_metric_calls_its_procedure_for_the_only_tenant(monkeyp
     seen, record = _recording(handler)
     _use_transport(monkeypatch, record)
     native = check_native("opencrq", {"metric": "risk_by_scope"}).native
-    request = LiveRequest(source="opencrq", integration_id=INTEGRATION, native=native, shape="distribution", range_days=30)
+    request = LiveRequest(
+        source="opencrq", integration_id=INTEGRATION, native=native, shape="distribution", range_days=30
+    )
     data = await live_opencrq.fetch(_client(provider="opencrq"), request)
     assert data == {"items": [{"label": "EU", "value": 10.0}]}
     call = seen[1]
@@ -956,8 +1240,18 @@ def test_series_of_different_lengths_share_one_axis():
         (httpx.Response(500, json={}), "upstream_error"),
         (httpx.Response(302, headers={"location": "http://169.254.169.254/latest"}), "upstream_error"),
         (httpx.Response(200, text="<html>login</html>", headers={"content-type": "text/html"}), "upstream_error"),
-        (httpx.Response(200, content=b"x" * (_http.MAX_BODY_BYTES + 1), headers={"content-type": "application/json"}), "upstream_error"),
-        (httpx.Response(200, content=b"\x1f\x8b", headers={"content-type": "application/json", "content-encoding": "gzip"}), "upstream_error"),
+        (
+            httpx.Response(
+                200, content=b"x" * (_http.MAX_BODY_BYTES + 1), headers={"content-type": "application/json"}
+            ),
+            "upstream_error",
+        ),
+        (
+            httpx.Response(
+                200, content=b"\x1f\x8b", headers={"content-type": "application/json", "content-encoding": "gzip"}
+            ),
+            "upstream_error",
+        ),
         (httpx.Response(200, content=b"{nope", headers={"content-type": "application/json"}), "upstream_error"),
     ],
     ids=["401", "403", "500", "redirect", "html", "oversize", "gzip", "bad-json"],
@@ -996,16 +1290,30 @@ def _saved(filters: object, status: int = 200):
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if "savedFilter(" in body["query"]:
-            return httpx.Response(status, json={"data": {"savedFilter": None if filters is None else {"filters": filters}}})
+            return httpx.Response(
+                status, json={"data": {"savedFilter": None if filters is None else {"filters": filters}}}
+            )
         return httpx.Response(200, json={"data": {"stixCoreObjectsNumber": {"total": 3, "count": 0}}})
 
     return handler
 
 
 async def test_a_saved_filter_is_read_through_the_viewer_s_access_and_put_in_its_place(monkeypatch):
-    seen, record = _recording(_saved(json.dumps({"mode": "and", "filters": [{"key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}], "filterGroups": []})))
+    seen, record = _recording(
+        _saved(
+            json.dumps(
+                {
+                    "mode": "and",
+                    "filters": [{"key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}],
+                    "filterGroups": [],
+                }
+            )
+        )
+    )
     _use_transport(monkeypatch, record)
-    native = check_native("opencti", {"type": "number", "perspective": "entities", "dataSelection": [{"filters_id": "8a5f-saved"}]}).native
+    native = check_native(
+        "opencti", {"type": "number", "perspective": "entities", "dataSelection": [{"filters_id": "8a5f-saved"}]}
+    ).native
     assert native["dataSelection"][0]["filters_id"] == "8a5f-saved"
     resolved = await live_opencti.resolve_saved_filters(_client(), native)
     assert "filters_id" not in resolved["dataSelection"][0]
@@ -1017,33 +1325,59 @@ async def test_a_saved_filter_is_read_through_the_viewer_s_access_and_put_in_its
 
 @pytest.mark.parametrize(
     ("filters", "code"),
-    [(None, "access_denied"), ("not json", "upstream_error"), (json.dumps({"mode": "and", "filters": [{"key": ["x"], "values": [], "operator": "script"}]}), "upstream_error")],
+    [
+        (None, "access_denied"),
+        ("not json", "upstream_error"),
+        (
+            json.dumps({"mode": "and", "filters": [{"key": ["x"], "values": [], "operator": "script"}]}),
+            "upstream_error",
+        ),
+    ],
     ids=["not-readable", "unreadable", "a-script"],
 )
 async def test_a_saved_filter_that_cannot_be_used_stops_the_widget(monkeypatch, filters, code):
     _seen, record = _recording(_saved(filters))
     _use_transport(monkeypatch, record)
-    native = check_native("opencti", {"type": "number", "perspective": "entities", "dataSelection": [{"filters_id": "8a5f-saved"}]}).native
+    native = check_native(
+        "opencti", {"type": "number", "perspective": "entities", "dataSelection": [{"filters_id": "8a5f-saved"}]}
+    ).native
     with pytest.raises(LiveError) as failed:
         await live_opencti.resolve_saved_filters(_client(), native)
     assert failed.value.code == code
 
 
 async def test_a_file_s_saved_filters_are_written_in_place_one_by_one(monkeypatch):
-    readable = json.dumps({"mode": "and", "filters": [{"key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}], "filterGroups": []})
+    readable = json.dumps(
+        {
+            "mode": "and",
+            "filters": [{"key": ["entity_type"], "values": ["Report"], "operator": "eq", "mode": "or"}],
+            "filterGroups": [],
+        }
+    )
 
     def handler(request: httpx.Request) -> httpx.Response:
         saved_id = json.loads(request.content)["variables"]["id"]
-        return httpx.Response(200, json={"data": {"savedFilter": {"filters": readable} if saved_id == "sf-ok" else None}})
+        return httpx.Response(
+            200, json={"data": {"savedFilter": {"filters": readable} if saved_id == "sf-ok" else None}}
+        )
 
     _seen, record = _recording(handler)
     _use_transport(monkeypatch, record)
     native = check_native(
-        "opencti", {"type": "number", "perspective": "relationships", "dataSelection": [{"filters_id": "sf-ok", "dynamicTo_id": "sf-hidden"}]}
+        "opencti",
+        {
+            "type": "number",
+            "perspective": "relationships",
+            "dataSelection": [{"filters_id": "sf-ok", "dynamicTo_id": "sf-hidden"}],
+        },
     ).native
     resolved = await live_opencti.resolve_saved_filters(_client(), native, keep_unreadable=True)
     selection = resolved["dataSelection"][0]
-    assert ("filters_id" in selection, selection["filters"]["filters"][0]["values"], selection["dynamicTo_id"]) == (False, ["Report"], "sf-hidden")
+    assert ("filters_id" in selection, selection["filters"]["filters"][0]["values"], selection["dynamicTo_id"]) == (
+        False,
+        ["Report"],
+        "sf-hidden",
+    )
     # Drawn, a filter the viewer cannot read still stops the widget.
     with pytest.raises(LiveError) as failed:
         await live_opencti.resolve_saved_filters(_client(), native)
@@ -1081,7 +1415,9 @@ async def test_an_opencti_read_under_a_ceiling_asks_for_nothing_marked_above_it(
 
     def handler(request: httpx.Request) -> httpx.Response:
         if "markingDefinitions" in json.loads(request.content)["query"]:
-            return httpx.Response(200, json={"data": {"markingDefinitions": {"edges": [{"node": m} for m in _MARKINGS]}}})
+            return httpx.Response(
+                200, json={"data": {"markingDefinitions": {"edges": [{"node": m} for m in _MARKINGS]}}}
+            )
         return httpx.Response(200, json={"data": {"stixCoreObjectsNumber": {"total": 7, "count": 1}}})
 
     seen, record = _recording(handler)
@@ -1090,7 +1426,9 @@ async def test_an_opencti_read_under_a_ceiling_asks_for_nothing_marked_above_it(
     under = await read_widget_data(None, uuid.uuid4(), request_for(widget, None, ("TLP:AMBER", "PAP:GREEN")))
     assert under["status"] == "ok"
     filters = json.loads(seen[1].content)["variables"]["filters"]
-    assert {"key": ["objectMarking"], "values": ["m-red", "s-secret"], "operator": "not_eq", "mode": "and"} in filters["filters"]
+    assert {"key": ["objectMarking"], "values": ["m-red", "s-secret"], "operator": "not_eq", "mode": "and"} in filters[
+        "filters"
+    ]
     # Read again without the ceiling: another answer, never the one kept for it.
     assert request_for(widget).marking_ceiling == ()
     assert dashboard_live.cache_key(uuid.UUID(int=1), request_for(widget)) != dashboard_live.cache_key(
@@ -1114,7 +1452,9 @@ async def test_under_a_ceiling_what_a_widget_reaches_above_it_is_restricted(monk
     def handler(answer):
         def respond(request: httpx.Request) -> httpx.Response:
             if "markingDefinitions" in json.loads(request.content)["query"]:
-                return httpx.Response(200, json={"data": {"markingDefinitions": {"edges": [{"node": m} for m in _MARKINGS]}}})
+                return httpx.Response(
+                    200, json={"data": {"markingDefinitions": {"edges": [{"node": m} for m in _MARKINGS]}}}
+                )
             return httpx.Response(200, json=answer)
 
         return respond
@@ -1122,10 +1462,21 @@ async def test_under_a_ceiling_what_a_widget_reaches_above_it_is_restricted(monk
     _seen, record = _recording(handler(rows))
     _use_transport(monkeypatch, record)
     listed = await live_opencti.fetch(
-        _client(), LiveRequest(source="opencti", integration_id=INTEGRATION, native=_cti("list", "relationships"), shape="rows", marking_ceiling=("TLP:AMBER",))
+        _client(),
+        LiveRequest(
+            source="opencti",
+            integration_id=INTEGRATION,
+            native=_cti("list", "relationships"),
+            shape="rows",
+            marking_ceiling=("TLP:AMBER",),
+        ),
     )
     row = listed["rows"][0]
-    assert (row["from_relationship_type"], row["to_relationship_type"], row["to_entity_type"]["label"]) == ("APT28", "Restricted", "Restricted")
+    assert (row["from_relationship_type"], row["to_relationship_type"], row["to_entity_type"]["label"]) == (
+        "APT28",
+        "Restricted",
+        "Restricted",
+    )
     # The author is an identity: marked above the ceiling, it is not named either.
     assert row["createdBy"] == "Restricted"
     assert "X-Agent" not in json.dumps(listed) and "Secret Org" not in json.dumps(listed)
@@ -1138,7 +1489,14 @@ async def test_under_a_ceiling_what_a_widget_reaches_above_it_is_restricted(monk
     native = _cti("distribution-list", "relationships")
     native["dataSelection"][0]["attribute"] = "internal_id"
     shown = await live_opencti.fetch(
-        _client(), LiveRequest(source="opencti", integration_id=INTEGRATION, native=native, shape="distribution", marking_ceiling=("TLP:AMBER",))
+        _client(),
+        LiveRequest(
+            source="opencti",
+            integration_id=INTEGRATION,
+            native=native,
+            shape="distribution",
+            marking_ceiling=("TLP:AMBER",),
+        ),
     )
     assert [(item["label"], item.get("link")) for item in shown["items"]] == [
         ("Restricted", None), ("France", "https://cti.example/dashboard/id/c2"),
@@ -1152,9 +1510,19 @@ async def test_under_a_ceiling_what_a_widget_reaches_above_it_is_restricted(monk
     ]}}  # fmt: skip
     seen, record = _recording(handler(places))
     _use_transport(monkeypatch, record)
-    native = check_native("opencti", {"type": "map", "perspective": "relationships", "dataSelection": [{"attribute": "internal_id", "number": 400, "isTo": True}]}).native
+    native = check_native(
+        "opencti",
+        {
+            "type": "map",
+            "perspective": "relationships",
+            "dataSelection": [{"attribute": "internal_id", "number": 400, "isTo": True}],
+        },
+    ).native
     drawn = await live_opencti.fetch(
-        _client(), LiveRequest(source="opencti", integration_id=INTEGRATION, native=native, shape="geo", marking_ceiling=("TLP:AMBER",))
+        _client(),
+        LiveRequest(
+            source="opencti", integration_id=INTEGRATION, native=native, shape="geo", marking_ceiling=("TLP:AMBER",)
+        ),
     )
     assert [p["label"] for p in drawn["points"]] == ["Lyon"]
     assert "objectMarking { id }" in json.loads(seen[1].content)["query"]
@@ -1218,7 +1586,11 @@ async def test_a_type_xtm_one_does_not_draw_is_a_link(monkeypatch, no_cache_no_l
     native = check_native("opencti", {"type": "number", "perspective": "audits", "dataSelection": [{}]}).native
     widget = {"source": "opencti", "integration_id": str(INTEGRATION), "native": native}
     result = await read_widget_data(None, uuid.uuid4(), request_for(widget))
-    assert result == {"status": "error", "code": "unsupported", "open_url": "https://cti.example/dashboard/workspaces/dashboards"}
+    assert result == {
+        "status": "error",
+        "code": "unsupported",
+        "open_url": "https://cti.example/dashboard/workspaces/dashboards",
+    }
 
 
 async def test_data_is_cached_per_viewer_after_the_access_check(monkeypatch, no_cache_no_limit):
@@ -1231,7 +1603,11 @@ async def test_data_is_cached_per_viewer_after_the_access_check(monkeypatch, no_
     widget = {"source": "opencti", "integration_id": str(INTEGRATION), "native": _cti("number")}
     first = await read_widget_data(None, viewer, request_for(widget, "7d"))
     second = await read_widget_data(None, viewer, request_for(widget, "7d"))
-    assert first["status"] == "ok" and first["shape"] == "number" and first["data"] == {"value": 7.0, "change": 6.0, "previous": 1.0, "period": "day"}
+    assert (
+        first["status"] == "ok"
+        and first["shape"] == "number"
+        and first["data"] == {"value": 7.0, "change": 6.0, "previous": 1.0, "period": "day"}
+    )
     assert second["data"] == first["data"]
     # The platform was asked once; the access check ran both times.
     assert len(seen) == 1
@@ -1242,7 +1618,9 @@ async def test_data_is_cached_per_viewer_after_the_access_check(monkeypatch, no_
     assert len(seen) == 2
 
 
-async def test_a_refresh_reads_the_platform_again_and_keeps_its_answer_for_the_next_readers(monkeypatch, no_cache_no_limit):
+async def test_a_refresh_reads_the_platform_again_and_keeps_its_answer_for_the_next_readers(
+    monkeypatch, no_cache_no_limit
+):
     _resolver(monkeypatch, _client())
     totals = iter([7, 9])
     seen, record = _recording(
@@ -1327,7 +1705,13 @@ def _with_stix_filters() -> dict:
                             {"key": ["createdBy"], "values": [AUTHOR, "not-an-id"]},
                             {"key": ["regardingOf"], "values": [{"key": "id", "values": [MARKING]}]},
                         ],
-                        "filterGroups": [{"mode": "or", "filters": [{"key": ["objectMarking"], "values": [MARKING]}], "filterGroups": []}],
+                        "filterGroups": [
+                            {
+                                "mode": "or",
+                                "filters": [{"key": ["objectMarking"], "values": [MARKING]}],
+                                "filterGroups": [],
+                            }
+                        ],
                     }
                 }
             ],
@@ -1348,9 +1732,7 @@ def test_the_standard_ids_of_every_filter_are_found_once_and_replaced():
 
 
 async def test_the_ids_are_resolved_in_one_query_and_unknown_ones_kept(monkeypatch):
-    seen, record = _recording(
-        lambda _r: httpx.Response(200, json={"data": {"i0": {"id": "internal-a"}, "i1": None}})
-    )
+    seen, record = _recording(lambda _r: httpx.Response(200, json={"data": {"i0": {"id": "internal-a"}, "i1": None}}))
     _use_transport(monkeypatch, record)
     mapping = await live_opencti.resolve_standard_ids(_client(), [_with_stix_filters()])
     assert mapping == {AUTHOR: "internal-a"}
@@ -1374,7 +1756,12 @@ async def test_a_widget_is_read_with_its_standard_ids_resolved_first(monkeypatch
     _use_transport(monkeypatch, record)
     native = _with_stix_filters()
     request = LiveRequest(source="opencti", integration_id=INTEGRATION, native=native, shape="number")
-    assert await live_opencti.fetch(_client(), request) == {"value": 3.0, "change": 2.0, "previous": 1.0, "period": "day"}
+    assert await live_opencti.fetch(_client(), request) == {
+        "value": 3.0,
+        "change": 2.0,
+        "previous": 1.0,
+        "period": "day",
+    }
     resolution, query = seen
     assert "XtmOneResolveIds" in json.loads(resolution.content)["query"]
     sent = json.loads(query.content)["variables"]["filters"]
@@ -1386,11 +1773,26 @@ async def test_a_widget_is_read_with_its_standard_ids_resolved_first(monkeypatch
 
 async def test_more_ids_than_one_query_holds_are_resolved_in_several(monkeypatch):
     ids = [f"identity--{i:08x}-1111-4111-8111-111111111111" for i in range(150)]
-    native = {"dataSelection": [{"filters": {"mode": "and", "filters": [{"key": ["createdBy"], "values": ids[:100]}, {"key": ["objectAssignee"], "values": ids[100:]}], "filterGroups": []}}]}
+    native = {
+        "dataSelection": [
+            {
+                "filters": {
+                    "mode": "and",
+                    "filters": [
+                        {"key": ["createdBy"], "values": ids[:100]},
+                        {"key": ["objectAssignee"], "values": ids[100:]},
+                    ],
+                    "filterGroups": [],
+                }
+            }
+        ]
+    }
 
     def handler(request: httpx.Request) -> httpx.Response:
         variables = json.loads(request.content)["variables"]
-        return httpx.Response(200, json={"data": {alias: {"id": f"in-{sid[10:18]}"} for alias, sid in variables.items()}})
+        return httpx.Response(
+            200, json={"data": {alias: {"id": f"in-{sid[10:18]}"} for alias, sid in variables.items()}}
+        )
 
     seen, record = _recording(handler)
     _use_transport(monkeypatch, record)

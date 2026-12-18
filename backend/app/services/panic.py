@@ -83,6 +83,7 @@ PanicScope = Literal["self", "platform"]
 class PlatformStopActiveError(Exception):
     """A self-scope resume was asked while a platform-wide stop is in effect."""
 
+
 #: What lands in ``error`` / ``paused_details`` on everything the stop touches.
 STOP_MESSAGE = "Stopped by an emergency stop."
 
@@ -140,9 +141,7 @@ class EmergencyStopOutcome:
     partner_cancel_run_ids: list[uuid.UUID] = field(default_factory=list, repr=False)
     cancelled_conversation_ids: list[str] = field(default_factory=list, repr=False)
     cancelled_flow_runs: list[Any] = field(default_factory=list, repr=False)
-    finished_runner_command_ids: list[uuid.UUID] = field(
-        default_factory=list, repr=False
-    )
+    finished_runner_command_ids: list[uuid.UUID] = field(default_factory=list, repr=False)
 
     def counts(self) -> dict[str, int | bool | str]:
         return {
@@ -233,14 +232,10 @@ async def arm_admission_barrier(
     owner = _owner_for(actor, scope)
     await serialize_stop_transitions(db)
     now = datetime.now(UTC)
-    outcome = EmergencyStopOutcome(
-        scope=scope, stopped_at=now, actor_id=actor.id, owner_id=owner
-    )
+    outcome = EmergencyStopOutcome(scope=scope, stopped_at=now, actor_id=actor.id, owner_id=owner)
     if owner is None:
         await _disable_platform_ai(db, actor=actor, outcome=outcome, request=request)
-        await _open_platform_stop(
-            db, stopped_at=now, ai_override_before_stop=outcome.ai_override_before_stop
-        )
+        await _open_platform_stop(db, stopped_at=now, ai_override_before_stop=outcome.ai_override_before_stop)
     actor_label = actor_display_name(actor)
     await _pause_assignments(
         db,
@@ -308,9 +303,7 @@ async def emergency_stop(
     """
     owner = _owner_for(actor, scope)
     if outcome is None:
-        outcome = await arm_admission_barrier(
-            db, actor=actor, scope=scope, request=request
-        )
+        outcome = await arm_admission_barrier(db, actor=actor, scope=scope, request=request)
     now = outcome.stopped_at or datetime.now(UTC)
 
     await _cancel_runs(db, owner=owner, now=now, outcome=outcome)
@@ -327,9 +320,7 @@ async def emergency_stop(
     if outcome.audit_id is not None:
         from app.models.audit_log import AuditLog
 
-        entry = (
-            await db.execute(select(AuditLog).where(AuditLog.id == outcome.audit_id))
-        ).scalar_one_or_none()
+        entry = (await db.execute(select(AuditLog).where(AuditLog.id == outcome.audit_id))).scalar_one_or_none()
         if entry is not None:
             entry.details = {
                 **(entry.details or {}),
@@ -337,9 +328,7 @@ async def emergency_stop(
                 "phase": "completed",
             }
             await db.flush()
-    logger.warning(
-        "EMERGENCY STOP by %s (scope=%s): %s", actor.email, scope, outcome.counts()
-    )
+    logger.warning("EMERGENCY STOP by %s (scope=%s): %s", actor.email, scope, outcome.counts())
     return outcome
 
 
@@ -363,9 +352,7 @@ async def cancel_live_work(
     """
     barrier = _copy_outcome(outcome)
     try:
-        outcome = await emergency_stop(
-            db, actor=actor, scope=scope, request=request, outcome=outcome
-        )
+        outcome = await emergency_stop(db, actor=actor, scope=scope, request=request, outcome=outcome)
         await db.commit()
         return outcome
     except Exception:
@@ -383,16 +370,12 @@ async def cancel_live_work(
         try:
             from app.models.audit_log import AuditLog
 
-            entry = (
-                await db.execute(select(AuditLog).where(AuditLog.id == barrier.audit_id))
-            ).scalar_one_or_none()
+            entry = (await db.execute(select(AuditLog).where(AuditLog.id == barrier.audit_id))).scalar_one_or_none()
             if entry is not None:
                 entry.details = {**(entry.details or {}), "phase": "incomplete"}
                 await db.commit()
         except Exception:
-            logger.warning(
-                "Emergency stop: could not mark the trail incomplete", exc_info=True
-            )
+            logger.warning("Emergency stop: could not mark the trail incomplete", exc_info=True)
             await db.rollback()
     return barrier
 
@@ -453,14 +436,18 @@ async def record_stop_reason(
     if stopped_at_raw:
         stopped_at = datetime.fromisoformat(stopped_at_raw)
         rows = (
-            await db.execute(
-                select(Assignment).where(
-                    Assignment.paused_reason == PANIC_STOP_REASON,
-                    Assignment.paused_by_user_id == actor.id,
-                    Assignment.paused_at == stopped_at,
+            (
+                await db.execute(
+                    select(Assignment).where(
+                        Assignment.paused_reason == PANIC_STOP_REASON,
+                        Assignment.paused_by_user_id == actor.id,
+                        Assignment.paused_at == stopped_at,
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for assignment in rows:
             current = (assignment.paused_details or "").split(" Reason: ", 1)[0]
             assignment.paused_details = f"{current} Reason: {reason}"
@@ -604,16 +591,12 @@ async def _cancel_background_tasks(
 ) -> None:
     from app.services.sub_agent import cancel_sub_agent_tasks_for_scope
 
-    tasks, executions = await cancel_sub_agent_tasks_for_scope(
-        db, user_id=owner, error=message
-    )
+    tasks, executions = await cancel_sub_agent_tasks_for_scope(db, user_id=owner, error=message)
     outcome.sub_agent_tasks_cancelled += tasks
     outcome.executions_cancelled += executions
 
 
-async def _cancel_chat_turns(
-    db: AsyncSession, *, owner: uuid.UUID | None, outcome: EmergencyStopOutcome
-) -> None:
+async def _cancel_chat_turns(db: AsyncSession, *, owner: uuid.UUID | None, outcome: EmergencyStopOutcome) -> None:
     """Ask every in-flight chat turn in scope to stop, wherever it runs.
 
     The run row flip in :func:`_cancel_runs` is what the loop's handover
@@ -629,9 +612,7 @@ async def _cancel_chat_turns(
     try:
         conversation_ids = await list_processing_conversations()
     except Exception:
-        logger.warning(
-            "Emergency stop: could not list in-flight chat turns", exc_info=True
-        )
+        logger.warning("Emergency stop: could not list in-flight chat turns", exc_info=True)
         return
     if not conversation_ids:
         return
@@ -643,9 +624,7 @@ async def _cancel_chat_turns(
         for batch in chunked(wanted, _ID_CHUNK):
             rows = (
                 await db.execute(
-                    select(Conversation.id).where(
-                        Conversation.id.in_(batch), Conversation.user_id == owner
-                    )
+                    select(Conversation.id).where(Conversation.id.in_(batch), Conversation.user_id == owner)
                 )
             ).scalars()
             mine.update(str(cid) for cid in rows)
@@ -655,10 +634,7 @@ async def _cancel_chat_turns(
     counted = set(outcome.cancelled_conversation_ids)
     for conversation_id in conversation_ids:
         try:
-            if (
-                await request_turn_cancel(conversation_id)
-                and conversation_id not in counted
-            ):
+            if await request_turn_cancel(conversation_id) and conversation_id not in counted:
                 outcome.chat_turns_cancelled += 1
                 outcome.cancelled_conversation_ids.append(conversation_id)
         except Exception:
@@ -784,8 +760,7 @@ async def _sweep_orphaned_sub_flows(outcome: EmergencyStopOutcome) -> None:
         with suppress(Exception):
             await publish_flow_run_update(run)
     logger.warning(
-        "Emergency stop: cancelled %d sub-flow run(s) a cancelled run started "
-        "during the stop (scope=%s)",
+        "Emergency stop: cancelled %d sub-flow run(s) a cancelled run started during the stop (scope=%s)",
         len(cancelled),
         outcome.scope,
     )
@@ -808,30 +783,20 @@ async def _cancel_runner_commands(
     from app.models.runner import RunnerCommand
     from app.services.runner_transport import give_up_on_command
 
-    query = select(RunnerCommand.id).where(
-        RunnerCommand.status.in_(("pending", "pending_approval", "dispatched"))
-    )
+    query = select(RunnerCommand.id).where(RunnerCommand.status.in_(("pending", "pending_approval", "dispatched")))
     if owner is not None:
         query = query.where(RunnerCommand.user_id == owner)
     command_ids = list((await db.execute(query)).scalars().all())
     for command_id in command_ids:
-        snapshot = await give_up_on_command(
-            command_id, message, undelivered_status="cancelled", db=db
-        )
-        if (
-            snapshot is not None
-            and snapshot["status"] == "cancelled"
-            and snapshot["error"] == message
-        ):
+        snapshot = await give_up_on_command(command_id, message, undelivered_status="cancelled", db=db)
+        if snapshot is not None and snapshot["status"] == "cancelled" and snapshot["error"] == message:
             outcome.runner_commands_cancelled += 1
             outcome.finished_runner_command_ids.append(command_id)
     if command_ids:
         await db.flush()
 
 
-async def _cancel_platform_only(
-    db: AsyncSession, *, now: datetime, outcome: EmergencyStopOutcome
-) -> None:
+async def _cancel_platform_only(db: AsyncSession, *, now: datetime, outcome: EmergencyStopOutcome) -> None:
     """Evaluation runs and autonomous pentest runs — no owner, admin surfaces."""
     from app.models.evaluation import EvaluationRun
     from app.models.orchestration import OrchestrationExecution
@@ -850,10 +815,9 @@ async def _cancel_platform_only(
     # is locked in id order, so two overlapping stops take the same sequence.
     rows = (
         await db.execute(
-            select(OrchestrationExecution.id, OrchestrationExecution.adapter).where(
-                OrchestrationExecution.adapter.in_(
-                    (EVALUATION_ADAPTER, AUTONOMOUS_ADAPTER)
-                ),
+            select(OrchestrationExecution.id, OrchestrationExecution.adapter)
+            .where(
+                OrchestrationExecution.adapter.in_((EVALUATION_ADAPTER, AUTONOMOUS_ADAPTER)),
                 OrchestrationExecution.state.in_(("pending", "running")),
             )
             .order_by(OrchestrationExecution.id)
@@ -870,13 +834,17 @@ async def _cancel_platform_only(
     # Locked as read: a run a worker completes meanwhile drops out once its lock is
     # granted, as PostgreSQL re-checks the status, instead of being overwritten.
     eval_runs = (
-        await db.execute(
-            select(EvaluationRun)
-            .where(EvaluationRun.status.in_(("pending", "running")))
-            .order_by(EvaluationRun.id)
-            .with_for_update()
+        (
+            await db.execute(
+                select(EvaluationRun)
+                .where(EvaluationRun.status.in_(("pending", "running")))
+                .order_by(EvaluationRun.id)
+                .with_for_update()
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     for run in eval_runs:
         run.status = "cancelled"
         run.error = STOP_MESSAGE
@@ -892,9 +860,7 @@ async def _cancel_platform_only(
             close_episodes_for_cancelled_runs,
         )
 
-        await close_episodes_for_cancelled_runs(
-            db, run_ids=[run.id for run in eval_runs], error=STOP_MESSAGE
-        )
+        await close_episodes_for_cancelled_runs(db, run_ids=[run.id for run in eval_runs], error=STOP_MESSAGE)
     if eval_runs or rows:
         await db.flush()
 
@@ -916,8 +882,7 @@ async def _pause_assignments(
         query = query.where(scope_filter)
     assignments = (await db.execute(query)).scalars().all()
     details = (
-        f"Emergency stop pressed by {actor_label} "
-        f"({'whole platform' if scope == 'platform' else 'own activity'})."
+        f"Emergency stop pressed by {actor_label} ({'whole platform' if scope == 'platform' else 'own activity'})."
     )
     for assignment in assignments:
         pause_assignment(
@@ -992,9 +957,7 @@ async def sweep_late_admissions(outcome: EmergencyStopOutcome) -> int:
     """
     if outcome.stopped_at is None:
         return 0
-    later_self_pass = (
-        outcome.owner_id is not None and outcome.first_swept_at is not None
-    )
+    later_self_pass = outcome.owner_id is not None and outcome.first_swept_at is not None
     if outcome.first_swept_at is None:
         outcome.first_swept_at = datetime.now(UTC)
     from app.a2a.client.delegation import spawn_run_cancel
@@ -1122,9 +1085,7 @@ async def _sweep_platform_live_work(outcome: EmergencyStopOutcome) -> None:
     tasks = executions = chats_before = 0
     try:
         async with async_session() as db:
-            tasks, executions = await cancel_sub_agent_tasks_for_scope(
-                db, user_id=None, error=STOP_MESSAGE
-            )
+            tasks, executions = await cancel_sub_agent_tasks_for_scope(db, user_id=None, error=STOP_MESSAGE)
             chats_before = outcome.chat_turns_cancelled
             await _cancel_chat_turns(db, owner=None, outcome=outcome)
             chats = outcome.chat_turns_cancelled - chats_before
@@ -1157,17 +1118,13 @@ async def _sweep_platform_live_work(outcome: EmergencyStopOutcome) -> None:
         )
 
 
-async def _add_to_audit_counts(
-    db: AsyncSession, outcome: EmergencyStopOutcome, **increments: int
-) -> None:
+async def _add_to_audit_counts(db: AsyncSession, outcome: EmergencyStopOutcome, **increments: int) -> None:
     """Add a sweep's counts to the stop's ``panic_stop`` audit row."""
     if outcome.audit_id is None:
         return
     from app.models.audit_log import AuditLog
 
-    entry = (
-        await db.execute(select(AuditLog).where(AuditLog.id == outcome.audit_id))
-    ).scalar_one_or_none()
+    entry = (await db.execute(select(AuditLog).where(AuditLog.id == outcome.audit_id))).scalar_one_or_none()
     if entry is None:
         return
     details = dict(entry.details or {})
@@ -1248,9 +1205,7 @@ async def announce_stopped_work(outcome: EmergencyStopOutcome, *, conversation_i
             from app.services import runner_transport
 
             # Wakes each command's waiter and the parked flow nodes.
-            await runner_transport.announce_finished_commands(
-                outcome.finished_runner_command_ids, "cancelled"
-            )
+            await runner_transport.announce_finished_commands(outcome.finished_runner_command_ids, "cancelled")
 
 
 async def _resumed_since(outcome: EmergencyStopOutcome) -> bool:
@@ -1292,8 +1247,7 @@ async def _delayed_sweep(outcome: EmergencyStopOutcome, delay: float) -> None:
     await asyncio.sleep(delay)
     if await _resumed_since(outcome):
         logger.info(
-            "Emergency stop: delayed sweep skipped, the stop was lifted meanwhile "
-            "(scope=%s)",
+            "Emergency stop: delayed sweep skipped, the stop was lifted meanwhile (scope=%s)",
             outcome.scope,
         )
         return
@@ -1312,9 +1266,7 @@ async def after_resume_commit(outcome: ResumeOutcome) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _panic_paused_query(
-    owner: uuid.UUID | None, *, platform_stop_times: list[datetime] | None = None
-):
+def _panic_paused_query(owner: uuid.UUID | None, *, platform_stop_times: list[datetime] | None = None):
     """The assignments a resume in *owner*'s scope re-enables.
 
     The platform scope takes only what a platform stop paused (their
@@ -1467,26 +1419,17 @@ async def resume_after_emergency_stop(
         # A user's assignments paused by a PLATFORM stop are that stop's
         # boundary, not theirs to lift one scope at a time: only lifting the
         # platform stop (an administrator) resumes them.
-        raise PlatformStopActiveError(
-            "A platform-wide emergency stop is in effect; only an administrator "
-            "can lift it"
-        )
+        raise PlatformStopActiveError("A platform-wide emergency stop is in effect; only an administrator can lift it")
 
     platform_times = await _platform_stop_times(db) if owner is None else None
     open_stops = await _open_self_stops(db)
     assignments = [
         assignment
-        for assignment in (
-            await db.execute(
-                _panic_paused_query(owner, platform_stop_times=platform_times)
-            )
-        ).scalars()
+        for assignment in (await db.execute(_panic_paused_query(owner, platform_stop_times=platform_times))).scalars()
         if not _covered_by_open_stop(assignment, open_stops, lifting=owner)
     ]
     for assignment in assignments:
-        await resume_assignment(
-            db, assignment=assignment, user=actor, request=request, note=reason
-        )
+        await resume_assignment(db, assignment=assignment, user=actor, request=request, note=reason)
         outcome.assignments_resumed += 1
 
     if owner is None:
@@ -1615,17 +1558,11 @@ async def _platform_stop_state(db: AsyncSession) -> _PlatformStopState:
     return _PlatformStopState(
         at=row.platform_stop_at,
         times=tuple(times),
-        ai_override=(
-            row.platform_stop_ai_override
-            if isinstance(row.platform_stop_ai_override, bool)
-            else None
-        ),
+        ai_override=(row.platform_stop_ai_override if isinstance(row.platform_stop_ai_override, bool) else None),
     )
 
 
-async def _open_platform_stop(
-    db: AsyncSession, *, stopped_at: datetime, ai_override_before_stop: bool | None
-) -> None:
+async def _open_platform_stop(db: AsyncSession, *, stopped_at: datetime, ai_override_before_stop: bool | None) -> None:
     """Record a platform stop on ``PlatformSettings``, in the barrier's transaction.
 
     The first stop of a sequence opens it with the AI override it found; a
@@ -1677,9 +1614,7 @@ async def serialize_stop_transitions(db: AsyncSession) -> None:
     """
     from sqlalchemy import text
 
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext('xtm_one:emergency_stop'))")
-    )
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('xtm_one:emergency_stop'))"))
 
 
 async def platform_stop_open(db: AsyncSession) -> bool:
@@ -1726,9 +1661,7 @@ async def _stop_in_effect_for(
     if platform_since is not None:
         # Rows of the open sequence only: with its own rows deleted, an older
         # lifted stop must not stand in for it.
-        query = _latest(
-            AuditLog.entity_type == "platform", AuditLog.created_at >= platform_since
-        )
+        query = _latest(AuditLog.entity_type == "platform", AuditLog.created_at >= platform_since)
         return (await db.execute(query)).scalar_one_or_none()
     if pressed is not None:
         query = _latest(AuditLog.entity_type == "user", AuditLog.user_id == actor.id)
@@ -1772,19 +1705,13 @@ async def emergency_stop_status(db: AsyncSession, *, actor: User) -> dict[str, A
 
     async def _paused(owner: uuid.UUID | None) -> list[Any]:
         platform_times = await _platform_stop_times(db) if owner is None else None
-        query = _panic_paused_query(
-            owner, platform_stop_times=platform_times
-        ).with_only_columns(
+        query = _panic_paused_query(owner, platform_stop_times=platform_times).with_only_columns(
             Assignment.user_id, Assignment.run_as_user_id, Assignment.paused_at
         )
         return list((await db.execute(query)).all())
 
     def _resumable(rows: list[Any], owner: uuid.UUID | None) -> int:
-        return sum(
-            1
-            for row in rows
-            if not _covered_by_open_stop(row, open_stops, lifting=owner)
-        )
+        return sum(1 for row in rows if not _covered_by_open_stop(row, open_stops, lifting=owner))
 
     platform_stop = await _platform_stop_state(db)
     platform_open = platform_stop.at is not None
@@ -1831,16 +1758,10 @@ async def emergency_stop_status(db: AsyncSession, *, actor: User) -> dict[str, A
             details = last.details or {}
             # The banner reaches every user during a platform stop: a display
             # name, like ``paused_by_label``, not the audit row's email.
-            pressed_by = (
-                await db.execute(select(User).where(User.id == last.user_id))
-            ).scalar_one_or_none()
+            pressed_by = (await db.execute(select(User).where(User.id == last.user_id))).scalar_one_or_none()
             status["last_stop"] = {
                 "at": last.created_at.isoformat() if last.created_at else None,
-                "by": (
-                    actor_display_name(pressed_by)
-                    if pressed_by is not None
-                    else last.user_email
-                ),
+                "by": (actor_display_name(pressed_by) if pressed_by is not None else last.user_email),
                 "scope": details.get("scope"),
                 "reason": details.get("reason"),
             }
@@ -1877,9 +1798,7 @@ def _display_prefix(raw_token: str) -> str:
     return raw_token[:12] + "..."
 
 
-async def carries_current_token_prefix(
-    db: AsyncSession, raw_token: str | None
-) -> bool:
+async def carries_current_token_prefix(db: AsyncSession, raw_token: str | None) -> bool:
     """Whether *raw_token* starts like the configured emergency token.
 
     What the token route still checks once its per-address ceiling is spent,
@@ -1897,9 +1816,7 @@ async def carries_current_token_prefix(
     ps = await get_platform_settings(db)
     if not ps.emergency_stop_token_hash or not ps.emergency_stop_token_prefix:
         return False
-    return timing_safe_str_eq(
-        _display_prefix(raw_token), ps.emergency_stop_token_prefix
-    )
+    return timing_safe_str_eq(_display_prefix(raw_token), ps.emergency_stop_token_prefix)
 
 
 async def emergency_token_status(db: AsyncSession) -> dict[str, Any]:
@@ -1924,9 +1841,7 @@ async def emergency_token_status(db: AsyncSession) -> dict[str, Any]:
     }
 
 
-async def generate_emergency_token(
-    db: AsyncSession, *, actor: User, request: Request | None = None
-) -> dict[str, Any]:
+async def generate_emergency_token(db: AsyncSession, *, actor: User, request: Request | None = None) -> dict[str, Any]:
     """Mint (or rotate) the emergency token. Returns the raw token — once.
 
     Rotation is implicit: there is one token per platform, and generating a
@@ -1944,9 +1859,7 @@ async def generate_emergency_token(
     raw = f"{EMERGENCY_TOKEN_PREFIX}{secrets.token_hex(24)}"
     now = datetime.now(UTC)
     rotated = bool(ps.emergency_stop_token_hash)
-    ps.emergency_stop_token_hash = (
-        await bcrypt_hashpw_async(raw.encode("utf-8"))
-    ).decode("utf-8")
+    ps.emergency_stop_token_hash = (await bcrypt_hashpw_async(raw.encode("utf-8"))).decode("utf-8")
     ps.emergency_stop_token_prefix = _display_prefix(raw)
     ps.emergency_stop_token_created_at = now
     ps.emergency_stop_token_created_by = actor.email
@@ -1959,11 +1872,7 @@ async def generate_emergency_token(
         action=AUDIT_ACTION_TOKEN_GENERATED,
         entity_type="platform",
         entity_name="Emergency stop token",
-        summary=(
-            "Rotated the emergency stop API token"
-            if rotated
-            else "Generated the emergency stop API token"
-        ),
+        summary=("Rotated the emergency stop API token" if rotated else "Generated the emergency stop API token"),
         details={"prefix": ps.emergency_stop_token_prefix, "rotated": rotated},
         request=request,
     )
@@ -1975,9 +1884,7 @@ async def generate_emergency_token(
     }
 
 
-async def revoke_emergency_token(
-    db: AsyncSession, *, actor: User, request: Request | None = None
-) -> bool:
+async def revoke_emergency_token(db: AsyncSession, *, actor: User, request: Request | None = None) -> bool:
     """Drop the token. Returns False when none was configured."""
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.services.audit import log_audit
@@ -2029,15 +1936,11 @@ async def _token_actor(db: AsyncSession, creator_id: uuid.UUID | None) -> User |
     async def _creator(*conditions) -> User | None:
         if creator_id is None:
             return None
-        return (
-            await db.execute(select(User).where(User.id == creator_id, *conditions))
-        ).scalar_one_or_none()
+        return (await db.execute(select(User).where(User.id == creator_id, *conditions))).scalar_one_or_none()
 
     async def _oldest(*conditions) -> User | None:
         return (
-            await db.execute(
-                select(User).where(*conditions).order_by(User.created_at.asc()).limit(1)
-            )
+            await db.execute(select(User).where(*conditions).order_by(User.created_at.asc()).limit(1))
         ).scalar_one_or_none()
 
     return (
@@ -2068,9 +1971,7 @@ async def resolve_emergency_token(
         raw_token
         and raw_token.startswith(EMERGENCY_TOKEN_PREFIX)
         and ps.emergency_stop_token_hash
-        and await bcrypt_checkpw_async(
-            raw_token.encode("utf-8"), ps.emergency_stop_token_hash.encode("utf-8")
-        )
+        and await bcrypt_checkpw_async(raw_token.encode("utf-8"), ps.emergency_stop_token_hash.encode("utf-8"))
     )
     if not accepted:
         # ``audit_logs.user_id`` is NOT NULL and the caller has no identity, so
@@ -2121,27 +2022,19 @@ async def emergency_stop_with_token(
     sweep — see :func:`arm_admission_barrier`. The token and the reason are
     written on the trail with the barrier, so they survive a failed phase 2.
     """
-    outcome = await arm_admission_barrier(
-        db, actor=actor, scope="platform", request=request
-    )
+    outcome = await arm_admission_barrier(db, actor=actor, scope="platform", request=request)
     details_note = "via the emergency stop API token"
     if outcome.audit_id is not None:
         from app.models.audit_log import AuditLog
 
-        entry = (
-            await db.execute(select(AuditLog).where(AuditLog.id == outcome.audit_id))
-        ).scalar_one()
+        entry = (await db.execute(select(AuditLog).where(AuditLog.id == outcome.audit_id))).scalar_one()
         entry.details = {**(entry.details or {}), "via": "api_token"}
         if reason and reason.strip():
-            await record_stop_reason(
-                db, actor=actor, audit_id=outcome.audit_id, reason=reason
-            )
+            await record_stop_reason(db, actor=actor, audit_id=outcome.audit_id, reason=reason)
         else:
             entry.summary = f"{entry.summary} ({details_note})"
     await db.commit()
     from app.services import ai_state
 
     ai_state.invalidate_cache()
-    return await cancel_live_work(
-        db, actor=actor, scope="platform", request=request, outcome=outcome
-    )
+    return await cancel_live_work(db, actor=actor, scope="platform", request=request, outcome=outcome)

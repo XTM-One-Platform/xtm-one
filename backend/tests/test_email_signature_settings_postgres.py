@@ -142,8 +142,14 @@ async def _world(db) -> dict:
     db.add_all([first, second])
     await db.commit()
     return {
-        "owner": owner, "other": other, "mailbox": mailbox, "signatures": signatures,
-        "private": private, "chat": chat, "first": first, "second": second,
+        "owner": owner,
+        "other": other,
+        "mailbox": mailbox,
+        "signatures": signatures,
+        "private": private,
+        "chat": chat,
+        "first": first,
+        "second": second,
     }
 
 
@@ -158,7 +164,9 @@ async def _send_as(scratch, agent_id, owner: User, sent: list[dict]) -> str:
         )
     sent.clear()
     result = await executor.execute_tool(
-        ToolCall(id="c1", name="send_microsoft_email", arguments={"to": "b@example.com", "subject": "Hi", "body": "Hello"})
+        ToolCall(
+            id="c1", name="send_microsoft_email", arguments={"to": "b@example.com", "subject": "Hi", "body": "Hello"}
+        )
     )
     assert not result.is_error, result.content
     (payload,) = sent
@@ -222,7 +230,11 @@ async def test_the_settings_are_written_checked_and_shown_to_a_non_admin():
             assert [(r["integration_name"], r["signature_mode"]) for r in rows] == [("Mailbox", "off")]
             assert rows[0]["inherited"]["integration_name"] == "Signatures" and rows[0]["inherited"]["enabled"]
             assert rows[0]["effective"] == {
-                "enabled": False, "integration_id": None, "integration_name": None, "off_by": "binding", "missing": None,
+                "enabled": False,
+                "integration_id": None,
+                "integration_name": None,
+                "off_by": "binding",
+                "missing": None,
             }
             first_rows = (await client.get(f"/api/v1/agents/{world['first'].id}/email-signatures")).json()["bindings"]
             assert first_rows[0]["signature_mode"] == "inherit" and first_rows[0]["effective"]["enabled"]
@@ -273,7 +285,9 @@ async def test_a_run_signs_as_the_settings_say(_services):
         async with scratch.sessions() as db:
             agent = await db.get(Agent, world["first"].id)
             _definitions, executor = await build_integration_tools(
-                db, ToolBindings(agent.integration_bindings, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"user_id": str(owner.id)}
+                db,
+                ToolBindings(agent.integration_bindings, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+                context={"user_id": str(owner.id)},
             )
         answer = await executor.execute_tool(ToolCall(id="c2", name="get_microsoft_email_signature", arguments={}))
         assert "no signature integration is available" in answer.content

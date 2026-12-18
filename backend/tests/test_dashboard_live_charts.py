@@ -89,13 +89,26 @@ def test_opencti_presets_follow_the_widget_s_parameters():
         return presentation_of("opencti", check_native("opencti", native).native)["options"]
 
     line = CASES["opencti-line"]["native"]
-    assert (preset(line)["xAxisType"], preset(line)["dateFormat"], preset(line)["legendDisplay"]) == ("category", "monthYear", "bottom")
+    assert (preset(line)["xAxisType"], preset(line)["dateFormat"], preset(line)["legendDisplay"]) == (
+        "category",
+        "monthYear",
+        "bottom",
+    )
     area = CASES["opencti-area"]["native"]
-    assert (preset(area)["xAxisType"], preset(area)["dateFormat"], preset(area)["stackMode"], preset(area)["fill"]) == ("time", "date", "stacked", "gradient")
+    assert (preset(area)["xAxisType"], preset(area)["dateFormat"], preset(area)["stackMode"], preset(area)["fill"]) == (
+        "time",
+        "date",
+        "stacked",
+        "gradient",
+    )
     tree = CASES["opencti-tree"]["native"]
     assert (preset(tree).get("colorByPoint"), preset(tree).get("valueShades")) == (True, None)
     plain_tree = {**tree, "parameters": {}}
-    assert (preset(plain_tree).get("colorByPoint"), preset(plain_tree)["valueShades"], preset(plain_tree)["paletteLead"]) == (None, True, "accent")
+    assert (
+        preset(plain_tree).get("colorByPoint"),
+        preset(plain_tree)["valueShades"],
+        preset(plain_tree)["paletteLead"],
+    ) == (None, True, "accent")
     bars = {**CASES["opencti-horizontal-bar"]["native"], "parameters": {"distributed": True}}
     assert (preset(bars)["colorByPoint"], preset(bars)["openLinks"], preset(bars)["barSize"]) == (True, True, 30)
 
@@ -107,11 +120,19 @@ def test_openaev_colours_by_meaning_server_side():
     assert {i["color"] for i in structural} == {"#f14337"}
     assert [i["key"] for i in structural] == ["sp-1", "sp-2", "sp-3"]
     status = CASES["openaev-donut-status"]["data"]["items"]
-    assert [(i["label"], i["color"]) for i in status] == [("SUCCESS", "success"), ("FAILED", "#f14337"), ("PENDING", "#9e9e9e")]
+    assert [(i["label"], i["color"]) for i in status] == [
+        ("SUCCESS", "success"),
+        ("FAILED", "#f14337"),
+        ("PENDING", "#9e9e9e"),
+    ]
     radar = CASES["openaev-posture-radar"]["data"]["series"]
     # A miss is red, NOT DETECTED included (OpenAEV draws it green: a defect drawn as intended); a status named
     # as OpenAEV translates it in the legend, another label as it comes.
-    assert [(s["name"], s["color"]) for s in radar] == [("Success", "success"), ("Failed", "#f14337"), ("NOT DETECTED", "#f14337")]
+    assert [(s["name"], s["color"]) for s in radar] == [
+        ("Success", "success"),
+        ("Failed", "#f14337"),
+        ("NOT DETECTED", "#f14337"),
+    ]
     # The line uses no meaning: its series take the palette.
     assert all("color" not in s for s in CASES["openaev-line"]["data"]["series"])
     # Horizontal bars of one series: a colour per bar from the palette, none in the data.
@@ -136,7 +157,11 @@ def test_openaev_presets_follow_the_series():
         return presentation_of("openaev", check_native("openaev", native).native)["options"]
 
     one = CASES["openaev-horizontal-bar"]["native"]
-    assert (preset(one)["colorByPoint"], preset(one)["dataValuesDisplay"], preset(one)["legendDisplay"]) == (True, "all", "off")
+    assert (preset(one)["colorByPoint"], preset(one)["dataValuesDisplay"], preset(one)["legendDisplay"]) == (
+        True,
+        "all",
+        "off",
+    )
     two = json.loads(json.dumps(one))
     two["widget_config"]["series"] = two["widget_config"]["series"] * 2
     assert ("colorByPoint" in preset(two), preset(two)["legendDisplay"]) == (False, "bottom")
@@ -156,7 +181,9 @@ def test_types_without_a_chart_have_no_chart_preset():
 
 
 def test_item_keys_are_kept_and_cut():
-    data = distribution_data([("a", 1, {"key": "k" * 300, "color": "url(x)", "link": "javascript:alert(1)"})] * (MAX_ITEMS + 5))
+    data = distribution_data(
+        [("a", 1, {"key": "k" * 300, "color": "url(x)", "link": "javascript:alert(1)"})] * (MAX_ITEMS + 5)
+    )
     assert len(data["items"]) == MAX_ITEMS
     assert data["items"][0] == {"label": "a", "value": 1.0, "key": "k" * 100}
 
@@ -164,7 +191,14 @@ def test_item_keys_are_kept_and_cut():
 @pytest.mark.parametrize(
     ("text", "colour"),
     # Checked against OpenCTI's ``stringToColour`` run by node.
-    [("IPv4-Addr", "#f92e56"), ("Domain-Name", "#f43dcf"), ("APT28", "#0b97b9"), ("é😀x", "#ec89b0"), ("true", "#2e7d32"), ("", "#5d4037")],
+    [
+        ("IPv4-Addr", "#f92e56"),
+        ("Domain-Name", "#f43dcf"),
+        ("APT28", "#0b97b9"),
+        ("é😀x", "#ec89b0"),
+        ("true", "#2e7d32"),
+        ("", "#5d4037"),
+    ],
 )
 def test_string_colours_are_opencti_s(text, colour):
     assert string_to_colour(text) == colour
@@ -172,7 +206,12 @@ def test_string_colours_are_opencti_s(text, colour):
 
 def test_entity_colours_are_opencti_s():
     assert [item_color(t) for t in ("Malware", "Intrusion-Set", "Report", "uses", "Country", "Restricted")] == [
-        "#F0B60A", "#FF9800", "#70B23B", "#616161", "#05ACC1", "#424242",
+        "#F0B60A",
+        "#FF9800",
+        "#70B23B",
+        "#616161",
+        "#05ACC1",
+        "#424242",
     ]
     # An observable's and an unknown string's colour is hashed.
     assert item_color("IPv4-Addr") == "#f92e56"

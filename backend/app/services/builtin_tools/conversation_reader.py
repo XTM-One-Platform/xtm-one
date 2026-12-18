@@ -176,16 +176,13 @@ async def build_conversation_reader_tool(
         except (TypeError, ValueError):
             size = DEFAULT_READ_LIMIT
         total = (
-            await session.execute(
-                select(func.count()).select_from(Message).where(visible_message_filter(conv.id))
-            )
+            await session.execute(select(func.count()).select_from(Message).where(visible_message_filter(conv.id)))
         ).scalar_one()
         if total == 0:
             return "That conversation holds no message yet."
         if start >= total:
             return (
-                f"Offset {start} is past the end: the conversation holds {total} "
-                f"messages (offsets 0 to {total - 1})."
+                f"Offset {start} is past the end: the conversation holds {total} messages (offsets 0 to {total - 1})."
             )
         rows = (
             await session.execute(

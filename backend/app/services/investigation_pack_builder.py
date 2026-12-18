@@ -319,7 +319,9 @@ class StepSpec(BaseModel):
     @classmethod
     def _key(cls, value: str) -> str:
         if not _STEP_KEY.match(value):
-            raise ValueError("a step key is 1-40 lowercase letters, digits, '-' or '_', starting with a letter or digit")
+            raise ValueError(
+                "a step key is 1-40 lowercase letters, digits, '-' or '_', starting with a letter or digit"
+            )
         return value
 
     @field_validator("icon")
@@ -373,7 +375,9 @@ class PackDefinition(BaseModel):
                 if source.pivot_step is None:
                     continue
                 if source.pivot_step not in position or position[source.pivot_step] < i:
-                    raise ValueError(f"step {step.key!r} pivots into {source.pivot_step!r}, which is not it or a later step")
+                    raise ValueError(
+                        f"step {step.key!r} pivots into {source.pivot_step!r}, which is not it or a later step"
+                    )
                 fed.add(source.pivot_step)
         for step in self.steps:
             if not step.sources and step.key not in fed:
@@ -442,7 +446,9 @@ class PackFields(BaseModel):
             step = by_key[exposed.step]
             types = _source_types(self.subject_types, step, step.sources[exposed.source])
             if exposed.setting == "pivot_scope" and "domain_list" not in types:
-                raise ValueError(f"setting {exposed.key!r}: only a source answering a list of domains has a pivot depth")
+                raise ValueError(
+                    f"setting {exposed.key!r}: only a source answering a list of domains has a pivot depth"
+                )
         return self
 
 
@@ -902,7 +908,12 @@ def builder_catalog() -> dict[str, Any]:
     return {
         "subject_types": list(SUBJECT_TYPES),
         "kinds": [
-            {"kind": kind, "label": _KIND_NAMES[kind], "description": KIND_DESCRIPTIONS[kind], "subject_types": list(types)}
+            {
+                "kind": kind,
+                "label": _KIND_NAMES[kind],
+                "description": KIND_DESCRIPTIONS[kind],
+                "subject_types": list(types),
+            }
             for kind, types in KIND_SUBJECT_TYPES.items()
         ],
         "reference_sources": [

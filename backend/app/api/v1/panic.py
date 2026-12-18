@@ -199,9 +199,7 @@ async def emergency_stop(
     # cancels what is live, which is then the complete set: nothing can be
     # admitted between the two. The post-commit sweep stays as the backstop
     # for a replica that read the pre-commit state a moment earlier.
-    outcome = await panic.arm_admission_barrier(
-        db, actor=user, scope=body.scope, request=request
-    )
+    outcome = await panic.arm_admission_barrier(db, actor=user, scope=body.scope, request=request)
     await db.commit()
     if outcome.ai_disabled:
         from app.services import ai_state
@@ -209,9 +207,7 @@ async def emergency_stop(
         ai_state.invalidate_cache()
     # Commits; a failure past the barrier is rolled back and reported as
     # ``completed = False``, and the after-commit sweeps still run.
-    outcome = await panic.cancel_live_work(
-        db, actor=user, scope=body.scope, request=request, outcome=outcome
-    )
+    outcome = await panic.cancel_live_work(db, actor=user, scope=body.scope, request=request, outcome=outcome)
     await panic.after_commit(outcome)
     return EmergencyStopResponse(**outcome.response())
 
@@ -229,15 +225,11 @@ async def emergency_stop_reason(
     stop has succeeded, and this call annotates the audit row it returned
     (and the assignments it paused). Only the operator who pressed it can."""
     try:
-        annotated = await panic.record_stop_reason(
-            db, actor=user, audit_id=audit_id, reason=body.reason
-        )
+        annotated = await panic.record_stop_reason(db, actor=user, audit_id=audit_id, reason=body.reason)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     await db.commit()
-    return EmergencyStopReasonResponse(
-        audit_id=str(audit_id), assignments_annotated=annotated
-    )
+    return EmergencyStopReasonResponse(audit_id=str(audit_id), assignments_annotated=annotated)
 
 
 @router.post("/resume", response_model=EmergencyResumeResponse)

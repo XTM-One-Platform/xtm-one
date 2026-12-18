@@ -50,9 +50,7 @@ class _MockSession:
 
     async def execute(self, statement):
         # The provider config lock returns nothing the endpoint reads.
-        if getattr(statement, "_for_update_arg", None) is not None or "pg_advisory" in str(
-            statement
-        ):
+        if getattr(statement, "_for_update_arg", None) is not None or "pg_advisory" in str(statement):
             return _Result(None)
         return self._results.pop(0)
 

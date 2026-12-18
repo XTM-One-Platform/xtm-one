@@ -80,6 +80,22 @@ def test_the_ask_ariane_launcher_shows_and_opens_the_panel():
     assert module.procedure_answer("users.getUserTheme", "light") == "light"
 
 
+def test_is_logged_in_answers_the_whole_contract_the_auth_provider_reads():
+    """auth-provider.tsx destructures sessionExpiresInMs and renewsThroughXtmOne off isLoggedIn (xtm-one #6127).
+
+    It adds sessionExpiresInMs to the answer time: a missing key made ``new Date(number + undefined)`` throw
+    ``RangeError: Invalid time value`` and no page of the shell rendered. getMe stays the four user fields.
+    """
+    module = _module()
+    logged_in = module.procedure_answer("isLoggedIn", "dark")
+    assert set(logged_in) == {"id", "email", "name", "title", "sessionExpiresInMs", "renewsThroughXtmOne"}
+    assert type(logged_in["sessionExpiresInMs"]) is int and logged_in["sessionExpiresInMs"] > 0
+    assert type(logged_in["renewsThroughXtmOne"]) is bool
+    assert {key: logged_in[key] for key in module.LAB_USER} == module.LAB_USER
+    assert module.procedure_answer("getMe", "dark") == module.LAB_USER
+    assert set(module.LAB_USER) == {"id", "email", "name", "title"}
+
+
 def test_an_unknown_procedure_answers_empty_instead_of_failing():
     module = _module()
     assert module.procedure_answer("riskScenarios.getRiskScenarios", "dark") == []

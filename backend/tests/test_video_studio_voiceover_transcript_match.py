@@ -212,7 +212,7 @@ def test_the_lexicon_lines_are_unchanged_beside_the_transcript_check(monkeypatch
     )
     content = result.content
     assert "Lexicon terms said with" in content
-    assert "Heard back by the speech-to-text:\n- OpenCTI: heard \"open c t i\" (accepted" in content
+    assert 'Heard back by the speech-to-text:\n- OpenCTI: heard "open c t i" (accepted' in content
     assert _share(content) == 100 and "Every word heard as written." in content
 
 

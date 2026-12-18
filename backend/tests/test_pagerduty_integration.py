@@ -332,9 +332,7 @@ async def test_oncalls(monkeypatch):
     handlers, _ = _build()
     out = await handlers["list_pagerduty_oncalls"](escalation_policy_ids=["PEP1"])
     assert seen[0].url.params.get_list("escalation_policy_ids[]") == ["PEP1"]
-    assert out == (
-        "On call now (1):\n- Level 1 of Edge: Ada (user id: PUSER1), until 2026-11-03T08:00:00Z"
-    )
+    assert out == ("On call now (1):\n- Level 1 of Edge: Ada (user id: PUSER1), until 2026-11-03T08:00:00Z")
 
 
 @pytest.mark.asyncio

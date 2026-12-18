@@ -67,16 +67,12 @@ def _capture_clause(monkeypatch) -> dict:
 
 
 @pytest.mark.parametrize(("role", "is_admin"), [("admin", True), ("user", False), (None, False)])
-async def test_a_company_automation_loads_the_acting_user_s_groups_and_role(
-    monkeypatch, role, is_admin
-):
+async def test_a_company_automation_loads_the_acting_user_s_groups_and_role(monkeypatch, role, is_admin):
     acting = uuid.uuid4()
     seen = _capture_clause(monkeypatch)
     groups = AsyncMock(return_value=["group-1"])
     monkeypatch.setattr(helpers, "get_user_group_ids", groups)
-    db = SimpleNamespace(
-        execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: role))
-    )
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: role)))
 
     await integration_tools.template_candidate_filter(db, acting, company_automation=True)
 
@@ -151,9 +147,7 @@ def test_only_an_evaluation_runs_an_agent_chat_turn_as_a_company_automation():
 
 
 @pytest.mark.parametrize("company_managed", [True, False])
-async def test_an_evaluation_turn_resolves_like_the_bundle_built_for_it(
-    monkeypatch, company_managed
-):
+async def test_an_evaluation_turn_resolves_like_the_bundle_built_for_it(monkeypatch, company_managed):
     chat = AsyncMock(return_value=("answer", None))
     monkeypatch.setattr(agent_chat, "run_agent_chat", chat)
     agent = SimpleNamespace(id=uuid.uuid4(), is_company_managed=company_managed)
@@ -180,9 +174,7 @@ async def test_the_filter_without_an_acting_user_queries_nothing(monkeypatch):
         pytest.param("anonymous", None, id="anonymous_turn"),
     ],
 )
-async def test_the_pipeline_fallback_resolves_candidates_through_the_filter(
-    monkeypatch, user_id, acting
-):
+async def test_the_pipeline_fallback_resolves_candidates_through_the_filter(monkeypatch, user_id, acting):
     candidates = AsyncMock(return_value=true())
     monkeypatch.setattr(integration_tools, "template_candidate_filter", candidates)
     empty = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
@@ -205,9 +197,7 @@ async def _in_ownerless_company_run(read):
 
     @helpers.company_managed_run_scoped
     async def _execute():
-        assert helpers.mark_company_managed_run(
-            SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None)
-        )
+        assert helpers.mark_company_managed_run(SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None))
         return await read()
 
     return await _execute()
@@ -224,11 +214,7 @@ async def test_an_ownerless_company_managed_run_keeps_every_company_integration(
 
     async def read():
         db = SimpleNamespace(execute=AsyncMock())
-        return _sql(
-            await integration_tools.template_candidate_filter(
-                db, None, company_automation=True
-            )
-        )
+        return _sql(await integration_tools.template_candidate_filter(db, None, company_automation=True))
 
     sql = await _in_ownerless_company_run(read)
 

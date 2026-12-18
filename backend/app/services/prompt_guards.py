@@ -363,9 +363,12 @@ async def _audit_model_output(
             if user is not None:
                 await log_security_event(audit_db, user_id=user, **entry)
             else:
-                anchor = audit_anchor_user_id or (
-                    await audit_db.execute(select(User.id).where(func.lower(User.email) == settings.admin_email))
-                ).scalar_one_or_none()
+                anchor = (
+                    audit_anchor_user_id
+                    or (
+                        await audit_db.execute(select(User.id).where(func.lower(User.email) == settings.admin_email))
+                    ).scalar_one_or_none()
+                )
                 if anchor is None:
                     logger.warning(
                         "Prompt guard '%s' matched a model answer (rules=%s) with no user to audit it under",

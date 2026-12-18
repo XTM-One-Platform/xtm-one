@@ -39,8 +39,7 @@ REASON_DESCRIPTIONS: dict[str, str] = {
     "invalid_response": "the vault answered with something that is not a secret value",
     "misconfigured": "the vault provider's own configuration or credentials are missing or invalid",
     "variable_unavailable": (
-        "the secret variable the credential references is deleted, not secret, empty "
-        "or no longer visible to the owner"
+        "the secret variable the credential references is deleted, not secret, empty or no longer visible to the owner"
     ),
 }
 

@@ -264,7 +264,9 @@ def plan_opencrq_assets_outbound(
         if body is None:
             plan.skipped.append(_first(rows, "name") or asset_id)
             continue
-        if not any(outbound_row_matches(_RowView(r), dict(filters or {})) for r in rows if r.get("source") != OPENCRQ_SOURCE):
+        if not any(
+            outbound_row_matches(_RowView(r), dict(filters or {})) for r in rows if r.get("source") != OPENCRQ_SOURCE
+        ):
             continue
         wanted.add(asset_id)
         criticality = str(body.get("criticality") or "unknown")

@@ -551,16 +551,25 @@ async def build_placebo(
         if kind == "persona":
             elements.append(
                 PlaceboElement(
-                    name="", description="", content=content, always_load=False,
-                    ref_id=source.ref_id, version=source.version, lengths={"content": content_length},
+                    name="",
+                    description="",
+                    content=content,
+                    always_load=False,
+                    ref_id=source.ref_id,
+                    version=source.version,
+                    lengths={"content": content_length},
                 )
             )
             continue
         description, listing_length = matched[len(sources) + index]
         elements.append(
             PlaceboElement(
-                name=picked[index], description=description, content=content, always_load=source.always_load,
-                ref_id=source.ref_id, version=source.version,
+                name=picked[index],
+                description=description,
+                content=content,
+                always_load=source.always_load,
+                ref_id=source.ref_id,
+                version=source.version,
                 lengths={"listing": listing_length, "content": content_length},
             )
         )

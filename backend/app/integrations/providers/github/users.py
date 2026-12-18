@@ -65,7 +65,9 @@ def register(
                 lines.append(f"Location: {u['location']}")
             return "\n".join(lines)
 
-    async def list_github_notifications(all_notifications: bool = False, participating: bool = False, count: int = 30) -> str:
+    async def list_github_notifications(
+        all_notifications: bool = False, participating: bool = False, count: int = 30
+    ) -> str:
         """List the authenticated user's notifications (unread by default). Set all_notifications to include read ones."""
         params: dict[str, Any] = {
             "all": "true" if all_notifications else "false",
@@ -74,7 +76,13 @@ def register(
         }
         async with egress_client(timeout=30) as client:
             resp, err = await _common.safe_request(
-                client, "get", f"{_BASE_URL}/notifications", _PROVIDER, "list notifications", headers=headers, params=params
+                client,
+                "get",
+                f"{_BASE_URL}/notifications",
+                _PROVIDER,
+                "list notifications",
+                headers=headers,
+                params=params,
             )
             if err:
                 return err
@@ -108,14 +116,25 @@ def register(
                 # safe="" (not _enc, which preserves "/") so a crafted id
                 # containing "/" cannot change the request path (path-injection).
                 _resp, err = await _common.safe_request(
-                    client, "patch", f"{_BASE_URL}/notifications/threads/{urlquote(thread_id, safe='')}", _PROVIDER, f"mark thread {thread_id} read", headers=headers
+                    client,
+                    "patch",
+                    f"{_BASE_URL}/notifications/threads/{urlquote(thread_id, safe='')}",
+                    _PROVIDER,
+                    f"mark thread {thread_id} read",
+                    headers=headers,
                 )
                 if err:
                     return err
                 return f"Notification thread {thread_id} marked as read."
             if action == "mark_all_read":
                 _resp, err = await _common.safe_request(
-                    client, "put", f"{_BASE_URL}/notifications", _PROVIDER, "mark all notifications read", headers=_json_headers(headers), json={}
+                    client,
+                    "put",
+                    f"{_BASE_URL}/notifications",
+                    _PROVIDER,
+                    "mark all notifications read",
+                    headers=_json_headers(headers),
+                    json={},
                 )
                 if err:
                     return err
@@ -152,8 +171,16 @@ def register(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "all_notifications": {"type": "boolean", "description": "Include read notifications", "default": False},
-                    "participating": {"type": "boolean", "description": "Only notifications where the user is a participant", "default": False},
+                    "all_notifications": {
+                        "type": "boolean",
+                        "description": "Include read notifications",
+                        "default": False,
+                    },
+                    "participating": {
+                        "type": "boolean",
+                        "description": "Only notifications where the user is a participant",
+                        "default": False,
+                    },
                     "count": {"type": "integer", "description": "Max notifications (max 50)", "default": 30},
                 },
                 "required": [],

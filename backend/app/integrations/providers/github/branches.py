@@ -170,9 +170,7 @@ def register(
                         f"and its ruleset governance could not be verified: {rules_err}",
                         RULESET_PERMISSION_HINT,
                     )
-                summary = (
-                    _common.summarize_branch_rules(rules_resp.json()) if rules_resp is not None else None
-                )
+                summary = _common.summarize_branch_rules(rules_resp.json()) if rules_resp is not None else None
                 if summary:
                     return (
                         f"Branch '{branch}' in {repo} has no classic branch-protection rule, "
@@ -198,11 +196,15 @@ def register(
             checks = p.get("required_status_checks")
             if checks:
                 contexts = checks.get("contexts") or [c.get("context") for c in (checks.get("checks") or [])]
-                lines.append(f"  Required status checks (strict={checks.get('strict', False)}): {', '.join(c for c in contexts if c) or 'none'}")
+                lines.append(
+                    f"  Required status checks (strict={checks.get('strict', False)}): {', '.join(c for c in contexts if c) or 'none'}"
+                )
             lines.append(f"  Enforce admins: {(p.get('enforce_admins') or {}).get('enabled', False)}")
             lines.append(f"  Require linear history: {(p.get('required_linear_history') or {}).get('enabled', False)}")
             lines.append(f"  Allow force pushes: {(p.get('allow_force_pushes') or {}).get('enabled', False)}")
-            lines.append(f"  Require conversation resolution: {(p.get('required_conversation_resolution') or {}).get('enabled', False)}")
+            lines.append(
+                f"  Require conversation resolution: {(p.get('required_conversation_resolution') or {}).get('enabled', False)}"
+            )
             return "\n".join(lines)
 
     async def _default_branch(client: Any, base: str, repo: str) -> tuple[str, str | None]:
@@ -461,7 +463,12 @@ def register(
                             return f"{repo} reports no default branch: pass sha or from_ref for create_tag."
                     ref_path = ref_name if ref_name.startswith(("heads/", "tags/")) else f"heads/{ref_name}"
                     resp, err = await _common.safe_request(
-                        client, "get", f"{base}/git/ref/{_enc(ref_path)}", _PROVIDER, f"resolve {ref_name}", headers=headers
+                        client,
+                        "get",
+                        f"{base}/git/ref/{_enc(ref_path)}",
+                        _PROVIDER,
+                        f"resolve {ref_name}",
+                        headers=headers,
                     )
                     if err:
                         return err
@@ -484,7 +491,12 @@ def register(
                 if not branch.strip():
                     return "Error: 'branch' is required for delete_branch."
                 resp, err = await _common.safe_request(
-                    client, "delete", f"{base}/git/refs/heads/{_enc(branch)}", _PROVIDER, f"delete branch {branch}", headers=headers
+                    client,
+                    "delete",
+                    f"{base}/git/refs/heads/{_enc(branch)}",
+                    _PROVIDER,
+                    f"delete branch {branch}",
+                    headers=headers,
                 )
                 if err:
                     return await with_ruleset_names(client, headers, base, err, "branch")
@@ -493,7 +505,12 @@ def register(
                 if not tag.strip():
                     return "Error: 'tag' is required for delete_tag."
                 resp, err = await _common.safe_request(
-                    client, "delete", f"{base}/git/refs/tags/{_enc(tag)}", _PROVIDER, f"delete tag {tag}", headers=headers
+                    client,
+                    "delete",
+                    f"{base}/git/refs/tags/{_enc(tag)}",
+                    _PROVIDER,
+                    f"delete tag {tag}",
+                    headers=headers,
                 )
                 if err:
                     return await with_ruleset_names(client, headers, base, err, "tag")
@@ -514,7 +531,11 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
-                    "count": {"type": "integer", "description": "Number of branches to return (max 100)", "default": 30},
+                    "count": {
+                        "type": "integer",
+                        "description": "Number of branches to return (max 100)",
+                        "default": 30,
+                    },
                 },
                 "required": ["repo"],
             },
@@ -596,9 +617,16 @@ def register(
                 "type": "object",
                 "properties": {
                     "repo": {"type": "string", "description": "Repository in format owner/name"},
-                    "action": {"type": "string", "enum": ["create_tag", "update_branch", "delete_branch", "delete_tag"]},
+                    "action": {
+                        "type": "string",
+                        "enum": ["create_tag", "update_branch", "delete_branch", "delete_tag"],
+                    },
                     "tag": {"type": "string", "description": "Tag name (create_tag/delete_tag)", "default": ""},
-                    "branch": {"type": "string", "description": "Branch name (update_branch/delete_branch)", "default": ""},
+                    "branch": {
+                        "type": "string",
+                        "description": "Branch name (update_branch/delete_branch)",
+                        "default": "",
+                    },
                     "sha": {
                         "type": "string",
                         "description": "Target commit SHA for create_tag (optional if from_ref given) and update_branch (required)",

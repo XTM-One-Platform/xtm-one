@@ -108,7 +108,10 @@ async def test_a_value_search_sends_what_was_typed_as_a_variable_only(transport)
     ]}}})  # fmt: skip
     items = await schema._opencti(CTI, "values", {"perspective": "entities", "key": "objects", "search": typed})
     assert items == [{"value": "r1", "label": "Q3 report", "group": "Report"}]
-    assert sent.calls[1]["json"] == {"query": schema._CTI_SEARCH["core"], "variables": {"search": typed, "types": ["Stix-Core-Object"]}}
+    assert sent.calls[1]["json"] == {
+        "query": schema._CTI_SEARCH["core"],
+        "variables": {"search": typed, "types": ["Stix-Core-Object"]},
+    }
 
 
 @pytest.mark.parametrize(
@@ -125,7 +128,14 @@ async def test_a_value_search_sends_what_was_typed_as_a_variable_only(transport)
             "report_types",
             {"vocabularies": {"edges": [{"node": {"id": "v1", "name": "threat-report"}}]}},
             "vocabulary",
-            {"search": "ran", "filters": {"mode": "or", "filters": [{"key": "category", "values": ["report_types_ov"], "operator": "eq", "mode": "or"}], "filterGroups": []}},
+            {
+                "search": "ran",
+                "filters": {
+                    "mode": "or",
+                    "filters": [{"key": "category", "values": ["report_types_ov"], "operator": "eq", "mode": "or"}],
+                    "filterGroups": [],
+                },
+            },
             [{"value": "threat-report", "label": "threat-report"}],
         ),
         (
@@ -137,7 +147,9 @@ async def test_a_value_search_sends_what_was_typed_as_a_variable_only(transport)
         ),
     ],
 )
-async def test_each_kind_of_key_is_searched_the_way_the_platform_does(transport, key, answer, query, variables, expected):
+async def test_each_kind_of_key_is_searched_the_way_the_platform_does(
+    transport, key, answer, query, variables, expected
+):
     sent = transport({"data": FILTER_KEYS}, {"data": answer})
     assert await schema._opencti(CTI, "values", {"perspective": "entities", "key": key, "search": "ran"}) == expected
     assert sent.calls[1]["json"] == {"query": schema._CTI_SEARCH[query], "variables": variables}
@@ -145,10 +157,13 @@ async def test_each_kind_of_key_is_searched_the_way_the_platform_does(transport,
 
 async def test_enum_and_boolean_values_come_from_the_schema(transport):
     transport({"data": FILTER_KEYS}, {"data": FILTER_KEYS})
-    assert await schema._opencti(CTI, "values", {"perspective": "entities", "key": "x_opencti_reliability", "search": "usually"}) == [
-        {"value": "B - Usually reliable", "label": "B - Usually reliable"}
-    ]
-    assert [v["value"] for v in await schema._opencti(CTI, "values", {"perspective": "entities", "key": "revoked", "search": ""})] == ["true", "false"]
+    assert await schema._opencti(
+        CTI, "values", {"perspective": "entities", "key": "x_opencti_reliability", "search": "usually"}
+    ) == [{"value": "B - Usually reliable", "label": "B - Usually reliable"}]
+    assert [
+        v["value"]
+        for v in await schema._opencti(CTI, "values", {"perspective": "entities", "key": "revoked", "search": ""})
+    ] == ["true", "false"]
 
 
 async def test_a_key_the_schema_does_not_hold_or_cannot_search_is_unsupported(transport):
@@ -160,44 +175,106 @@ async def test_a_key_the_schema_does_not_hold_or_cannot_search_is_unsupported(tr
 
 
 async def test_attributes_drop_internal_ones_expand_hashes_and_add_the_common_ones(transport):
-    sent = transport({"data": {"schemaAttributeNames": {"edges": [{"node": {"value": v}} for v in ("name", "i_aliases_ids", "hashes", "report_types")]}}})
-    items = [i["value"] for i in await schema._opencti(CTI, "attributes", {"perspective": "entities", "types": ["Report", "File"]})]
-    assert items[:7] == ["entity_type", "hashes.MD5", "hashes.SHA-1", "hashes.SHA-256", "hashes.SHA-512", "name", "report_types"]
+    sent = transport(
+        {
+            "data": {
+                "schemaAttributeNames": {
+                    "edges": [{"node": {"value": v}} for v in ("name", "i_aliases_ids", "hashes", "report_types")]
+                }
+            }
+        }
+    )
+    items = [
+        i["value"]
+        for i in await schema._opencti(CTI, "attributes", {"perspective": "entities", "types": ["Report", "File"]})
+    ]
+    assert items[:7] == [
+        "entity_type",
+        "hashes.MD5",
+        "hashes.SHA-1",
+        "hashes.SHA-256",
+        "hashes.SHA-512",
+        "name",
+        "report_types",
+    ]
     assert items[7:] == list(schema._CTI_COMMON_ATTRIBUTES)
     assert sent.calls[0]["json"]["variables"] == {"elementType": ["Report", "File"]}
 
 
 async def test_stored_values_are_named_through_the_representatives(transport):
-    sent = transport({"data": {"filtersRepresentatives": [{"id": "l1", "value": "ransomware", "entity_type": "Label"}, {"id": "gone", "value": None}]}})
+    sent = transport(
+        {
+            "data": {
+                "filtersRepresentatives": [
+                    {"id": "l1", "value": "ransomware", "entity_type": "Label"},
+                    {"id": "gone", "value": None},
+                ]
+            }
+        }
+    )
     items = await schema._opencti(CTI, "labels", {"key": "objectLabel", "ids": ["l1", "gone"]})
     assert items == [{"value": "l1", "label": "ransomware", "group": "Label"}, {"value": "gone", "label": "gone"}]
-    assert sent.calls[0]["json"]["variables"]["filters"]["filters"] == [{"key": ["objectLabel"], "values": ["l1", "gone"], "operator": "eq", "mode": "or"}]
+    assert sent.calls[0]["json"]["variables"]["filters"]["filters"] == [
+        {"key": ["objectLabel"], "values": ["l1", "gone"], "operator": "eq", "mode": "or"}
+    ]
 
 
 async def test_a_regarding_of_filter_searches_its_entity_and_its_relationship_types_apart(transport):
     sent = transport(
-        {"data": {"stixCoreObjects": {"edges": [{"node": {"id": "m1", "entity_type": "Malware", "representative": {"main": "Emotet"}}}]}}},
-        {"data": {"sdos": {"edges": []}, "scos": {"edges": []}, "scrs": {"edges": [{"node": {"id": "targets", "label": "targets"}}]}}},
+        {
+            "data": {
+                "stixCoreObjects": {
+                    "edges": [{"node": {"id": "m1", "entity_type": "Malware", "representative": {"main": "Emotet"}}}]
+                }
+            }
+        },
+        {
+            "data": {
+                "sdos": {"edges": []},
+                "scos": {"edges": []},
+                "scrs": {"edges": [{"node": {"id": "targets", "label": "targets"}}]},
+            }
+        },
         {"data": {"filtersRepresentatives": [{"id": "m1", "value": "Emotet", "entity_type": "Malware"}]}},
     )
     found = await schema._opencti(CTI, "values", {"perspective": "entities", "key": "regardingOf.id", "search": "emo"})
     assert found == [{"value": "m1", "label": "Emotet", "group": "Malware"}]
-    assert sent.calls[0]["json"] == {"query": schema._CTI_SEARCH["core"], "variables": {"search": "emo", "types": ["Stix-Core-Object"]}}
-    kinds = await schema._opencti(CTI, "values", {"perspective": "entities", "key": "regardingOf.relationship_type", "search": ""})
+    assert sent.calls[0]["json"] == {
+        "query": schema._CTI_SEARCH["core"],
+        "variables": {"search": "emo", "types": ["Stix-Core-Object"]},
+    }
+    kinds = await schema._opencti(
+        CTI, "values", {"perspective": "entities", "key": "regardingOf.relationship_type", "search": ""}
+    )
     assert sent.calls[1]["json"]["query"] == schema._CTI_TYPES
-    assert [(k["value"], k["label"]) for k in kinds] == [("targets", "targets"), ("stix-sighting-relationship", "Sighting")]
+    assert [(k["value"], k["label"]) for k in kinds] == [
+        ("targets", "targets"),
+        ("stix-sighting-relationship", "Sighting"),
+    ]
     await schema._opencti(CTI, "labels", {"perspective": "entities", "key": "regardingOf.id", "ids": ["m1"]})
     assert sent.calls[2]["json"]["variables"] == {
-        "filters": {"mode": "and", "filters": [{"key": ["regardingOf"], "values": [{"key": "id", "values": ["m1"]}], "operator": "eq", "mode": "or"}], "filterGroups": []}
+        "filters": {
+            "mode": "and",
+            "filters": [
+                {"key": ["regardingOf"], "values": [{"key": "id", "values": ["m1"]}], "operator": "eq", "mode": "or"}
+            ],
+            "filterGroups": [],
+        }
     }
 
 
 async def test_an_entity_input_searches_entities_of_its_types_and_names_its_value(transport):
     node = {"id": "c1", "entity_type": "Country", "representative": {"main": "France"}}
-    sent = transport({"data": {"stixCoreObjects": {"edges": [{"node": node}]}}}, {"data": {"stixCoreObjects": {"edges": [{"node": node}]}}})
+    sent = transport(
+        {"data": {"stixCoreObjects": {"edges": [{"node": node}]}}},
+        {"data": {"stixCoreObjects": {"edges": [{"node": node}]}}},
+    )
     found = await schema._opencti(CTI, "entities", {"types": ["Country"], "search": "fra"})
     assert found == [{"value": "c1", "label": "France", "group": "Country"}]
-    assert sent.calls[0]["json"] == {"query": schema._CTI_ENTITIES, "variables": {"types": ["Country"], "search": "fra"}}
+    assert sent.calls[0]["json"] == {
+        "query": schema._CTI_ENTITIES,
+        "variables": {"types": ["Country"], "search": "fra"},
+    }
     named = await schema._opencti(CTI, "entities", {"types": ["Country"], "ids": ["c1"], "search": "ignored"})
     assert named == found
     assert sent.calls[1]["json"]["variables"] == {
@@ -215,9 +292,18 @@ async def test_an_entity_input_searches_entities_of_its_types_and_names_its_valu
 
 async def test_an_openaev_entity_input_searches_simulations_or_scenarios(transport):
     # The simulation or scenario an OpenAEV dashboard parameter picks, searched and named as its own picker does.
-    sent = transport([{"id": "s1", "label": "Q4 phishing drill"}], [{"id": "s1", "label": "Q4 phishing drill"}], [{"id": "sc", "label": "Ransomware"}])
-    assert await schema._openaev(AEV, "entities", {"types": ["simulation"], "search": "drill"}) == [{"value": "s1", "label": "Q4 phishing drill"}]
-    assert (sent.calls[0]["url"], sent.calls[0]["params"]) == ("https://aev.example/api/simulations/options", {"searchText": "drill"})
+    sent = transport(
+        [{"id": "s1", "label": "Q4 phishing drill"}],
+        [{"id": "s1", "label": "Q4 phishing drill"}],
+        [{"id": "sc", "label": "Ransomware"}],
+    )
+    assert await schema._openaev(AEV, "entities", {"types": ["simulation"], "search": "drill"}) == [
+        {"value": "s1", "label": "Q4 phishing drill"}
+    ]
+    assert (sent.calls[0]["url"], sent.calls[0]["params"]) == (
+        "https://aev.example/api/simulations/options",
+        {"searchText": "drill"},
+    )
     await schema._openaev(AEV, "entities", {"types": ["simulation"], "ids": ["s1"]})
     assert (sent.calls[1]["method"], sent.calls[1]["json"]) == ("POST", ["s1"])
     await schema._openaev(AEV, "entities", {"types": ["scenario"], "search": ""})
@@ -228,7 +314,11 @@ async def test_an_openaev_entity_input_searches_simulations_or_scenarios(transpo
 
 
 async def test_an_opencti_refusal_is_a_code(transport):
-    transport({"errors": [{"message": "You are not allowed to do this.", "extensions": {"code": "FORBIDDEN_ACCESS"}}]}, {"errors": [{"message": "boom"}]}, ["not", "a", "dict"])
+    transport(
+        {"errors": [{"message": "You are not allowed to do this.", "extensions": {"code": "FORBIDDEN_ACCESS"}}]},
+        {"errors": [{"message": "boom"}]},
+        ["not", "a", "dict"],
+    )
     for code in ("access_denied", "upstream_error", "upstream_error"):
         with pytest.raises(LiveError, match=code):
             await schema._opencti(CTI, "entity_types", {"perspective": "entities"})
@@ -255,7 +345,10 @@ async def test_openaev_properties_values_and_names(transport):
     assert sent.calls[0]["params"] == [("classNames", "finding")]
     found = await schema._openaev(tenant, "values", {"key": "base_simulation_side", "search": "drill"})
     assert found == [{"value": "s1", "label": "Q4 phishing drill"}]
-    assert (sent.calls[1]["url"], sent.calls[1]["params"]) == ("https://aev.example/api/tenants/t%2F1/simulations/options", {"searchText": "drill"})
+    assert (sent.calls[1]["url"], sent.calls[1]["params"]) == (
+        "https://aev.example/api/tenants/t%2F1/simulations/options",
+        {"searchText": "drill"},
+    )
     await schema._openaev(tenant, "labels", {"key": "base_simulation_side", "ids": ["s1"]})
     assert (sent.calls[2]["method"], sent.calls[2]["json"]) == ("POST", ["s1"])
     with pytest.raises(LiveError, match="unsupported"):
@@ -277,7 +370,9 @@ async def test_read_schema_refuses_an_integration_the_person_cannot_use(monkeypa
         raise platform_access.PlatformAccessError("integration_unavailable")
 
     monkeypatch.setattr(platform_access, "resolve_platform_client", refuse)
-    answer = await schema.read_schema(None, uuid.uuid4(), uuid.uuid4(), "opencti", "entity_types", {"perspective": "entities"})
+    answer = await schema.read_schema(
+        None, uuid.uuid4(), uuid.uuid4(), "opencti", "entity_types", {"perspective": "entities"}
+    )
     assert answer == {"status": "error", "code": "integration_unavailable"}
 
 
@@ -296,8 +391,12 @@ async def test_a_search_narrows_the_lists_a_platform_answers_whole(monkeypatch, 
     monkeypatch.setattr(dashboard_live, "_cache_set", nothing)
     monkeypatch.setattr(dashboard_live, "_enforce_rate", nothing)
     transport({"data": FILTER_KEYS}, {"data": FILTER_KEYS})
-    narrowed = await schema.read_schema(None, uuid.uuid4(), uuid.uuid4(), "opencti", "filter_keys", {"perspective": "entities", "search": "AUTH"})
-    whole = await schema.read_schema(None, uuid.uuid4(), uuid.uuid4(), "opencti", "filter_keys", {"perspective": "entities"})
+    narrowed = await schema.read_schema(
+        None, uuid.uuid4(), uuid.uuid4(), "opencti", "filter_keys", {"perspective": "entities", "search": "AUTH"}
+    )
+    whole = await schema.read_schema(
+        None, uuid.uuid4(), uuid.uuid4(), "opencti", "filter_keys", {"perspective": "entities"}
+    )
     assert [k["key"] for k in narrowed["items"]] == ["createdBy"]
     assert len(whole["items"]) > 1
 
@@ -307,7 +406,12 @@ async def test_opencrq_answers_its_metric_catalog_without_asking_it():
 
     items = await schema._opencrq(None, "entity_types", {})
     assert [i["value"] for i in items] == list(METRICS)
-    assert items[0] == {"value": "exposure_trend_ale", "label": "Annual loss expectancy over time", "group": "series", "window": True}
+    assert items[0] == {
+        "value": "exposure_trend_ale",
+        "label": "Annual loss expectancy over time",
+        "group": "series",
+        "window": True,
+    }
     with pytest.raises(LiveError, match="unsupported"):
         await schema._opencrq(None, "values", {"key": "x"})
 
@@ -342,7 +446,9 @@ EDITOR_AEV = {
 }  # fmt: skip
 
 
-@pytest.mark.parametrize(("source", "native", "shape"), [("opencti", EDITOR_CTI, "distribution"), ("openaev", EDITOR_AEV, "distribution")])
+@pytest.mark.parametrize(
+    ("source", "native", "shape"), [("opencti", EDITOR_CTI, "distribution"), ("openaev", EDITOR_AEV, "distribution")]
+)
 def test_the_editors_widgets_are_valid_native_widgets(source, native, shape):
     from app.services.dashboard_platform import check_native
 
@@ -396,7 +502,10 @@ async def test_an_export_page_gets_its_entity_inputs_named(monkeypatch):
 
     async def _read(db, user_id, integration_id, source, kind, params):
         asked.append((str(integration_id), source, kind, params))
-        return {"status": "ok", "items": [{"value": "is-1", "label": "Lazarus Group"}, {"value": "other", "label": "Not asked"}]}
+        return {
+            "status": "ok",
+            "items": [{"value": "is-1", "label": "Lazarus Group"}, {"value": "other", "label": "Not asked"}],
+        }
 
     monkeypatch.setattr(schema, "read_schema", _read)
     definition = {

@@ -133,9 +133,7 @@ async def test_the_general_assistant_reads_the_line_up_on_the_message_it_answers
         session.add(user)
         await session.commit()
 
-        await run_general_chat(
-            session, str(user.id), [], "what do you think?", prebuilt_llm=_LLM, agents_after=after
-        )
+        await run_general_chat(session, str(user.id), [], "what do you think?", prebuilt_llm=_LLM, agents_after=after)
 
     kwargs = loop.await_args.kwargs
     system, message = _sent(kwargs)
@@ -145,9 +143,7 @@ async def test_the_general_assistant_reads_the_line_up_on_the_message_it_answers
 
 
 @pytest.mark.parametrize("target_mentioned", [False, True], ids=["another-agent", "a-mentioned-agent"])
-async def test_the_agent_a_transfer_hands_the_message_to_reads_the_agents_after_it(
-    monkeypatch, loop, target_mentioned
-):
+async def test_the_agent_a_transfer_hands_the_message_to_reads_the_agents_after_it(monkeypatch, loop, target_mentioned):
     """The General Assistant transfers the message: the agent answering in its
     place reads the agents after it - never itself, when the user had also
     mentioned it (it answers here and is not asked again)."""

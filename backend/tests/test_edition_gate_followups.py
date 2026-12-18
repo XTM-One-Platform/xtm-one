@@ -121,17 +121,11 @@ def _patch_router(
     monkeypatch.setattr(router, "_is_thread_active", AsyncMock(return_value=False))
     monkeypatch.setattr(router, "_is_thread_muted", AsyncMock(return_value=False))
     monkeypatch.setattr(router, "resolve_user_by_email", AsyncMock(return_value=user))
-    monkeypatch.setattr(
-        router, "resolve_user_by_channel_identity", AsyncMock(return_value=user)
-    )
+    monkeypatch.setattr(router, "resolve_user_by_channel_identity", AsyncMock(return_value=user))
     monkeypatch.setattr(router, "link_channel_identity", AsyncMock())
-    monkeypatch.setattr(
-        router, "_resolve_channel_agent_anonymous", AsyncMock(return_value=anonymous_agent)
-    )
+    monkeypatch.setattr(router, "_resolve_channel_agent_anonymous", AsyncMock(return_value=anonymous_agent))
     conv = SimpleNamespace(id=uuid.uuid4(), agent_id=bound.id) if bound else None
-    monkeypatch.setattr(
-        router, "_find_existing_external_conversation", AsyncMock(return_value=conv)
-    )
+    monkeypatch.setattr(router, "_find_existing_external_conversation", AsyncMock(return_value=conv))
     monkeypatch.setattr(router, "_find_bound_conversation", AsyncMock(return_value=None))
     monkeypatch.setattr(router, "get_conversation_history", AsyncMock(return_value=[]))
     monkeypatch.setattr(router, "_resolve_channel_agent", AsyncMock(return_value=routed))
@@ -205,9 +199,7 @@ async def test_the_routers_own_answer_stays_its_own_on_community_edition(monkeyp
     from app.channels import router
 
     _pin(monkeypatch, **COMMUNITY)
-    _patch_router(
-        monkeypatch, bot=_bot(allow_anonymous=True), user=None, anonymous_agent=None
-    )
+    _patch_router(monkeypatch, bot=_bot(allow_anonymous=True), user=None, anonymous_agent=None)
 
     out = await router.handle_message(_slack(dm=True))
 
@@ -217,9 +209,7 @@ async def test_the_routers_own_answer_stays_its_own_on_community_edition(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "inbound", [_slack(dm=True), _slack(mentioned=True)], ids=["direct", "mention"]
-)
+@pytest.mark.parametrize("inbound", [_slack(dm=True), _slack(mentioned=True)], ids=["direct", "mention"])
 async def test_a_message_a_model_would_answer_gets_the_licence_sentence(monkeypatch, inbound):
     """Unchanged where it applies today: a direct message or an @mention the
     routed agent answers. Nothing is stored and nothing past routing runs."""
@@ -237,9 +227,7 @@ async def test_a_message_a_model_would_answer_gets_the_licence_sentence(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "inbound", [_slack(dm=True), _slack(mentioned=True)], ids=["direct", "mention"]
-)
+@pytest.mark.parametrize("inbound", [_slack(dm=True), _slack(mentioned=True)], ids=["direct", "mention"])
 async def test_an_unreadable_licence_never_produces_the_licence_sentence(monkeypatch, inbound):
     """A cold process during a database failover: not a refusal. A direct
     message is told the AI service is temporarily unavailable, a group channel
@@ -344,9 +332,7 @@ def _patch_flow_triggers(monkeypatch, flow, node):
     (pinned by ``test_trigger_integration_delivery``)."""
     from app.services import flow_triggers
 
-    monkeypatch.setattr(
-        flow_triggers, "_active_flows_with_trigger", AsyncMock(return_value=[(flow, [node])])
-    )
+    monkeypatch.setattr(flow_triggers, "_active_flows_with_trigger", AsyncMock(return_value=[(flow, [node])]))
     monkeypatch.setattr(
         "app.services.trigger_integration_access.TriggerIntegrationVisibility.sees",
         AsyncMock(return_value=True),
@@ -356,9 +342,7 @@ def _patch_flow_triggers(monkeypatch, flow, node):
     monkeypatch.setattr(flow_triggers, "webhook_run_admitted", AsyncMock(return_value=True))
     created = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))
     monkeypatch.setattr(flow_triggers, "create_flow_run", created)
-    monkeypatch.setattr(
-        "app.services.orchestration_engine.notify_orchestration_wake", AsyncMock()
-    )
+    monkeypatch.setattr("app.services.orchestration_engine.notify_orchestration_wake", AsyncMock())
     own = _Session()
     monkeypatch.setattr(flow_triggers, "async_session", lambda: own)
     return created, own
@@ -374,9 +358,7 @@ _EVENT_NODE = {
 def _patch_poll(monkeypatch, redis: _FakeRedis) -> None:
     monkeypatch.setattr("app.core.redis.redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr("app.core.security.decrypt_value", lambda _value: "token")
-    monkeypatch.setattr(
-        "app.core.database.release_db_connection_before_loop", AsyncMock()
-    )
+    monkeypatch.setattr("app.core.database.release_db_connection_before_loop", AsyncMock())
 
     async def _poll(_provider, _event_type, _token, target, redis_, _seen, _http):
         # Every provider poller advances the cursor before returning.
@@ -392,9 +374,7 @@ def _integration() -> SimpleNamespace:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cursor_before", [None, "2026-09-26T09:00:00Z"])
-async def test_an_event_held_back_is_not_consumed_and_fires_once_ai_is_back(
-    monkeypatch, cursor_before
-):
+async def test_an_event_held_back_is_not_consumed_and_fires_once_ai_is_back(monkeypatch, cursor_before):
     from app.services import flow_triggers
 
     flow = _flow(_EVENT_NODE)
@@ -405,9 +385,7 @@ async def test_an_event_held_back_is_not_consumed_and_fires_once_ai_is_back(
     _patch_poll(monkeypatch, redis)
 
     _pin(monkeypatch, **COMMUNITY)
-    triggered = await flow_triggers.poll_flow_integration_events(
-        _Session([_integration(), None, None])
-    )
+    triggered = await flow_triggers.poll_flow_integration_events(_Session([_integration(), None, None]))
 
     assert triggered == 0
     created.assert_not_awaited()
@@ -441,9 +419,7 @@ async def test_an_unreadable_state_records_no_skip_and_consumes_no_event(monkeyp
     _patch_poll(monkeypatch, redis)
 
     _pin_unreadable(monkeypatch, half=half)
-    triggered = await flow_triggers.poll_flow_integration_events(
-        _Session([_integration(), None, None])
-    )
+    triggered = await flow_triggers.poll_flow_integration_events(_Session([_integration(), None, None]))
 
     assert triggered == 0
     created.assert_not_awaited()
@@ -484,9 +460,7 @@ async def test_a_schedule_held_back_keeps_its_window_and_catches_up_once_ai_is_b
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("half", ["licence", "switch"])
-async def test_an_unreadable_state_keeps_a_schedule_window_and_records_no_skip(
-    monkeypatch, half
-):
+async def test_an_unreadable_state_keeps_a_schedule_window_and_records_no_skip(monkeypatch, half):
     from app.services import flow_triggers
 
     flow = _flow(_SCHEDULE_NODE)
@@ -513,9 +487,7 @@ async def test_an_unreadable_state_leaves_a_webhook_for_its_sender_to_retry(monk
     created, own = _patch_flow_triggers(monkeypatch, flow, node)
 
     _pin_unreadable(monkeypatch, half=half)
-    run_id = await flow_triggers.trigger_flow_from_webhook(
-        _Session([None, None]), flow, node, payload={}, headers={}
-    )
+    run_id = await flow_triggers.trigger_flow_from_webhook(_Session([None, None]), flow, node, payload={}, headers={})
 
     assert run_id is None
     created.assert_not_awaited()
@@ -524,9 +496,7 @@ async def test_an_unreadable_state_leaves_a_webhook_for_its_sender_to_retry(monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("half", ["licence", "switch"])
-async def test_an_unreadable_state_claims_no_work_item_and_records_no_skip(
-    monkeypatch, half
-):
+async def test_an_unreadable_state_claims_no_work_item_and_records_no_skip(monkeypatch, half):
     """Asked before the claim: the item stays on the queue for every worker."""
     from app.services import flow_triggers
 
@@ -576,9 +546,7 @@ async def test_a_scheduled_assignment_refused_mid_tick_keeps_its_window(monkeypa
         )
 
     first, second = _scheduled("Morning brief"), _scheduled("Evening brief")
-    refusal = HTTPException(
-        403, detail={"code": LICENSE_REQUIRED_CODE, "message": "Enterprise Edition required."}
-    )
+    refusal = HTTPException(403, detail={"code": LICENSE_REQUIRED_CODE, "message": "Enterprise Edition required."})
     trigger = AsyncMock(side_effect=refusal)
     monkeypatch.setattr(autonomous, "trigger_assignment", trigger)
     monkeypatch.setattr(autonomous, "has_active_run", AsyncMock(return_value=False))
@@ -713,9 +681,7 @@ async def test_a_task_whose_wake_is_refused_gets_the_completion_notice(monkeypat
 @pytest.mark.parametrize(
     ("status", "disable_chat"), [("failed", False), ("completed", True)], ids=["failed", "no_chat"]
 )
-async def test_a_refused_wake_delivers_only_where_a_non_waking_parent_would(
-    monkeypatch, status, disable_chat
-):
+async def test_a_refused_wake_delivers_only_where_a_non_waking_parent_would(monkeypatch, status, disable_chat):
     """A failed task never gets a completion notice, nor does a task of an
     agent chat is disabled for - the non-waking parent's own conditions."""
     _pin(monkeypatch, **COMMUNITY)

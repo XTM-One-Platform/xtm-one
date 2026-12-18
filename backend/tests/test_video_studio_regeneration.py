@@ -197,7 +197,13 @@ def world(monkeypatch, redis):
         keep=False,
     )
     state = SimpleNamespace(
-        row=row, provider=_Provider(), stored={}, deleted=[], enqueued=[], marks=[], content=content_drift.ContentCheck(True)
+        row=row,
+        provider=_Provider(),
+        stored={},
+        deleted=[],
+        enqueued=[],
+        marks=[],
+        content=content_drift.ContentCheck(True),
     )
     config = SimpleNamespace(id=PROVIDER, provider="gemini", display_name="Synthetic Veo")
 
@@ -266,7 +272,9 @@ def world(monkeypatch, redis):
 
 
 def _regenerate(world, **changes) -> clips.ClipPlan:
-    return asyncio.run(clips.restart_clip(_Session(), USER, world.row, prompt="A paper boat drifts, camera still", **changes))
+    return asyncio.run(
+        clips.restart_clip(_Session(), USER, world.row, prompt="A paper boat drifts, camera still", **changes)
+    )
 
 
 def _run(world) -> runners.JobOutcome:
@@ -330,7 +338,10 @@ def test_a_refused_regeneration_leaves_the_shot_ready_on_its_take(world):
     assert not _take_files() & set(world.deleted) and world.provider.calls == 1
     state = jobs.job_state("clip", row)
     assert state.status == jobs.STATE_FAILED and state.previous_take_plays
-    assert state.reason.startswith("Last regeneration failed: The video was not made") and "the previous take plays" in state.reason
+    assert (
+        state.reason.startswith("Last regeneration failed: The video was not made")
+        and "the previous take plays" in state.reason
+    )
     assert clips.regeneration_state(row)["state"] == "failed"
 
 
@@ -344,7 +355,11 @@ def test_a_take_failing_its_content_check_is_kept_beside_the_take_that_plays(wor
     assert attempt["reason"].startswith("content drift")
     # What the attempt made stays to look at: its video, poster and three frames, none of them the take's.
     made = clips._attempt_files(attempt)
-    assert attempt["file_id"] and attempt["poster_file_id"] and len(frame_qc.frame_file_ids({frame_qc.QC_KEY: attempt["frame_qc"]})) == 3
+    assert (
+        attempt["file_id"]
+        and attempt["poster_file_id"]
+        and len(frame_qc.frame_file_ids({frame_qc.QC_KEY: attempt["frame_qc"]})) == 3
+    )
     assert not set(made) & _take_files() and not set(made) & set(world.deleted)
     assert clips.ATTEMPT_MEDIA not in row.params
     # The shot owns every one of those files: deleting it deletes them.
@@ -361,7 +376,9 @@ def test_a_new_take_that_passes_its_checks_replaces_the_kept_one(world):
     _run(world)
     row = world.row
     assert row.status == JOB_READY and row.file_id not in (TAKE_VIDEO, None)
-    assert not clips.keeps_take(row.params) and clips.ATTEMPTS not in row.params and clips.ATTEMPT_MEDIA not in row.params
+    assert (
+        not clips.keeps_take(row.params) and clips.ATTEMPTS not in row.params and clips.ATTEMPT_MEDIA not in row.params
+    )
     # Now, and only now, the attempt that failed beside it goes; the old take is kept to be put back (#10901).
     assert set(failed) <= set(world.deleted) and not _take_files() & set(world.deleted)
     [previous] = clips.previous_takes(row.params)
@@ -452,7 +469,9 @@ def test_a_shot_that_kept_its_take_expires_whole_then_is_read_expired_generated_
         async def get(self, _model, _key):
             return row
 
-    shot = asyncio.run(quality.content_facts(_Rows(), parse_video_spec(validate_video_spec(raw)), USER)).shots[str(row.id)]
+    shot = asyncio.run(quality.content_facts(_Rows(), parse_video_spec(validate_video_spec(raw)), USER)).shots[
+        str(row.id)
+    ]
     assert shot.status == "expired" and shot.regeneration_failed is None
 
     # Generated again, it has nothing to keep: a new generation, the expired take's remains and the attempt's
@@ -485,7 +504,11 @@ def test_a_failed_regeneration_is_said_as_such_in_the_quality_check(world):
     _regenerate(world)
     world.provider.refuse = "HTTP 429: quota exceeded"
     _run(world)
-    raw = {"title": "Synthetic", "freestyle": True, "scenes": [{"id": "boat", "type": "clip", "clip_id": str(world.row.id)}]}
+    raw = {
+        "title": "Synthetic",
+        "freestyle": True,
+        "scenes": [{"id": "boat", "type": "clip", "clip_id": str(world.row.id)}],
+    }
     spec = parse_video_spec(validate_video_spec(raw))
 
     class _Rows:
@@ -513,7 +536,9 @@ def test_a_429_cools_the_provider_and_the_shot_waits_in_the_queue(world, redis):
     state = jobs.job_state("clip", row)
     assert state.status == jobs.STATE_QUEUED
     # A quota is the model's: the line names it.
-    assert jobs.describe(state).startswith("waiting in the queue: Synthetic Veo (veo-synthetic): quota exceeded, retry after ")
+    assert jobs.describe(state).startswith(
+        "waiting in the queue: Synthetic Veo (veo-synthetic): quota exceeded, retry after "
+    )
     cooling = asyncio.run(provider_cooling.cooling_of(PROVIDER, model="veo-synthetic"))
     assert cooling.reason == provider_cooling.QUOTA and cooling.status_code == 429
     assert asyncio.run(provider_cooling.cooling_of(PROVIDER, model="another-model")) is None
@@ -535,7 +560,9 @@ def test_a_refusal_without_a_wait_backs_off_doubling_and_a_job_taken_ends_the_st
     first = asyncio.run(provider_cooling.note_refusal(PROVIDER, label="P", status_code=429, now=now))
     assert first.until - now == timedelta(seconds=provider_cooling.FIRST_BACKOFF_SECONDS)
     second = asyncio.run(provider_cooling.note_refusal(PROVIDER, label="P", status_code=429, now=first.until))
-    assert second.refusals == 2 and second.until - first.until == timedelta(seconds=2 * provider_cooling.FIRST_BACKOFF_SECONDS)
+    assert second.refusals == 2 and second.until - first.until == timedelta(
+        seconds=2 * provider_cooling.FIRST_BACKOFF_SECONDS
+    )
     assert second.since == first.since and second.reason == provider_cooling.RATE_LIMITED
     asyncio.run(provider_cooling.clear(PROVIDER))
     assert asyncio.run(provider_cooling.cooling_of(PROVIDER, now=now)) is None
@@ -562,7 +589,9 @@ def test_without_redis_no_cooling_is_known_and_the_shot_alone_is_held(world, mon
 
 
 def test_a_shot_queued_on_a_cooling_provider_is_due_once_it_cools(world, redis):
-    cooling = asyncio.run(provider_cooling.note_refusal(PROVIDER, label="Synthetic Veo", status_code=429, retry_after=120))
+    cooling = asyncio.run(
+        provider_cooling.note_refusal(PROVIDER, label="Synthetic Veo", status_code=429, retry_after=120)
+    )
     _regenerate(world)
     ((_kind, _id, kwargs),) = world.enqueued
     assert kwargs["not_before"] == cooling.until
@@ -572,7 +601,9 @@ def test_a_shot_queued_on_a_cooling_provider_is_due_once_it_cools(world, redis):
 
 
 def test_validate_only_says_the_provider_cools_before_anything_is_queued(world, redis):
-    cooling = asyncio.run(provider_cooling.note_refusal(PROVIDER, label="Synthetic Veo", status_code=429, retry_after=60, quota=True))
+    cooling = asyncio.run(
+        provider_cooling.note_refusal(PROVIDER, label="Synthetic Veo", status_code=429, retry_after=60, quota=True)
+    )
     plan = asyncio.run(clips.plan_restart(_Session(), USER, world.row))
     summary = plan.summary(cooling=cooling)
     assert summary["provider_state"]["state"] == "cooling" and summary["provider_state"]["reason"] == "quota exceeded"
@@ -590,7 +621,9 @@ def test_a_cooling_provider_is_listed_with_its_models(redis):
 def test_a_quota_cools_the_model_that_refused_and_a_rate_limit_the_whole_provider(redis):
     """Veo counts a quota per model, so another model of the provider still takes the shot."""
     quota = asyncio.run(
-        provider_cooling.note_refusal(PROVIDER, label="Synthetic Veo", model="veo-a", status_code=429, retry_after=60, quota=True)
+        provider_cooling.note_refusal(
+            PROVIDER, label="Synthetic Veo", model="veo-a", status_code=429, retry_after=60, quota=True
+        )
     )
     assert quota.model == "veo-a" and quota.sentence().startswith("Synthetic Veo (veo-a): quota exceeded, retry after ")
     assert asyncio.run(provider_cooling.cooling_of(PROVIDER, model="veo-a")) is not None
@@ -622,14 +655,20 @@ def test_a_batch_refused_together_is_one_refusal_and_waits_one_backoff(redis):
         assert (same.refusals, same.until, same.since) == (1, first.until, first.since)
     # Asked again once it cooled, refused again: the next step of the backoff, one doubling.
     second = asyncio.run(provider_cooling.note_refusal(PROVIDER, label="P", status_code=429, now=first.until))
-    assert second.refusals == 2 and second.until - first.until == timedelta(seconds=2 * provider_cooling.FIRST_BACKOFF_SECONDS)
+    assert second.refusals == 2 and second.until - first.until == timedelta(
+        seconds=2 * provider_cooling.FIRST_BACKOFF_SECONDS
+    )
     # A refusal naming a longer wait while it cools moves the end further, never closer.
     longer = asyncio.run(
-        provider_cooling.note_refusal(PROVIDER, label="P", status_code=429, retry_after=600, now=first.until + timedelta(seconds=1))
+        provider_cooling.note_refusal(
+            PROVIDER, label="P", status_code=429, retry_after=600, now=first.until + timedelta(seconds=1)
+        )
     )
     assert longer.until == first.until + timedelta(seconds=601) and longer.refusals == 2
     shorter = asyncio.run(
-        provider_cooling.note_refusal(PROVIDER, label="P", status_code=429, retry_after=5, now=first.until + timedelta(seconds=2))
+        provider_cooling.note_refusal(
+            PROVIDER, label="P", status_code=429, retry_after=5, now=first.until + timedelta(seconds=2)
+        )
     )
     assert shorter.until == longer.until
 
@@ -645,7 +684,9 @@ def test_two_workers_racing_a_refusal_never_shorten_the_cooling(redis):
         if not raced:
             raced.append(None)
             # Another worker records a day's quota between this worker's read and its write.
-            raced[0] = await provider_cooling.note_refusal(PROVIDER, label="P", status_code=429, retry_after=86400, now=now)
+            raced[0] = await provider_cooling.note_refusal(
+                PROVIDER, label="P", status_code=429, retry_after=86400, now=now
+            )
         return raw
 
     redis.get = get_then_race
@@ -681,7 +722,9 @@ def test_a_quota_is_waited_out_for_a_day_and_a_kept_take_survives_the_bound(worl
     # A Retry-After of the whole day the cooling honours is waited out, whatever spread is added to it.
     for _ in range(20):
         outcomes.append(
-            runners.JobOutcome("hold", "Synthetic Veo: quota exceeded", wait=provider_cooling.MAX_RETRY_AFTER_SECONDS, quota=True)
+            runners.JobOutcome(
+                "hold", "Synthetic Veo: quota exceeded", wait=provider_cooling.MAX_RETRY_AFTER_SECONDS, quota=True
+            )
         )
         result = asyncio.run(adapter.execute(ctx, SimpleNamespace(payload={"clip_id": str(world.row.id)})))
         assert result.kind == "defer" and result.backoff_seconds >= provider_cooling.MAX_RETRY_AFTER_SECONDS
@@ -701,7 +744,9 @@ def test_a_quota_is_waited_out_for_a_day_and_a_kept_take_survives_the_bound(worl
 
 def _drew(term: str) -> content_drift.ContentCheck:
     """A content check failing on *term* of the negative prompt, shown on the middle frame."""
-    shown = content_drift.Finding(term, "middle_frame", f"shows {term}, which the negative prompt excludes", excluded=True)
+    shown = content_drift.Finding(
+        term, "middle_frame", f"shows {term}, which the negative prompt excludes", excluded=True
+    )
     return content_drift.ContentCheck(True, findings=[shown])
 
 
@@ -712,7 +757,10 @@ def test_a_term_two_takes_in_a_row_showed_is_asked_in_the_prompt_itself_the_thir
         plan = _regenerate(world)
         assert clips.INSISTED not in plan.params and not any("No red light" in note for note in plan.notes)
         _run(world)
-    assert world.row.params[clips.EXCLUDED_SHOWN] == [{"attempt": 1, "terms": ["red light"]}, {"attempt": 2, "terms": ["red light"]}]
+    assert world.row.params[clips.EXCLUDED_SHOWN] == [
+        {"attempt": 1, "terms": ["red light"]},
+        {"attempt": 2, "terms": ["red light"]},
+    ]
     # The third take: the term moved into the prompt as a sentence of its own, out of the negative prompt; said.
     plan = _regenerate(world)
     assert plan.params[clips.INSISTED] == {"terms": ["red light"], "model": "veo-synthetic"}
@@ -771,7 +819,12 @@ def test_a_model_with_a_guidance_setting_is_asked_with_it_lowered_on_its_own_sca
     params = world.row.params
     assert clips.lowered_guidance(world.provider, "veo-synthetic", params) == 0.125
     world.provider.guidance = (0.2, 0.5)
-    assert clips.lowered_guidance(world.provider, "veo-synthetic", {clips.INSISTED: {"model": "veo-synthetic", "guidance": 0.05}}) == 0.2
+    assert (
+        clips.lowered_guidance(
+            world.provider, "veo-synthetic", {clips.INSISTED: {"model": "veo-synthetic", "guidance": 0.05}}
+        )
+        == 0.2
+    )
     # Another model (a fallback chain) starts from its own default: the last lowering was on another scale.
     world.provider.guidance = (1.0, 7.0)
     assert clips.lowered_guidance(world.provider, "other-model", params) == 4.0
@@ -789,7 +842,9 @@ def test_the_terms_asked_in_the_prompt_are_few_and_never_cut_the_prompt():
     prompt = "A long establishing shot of a quiet harbour at dawn. " * 70
     sent, rest = clips.insisted_prompts({clips.INSISTED: {"terms": terms}}, prompt, negative)
     assert sent.startswith(prompt.rstrip()) and len(sent) <= clips.MAX_PROMPT_CHARS
-    assert sent.endswith("No red light anywhere in the shot. No blue light anywhere in the shot. No dogs anywhere in the shot.")
+    assert sent.endswith(
+        "No red light anywhere in the shot. No blue light anywhere in the shot. No dogs anywhere in the shot."
+    )
     assert rest == f"{long_term}, cats, people"
 
 

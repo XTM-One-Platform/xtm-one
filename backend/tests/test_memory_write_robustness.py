@@ -152,9 +152,7 @@ async def test_store_knowledge_zero_chunks_embedded_marks_error():
     """All chunks fail to embed -> doc.status='error' with a reason, and the
     tool tells the agent storage FAILED instead of claiming success."""
     chunks = ["first chunk long enough", "second chunk long enough"]
-    content, doc, session = await _run_store_knowledge(
-        embed_side_effect=RuntimeError("provider down"), chunks=chunks
-    )
+    content, doc, session = await _run_store_knowledge(embed_side_effect=RuntimeError("provider down"), chunks=chunks)
 
     assert doc.status == "error"
     assert "no vectors" in (doc.error_message or "")
@@ -270,9 +268,7 @@ async def test_store_knowledge_partial_failure_stays_ready_with_warning_info():
 async def test_store_knowledge_full_success_unchanged():
     """All chunks embed -> the original success message (no partial info)."""
     chunks = ["first chunk long enough", "second chunk long enough"]
-    content, doc, _session = await _run_store_knowledge(
-        embed_side_effect=[[0.1, 0.2], [0.3, 0.4]], chunks=chunks
-    )
+    content, doc, _session = await _run_store_knowledge(embed_side_effect=[[0.1, 0.2], [0.3, 0.4]], chunks=chunks)
 
     assert doc.status == "ready"
     assert doc.chunk_count == 2
@@ -300,18 +296,10 @@ def _fake_db():
 def _reconcile_patches(*, facts, related, persist_entry=SimpleNamespace()):
     """Common patches for ``reconcile_and_persist_facts`` tests."""
     return (
-        patch.object(
-            pm, "_extract_candidate_facts", new=AsyncMock(return_value=facts)
-        ),
-        patch.object(
-            pm, "embed_text", new=AsyncMock(return_value=[0.1] * 8)
-        ),
-        patch.object(
-            pm, "_find_related_facts", new=AsyncMock(return_value=related)
-        ),
-        patch.object(
-            pm, "persist_memory", new=AsyncMock(return_value=persist_entry)
-        ),
+        patch.object(pm, "_extract_candidate_facts", new=AsyncMock(return_value=facts)),
+        patch.object(pm, "embed_text", new=AsyncMock(return_value=[0.1] * 8)),
+        patch.object(pm, "_find_related_facts", new=AsyncMock(return_value=related)),
+        patch.object(pm, "persist_memory", new=AsyncMock(return_value=persist_entry)),
         patch(
             "app.llm.router.get_embedding_provider",
             new=AsyncMock(side_effect=RuntimeError("no provider")),
@@ -328,16 +316,12 @@ async def test_curator_failure_retries_once_then_flags_degraded_add_fallback():
     """Both curator attempts fail -> retried exactly once, every candidate
     falls back to plain ADD and the summary carries curator_degraded=True."""
     facts = ["Use subregion filter, not country"]
-    related = [
-        {"id": str(uuid.uuid4()), "content": "Use country filter", "score": 0.8}
-    ]
+    related = [{"id": str(uuid.uuid4()), "content": "Use country filter", "score": 0.8}]
     db = _fake_db()
     llm = SimpleNamespace(chat=AsyncMock(side_effect=RuntimeError("LLM down")))
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     assert llm.chat.call_count == 2  # initial attempt + one retry
     assert summary["curator_degraded"] is True
@@ -373,18 +357,14 @@ async def test_curator_retry_uses_stricter_prompt_and_recovers():
     captured_system_prompts: list[str] = []
 
     async def fake_chat(*, messages, **_kwargs):
-        captured_system_prompts.append(
-            next(m.content for m in messages if m.role == "system")
-        )
+        captured_system_prompts.append(next(m.content for m in messages if m.role == "system"))
         return responses.pop(0)
 
     db = _fake_db()
     llm = SimpleNamespace(chat=AsyncMock(side_effect=fake_chat))
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     assert llm.chat.call_count == 2
     # The retry must use the terser, stricter JSON-only reprompt.
@@ -408,9 +388,7 @@ async def test_curator_degenerate_decisions_trigger_retry_and_recover():
 
     responses = [
         # Valid JSON shape, but no decision references a candidate fact.
-        SimpleNamespace(
-            content=_decision_json([{}, {"new_fact": "hallucinated fact"}])
-        ),
+        SimpleNamespace(content=_decision_json([{}, {"new_fact": "hallucinated fact"}])),
         SimpleNamespace(
             content=_decision_json(
                 [
@@ -427,9 +405,7 @@ async def test_curator_degenerate_decisions_trigger_retry_and_recover():
     llm = SimpleNamespace(chat=AsyncMock(side_effect=responses))
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     assert llm.chat.call_count == 2
     assert summary["curator_degraded"] is False
@@ -443,20 +419,12 @@ async def test_curator_degenerate_decisions_on_both_attempts_flag_degraded():
     curator: every candidate falls back to plain ADD and the summary says so
     (previously this skipped the retry and reported curator_degraded=False)."""
     facts = ["Use subregion filter, not country"]
-    related = [
-        {"id": str(uuid.uuid4()), "content": "Use country filter", "score": 0.8}
-    ]
-    llm = SimpleNamespace(
-        chat=AsyncMock(
-            return_value=SimpleNamespace(content=_decision_json([{}]))
-        )
-    )
+    related = [{"id": str(uuid.uuid4()), "content": "Use country filter", "score": 0.8}]
+    llm = SimpleNamespace(chat=AsyncMock(return_value=SimpleNamespace(content=_decision_json([{}]))))
     db = _fake_db()
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     assert llm.chat.call_count == 2
     assert summary["curator_degraded"] is True
@@ -483,9 +451,7 @@ def _merge_cut_at_max_tokens(fact: str, related_id: str) -> SimpleNamespace:
             }
         ]
     )
-    return SimpleNamespace(
-        content=merge[: merge.index("(not country)")], stop_reason="max_tokens"
-    )
+    return SimpleNamespace(content=merge[: merge.index("(not country)")], stop_reason="max_tokens")
 
 
 @pytest.mark.asyncio
@@ -507,17 +473,11 @@ async def test_curator_answer_cut_at_max_tokens_is_retried_with_a_doubled_budget
         ),
         stop_reason="end_turn",
     )
-    llm = SimpleNamespace(
-        chat=AsyncMock(
-            side_effect=[_merge_cut_at_max_tokens(facts[0], related_id), supersede]
-        )
-    )
+    llm = SimpleNamespace(chat=AsyncMock(side_effect=[_merge_cut_at_max_tokens(facts[0], related_id), supersede]))
     db = _fake_db()
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     assert llm.chat.call_count == 2
     budgets = [call.kwargs["max_tokens"] for call in llm.chat.call_args_list]
@@ -527,10 +487,7 @@ async def test_curator_answer_cut_at_max_tokens_is_retried_with_a_doubled_budget
     assert persist_mock.await_args.kwargs["content"] == facts[0]
 
 
-_FULL_FACTS = (
-    "- Use the subregion filter, not country\n"
-    "- Currency prefix is EUR on every KPI tile"
-)
+_FULL_FACTS = "- Use the subregion filter, not country\n- Currency prefix is EUR on every KPI tile"
 # Cut inside the last fact: "Currency prefix is" reads like a fact of its own.
 _CUT_FACTS = _FULL_FACTS[: _FULL_FACTS.index(" EUR")]
 
@@ -538,9 +495,7 @@ _CUT_FACTS = _FULL_FACTS[: _FULL_FACTS.index(" EUR")]
 def _answers(*answers: tuple[str, str] | Exception) -> SimpleNamespace:
     """An LLM returning scripted ``(content, stop_reason)`` answers in order."""
     side_effect = [
-        answer
-        if isinstance(answer, Exception)
-        else SimpleNamespace(content=answer[0], stop_reason=answer[1])
+        answer if isinstance(answer, Exception) else SimpleNamespace(content=answer[0], stop_reason=answer[1])
         for answer in answers
     ]
     return SimpleNamespace(chat=AsyncMock(side_effect=side_effect))
@@ -572,9 +527,7 @@ async def test_a_fact_list_cut_at_max_tokens_is_retried_with_a_doubled_budget():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "retry", [(_CUT_FACTS, "max_tokens"), RuntimeError("provider down")]
-)
+@pytest.mark.parametrize("retry", [(_CUT_FACTS, "max_tokens"), RuntimeError("provider down")])
 async def test_a_fact_list_still_cut_loses_only_its_cut_last_line(retry):
     """The cut line never becomes a candidate - reconciliation could let it
     supersede a complete fact - while the complete lines before it are kept,
@@ -586,9 +539,7 @@ async def test_a_fact_list_still_cut_loses_only_its_cut_last_line(retry):
     assert facts == ["Use the subregion filter, not country"]
 
 
-_EXISTING_PROFILE = (
-    "- The user prefers replies in French\n- The user owns the EMEA revenue dashboard"
-)
+_EXISTING_PROFILE = "- The user prefers replies in French\n- The user owns the EMEA revenue dashboard"
 _FULL_PROFILE = _EXISTING_PROFILE + "\n- The user asked to always filter by subregion"
 _CUT_PROFILE = _FULL_PROFILE[: _FULL_PROFILE.index("EMEA")]
 
@@ -638,9 +589,7 @@ def _rewrite(profile: str) -> str:
     return json.dumps({"profile": bullet_lines(profile), "notes": []})
 
 
-async def _consolidate_profile(
-    llm: SimpleNamespace, existing: str = _EXISTING_PROFILE
-) -> _ProfileRedis:
+async def _consolidate_profile(llm: SimpleNamespace, existing: str = _EXISTING_PROFILE) -> _ProfileRedis:
     from app.services import user_memory
 
     redis = _ProfileRedis()
@@ -728,19 +677,13 @@ async def test_a_user_profile_cut_twice_keeps_the_existing_one():
 def _long_profile() -> str:
     from app.services import user_memory
 
-    profile = "\n".join(
-        f"- The user reviews the QA report of run {i} every morning"
-        for i in range(200)
-    )
+    profile = "\n".join(f"- The user reviews the QA report of run {i} every morning" for i in range(200))
     assert len(profile) > user_memory._MAX_PROFILE_CHARS
     return profile
 
 
 def _system_prompts(llm: SimpleNamespace) -> list[str]:
-    return [
-        next(m.content for m in call.kwargs["messages"] if m.role == "system")
-        for call in llm.chat.call_args_list
-    ]
+    return [next(m.content for m in call.kwargs["messages"] if m.role == "system") for call in llm.chat.call_args_list]
 
 
 @pytest.mark.asyncio
@@ -803,9 +746,7 @@ async def test_a_condensation_that_does_not_fit_stores_whole_lines_within_the_ca
 def test_the_injected_user_profile_never_exceeds_the_cap():
     from app.services import user_memory
 
-    block = user_memory.format_user_memory_for_prompt(
-        {"short_term": [], "entries": _profile_entries(_long_profile())}
-    )
+    block = user_memory.format_user_memory_for_prompt({"short_term": [], "entries": _profile_entries(_long_profile())})
 
     profile = block.split("\n", 1)[1]
     assert len(profile) <= user_memory._MAX_PROFILE_CHARS
@@ -818,9 +759,7 @@ def test_the_injection_cut_of_a_profile_stored_over_the_cap_is_logged(caplog):
     stored = _long_profile()
     with caplog.at_level("DEBUG", logger="app.services.user_memory"):
         user_memory.format_user_memory_for_prompt({"short_term": [], "entries": _profile_entries(stored)})
-        user_memory.format_user_memory_for_prompt(
-            {"short_term": [], "entries": _profile_entries(_EXISTING_PROFILE)}
-        )
+        user_memory.format_user_memory_for_prompt({"short_term": [], "entries": _profile_entries(_EXISTING_PROFILE)})
 
     (record,) = [r for r in caplog.records if "cut to" in r.getMessage()]
     assert str(len(stored)) in record.getMessage()
@@ -855,15 +794,11 @@ async def test_curator_answers_cut_twice_fall_back_to_plain_add():
     related_id = str(uuid.uuid4())
     facts = ["Use subregion filter, not country"]
     related = [{"id": related_id, "content": "Use country filter", "score": 0.8}]
-    llm = SimpleNamespace(
-        chat=AsyncMock(return_value=_merge_cut_at_max_tokens(facts[0], related_id))
-    )
+    llm = SimpleNamespace(chat=AsyncMock(return_value=_merge_cut_at_max_tokens(facts[0], related_id)))
     db = _fake_db()
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     assert llm.chat.call_count == 2
     assert summary["curator_degraded"] is True
@@ -878,9 +813,7 @@ async def test_supersede_with_no_valid_ids_downgrades_to_add():
     anything, must persist the fact as a plain ADD, and must not count as
     superseded."""
     facts = ["Use subregion filter, not country"]
-    related = [
-        {"id": str(uuid.uuid4()), "content": "Use country filter", "score": 0.8}
-    ]
+    related = [{"id": str(uuid.uuid4()), "content": "Use country filter", "score": 0.8}]
     llm = SimpleNamespace(
         chat=AsyncMock(
             return_value=SimpleNamespace(
@@ -899,9 +832,7 @@ async def test_supersede_with_no_valid_ids_downgrades_to_add():
     db = _fake_db()
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     db.execute.assert_not_awaited()  # old facts retained — no delete
     assert summary["added"] == 1
@@ -920,9 +851,7 @@ async def test_merge_with_no_valid_ids_persists_original_fact_not_merged():
     """MERGE downgraded to ADD must persist the candidate text, not the
     merged_content that references facts which were never deleted."""
     facts = ["Currency prefix is EUR"]
-    related = [
-        {"id": str(uuid.uuid4()), "content": "Currency prefix is USD", "score": 0.7}
-    ]
+    related = [{"id": str(uuid.uuid4()), "content": "Currency prefix is USD", "score": 0.7}]
     llm = SimpleNamespace(
         chat=AsyncMock(
             return_value=SimpleNamespace(
@@ -942,9 +871,7 @@ async def test_merge_with_no_valid_ids_persists_original_fact_not_merged():
     db = _fake_db()
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     db.execute.assert_not_awaited()
     assert summary["added"] == 1
@@ -978,9 +905,7 @@ async def test_supersede_with_some_valid_ids_proceeds_with_valid_subset():
     db = _fake_db()
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     db.execute.assert_awaited_once()
     assert summary["superseded"] == 1
@@ -1015,9 +940,7 @@ async def test_supersede_persists_replacement_with_skip_dedup():
     db = _fake_db()
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     assert summary["superseded"] == 1
     assert summary["deleted"] == 1
@@ -1061,9 +984,7 @@ async def test_supersede_zero_rowcount_does_not_bypass_dedup():
     )
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=related)
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     db.execute.assert_awaited_once()  # the supersede delete still ran
     assert summary["deleted"] == 0  # nothing actually deleted -> no over-report
@@ -1082,9 +1003,7 @@ async def test_plain_add_keeps_dedup_enabled():
     llm = SimpleNamespace(chat=AsyncMock())
     p1, p2, p3, p4, p5 = _reconcile_patches(facts=facts, related=[])
     with p1, p2, p3, p4 as persist_mock, p5:
-        summary = await pm.reconcile_and_persist_facts(
-            db, llm, agent_id=AGENT_ID, messages_text="transcript"
-        )
+        summary = await pm.reconcile_and_persist_facts(db, llm, agent_id=AGENT_ID, messages_text="transcript")
 
     assert summary["added"] == 1
     llm.chat.assert_not_awaited()  # no related facts -> no curator call
@@ -1104,9 +1023,7 @@ async def test_persist_memory_retries_embedding_then_persists_without_it():
     db = SimpleNamespace(add=Mock(), flush=AsyncMock(), execute=AsyncMock())
     embed_mock = AsyncMock(return_value=(None, None))
     with patch.object(pm, "embed_text_with_model", new=embed_mock):
-        entry = await pm.persist_memory(
-            db, agent_id=AGENT_ID, content="durable fact", memory_type="fact"
-        )
+        entry = await pm.persist_memory(db, agent_id=AGENT_ID, content="durable fact", memory_type="fact")
 
     assert embed_mock.await_count == 2  # initial attempt + one retry
     assert entry is not None
@@ -1131,9 +1048,7 @@ async def test_persist_memory_embed_retry_success_stores_embedding():
         patch.object(pm, "embed_text_with_model", new=embed_mock),
         patch.object(pm, "_is_duplicate_fact", new=AsyncMock(return_value=False)),
     ):
-        entry = await pm.persist_memory(
-            db, agent_id=AGENT_ID, content="durable fact", memory_type="fact"
-        )
+        entry = await pm.persist_memory(db, agent_id=AGENT_ID, content="durable fact", memory_type="fact")
 
     assert embed_mock.await_count == 2
     assert entry is not None
@@ -1223,9 +1138,7 @@ async def test_reembed_stale_memories_leaves_entry_stale_on_zero_norm_vector():
             return False
 
         async def execute(self, _stmt):
-            return SimpleNamespace(
-                scalars=lambda: SimpleNamespace(all=lambda: [entry])
-            )
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [entry]))
 
     provider = SimpleNamespace(embed=AsyncMock(return_value=[0.0] * 8))
     with patch.object(
@@ -1233,9 +1146,7 @@ async def test_reembed_stale_memories_leaves_entry_stale_on_zero_norm_vector():
         "_resolve_embedding_target",
         new=AsyncMock(return_value=(provider, "test-model", 8)),
     ):
-        reembedded = await pm.reembed_stale_memories(
-            _PageDB(), agent_id=AGENT_ID
-        )
+        reembedded = await pm.reembed_stale_memories(_PageDB(), agent_id=AGENT_ID)
 
     assert reembedded == 0
     assert entry.embedding is None

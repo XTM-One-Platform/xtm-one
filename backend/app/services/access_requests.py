@@ -154,7 +154,9 @@ async def open_run_action_requests(db: AsyncSession, run_id: uuid.UUID) -> list[
         .order_by(AccessRequest.created_at)
     )
     return [
-        OpenRequest(id=request.id, requester_name=full_name or email, source=request.source, created_at=request.created_at)
+        OpenRequest(
+            id=request.id, requester_name=full_name or email, source=request.source, created_at=request.created_at
+        )
         for request, full_name, email in rows
     ]
 

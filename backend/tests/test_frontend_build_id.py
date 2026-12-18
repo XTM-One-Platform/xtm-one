@@ -51,9 +51,7 @@ def test_the_build_id_changes_with_the_bundle_and_only_with_it():
     assert frontend_build_id(_BUILT) == frontend_build_id(str(_BUILT))
     # Re-rendering (a branding change) never moves it: it names the source.
     first = _render(_BUILT)
-    again = render_branded_index_html(
-        _BUILT, branding=Branding(name="Other"), is_xtm=True, base_path="/xtm-one"
-    )
+    again = render_branded_index_html(_BUILT, branding=Branding(name="Other"), is_xtm=True, base_path="/xtm-one")
     assert f'content="{frontend_build_id(_BUILT)}"' in first
     assert f'content="{frontend_build_id(_BUILT)}"' in again
 

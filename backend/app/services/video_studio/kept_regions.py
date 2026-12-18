@@ -184,9 +184,21 @@ def draw(frame: Any, still: Any, mask: Any, ring: Any, rects: list[tuple], motio
         return frame
     local = motion.then(Similarity(1.0, 0.0, -x0, -y0)).coefficients()
     size = (x1 - x0, y1 - y0)
-    warped = np.asarray(still.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BICUBIC), dtype=np.float32)
-    alpha = np.asarray(mask.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
-    band = np.asarray(ring.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    warped = np.asarray(
+        still.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BICUBIC), dtype=np.float32
+    )
+    alpha = (
+        np.asarray(
+            mask.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BILINEAR), dtype=np.float32
+        )
+        / 255.0
+    )
+    band = (
+        np.asarray(
+            ring.transform(size, Image.Transform.AFFINE, local, resample=Image.Resampling.BILINEAR), dtype=np.float32
+        )
+        / 255.0
+    )
     region = frame[y0:y1, x0:x1].astype(np.float32)
     gain, offset = _exposure(warped, region, band)
     matched = np.clip(warped * gain + offset, 0.0, 255.0)

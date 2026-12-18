@@ -133,8 +133,15 @@ def _run(
     notes: list[str] = []
     found = asyncio.run(
         render._duplicate_logos(
-            SimpleNamespace(scenes=[clip]), document, media, str(tmp_path / "p.mp4"), tmp_path,
-            fps=FPS, span=None, scene_id=None, notes=notes,
+            SimpleNamespace(scenes=[clip]),
+            document,
+            media,
+            str(tmp_path / "p.mp4"),
+            tmp_path,
+            fps=FPS,
+            span=None,
+            scene_id=None,
+            notes=notes,
         )
     )
     return found, notes

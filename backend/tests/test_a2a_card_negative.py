@@ -99,9 +99,7 @@ class TestUniformNotFound:
 
     def test_disabled_agent_looks_identical(self, monkeypatch):
         agent = _Agent(enabled=False)
-        c = _client(
-            monkeypatch, results=[agent], exposure=_Exposure(agent.id)
-        )
+        c = _client(monkeypatch, results=[agent], exposure=_Exposure(agent.id))
         r = c.get(CARD.format("tok"))
         assert r.status_code == 404 and r.json() == UNIFORM
 
@@ -116,9 +114,7 @@ class TestUniformNotFound:
         GET /platform/config, so this discloses nothing. Every other negative
         stays uniform."""
         agent = _Agent()
-        c = _client(
-            monkeypatch, results=[agent], exposure=_Exposure(agent.id), enabled=False
-        )
+        c = _client(monkeypatch, results=[agent], exposure=_Exposure(agent.id), enabled=False)
         r = c.get(CARD.format("tok"))
         assert r.status_code == 403
         assert "license" in r.json()["detail"]

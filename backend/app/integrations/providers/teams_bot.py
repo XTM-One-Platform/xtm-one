@@ -110,11 +110,7 @@ def _format_graph_attachments(msg: dict) -> str:
             parts.append(f"{att.get('name') or 'file'} <{content_url}>")
     if not parts:
         return ""
-    return (
-        " [attached files — fetch with download_teams_bot_file: "
-        + ", ".join(parts)
-        + "]"
-    )
+    return " [attached files — fetch with download_teams_bot_file: " + ", ".join(parts) + "]"
 
 
 def _graph_share_token(url: str) -> str:
@@ -124,6 +120,7 @@ def _graph_share_token(url: str) -> str:
     (delegates to the canonical :func:`_encode_share_id` implementation).
     """
     return _encode_share_id(url)
+
 
 # Default Bot Framework service URL for Teams Online (Americas region).
 # The channel adapter caches the actual region-specific URL from inbound
@@ -142,9 +139,7 @@ _CHANNEL_MAX_SCANNED = 1000
 _CHANNEL_CURSOR = re.compile(r"^(\d{1,3}):(https://.+)$")
 
 
-def _validate_thread_conversation_ids(
-    channel_id: str, reply_to_id: str
-) -> str | None:
+def _validate_thread_conversation_ids(channel_id: str, reply_to_id: str) -> str | None:
     """Validate the ids embedded in a threaded conversation id.
 
     Channel thread replies POST to ``{channel_id};messageid={reply_to_id}``.
@@ -427,9 +422,7 @@ def _card_is_interactive(card: Any) -> bool:
     def _walk(node: Any) -> bool:
         if isinstance(node, dict):
             ntype = node.get("type", "")
-            if isinstance(ntype, str) and (
-                ntype.startswith("Input.") or ntype in _INTERACTIVE_ACTION_TYPES
-            ):
+            if isinstance(ntype, str) and (ntype.startswith("Input.") or ntype in _INTERACTIVE_ACTION_TYPES):
                 return True
             return any(_walk(value) for value in node.values())
         if isinstance(node, list):
@@ -470,8 +463,7 @@ def _card_must_stay_card(card: Any) -> bool:
             if ntype == "Image" and is_trusted_media_url(str(node.get("url") or ""), trusted_media_hosts()):
                 return True
             if isinstance(ntype, str) and (
-                ntype.startswith(_NATIVE_ONLY_ELEMENT_PREFIXES)
-                or ntype in _NATIVE_ONLY_ELEMENT_TYPES
+                ntype.startswith(_NATIVE_ONLY_ELEMENT_PREFIXES) or ntype in _NATIVE_ONLY_ELEMENT_TYPES
             ):
                 return True
             return any(_walk(value) for value in node.values())
@@ -690,9 +682,7 @@ def build_tools(
     """
     tenant_id, client_id, client_secret = parse_compound_token(token, 3)
     if not client_id or not client_secret:
-        logger.warning(
-            "teams_bot token format invalid — expected tenant_id||client_id||client_secret"
-        )
+        logger.warning("teams_bot token format invalid — expected tenant_id||client_id||client_secret")
         return []
 
     # Publish channel whitelist — when set, restricts channel writes to these
@@ -703,19 +693,11 @@ def build_tools(
     # ``build_channel_tools``); otherwise reads fall back to the publish
     # whitelist, preserving the historical single-whitelist behavior.
     _publish_channels: list[dict] | None = _kwargs.get("publish_channels")
-    _read_channels: list[dict] | None = (
-        _kwargs.get("read_channels") or _publish_channels
-    )
+    _read_channels: list[dict] | None = _kwargs.get("read_channels") or _publish_channels
     _allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _publish_channels if ch.get("id")}
-        if _publish_channels
-        else None
+        {ch["id"] for ch in _publish_channels if ch.get("id")} if _publish_channels else None
     )
-    _read_allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _read_channels if ch.get("id")}
-        if _read_channels
-        else None
-    )
+    _read_allowed_ids: set[str] | None = {ch["id"] for ch in _read_channels if ch.get("id")} if _read_channels else None
 
     def _is_channel_allowed(team_id: str, channel_id: str) -> bool:
         """Check if a team:channel pair is in the publish whitelist."""
@@ -945,13 +927,9 @@ def build_tools(
                 lines.append(f"\n## Team (ID: {t_id})")
                 for ch in chs:
                     ch_id_full = ch.get("id", "")
-                    ch_channel_id = (
-                        ch_id_full.split(":", 1)[1] if ":" in ch_id_full else ch_id_full
-                    )
+                    ch_channel_id = ch_id_full.split(":", 1)[1] if ":" in ch_id_full else ch_id_full
                     ch_name = ch.get("name", "?")
-                    lines.append(
-                        f"  - #{ch_name} (team_id: {t_id}, channel_id: {ch_channel_id})"
-                    )
+                    lines.append(f"  - #{ch_name} (team_id: {t_id}, channel_id: {ch_channel_id})")
             return "\n".join(lines)
 
         access_token = await _get_graph_token()
@@ -994,9 +972,7 @@ def build_tools(
                     lines.append(f"\n## {team_name} (ID: {team_id})")
                     for ch in channels:
                         desc = (ch.get("description") or "")[:60]
-                        lines.append(
-                            f"  - #{ch.get('displayName', '?')} (ID: {ch['id']}) {desc}"
-                        )
+                        lines.append(f"  - #{ch.get('displayName', '?')} (ID: {ch['id']}) {desc}")
                 else:
                     lines.append(f"\n## {team_name} (ID: {team_id})")
                     lines.append(f"  (Could not list channels: {ch_err})")
@@ -1128,16 +1104,13 @@ def build_tools(
             footer += f"more remain: pass cursor={next_cursor!r} to continue."
         elif refused_next_link:
             footer += (
-                "history incomplete: Graph returned a next page outside this team and channel, "
-                "which was not followed."
+                "history incomplete: Graph returned a next page outside this team and channel, which was not followed."
             )
         else:
             footer += "end of the requested history."
         return "\n".join(lines) + footer
 
-    async def read_teams_bot_thread_replies(
-        team_id: str, channel_id: str, message_id: str, count: int = 25
-    ) -> str:
+    async def read_teams_bot_thread_replies(team_id: str, channel_id: str, message_id: str, count: int = 25) -> str:
         """Read replies in a Teams channel message thread.
 
         Returns the root message followed by its replies, including sender,
@@ -1163,12 +1136,8 @@ def build_tools(
             )
             if not root_err:
                 root = root_resp.json()
-                sender = ((root.get("from") or {}).get("user") or {}).get(
-                    "displayName", "Unknown"
-                )
-                app_name = ((root.get("from") or {}).get("application") or {}).get(
-                    "displayName", ""
-                )
+                sender = ((root.get("from") or {}).get("user") or {}).get("displayName", "Unknown")
+                app_name = ((root.get("from") or {}).get("application") or {}).get("displayName", "")
                 display = app_name or sender
                 is_bot = bool(app_name)
                 created = root.get("createdDateTime", "")[:19]
@@ -1176,15 +1145,13 @@ def build_tools(
                 msg_id = root.get("id", "")
                 bot_tag = " [BOT]" if is_bot else ""
                 lines.append(
-                    f"[ROOT] [{created}] {display}{bot_tag} (msg_id: {msg_id}): {body}"
-                    f"{_format_graph_attachments(root)}"
+                    f"[ROOT] [{created}] {display}{bot_tag} (msg_id: {msg_id}): {body}{_format_graph_attachments(root)}"
                 )
 
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}"
-                f"/messages/{message_id}/replies?$top={count}",
+                f"{GRAPH_API}/teams/{team_id}/channels/{channel_id}/messages/{message_id}/replies?$top={count}",
                 _PROVIDER,
                 "read thread replies",
                 headers=_headers(access_token),
@@ -1196,12 +1163,8 @@ def build_tools(
 
             replies = resp.json().get("value", [])
             for msg in reversed(replies):
-                sender = ((msg.get("from") or {}).get("user") or {}).get(
-                    "displayName", "Unknown"
-                )
-                app_name = ((msg.get("from") or {}).get("application") or {}).get(
-                    "displayName", ""
-                )
+                sender = ((msg.get("from") or {}).get("user") or {}).get("displayName", "Unknown")
+                app_name = ((msg.get("from") or {}).get("application") or {}).get("displayName", "")
                 display = app_name or sender
                 is_bot = bool(app_name)
                 created = msg.get("createdDateTime", "")[:19]
@@ -1209,8 +1172,7 @@ def build_tools(
                 msg_id = msg.get("id", "")
                 bot_tag = " [BOT]" if is_bot else ""
                 lines.append(
-                    f"[{created}] {display}{bot_tag} (msg_id: {msg_id}): {body}"
-                    f"{_format_graph_attachments(msg)}"
+                    f"[{created}] {display}{bot_tag} (msg_id: {msg_id}): {body}{_format_graph_attachments(msg)}"
                 )
 
         if not lines:
@@ -1250,9 +1212,7 @@ def build_tools(
         if embedded_root and not reply_to_id:
             reply_to_id = embedded_root
         if _is_chat_conversation(channel_id):
-            return await send_teams_bot_group_chat_message(
-                channel_id, message, content_type=content_type
-            )
+            return await send_teams_bot_group_chat_message(channel_id, message, content_type=content_type)
         if not _is_channel_allowed(team_id, channel_id):
             return f"Access denied: channel {team_id}:{channel_id} is not in the publish channels list for this channel bot."
         bf_token = await _get_bf_token()
@@ -1400,9 +1360,7 @@ def build_tools(
         if embedded_root and not reply_to_id:
             reply_to_id = embedded_root
         if _is_chat_conversation(channel_id):
-            return await send_teams_bot_group_chat_card(
-                channel_id, card, fallback_text
-            )
+            return await send_teams_bot_group_chat_card(channel_id, card, fallback_text)
         if not _is_channel_allowed(team_id, channel_id):
             return f"Access denied: channel {team_id}:{channel_id} is not in the publish channels list for this channel bot."
 
@@ -1412,9 +1370,7 @@ def build_tools(
         # there as full-width Markdown text instead. Cards that Markdown cannot
         # represent (inputs/submit buttons, charts, tables, media) keep their
         # card form.
-        if not _is_team_channel_conversation(channel_id) and not _card_must_stay_card(
-            card
-        ):
+        if not _is_team_channel_conversation(channel_id) and not _card_must_stay_card(card):
             markdown = _card_to_markdown(card)
             if markdown:
                 return await send_teams_bot_channel_message(
@@ -1509,9 +1465,7 @@ def build_tools(
             return "Error: Could not acquire Teams bot token."
 
         async with egress_client(timeout=30) as client:
-            user_id, err = await _resolve_user_id(
-                client, _headers(access_token), user_email
-            )
+            user_id, err = await _resolve_user_id(client, _headers(access_token), user_email)
             if err:
                 return err
 
@@ -1520,9 +1474,7 @@ def build_tools(
             # capped to the message-bubble width. Deliver a display-only card
             # as full-width Markdown text; cards Markdown cannot represent
             # (inputs/buttons, charts, tables, media) stay cards.
-            chat_markdown = (
-                "" if _card_must_stay_card(card) else _card_to_markdown(card)
-            )
+            chat_markdown = "" if _card_must_stay_card(card) else _card_to_markdown(card)
             if chat_markdown:
                 activity: dict[str, Any] = {"type": "message", **teams_bot_text_fields(chat_markdown)}
             else:
@@ -1539,10 +1491,7 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Adaptive Card sent to {user_email} via Teams chat"
-                f"{_activity_id_note(activity_id)}."
-            )
+            return f"Adaptive Card sent to {user_email} via Teams chat{_activity_id_note(activity_id)}."
 
     async def send_teams_bot_chat_message(user_email: str, message: str) -> str:
         """Send a proactive 1:1 chat message to a user by email (as the bot).
@@ -1562,9 +1511,7 @@ def build_tools(
             return "Error: Could not acquire Bot Framework token."
 
         async with egress_client(timeout=30) as client:
-            user_id, err = await _resolve_user_id(
-                client, _headers(access_token), user_email
-            )
+            user_id, err = await _resolve_user_id(client, _headers(access_token), user_email)
             if err:
                 return err
 
@@ -1584,14 +1531,9 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Message sent to {user_email} via Teams chat"
-                f"{_activity_id_note(activity_id)}."
-            )
+            return f"Message sent to {user_email} via Teams chat{_activity_id_note(activity_id)}."
 
-    async def send_teams_bot_group_chat_message(
-        chat_id: str, message: str, content_type: str = "text"
-    ) -> str:
+    async def send_teams_bot_group_chat_message(chat_id: str, message: str, content_type: str = "text") -> str:
         """Send a message into a Teams group chat the bot is a member of.
 
         Group chats have no team/channel id and cannot appear in publish
@@ -1678,9 +1620,7 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Adaptive Card sent to group chat{_activity_id_note(activity_id)}."
-            )
+            return f"Adaptive Card sent to group chat{_activity_id_note(activity_id)}."
 
     async def read_teams_bot_chat_messages(chat_id: str, count: int = 20) -> str:
         """Read recent messages from a 1:1 or group chat via Graph (app-only)."""
@@ -1710,12 +1650,8 @@ def build_tools(
             for msg in reversed(messages):
                 if msg.get("messageType") not in ("message", None):
                     continue
-                sender = ((msg.get("from") or {}).get("user") or {}).get(
-                    "displayName", ""
-                )
-                app_name = ((msg.get("from") or {}).get("application") or {}).get(
-                    "displayName", ""
-                )
+                sender = ((msg.get("from") or {}).get("user") or {}).get("displayName", "")
+                app_name = ((msg.get("from") or {}).get("application") or {}).get("displayName", "")
                 display = app_name or sender or "Unknown"
                 bot_tag = " [BOT]" if app_name else ""
                 created = (msg.get("createdDateTime") or "")[:19]
@@ -1728,10 +1664,7 @@ def build_tools(
                 if not content and not attachments_suffix:
                     continue
                 msg_id = msg.get("id", "")
-                lines.append(
-                    f"[{created}] {display}{bot_tag} (msg_id: {msg_id}): "
-                    f"{content}{attachments_suffix}"
-                )
+                lines.append(f"[{created}] {display}{bot_tag} (msg_id: {msg_id}): {content}{attachments_suffix}")
             if not lines:
                 return "No messages found in this chat."
             return "\n".join(lines)
@@ -1740,9 +1673,7 @@ def build_tools(
 
     persist_file_fn = _kwargs.get("persist_file_fn")
 
-    async def download_teams_bot_file(
-        file_url: str, filename: str = ""
-    ) -> ToolResult | str:
+    async def download_teams_bot_file(file_url: str, filename: str = "") -> ToolResult | str:
         """Download a SharePoint/OneDrive file shared in Teams, server-side.
 
         Resolves the file URL through the Graph ``/shares`` API with the
@@ -1779,12 +1710,9 @@ def build_tools(
                     f"Error: file is {round(size / 1024 / 1024, 1)} MB, over the "
                     f"{_TEAMS_MAX_FILE_BYTES // 1024 // 1024} MB download limit."
                 )
-            derived_name = (
-                filename.strip() or meta.get("name") or "teams-download"
-            )
+            derived_name = filename.strip() or meta.get("name") or "teams-download"
             mime = (meta.get("file") or {}).get("mimeType") or (
-                mimetypes.guess_type(derived_name)[0]
-                or "application/octet-stream"
+                mimetypes.guess_type(derived_name)[0] or "application/octet-stream"
             )
 
             # Graph replies 302 to a pre-authenticated location;
@@ -1820,9 +1748,7 @@ def build_tools(
                 logger.warning("Teams file persistence failed: %s", format_exception_message(exc))
                 file_ref = None
         if file_ref is None:
-            file_ref = FileRef.from_bytes(
-                data=content, filename=derived_name, content_type=mime
-            )
+            file_ref = FileRef.from_bytes(data=content, filename=derived_name, content_type=mime)
         answer = (
             f"Downloaded a {round(len(content) / 1024, 1)} KB file from "
             f"Teams/SharePoint as a reusable file. [[FILE:{file_ref.file_id}]]\n\n"
@@ -1856,8 +1782,7 @@ def build_tools(
             return f"Access denied: channel {team_id}:{channel_id} is not in the publish channels list for this channel bot."
         if file_context is None:
             return (
-                "Error: no file context available — files can only be "
-                "forwarded from a conversation or assignment run."
+                "Error: no file context available — files can only be forwarded from a conversation or assignment run."
             )
         resolved = await file_context.resolve_upload(file_id)
         if resolved is None:
@@ -1901,8 +1826,7 @@ def build_tools(
             upload_resp, err = await safe_request(
                 client,
                 "put",
-                f"{GRAPH_API}/drives/{drive_id}/items/{folder_id}:"
-                f"/{_url_quote(upload_name, safe='')}:/content",
+                f"{GRAPH_API}/drives/{drive_id}/items/{folder_id}:/{_url_quote(upload_name, safe='')}:/content",
                 _PROVIDER,
                 "upload file to channel folder",
                 headers={
@@ -1922,21 +1846,16 @@ def build_tools(
         display_name = sanitize_md_link_text(upload_name)
         link_line = f"[{display_name}]({web_url})" if web_url else display_name
         announcement = f"{message}\n\n{link_line}" if message else link_line
-        send_result = await send_teams_bot_channel_message(
-            team_id, channel_id, announcement
-        )
+        send_result = await send_teams_bot_channel_message(team_id, channel_id, announcement)
         # The name, and the web URL that carries it, go in the quarantine block.
         return uploaded_file_answer(
-            f"Uploaded file {file_id} ({round(len(data) / 1024, 1)} KB) to the "
-            f"channel's Files folder. {send_result}",
+            f"Uploaded file {file_id} ({round(len(data) / 1024, 1)} KB) to the channel's Files folder. {send_result}",
             target=_PROVIDER,
             filename=upload_name,
             links=[("Web URL", web_url)],
         )
 
-    async def delete_teams_bot_channel_message(
-        team_id: str, channel_id: str, activity_id: str
-    ) -> str:
+    async def delete_teams_bot_channel_message(team_id: str, channel_id: str, activity_id: str) -> str:
         """Delete a message (activity) from a Teams channel.
 
         The bot can only delete messages it has sent.  Uses the Bot Framework
@@ -2024,9 +1943,7 @@ def build_tools(
         original_id = channel_id
         channel_id, embedded_root = _split_channel_thread_id(channel_id)
         if _is_chat_conversation(channel_id):
-            return await edit_teams_bot_group_chat_message(
-                original_id, activity_id, message, content_type=content_type
-            )
+            return await edit_teams_bot_group_chat_message(original_id, activity_id, message, content_type=content_type)
         if not _is_channel_allowed(team_id, channel_id):
             return (
                 f"Access denied: channel {team_id}:{channel_id} is not in the "
@@ -2043,9 +1960,7 @@ def build_tools(
             return "Error: Could not acquire Bot Framework token — check integration credentials."
 
         service_url = await _get_service_url(tenant_id)
-        conversation_id = (
-            f"{channel_id};messageid={embedded_root}" if embedded_root else channel_id
-        )
+        conversation_id = f"{channel_id};messageid={embedded_root}" if embedded_root else channel_id
         activity: dict[str, Any] = {"type": "message"}
         if content_type == "html":
             activity["text"] = markdown_to_teams_html(message, assume_html=True)
@@ -2115,43 +2030,27 @@ def build_tools(
                     if isinstance(m, dict) and m.get("displayName")
                 ]
                 member_part = f" — members: {', '.join(members)}" if members else ""
-                lines.append(
-                    f"[{updated}] {chat_type}: {topic}{member_part} (ID: {chat['id']})"
-                )
+                lines.append(f"[{updated}] {chat_type}: {topic}{member_part} (ID: {chat['id']})")
             return "\n".join(lines)
 
     # ── Register handlers ─────────────────────────────────────────────────
 
-    executor.register(
-        "list_teams_bot_teams_and_channels", list_teams_bot_teams_and_channels
-    )
-    executor.register(
-        "read_teams_bot_channel_messages", read_teams_bot_channel_messages
-    )
+    executor.register("list_teams_bot_teams_and_channels", list_teams_bot_teams_and_channels)
+    executor.register("read_teams_bot_channel_messages", read_teams_bot_channel_messages)
     executor.register("read_teams_bot_thread_replies", read_teams_bot_thread_replies)
     executor.register("send_teams_bot_channel_message", send_teams_bot_channel_message)
     executor.register("send_teams_bot_channel_card", send_teams_bot_channel_card)
     executor.register("send_teams_bot_chat_card", send_teams_bot_chat_card)
     executor.register("send_teams_bot_chat_message", send_teams_bot_chat_message)
-    executor.register(
-        "send_teams_bot_group_chat_message", send_teams_bot_group_chat_message
-    )
+    executor.register("send_teams_bot_group_chat_message", send_teams_bot_group_chat_message)
     executor.register("send_teams_bot_group_chat_card", send_teams_bot_group_chat_card)
     executor.register("read_teams_bot_chat_messages", read_teams_bot_chat_messages)
     executor.register("list_teams_bot_chats", list_teams_bot_chats)
     executor.register("download_teams_bot_file", download_teams_bot_file)
-    executor.register(
-        "upload_teams_bot_file_to_channel", upload_teams_bot_file_to_channel
-    )
-    executor.register(
-        "delete_teams_bot_channel_message", delete_teams_bot_channel_message
-    )
-    executor.register(
-        "edit_teams_bot_channel_message", edit_teams_bot_channel_message
-    )
-    executor.register(
-        "edit_teams_bot_group_chat_message", edit_teams_bot_group_chat_message
-    )
+    executor.register("upload_teams_bot_file_to_channel", upload_teams_bot_file_to_channel)
+    executor.register("delete_teams_bot_channel_message", delete_teams_bot_channel_message)
+    executor.register("edit_teams_bot_channel_message", edit_teams_bot_channel_message)
+    executor.register("edit_teams_bot_group_chat_message", edit_teams_bot_group_chat_message)
 
     return [
         # Read

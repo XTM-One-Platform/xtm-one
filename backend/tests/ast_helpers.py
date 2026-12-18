@@ -17,10 +17,7 @@ def function_node(path: Path, func_name: str) -> ast.FunctionDef | ast.AsyncFunc
     """Return the AST node of ``func_name`` in ``path`` (sync or async)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
-        if (
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and node.name == func_name
-        ):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == func_name:
             return node
     raise AssertionError(f"function {func_name!r} not found in {path}")
 
@@ -31,13 +28,7 @@ def call_lines(node: ast.AST, callee: str) -> list[int]:
     for sub in ast.walk(node):
         if isinstance(sub, ast.Call):
             func = sub.func
-            name = (
-                func.id
-                if isinstance(func, ast.Name)
-                else func.attr
-                if isinstance(func, ast.Attribute)
-                else None
-            )
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
             if name == callee:
                 lines.append(sub.lineno)
     return lines

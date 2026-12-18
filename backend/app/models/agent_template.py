@@ -32,14 +32,10 @@ class AgentTemplate(Base):
 
     __tablename__ = "agent_templates"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Unique slug for referencing (e.g. "email-triage", "github-ops")
-    slug: Mapped[str] = mapped_column(
-        String(100), nullable=False, unique=True, index=True
-    )
+    slug: Mapped[str] = mapped_column(String(100), nullable=False, unique=True, index=True)
 
     # Display
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -52,44 +48,30 @@ class AgentTemplate(Base):
 
     # Default output format for agents created from this template.
     # Valid values: "markdown", "html", "json", "plain_text".
-    default_output_format: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="markdown"
-    )
+    default_output_format: Mapped[str] = mapped_column(String(20), nullable=False, default="markdown")
 
     # Integration hints (informational — tells the UI what integrations are useful)
-    required_integrations: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
-    required_integration_types: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
-    recommended_mcp: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    required_integrations: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
+    required_integration_types: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
+    recommended_mcp: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # What the user still has to configure once an agent is created from this
     # template — each entry drives one mandatory step of the creation wizard.
     # Entry shape: { "kind": "integration" | "knowledge_base" | "persona_field",
     #                "target": <type/name the entry points at>,
     #                "instruction": <short text shown in the wizard step> }
-    must_be_defined: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    must_be_defined: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Skills an agent created from this template starts with, by built-in skill
     # slug (the ``slug:<x>`` tag of a company-managed skill). A slug no skill
     # carries in this deployment is skipped. Resolved per caller by
     # ``app.services.agent_template_skills``.
-    default_skills: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    default_skills: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Default assignments — JSON array of assignment definitions that get created
     # when a user instantiates this template.
     # Each entry: { name, description, trigger_type, trigger_config, prompt, delay, ai_label }
-    default_assignments: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    default_assignments: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Whether agents created from this template should have chat disabled by default
     disable_chat: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -100,9 +82,7 @@ class AgentTemplate(Base):
     # Admins can disable templates so users can't create new agents from them
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -110,9 +90,7 @@ class AgentTemplate(Base):
     )
 
 
-def default_assignment_text(
-    template_slug: str, entry: Mapping[str, Any], field: str, default: str | None
-) -> Any:
+def default_assignment_text(template_slug: str, entry: Mapping[str, Any], field: str, default: str | None) -> Any:
     """One text field of a ``default_assignments`` entry, as its column can hold it.
 
     The entries are admin-saved JSON, and one broken entry must not fail agent
@@ -161,8 +139,6 @@ def default_assignment_manual_parameters(entry: Mapping[str, Any]) -> list[dict]
     kept = [
         dict(param)
         for param in value
-        if isinstance(param, dict)
-        and isinstance(param.get("key"), str)
-        and param["key"].strip()
+        if isinstance(param, dict) and isinstance(param.get("key"), str) and param["key"].strip()
     ]
     return kept or None

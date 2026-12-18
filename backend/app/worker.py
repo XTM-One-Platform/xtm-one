@@ -143,9 +143,7 @@ def _log_reconciler_exit(task: asyncio.Task) -> None:
         return
     exc = task.exception()
     if exc is not None:
-        logger.error(
-            "Orchestration reconciler loop exited unexpectedly: %s", exc, exc_info=exc
-        )
+        logger.error("Orchestration reconciler loop exited unexpectedly: %s", exc, exc_info=exc)
 
 
 def _note_stop_signals(worker: object) -> None:
@@ -208,9 +206,7 @@ def _ensure_document_processing_semaphore() -> asyncio.Semaphore:
     """
     global _document_processing_semaphore
     if _document_processing_semaphore is None:
-        _document_processing_semaphore = asyncio.Semaphore(
-            max(1, app_settings.worker_document_processing_concurrency)
-        )
+        _document_processing_semaphore = asyncio.Semaphore(max(1, app_settings.worker_document_processing_concurrency))
     return _document_processing_semaphore
 
 
@@ -394,7 +390,9 @@ async def startup(ctx: dict) -> None:
         from app.services.orchestration_reconciler import reconciler_loop
 
         _note_stop_signals(ctx.get("worker"))
-        _reconciler_task = asyncio.create_task(reconciler_loop(draining=stop if isinstance(stop, asyncio.Event) else None))
+        _reconciler_task = asyncio.create_task(
+            reconciler_loop(draining=stop if isinstance(stop, asyncio.Event) else None)
+        )
         _reconciler_task.add_done_callback(_log_reconciler_exit)
         logger.info("Orchestration reconciler task started")
 
@@ -452,9 +450,7 @@ async def startup(ctx: dict) -> None:
         # (mirrors ``release_db_connection_before_loop`` in core/database.py).
         raise
     except Exception:
-        logger.warning(
-            "Custom tool sandbox startup check failed; continuing.", exc_info=True
-        )
+        logger.warning("Custom tool sandbox startup check failed; continuing.", exc_info=True)
 
     # Log the EFFECTIVE document concurrency (post-clamp) so operators
     # debugging "why is throughput at N?" see the value that actually
@@ -466,8 +462,7 @@ async def startup(ctx: dict) -> None:
     effective_doc_concurrency = max(1, raw_doc_concurrency)
     if effective_doc_concurrency != raw_doc_concurrency:
         logger.info(
-            "Worker started – concurrency=%d, job_timeout=%ds, "
-            "document_concurrency=%d (clamped from configured %d)",
+            "Worker started – concurrency=%d, job_timeout=%ds, document_concurrency=%d (clamped from configured %d)",
             app_settings.worker_concurrency,
             app_settings.worker_job_timeout,
             effective_doc_concurrency,
@@ -475,8 +470,7 @@ async def startup(ctx: dict) -> None:
         )
     else:
         logger.info(
-            "Worker started – concurrency=%d, job_timeout=%ds, "
-            "document_concurrency=%d",
+            "Worker started – concurrency=%d, job_timeout=%ds, document_concurrency=%d",
             app_settings.worker_concurrency,
             app_settings.worker_job_timeout,
             effective_doc_concurrency,
@@ -598,19 +592,14 @@ async def shutdown(ctx: dict) -> None:
         _own_run_ids = get_tracked_in_process_runs()
         if _own_run_ids:
             async with _async_session() as _sd:
-                _finalized_on_shutdown = await fail_orphaned_in_process_runs(
-                    _sd, _own_run_ids
-                )
+                _finalized_on_shutdown = await fail_orphaned_in_process_runs(_sd, _own_run_ids)
             if _finalized_on_shutdown:
                 logger.info(
-                    "Worker shutdown: finalized %d orphaned in-process "
-                    "tracing run(s)",
+                    "Worker shutdown: finalized %d orphaned in-process tracing run(s)",
                     _finalized_on_shutdown,
                 )
     except Exception:
-        logger.debug(
-            "Worker shutdown: in-process tracing run cleanup failed", exc_info=True
-        )
+        logger.debug("Worker shutdown: in-process tracing run cleanup failed", exc_info=True)
 
     # Close the traces of the runs this stop cuts, as interrupted, before the
     # flush and the dispatcher drain below: a run killed mid-turn otherwise
@@ -745,11 +734,8 @@ async def _skip_because_ai_is_disabled(job: str, subject: str) -> bool:
         return False
 
     logger.info(
-        "%s: skipping %s for %s. It waits and runs once AI is "
-        "available again.",
-        "AI is disabled on this deployment"
-        if refusal == AI_DISABLED_CODE
-        else "AI is not licensed on this deployment",
+        "%s: skipping %s for %s. It waits and runs once AI is available again.",
+        "AI is disabled on this deployment" if refusal == AI_DISABLED_CODE else "AI is not licensed on this deployment",
         job,
         subject,
     )
@@ -761,9 +747,7 @@ async def _skip_because_ai_is_disabled(job: str, subject: str) -> bool:
 _AI_UNAVAILABLE_RETRY_SECONDS = 600
 
 
-async def _ask_again_later(
-    function: str, key: str, *, timeout: int, **kwargs: str
-) -> bool:
+async def _ask_again_later(function: str, key: str, *, timeout: int, **kwargs: str) -> bool:
     """Schedule *function* again: a one-shot job that just returned would leave
     its subject with nothing coming back for it. Whether a retry is scheduled
     for the subject; never raises.
@@ -890,8 +874,7 @@ async def process_document_job(ctx: dict, *, document_id: str, on_behalf_of: str
                 return
             elapsed += slow_warning_seconds
             logger.warning(
-                "Document %s still processing after %ds (slow_threshold=%ds, "
-                "job_timeout=%ds)",
+                "Document %s still processing after %ds (slow_threshold=%ds, job_timeout=%ds)",
                 document_id,
                 elapsed,
                 slow_warning_seconds,
@@ -926,8 +909,7 @@ async def process_document_job(ctx: dict, *, document_id: str, on_behalf_of: str
                 warn_exc = warn_task.exception()
                 if warn_exc is not None:
                     logger.warning(
-                        "Slow-warning task for document %s failed "
-                        "unexpectedly: %s",
+                        "Slow-warning task for document %s failed unexpectedly: %s",
                         document_id,
                         warn_exc,
                         exc_info=warn_exc,

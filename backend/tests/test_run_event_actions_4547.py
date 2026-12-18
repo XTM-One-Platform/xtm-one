@@ -166,9 +166,7 @@ class _Redis:
     async def get(self, key: str) -> str | None:
         return self.store.get(key)
 
-    async def eval(
-        self, script: Any, numkeys: int, key: str, payload: str, epoch: int, attempt: int, ttl: Any
-    ) -> int:
+    async def eval(self, script: Any, numkeys: int, key: str, payload: str, epoch: int, attempt: int, ttl: Any) -> int:
         doc = json.loads(self.store[key]) if key in self.store else {}
         stored = doc.get("place") if isinstance(doc, dict) else None
         if isinstance(stored, list):

@@ -26,7 +26,9 @@ VIEWPORT_WIDTH = 800
 CANVAS = ["canvas#graph", [100.0, 50.0, 500.0, 300.0]]
 
 
-def _frames(workdir: Path, *, painted: float, moves_every: int, seconds: float, start: float = 1.1) -> list[tuple[float, str]]:
+def _frames(
+    workdir: Path, *, painted: float, moves_every: int, seconds: float, start: float = 1.1
+) -> list[tuple[float, str]]:
     """Frames painted *painted* times a second for *seconds* from *start*: a spinner outside the canvas changing on
     every one, a block inside the canvas moving on every *moves_every*-th (``0``: never)."""
     out = []
@@ -45,7 +47,17 @@ def _frames(workdir: Path, *, painted: float, moves_every: int, seconds: float, 
 def _events(**click) -> list[dict]:
     return [
         {"step": 0, "action": "wait", "t0": 0.0, "ta": 0.0, "t1": 1.0, "ok": True, "canvases": [CANVAS]},
-        {"step": 1, "action": "click", "label": "Layered layout", "t0": 1.0, "ta": 1.05, "t1": 1.1, "ok": True, "canvases": [CANVAS], **click},
+        {
+            "step": 1,
+            "action": "click",
+            "label": "Layered layout",
+            "t0": 1.0,
+            "ta": 1.05,
+            "t1": 1.1,
+            "ok": True,
+            "canvases": [CANVAS],
+            **click,
+        },
         {"step": 2, "action": "wait", "t0": 2.6, "ta": 2.6, "t1": 3.6, "ok": True, "canvases": [CANVAS]},
     ]
 
@@ -76,7 +88,9 @@ def test_a_canvas_stepping_at_10_fps_while_its_page_paints_at_60_is_said_at_its_
 def test_a_canvas_moving_at_30_fps_is_logged_never_said_low(tmp_path):
     frames = _frames(tmp_path, painted=60, moves_every=2, seconds=1.2)
     events = _events()
-    captured = capture_rate.measure(frames, events, duration=3.6, fps=30, workdir=str(tmp_path), viewport_width=VIEWPORT_WIDTH)
+    captured = capture_rate.measure(
+        frames, events, duration=3.6, fps=30, workdir=str(tmp_path), viewport_width=VIEWPORT_WIDTH
+    )
     [run] = events[1]["canvas_motion"]
     assert run["fps"] == pytest.approx(30.0, abs=1.5)
     assert captured["low"] == []
@@ -86,7 +100,12 @@ def test_a_canvas_repainted_under_the_moving_cursor_is_no_transition(tmp_path):
     """A hover moves what a canvas draws while the cursor glides over it: those frames are the pointer's."""
     frames = _frames(tmp_path, painted=60, moves_every=6, seconds=1.2)
     cursor = [[1.0 + i * 0.02, 100.0 + i * 4, 200.0] for i in range(70)]
-    assert capture_rate.canvas_motion(frames, _events(), workdir=str(tmp_path), viewport_width=VIEWPORT_WIDTH, cursor=cursor) == []
+    assert (
+        capture_rate.canvas_motion(
+            frames, _events(), workdir=str(tmp_path), viewport_width=VIEWPORT_WIDTH, cursor=cursor
+        )
+        == []
+    )
     assert capture_rate.pointer_spans(cursor) == [(1.0, pytest.approx(1.0 + 69 * 0.02 + capture_rate.POINTER_TAIL))]
     # A cursor resting (the same point sampled) moves nothing.
     assert capture_rate.pointer_spans([[1.0, 50.0, 50.0], [1.1, 50.0, 50.0]]) == []
@@ -120,7 +139,9 @@ def test_a_canvas_stretch_the_whole_frame_already_says_is_said_once(tmp_path):
         Image.fromarray(picture).save(tmp_path / f"g{index:03d}.jpg", quality=92)
         out.append((round(1.1 + index / 8, 4), f"g{index:03d}.jpg"))
     events = _events()
-    captured = capture_rate.measure(out, events, duration=3.6, fps=30, workdir=str(tmp_path), viewport_width=VIEWPORT_WIDTH)
+    captured = capture_rate.measure(
+        out, events, duration=3.6, fps=30, workdir=str(tmp_path), viewport_width=VIEWPORT_WIDTH
+    )
     [low] = captured["low"]
     assert "canvas" not in low and low["step"] == 1
     assert events[1]["canvas_motion"][0]["fps"] == pytest.approx(8.0, abs=0.6)
@@ -135,7 +156,8 @@ def fresh_backend(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("webgl", "gpu"), [("enabled", True), ("enabled_readback", True), ("unavailable_software", False), ("unavailable_off", False)]
+    ("webgl", "gpu"),
+    [("enabled", True), ("enabled_readback", True), ("unavailable_software", False), ("unavailable_off", False)],
 )
 def test_auto_draws_on_the_gpu_only_where_chromium_says_webgl_is_drawn_there(monkeypatch, fresh_backend, webgl, gpu):
     probed: list = []
@@ -164,7 +186,11 @@ def test_software_never_looks_for_a_gpu_and_a_probe_that_fails_is_asked_again(mo
     monkeypatch.setattr(capture_rate, "_probe", probe)
     monkeypatch.setattr(capture_rate.settings, "video_studio_recording_gl", "software")
     backend = asyncio.run(capture_rate.gl_backend())
-    assert (backend.args, backend.gpu, backend.why) == (capture_rate.SOFTWARE_GL_ARGS, False, "VIDEO_STUDIO_RECORDING_GL=software")
+    assert (backend.args, backend.gpu, backend.why) == (
+        capture_rate.SOFTWARE_GL_ARGS,
+        False,
+        "VIDEO_STUDIO_RECORDING_GL=software",
+    )
 
     monkeypatch.setattr(capture_rate, "_BACKEND", [])
     monkeypatch.setattr(capture_rate.settings, "video_studio_recording_gl", "auto")
@@ -188,7 +214,10 @@ def test_a_take_keeps_what_its_own_browser_drew_with():
 
 def test_the_gpu_flags_and_the_status_read_are_chromiums_own():
     """No renderer name is read: the feature status Chromium reports (``SystemInfo.getInfo``) decides."""
-    assert "--use-angle=vulkan" in capture_rate.GPU_GL_ARGS and "--use-angle=swiftshader-webgl" in capture_rate.SOFTWARE_GL_ARGS
+    assert (
+        "--use-angle=vulkan" in capture_rate.GPU_GL_ARGS
+        and "--use-angle=swiftshader-webgl" in capture_rate.SOFTWARE_GL_ARGS
+    )
 
     class _Session:
         async def send(self, method):
@@ -221,14 +250,24 @@ TAKE = "00000000-0000-0000-0000-000000006710"
 @pytest.mark.parametrize("software", [True, False])
 def test_a_low_canvas_transition_is_a_save_finding_naming_a_gpu_worker_when_drawn_on_software_gl(software):
     events = [
-        {"step": 0, "action": "click", "t0": 0.5, "ta": 1.0, "t1": 1.1, "ok": True, "box": {"x": 100, "y": 100, "w": 80, "h": 30}},
+        {
+            "step": 0,
+            "action": "click",
+            "t0": 0.5,
+            "ta": 1.0,
+            "t1": 1.1,
+            "ok": True,
+            "box": {"x": 100, "y": 100, "w": 80, "h": 30},
+        },
         {"step": 1, "action": "wait", "t0": 1.2, "ta": 1.2, "t1": 7.2, "ok": True},
     ]
     take = timeline.TakeMedia(TAKE, 8.0, 1600, 900, 2.0, 60, 480, events=events)
     take.low = [
         {"t": [1.2, 2.0], "fps": 9.8, "step": 1, "canvas": "canvas#graph", **({"gl": "software"} if software else {})}
     ]
-    authored = authored_spec({"title": "Graph", "freestyle": True, "scenes": [{"id": "r", "type": "recording", "take_id": TAKE}]})
+    authored = authored_spec(
+        {"title": "Graph", "freestyle": True, "scenes": [{"id": "r", "type": "recording", "take_id": TAKE}]}
+    )
     spec = parse_video_spec(authored)
     plan = timeline.estimate_plan(spec, {TAKE: take})
     facts = ContentFacts(takes={TAKE: take}, ready_takes={TAKE})

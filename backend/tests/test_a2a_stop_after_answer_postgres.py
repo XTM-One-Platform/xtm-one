@@ -114,9 +114,7 @@ async def _outstanding(session, *, user, agent, partner, conversation, submitted
 async def _read_conversation(session, conversation_id):
     return (
         await session.execute(
-            select(Conversation)
-            .where(Conversation.id == conversation_id)
-            .execution_options(populate_existing=True)
+            select(Conversation).where(Conversation.id == conversation_id).execution_options(populate_existing=True)
         )
     ).scalar_one()
 
@@ -148,14 +146,10 @@ async def _wakes_settled():
 
 
 def _answer():
-    return SimpleNamespace(
-        succeeded=True, result_text="done", detail=None, outcome="completed"
-    )
+    return SimpleNamespace(succeeded=True, result_text="done", detail=None, outcome="completed")
 
 
-async def test_a_stop_after_the_answer_was_recorded_is_not_followed_by_it(
-    delivered, monkeypatch
-):
+async def test_a_stop_after_the_answer_was_recorded_is_not_followed_by_it(delivered, monkeypatch):
     """The race: the answer is recorded, the user presses Stop, and only then
     does the resume reach the wake. The stopped conversation is not woken - and
     the next piece of work the user starts is delivered as usual."""
@@ -268,24 +262,15 @@ async def test_work_the_user_starts_after_the_stop_is_left_alone(monkeypatch):
 
         rows = {
             r.id: r
-            for r in (
-                await session.execute(
-                    select(A2ADelegation).execution_options(populate_existing=True)
-                )
-            ).scalars()
+            for r in (await session.execute(select(A2ADelegation).execution_options(populate_existing=True))).scalars()
         }
         assert rows[stopped_work.id].outcome == "cancelled"
         assert rows[stopped_work.id].cancel_pending_at is not None
-        assert rows[next_work.id].outcome is None, (
-            "the cascade cancelled work the user started after the Stop"
-        )
-        assert rows[next_work.id].cancel_pending_at is None, (
-            "the cascade stamped work the user started after the Stop"
-        )
+        assert rows[next_work.id].outcome is None, "the cascade cancelled work the user started after the Stop"
+        assert rows[next_work.id].cancel_pending_at is None, "the cascade stamped work the user started after the Stop"
         stopped = await _read_conversation(session, conversation.id)
         assert stopped.stopped_at < next_work.submitted_at, (
-            "the Stop was recorded after the work the user started next, whose "
-            "answer would then be dropped"
+            "the Stop was recorded after the work the user started next, whose answer would then be dropped"
         )
 
 
@@ -300,12 +285,8 @@ async def test_an_older_stop_never_moves_the_record_back(monkeypatch):
         later = datetime.now(UTC)
         earlier = later - timedelta(seconds=30)
 
-        await sub_agent.cancel_tasks_for_conversation(
-            None, str(conversation.id), stopped_at=later
-        )
-        await sub_agent.cancel_tasks_for_conversation(
-            None, str(conversation.id), stopped_at=earlier
-        )
+        await sub_agent.cancel_tasks_for_conversation(None, str(conversation.id), stopped_at=later)
+        await sub_agent.cancel_tasks_for_conversation(None, str(conversation.id), stopped_at=earlier)
         assert (await _read_conversation(session, conversation.id)).stopped_at == later
 
 
@@ -326,6 +307,6 @@ async def test_the_follow_up_guard_reads_the_stop_the_cascade_wrote(monkeypatch)
         await sub_agent.cancel_tasks_for_conversation(None, str(conv_id))
         await session.rollback()
         assert await _stopped_since(session, conv_id, chain_began) is True
-        assert (
-            await _stopped_since(session, conv_id, datetime.now(UTC)) is False
-        ), "a Stop older than the chain blocked it"
+        assert await _stopped_since(session, conv_id, datetime.now(UTC)) is False, (
+            "a Stop older than the chain blocked it"
+        )

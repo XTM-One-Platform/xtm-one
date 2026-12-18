@@ -141,8 +141,7 @@ def test_before_update_reverts_mutation_of_set_original(monkeypatch, caplog):
     # AND emitted a WARNING that names both the prior and rogue value
     # plus the conversation id, so on-call can grep for the offender.
     assert any(
-        "write-once" in record.message
-        and "Conversation.original_agent_id" in record.message
+        "write-once" in record.message and "Conversation.original_agent_id" in record.message
         for record in caplog.records
     ), f"expected write-once WARNING; got: {[r.message for r in caplog.records]}"
 

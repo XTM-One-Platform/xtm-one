@@ -130,9 +130,7 @@ def test_an_answer_still_cut_is_its_own_request_shaped_cause():
 def test_exhausted_failover_chain_is_its_own_cause():
     from app.llm.router import AllProvidersFailedError
 
-    exc = AllProvidersFailedError(
-        [("anthropic", _StatusError(529)), ("openai", _StatusError(500))]
-    )
+    exc = AllProvidersFailedError([("anthropic", _StatusError(529)), ("openai", _StatusError(500))])
     result = classify_run_failure(exc)
     assert result.cause is FailureCause.ALL_PROVIDERS_FAILED
     assert result.determination is FailureDetermination.STRUCTURAL
@@ -270,9 +268,7 @@ def test_a_platform_quota_refusal_is_not_blamed_on_the_provider():
 )
 def test_provider_quota_wording_still_reads_as_rate_limited(message):
     """Tightening the keyword must not lose the provider-side phrasings."""
-    assert classify_run_failure(Exception(message)).cause is (
-        FailureCause.PROVIDER_RATE_LIMITED
-    )
+    assert classify_run_failure(Exception(message)).cause is (FailureCause.PROVIDER_RATE_LIMITED)
 
 
 @pytest.mark.parametrize(
@@ -304,18 +300,14 @@ def test_a_400_naming_an_exhausted_account_is_the_accounts_refusal():
     result = classify_run_failure(_StatusError(400, _CREDIT_BALANCE_400))
     assert result.cause is FailureCause.PROVIDER_AUTH_REJECTED
     assert result.determination is FailureDetermination.HEURISTIC
-    assert classify_run_failure(Exception(_CREDIT_BALANCE_400)).cause is (
-        FailureCause.PROVIDER_AUTH_REJECTED
-    )
+    assert classify_run_failure(Exception(_CREDIT_BALANCE_400)).cause is (FailureCause.PROVIDER_AUTH_REJECTED)
 
 
 def test_a_plain_400_and_a_429_out_of_quota_keep_their_causes():
     refused = classify_run_failure(_StatusError(400, "invalid_request_error: messages: empty"))
     assert refused.cause is FailureCause.MODEL_REJECTED_REQUEST
     assert refused.determination is FailureDetermination.STRUCTURAL
-    assert classify_run_failure(_StatusError(429, "insufficient_quota")).cause is (
-        FailureCause.PROVIDER_RATE_LIMITED
-    )
+    assert classify_run_failure(_StatusError(429, "insufficient_quota")).cause is (FailureCause.PROVIDER_RATE_LIMITED)
 
 
 @pytest.mark.parametrize(
@@ -361,9 +353,7 @@ def test_status_like_context_is_still_read_from_the_message(message, expected):
 
 
 def test_tools_array_too_long_reads_as_a_tool_overflow():
-    result = classify_run_failure(
-        Exception("tools: array too long: 200 > 128")
-    )
+    result = classify_run_failure(Exception("tools: array too long: 200 > 128"))
     assert result.cause is FailureCause.CONTEXT_OVERFLOW
     assert result.detail == TOOL_OVERFLOW_DETAIL
     assert result.determination is FailureDetermination.HEURISTIC
@@ -455,17 +445,13 @@ def test_engine_verdict_beats_the_last_attempt_s_exception():
 
 def test_engine_abandonment_without_bookkeeping_stays_coarse():
     """Missing ``engine_attempts`` degrades the cause but never invents one."""
-    result = classify_run_failure(
-        None, FailureContext(engine_state="dead_letter")
-    )
+    result = classify_run_failure(None, FailureContext(engine_state="dead_letter"))
     assert result.cause is FailureCause.ENGINE_ABANDONED
     assert result.determination is FailureDetermination.STRUCTURAL
 
 
 def test_a_live_engine_state_classifies_nothing():
-    result = classify_run_failure(
-        _StatusError(429), FailureContext(engine_state="running", engine_attempts=1)
-    )
+    result = classify_run_failure(_StatusError(429), FailureContext(engine_state="running", engine_attempts=1))
     assert result.cause is FailureCause.PROVIDER_RATE_LIMITED
 
 
@@ -546,9 +532,7 @@ async def test_dead_letter_records_which_abandonment_it_was():
         deadline_at=None,
     )
 
-    await AssignmentAdapter().on_dead_letter(
-        AdapterContext(db=_FakeDb(scalar=run), worker_id="w1"), execution
-    )
+    await AssignmentAdapter().on_dead_letter(AdapterContext(db=_FakeDb(scalar=run), worker_id="w1"), execution)
 
     assert run.status == "failed"
     assert run.failure_cause == FailureCause.ENGINE_ATTEMPTS_EXHAUSTED.value
@@ -578,9 +562,7 @@ async def test_dead_letter_leaves_terminal_runs_untouched():
         deadline_at=None,
     )
 
-    await AssignmentAdapter().on_dead_letter(
-        AdapterContext(db=_FakeDb(scalar=run), worker_id="w1"), execution
-    )
+    await AssignmentAdapter().on_dead_letter(AdapterContext(db=_FakeDb(scalar=run), worker_id="w1"), execution)
 
     assert run.status == "completed"
     assert run.failure_cause is None
@@ -627,18 +609,14 @@ def _end_trace_capturing(**kwargs):
         "local_name": "assignment-run:agent",
         "local_metadata": dict(opened_metadata),
     }
-    with patch(
-        "app.services.tracing.dispatcher.submit_trace_for_flush"
-    ) as submit:
+    with patch("app.services.tracing.dispatcher.submit_trace_for_flush") as submit:
         end_trace(ctx, **kwargs)
     assert submit.call_args is not None, "expected a durable trace flush"
     return submit.call_args.args[0], ctx
 
 
 def test_end_trace_persists_the_failure_cause_on_the_trace():
-    trace_data, _ctx = _end_trace_capturing(
-        error="Error code: 429", failure=classify_run_failure(_StatusError(429))
-    )
+    trace_data, _ctx = _end_trace_capturing(error="Error code: 429", failure=classify_run_failure(_StatusError(429)))
     assert trace_data.status == "error"
     assert trace_data.failure_cause == FailureCause.PROVIDER_RATE_LIMITED.value
 
@@ -647,9 +625,7 @@ def test_end_trace_records_the_determination_in_metadata():
     """The determination rides on the metadata rather than in its own column —
     and it must MERGE, not replace: the creation-time metadata (here the quota
     accounting) is what the Trace Explorer's other panels read."""
-    trace_data, _ctx = _end_trace_capturing(
-        error="boom", failure=classify_run_failure(Exception("overloaded"))
-    )
+    trace_data, _ctx = _end_trace_capturing(error="boom", failure=classify_run_failure(Exception("overloaded")))
     assert trace_data.metadata["failure_determination"] == "heuristic"
     assert trace_data.metadata["failure_cause"] == "provider_overloaded"
     assert trace_data.metadata["quota_reason"] == "charged"
@@ -683,9 +659,7 @@ def test_the_frontend_lists_exactly_the_backend_causes():
     there but not here is a 422 on click. Neither failure announces itself, so
     the drift is caught at test time instead.
     """
-    source = (
-        BACKEND_ROOT.parent / "frontend/src/lib/failure-causes.ts"
-    ).read_text(encoding="utf-8")
+    source = (BACKEND_ROOT.parent / "frontend/src/lib/failure-causes.ts").read_text(encoding="utf-8")
 
     # Every quoted string inside the FAILURE_CAUSE_GROUPS literal's `causes`
     # arrays, plus the sentinel constant referenced symbolically in the last
@@ -696,9 +670,7 @@ def test_the_frontend_lists_exactly_the_backend_causes():
         for block in re.findall(r"causes:\s*\[(.*?)\]", groups_block, re.S)
         for value in re.findall(r'"([a-z_]+)"', block)
     }
-    sentinel = re.search(
-        r'UNRECORDED_FAILURE_CAUSE = "([a-z_]+)"', source
-    ).group(1)
+    sentinel = re.search(r'UNRECORDED_FAILURE_CAUSE = "([a-z_]+)"', source).group(1)
     listed.discard(sentinel)
 
     assert listed == set(FAILURE_CAUSE_VALUES)
@@ -706,9 +678,7 @@ def test_the_frontend_lists_exactly_the_backend_causes():
 
 def test_the_frontend_labels_every_cause_it_lists():
     """An unlabelled cause falls back to the raw enum value in the filter."""
-    source = (
-        BACKEND_ROOT.parent / "frontend/src/lib/failure-causes.ts"
-    ).read_text(encoding="utf-8")
+    source = (BACKEND_ROOT.parent / "frontend/src/lib/failure-causes.ts").read_text(encoding="utf-8")
     labels_block = source.split("FAILURE_CAUSE_LABELS", 1)[1].split("};", 1)[0]
     labelled = set(re.findall(r"^\s{2}([a-z_]+):", labels_block, re.M))
 

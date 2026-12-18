@@ -130,7 +130,7 @@ async def test_a_matching_title_is_created_as_before():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("rules", [None, "[check.unit]\nargv = [\"pytest\"]\n", "[pull_request]\nlabels = 1\n"])
+@pytest.mark.parametrize("rules", [None, '[check.unit]\nargv = ["pytest"]\n', "[pull_request]\nlabels = 1\n"])
 async def test_a_repository_without_a_rule_is_written_unchecked(rules):
     fake = _GitHub(rules)
     with patch(_SAFE_REQUEST, new=fake):

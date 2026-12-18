@@ -168,17 +168,26 @@ async def test_without_a_relay_group_a_chat_goes_to_the_server_directly(direct):
 
 async def test_without_a_relay_group_a_stream_is_carried_directly(direct):
     def _sse(request):
-        body = "".join(
-            f"data: {json.dumps({'id': 'c', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'm', **c})}\n\n"
-            for c in (
-                {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "Bon"}, "finish_reason": None}]},
-                {"choices": [{"index": 0, "delta": {"content": "jour"}, "finish_reason": "stop"}]},
+        body = (
+            "".join(
+                f"data: {json.dumps({'id': 'c', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'm', **c})}\n\n"
+                for c in (
+                    {
+                        "choices": [
+                            {"index": 0, "delta": {"role": "assistant", "content": "Bon"}, "finish_reason": None}
+                        ]
+                    },
+                    {"choices": [{"index": 0, "delta": {"content": "jour"}, "finish_reason": "stop"}]},
+                )
             )
-        ) + "data: [DONE]\n\n"
+            + "data: [DONE]\n\n"
+        )
         return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
 
     sent, clients = direct(_sse)
-    text = "".join([part async for part in _provider().chat_stream([ChatMessage(role="user", content="Hi")], model="m")])
+    text = "".join(
+        [part async for part in _provider().chat_stream([ChatMessage(role="user", content="Hi")], model="m")]
+    )
     assert text == "Bonjour"
     assert [r.url.path for r in sent] == ["/lmstudio/v1/chat/completions"]
     assert all(c.is_closed for c in clients)
@@ -197,14 +206,19 @@ async def test_a_stream_is_carried_chunk_by_chunk(served):
             {"choices": [{"index": 0, "delta": {"content": "jour"}, "finish_reason": None}]},
             {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
         ]
-        body = "".join(
-            f"data: {json.dumps({'id': 'c', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'm', **c})}\n\n"
-            for c in chunks
-        ) + "data: [DONE]\n\n"
+        body = (
+            "".join(
+                f"data: {json.dumps({'id': 'c', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'm', **c})}\n\n"
+                for c in chunks
+            )
+            + "data: [DONE]\n\n"
+        )
         return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
 
     route = served(_sse)
-    text = "".join([part async for part in _provider().chat_stream([ChatMessage(role="user", content="Hi")], model="m")])
+    text = "".join(
+        [part async for part in _provider().chat_stream([ChatMessage(role="user", content="Hi")], model="m")]
+    )
     assert text == "Bonjour"
     assert route.seen[0].url.path == "/lmstudio/v1/chat/completions"
     assert json.loads(route.seen[0].content)["stream"] is True
@@ -214,7 +228,12 @@ async def test_the_listings_read_the_native_api_types(served):
     listing = {
         "models": [
             {"type": "llm", "key": "qwen/qwen3-4b", "display_name": "Qwen3 4B", "loaded_instances": []},
-            {"type": "embedding", "key": "text-embedding-nomic-embed-text-v1.5", "display_name": "Nomic", "loaded_instances": []},
+            {
+                "type": "embedding",
+                "key": "text-embedding-nomic-embed-text-v1.5",
+                "display_name": "Nomic",
+                "loaded_instances": [],
+            },
             {"type": "decision", "key": "typesafe/tev1-4b", "display_name": "Tev1", "loaded_instances": []},
             {"type": "llm", "key": "openai/gpt-oss-20b", "display_name": "GPT-OSS", "loaded_instances": []},
         ]
@@ -377,13 +396,19 @@ def test_only_a_company_managed_integration_with_a_server_url_feeds_the_platform
     from app.core.security import encrypt_value
 
     assert llm_link.link_refusal(_integration()) is None
-    assert llm_link.link_refusal(_integration(is_company_managed=False)).startswith("Make this integration company-managed")
+    assert llm_link.link_refusal(_integration(is_company_managed=False)).startswith(
+        "Make this integration company-managed"
+    )
     # Routed or not: without a relay group, its requests go to the server directly.
     assert llm_link.link_refusal(_integration(relay_group_id=None)) is None
-    assert llm_link.link_refusal(_integration(extra_config_enc=encrypt_value("{}"))) == client.PUBLIC_MESSAGES["no_base_url"]
-    assert llm_link.link_refusal(
-        _integration(extra_config_enc=encrypt_value(json.dumps({"base_url": "ftp://x"})))
-    ) == client.PUBLIC_MESSAGES["invalid_base_url"]
+    assert (
+        llm_link.link_refusal(_integration(extra_config_enc=encrypt_value("{}")))
+        == client.PUBLIC_MESSAGES["no_base_url"]
+    )
+    assert (
+        llm_link.link_refusal(_integration(extra_config_enc=encrypt_value(json.dumps({"base_url": "ftp://x"}))))
+        == client.PUBLIC_MESSAGES["invalid_base_url"]
+    )
     assert llm_link.link_refusal(_integration(provider="openrouter")) == (
         "Only LM Studio integrations can feed the LM Studio LLM provider."
     )
@@ -413,10 +438,22 @@ def test_the_integrations_api_registers_its_hooks():
 @pytest.mark.parametrize(
     ("sent", "base_url", "expected"),
     [
-        ("http://lmstudio.integration.invalid/v1/chat/completions", "http://gpu-host:1234", "http://gpu-host:1234/v1/chat/completions"),
-        ("http://lmstudio.integration.invalid/v1/models?x=1&y=%2F", "https://proxy.corp:8443/lm", "https://proxy.corp:8443/lm/v1/models?x=1&y=%2F"),
+        (
+            "http://lmstudio.integration.invalid/v1/chat/completions",
+            "http://gpu-host:1234",
+            "http://gpu-host:1234/v1/chat/completions",
+        ),
+        (
+            "http://lmstudio.integration.invalid/v1/models?x=1&y=%2F",
+            "https://proxy.corp:8443/lm",
+            "https://proxy.corp:8443/lm/v1/models?x=1&y=%2F",
+        ),
         # An escaped character of the path is carried as sent, never decoded.
-        ("http://lmstudio.integration.invalid/v1/models/a%2Fb", "http://gpu-host:1234", "http://gpu-host:1234/v1/models/a%2Fb"),
+        (
+            "http://lmstudio.integration.invalid/v1/models/a%2Fb",
+            "http://gpu-host:1234",
+            "http://gpu-host:1234/v1/models/a%2Fb",
+        ),
     ],
 )
 def test_the_rewrite_keeps_the_path_and_the_query_as_sent(sent, base_url, expected):

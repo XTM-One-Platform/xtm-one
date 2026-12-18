@@ -149,9 +149,7 @@ async def test_no_other_work_without_a_person_gets_a_carried_suite():
 
     @helpers.company_managed_run_scoped
     async def _company_run():
-        helpers.mark_company_managed_run(
-            SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None)
-        )
+        helpers.mark_company_managed_run(SimpleNamespace(is_company_managed=True), SimpleNamespace(user_id=None))
         assert helpers.in_company_managed_run()
         return await _turn(None, agent, ["inspect_my_traces"])
 

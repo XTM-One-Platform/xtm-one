@@ -48,10 +48,7 @@ def _is_figma_image_host(url: str) -> bool:
         host = (urlparse(url).hostname or "").lower()
     except ValueError:
         return False
-    return bool(host) and any(
-        host == suffix or host.endswith("." + suffix)
-        for suffix in _FIGMA_IMAGE_HOST_SUFFIXES
-    )
+    return bool(host) and any(host == suffix or host.endswith("." + suffix) for suffix in _FIGMA_IMAGE_HOST_SUFFIXES)
 
 
 def _figma_filename_from_url(url: str) -> str:
@@ -67,7 +64,9 @@ class FigmaIntegration(BaseIntegration):
     provider_name = "figma"
     display_name = "Figma"
     icon = "Figma"
-    description = "Connect Figma for design files, projects, comments, components, styles, version history, and dev resources."
+    description = (
+        "Connect Figma for design files, projects, comments, components, styles, version history, and dev resources."
+    )
     auth_types = ["oauth"]
 
     def get_oauth_defaults(self) -> OAuthDefaults:
@@ -137,9 +136,7 @@ class FigmaIntegration(BaseIntegration):
 _TIMEOUT = 30
 
 
-def build_tools(
-    token: str, executor: CallableToolExecutor, **_kwargs: Any
-) -> list[ToolDefinition]:
+def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     headers = {"Authorization": f"Bearer {token}"}
     persist_file_fn = _kwargs.get("persist_file_fn")
     # Figma OAuth access tokens expire (~24 h) — route tool calls through
@@ -208,9 +205,7 @@ def build_tools(
 
     # ── File content (full document tree) ───────────────────────────────
 
-    async def get_figma_file(
-        file_key: str, depth: int = 2, branch_data: bool = False
-    ) -> str:
+    async def get_figma_file(file_key: str, depth: int = 2, branch_data: bool = False) -> str:
         """Get a Figma file's document tree, components, and styles.
 
         Use depth=1 for pages only, depth=2 for pages + top-level objects.
@@ -258,9 +253,7 @@ def build_tools(
                             f"      {child.get('type', '?')}: {child.get('name', 'Untitled')} (id: {child.get('id', '')})"
                         )
                     if len(page_children) > 30:
-                        lines.append(
-                            f"      ... and {len(page_children) - 30} more objects"
-                        )
+                        lines.append(f"      ... and {len(page_children) - 30} more objects")
 
             # Components
             components = data.get("components", {})
@@ -278,9 +271,7 @@ def build_tools(
             if branches:
                 lines.append(f"\nBranches ({len(branches)}):")
                 for b in branches:
-                    lines.append(
-                        f"  - {b.get('name', 'Untitled')} (key: {b.get('key', '')})"
-                    )
+                    lines.append(f"  - {b.get('name', 'Untitled')} (key: {b.get('key', '')})")
 
             return "\n".join(lines)
 
@@ -316,9 +307,7 @@ def build_tools(
                     lines.append(f"\nNode {nid}: Not found or not renderable")
                     continue
                 doc = node_data.get("document", {})
-                lines.append(
-                    f"\nNode {nid}: {doc.get('name', 'Untitled')} (type: {doc.get('type', '?')})"
-                )
+                lines.append(f"\nNode {nid}: {doc.get('name', 'Untitled')} (type: {doc.get('type', '?')})")
                 children = doc.get("children", [])
                 if children:
                     for child in children[:20]:
@@ -371,9 +360,7 @@ def build_tools(
                 if url:
                     lines.append(f"  Node {nid}: {url}")
                 else:
-                    lines.append(
-                        f"  Node {nid}: Render failed (node may be invisible or not renderable)"
-                    )
+                    lines.append(f"  Node {nid}: Render failed (node may be invisible or not renderable)")
             lines.append(
                 "\nNote: these are short-lived signed URLs, not bytes. To embed a "
                 "diagram in a document or forward it to another tool (e.g. attach "
@@ -421,9 +408,7 @@ def build_tools(
         if image_url and (file_key or node_id):
             return ToolResult(
                 tool_call_id="",
-                content=(
-                    "Error: provide EITHER image_url OR file_key+node_id, not both."
-                ),
+                content=("Error: provide EITHER image_url OR file_key+node_id, not both."),
                 is_error=True,
             )
         if not image_url and not (file_key and node_id):
@@ -438,10 +423,7 @@ def build_tools(
         if fmt not in _FIGMA_MIME_BY_FORMAT:
             return ToolResult(
                 tool_call_id="",
-                content=(
-                    "Error: format must be one of "
-                    f"{', '.join(sorted(_FIGMA_MIME_BY_FORMAT))} (got '{fmt}')."
-                ),
+                content=(f"Error: format must be one of {', '.join(sorted(_FIGMA_MIME_BY_FORMAT))} (got '{fmt}')."),
                 is_error=True,
             )
 
@@ -468,13 +450,10 @@ def build_tools(
             if err:
                 return _err(err)
             images = resp.json().get("images", {})
-            url = images.get(node_id) or next(
-                (u for u in images.values() if u), ""
-            )
+            url = images.get(node_id) or next((u for u in images.values() if u), "")
             if not url:
                 return _err(
-                    "Error: Figma rendered no image for that node (it may be "
-                    "invisible, 0% opacity, or not renderable)."
+                    "Error: Figma rendered no image for that node (it may be invisible, 0% opacity, or not renderable)."
                 )
 
         if not url.lower().startswith("https://"):
@@ -489,9 +468,7 @@ def build_tools(
         # Fetch with a plain client: the signed URL carries its own auth in the
         # query string, so the Figma bearer token must NOT be sent to S3.
         async with egress_client(follow_redirects=True, timeout=120.0) as dl:
-            resp, err = await safe_request(
-                dl, "get", url, _PROVIDER, "download image bytes"
-            )
+            resp, err = await safe_request(dl, "get", url, _PROVIDER, "download image bytes")
         if err:
             return _err(err)
         content = resp.content
@@ -524,9 +501,7 @@ def build_tools(
                 logger.warning("Figma image persistence failed: %s", format_exception_message(exc))
                 file_ref = None
         if file_ref is None:
-            file_ref = FileRef.from_bytes(
-                data=content, filename=derived_name, content_type=mime
-            )
+            file_ref = FileRef.from_bytes(data=content, filename=derived_name, content_type=mime)
         web_url = (
             f"https://www.figma.com/design/{file_key}?node-id={node_id.replace(':', '-')}"
             if file_key and node_id
@@ -572,9 +547,7 @@ def build_tools(
             for c in comments:
                 user = c.get("user", {})
                 resolved = " [RESOLVED]" if c.get("resolved_at") else ""
-                parent_note = (
-                    f" (reply to {c['parent_id']})" if c.get("parent_id") else ""
-                )
+                parent_note = f" (reply to {c['parent_id']})" if c.get("parent_id") else ""
                 lines.append(
                     f"\n--- Comment {c.get('id', '?')}{resolved}{parent_note} ---\n"
                     f"By: {user.get('handle', 'Unknown')} ({user.get('id', '')})\n"
@@ -583,9 +556,7 @@ def build_tools(
                 )
             return "\n".join(lines)
 
-    async def post_figma_comment(
-        file_key: str, message: str, comment_id: str = "", node_id: str = ""
-    ) -> str:
+    async def post_figma_comment(file_key: str, message: str, comment_id: str = "", node_id: str = "") -> str:
         """Post a comment on a Figma file.
 
         message: The comment text.
@@ -630,9 +601,7 @@ def build_tools(
                 return err
             return f"Comment {comment_id} deleted."
 
-    async def post_figma_comment_reaction(
-        file_key: str, comment_id: str, emoji: str
-    ) -> str:
+    async def post_figma_comment_reaction(file_key: str, comment_id: str, emoji: str) -> str:
         """React to a comment with an emoji shortcode (e.g. ':heart:', ':+1:')."""
         async with _client() as client:
             _, err = await safe_request(
@@ -668,9 +637,7 @@ def build_tools(
             lines = [f"Reactions on comment {comment_id} ({len(reactions)}):"]
             for r in reactions:
                 user = r.get("user", {})
-                lines.append(
-                    f"  {r.get('emoji', '?')} by {user.get('handle', 'Unknown')} ({user.get('id', '')})"
-                )
+                lines.append(f"  {r.get('emoji', '?')} by {user.get('handle', 'Unknown')} ({user.get('id', '')})")
             return "\n".join(lines)
 
     # ── Version history ─────────────────────────────────────────────────
@@ -938,9 +905,7 @@ def build_tools(
                 lines.append(f"  ... and {len(sets) - 30} more component sets")
             return "\n".join(lines)
 
-    async def get_figma_styles(
-        scope: str = "", file_key: str = "", team_id: str = "", style_key: str = ""
-    ) -> str:
+    async def get_figma_styles(scope: str = "", file_key: str = "", team_id: str = "", style_key: str = "") -> str:
         """Get published styles from a Figma file or team library, or get a specific style by key.
 
         style_key: If provided, return detailed metadata for this single style (ignores scope/file_key/team_id).
@@ -1056,9 +1021,7 @@ def build_tools(
                 )
             return "\n".join(lines)
 
-    async def create_figma_dev_resource(
-        file_key: str, node_id: str, name: str, url: str
-    ) -> str:
+    async def create_figma_dev_resource(file_key: str, node_id: str, name: str, url: str) -> str:
         """Attach a dev resource (link) to a node in a Figma file.
 
         file_key: The file key.
@@ -1093,9 +1056,7 @@ def build_tools(
                 return f"Dev resource created: {name} → {url} on node {node_id}"
             return "Dev resource creation returned no results."
 
-    async def update_figma_dev_resource(
-        dev_resource_id: str, file_key: str, name: str = "", url: str = ""
-    ) -> str:
+    async def update_figma_dev_resource(dev_resource_id: str, file_key: str, name: str = "", url: str = "") -> str:
         """Update an existing dev resource.
 
         dev_resource_id: The ID of the dev resource to update.

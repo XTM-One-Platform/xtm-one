@@ -205,11 +205,7 @@ def _format_object(obj: dict, *, indent: str = "") -> str:
     for key, value in (_attrs(obj)).items():
         if value in (None, "", [], {}):
             continue
-        value = (
-            _trunc(_json.dumps(value, default=str), 400)
-            if isinstance(value, dict | list)
-            else _trunc(value, 400)
-        )
+        value = _trunc(_json.dumps(value, default=str), 400) if isinstance(value, dict | list) else _trunc(value, 400)
         lines.append(f"{indent}  {key}: {value}")
     rels = _rels(obj)
     if rels:
@@ -241,8 +237,7 @@ async def validate_connection(api_username: str, api_token: str) -> tuple[bool, 
         return True, "HackerOne is connected and authenticated."
     if resp.status_code in (401, 403):
         return False, (
-            "Authentication failed — check the API username (token identifier, "
-            "NOT your email) and the API token value."
+            "Authentication failed — check the API username (token identifier, NOT your email) and the API token value."
         )
     return False, f"HackerOne returned HTTP {resp.status_code}."
 
@@ -302,9 +297,7 @@ def build_tools(
     api_username, api_token = parse_compound_token(token, 2)
     auth_header = _basic_auth_header(api_username, api_token)
 
-    def _headers(
-        accept: str = "application/json", *, with_body: bool = False
-    ) -> dict[str, str]:
+    def _headers(accept: str = "application/json", *, with_body: bool = False) -> dict[str, str]:
         """Build request headers.
 
         ``Content-Type: application/json`` is attached **only** when a JSON body
@@ -422,9 +415,7 @@ def build_tools(
             if values:
                 params[key] = values
         if assignee:
-            params["filter[assignee][]"] = [
-                v.strip() for v in assignee.split(",") if v.strip()
-            ]
+            params["filter[assignee][]"] = [v.strip() for v in assignee.split(",") if v.strip()]
         if keyword:
             params["filter[keyword]"] = keyword
         if created_after:
@@ -449,9 +440,7 @@ def build_tools(
 
     async def get_hackerone_report(report_id: str) -> str:
         """Get full details of a single vulnerability report by its numeric ID."""
-        data, err = await _api(
-            "get", f"/reports/{report_id}", f"get report {report_id}"
-        )
+        data, err = await _api("get", f"/reports/{report_id}", f"get report {report_id}")
         if err:
             return err
         return _render_one(data, "Report")
@@ -475,15 +464,10 @@ def build_tools(
         # id here too: reject path separators / traversal so it can't escape the
         # /reports/{id}/pdf endpoint.
         if _is_unsafe_path_id(report_id):
-            return (
-                "Error: report_id must be a plain report id (no path separators "
-                "or traversal sequences)."
-            )
+            return "Error: report_id must be a plain report id (no path separators or traversal sequences)."
         pdf_type = (pdf_type or "full").strip().lower()
         if pdf_type not in ("reporter", "full", "triage"):
-            return (
-                "Error: pdf_type must be one of 'reporter', 'full', or 'triage'."
-            )
+            return "Error: pdf_type must be one of 'reporter', 'full', or 'triage'."
         url = f"{_BASE_URL}/reports/{report_id}/pdf"
         # A strict ``Accept: application/pdf`` makes HackerOne answer HTTP 406
         # (the endpoint redirects to a pre-signed download whose own response is
@@ -497,26 +481,16 @@ def build_tools(
             # credential. Follow a single redirect manually WITHOUT auth headers
             # (the pre-signed URL carries its own authorization).
             async with egress_client(timeout=_PDF_TIMEOUT) as client:
-                resp = await client.get(
-                    url, headers=pdf_headers, params={"pdf_type": pdf_type}
-                )
+                resp = await client.get(url, headers=pdf_headers, params={"pdf_type": pdf_type})
                 if resp.is_redirect:
                     location = resp.headers.get("location")
                     if not location:
-                        return (
-                            "HackerOne returned a redirect without a location "
-                            f"for the report #{report_id} PDF."
-                        )
-                    resp = await client.get(
-                        httpx.URL(url).join(location), follow_redirects=True
-                    )
+                        return f"HackerOne returned a redirect without a location for the report #{report_id} PDF."
+                    resp = await client.get(httpx.URL(url).join(location), follow_redirects=True)
         except httpx.HTTPError as exc:
             return format_network_error(exc, _PROVIDER, "download report PDF")
         if resp.status_code == 404:
-            return (
-                f"Report #{report_id} was not found, or your API token lacks "
-                "permission to access it."
-            )
+            return f"Report #{report_id} was not found, or your API token lacks permission to access it."
         if resp.status_code in (401, 403):
             return (
                 "HackerOne denied the PDF request (HTTP "
@@ -546,9 +520,7 @@ def build_tools(
                 file_ref = None
         if file_ref is None:
             # Fallback: inline reference (readable by the LLM, no download card).
-            file_ref = FileRef.from_bytes(
-                data=data, filename=filename, content_type="application/pdf"
-            )
+            file_ref = FileRef.from_bytes(data=data, filename=filename, content_type="application/pdf")
         if file_context is not None:
             file_context.add(file_ref)
 
@@ -607,9 +579,7 @@ def build_tools(
             return err
         return "Report created:\n" + _render_one(data, "Report")
 
-    async def comment_hackerone_report(
-        report_id: str, message: str, internal: bool = True
-    ) -> str:
+    async def comment_hackerone_report(report_id: str, message: str, internal: bool = True) -> str:
         """Post a comment/activity on a report (internal by default, or public)."""
         _data, err = await _api(
             "post",
@@ -627,9 +597,7 @@ def build_tools(
         scope = "internal" if internal else "public"
         return f"Posted {scope} comment on report #{report_id}."
 
-    async def change_hackerone_report_state(
-        report_id: str, state: str, message: str = ""
-    ) -> str:
+    async def change_hackerone_report_state(report_id: str, state: str, message: str = "") -> str:
         """Change a report's state (e.g. triaged, resolved, informative, duplicate)."""
         attributes: dict[str, Any] = {"state": state}
         if message:
@@ -656,9 +624,7 @@ def build_tools(
             body["data"]["id"] = assignee_id
         if message:
             body["message"] = message
-        _data, err = await _api(
-            "put", f"/reports/{report_id}/assignee", "assign report", json=body
-        )
+        _data, err = await _api("put", f"/reports/{report_id}/assignee", "assign report", json=body)
         if err:
             return err
         return f"Report #{report_id} assigned ({assignee_type} {assignee_id})."
@@ -675,9 +641,7 @@ def build_tools(
             body["data"]["bonus_amount"] = str(bonus_amount)
         if message:
             body["data"]["message"] = message
-        _data, err = await _api(
-            "post", f"/reports/{report_id}/bounties", "award bounty", json=body
-        )
+        _data, err = await _api("post", f"/reports/{report_id}/bounties", "award bounty", json=body)
         if err:
             return err
         return f"Awarded a bounty of {amount} on report #{report_id}."
@@ -695,61 +659,47 @@ def build_tools(
 
     async def get_hackerone_program(program_id: str) -> str:
         """Get a program's details (members, groups, custom fields, settings)."""
-        data, err = await _api(
-            "get", f"/programs/{program_id}", f"get program {program_id}"
-        )
+        data, err = await _api("get", f"/programs/{program_id}", f"get program {program_id}")
         if err:
             return err
         return _render_one(data, "Program")
 
     async def list_hackerone_program_weaknesses(program_id: str) -> str:
         """List the weakness (CWE) types configured for a program."""
-        data, err = await _api(
-            "get", f"/programs/{program_id}/weaknesses", "list weaknesses"
-        )
+        data, err = await _api("get", f"/programs/{program_id}/weaknesses", "list weaknesses")
         if err:
             return err
         return _render_list(data, _fmt_generic("weakness"), "weakness")
 
     async def list_hackerone_structured_scopes(program_id: str) -> str:
         """List a program's structured scopes (assets in scope)."""
-        data, err = await _api(
-            "get", f"/programs/{program_id}/structured_scopes", "list structured scopes"
-        )
+        data, err = await _api("get", f"/programs/{program_id}/structured_scopes", "list structured scopes")
         if err:
             return err
         return _render_list(data, _fmt_generic("scope"), "structured scope")
 
     async def list_hackerone_program_members(program_id: str) -> str:
         """List the organization members who have access to a program."""
-        data, err = await _api(
-            "get", f"/programs/{program_id}/members", "list program members"
-        )
+        data, err = await _api("get", f"/programs/{program_id}/members", "list program members")
         if err:
             return err
         return _render_list(data, _fmt_generic("member"), "member")
 
     async def list_hackerone_common_responses(program_id: str) -> str:
         """List a program's saved common (canned) responses."""
-        data, err = await _api(
-            "get", f"/programs/{program_id}/common_responses", "list common responses"
-        )
+        data, err = await _api("get", f"/programs/{program_id}/common_responses", "list common responses")
         if err:
             return err
         return _render_list(data, _fmt_generic("response"), "common response")
 
     async def get_hackerone_program_balance(program_id: str) -> str:
         """Get a program's available balance for bounty payments."""
-        data, err = await _api(
-            "get", f"/programs/{program_id}/billing/balance", "get balance"
-        )
+        data, err = await _api("get", f"/programs/{program_id}/billing/balance", "get balance")
         if err:
             return err
         return _render_one(data, "Balance")
 
-    async def list_hackerone_program_transactions(
-        program_id: str, month: int = 0, year: int = 0
-    ) -> str:
+    async def list_hackerone_program_transactions(program_id: str, month: int = 0, year: int = 0) -> str:
         """List a program's billing transactions, optionally for a given month/year."""
         params: dict[str, Any] = {}
         if month:
@@ -779,9 +729,7 @@ def build_tools(
 
     async def list_hackerone_organization_programs(organization_id: str) -> str:
         """List all programs that belong to an organization."""
-        data, err = await _api(
-            "get", f"/organizations/{organization_id}/programs", "list org programs"
-        )
+        data, err = await _api("get", f"/organizations/{organization_id}/programs", "list org programs")
         if err:
             return err
         return _render_list(data, _fmt_generic("program"), "program")
@@ -866,15 +814,11 @@ def build_tools(
         data, err = await _api("get", "/analytics", "get analytics", params=params)
         if err:
             return err
-        return "Analytics result:\n" + _trunc(
-            _json.dumps(data, indent=2, default=str), 4000
-        )
+        return "Analytics result:\n" + _trunc(_json.dumps(data, indent=2, default=str), 4000)
 
     async def get_hackerone_activity(activity_id: str) -> str:
         """Get a single activity (timeline event) by its ID."""
-        data, err = await _api(
-            "get", f"/activities/{activity_id}", "get activity"
-        )
+        data, err = await _api("get", f"/activities/{activity_id}", "get activity")
         if err:
             return err
         return _render_one(data, "Activity")
@@ -893,9 +837,7 @@ def build_tools(
             params["updated_at_after"] = updated_at_after
         if report_id:
             params["report_id"] = report_id
-        data, err = await _api(
-            "get", "/incremental/activities", "list activities", params=params
-        )
+        data, err = await _api("get", "/incremental/activities", "list activities", params=params)
         if err:
             return err
         return _render_list(data, _fmt_generic("activity"), "activity")
@@ -923,10 +865,7 @@ def build_tools(
     ) -> str:
         spec = table.get(action)
         if not spec:
-            return (
-                f"Unknown action '{action}'. Supported actions: "
-                f"{', '.join(sorted(table))}."
-            )
+            return f"Unknown action '{action}'. Supported actions: {', '.join(sorted(table))}."
         method, path_tmpl, data_type = spec
         # Validate every {placeholder} id used in the path: it must be present
         # and free of path separators / '.'/'..' traversal tokens, since ids are
@@ -958,9 +897,7 @@ def build_tools(
             if data_type:
                 data_obj["type"] = data_type
             json_body = {"data": data_obj}
-        data, err = await _api(
-            method, path, f"{noun} {action}", params=params, json=json_body
-        )
+        data, err = await _api(method, path, f"{noun} {action}", params=params, json=json_body)
         if err:
             return err
         payload = (data or {}).get("data") if isinstance(data, dict) else None
@@ -1520,25 +1457,15 @@ def build_tools(
     executor.register("manage_hackerone_report", manage_hackerone_report)
     executor.register("list_hackerone_programs", list_hackerone_programs)
     executor.register("get_hackerone_program", get_hackerone_program)
-    executor.register(
-        "list_hackerone_program_weaknesses", list_hackerone_program_weaknesses
-    )
-    executor.register(
-        "list_hackerone_structured_scopes", list_hackerone_structured_scopes
-    )
+    executor.register("list_hackerone_program_weaknesses", list_hackerone_program_weaknesses)
+    executor.register("list_hackerone_structured_scopes", list_hackerone_structured_scopes)
     executor.register("list_hackerone_program_members", list_hackerone_program_members)
-    executor.register(
-        "list_hackerone_common_responses", list_hackerone_common_responses
-    )
+    executor.register("list_hackerone_common_responses", list_hackerone_common_responses)
     executor.register("get_hackerone_program_balance", get_hackerone_program_balance)
-    executor.register(
-        "list_hackerone_program_transactions", list_hackerone_program_transactions
-    )
+    executor.register("list_hackerone_program_transactions", list_hackerone_program_transactions)
     executor.register("manage_hackerone_program", manage_hackerone_program)
     executor.register("list_hackerone_organizations", list_hackerone_organizations)
-    executor.register(
-        "list_hackerone_organization_programs", list_hackerone_organization_programs
-    )
+    executor.register("list_hackerone_organization_programs", list_hackerone_organization_programs)
     executor.register("list_hackerone_assets", list_hackerone_assets)
     executor.register("get_hackerone_asset", get_hackerone_asset)
     executor.register("manage_hackerone_assets", manage_hackerone_assets)
@@ -1547,9 +1474,7 @@ def build_tools(
     executor.register("manage_hackerone_findings", manage_hackerone_findings)
     executor.register("get_hackerone_analytics", get_hackerone_analytics)
     executor.register("get_hackerone_activity", get_hackerone_activity)
-    executor.register(
-        "list_hackerone_incremental_activities", list_hackerone_incremental_activities
-    )
+    executor.register("list_hackerone_incremental_activities", list_hackerone_incremental_activities)
     executor.register("get_hackerone_user", get_hackerone_user)
 
     src = "integration:hackerone"
@@ -1726,8 +1651,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
         ),
         _td(
             "assign_hackerone_report",
-            "Assign a report to a user or group (assignee_type = user, group, or "
-            "nobody to unassign).",
+            "Assign a report to a user or group (assignee_type = user, group, or nobody to unassign).",
             {
                 "report_id": {"type": "string"},
                 "assignee_type": {
@@ -1742,8 +1666,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
         ),
         _td(
             "award_hackerone_bounty",
-            "Award a bounty on a report (amount and optional bonus in the "
-            "program's currency).",
+            "Award a bounty on a report (amount and optional bonus in the program's currency).",
             {
                 "report_id": {"type": "string"},
                 "amount": {"type": "string"},

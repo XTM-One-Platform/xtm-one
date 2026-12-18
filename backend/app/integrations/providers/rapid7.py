@@ -70,15 +70,9 @@ _LOG_POLL_INTERVAL = 2.0
 _LOG_MAX_POLLS = 12
 
 # Investigation enums (sent verbatim in the URL path / assignee body).
-_INV_STATUSES: frozenset[str] = frozenset(
-    {"OPEN", "INVESTIGATING", "WAITING", "CLOSED"}
-)
-_INV_PRIORITIES: frozenset[str] = frozenset(
-    {"UNSPECIFIED", "LOW", "MEDIUM", "HIGH", "CRITICAL"}
-)
-_INV_DISPOSITIONS: frozenset[str] = frozenset(
-    {"BENIGN", "MALICIOUS", "NOT_APPLICABLE"}
-)
+_INV_STATUSES: frozenset[str] = frozenset({"OPEN", "INVESTIGATING", "WAITING", "CLOSED"})
+_INV_PRIORITIES: frozenset[str] = frozenset({"UNSPECIFIED", "LOW", "MEDIUM", "HIGH", "CRITICAL"})
+_INV_DISPOSITIONS: frozenset[str] = frozenset({"BENIGN", "MALICIOUS", "NOT_APPLICABLE"})
 
 # Consolidated threat-indicator management actions.
 _THREAT_ACTIONS: frozenset[str] = frozenset({"create", "add", "replace"})
@@ -120,9 +114,7 @@ def _ts_ms(value: Any) -> str:
     if value in (None, "", 0):
         return ""
     try:
-        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        return datetime.fromtimestamp(int(value) / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError, OSError):
         return str(value)
 
@@ -272,8 +264,7 @@ def build_tools(
                 return err
             data = resp.json() or {}
             return (
-                f"Connected to Rapid7 Insight Platform at {api}.\n"
-                f"  Authorization: {data.get('message', 'Authorized')}"
+                f"Connected to Rapid7 Insight Platform at {api}.\n  Authorization: {data.get('message', 'Authorized')}"
             )
 
     # ══════════════════════════════════════════════════════════════════════
@@ -336,9 +327,7 @@ def build_tools(
             body = resp.json() or {}
         items = body.get("data", [])
         total = (body.get("metadata") or {}).get("total_data", len(items))
-        return format_entity_list(
-            items, _fmt_investigation, noun="investigation", total=total
-        )
+        return format_entity_list(items, _fmt_investigation, noun="investigation", total=total)
 
     async def search_rapid7_investigations(
         search: str,
@@ -375,9 +364,7 @@ def build_tools(
             payload = resp.json() or {}
         items = payload.get("data", [])
         total = (payload.get("metadata") or {}).get("total_data", len(items))
-        return format_entity_list(
-            items, _fmt_investigation, noun="investigation", total=total
-        )
+        return format_entity_list(items, _fmt_investigation, noun="investigation", total=total)
 
     async def get_rapid7_investigation(investigation_id: str) -> str:
         """Get a single InsightIDR investigation by its id or RRN."""
@@ -430,14 +417,9 @@ def build_tools(
         if status and status not in _INV_STATUSES:
             return f"Error: status must be one of {', '.join(sorted(_INV_STATUSES))}."
         if priority and priority not in _INV_PRIORITIES:
-            return (
-                f"Error: priority must be one of {', '.join(sorted(_INV_PRIORITIES))}."
-            )
+            return f"Error: priority must be one of {', '.join(sorted(_INV_PRIORITIES))}."
         if disposition and disposition not in _INV_DISPOSITIONS:
-            return (
-                "Error: disposition must be one of "
-                f"{', '.join(sorted(_INV_DISPOSITIONS))}."
-            )
+            return f"Error: disposition must be one of {', '.join(sorted(_INV_DISPOSITIONS))}."
         if not any([status, priority, disposition, assignee_email]):
             return "Error: No fields provided to update."
 
@@ -479,17 +461,14 @@ def build_tools(
                 )
                 if err:
                     return (
-                        f"Updated {', '.join(applied) or 'nothing'} before failing on "
-                        f"{label}: {err}"
+                        f"Updated {', '.join(applied) or 'nothing'} before failing on {label}: {err}"
                         if applied
                         else err
                     )
                 applied.append(label)
         return f"Investigation {investigation_id} updated: {', '.join(applied)}."
 
-    async def add_rapid7_investigation_comment(
-        investigation_rrn: str, body: str
-    ) -> str:
+    async def add_rapid7_investigation_comment(investigation_rrn: str, body: str) -> str:
         """Add a comment to an InsightIDR investigation (target is the investigation RRN)."""
         async with _client() as client:
             _, err = await safe_request(
@@ -505,9 +484,7 @@ def build_tools(
                 return err
         return f"Comment added to investigation {investigation_rrn}."
 
-    async def list_rapid7_investigation_alerts(
-        investigation_id: str, limit: int = 20
-    ) -> str:
+    async def list_rapid7_investigation_alerts(investigation_id: str, limit: int = 20) -> str:
         """List the alerts associated with a specific InsightIDR investigation."""
         async with _client() as client:
             resp, err = await safe_request(
@@ -557,12 +534,9 @@ def build_tools(
         shown = logs[: _clamp(limit, 50, hi=200)]
 
         def _fmt(log: dict) -> str:
-            logsets = ", ".join(
-                ls.get("name", "?") for ls in (log.get("logsets_info") or [])[:3]
-            )
-            return (
-                f"  {log.get('name', 'Unnamed')} (id {log.get('id', '?')})"
-                + (f" | Logsets: {logsets}" if logsets else "")
+            logsets = ", ".join(ls.get("name", "?") for ls in (log.get("logsets_info") or [])[:3])
+            return f"  {log.get('name', 'Unnamed')} (id {log.get('id', '?')})" + (
+                f" | Logsets: {logsets}" if logsets else ""
             )
 
         return format_entity_list(shown, _fmt, noun="log", total=len(logs))
@@ -585,10 +559,7 @@ def build_tools(
         shown = logsets[: _clamp(limit, 50, hi=200)]
 
         def _fmt(ls: dict) -> str:
-            return (
-                f"  {ls.get('name', 'Unnamed')} (id {ls.get('id', '?')}) - "
-                f"{len(ls.get('logs_info') or [])} logs"
-            )
+            return f"  {ls.get('name', 'Unnamed')} (id {ls.get('id', '?')}) - {len(ls.get('logs_info') or [])} logs"
 
         return format_entity_list(shown, _fmt, noun="logset", total=len(logsets))
 
@@ -630,10 +601,7 @@ def build_tools(
                 # host - never send the API key to an unexpected/injected host.
                 href = _same_origin_url(api, raw_href)
                 if not href:
-                    return (
-                        "Error: Rapid7 log search returned a poll URL on an "
-                        "unexpected host; refusing to follow it."
-                    )
+                    return "Error: Rapid7 log search returned a poll URL on an unexpected host; refusing to follow it."
                 await asyncio.sleep(_LOG_POLL_INTERVAL)
                 poll_resp, poll_err = await safe_request(
                     client,
@@ -660,8 +628,7 @@ def build_tools(
             return f"Log search complete (aggregated result):\n{_trunc(stats, 1500)}"
         if data.get("links"):
             return (
-                "Log search is still running (polling budget exhausted). "
-                "Narrow the time_range or query and try again."
+                "Log search is still running (polling budget exhausted). Narrow the time_range or query and try again."
             )
         return "Log search complete: 0 events."
 
@@ -732,9 +699,7 @@ def build_tools(
             a = resp.json() or {}
         if isinstance(a, dict) and isinstance(a.get("data"), dict):
             a = a["data"]
-        tags = ", ".join(
-            str(t.get("name", t)) for t in (a.get("tags") or [])[:8]
-        )
+        tags = ", ".join(str(t.get("name", t)) for t in (a.get("tags") or [])[:8])
         lines = [
             f"Asset {a.get('id', asset_id)}: {a.get('host_name') or a.get('ip') or '?'}",
             f"IP: {a.get('ip', 'N/A')} | MAC: {a.get('mac', 'N/A')}",
@@ -756,13 +721,10 @@ def build_tools(
         return (
             f"  {_sev_icon(v.get('severity'))} [{v.get('severity', '?')}] "
             f"{v.get('id', '?')}: {_trunc(v.get('title'), 80)}\n"
-            f"    CVSSv3: {v3} | CVSSv2: {v2}"
-            + (f" | CVEs: {cves}" if cves else "")
+            f"    CVSSv3: {v3} | CVSSv2: {v2}" + (f" | CVEs: {cves}" if cves else "")
         )
 
-    async def list_rapid7_vulnerabilities(
-        vulnerability_query: str = "", limit: int = 25
-    ) -> str:
+    async def list_rapid7_vulnerabilities(vulnerability_query: str = "", limit: int = 25) -> str:
         """Search InsightVM vulnerability definitions (CVSS, CVEs, severity).
 
         vulnerability_query is an InsightVM expression
@@ -834,9 +796,7 @@ def build_tools(
         if v.get("categories"):
             lines.append(f"Categories: {', '.join(str(c) for c in v['categories'][:8])}")
         if v.get("published"):
-            lines.append(
-                f"Published: {_dt(v.get('published'))} | Added: {_dt(v.get('added'))}"
-            )
+            lines.append(f"Published: {_dt(v.get('published'))} | Added: {_dt(v.get('added'))}")
         if v.get("description"):
             lines.append(f"\nDescription: {_trunc(v.get('description'), 600)}")
         solutions = v.get("solutions") or v.get("solution")
@@ -901,18 +861,12 @@ def build_tools(
                     return err
                 created = resp.json() or {}
                 key = created.get("key") or created.get("threat_key") or "?"
-                return (
-                    f"Threat '{threat_name}' created (key {key}). "
-                    f"Use this key with action=add to append more IOCs."
-                )
+                return f"Threat '{threat_name}' created (key {key}). Use this key with action=add to append more IOCs."
 
             if not threat_key:
                 return f"Error: threat_key is required to {action} indicators."
             if not has_iocs:
-                return (
-                    "Error: provide at least one indicator "
-                    "(ips, hashes, domain_names, or urls)."
-                )
+                return "Error: provide at least one indicator (ips, hashes, domain_names, or urls)."
             _, err = await safe_request(
                 client,
                 "post",
@@ -938,12 +892,8 @@ def build_tools(
     executor.register("search_rapid7_investigations", search_rapid7_investigations)
     executor.register("get_rapid7_investigation", get_rapid7_investigation)
     executor.register("update_rapid7_investigation", update_rapid7_investigation)
-    executor.register(
-        "add_rapid7_investigation_comment", add_rapid7_investigation_comment
-    )
-    executor.register(
-        "list_rapid7_investigation_alerts", list_rapid7_investigation_alerts
-    )
+    executor.register("add_rapid7_investigation_comment", add_rapid7_investigation_comment)
+    executor.register("list_rapid7_investigation_alerts", list_rapid7_investigation_alerts)
     executor.register("list_rapid7_logs", list_rapid7_logs)
     executor.register("list_rapid7_logsets", list_rapid7_logsets)
     executor.register("run_rapid7_log_search", run_rapid7_log_search)
@@ -951,9 +901,7 @@ def build_tools(
     executor.register("get_rapid7_asset", get_rapid7_asset)
     executor.register("list_rapid7_vulnerabilities", list_rapid7_vulnerabilities)
     executor.register("get_rapid7_vulnerability", get_rapid7_vulnerability)
-    executor.register(
-        "manage_rapid7_threat_indicators", manage_rapid7_threat_indicators
-    )
+    executor.register("manage_rapid7_threat_indicators", manage_rapid7_threat_indicators)
 
     return [
         # -- 0. Connection --------------------------------------------------
@@ -1179,7 +1127,7 @@ def build_tools(
             description=(
                 "Search InsightVM assets and their exposure summary (per-severity "
                 "vuln counts, OS, last assessed). asset_query / vulnerability_query "
-                "are InsightVM search expressions (e.g. asset_query=\"asset.name "
+                'are InsightVM search expressions (e.g. asset_query="asset.name '
                 "CONTAINS 'web'\", vulnerability_query=\"cves IN ['CVE-2021-44228']\"). "
                 "Leave both empty to list all assets."
             ),
@@ -1209,9 +1157,7 @@ def build_tools(
             ),
             input_schema={
                 "type": "object",
-                "properties": {
-                    "asset_id": {"type": "string", "description": "InsightVM asset id"}
-                },
+                "properties": {"asset_id": {"type": "string", "description": "InsightVM asset id"}},
                 "required": ["asset_id"],
             },
             source=_SOURCE,

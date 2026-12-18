@@ -30,17 +30,13 @@ from app.core.database import Base
 class SupportCodeRedemption(Base):
     __tablename__ = "support_code_redemptions"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # The ``id`` claim from the signed payload — the code's identity, and the
     # single-use guarantee (unique). Opaque to the platform: whatever
     # filigran-licenses minted, capped at a sane length before it ever reaches
     # a query.
-    code_id: Mapped[str] = mapped_column(
-        String(64), nullable=False, unique=True, index=True
-    )
+    code_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
 
     # What the code granted, e.g. "agent_failure_pool_recharge". Stored so the
     # history stays readable once more code kinds exist.
@@ -52,12 +48,8 @@ class SupportCodeRedemption(Base):
     platform_scope: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Validity window carried by the code itself (informational after the fact).
-    issued_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     redeemed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

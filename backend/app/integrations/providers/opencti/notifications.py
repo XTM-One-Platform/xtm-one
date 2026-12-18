@@ -117,9 +117,7 @@ def _refuse_unknown_notifiers(notifier_ids: list[str], usable: list[dict[str, An
     return "\n".join(lines)
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def _gql(query: str, variables: dict | None = None) -> tuple[dict, str | None]:
         async with _client(headers, timeout=30) as client:
             return await _graphql(client, base_url, headers, query, variables)
@@ -208,8 +206,7 @@ def register(
             # verbatim — surface only whether it is set. Callers replace it via
             # the 'update' action.
             config = (
-                "[hidden - may contain delivery endpoints/credentials; set it "
-                "with the 'update' action]"
+                "[hidden - may contain delivery endpoints/credentials; set it with the 'update' action]"
                 if n.get("notifier_configuration")
                 else "-"
             )
@@ -232,10 +229,7 @@ def register(
                 json.loads(notifier_configuration)
             except ValueError as exc:
                 return f"notifier_configuration must be valid JSON: {exc}"
-            query = (
-                "mutation NotifierAdd($input: NotifierAddInput!) {"
-                "  notifierAdd(input: $input) { id name } }"
-            )
+            query = "mutation NotifierAdd($input: NotifierAddInput!) {  notifierAdd(input: $input) { id name } }"
             data, err = await _gql(
                 query,
                 {
@@ -265,9 +259,7 @@ def register(
                     json.loads(notifier_configuration)
                 except ValueError as exc:
                     return f"notifier_configuration must be valid JSON: {exc}"
-                edits.append(
-                    {"key": "notifier_configuration", "value": [notifier_configuration]}
-                )
+                edits.append({"key": "notifier_configuration", "value": [notifier_configuration]})
             if not edits:
                 return "Provide name, description, or notifier_configuration to update."
             # #2632: OpenCTI notifierEdit validates notifier_connector_id and
@@ -309,18 +301,12 @@ def register(
 
         if action == "test":
             if not notifier_connector_id or not notifier_configuration:
-                return (
-                    "notifier_connector_id and notifier_configuration are required "
-                    "for 'test'."
-                )
+                return "notifier_connector_id and notifier_configuration are required for 'test'."
             try:
                 json.loads(notifier_configuration)
             except ValueError as exc:
                 return f"notifier_configuration must be valid JSON: {exc}"
-            query = (
-                "query NotifierTest($input: NotifierTestInput!) {"
-                "  notifierTest(input: $input) }"
-            )
+            query = "query NotifierTest($input: NotifierTestInput!) {  notifierTest(input: $input) }"
             data, err = await _gql(
                 query,
                 {
@@ -335,10 +321,7 @@ def register(
                 return err
             return f"Notifier test result: {data.get('notifierTest')}"
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, "
-            "delete, test."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete, test."
 
     # ── Triggers / digests ─────────────────────────────────────────────
     async def manage_opencti_trigger(
@@ -404,9 +387,7 @@ def register(
                 f"    edges {{ node {{ id name trigger_type event_types period"
                 f"      notifiers {{ name }} }} }} }} }}"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, field)
@@ -490,10 +471,7 @@ def register(
                     "filters": filters or None,
                     "recipients": recipients or None,
                 }
-                query = (
-                    "mutation($input: TriggerLiveAddInput!) {"
-                    "  triggerKnowledgeLiveAdd(input: $input) { id name } }"
-                )
+                query = "mutation($input: TriggerLiveAddInput!) {  triggerKnowledgeLiveAdd(input: $input) { id name } }"
                 field = "triggerKnowledgeLiveAdd"
             data, err = await _gql(query, {"input": inp})
             if err:
@@ -524,8 +502,7 @@ def register(
             else:
                 inp["recipients"] = recipients or None
                 query = (
-                    "mutation($input: TriggerDigestAddInput!) {"
-                    "  triggerKnowledgeDigestAdd(input: $input) { id name } }"
+                    "mutation($input: TriggerDigestAddInput!) {  triggerKnowledgeDigestAdd(input: $input) { id name } }"
                 )
                 field = "triggerKnowledgeDigestAdd"
             data, err = await _gql(query, {"input": inp})
@@ -578,10 +555,7 @@ def register(
                 return err
             return f"Deleted {kind} trigger {trigger_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create_live, "
-            "create_digest, update, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create_live, create_digest, update, delete."
 
     # ── Notification inbox ─────────────────────────────────────────────
     async def manage_opencti_notification(
@@ -613,9 +587,7 @@ def register(
                 "    orderBy: created, orderMode: desc) {"
                 "    edges { node { id name notification_type is_read created } } } }"
             )
-            data, err = await _gql(
-                query, {"first": min(max(limit, 1), 200), "search": search or None}
-            )
+            data, err = await _gql(query, {"first": min(max(limit, 1), 200), "search": search or None})
             if err:
                 return err
             nodes = _edges(data, "myNotifications")
@@ -625,10 +597,7 @@ def register(
             lines = [f"Notifications ({len(nodes)} shown, {unread} unread):"]
             for n in nodes:
                 flag = " " if n.get("is_read") else "*"
-                lines.append(
-                    f"{flag} [{n.get('notification_type')}] {n.get('name')} "
-                    f"(id: {n.get('id')})"
-                )
+                lines.append(f"{flag} [{n.get('notification_type')}] {n.get('name')} (id: {n.get('id')})")
             return "\n".join(lines)
 
         if action in ("mark_read", "mark_unread"):
@@ -648,19 +617,13 @@ def register(
         if action == "delete":
             if not notification_id:
                 return "notification_id is required for action 'delete'."
-            query = (
-                "mutation NotificationDelete($id: ID!) {"
-                "  notificationDelete(id: $id) }"
-            )
+            query = "mutation NotificationDelete($id: ID!) {  notificationDelete(id: $id) }"
             _, err = await _gql(query, {"id": notification_id})
             if err:
                 return err
             return f"Deleted notification {notification_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, mark_read, mark_unread, "
-            "delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, mark_read, mark_unread, delete."
 
     executor.register("manage_opencti_notifier", manage_opencti_notifier)
     executor.register("manage_opencti_trigger", with_status_notes(manage_opencti_trigger))
@@ -689,8 +652,14 @@ def register(
                     "notifier_id": {"type": "string"},
                     "name": {"type": "string"},
                     "description": {"type": "string"},
-                    "notifier_connector_id": {"type": "string", "description": "Built-in or installed notifier connector ID."},
-                    "notifier_configuration": {"type": "string", "description": "Connector configuration as a JSON string."},
+                    "notifier_connector_id": {
+                        "type": "string",
+                        "description": "Built-in or installed notifier connector ID.",
+                    },
+                    "notifier_configuration": {
+                        "type": "string",
+                        "description": "Connector configuration as a JSON string.",
+                    },
                     "notifier_test_id": {
                         "type": "string",
                         "description": "Test sample: default_notification, default_digest, or default_activity.",
@@ -725,8 +694,12 @@ def register(
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list", "get", "create_live", "create_digest",
-                            "update", "delete",
+                            "list",
+                            "get",
+                            "create_live",
+                            "create_digest",
+                            "update",
+                            "delete",
                         ],
                     },
                     "kind": {
@@ -742,13 +715,28 @@ def register(
                         "items": {"type": "string", "enum": ["create", "update", "delete"]},
                         "description": "Knowledge live trigger event types (default all).",
                     },
-                    "instance_trigger": {"type": "boolean", "description": "Knowledge live: trigger on specific instances.", "default": False},
+                    "instance_trigger": {
+                        "type": "boolean",
+                        "description": "Knowledge live: trigger on specific instances.",
+                        "default": False,
+                    },
                     "filters": {"type": "string", "description": "JSON string of a FilterGroup (live triggers)."},
                     "notifier_ids": {"type": "array", "items": {"type": "string"}, "description": "Notifier IDs."},
-                    "recipients": {"type": "array", "items": {"type": "string"}, "description": "Recipient member IDs (required for activity triggers)."},
-                    "trigger_ids": {"type": "array", "items": {"type": "string"}, "description": "Source trigger IDs composing a digest (create_digest)."},
+                    "recipients": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Recipient member IDs (required for activity triggers).",
+                    },
+                    "trigger_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Source trigger IDs composing a digest (create_digest).",
+                    },
                     "period": {"type": "string", "enum": ["hour", "day", "week", "month"], "default": "day"},
-                    "trigger_time": {"type": "string", "description": "Digest delivery time (e.g. '09:00' or weekday-time)."},
+                    "trigger_time": {
+                        "type": "string",
+                        "description": "Digest delivery time (e.g. '09:00' or weekday-time).",
+                    },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 50},
                 },

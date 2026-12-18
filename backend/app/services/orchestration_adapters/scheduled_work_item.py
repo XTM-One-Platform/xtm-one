@@ -56,9 +56,7 @@ class ScheduledWorkItemAdapter(OrchestrationAdapter):
         """An instruction runs an agent loop: an emergency stop aborts it between iterations."""
         return self._configured_cancel_poll()
 
-    async def execute(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> AdapterResult:
+    async def execute(self, ctx: AdapterContext, execution: OrchestrationExecution) -> AdapterResult:
         from app.services import assignment_run_resume
         from app.services.orchestration_adapters.sub_agent import (
             HANDED_BACK_STATE,
@@ -73,9 +71,7 @@ class ScheduledWorkItemAdapter(OrchestrationAdapter):
 
         run_id = (execution.payload or {}).get("run_id")
         if not run_id:
-            return AdapterResult.failed(
-                "Scheduled work item execution payload missing run_id", retryable=False
-            )
+            return AdapterResult.failed("Scheduled work item execution payload missing run_id", retryable=False)
         # Taken back from a worker that said it was stopping, or that a deploy
         # replaced: a graceful resume. Read before the hand-back's
         # record and adapter state are ended.
@@ -112,14 +108,10 @@ class ScheduledWorkItemAdapter(OrchestrationAdapter):
                 backoff_seconds=outcome.backoff_seconds,
             )
         if outcome.kind == "blocked":
-            return AdapterResult.failed(
-                outcome.error or "Scheduled work item blocked", retryable=False
-            )
+            return AdapterResult.failed(outcome.error or "Scheduled work item blocked", retryable=False)
         return AdapterResult.completed()
 
-    async def on_dead_letter(
-        self, ctx: AdapterContext, execution: OrchestrationExecution
-    ) -> None:
+    async def on_dead_letter(self, ctx: AdapterContext, execution: OrchestrationExecution) -> None:
         from app.services.scheduled_work_item_runner import settle_dead_letter
 
         await ctx.db.commit()

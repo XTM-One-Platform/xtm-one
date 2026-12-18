@@ -72,13 +72,9 @@ def stix_envelope_validity(prediction: object) -> ScoreResult:
             "locations": list(exc.locations),
             **pass_fail_counts(False),
         }
-        return ScoreResult(
-            status=MetricStatus.scored, value=0.0, detail=detail, metadata=_META
-        )
+        return ScoreResult(status=MetricStatus.scored, value=0.0, detail=detail, metadata=_META)
     detail = {"object_count": len(objects), **pass_fail_counts(True)}
-    return ScoreResult(
-        status=MetricStatus.scored, value=100.0, detail=detail, metadata=_META
-    )
+    return ScoreResult(status=MetricStatus.scored, value=100.0, detail=detail, metadata=_META)
 
 
 __all__ = ["stix_envelope_validity"]

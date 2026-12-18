@@ -45,7 +45,9 @@ def _mail(message_id: str, graph_id: str) -> dict:
 
 
 async def _seed(session, *, assignments: tuple[str, ...]) -> tuple[Agent, dict[str, Assignment]]:
-    user = User(id=uuid.uuid4(), email=f"dedup-{uuid.uuid4().hex[:8]}@test.local", full_name="Dedup", hashed_password="x")
+    user = User(
+        id=uuid.uuid4(), email=f"dedup-{uuid.uuid4().hex[:8]}@test.local", full_name="Dedup", hashed_password="x"
+    )
     session.add(user)
     await session.flush()
     agent = Agent(id=uuid.uuid4(), name="Executive Assistant", user_id=user.id)
@@ -103,13 +105,19 @@ async def test_one_mail_in_two_mailboxes_runs_once_across_the_agents_assignments
 
         async with db.sessions() as session:
             first = await ae.trigger_assignment(
-                rows["Service mailbox"], agent, _mail("<knox@mail.example>", "AAMk-service"),
-                db=session, trigger_context={**MAIL_CONTEXT, "message_id": "AAMk-service"},
+                rows["Service mailbox"],
+                agent,
+                _mail("<knox@mail.example>", "AAMk-service"),
+                db=session,
+                trigger_context={**MAIL_CONTEXT, "message_id": "AAMk-service"},
             )
         async with db.sessions() as session:
             second = await ae.trigger_assignment(
-                rows["Person mailbox"], agent, _mail("<KNOX@mail.example>", "AAMk-person"),
-                db=session, trigger_context={**MAIL_CONTEXT, "message_id": "AAMk-person"},
+                rows["Person mailbox"],
+                agent,
+                _mail("<KNOX@mail.example>", "AAMk-person"),
+                db=session,
+                trigger_context={**MAIL_CONTEXT, "message_id": "AAMk-person"},
             )
 
         runs = {str(run.id): run for run in await _runs(db)}
@@ -117,12 +125,17 @@ async def test_one_mail_in_two_mailboxes_runs_once_across_the_agents_assignments
         assert runs[second].status == "skipped" and runs[second].assignment_id == rows["Person mailbox"].id
         assert runs[second].result_summary.startswith(f"{dedup.DUPLICATE_SKIP_PREFIX} {first}")
         assert runs[second].trigger_context[dedup.DUPLICATE_OF_CONTEXT] == first
-        assert runs[first].trigger_context[dedup.DEDUP_KEY_CONTEXT] == runs[second].trigger_context[dedup.DEDUP_KEY_CONTEXT]
+        assert (
+            runs[first].trigger_context[dedup.DEDUP_KEY_CONTEXT]
+            == runs[second].trigger_context[dedup.DEDUP_KEY_CONTEXT]
+        )
         assert _engine == [uuid.UUID(first)], "only the first run was scheduled"
 
         async with db.sessions() as session:
             counted = (
-                await session.execute(select(Assignment.events_filtered_count).where(Assignment.id == rows["Person mailbox"].id))
+                await session.execute(
+                    select(Assignment.events_filtered_count).where(Assignment.id == rows["Person mailbox"].id)
+                )
             ).scalar_one()
         assert counted == 1
 
@@ -134,12 +147,20 @@ async def test_a_second_mail_of_the_thread_and_another_agents_run_are_not_duplic
             other_agent, other_rows = await _seed(session, assignments=("Other inbox",))
 
         async with db.sessions() as session:
-            await ae.trigger_assignment(rows["Inbox"], agent, _mail("<one@x>", "A1"), db=session, trigger_context=dict(MAIL_CONTEXT))
-        async with db.sessions() as session:
-            await ae.trigger_assignment(rows["Inbox"], agent, _mail("<two@x>", "A2"), db=session, trigger_context=dict(MAIL_CONTEXT))
+            await ae.trigger_assignment(
+                rows["Inbox"], agent, _mail("<one@x>", "A1"), db=session, trigger_context=dict(MAIL_CONTEXT)
+            )
         async with db.sessions() as session:
             await ae.trigger_assignment(
-                other_rows["Other inbox"], other_agent, _mail("<one@x>", "B1"), db=session, trigger_context=dict(MAIL_CONTEXT)
+                rows["Inbox"], agent, _mail("<two@x>", "A2"), db=session, trigger_context=dict(MAIL_CONTEXT)
+            )
+        async with db.sessions() as session:
+            await ae.trigger_assignment(
+                other_rows["Other inbox"],
+                other_agent,
+                _mail("<one@x>", "B1"),
+                db=session,
+                trigger_context=dict(MAIL_CONTEXT),
             )
 
         assert [run.status for run in await _runs(db)] == ["pending", "pending", "pending"]
@@ -183,9 +204,13 @@ async def test_the_window_is_the_bound_and_a_refused_run_is_never_the_original(_
             assert await ae.duplicate_event_run(session, agent.id, "mail:failed@x", window_seconds=600) is None
 
         async with db.sessions() as session:
-            run_id = await ae.trigger_assignment(rows["Inbox"], agent, _mail("<old@x>", "A3"), db=session, trigger_context=dict(MAIL_CONTEXT))
+            run_id = await ae.trigger_assignment(
+                rows["Inbox"], agent, _mail("<old@x>", "A3"), db=session, trigger_context=dict(MAIL_CONTEXT)
+            )
         async with db.sessions() as session:
-            skipped = await ae.trigger_assignment(rows["Inbox"], agent, _mail("<old@x>", "A4"), db=session, trigger_context=dict(MAIL_CONTEXT))
+            skipped = await ae.trigger_assignment(
+                rows["Inbox"], agent, _mail("<old@x>", "A4"), db=session, trigger_context=dict(MAIL_CONTEXT)
+            )
         async with db.sessions() as session:
             # The original the third one is refused for is the run that ran, not the refusal.
             assert str(await ae.duplicate_event_run(session, agent.id, "mail:old@x", window_seconds=600)) == run_id
@@ -203,8 +228,11 @@ async def test_concurrent_deliveries_of_one_mail_to_two_assignments_insert_one_r
         async def _deliver(row: Assignment, index: int) -> str | None:
             async with db.sessions() as session:
                 return await ae.trigger_assignment(
-                    row, agent, _mail("<burst@mail.example>", f"AAMk-{index}"),
-                    db=session, trigger_context={**MAIL_CONTEXT, "message_id": f"AAMk-{index}"},
+                    row,
+                    agent,
+                    _mail("<burst@mail.example>", f"AAMk-{index}"),
+                    db=session,
+                    trigger_context={**MAIL_CONTEXT, "message_id": f"AAMk-{index}"},
                 )
 
         ids = await asyncio.gather(*(_deliver(row, index) for index, row in enumerate(rows.values())))

@@ -24,9 +24,7 @@ def test_normalize_resource_mappings_infers_default_entries() -> None:
         SkillPackageResource(path="references/REFERENCE.md", content=b"# Ref\n"),
     ]
 
-    normalized, warnings = _normalize_resource_mappings(
-        skill_name="my-skill", resources=resources
-    )
+    normalized, warnings = _normalize_resource_mappings(skill_name="my-skill", resources=resources)
 
     assert normalized["schema_version"] == 1
     assert warnings == []
@@ -61,9 +59,7 @@ def test_normalize_resource_mappings_rejects_non_string_tool_name() -> None:
 def test_normalize_resource_mappings_rejects_non_string_document_title() -> None:
     manifest = {
         "schema_version": 1,
-        "references": [
-            {"path": "references/REFERENCE.md", "document": {"title": ["x"]}}
-        ],
+        "references": [{"path": "references/REFERENCE.md", "document": {"title": ["x"]}}],
     }
     resources = [
         SkillPackageResource(path="references/REFERENCE.md", content=b"# Ref\n"),
@@ -172,10 +168,7 @@ def test_normalize_resource_mappings_python_project_defaults_to_single_workspace
     assert script["path"] == "scripts/main.py"
     assert script["tool"]["language"] == "python"
     assert script["tool"]["workspace_mode"] == "project"
-    assert any(
-        "Detected Python project workspace with multiple entrypoints" in warning
-        for warning in warnings
-    )
+    assert any("Detected Python project workspace with multiple entrypoints" in warning for warning in warnings)
 
 
 def test_normalize_resource_mappings_auto_maps_singular_reference_directory() -> None:
@@ -183,9 +176,7 @@ def test_normalize_resource_mappings_auto_maps_singular_reference_directory() ->
         SkillPackageResource(path="reference/NOTES.md", content=b"# Notes\n"),
     ]
 
-    normalized, warnings = _normalize_resource_mappings(
-        skill_name="my-skill", resources=resources
-    )
+    normalized, warnings = _normalize_resource_mappings(skill_name="my-skill", resources=resources)
 
     assert warnings == []
     assert len(normalized["references"]) == 1
@@ -288,9 +279,7 @@ async def test_materialized_entities_inherit_skill_visibility(monkeypatch) -> No
         ],
     }
 
-    await _materialize_mapped_resources(
-        db, user=user, skill=skill, resources=resources, manifest=manifest
-    )
+    await _materialize_mapped_resources(db, user=user, skill=skill, resources=resources, manifest=manifest)
 
     from app.models.custom_tool import CustomTool
     from app.models.knowledge_base import KnowledgeBase

@@ -84,9 +84,7 @@ async def _scheduled(
 async def _runs(sm, evaluation_id) -> list[EvaluationRun]:
     async with sm() as s:
         return list(
-            (
-                await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id))
-            ).scalars()
+            (await s.execute(select(EvaluationRun).where(EvaluationRun.evaluation_id == evaluation_id))).scalars()
         )
 
 
@@ -258,7 +256,11 @@ async def test_a_queued_run_stops_once_its_owner_may_no_longer_run_it(change):
         async with sm() as s:
             owner, agent, evaluation = await _scheduled(s)
             run = EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="model-a", status="pending", trigger_reason="manual"
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="model-a",
+                status="pending",
+                trigger_reason="manual",
             )
             s.add(run)
             for column, value in change.items():
@@ -579,7 +581,11 @@ async def test_a_queued_run_stops_once_an_agent_is_unshared_from_its_owner():
             agent = await _colleague_agent(s, await _colleague(s), shared_user_ids=[str(owner.id)])
             s.add(EvaluationAgent(evaluation_id=evaluation.id, agent_id=agent.id))
             run = EvaluationRun(
-                evaluation_id=evaluation.id, agent_id=agent.id, model_id="model-a", status="pending", trigger_reason="manual"
+                evaluation_id=evaluation.id,
+                agent_id=agent.id,
+                model_id="model-a",
+                status="pending",
+                trigger_reason="manual",
             )
             s.add(run)
             await s.commit()
@@ -731,7 +737,9 @@ async def test_unsharing_one_agent_stops_its_runs_and_leaves_the_others_running(
                 [HiddenSubject("agent", "agent 'Colleague's agent'")]
             )
             # A launch still runs every linked subject, so it stops.
-            assert await owner_refusal(s, evaluation) == subject_not_visible([HiddenSubject("agent", "agent 'Colleague's agent'")])
+            assert await owner_refusal(s, evaluation) == subject_not_visible(
+                [HiddenSubject("agent", "agent 'Colleague's agent'")]
+            )
     finally:
         await cleanup()
 
@@ -751,7 +759,9 @@ async def test_a_flow_its_owner_cannot_see_stops_the_evaluation_and_its_copy():
             s.add(EvaluationAgent(evaluation_id=evaluation.id, flow_id=flow.id))
             await s.commit()
 
-            assert await owner_refusal(s, evaluation) == subject_not_visible([HiddenSubject("flow", "flow 'Colleague's flow'")])
+            assert await owner_refusal(s, evaluation) == subject_not_visible(
+                [HiddenSubject("flow", "flow 'Colleague's flow'")]
+            )
             flow.shared_user_ids = [str(owner.id)]
             await s.commit()
             assert await owner_refusal(s, evaluation) is None

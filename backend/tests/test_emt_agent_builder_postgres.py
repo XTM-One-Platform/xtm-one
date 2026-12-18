@@ -153,9 +153,7 @@ async def test_one_create_agent_call_builds_the_complete_emt_agent() -> None:
     async with _database() as sessions:
         async with sessions() as session:
             ceo = await _user(session, "ceo-assistant-owner")
-            integrations = [
-                await _integration(session, ceo, provider, name) for provider, name in EMT_PROVIDERS
-            ]
+            integrations = [await _integration(session, ceo, provider, name) for provider, name in EMT_PROVIDERS]
             kb = KnowledgeBase(id=uuid.uuid4(), user_id=ceo.id, name="EMT notes")
             session.add(kb)
             await session.commit()
@@ -432,7 +430,11 @@ async def test_a_read_only_binding_refuses_its_write_tool() -> None:
         bindings = {"perk": [str(perk.id)]}
 
         async with sessions() as session:
-            writable, _ = await build_integration_tools(session, ToolBindings(bindings, basis=BindingBasis.CALLER_CHECKED, reason="test"), context={"source": "test"})
+            writable, _ = await build_integration_tools(
+                session,
+                ToolBindings(bindings, basis=BindingBasis.CALLER_CHECKED, reason="test"),
+                context={"source": "test"},
+            )
         assert "create_perk_webhook" in {d.name for d in writable}
 
         async with sessions() as session:
@@ -496,9 +498,7 @@ async def test_a_catalog_install_keeps_the_read_only_marks_on_its_own_bindings()
             shared_linkedin = await _integration(
                 session, publisher, "linkedin", "LinkedIn Filigran", is_company_managed=True
             )
-            shared_planhat = await _integration(
-                session, publisher, "planhat", "Planhat EU", is_company_managed=True
-            )
+            shared_planhat = await _integration(session, publisher, "planhat", "Planhat EU", is_company_managed=True)
             own_planhat = await _integration(session, installer, "planhat", "My Planhat")
             published = Agent(
                 id=uuid.uuid4(),
@@ -524,9 +524,7 @@ async def test_a_catalog_install_keeps_the_read_only_marks_on_its_own_bindings()
             response = await public_catalog.add_catalog_item_to_account(
                 entity_type="agents",
                 entity_id=str(published.id),
-                body=public_catalog.AgentSetupConfig(
-                    integration_bindings={"planhat": [str(own_planhat.id)]}
-                ),
+                body=public_catalog.AgentSetupConfig(integration_bindings={"planhat": [str(own_planhat.id)]}),
                 user=caller,
                 db=session,
                 _ai_gate=None,

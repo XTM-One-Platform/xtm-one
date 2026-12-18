@@ -58,10 +58,7 @@ _CUT_CAUSES = {
         "the web worker running {turn} was recycled after serving its request "
         "quota (MAX_REQUESTS) and could not wait any longer for {turn}"
     ),
-    STOP: (
-        "the server process running {turn} was stopped (a deployment, a scale-in, "
-        "a node drain or a restart)"
-    ),
+    STOP: ("the server process running {turn} was stopped (a deployment, a scale-in, a node drain or a restart)"),
 }
 _UNKNOWN_CUT_CAUSE = "the server process running {turn} shut down"
 

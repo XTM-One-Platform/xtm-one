@@ -201,11 +201,7 @@ def _entry(node: dict[str, Any], reason: str, missing: list[str] | None = None) 
 def _numbers_query(numbers: list[int]) -> str:
     fields = "\n".join(f"    pr{n}: pullRequest(number: {n}) {{ {_NUMBERS_QUERY_FIELDS} }}" for n in numbers)
     return (
-        "query($owner: String!, $name: String!) {\n"
-        "  repository(owner: $owner, name: $name) {\n"
-        f"{fields}\n"
-        "  }\n"
-        "}\n"
+        f"query($owner: String!, $name: String!) {{\n  repository(owner: $owner, name: $name) {{\n{fields}\n  }}\n}}\n"
     )
 
 
@@ -257,7 +253,10 @@ def register(
                     break
                 await asyncio.sleep(pause)
                 fresh, ferr = await _common.gh_graphql(
-                    client, headers, _numbers_query(computing), {"owner": owner, "name": name},
+                    client,
+                    headers,
+                    _numbers_query(computing),
+                    {"owner": owner, "name": name},
                     action=f"read the merge state of {len(computing)} pull request(s) of {repo}",
                 )
                 if ferr:

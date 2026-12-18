@@ -458,6 +458,22 @@ def test_the_process_policy_is_built_once_from_settings(monkeypatch: pytest.Monk
     assert policy.calls[-1] == "stop"
 
 
+def test_the_worker_collects_the_whole_heap_under_memory_pressure_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6163: the worker's interval thaws stopped its loop 5 to 15 s; it reads its own interval, 0 by default."""
+    monkeypatch.setattr(_StubPolicy, "built", [])
+    monkeypatch.setattr(gc_policy, "GcPolicy", _StubPolicy)
+    monkeypatch.setattr(gc_policy, "_under_test_runner", lambda: False)
+    monkeypatch.setattr(gc_policy, "_policy", None)
+    monkeypatch.setattr(settings, "gc_policy_enabled", True)
+    monkeypatch.setattr(settings, "gc_thaw_interval_seconds", 1800)
+    monkeypatch.setattr(settings, "gc_worker_thaw_interval_seconds", 0)
+
+    installed: Any = gc_policy.install_gc_policy("worker")
+    assert installed is _StubPolicy.built[0]
+    assert installed.kwargs["thaw_interval_seconds"] == 0
+    gc_policy.stop_gc_policy()
+
+
 def test_the_policy_is_off_when_the_setting_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gc_policy, "GcPolicy", _StubPolicy)
     monkeypatch.setattr(gc_policy, "_under_test_runner", lambda: False)
@@ -487,10 +503,17 @@ def test_a_policy_that_cannot_be_installed_never_fails_startup(
 def test_the_settings_are_clamped() -> None:
     from app.core.config import Settings
 
-    loaded = Settings(gc_young_threshold=-5, gc_freeze_after_seconds=0.0, gc_thaw_interval_seconds=-1)
+    loaded = Settings(
+        gc_young_threshold=-5,
+        gc_freeze_after_seconds=0.0,
+        gc_thaw_interval_seconds=-1,
+        gc_worker_thaw_interval_seconds=100_000,
+    )
     assert (loaded.gc_young_threshold, loaded.gc_freeze_after_seconds, loaded.gc_thaw_interval_seconds) == (0, 0.01, 0)
+    assert loaded.gc_worker_thaw_interval_seconds == 86_400
     defaults = Settings()
     assert defaults.gc_policy_enabled is True
+    assert defaults.gc_worker_thaw_interval_seconds == 0, "#6163: the worker thaws under memory pressure only"
     assert (defaults.gc_young_threshold, defaults.gc_freeze_after_seconds, defaults.gc_thaw_interval_seconds) == (
         10_000,
         0.1,

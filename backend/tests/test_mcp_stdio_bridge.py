@@ -64,9 +64,13 @@ class _Server(BaseHTTPRequestHandler):
             self._answer(200, "text/event-stream", body)
         elif message["method"] == "tools/list":
             error = {"code": -32022, "message": "Unsupported protocol version", "data": {"supported": ["2025-11-25"]}}
-            self._answer(400, "application/json", json.dumps({"jsonrpc": "2.0", "id": message["id"], "error": error}).encode())
+            self._answer(
+                400, "application/json", json.dumps({"jsonrpc": "2.0", "id": message["id"], "error": error}).encode()
+            )
         else:
-            self._answer(200, "application/json", json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": {}}).encode())
+            self._answer(
+                200, "application/json", json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": {}}).encode()
+            )
 
     def _answer(self, status: int, content_type: str, body: bytes):
         self.send_response(status)
@@ -94,7 +98,12 @@ def test_the_bridge_speaks_the_2026_07_28_transport():
     _Server.seen = []
     with _serving(_Server) as server:
         lines = [
-            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "réponse", "arguments": {}, "_meta": META}},
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "réponse", "arguments": {}, "_meta": META},
+            },
             {"jsonrpc": "2.0", "id": 2, "method": "subscriptions/listen", "params": {"_meta": META}},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": META}},
         ]

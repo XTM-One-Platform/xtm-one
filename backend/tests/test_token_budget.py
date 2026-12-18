@@ -36,9 +36,7 @@ class _ScriptedLLM(BaseLLMProvider):
         self.offered_tools: list[list[str] | None] = []
 
     async def chat(self, messages, model=None, tools=None, **kwargs):
-        self.offered_tools.append(
-            [t.name for t in tools] if tools is not None else None
-        )
+        self.offered_tools.append([t.name for t in tools] if tools is not None else None)
         response = self._script[self._idx]
         self._idx += 1
         return response
@@ -67,9 +65,7 @@ def _quiet_langfuse(monkeypatch):
 def _executor() -> tuple[CompositeToolExecutor, list[str]]:
     executed: list[str] = []
     callable_exec = CallableToolExecutor()
-    definitions = [
-        ToolDefinition(name="lookup", description="lookup", source="custom:test")
-    ]
+    definitions = [ToolDefinition(name="lookup", description="lookup", source="custom:test")]
 
     async def _handler(**kwargs):
         executed.append("lookup")
@@ -126,10 +122,7 @@ async def test_budget_exceeded_strips_tools_and_returns_final_answer(
     assert llm.offered_tools[1] is None
     # The Stage-2 last-chance prompt was injected (same wind-down mechanism
     # as the iteration cap).
-    assert any(
-        getattr(m, "role", None) == "system" and m.content == _LAST_CHANCE_PROMPT
-        for m in messages
-    )
+    assert any(getattr(m, "role", None) == "system" and m.content == _LAST_CHANCE_PROMPT for m in messages)
 
 
 @pytest.mark.asyncio
@@ -171,10 +164,7 @@ async def test_budget_disabled_by_default(_quiet_langfuse):
     # Tools were offered on every tool-calling iteration.
     assert llm.offered_tools[0] == ["lookup", "wait"]
     assert llm.offered_tools[1] == ["lookup", "wait"]
-    assert not any(
-        getattr(m, "role", None) == "system" and m.content == _LAST_CHANCE_PROMPT
-        for m in messages
-    )
+    assert not any(getattr(m, "role", None) == "system" and m.content == _LAST_CHANCE_PROMPT for m in messages)
 
 
 @pytest.mark.asyncio

@@ -97,7 +97,6 @@ def test_a_search_row_names_the_id_its_source_knows() -> None:
     assert compact_asset({"id": "a2"}) == {"id": "a2"}
 
 
-
 def test_a_signal_names_its_provider_product() -> None:
     """#1782: an agent reads \"Aikido Security\", never the bare key alone."""
     assert provider_name("aikido") == "Aikido Security"

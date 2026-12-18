@@ -647,6 +647,7 @@ def _session_lock(key: str) -> asyncio.Lock:
         _session_locks[key] = lock
     return lock
 
+
 __all__ = ["_cleanup_task"]
 
 
@@ -678,11 +679,7 @@ async def _cleanup_loop() -> None:
         # and no creation in flight). Without this sweep the map would retain
         # one Lock per {agent_id}:{conversation_id} key forever — including
         # keys whose launch failed and never produced a session to clean up.
-        stale_locks = [
-            k
-            for k, lk in _session_locks.items()
-            if k not in _sessions and not lk.locked()
-        ]
+        stale_locks = [k for k, lk in _session_locks.items() if k not in _sessions and not lk.locked()]
         for key in stale_locks:
             _session_locks.pop(key, None)
         for key in [k for k, (_loop, lk) in _action_orders.items() if k not in _sessions and not lk.locked()]:
@@ -766,8 +763,12 @@ async def _write_back_pending(key: str, session: BrowserSession, origin: str) ->
             await asyncio.wait_for(session.page.evaluate(_RESTORE_SESSION_STORAGE_JS, items), _STATE_READ_SECONDS)
             session.pending_session_storage.pop(origin, None)
     except Exception as exc:
-        logger.warning("Browser session %s: the kept storage of %s not written back (%s), state kept as it was",
-                       key, origin, format_exception_message(exc))
+        logger.warning(
+            "Browser session %s: the kept storage of %s not written back (%s), state kept as it was",
+            key,
+            origin,
+            format_exception_message(exc),
+        )
         return False
     return True
 
@@ -797,11 +798,11 @@ def _session_storage_of(page: dict[str, Any]) -> dict[str, list[tuple[str, str]]
         return {}
     by_origin: dict[str, list[tuple[str, str]]] = {}
     for origin, pairs in kept.items():
-        items = [
-            (str(pair[0]), str(pair[1]))
-            for pair in pairs or []
-            if isinstance(pair, list | tuple) and len(pair) == 2
-        ] if isinstance(pairs, list) else []
+        items = (
+            [(str(pair[0]), str(pair[1])) for pair in pairs or [] if isinstance(pair, list | tuple) and len(pair) == 2]
+            if isinstance(pairs, list)
+            else []
+        )
         if isinstance(origin, str) and _origin_of(origin) and items:
             by_origin[origin.lower()] = items
     return by_origin
@@ -819,14 +820,18 @@ async def _read_session_storage(key: str, session: BrowserSession, origin: str) 
     try:
         read = await asyncio.wait_for(session.page.evaluate(_READ_SESSION_STORAGE_JS), _STATE_READ_SECONDS)
     except Exception as exc:
-        logger.debug("Browser session %s: session storage of %s not read (%s), the kept one carried over", key,
-                     origin, format_exception_message(exc))
+        logger.debug(
+            "Browser session %s: session storage of %s not read (%s), the kept one carried over",
+            key,
+            origin,
+            format_exception_message(exc),
+        )
     else:
-        items = [
-            (str(pair[0]), str(pair[1]))
-            for pair in read or []
-            if isinstance(pair, list | tuple) and len(pair) == 2
-        ] if isinstance(read, list) else []
+        items = (
+            [(str(pair[0]), str(pair[1])) for pair in read or [] if isinstance(pair, list | tuple) and len(pair) == 2]
+            if isinstance(read, list)
+            else []
+        )
         kept.pop(origin, None)
         if items:
             kept[origin] = items
@@ -875,13 +880,21 @@ async def _with_page_origin(key: str, session: BrowserSession, state: dict, orig
         )
         if kept is None:
             return state
-        logger.warning("Browser session state of %s: local storage of %s not read (%s), the kept one carried over",
-                       key, origin, format_exception_message(exc))
+        logger.warning(
+            "Browser session state of %s: local storage of %s not read (%s), the kept one carried over",
+            key,
+            origin,
+            format_exception_message(exc),
+        )
         return {**state, "origins": [*(state.get("origins") or []), kept]}
     if not items:
         return state
-    logger.warning("Browser session state of %s: local storage of %s left out of the read, %d item(s) read on the page",
-                   key, origin, len(items))
+    logger.warning(
+        "Browser session state of %s: local storage of %s left out of the read, %d item(s) read on the page",
+        key,
+        origin,
+        len(items),
+    )
     return {**state, "origins": [*(state.get("origins") or []), {"origin": origin, "localStorage": items}]}
 
 
@@ -934,8 +947,11 @@ def _with_kept_origins(key: str, state: dict, origin: str) -> dict:
     ]
     if not carried:
         return state
-    logger.warning("Browser session state of %s: local storage of %s not read, the kept one carried over", key,
-                   ", ".join(str(o.get("origin")) for o in carried))
+    logger.warning(
+        "Browser session state of %s: local storage of %s not read, the kept one carried over",
+        key,
+        ", ".join(str(o.get("origin")) for o in carried),
+    )
     return {**state, "origins": [*(state.get("origins") or []), *carried]}
 
 
@@ -973,8 +989,9 @@ def _trimmed_page(page: dict[str, Any]) -> dict[str, Any]:
     return trimmed
 
 
-async def _share_state(key: str, state: dict, page: dict[str, Any], *, kept_at: float | None = None,
-                       over_newer: bool = True) -> None:
+async def _share_state(
+    key: str, state: dict, page: dict[str, Any], *, kept_at: float | None = None, over_newer: bool = True
+) -> None:
     """Share the kept state of key *key* with the other backend processes: Fernet-encrypted in Redis
     (invariant 2), for :data:`KEPT_STATE_SECONDS`; best effort and bounded, this process keeps its own copy.
 
@@ -1158,13 +1175,20 @@ async def keep_open_sessions() -> int:
             return False
         state = await _remember_state(key, session, over_newer=False)
         if state is None:
-            logger.warning("Browser session %s not kept at the process stop: no state read on %s", key,
-                           getattr(session.page, "url", "") or "no page")
+            logger.warning(
+                "Browser session %s not kept at the process stop: no state read on %s",
+                key,
+                getattr(session.page, "url", "") or "no page",
+            )
             return False
         cookies = len(state.get("cookies") or [])
         origins = len(state.get("origins") or [])
-        logger.warning("Browser session %s kept at the process stop: %d cookie(s), local storage of %d site(s)", key,
-                       cookies, origins)
+        logger.warning(
+            "Browser session %s kept at the process stop: %d cookie(s), local storage of %d site(s)",
+            key,
+            cookies,
+            origins,
+        )
         return True
 
     try:
@@ -1246,7 +1270,10 @@ async def capture_session(session_key: str) -> CapturedSession | None:
             logger.debug("Session storage not read: %s", format_exception_message(exc))
     session_storage = {str(k): str(v) for k, v in items.items()} if isinstance(items, dict) else {}
     return CapturedSession(
-        state=state if isinstance(state, dict) else {}, url=url, session_storage=session_storage, profile=session.profile
+        state=state if isinstance(state, dict) else {},
+        url=url,
+        session_storage=session_storage,
+        profile=session.profile,
     )
 
 
@@ -1294,8 +1321,11 @@ async def _get_or_create_session(session_key: str) -> BrowserSession:
                     return existing
                 # The run went on in another process since this one last kept the session: this page is where
                 # the run WAS (#9935). Closed without overwriting the newer copy, re-created from it.
-                logger.warning("Browser session %s: another process kept a newer state since this one's, the "
-                               "session is re-created from it", session_key)
+                logger.warning(
+                    "Browser session %s: another process kept a newer state since this one's, the "
+                    "session is re-created from it",
+                    session_key,
+                )
                 await _close_session(session_key)
                 return await _launch_session(session_key)
             # Its browser died: re-created below from what its last navigation left, and said so.
@@ -1349,8 +1379,9 @@ async def _launch_session(session_key: str, *, reopen_kept_page: bool = False) -
         # older than the one that process shared.
         shared = await _shared_entry(session_key)
         if local is not None and shared is not None and _newer_elsewhere(shared[2], local[1], session_key):
-            logger.warning("Browser session %s re-created from the state another process kept after this one's",
-                           session_key)
+            logger.warning(
+                "Browser session %s re-created from the state another process kept after this one's", session_key
+            )
             local = None
         from_process = local is not None
         if local is not None:
@@ -1546,6 +1577,7 @@ async def _restore_session_storage(session: BrowserSession, origin: str) -> int:
     session.pending_session_storage.pop(origin, None)
     return written
 
+
 #: The most times the first navigate of a re-created session opens its page again (:func:`_settle_resumed_page`).
 _RESUME_REOPENS = 2
 
@@ -1590,8 +1622,12 @@ async def _settle_resumed_page(session_key: str, session: BrowserSession, url: s
         try:
             await page.goto(url, wait_until="domcontentloaded")
         except Exception as exc:
-            logger.warning("Browser session %s re-created: %s not opened again: %s", session_key, url,
-                           format_exception_message(exc))
+            logger.warning(
+                "Browser session %s re-created: %s not opened again: %s",
+                session_key,
+                url,
+                format_exception_message(exc),
+            )
             return
 
 
@@ -1612,9 +1648,7 @@ def _say_not_reopened(
         return
     where = str(getattr(session.page, "url", "") or "") or "no document"
     head, _sep, _tail = said.partition(_REOPEN_NOTE)
-    _notices[session_key] = (
-        f"{head}{_NOT_REOPENED_NOTE} ({reason}): this action ran on {where}. {next_step}"
-    )
+    _notices[session_key] = f"{head}{_NOT_REOPENED_NOTE} ({reason}): this action ran on {where}. {next_step}"
 
 
 #: Seconds the reopen waits before it reads a preview admission Redis could not answer once more.
@@ -1717,8 +1751,9 @@ async def _capture_reopened_page(
         if left <= 0:
             break
         await _paint_sleep(min(_REOPENED_PAINT_STEP_SECONDS, left))
-    logger.warning("Browser session %s resumed: the reopened page had not painted after %ss", session_key,
-                   _REOPENED_PAINT_SECONDS)
+    logger.warning(
+        "Browser session %s resumed: the reopened page had not painted after %ss", session_key, _REOPENED_PAINT_SECONDS
+    )
     note = _NOT_SETTLED_NOTE.format(seconds=_REOPENED_PAINT_SECONDS)
     said = _notices.get(session_key)
     _notices[session_key] = f"{said} {note}" if said else note
@@ -1756,8 +1791,9 @@ async def _await_reopened_render(session_key: str, session: BrowserSession) -> b
         if left <= 0:
             break
         await _paint_sleep(min(_REOPENED_PAINT_STEP_SECONDS, left))
-    logger.warning("Browser session %s resumed: the reopened page had not rendered after %ss", session_key,
-                   _REOPENED_PAINT_SECONDS)
+    logger.warning(
+        "Browser session %s resumed: the reopened page had not rendered after %ss", session_key, _REOPENED_PAINT_SECONDS
+    )
     return False
 
 
@@ -2331,13 +2367,18 @@ async def _hold_requested_url(session_key: str, session: BrowserSession, url: st
     moved = await _page_href(session)
     if not moved or _same_location(url, moved):
         return
-    logger.warning("Browser session %s re-created: the page moved from %s to %s after its load, opened again",
-                   session_key, url, moved)
+    logger.warning(
+        "Browser session %s re-created: the page moved from %s to %s after its load, opened again",
+        session_key,
+        url,
+        moved,
+    )
     try:
         await session.page.goto(url, wait_until="domcontentloaded")
     except Exception as exc:
-        logger.warning("Browser session %s re-created: %s not opened again: %s", session_key, url,
-                       format_exception_message(exc))
+        logger.warning(
+            "Browser session %s re-created: %s not opened again: %s", session_key, url, format_exception_message(exc)
+        )
         return
     await _settle_after_load(session)
 
@@ -2990,6 +3031,7 @@ DEFAULT_DRAG_STEPS = 10
 
 def drag_vector(dx: object, dy: object, steps: object) -> tuple[float, float, int]:
     """The move *dx*, *dy* in *steps* a drag asks for, or ``ValueError`` saying the bounds."""
+
     def distance(value: object) -> float:
         if value is None:
             return 0.0
@@ -3094,6 +3136,7 @@ def _scale_of(session: BrowserSession) -> float:
 
 def viewport_size(width: object, height: object) -> dict[str, int]:
     """The page size *width* x *height* asks for, or ``ValueError`` saying the bounds."""
+
     def whole(value: object) -> int:
         # A model may send 1440.0 for 1440; a bool, a fraction or a text is refused.
         if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value % 1:
@@ -3785,8 +3828,9 @@ async def _check_navigated_document(session: BrowserSession) -> None:
         if _navigated_clock() >= deadline:
             break
         await _navigated_sleep(_NAVIGATED_DOCUMENT_STEP_SECONDS)
-    logger.warning("Browser evaluate: the page is still on %s after a navigate answered %s, script not run",
-                   href, answered)
+    logger.warning(
+        "Browser evaluate: the page is still on %s after a navigate answered %s, script not run", href, answered
+    )
     raise StillOnPreviousPageError(
         f"the page is still on {href}, not on {answered} that the navigate answered, after"
         f" {_NAVIGATED_DOCUMENT_SECONDS:g} s: the script was not run. Navigate to {answered} again, then evaluate."

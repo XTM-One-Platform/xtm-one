@@ -98,9 +98,7 @@ async def _resolve(raw_ids, agents: dict, *, licensed=True, answering=None, role
         patch("app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=[])),
         patch("app.api.v1.platform.is_agentic_ai_licensed", AsyncMock(return_value=licensed)),
     ):
-        return await resolve_mention_targets(
-            db, user_id=uuid.uuid4(), raw_ids=raw_ids, answering_agent_id=answering
-        )
+        return await resolve_mention_targets(db, user_id=uuid.uuid4(), raw_ids=raw_ids, answering_agent_id=answering)
 
 
 @pytest.mark.asyncio
@@ -832,8 +830,7 @@ def _enclosing_functions(tree: ast.AST, call: ast.Call) -> list[ast.AST]:
     return [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
-        and any(child is call for child in ast.walk(node))
+        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef) and any(child is call for child in ast.walk(node))
     ]
 
 
@@ -842,9 +839,7 @@ def test_every_mentioned_agent_run_is_charged_its_own_action_and_cannot_transfer
     calls = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "_run_mentioned_agent"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_run_mentioned_agent"
     ]
     assert len(calls) == 2, "one mentioned-agent run in the WebSocket turn, one in the REST turn"
     for call in calls:
@@ -988,9 +983,7 @@ def test_a_message_response_carries_its_attribution():
             llm_trace_id=None,
         )
 
-    attributed = _build_message_response(
-        message(MentionReply(_target(B, "Beta"), "x", failed=True).metadata())
-    )
+    attributed = _build_message_response(message(MentionReply(_target(B, "Beta"), "x", failed=True).metadata()))
     assert attributed.answered_by == {"agent_id": B, "agent_name": "Beta", "agent_icon": "Bot"}
     assert attributed.mention_failed is True
 

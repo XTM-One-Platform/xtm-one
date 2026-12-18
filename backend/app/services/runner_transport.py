@@ -233,7 +233,9 @@ async def publish_runner_control(runner_id: Any, signal: str) -> None:
         await redis.publish(_control_channel(runner_id), signal)
     except Exception:
         logger.debug(
-            "Runner control publish (%s) failed for %s", signal, runner_id,
+            "Runner control publish (%s) failed for %s",
+            signal,
+            runner_id,
             exc_info=True,
         )
 
@@ -340,9 +342,7 @@ async def touch_runner(
         # that was not already online.
         row = (
             await session.execute(
-                select(Runner.status, Runner.is_active)
-                .where(Runner.id == runner_id)
-                .with_for_update()
+                select(Runner.status, Runner.is_active).where(Runner.id == runner_id).with_for_update()
             )
         ).one_or_none()
         if row is None or not row.is_active:
@@ -352,9 +352,7 @@ async def touch_runner(
             await session.commit()
             return False
         came_online = status == "online" and row.status != "online"
-        await session.execute(
-            update(Runner).where(Runner.id == runner_id).values(**values)
-        )
+        await session.execute(update(Runner).where(Runner.id == runner_id).values(**values))
         if came_online:
             try:
                 from app.services.runner_flow_events import emit_runner_presence
@@ -412,17 +410,12 @@ async def sweep_stale_runners(now: datetime | None = None) -> int:
         # In id order, so two overlapping sweeps (a tick outliving its window
         # lock) take the row locks in one order instead of deadlocking.
         candidates = (
-            await db.execute(
-                select(Runner.id)
-                .where(stale)
-                .order_by(Runner.id)
-                .limit(_PRESENCE_SWEEP_BATCH)
-            )
-        ).scalars().all()
+            (await db.execute(select(Runner.id).where(stale).order_by(Runner.id).limit(_PRESENCE_SWEEP_BATCH)))
+            .scalars()
+            .all()
+        )
         for runner_id in candidates:
-            result = await db.execute(
-                update(Runner).where(Runner.id == runner_id, stale).values(status="offline")
-            )
+            result = await db.execute(update(Runner).where(Runner.id == runner_id, stale).values(status="offline"))
             if not result.rowcount:
                 continue
             flipped += 1
@@ -480,9 +473,7 @@ RUNNER_UPLOAD_RETRY_BUDGET_SECONDS = 50
 #: result wait outlasts the runner's last upload attempt (the command's trip to
 #: the machine, an attempt the platform is still committing, the 1 s re-read).
 #: The other half is left to record the give-up before the lease runs out.
-_RESULT_WAIT_MARGIN_SECONDS = (
-    _RUNNER_UPLOAD_GRACE_SECONDS - RUNNER_UPLOAD_RETRY_BUDGET_SECONDS
-) // 2
+_RESULT_WAIT_MARGIN_SECONDS = (_RUNNER_UPLOAD_GRACE_SECONDS - RUNNER_UPLOAD_RETRY_BUDGET_SECONDS) // 2
 #: The runner's ``MAX_RESULT_META_BYTES`` (``apps/runner/src/protocol.rs``):
 #: the largest ``meta`` part - the result's JSON - a result upload may carry.
 #: The form parser holds that part in memory, so it stays bounded, above every
@@ -501,10 +492,7 @@ def runner_execution_ceiling_seconds() -> int:
     argument only bounds the shell inside it: the ceiling still ends a longer
     one, so no command outlasts it.
     """
-    return (
-        max(1, settings.runner_command_default_timeout_seconds)
-        + _RUNNER_EXECUTION_GRACE_SECONDS
-    )
+    return max(1, settings.runner_command_default_timeout_seconds) + _RUNNER_EXECUTION_GRACE_SECONDS
 
 
 def runner_report_window_seconds() -> int:
@@ -575,9 +563,7 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
         select(RunnerCommand)
         .where(
             RunnerCommand.runner_id == runner_id,
-            select(Runner.id)
-            .where(Runner.id == runner_id, Runner.is_active.is_(True))
-            .exists(),
+            select(Runner.id).where(Runner.id == runner_id, Runner.is_active.is_(True)).exists(),
             RunnerCommand.given_up_at.is_(None),
             or_(
                 RunnerCommand.status == "pending",
@@ -627,9 +613,7 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
 
 #: What a command nobody waits for says when the transport finishes it instead
 #: of delivering it (a failed send, a lease that ran out).
-_GIVEN_UP_UNDELIVERED = (
-    "Not delivered: whoever dispatched it had stopped waiting for its result."
-)
+_GIVEN_UP_UNDELIVERED = "Not delivered: whoever dispatched it had stopped waiting for its result."
 
 
 async def _requeue_command(command_id: Any) -> None:
@@ -724,9 +708,7 @@ async def dispatch_command(
             # takes it anyway): a revoke either ends this command with the
             # others or has committed first and is seen here - never a command
             # left behind that nothing will deliver or end.
-            active = await db.scalar(
-                select(Runner.is_active).where(Runner.id == runner_id).with_for_update()
-            )
+            active = await db.scalar(select(Runner.is_active).where(Runner.id == runner_id).with_for_update())
             if not active:
                 return "", "revoked"
             # Bounded concurrency: refuse to pile past the per-runner in-flight
@@ -737,9 +719,7 @@ async def dispatch_command(
                 # runner is gone), so it must NOT keep consuming a slot forever
                 # — exclude it, or a crashed runner would permanently wedge the
                 # in-flight cap.
-                lease_cutoff = datetime.now(UTC) - timedelta(
-                    seconds=_command_lease_seconds()
-                )
+                lease_cutoff = datetime.now(UTC) - timedelta(seconds=_command_lease_seconds())
                 inflight = await db.scalar(
                     select(func.count())
                     .select_from(RunnerCommand)
@@ -771,9 +751,7 @@ async def dispatch_command(
             await db.flush()
             command_id = str(cmd.id)
             await db.execute(
-                update(Runner)
-                .where(Runner.id == runner_id)
-                .values(command_count=Runner.command_count + 1)
+                update(Runner).where(Runner.id == runner_id).values(command_count=Runner.command_count + 1)
             )
             # Immutable per-command audit entry (plan Component 6: "every
             # dispatched command is written via log_audit" — the trail is
@@ -801,12 +779,8 @@ async def dispatch_command(
                             "kind": kind,
                             "runner_id": str(runner_id),
                             "agent_id": str(agent_id) if agent_id else None,
-                            "conversation_id": (
-                                str(conversation_id) if conversation_id else None
-                            ),
-                            "assignment_run_id": (
-                                str(assignment_run_id) if assignment_run_id else None
-                            ),
+                            "conversation_id": (str(conversation_id) if conversation_id else None),
+                            "assignment_run_id": (str(assignment_run_id) if assignment_run_id else None),
                             "requires_approval": requires_approval,
                             # Summarized once redacted: a cut never leaves part of a value.
                             "params": _summarize_payload(stored_payload),
@@ -950,9 +924,7 @@ async def _announce_command_terminal(command_id: Any, status: str) -> None:
         redis = await redis_client()
         await redis.publish(_result_channel(command_id), status)
     except Exception:
-        logger.debug(
-            "Result wake publish failed for %s", command_id, exc_info=True
-        )
+        logger.debug("Result wake publish failed for %s", command_id, exc_info=True)
     await _notify_flow_engine()
 
 
@@ -984,9 +956,7 @@ async def load_command_status(command_id: Any) -> str | None:
     directly on the row without publishing on the result channel.
     """
     async with async_session() as db:
-        status = await db.scalar(
-            select(RunnerCommand.status).where(RunnerCommand.id == command_id)
-        )
+        status = await db.scalar(select(RunnerCommand.status).where(RunnerCommand.id == command_id))
     return status
 
 
@@ -995,8 +965,7 @@ _UNDELIVERED_STATUSES: tuple[str, ...] = ("pending", "pending_approval")
 
 #: What a given-up command says once its lease ran out with no result.
 _GIVEN_UP_LEASE_EXPIRED = (
-    "No result within the runner's lease, and whoever dispatched it had "
-    "stopped waiting: it is not sent again."
+    "No result within the runner's lease, and whoever dispatched it had stopped waiting: it is not sent again."
 )
 
 
@@ -1037,11 +1006,7 @@ async def give_up_on_command(
     """
 
     async def _apply(session: AsyncSession) -> tuple[dict | None, bool]:
-        cmd = await session.scalar(
-            select(RunnerCommand)
-            .where(RunnerCommand.id == command_id)
-            .with_for_update()
-        )
+        cmd = await session.scalar(select(RunnerCommand).where(RunnerCommand.id == command_id).with_for_update())
         if cmd is None:
             return None, False
         finished = False
@@ -1077,13 +1042,17 @@ async def give_up_flow_run_commands(db: AsyncSession, flow_run_id: Any, reason: 
     in between has no parked state naming it.
     """
     command_ids = (
-        await db.execute(
-            select(RunnerCommand.id).where(
-                RunnerCommand.flow_run_id == flow_run_id,
-                RunnerCommand.status.in_(_OPEN_STATUSES),
+        (
+            await db.execute(
+                select(RunnerCommand.id).where(
+                    RunnerCommand.flow_run_id == flow_run_id,
+                    RunnerCommand.status.in_(_OPEN_STATUSES),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     for command_id in command_ids:
         await give_up_on_command(command_id, reason, undelivered_status="cancelled", db=db)
 
@@ -1102,21 +1071,25 @@ async def expire_given_up_commands(now: datetime | None = None) -> int:
     finished: list[Any] = []
     async with async_session() as db:
         rows = (
-            await db.execute(
-                select(RunnerCommand)
-                .where(
-                    RunnerCommand.status == "dispatched",
-                    RunnerCommand.given_up_at.is_not(None),
-                    or_(
-                        RunnerCommand.dispatched_at.is_(None),
-                        RunnerCommand.dispatched_at < cutoff,
-                    ),
+            (
+                await db.execute(
+                    select(RunnerCommand)
+                    .where(
+                        RunnerCommand.status == "dispatched",
+                        RunnerCommand.given_up_at.is_not(None),
+                        or_(
+                            RunnerCommand.dispatched_at.is_(None),
+                            RunnerCommand.dispatched_at < cutoff,
+                        ),
+                    )
+                    .order_by(RunnerCommand.id)
+                    .limit(_PRESENCE_SWEEP_BATCH)
+                    .with_for_update(skip_locked=True)
                 )
-                .order_by(RunnerCommand.id)
-                .limit(_PRESENCE_SWEEP_BATCH)
-                .with_for_update(skip_locked=True)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for cmd in rows:
             _finish(cmd, "timeout", _GIVEN_UP_LEASE_EXPIRED)
             await _emit_command_terminal(db, cmd)
@@ -1126,9 +1099,7 @@ async def expire_given_up_commands(now: datetime | None = None) -> int:
     return len(finished)
 
 
-async def end_revoked_runner_commands(
-    db: AsyncSession, runner_id: Any, reason: str
-) -> list[Any]:
+async def end_revoked_runner_commands(db: AsyncSession, runner_id: Any, reason: str) -> list[Any]:
     """Finish every outstanding command of a runner being revoked.
 
     Nothing reaches a revoked machine any more - the claim refuses it and its
@@ -1138,16 +1109,20 @@ async def end_revoked_runner_commands(
     returned ids to :func:`announce_finished_commands`.
     """
     rows = (
-        await db.execute(
-            select(RunnerCommand)
-            .where(
-                RunnerCommand.runner_id == runner_id,
-                RunnerCommand.status.not_in(tuple(COMMAND_TERMINAL_STATUSES)),
+        (
+            await db.execute(
+                select(RunnerCommand)
+                .where(
+                    RunnerCommand.runner_id == runner_id,
+                    RunnerCommand.status.not_in(tuple(COMMAND_TERMINAL_STATUSES)),
+                )
+                .order_by(RunnerCommand.id)
+                .with_for_update()
             )
-            .order_by(RunnerCommand.id)
-            .with_for_update()
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     for cmd in rows:
         _finish(cmd, "cancelled", reason)
         await _emit_command_terminal(db, cmd)
@@ -1252,9 +1227,7 @@ async def await_result(
             delivery = None
         elif delivery is None or delivery[0] != dispatched_at:
             delivery = (dispatched_at, time.monotonic())
-        return _result_wait_ends(
-            started=started, fixed=fixed, delivery=delivery, not_after=not_after
-        )
+        return _result_wait_ends(started=started, fixed=fixed, delivery=delivery, not_after=not_after)
 
     # Check before subscribing — the result may already be in.
     current = await load_command(command_id)
@@ -1269,9 +1242,7 @@ async def await_result(
             if left <= 0:
                 return current  # non-terminal → caller treats as timeout
             with contextlib.suppress(Exception):
-                await pubsub.get_message(
-                    ignore_subscribe_messages=True, timeout=min(1.0, left)
-                )
+                await pubsub.get_message(ignore_subscribe_messages=True, timeout=min(1.0, left))
             current = await load_command(command_id)
             if current and current["status"] in COMMAND_TERMINAL_STATUSES:
                 return current

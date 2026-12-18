@@ -342,7 +342,9 @@ async def record_attached(files: list[tuple[str, str]] | tuple[tuple[str, str], 
     for file_id in dict.fromkeys(ids):
         if _uuid(file_id) is None:
             continue
-        if await record_signal_detached(kind=roi_chat.KIND_FILE, deliverable_id=file_id, signal=roi_chat.SIGNAL_ATTACHED):
+        if await record_signal_detached(
+            kind=roi_chat.KIND_FILE, deliverable_id=file_id, signal=roi_chat.SIGNAL_ATTACHED
+        ):
             marked += 1
     return marked
 

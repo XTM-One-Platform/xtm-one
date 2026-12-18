@@ -169,9 +169,7 @@ def build_tools(
     # ``parse_compound_token`` does not normalise - strip each segment so pasted
     # whitespace can't yield a malformed base URL / ``X-ApiKeys`` header, and so the
     # empty-credential guard below treats a whitespace-only key as missing.
-    base_url, access_key, secret_key = (
-        part.strip() for part in parse_compound_token(token, 3, greedy_last=True)
-    )
+    base_url, access_key, secret_key = (part.strip() for part in parse_compound_token(token, 3, greedy_last=True))
     if not access_key or not secret_key:
         return []
 
@@ -188,9 +186,7 @@ def build_tools(
     async def get_tenable_status() -> str:
         """Validate the Tenable connection and report the authenticated user."""
         async with _client() as client:
-            resp, err = await safe_request(
-                client, "get", f"{api}/session", _PROVIDER, "get session", headers=headers
-            )
+            resp, err = await safe_request(client, "get", f"{api}/session", _PROVIDER, "get session", headers=headers)
             if err:
                 return err
             s = resp.json() or {}
@@ -232,9 +228,7 @@ def build_tools(
         if plugin_family:
             pf = plugin_family.lower()
             vulns = [v for v in vulns if pf in str(v.get("plugin_family", "")).lower()]
-        vulns.sort(
-            key=lambda v: (v.get("severity", 0), v.get("count", 0)), reverse=True
-        )
+        vulns.sort(key=lambda v: (v.get("severity", 0), v.get("count", 0)), reverse=True)
         total = len(vulns)
         shown = vulns[: max(1, int(limit or 25))]
 
@@ -305,10 +299,7 @@ def build_tools(
             if err:
                 return err
             data = resp.json() or {}
-        attrs = {
-            a.get("attribute_name"): a.get("attribute_value")
-            for a in (data.get("attributes") or [])
-        }
+        attrs = {a.get("attribute_name"): a.get("attribute_value") for a in (data.get("attributes") or [])}
         lines = [
             f"Plugin {data.get('id', plugin_id)}: {data.get('name', '?')}",
             f"Family: {data.get('family_name', '?')} | Risk: {attrs.get('risk_factor', 'N/A')} | "
@@ -372,11 +363,9 @@ def build_tools(
             if err:
                 return err
             info = (resp.json() or {}).get("info", {})
-        counts = (info.get("counts", {}).get("vulnerabilities", {}) or {})
+        counts = info.get("counts", {}).get("vulnerabilities", {}) or {}
         sev = {s.get("name", "?"): s.get("count", 0) for s in (counts.get("severities") or [])}
-        tags = ", ".join(
-            f"{t.get('tag_key')}={t.get('tag_value')}" for t in (info.get("tags") or [])[:8]
-        )
+        tags = ", ".join(f"{t.get('tag_key')}={t.get('tag_value')}" for t in (info.get("tags") or [])[:8])
         lines = [
             f"Asset {asset_id}",
             f"FQDN: {_join(info.get('fqdn')) or 'N/A'} | IPv4: {_join(info.get('ipv4')) or 'N/A'}",
@@ -392,9 +381,7 @@ def build_tools(
             lines.append(f"Tags: {tags}")
         return "\n".join(lines)
 
-    async def list_tenable_asset_vulnerabilities(
-        asset_id: str, severity: str = "", limit: int = 25
-    ) -> str:
+    async def list_tenable_asset_vulnerabilities(asset_id: str, severity: str = "", limit: int = 25) -> str:
         """List the vulnerabilities found on a specific asset (by UUID)."""
         async with _client(timeout=60) as client:
             resp, err = await safe_request(
@@ -441,12 +428,14 @@ def build_tools(
         (request -> poll -> download first chunk); the chunk is stored as a
         JSON file of the run.
         """
-        sev_list = [
-            s.strip().lower() for s in severities.split(",") if s.strip().lower() in _EXPORT_SEVERITIES
-        ] or ["critical", "high"]
-        state_list = [
-            s.strip().lower() for s in state.split(",") if s.strip().lower() in _EXPORT_STATES
-        ] or ["open", "reopened"]
+        sev_list = [s.strip().lower() for s in severities.split(",") if s.strip().lower() in _EXPORT_SEVERITIES] or [
+            "critical",
+            "high",
+        ]
+        state_list = [s.strip().lower() for s in state.split(",") if s.strip().lower() in _EXPORT_STATES] or [
+            "open",
+            "reopened",
+        ]
         since = int(time.time()) - max(1, int(days or 30)) * 86400
         body = {
             "num_assets": 100,
@@ -521,7 +510,10 @@ def build_tools(
             )
 
         out = format_entity_list(
-            shown, _fmt, noun="finding", total=len(findings),
+            shown,
+            _fmt,
+            noun="finding",
+            total=len(findings),
             empty_msg="Export completed with 0 matching findings.",
         )
         if len(findings) > len(shown):
@@ -545,9 +537,7 @@ def build_tools(
     async def list_tenable_scans(limit: int = 25) -> str:
         """List configured scans with their status and last run time."""
         async with _client() as client:
-            resp, err = await safe_request(
-                client, "get", f"{api}/scans", _PROVIDER, "list scans", headers=headers
-            )
+            resp, err = await safe_request(client, "get", f"{api}/scans", _PROVIDER, "list scans", headers=headers)
             if err:
                 return err
             scans = (resp.json() or {}).get("scans", []) or []
@@ -586,9 +576,7 @@ def build_tools(
             f"Hosts scanned: {info.get('hostcount', len(hosts))} | "
             f"Start: {str(info.get('scan_start', ''))[:19]} | End: {str(info.get('scan_end', ''))[:19]}",
         ]
-        top = sorted(
-            hosts, key=lambda h: h.get("critical", 0) + h.get("high", 0), reverse=True
-        )[:8]
+        top = sorted(hosts, key=lambda h: h.get("critical", 0) + h.get("high", 0), reverse=True)[:8]
         if top:
             lines.append("Top hosts by exposure:")
             for h in top:
@@ -690,8 +678,7 @@ def build_tools(
                     return f"Tenable could not export scan {scan_id} (status: error)."
             else:
                 return (
-                    f"The {fmt} export of scan {scan_id} is still {status or 'loading'} - "
-                    "call the tool again shortly."
+                    f"The {fmt} export of scan {scan_id} is still {status or 'loading'} - call the tool again shortly."
                 )
             download_url = f"{base}/{file_ref}/download"
             fetched = await fetch_file(
@@ -719,9 +706,7 @@ def build_tools(
         file_id: str, folder_id: int = 0, file_context: FileContext | None = None
     ) -> str | ToolResult:
         """Import a scan file of the run (.nessus) into Tenable (upload, then import)."""
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_FILE_BYTES, target=_PROVIDER
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_FILE_BYTES, target=_PROVIDER)
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, filename, content_type = piped
@@ -760,8 +745,7 @@ def build_tools(
         # Tenable names the upload and the scan after the file: both go in
         # the block with the stored name.
         return uploaded_file_answer(
-            f"Imported file {file_id} into Tenable as scan {scan.get('id', '?')}. "
-            "Read it with get_tenable_scan.",
+            f"Imported file {file_id} into Tenable as scan {scan.get('id', '?')}. Read it with get_tenable_scan.",
             target=_PROVIDER,
             filename=filename,
             details=[
@@ -810,10 +794,7 @@ def build_tools(
             values = (resp.json() or {}).get("values", []) or []
 
         def _fmt(t: dict) -> str:
-            return (
-                f"  {t.get('category_name', '?')}:{t.get('value', '?')} "
-                f"(uuid {t.get('uuid', '?')})"
-            )
+            return f"  {t.get('category_name', '?')}:{t.get('value', '?')} (uuid {t.get('uuid', '?')})"
 
         return format_entity_list(values, _fmt, noun="tag")
 

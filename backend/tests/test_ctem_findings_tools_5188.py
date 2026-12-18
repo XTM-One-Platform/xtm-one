@@ -51,7 +51,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _primary(_db: Any) -> Any:
         return SimpleNamespace(id=ORG)
 
-    async def _list(_db: Any, organization_id: Any, flt: Any, *, limit: int, cursor: Any) -> dict[str, Any]:
+    async def _list(
+        _db: Any, organization_id: Any, flt: Any, *, limit: int, cursor: Any, **_count: Any
+    ) -> dict[str, Any]:
         state.listed.append((organization_id, flt, limit, cursor))
         return {"findings": [{"id": "f1"}], "next_cursor": None, "total": 1}
 

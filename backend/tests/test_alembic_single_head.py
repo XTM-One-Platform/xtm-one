@@ -20,9 +20,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-VERSIONS_DIR = (
-    Path(__file__).resolve().parents[1] / "alembic" / "versions"
-)
+VERSIONS_DIR = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 
 def _extract_literal(node: ast.AST) -> object:
@@ -60,29 +58,20 @@ def _parse_revisions() -> dict[str, object]:
             target_name: str | None = None
             value_node: ast.AST | None = None
             if isinstance(stmt, ast.Assign):
-                if len(stmt.targets) == 1 and isinstance(
-                    stmt.targets[0], ast.Name
-                ):
+                if len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
                     target_name = stmt.targets[0].id
                     value_node = stmt.value
-            elif isinstance(stmt, ast.AnnAssign) and isinstance(
-                stmt.target, ast.Name
-            ):
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
                 target_name = stmt.target.id
                 value_node = stmt.value
             if target_name == "revision" and value_node is not None:
                 rev_value = _extract_literal(value_node)
-                assert isinstance(rev_value, str), (
-                    f"`revision` in {path.name} must be a string; got "
-                    f"{rev_value!r}"
-                )
+                assert isinstance(rev_value, str), f"`revision` in {path.name} must be a string; got {rev_value!r}"
                 revision = rev_value
             elif target_name == "down_revision" and value_node is not None:
                 down_revision = _extract_literal(value_node)
         assert revision is not None, f"missing revision in {path.name}"
-        assert down_revision != "<UNSET>", (
-            f"missing down_revision in {path.name}"
-        )
+        assert down_revision != "<UNSET>", f"missing down_revision in {path.name}"
         chain[revision] = down_revision
     return chain
 
@@ -100,11 +89,7 @@ def _build_children_map(
     """
     children: dict[object, list[str]] = {}
     for revision, down_revision in chain.items():
-        parents: tuple[object, ...] = (
-            tuple(down_revision)
-            if isinstance(down_revision, tuple)
-            else (down_revision,)
-        )
+        parents: tuple[object, ...] = tuple(down_revision) if isinstance(down_revision, tuple) else (down_revision,)
         for parent in parents:
             children.setdefault(parent, []).append(revision)
     return children

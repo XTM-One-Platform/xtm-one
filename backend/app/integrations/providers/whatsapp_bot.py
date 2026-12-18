@@ -83,9 +83,7 @@ def build_tools(
     """
     phone_number_id, access_token = parse_compound_token(token, 2)
     if not phone_number_id or not access_token:
-        logger.warning(
-            "whatsapp_bot token format invalid — expected phone_number_id||access_token"
-        )
+        logger.warning("whatsapp_bot token format invalid — expected phone_number_id||access_token")
         return []
     headers = {
         "Authorization": f"Bearer {access_token}",
@@ -95,9 +93,7 @@ def build_tools(
     # Publish channel whitelist — when set, restricts operations to these phone numbers.
     _publish_channels: list[dict] | None = _kwargs.get("publish_channels")
     _allowed_ids: set[str] | None = (
-        {ch["id"] for ch in _publish_channels if ch.get("id")}
-        if _publish_channels
-        else None
+        {ch["id"] for ch in _publish_channels if ch.get("id")} if _publish_channels else None
     )
     # Set when the agent/bot publish intersection is empty — writes that are
     # not keyed by a recipient (mark-read, react) must fail closed too.
@@ -169,11 +165,7 @@ def build_tools(
         }
         # Add body component parameters if provided
         if body_parameters:
-            params = [
-                {"type": "text", "text": p.strip()}
-                for p in body_parameters.split(",")
-                if p.strip()
-            ]
+            params = [{"type": "text", "text": p.strip()} for p in body_parameters.split(",") if p.strip()]
             if params:
                 template_obj["components"] = [
                     {"type": "body", "parameters": params},
@@ -211,9 +203,7 @@ def build_tools(
         """Send a file of the run (image, video, audio or document) to a WhatsApp number."""
         if not is_publish_allowed(to, _allowed_ids):
             return f"Access denied: recipient {to} is not in the publish contacts list for this channel bot."
-        piped = await read_pipe_file(
-            file_context, file_id, max_bytes=_MAX_MEDIA_BYTES, target="WhatsApp"
-        )
+        piped = await read_pipe_file(file_context, file_id, max_bytes=_MAX_MEDIA_BYTES, target="WhatsApp")
         if isinstance(piped, str):
             return ToolResult(tool_call_id="", content=piped, is_error=True)
         data, piped_name, mime = piped
@@ -353,9 +343,7 @@ def build_tools(
     executor.register("send_whatsapp_bot_media", send_whatsapp_bot_media)
     # A media id says nothing about the conversation it came from, so a bot
     # restricted to some recipients cannot bound the download: withheld.
-    media_download_allowed = (
-        _allowed_ids is None and not _kwargs.get("read_channels") and not _publish_blocked
-    )
+    media_download_allowed = _allowed_ids is None and not _kwargs.get("read_channels") and not _publish_blocked
     if media_download_allowed:
         executor.register("download_whatsapp_bot_media", download_whatsapp_bot_media)
     executor.register("mark_whatsapp_bot_read", mark_whatsapp_bot_read)

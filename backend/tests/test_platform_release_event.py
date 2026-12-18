@@ -104,18 +104,22 @@ def test_the_follow_up_is_a_filter_key_and_false_on_a_release():
 
 
 def test_an_own_scope_subscriber_hears_it_without_taking_part():
-    sub = pe.Subscription(
-        assignment_id=uuid.uuid4(), agent_id=uuid.uuid4(), events=(NAME,), filter={}, scope_all=False
-    )
+    sub = pe.Subscription(assignment_id=uuid.uuid4(), agent_id=uuid.uuid4(), events=(NAME,), filter={}, scope_all=False)
     assert pe.mismatch_reason(sub, NAME, _payload()) is None
-    assert pe.mismatch_reason(
-        pe.Subscription(
-            assignment_id=uuid.uuid4(), agent_id=uuid.uuid4(), events=(NAME,), filter={"version": "2.0.0"},
-            scope_all=False,
-        ),
-        NAME,
-        _payload(),
-    ) is not None
+    assert (
+        pe.mismatch_reason(
+            pe.Subscription(
+                assignment_id=uuid.uuid4(),
+                agent_id=uuid.uuid4(),
+                events=(NAME,),
+                filter={"version": "2.0.0"},
+                scope_all=False,
+            ),
+            NAME,
+            _payload(),
+        )
+        is not None
+    )
     assert platform_event_in_flow_scope(owner_id=uuid.uuid4(), agent_ids=set(), payload=_payload(), scope_all=False)
 
 

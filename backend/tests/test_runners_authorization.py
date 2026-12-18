@@ -59,18 +59,12 @@ def test_path_allowed_matches_on_component_boundary():
 
 def test_path_allowed_rejects_sibling_prefix():
     # The classic startswith bypass: /srv/audit-escape must NOT match /srv/audit.
-    assert not _path_allowed(
-        "/srv/audit-escape", ["/srv/audit"], case_insensitive=False
-    )
-    assert not _path_allowed(
-        "/srv/auditing", ["/srv/audit"], case_insensitive=False
-    )
+    assert not _path_allowed("/srv/audit-escape", ["/srv/audit"], case_insensitive=False)
+    assert not _path_allowed("/srv/auditing", ["/srv/audit"], case_insensitive=False)
 
 
 def test_path_allowed_rejects_traversal():
-    assert not _path_allowed(
-        "/srv/audit/../secret", ["/srv/audit"], case_insensitive=False
-    )
+    assert not _path_allowed("/srv/audit/../secret", ["/srv/audit"], case_insensitive=False)
     assert not _path_allowed("/srv/../etc/passwd", ["/srv"], case_insensitive=False)
 
 
@@ -86,9 +80,7 @@ def test_path_allowed_skips_empty_allow_entries():
 def test_path_allowed_case_sensitivity():
     # POSIX: case matters. Windows: it does not.
     assert not _path_allowed("/srv/AUDIT", ["/srv/audit"], case_insensitive=False)
-    assert _path_allowed(
-        "C:/Users/AUDIT", ["c:/users/audit"], case_insensitive=True
-    )
+    assert _path_allowed("C:/Users/AUDIT", ["c:/users/audit"], case_insensitive=True)
 
 
 def test_path_allowed_normalizes_backslashes():
@@ -103,17 +95,13 @@ def test_path_allowed_rejects_relative_target_against_absolute_root():
     # An absolute allow-list root must NOT authorize a relative target: the
     # runner resolves a relative path from its working directory, not from
     # /srv/audit, so "srv/audit/report.txt" would escape the boundary.
-    assert not _path_allowed(
-        "srv/audit/report.txt", ["/srv/audit"], case_insensitive=False
-    )
+    assert not _path_allowed("srv/audit/report.txt", ["/srv/audit"], case_insensitive=False)
 
 
 def test_path_allowed_rejects_absolute_target_against_relative_root():
     # The mirror case: a relative allow-list root must not authorize an
     # absolute target either (roots must agree on being absolute).
-    assert not _path_allowed(
-        "/srv/audit/report.txt", ["srv/audit"], case_insensitive=False
-    )
+    assert not _path_allowed("/srv/audit/report.txt", ["srv/audit"], case_insensitive=False)
 
 
 def test_path_allowed_matches_relative_target_against_relative_root():
@@ -244,14 +232,9 @@ def test_authorize_capability_required():
 def test_authorize_shell_allow_list_hard_scope_without_approval():
     # With require_approval OFF, the allow-list keeps its least-privilege
     # meaning: only listed commands run at all (the unattended MDM lockdown).
-    runner = _runner(
-        capabilities=["run_shell"], allowed_shell_commands=["git status"]
-    )
+    runner = _runner(capabilities=["run_shell"], allowed_shell_commands=["git status"])
     assert authorize_command(runner, "run_shell", {"command": "git status"}) is None
-    assert (
-        authorize_command(runner, "run_shell", {"command": "git status; rm -rf /"})
-        is not None
-    )
+    assert authorize_command(runner, "run_shell", {"command": "git status; rm -rf /"}) is not None
 
 
 def test_authorize_shell_allow_list_not_hard_scope_with_approval():
@@ -268,9 +251,7 @@ def test_authorize_shell_allow_list_not_hard_scope_with_approval():
 
 
 def test_authorize_shell_block_list_refused_outright():
-    runner = _runner(
-        capabilities=["run_shell"], blocked_shell_commands=["shutdown"]
-    )
+    runner = _runner(capabilities=["run_shell"], blocked_shell_commands=["shutdown"])
     refusal = authorize_command(runner, "run_shell", {"command": "shutdown /s"})
     assert refusal is not None and "blocked" in refusal
 
@@ -293,21 +274,13 @@ def test_authorize_block_list_catches_chained_smuggling():
         blocked_shell_commands=["shutdown"],
         require_approval=True,
     )
-    assert (
-        authorize_command(runner, "run_shell", {"command": "echo hi; shutdown /s"})
-        is not None
-    )
+    assert authorize_command(runner, "run_shell", {"command": "echo hi; shutdown /s"}) is not None
 
 
 def test_authorize_path_allow_list_enforced():
     runner = _runner(capabilities=["file_ops"], allowed_paths=["/srv/audit"])
-    assert (
-        authorize_command(runner, "read_file", {"path": "/srv/audit/x"}) is None
-    )
-    assert (
-        authorize_command(runner, "read_file", {"path": "/srv/audit-escape/x"})
-        is not None
-    )
+    assert authorize_command(runner, "read_file", {"path": "/srv/audit/x"}) is None
+    assert authorize_command(runner, "read_file", {"path": "/srv/audit-escape/x"}) is not None
 
 
 def test_authorize_host_facts_needs_no_capability():
@@ -352,20 +325,14 @@ def test_approval_skipped_for_allow_listed_command():
         allowed_shell_commands=["git status"],
         require_approval=True,
     )
-    assert not command_requires_approval(
-        runner, "run_shell", {"command": "git status --short"}
-    )
+    assert not command_requires_approval(runner, "run_shell", {"command": "git status --short"})
     assert command_requires_approval(runner, "run_shell", {"command": "npm test"})
 
 
 def test_approval_off_or_full_control_never_queues():
+    assert not command_requires_approval(_runner(capabilities=["run_shell"]), "run_shell", {"command": "ls"})
     assert not command_requires_approval(
-        _runner(capabilities=["run_shell"]), "run_shell", {"command": "ls"}
-    )
-    assert not command_requires_approval(
-        _runner(
-            permission_mode=PERMISSION_MODE_FULL_CONTROL, require_approval=True
-        ),
+        _runner(permission_mode=PERMISSION_MODE_FULL_CONTROL, require_approval=True),
         "run_shell",
         {"command": "ls"},
     )

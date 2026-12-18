@@ -162,9 +162,7 @@ SMOKE_CALLS = [
 async def test_consolidated_dispatch_smoke():
     executor, _ = _build()
     for idx, (name, args) in enumerate(SMOKE_CALLS):
-        result = await executor.execute_tool(
-            ToolCall(id=f"call-{idx}", name=name, arguments=args)
-        )
+        result = await executor.execute_tool(ToolCall(id=f"call-{idx}", name=name, arguments=args))
         assert not result.is_error, f"{name} raised: {result.content}"
         assert isinstance(result.content, str) and result.content, name
 
@@ -192,9 +190,7 @@ class _RecordingApi:
         self._data = {} if data is None else data
         self.calls: list[dict] = []
 
-    async def __call__(
-        self, base_url, headers, method, path, action, *, json=None, params=None, **kw
-    ):
+    async def __call__(self, base_url, headers, method, path, action, *, json=None, params=None, **kw):
         self.calls.append({"method": method, "path": path, "json": json})
         return _FakeResp(self._data), None
 
@@ -206,9 +202,7 @@ class _RecordingApi:
 
 
 async def _run(executor, name, arguments):
-    return await executor.execute_tool(
-        ToolCall(id=f"call-{name}", name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=f"call-{name}", name=name, arguments=arguments))
 
 
 async def test_user_update_omits_admin_when_not_provided(monkeypatch):
@@ -299,9 +293,7 @@ async def test_manage_player_orchestrator_cannot_update_delete_or_upsert(monkeyp
             # it would rewrite victim@corp.tld's profile and team memberships.
             ("upsert", {"email": "victim@corp.tld", "firstname": "X"}),
         ):
-            result = await _run(
-                executor, "manage_openaev_player", {"action": action, **extra}
-            )
+            result = await _run(executor, "manage_openaev_player", {"action": action, **extra})
             assert result.is_error, result.content
             assert "cannot" in result.content.lower()
             assert "GAP" in result.content
@@ -377,9 +369,7 @@ async def test_manage_player_allows_update_delete_outside_orchestrator_run(monke
     executor, _ = _build()
     fake = _RecordingApi({"user_id": "p1"})
     monkeypatch.setattr(teams, "_api", fake)
-    result = await _run(
-        executor, "manage_openaev_player", {"action": "delete", "player_id": "p1"}
-    )
+    result = await _run(executor, "manage_openaev_player", {"action": "delete", "player_id": "p1"})
     assert not result.is_error, result.content
     assert fake.calls, "delete must reach the API outside an orchestrator run"
     assert fake.calls[-1]["method"] == "delete"
@@ -664,12 +654,8 @@ async def test_team_upsert_message_uses_upserted(monkeypatch):
     from app.integrations.providers.openaev import teams
 
     executor, _ = _build()
-    monkeypatch.setattr(
-        teams, "_api", _RecordingApi({"team_id": "t1", "team_name": "Blue"})
-    )
-    result = await _run(
-        executor, "manage_openaev_team", {"action": "upsert", "name": "Blue"}
-    )
+    monkeypatch.setattr(teams, "_api", _RecordingApi({"team_id": "t1", "team_name": "Blue"}))
+    result = await _run(executor, "manage_openaev_team", {"action": "upsert", "name": "Blue"})
     assert not result.is_error, result.content
     assert "Upserted" in result.content
     assert "Upsertd" not in result.content
@@ -733,13 +719,9 @@ async def test_token_whitespace_is_stripped(monkeypatch):
 
         captured["token"] = token
         # build_tools hangs the tenant resolver on the headers object.
-        return RefreshableHeaders(
-            {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        )
+        return RefreshableHeaders({"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
 
-    monkeypatch.setattr(
-        "app.integrations.providers.openaev._headers", fake_headers
-    )
+    monkeypatch.setattr("app.integrations.providers.openaev._headers", fake_headers)
     build_tools("https://demo.openaev.io||  spaced-token  ", CallableToolExecutor())
     assert captured["token"] == "spaced-token"
 
@@ -753,20 +735,14 @@ async def test_security_platform_output_uses_security_platform_id_label(monkeypa
     monkeypatch.setattr(
         assets,
         "_api",
-        _RecordingApi(
-            {"content": [{"asset_id": "sp1", "asset_name": "Splunk", "security_platform_type": "SIEM"}]}
-        ),
+        _RecordingApi({"content": [{"asset_id": "sp1", "asset_name": "Splunk", "security_platform_type": "SIEM"}]}),
     )
-    listed = await _run(
-        executor, "manage_openaev_security_platform", {"action": "list"}
-    )
+    listed = await _run(executor, "manage_openaev_security_platform", {"action": "list"})
     assert not listed.is_error, listed.content
     assert "security_platform_id: sp1" in listed.content
     assert "(id: sp1)" not in listed.content
 
-    monkeypatch.setattr(
-        assets, "_api", _RecordingApi({"asset_id": "sp1", "asset_name": "Splunk"})
-    )
+    monkeypatch.setattr(assets, "_api", _RecordingApi({"asset_id": "sp1", "asset_name": "Splunk"}))
     created = await _run(
         executor,
         "manage_openaev_security_platform",
@@ -1428,16 +1404,10 @@ async def test_connector_instance_config_values_are_stringified(monkeypatch):
     )
     assert not result.is_error, result.content
     body = fake.last_json()
-    by_key = {
-        c["configuration_key"]: c["configuration_value"]
-        for c in body["connector_instance_configurations"]
-    }
+    by_key = {c["configuration_key"]: c["configuration_value"] for c in body["connector_instance_configurations"]}
     assert by_key == {"NULL_VAL": "", "INT_VAL": "7", "STR_VAL": "x"}
     # No value is ever None in the outgoing payload.
-    assert all(
-        isinstance(c["configuration_value"], str)
-        for c in body["connector_instance_configurations"]
-    )
+    assert all(isinstance(c["configuration_value"], str) for c in body["connector_instance_configurations"])
 
 
 async def test_connector_instance_deploy_requires_catalog_id():
@@ -1543,9 +1513,7 @@ async def test_connector_instance_logs_reports_an_empty_page(monkeypatch):
     from app.integrations.providers.openaev import platform
 
     executor, _ = _build()
-    monkeypatch.setattr(
-        platform, "_api", _RecordingApi({"content": [], "totalElements": 0})
-    )
+    monkeypatch.setattr(platform, "_api", _RecordingApi({"content": [], "totalElements": 0}))
     result = await _run(
         executor,
         "manage_openaev_connector_instance",
@@ -2092,9 +2060,7 @@ async def test_scenario_update_does_not_put_when_the_read_fails(monkeypatch):
 
     monkeypatch.setattr(core, "scoped_safe_request", fake_safe_request)
     executor, _ = _build()
-    result = await _run(
-        executor, "update_openaev_scenario", {"scenario_id": "s1", "name": "x"}
-    )
+    result = await _run(executor, "update_openaev_scenario", {"scenario_id": "s1", "name": "x"})
     assert calls == ["get"]
     assert result.content == "Error: OpenAEV fetch scenario failed (404)."
 
@@ -2203,9 +2169,7 @@ async def test_variable_update_of_an_unknown_variable_does_not_put(monkeypatch):
 
 async def test_reporting_create_requires_name_and_context_type():
     executor, _ = _build()
-    result = await _run(
-        executor, "manage_openaev_reporting", {"action": "create", "name": "Weekly"}
-    )
+    result = await _run(executor, "manage_openaev_reporting", {"action": "create", "name": "Weekly"})
     assert not result.is_error, result.content
     assert "context_type" in result.content
 
@@ -2320,14 +2284,10 @@ async def test_preview_tools_run_when_feature_flag_all_is_set(monkeypatch):
     from app.integrations.providers.openaev import preview
 
     executor, _ = _build()
-    _patch_capabilities(
-        monkeypatch, {"enabled_dev_features": ["*"], "default_tenant_id": "t1"}
-    )
+    _patch_capabilities(monkeypatch, {"enabled_dev_features": ["*"], "default_tenant_id": "t1"})
     fake = _RecordingApi([])
     monkeypatch.setattr(preview, "_api", fake)
-    result = await _run(
-        executor, "query_openaev_attack_path", {"action": "list_simulations"}
-    )
+    result = await _run(executor, "query_openaev_attack_path", {"action": "list_simulations"})
     assert not result.is_error, result.content
     assert "preview feature" not in result.content
     assert fake.calls[-1]["path"] == "/api/attack-path/simulations"
@@ -2348,9 +2308,7 @@ async def test_preview_tools_run_when_openaev_serialises_wildcard_by_name(monkey
     )
     fake = _RecordingApi([])
     monkeypatch.setattr(preview, "_api", fake)
-    result = await _run(
-        executor, "query_openaev_attack_path", {"action": "list_simulations"}
-    )
+    result = await _run(executor, "query_openaev_attack_path", {"action": "list_simulations"})
     assert not result.is_error, result.content
     assert "preview feature" not in result.content
     assert fake.calls[-1]["path"] == "/api/attack-path/simulations"
@@ -2408,9 +2366,7 @@ async def test_chaining_steps_and_conditions_hit_the_tenant_root_routes(monkeypa
     )
     calls: list[tuple] = []
 
-    async def fake_api(
-        base_url, headers, method, path, action, *, json=None, params=None, tenant_id=""
-    ):
+    async def fake_api(base_url, headers, method, path, action, *, json=None, params=None, tenant_id=""):
         calls.append((method, path, params, tenant_id))
         return _FakeResp([]), None
 
@@ -2446,9 +2402,7 @@ async def test_chaining_reports_a_missing_tenant_id(monkeypatch):
 def test_tenant_path_rewrites_only_api_paths():
     from app.integrations.providers.openaev._common import _tenant_path
 
-    assert _tenant_path("/api/threat_arsenals/a1", "t1") == (
-        "/api/tenants/t1/threat_arsenals/a1"
-    )
+    assert _tenant_path("/api/threat_arsenals/a1", "t1") == ("/api/tenants/t1/threat_arsenals/a1")
     # Already tenant-scoped, or no tenant: unchanged.
     assert _tenant_path("/api/tenants/t1/x", "t1") == "/api/tenants/t1/x"
     assert _tenant_path("/api/threat_arsenals/a1", "") == "/api/threat_arsenals/a1"
@@ -2458,21 +2412,15 @@ def test_filter_group_validation_rejects_silent_coercions():
     from app.integrations.providers.openaev._common import _validate_filter_group
 
     assert _validate_filter_group({"mode": "and", "filters": []}) == ""
-    assert _validate_filter_group(
-        {"mode": "and", "filters": [{"key": "asset_name", "operator": "contains"}]}
-    ) == ""
+    assert _validate_filter_group({"mode": "and", "filters": [{"key": "asset_name", "operator": "contains"}]}) == ""
     # An unknown operator would be coerced to `eq` server-side.
-    err = _validate_filter_group(
-        {"mode": "and", "filters": [{"key": "asset_name", "operator": "conatins"}]}
-    )
+    err = _validate_filter_group({"mode": "and", "filters": [{"key": "asset_name", "operator": "conatins"}]})
     assert "conatins" in err and "eq" in err
     # An unknown mode would be coerced to `and`.
     assert "and" in _validate_filter_group({"mode": "xor", "filters": []})
     # A missing key is rejected with guidance on where keys come from (no tool
     # name: the settings tool is not exposed over the MCP surface).
-    _missing_key_err = _validate_filter_group(
-        {"filters": [{"operator": "eq", "values": ["x"]}]}
-    )
+    _missing_key_err = _validate_filter_group({"filters": [{"operator": "eq", "values": ["x"]}]})
     assert "missing 'key'" in _missing_key_err
     assert "attribute names" in _missing_key_err
 
@@ -2500,7 +2448,7 @@ def test_expectation_tool_does_not_expose_collector_endpoints():
     # Match a quoted request path, so the docstring explaining WHY those routes
     # are excluded does not trip the check.
     assert '"/api/injects/expectations' not in body
-    assert "f\"/api/injects/expectations" not in body
+    assert 'f"/api/injects/expectations' not in body
     # The analyst read paths are present instead.
     assert "/results" in body
     assert "results-by-attack-patterns" in body
@@ -2756,9 +2704,7 @@ async def test_reporting_download_falls_back_to_url_without_persistence(monkeypa
     class _BytesApi:
         calls: list = []
 
-        async def __call__(
-            self, base_url, headers, method, path, action, *, json=None, params=None
-        ):
+        async def __call__(self, base_url, headers, method, path, action, *, json=None, params=None):
             self.calls.append(path)
             return _BytesResp(), None
 
@@ -2921,9 +2867,7 @@ async def test_threat_arsenal_create_sends_empty_association_lists(monkeypatch):
     executor, _ = _build()
     fake = _RecordingApi({"injector_contract_id": "a1", "action_name": "Recon sweep"})
     monkeypatch.setattr(threat_arsenal, "_api", fake)
-    result = await _run(
-        executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE)
-    )
+    result = await _run(executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE))
     assert not result.is_error, result.content
     body = fake.last_json()
     assert body.get("action_attack_patterns") == []
@@ -2946,9 +2890,7 @@ async def test_threat_arsenal_create_coerces_null_associations_from_config(monke
         "manage_openaev_threat_arsenal",
         {
             **_ARSENAL_CREATE_BASE,
-            "config": json.dumps(
-                {"action_attack_patterns": None, "action_tags": None}
-            ),
+            "config": json.dumps({"action_attack_patterns": None, "action_tags": None}),
         },
     )
     assert not result.is_error, result.content
@@ -2973,9 +2915,7 @@ class _SeqRecordingApi:
         self._routes = routes
         self.calls: list[dict] = []
 
-    async def __call__(
-        self, base_url, headers, method, path, action, *, json=None, params=None
-    ):
+    async def __call__(self, base_url, headers, method, path, action, *, json=None, params=None):
         self.calls.append({"method": method, "path": path, "json": json})
         for m, needle, data in self._routes:
             if method == m and needle in path:
@@ -3100,9 +3040,7 @@ async def test_threat_arsenal_update_normalizes_carried_output_parser_tags(monke
     )
     assert not result.is_error, result.content
     put = seq.call("put", "/threat_arsenals/a1")
-    element = put["json"]["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = put["json"]["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     assert element["contract_output_element_tags"] == ["t1", "t2"]
 
 
@@ -3147,9 +3085,7 @@ async def test_threat_arsenal_update_preserves_carried_output_parser_tag_ids(mon
     )
     assert not result.is_error, result.content
     put = seq.call("put", "/threat_arsenals/a1")
-    element = put["json"]["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = put["json"]["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     assert element["contract_output_element_tags"] == ["t1", "t2"]
 
 
@@ -3159,9 +3095,7 @@ async def test_threat_arsenal_update_rejects_action_with_no_name_or_domain(monke
     from app.integrations.providers.openaev import threat_arsenal
 
     executor, _ = _build()
-    seq = _SeqRecordingApi(
-        [("get", "/threat_arsenals/a1", {"action_id": "a1", "action_labels": {}})]
-    )
+    seq = _SeqRecordingApi([("get", "/threat_arsenals/a1", {"action_id": "a1", "action_labels": {}})])
     monkeypatch.setattr(threat_arsenal, "_api", seq)
     result = await _run(
         executor,
@@ -3277,9 +3211,7 @@ async def test_threat_arsenal_create_stamps_ai_generated_tag(monkeypatch):
         ]
     )
     monkeypatch.setattr(threat_arsenal, "_api", seq)
-    result = await _run(
-        executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE)
-    )
+    result = await _run(executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE))
     assert not result.is_error, result.content
     assert seq.call("post", "/api/tags/upsert") is not None
     create = seq.call("post", "/api/threat_arsenals")
@@ -3303,9 +3235,7 @@ async def test_threat_arsenal_create_survives_ai_tag_resolution_failure(monkeypa
 
     seq = _TagFailsApi([])
     monkeypatch.setattr(threat_arsenal, "_api", seq)
-    result = await _run(
-        executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE)
-    )
+    result = await _run(executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE))
     assert not result.is_error, result.content
     create = seq.call("post", "/api/threat_arsenals")
     assert create is not None
@@ -3427,9 +3357,7 @@ def test_fmt_injector_contract_flags_no_findings_on_empty_list():
 def test_is_payload_based_contract_detects_payload_shapes():
     from app.integrations.providers.openaev._common import _is_payload_based_contract
 
-    assert _is_payload_based_contract(
-        {"injector_contract_payload": {"payload_id": "p1"}}
-    )
+    assert _is_payload_based_contract({"injector_contract_payload": {"payload_id": "p1"}})
     assert _is_payload_based_contract({"injector_contract_payload_type": "Command"})
     assert _is_payload_based_contract({"action_payload": {"payload_id": "p2"}})
     assert not _is_payload_based_contract({"injector_contract_id": "native"})
@@ -3535,9 +3463,7 @@ def test_merge_fork_candidates_keeps_producing_then_payload_extras():
         },
     ]
     merged = _merge_fork_candidates(producing, unfiltered)
-    ids = [
-        item.get("injector_contract_id") or item.get("action_id") for item in merged
-    ]
+    ids = [item.get("injector_contract_id") or item.get("action_id") for item in merged]
     assert ids == ["prod-1", "prod-2", "fork-wifi", "fork-chrome"]
 
 
@@ -3578,9 +3504,7 @@ def test_normalize_output_parsers_rejects_finding_type_as_parser_type():
             {
                 "output_parser_mode": "STDOUT",
                 "output_parser_type": "credentials",
-                "output_parser_contract_output_elements": [
-                    {"contract_output_element_type": "credentials"}
-                ],
+                "output_parser_contract_output_elements": [{"contract_output_element_type": "credentials"}],
             }
         ]
     }
@@ -3672,9 +3596,7 @@ def test_normalize_output_parsers_derives_missing_element_key():
     }
     err = _normalize_output_parsers(body)
     assert err is None
-    element = body["action_output_parsers"][0][
-        "output_parser_contract_output_elements"
-    ][0]
+    element = body["action_output_parsers"][0]["output_parser_contract_output_elements"][0]
     # Derived (non-blank) so the finalize PUT satisfies @NotBlank, and the
     # finding flag is forced on so the copy actually produces the finding.
     assert element["contract_output_element_key"]
@@ -3742,9 +3664,7 @@ def test_normalize_output_parsers_accepts_complete_element_with_group():
 def test_fmt_arsenal_action_surfaces_producible_findings():
     from app.integrations.providers.openaev._common import _fmt_arsenal_action
 
-    out = _fmt_arsenal_action(
-        {"action_name": "CVE probe", "action_id": "a1", "action_providing": ["cve"]}
-    )
+    out = _fmt_arsenal_action({"action_name": "CVE probe", "action_id": "a1", "action_providing": ["cve"]})
     assert "Produces findings: cve" in out
 
 
@@ -3848,9 +3768,7 @@ async def test_attack_pattern_search_accepts_query_alias(monkeypatch):
 
     monkeypatch.setattr(core, "scoped_safe_request", fake_safe_request)
     executor, _ = _build()
-    result = await _run(
-        executor, "search_openaev_attack_patterns", {"query": "T1059"}
-    )
+    result = await _run(executor, "search_openaev_attack_patterns", {"query": "T1059"})
     assert not result.is_error, result.content
     assert captured["url"].endswith("/api/attack_patterns/search")
     assert captured["json"]["textSearch"] == "T1059"
@@ -3908,9 +3826,7 @@ async def test_search_findings_scopes_to_simulation(monkeypatch):
 
     captured: dict = {}
 
-    async def fake_api(
-        base_url, headers, method, path, action, *, json=None, params=None, **kw
-    ):
+    async def fake_api(base_url, headers, method, path, action, *, json=None, params=None, **kw):
         captured.update(path=path, json=json, params=params)
         return _FakeResp({"content": [], "totalElements": 0}), None
 
@@ -3986,9 +3902,7 @@ async def test_search_findings_unscoped_has_no_simulation_filter(monkeypatch):
 
     captured: dict = {}
 
-    async def fake_api(
-        base_url, headers, method, path, action, *, json=None, params=None, **kw
-    ):
+    async def fake_api(base_url, headers, method, path, action, *, json=None, params=None, **kw):
         captured.update(json=json)
         return _FakeResp({"content": [], "totalElements": 0}), None
 
@@ -4205,10 +4119,7 @@ def test_native_duplicate_error_rewrites_payload_based_message_any_status():
     # RBAC-three-meanings text must be suppressed either way.
     legacy = "Only threat arsenal items based on a payload can be duplicated"
     assert _native_duplicate_error(f"400: {legacy}") == _NATIVE_DUPLICATE_MSG
-    annotated_404 = (
-        f"404: {legacy} In OpenAEV a 404 can mean four different things: the "
-        "entity really does not exist"
-    )
+    annotated_404 = f"404: {legacy} In OpenAEV a 404 can mean four different things: the entity really does not exist"
     assert _native_duplicate_error(annotated_404) == _NATIVE_DUPLICATE_MSG
     assert "RBAC" not in (_native_duplicate_error(annotated_404) or "")
     assert "four different things" not in (_native_duplicate_error(annotated_404) or "")
@@ -4314,8 +4225,16 @@ class _ArsenalStoreApi:
         return "tag-" + name
 
     async def __call__(
-        self, base_url, headers, method, path, action, *,
-        json=None, params=None, tenant_id="",
+        self,
+        base_url,
+        headers,
+        method,
+        path,
+        action,
+        *,
+        json=None,
+        params=None,
+        tenant_id="",
     ):
         self.calls.append({"method": method, "path": path, "json": json})
         if method == "post" and path == "/api/tags/upsert":
@@ -4327,9 +4246,7 @@ class _ArsenalStoreApi:
             self._dup_seq += 1
             new_id = f"fork{self._dup_seq}"
             copy = {
-                k: (list(v) if isinstance(v, list)
-                    else dict(v) if isinstance(v, dict) else v)
-                for k, v in src.items()
+                k: (list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v) for k, v in src.items()
             }
             copy["injector_contract_id"] = new_id
             copy["action_id"] = new_id
@@ -4346,10 +4263,7 @@ class _ArsenalStoreApi:
                 if f.get("key") == "injector_contract_tags":
                     vals = f.get("values") or []
                     wanted = vals[0] if vals else None
-            matches = [
-                a for a in self.store.values()
-                if wanted and wanted in (a.get("action_tags") or [])
-            ]
+            matches = [a for a in self.store.values() if wanted and wanted in (a.get("action_tags") or [])]
             return _FakeResp({"content": matches}), None
         if method == "get":
             aid = path.rsplit("/", 1)[-1]
@@ -4362,15 +4276,9 @@ class _ArsenalStoreApi:
             # list is valid ("no expectations"). Without this, a fork test could
             # pass even when the finalize body omitted the field.
             if body.get("action_expectations") is None:
-                return None, (
-                    "HTTP 400: action_expectations is required for payload-based "
-                    "actions"
-                )
+                return None, ("HTTP 400: action_expectations is required for payload-based actions")
             if not body.get("action_execution_arch"):
-                return None, (
-                    "HTTP 400: action_execution_arch is required for payload-based "
-                    "actions"
-                )
+                return None, ("HTTP 400: action_execution_arch is required for payload-based actions")
             cur = self.store.setdefault(aid, {})
             cur.update(body)
             nm = body.get("action_name")
@@ -4383,9 +4291,7 @@ class _ArsenalStoreApi:
         return _FakeResp({}), None
 
     def count(self, method, needle):
-        return sum(
-            1 for c in self.calls if c["method"] == method and needle in c["path"]
-        )
+        return sum(1 for c in self.calls if c["method"] == method and needle in c["path"])
 
 
 async def test_fork_is_atomic_single_duplicate_renamed_tagged_and_verified(monkeypatch):
@@ -4782,11 +4688,7 @@ async def test_fork_finalize_sends_expectations_when_source_lacks_them(monkeypat
     # Exactly one copy minted, and the finalize PUT (the one carrying the parsers)
     # also carried action_expectations, so the in-place finalize succeeded.
     assert fake.count("post", "/duplicate") == 1
-    finalize_puts = [
-        c
-        for c in fake.calls
-        if c["method"] == "put" and "action_output_parsers" in (c["json"] or {})
-    ]
+    finalize_puts = [c for c in fake.calls if c["method"] == "put" and "action_output_parsers" in (c["json"] or {})]
     assert finalize_puts, "the fork must issue a finalize PUT carrying the parsers"
     assert finalize_puts[0]["json"]["action_expectations"] == []
     assert finalize_puts[0]["json"]["action_execution_arch"] == "ALL_ARCHITECTURES"
@@ -4826,15 +4728,29 @@ class _FinalizePutFailsApi(_ArsenalStoreApi):
     the copy stays dedup-discoverable for reuse."""
 
     async def __call__(
-        self, base_url, headers, method, path, action, *,
-        json=None, params=None, tenant_id="",
+        self,
+        base_url,
+        headers,
+        method,
+        path,
+        action,
+        *,
+        json=None,
+        params=None,
+        tenant_id="",
     ):
         if method == "put" and "action_output_parsers" in (json or {}):
             self.calls.append({"method": method, "path": path, "json": json})
             return None, "HTTP 400: residual finalize error"
         return await super().__call__(
-            base_url, headers, method, path, action,
-            json=json, params=params, tenant_id=tenant_id,
+            base_url,
+            headers,
+            method,
+            path,
+            action,
+            json=json,
+            params=params,
+            tenant_id=tenant_id,
         )
 
 
@@ -4885,12 +4801,26 @@ class _NeverProducesFindingsApi(_ArsenalStoreApi):
     """
 
     async def __call__(
-        self, base_url, headers, method, path, action, *,
-        json=None, params=None, tenant_id="",
+        self,
+        base_url,
+        headers,
+        method,
+        path,
+        action,
+        *,
+        json=None,
+        params=None,
+        tenant_id="",
     ):
         resp, err = await super().__call__(
-            base_url, headers, method, path, action,
-            json=json, params=params, tenant_id=tenant_id,
+            base_url,
+            headers,
+            method,
+            path,
+            action,
+            json=json,
+            params=params,
+            tenant_id=tenant_id,
         )
         if method == "put" and err is None:
             aid = path.rsplit("/", 1)[-1]
@@ -4934,19 +4864,39 @@ class _FinalizePutCommitsThenFailsApi(_ArsenalStoreApi):
     ambiguous case where the copy is valid despite the reported failure."""
 
     async def __call__(
-        self, base_url, headers, method, path, action, *,
-        json=None, params=None, tenant_id="",
+        self,
+        base_url,
+        headers,
+        method,
+        path,
+        action,
+        *,
+        json=None,
+        params=None,
+        tenant_id="",
     ):
         if method == "put" and "action_output_parsers" in (json or {}):
             # Let the store reflect the write (marker lands), then report failure.
             await super().__call__(
-                base_url, headers, method, path, action,
-                json=json, params=params, tenant_id=tenant_id,
+                base_url,
+                headers,
+                method,
+                path,
+                action,
+                json=json,
+                params=params,
+                tenant_id=tenant_id,
             )
             return None, "HTTP 504: gateway timeout after commit"
         return await super().__call__(
-            base_url, headers, method, path, action,
-            json=json, params=params, tenant_id=tenant_id,
+            base_url,
+            headers,
+            method,
+            path,
+            action,
+            json=json,
+            params=params,
+            tenant_id=tenant_id,
         )
 
 
@@ -4989,8 +4939,16 @@ class _MarkerUnresolvableFinalizeFailsApi(_ArsenalStoreApi):
     still succeeds; only the source-keyed fork marker cannot be resolved."""
 
     async def __call__(
-        self, base_url, headers, method, path, action, *,
-        json=None, params=None, tenant_id="",
+        self,
+        base_url,
+        headers,
+        method,
+        path,
+        action,
+        *,
+        json=None,
+        params=None,
+        tenant_id="",
     ):
         if method == "post" and path == "/api/tags/upsert":
             name = (json or {}).get("tag_name", "")
@@ -5001,8 +4959,14 @@ class _MarkerUnresolvableFinalizeFailsApi(_ArsenalStoreApi):
             self.calls.append({"method": method, "path": path, "json": json})
             return None, "HTTP 400: residual finalize error"
         return await super().__call__(
-            base_url, headers, method, path, action,
-            json=json, params=params, tenant_id=tenant_id,
+            base_url,
+            headers,
+            method,
+            path,
+            action,
+            json=json,
+            params=params,
+            tenant_id=tenant_id,
         )
 
 
@@ -5059,9 +5023,7 @@ async def test_arsenal_create_command_without_findings_refused_for_autonomous_au
     monkeypatch.setattr(threat_arsenal, "_api", fake)
     token = set_arsenal_findings_required(True)
     try:
-        result = await _run(
-            executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE)
-        )
+        result = await _run(executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE))
     finally:
         reset_arsenal_findings_required(token)
     assert not result.is_error, result.content
@@ -5203,9 +5165,7 @@ async def test_arsenal_create_command_without_findings_allowed_outside_autonomou
     executor, _ = _build()
     fake = _RecordingApi({"injector_contract_id": "a1", "action_name": "Recon sweep"})
     monkeypatch.setattr(threat_arsenal, "_api", fake)
-    result = await _run(
-        executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE)
-    )
+    result = await _run(executor, "manage_openaev_threat_arsenal", dict(_ARSENAL_CREATE_BASE))
     assert not result.is_error, result.content
     assert any(c["method"] == "post" and c["path"] == "/api/threat_arsenals" for c in fake.calls)
 
@@ -5223,8 +5183,16 @@ class _SearchErrApi:
         self.calls: list[dict] = []
 
     async def __call__(
-        self, base_url, headers, method, path, action, *,
-        json=None, params=None, tenant_id="",
+        self,
+        base_url,
+        headers,
+        method,
+        path,
+        action,
+        *,
+        json=None,
+        params=None,
+        tenant_id="",
     ):
         self.calls.append({"method": method, "path": path, "json": json})
         if len(self.calls) == 1:
@@ -5242,9 +5210,7 @@ async def test_arsenal_search_rejects_unindexed_filter_key_with_actionable_messa
     from app.integrations.providers.openaev import threat_arsenal
 
     executor, _ = _build()
-    fake = _SearchErrApi(
-        "OpenAEV error: ... base_id not handled by Queryable annotation ..."
-    )
+    fake = _SearchErrApi("OpenAEV error: ... base_id not handled by Queryable annotation ...")
     monkeypatch.setattr(threat_arsenal, "_api", fake)
     result = await _run(
         executor,
@@ -5254,9 +5220,7 @@ async def test_arsenal_search_rejects_unindexed_filter_key_with_actionable_messa
             "filter_group": json.dumps(
                 {
                     "mode": "and",
-                    "filters": [
-                        {"key": "base_id", "operator": "eq", "values": ["x"]}
-                    ],
+                    "filters": [{"key": "base_id", "operator": "eq", "values": ["x"]}],
                 }
             ),
         },
@@ -5655,16 +5619,23 @@ def test_placeholder_id_guard_rejects_fabricated_ids():
     from app.integrations.providers.openaev.preview import _placeholder_id_error
 
     hint = "read it from the run state"
-    for bad in ("", "placeholder", "PLACEHOLDER", "{{workflow_id}}", "<your id>",
-                "your-workflow-id", "example", "todo", "n/a"):
+    for bad in (
+        "",
+        "placeholder",
+        "PLACEHOLDER",
+        "{{workflow_id}}",
+        "<your id>",
+        "your-workflow-id",
+        "example",
+        "todo",
+        "n/a",
+    ):
         err = _placeholder_id_error("workflow_id", bad, hint)
         assert err, f"expected {bad!r} to be rejected"
         assert hint in err
 
     # A real-looking id passes the guard (returns None).
-    assert _placeholder_id_error(
-        "workflow_id", "7f3a9c12-1b2c-4d5e-9f00-abcdef012345", hint
-    ) is None
+    assert _placeholder_id_error("workflow_id", "7f3a9c12-1b2c-4d5e-9f00-abcdef012345", hint) is None
 
 
 # ── Scenario export: lab targets neutralised for publication ─────────────────
@@ -5712,9 +5683,7 @@ def _export_with(monkeypatch, data: bytes) -> list:
         from app.tools.base import ToolResult
 
         delivered.append(kwargs)
-        return ToolResult(
-            tool_call_id="", content="\n".join(["Downloaded", *kwargs.get("notes", ())])
-        )
+        return ToolResult(tool_call_id="", content="\n".join(["Downloaded", *kwargs.get("notes", ())]))
 
     monkeypatch.setattr(simulations, "_scope_path", fake_scope_path)
     monkeypatch.setattr(simulations, "fetch_file", fake_fetch)

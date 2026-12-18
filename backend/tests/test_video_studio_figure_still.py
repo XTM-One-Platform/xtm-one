@@ -50,11 +50,18 @@ def _secret(monkeypatch):
 
 
 def _scene(**fields):
-    raw = {"title": "Explainer", "freestyle": True, "scenes": [{"id": "fig", "type": "figure", "block_spec": FLOW}], **fields}
+    raw = {
+        "title": "Explainer",
+        "freestyle": True,
+        "scenes": [{"id": "fig", "type": "figure", "block_spec": FLOW}],
+        **fields,
+    }
     return parse_video_spec(validate_video_spec(raw))
 
 
-def _still(palette: dict | None = None, viewport=(1920, 1080), safe: dict | None = None, **scene) -> figures.FigurePreview:
+def _still(
+    palette: dict | None = None, viewport=(1920, 1080), safe: dict | None = None, **scene
+) -> figures.FigurePreview:
     parsed = _scene(scenes=[{"id": "fig", "type": "figure", "block_spec": FLOW, **scene}]).scenes[0]
     source = figures.source_from_spec(parsed)
     palette = palette or {"primary": "#00bbff"}
@@ -88,7 +95,10 @@ def test_a_figure_keeps_clear_of_its_scenes_subtitles_only():
     assert band("We collect, we enrich, we act.", enabled=False) == figures.NO_SAFE_AREA
     below = band("We collect, we enrich, we act.")
     # The caption pill's top at the bottom, the safe margin at the top.
-    assert below == {"top": 43.2, "bottom": caption_extent(1080, style="pill", position="bottom")} and below["bottom"] > 150
+    assert (
+        below == {"top": 43.2, "bottom": caption_extent(1080, style="pill", position="bottom")}
+        and below["bottom"] > 150
+    )
     above = band("We collect, we enrich, we act.", position="top", style="bar")
     assert above["bottom"] == 43.2 and above["top"] > below["bottom"], "a bar is taller than a pill"
 
@@ -140,7 +150,13 @@ def test_a_still_is_the_figure_built_in_whole_with_the_camera_on_all_of_it(monke
     assert max(planned["times"]) < planned["length"] and opened["shot"]["type"] == "jpeg"
 
 
-DESCRIBED = {"steps": [{"labels": ["Collect"], "settle": 0.6}, {"labels": ["Enrich"], "settle": 0.6}, {"labels": ["Act"], "settle": 0.6}]}
+DESCRIBED = {
+    "steps": [
+        {"labels": ["Collect"], "settle": 0.6},
+        {"labels": ["Enrich"], "settle": 0.6},
+        {"labels": ["Act"], "settle": 0.6},
+    ]
+}
 
 
 def _queue(monkeypatch) -> SimpleNamespace:
@@ -268,7 +284,9 @@ def test_the_worker_runs_the_stills_isolated_and_frees_them_however_it_ends(monk
     monkeypatch.setattr(figure_stills, "run_isolated", run_isolated)
     adapter = VideoFigureStillsAdapter()
     ctx = SimpleNamespace(db=SimpleNamespace(commit=commit))
-    execution = SimpleNamespace(id=uuid.uuid4(), payload={"user_id": str(READER.id), "stills": [{"digest": "d1"}, {"digest": "d2"}]})
+    execution = SimpleNamespace(
+        id=uuid.uuid4(), payload={"user_id": str(READER.id), "stills": [{"digest": "d1"}, {"digest": "d2"}]}
+    )
     assert adapter.concurrency_limit == 1
     assert asyncio.run(adapter.execute(ctx, execution)).kind == "completed" and released == ["d1", "d2"]
     # Past the render's memory ceiling: failed, never retried - the next preview asks again - and freed all the same.
@@ -340,7 +358,9 @@ def test_a_save_says_when_each_step_of_its_figures_comes_in(monkeypatch):
     assert len(lines) == 1
     line = lines[0]
     words = figures.paced_words(still.scene, timing)
-    times = figures.reveal_times([["Collect"], ["Enrich"], ["Act"]], length=12.0, mode="narration", words=words, settle=[0.6] * 3)
+    times = figures.reveal_times(
+        [["Collect"], ["Enrich"], ["Act"]], length=12.0, mode="narration", words=words, settle=[0.6] * 3
+    )
     assert line.startswith("Scene fig: its figure's 3 steps come in on its narration over 12.0 s")
     assert f'"Collect" {times[0]:.2f} s (said "collect")' in line
     # "Enrich" is never said, "Act" too short to be looked for alone: both spread after the step it names.
@@ -374,7 +394,9 @@ def test_a_save_plans_its_figures_stills_and_queues_them_once_committed(monkeypa
     monkeypatch.setattr(figures, "figure_previews", figure_previews)
     monkeypatch.setattr(figure_stills, "enqueue", enqueue)
     monkeypatch.setattr(figures, "reveal_lines", reveal_lines)
-    effective = validate_video_spec({"title": "Explainer", "freestyle": True, "scenes": [{"id": "fig", "type": "figure", "block_spec": FLOW}]})
+    effective = validate_video_spec(
+        {"title": "Explainer", "freestyle": True, "scenes": [{"id": "fig", "type": "figure", "block_spec": FLOW}]}
+    )
     planned = asyncio.run(projects.figure_stills_of(None, READER, effective, None))
     assert planned == [still]
     # The save's plan times each figure scene: its length, its narration's span.
@@ -426,8 +448,14 @@ def _stills(monkeypatch, *, drawn: bool, readable: bool) -> figures.FigurePrevie
 def test_the_preview_plays_a_drawn_still_where_the_figure_plays(monkeypatch):
     still = _stills(monkeypatch, drawn=True, readable=True)
     played, states, unsized = _states()
-    asyncio.run(preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=True))
-    assert played.urls["image/fig"].startswith("/api/v1/video-studio/figure-preview/") and states == {} and unsized == set()
+    asyncio.run(
+        preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=True)
+    )
+    assert (
+        played.urls["image/fig"].startswith("/api/v1/video-studio/figure-preview/")
+        and states == {}
+        and unsized == set()
+    )
     token = played.urls["image/fig"].rsplit("/", 1)[1]
     assert media.decode_figure_token(token) == (still.digest, READER.id)
     # What it plays whatever its token: a later preview's newer URL of the same still loads nothing again.
@@ -438,7 +466,9 @@ def test_the_preview_plays_a_drawn_still_where_the_figure_plays(monkeypatch):
 def test_the_preview_names_a_figure_whose_still_it_may_not_show(monkeypatch, drawn, readable):
     _stills(monkeypatch, drawn=drawn, readable=readable)
     played, states, unsized = _states()
-    asyncio.run(preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=False))
+    asyncio.run(
+        preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=False)
+    )
     assert played.urls == {} and states["fig"] == {"state": "figure", "block": "process_flow"} and unsized == {"fig"}
 
 
@@ -447,18 +477,24 @@ def test_a_managers_preview_hands_a_missing_still_to_the_worker_once(monkeypatch
     queue = _queue(monkeypatch)
     first, second = _states(), _states()
     for played, states, unsized in (first, second):
-        asyncio.run(preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=True))
+        asyncio.run(
+            preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=True)
+        )
     # Both previews say it is being drawn - the editor polls - and the worker is asked once, for who reads it.
     assert first[1]["fig"] == second[1]["fig"] == {"state": "figure", "block": "process_flow", "drawing": True}
     [(_adapter, payload)] = queue.executions
     assert [s["digest"] for s in payload["stills"]] == [still.digest] and payload["user_id"] == str(READER.id)
     # A reader's preview, or the saved video's, never asks - but polls a still already queued, by a save say.
     played, states, unsized = _states()
-    asyncio.run(preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=False))
+    asyncio.run(
+        preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=False)
+    )
     assert states["fig"].get("drawing") is True and len(queue.executions) == 1
     queue.claims.clear()
     played, states, unsized = _states()
-    asyncio.run(preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=False))
+    asyncio.run(
+        preview._figure_stills(None, _scene(), {}, READER, played=played, states=states, unsized=unsized, draw=False)
+    )
     assert "drawing" not in states["fig"] and len(queue.executions) == 1
 
 
@@ -523,16 +559,22 @@ def test_a_build_is_kept_under_its_still_and_how_the_scene_times_it():
     assert figures.build_digest(_still({"primary": "#ff8800"}), timing) != digest
     # A narration times the build only when the steps follow it.
     said = figures.FigureTiming(length=12.0, said_from=0.6, said_seconds=5.0)
-    assert figures.build_digest(_still(narration="We collect."), said) == figures.build_digest(_still(narration="We act."), said)
+    assert figures.build_digest(_still(narration="We collect."), said) == figures.build_digest(
+        _still(narration="We act."), said
+    )
     narrated = _still(reveal="narration", narration="We collect.")
-    assert figures.build_digest(narrated, said) != figures.build_digest(_still(reveal="narration", narration="We act."), said)
+    assert figures.build_digest(narrated, said) != figures.build_digest(
+        _still(reveal="narration", narration="We act."), said
+    )
     assert figures.build_object(digest) == f"{figures.BUILD_PREFIX}/{digest}.mp4"
 
 
 BUILD = {"duration": 6.0, "width": 960, "height": 540, "fps": 15, "frames": 90, "whole": 4.2}
 
 
-def _shown(monkeypatch, *, built: bool) -> tuple[figures.FigurePreview, preview._PreviewMedia, timeline.PlanMedia, timeline.TimelinePlan]:
+def _shown(
+    monkeypatch, *, built: bool
+) -> tuple[figures.FigurePreview, preview._PreviewMedia, timeline.PlanMedia, timeline.TimelinePlan]:
     still = _still()
     spec = _scene()
     played = preview._PreviewMedia(READER)
@@ -541,7 +583,9 @@ def _shown(monkeypatch, *, built: bool) -> tuple[figures.FigurePreview, preview.
     plan = timeline.plan(spec, media_, fps=30, theme={})
 
     async def read_build(digest):
-        return dict(BUILD) if built and digest == figures.build_digest(still, figures.figure_timing(plan, "fig")) else None
+        return (
+            dict(BUILD) if built and digest == figures.build_digest(still, figures.figure_timing(plan, "fig")) else None
+        )
 
     monkeypatch.setattr(figures, "read_build", read_build)
     return still, played, media_, plan
@@ -549,7 +593,9 @@ def _shown(monkeypatch, *, built: bool) -> tuple[figures.FigurePreview, preview.
 
 def test_the_preview_plays_a_drawn_build_where_the_figure_plays_its_still_the_poster(monkeypatch):
     still, played, media_, plan = _shown(monkeypatch, built=True)
-    whole, building = asyncio.run(preview._figure_builds(plan, {"fig": still}, READER, plan_media=media_, played=played, draw=True))
+    whole, building = asyncio.run(
+        preview._figure_builds(plan, {"fig": still}, READER, plan_media=media_, played=played, draw=True)
+    )
     assert whole == {"fig": 4.2} and building == set()
     assert played.urls["clip/fig"].startswith("/api/v1/video-studio/figure-build/")
     assert played.urls["poster/fig"] == played.urls["image/fig"] and played.ids["poster/fig"] == still.digest
@@ -558,7 +604,11 @@ def test_the_preview_plays_a_drawn_build_where_the_figure_plays_its_still_the_po
     # Planned again with it, the figure plays its build as the render plays a drawn figure: the same scene.
     again = timeline.plan(_scene(), media_, fps=30, theme={})
     scene = again.document["scenes"][0]
-    assert (scene["type"], scene["src"], scene["src_frames"]) == ("clip", "clip/fig", 90) and again.duration == plan.duration
+    assert (scene["type"], scene["src"], scene["src_frames"]) == (
+        "clip",
+        "clip/fig",
+        90,
+    ) and again.duration == plan.duration
 
 
 def test_a_managers_preview_draws_a_missing_build_in_the_background_and_a_readers_never(monkeypatch):
@@ -569,12 +619,16 @@ def test_a_managers_preview_draws_a_missing_build_in_the_background_and_a_reader
         asked.append(([(b[0].scene_id, b[2]) for b in builds], user))
 
     monkeypatch.setattr(figures, "prepare_builds", prepare_builds)
-    whole, building = asyncio.run(preview._figure_builds(plan, {"fig": still}, READER, plan_media=media_, played=played, draw=True))
+    whole, building = asyncio.run(
+        preview._figure_builds(plan, {"fig": still}, READER, plan_media=media_, played=played, draw=True)
+    )
     digest = figures.build_digest(still, figures.figure_timing(plan, "fig"))
     assert whole == {} and building == {"fig"} and asked == [([("fig", digest)], READER)]
     # The stage keeps the still meanwhile: no clip, no poster.
     assert "clip/fig" not in played.urls and media_.clips == {}
-    whole, building = asyncio.run(preview._figure_builds(plan, {"fig": still}, READER, plan_media=media_, played=played, draw=False))
+    whole, building = asyncio.run(
+        preview._figure_builds(plan, {"fig": still}, READER, plan_media=media_, played=played, draw=False)
+    )
     assert (whole, building) == ({}, set()) and len(asked) == 1
 
 
@@ -635,7 +689,14 @@ def test_a_build_is_drawn_as_the_render_draws_its_figure_lighter_and_kept_with_i
     assert [t for t, _ in encoded["frames"]] == figures.frame_times([[0.0, 6.0]], 6.0, figures.BUILD_FPS)
     # The video first, then its meta: a build that says it is drawn has its video.
     assert [u[0] for u in uploads] == [figures.build_object(digest), figures.build_meta_object(digest)]
-    assert json.loads(uploads[1][1]) == {"duration": 6.0, "width": 960, "height": 540, "fps": 15, "frames": 90, "whole": 4.2}
+    assert json.loads(uploads[1][1]) == {
+        "duration": 6.0,
+        "width": 960,
+        "height": 540,
+        "fps": 15,
+        "frames": 90,
+        "whole": 4.2,
+    }
 
 
 def test_a_build_is_served_by_its_token_by_ranges(monkeypatch):
@@ -657,7 +718,9 @@ def test_a_build_is_served_by_its_token_by_ranges(monkeypatch):
         yield _Db()
 
     async def stat(object_name):
-        return {"size": len(video), "content_type": "video/mp4"} if object_name == figures.build_object(digest) else None
+        return (
+            {"size": len(video), "content_type": "video/mp4"} if object_name == figures.build_object(digest) else None
+        )
 
     async def read_range(object_name, offset, length):
         assert object_name == figures.build_object(digest)

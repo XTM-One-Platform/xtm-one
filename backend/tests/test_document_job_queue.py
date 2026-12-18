@@ -65,9 +65,7 @@ async def test_enqueue_document_processing_uses_retry_and_timeout_settings(monke
     monkeypatch.setattr(worker_module, "queue", fake_queue)
     monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_timeout", 1800)
     monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retries", 3)
-    monkeypatch.setattr(
-        kb_helpers.app_settings, "worker_document_job_retry_delay_seconds", 10.0
-    )
+    monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retry_delay_seconds", 10.0)
     monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retry_backoff", True)
 
     await kb_helpers.enqueue_document_processing(
@@ -89,9 +87,7 @@ async def test_enqueue_document_processing_uses_retry_and_timeout_settings(monke
 
 
 @pytest.mark.asyncio
-async def test_enqueue_document_processing_treats_dedup_as_success(
-    monkeypatch, caplog
-):
+async def test_enqueue_document_processing_treats_dedup_as_success(monkeypatch, caplog):
     """SAQ returns ``None`` from ``enqueue`` when a job with the same key
     is already queued / active / scheduled for retry.
 
@@ -120,10 +116,7 @@ async def test_enqueue_document_processing_treats_dedup_as_success(
         "job — that is success, not failure (returning False would make "
         "the sweepers log spurious re-enqueue failures every tick)"
     )
-    assert any(
-        "already has a queued/active embedding job" in r.getMessage()
-        for r in caplog.records
-    )
+    assert any("already has a queued/active embedding job" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio
@@ -169,9 +162,7 @@ async def test_the_workset_pass_enqueue_is_bounded_like_the_embedding_one(monkey
     monkeypatch.setattr(worker_module, "queue", _HangingQueue())
     monkeypatch.setattr(kb_helpers, "_ENQUEUE_TIMEOUT_SECONDS", 0.05)
 
-    scheduled = await workset_processing._schedule_pass(
-        uuid.uuid4(), key="workset-auto-pass-test", delay=0
-    )
+    scheduled = await workset_processing._schedule_pass(uuid.uuid4(), key="workset-auto-pass-test", delay=0)
 
     assert scheduled is False
 
@@ -192,16 +183,12 @@ async def test_the_clustering_enqueue_is_bounded_like_the_embedding_one(monkeypa
     monkeypatch.setattr(worker_module, "queue", _HangingQueue())
     monkeypatch.setattr(kb_helpers, "_ENQUEUE_TIMEOUT_SECONDS", 0.05)
 
-    queued = await asyncio.wait_for(
-        workset_clustering.enqueue_clustering(uuid.uuid4()), 5
-    )
+    queued = await asyncio.wait_for(workset_clustering.enqueue_clustering(uuid.uuid4()), 5)
     assert queued is False
 
 
 @pytest.mark.asyncio
-async def test_warn_if_no_active_workers_fires_when_queue_has_no_workers(
-    monkeypatch, caplog
-):
+async def test_warn_if_no_active_workers_fires_when_queue_has_no_workers(monkeypatch, caplog):
     """No registered SAQ worker + work being enqueued = loud ERROR.
 
     This is the observability fix for the silent-stall failure mode: a
@@ -222,15 +209,11 @@ async def test_warn_if_no_active_workers_fires_when_queue_has_no_workers(
     fired = await kb_helpers.warn_if_no_active_workers()
 
     assert fired is True
-    assert any(
-        "NO active SAQ worker" in r.getMessage() for r in caplog.records
-    )
+    assert any("NO active SAQ worker" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio
-async def test_warn_if_no_active_workers_quiet_when_worker_alive(
-    monkeypatch, caplog
-):
+async def test_warn_if_no_active_workers_quiet_when_worker_alive(monkeypatch, caplog):
     import logging
 
     class _HealthyQueue:
@@ -279,12 +262,8 @@ async def test_process_document_job_limits_document_concurrency(monkeypatch):
     monkeypatch.setattr(worker_module.app_settings, "worker_document_job_timeout", 600)
 
     await asyncio.gather(
-        worker_module.process_document_job(
-            {}, document_id="0414d0ca-5a20-45a4-b7e4-e0b69837db56"
-        ),
-        worker_module.process_document_job(
-            {}, document_id="5dc6139f-aa86-49a7-a8f0-a745f697236e"
-        ),
+        worker_module.process_document_job({}, document_id="0414d0ca-5a20-45a4-b7e4-e0b69837db56"),
+        worker_module.process_document_job({}, document_id="5dc6139f-aa86-49a7-a8f0-a745f697236e"),
     )
 
     assert max_active_jobs == 1
@@ -321,11 +300,7 @@ async def test_process_document_job_releases_semaphore_on_exception(monkeypatch)
         "can run; otherwise a single transient failure permanently leaks a slot."
     )
 
-    leaked = {
-        t
-        for t in asyncio.all_tasks()
-        if t is not asyncio.current_task() and not t.done()
-    } - pending_before
+    leaked = {t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()} - pending_before
     assert not leaked, f"Slow-warning task leaked after exception: {leaked!r}"
 
     await worker_module.process_document_job({}, document_id="ok")
@@ -351,9 +326,7 @@ async def test_process_document_job_releases_semaphore_on_cancellation(monkeypat
     monkeypatch.setattr(worker_module.app_settings, "worker_document_slow_warning_seconds", 1)
     monkeypatch.setattr(worker_module.app_settings, "worker_document_job_timeout", 600)
 
-    job_task = asyncio.create_task(
-        worker_module.process_document_job({}, document_id="cancel-me")
-    )
+    job_task = asyncio.create_task(worker_module.process_document_job({}, document_id="cancel-me"))
     await asyncio.sleep(0.01)
     job_task.cancel()
     # ``asyncio.wait`` rather than bare ``await job_task`` keeps the
@@ -428,9 +401,7 @@ async def test_ensure_document_processing_semaphore_is_idempotent(monkeypatch):
     construction at import time gets caught.
     """
     monkeypatch.setattr(worker_module, "_document_processing_semaphore", None)
-    monkeypatch.setattr(
-        worker_module.app_settings, "worker_document_processing_concurrency", 3
-    )
+    monkeypatch.setattr(worker_module.app_settings, "worker_document_processing_concurrency", 3)
 
     sem1 = worker_module._ensure_document_processing_semaphore()
     sem2 = worker_module._ensure_document_processing_semaphore()
@@ -447,9 +418,7 @@ async def test_ensure_document_processing_semaphore_clamps_concurrency(monkeypat
     zero-permit semaphore that would deadlock every document job.
     """
     monkeypatch.setattr(worker_module, "_document_processing_semaphore", None)
-    monkeypatch.setattr(
-        worker_module.app_settings, "worker_document_processing_concurrency", 0
-    )
+    monkeypatch.setattr(worker_module.app_settings, "worker_document_processing_concurrency", 0)
 
     sem = worker_module._ensure_document_processing_semaphore()
     async with sem:
@@ -458,9 +427,7 @@ async def test_ensure_document_processing_semaphore_clamps_concurrency(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_process_document_job_logs_unexpected_warn_task_exception(
-    monkeypatch, caplog
-):
+async def test_process_document_job_logs_unexpected_warn_task_exception(monkeypatch, caplog):
     """Regression: drain of the slow-warning task must surface
     NON-CancelledError exceptions rather than silently swallowing
     them.
@@ -492,9 +459,7 @@ async def test_process_document_job_logs_unexpected_warn_task_exception(
             # logger handler crash) firing during shutdown.  This
             # exception is NOT a CancelledError, so the drain
             # branch must surface it instead of suppressing.
-            raise RuntimeError(
-                "simulated logger handler crash inside slow-warning task"
-            ) from None
+            raise RuntimeError("simulated logger handler crash inside slow-warning task") from None
 
     created_tasks: list[asyncio.Task] = []
 
@@ -528,10 +493,7 @@ async def test_process_document_job_logs_unexpected_warn_task_exception(
     await worker_module.process_document_job({}, document_id="explode-warn")
 
     failure_records = [
-        r
-        for r in caplog.records
-        if "Slow-warning task" in r.getMessage()
-        and "failed unexpectedly" in r.getMessage()
+        r for r in caplog.records if "Slow-warning task" in r.getMessage() and "failed unexpectedly" in r.getMessage()
     ]
     assert failure_records, (
         "An unexpected exception inside _warn_if_slow must be logged "
@@ -540,8 +502,7 @@ async def test_process_document_job_logs_unexpected_warn_task_exception(
         f"Observed records: {[r.getMessage() for r in caplog.records]}"
     )
     assert sem.locked() is False, (
-        "Semaphore must still be released even when the warn-task "
-        "drain encounters an unexpected exception."
+        "Semaphore must still be released even when the warn-task drain encounters an unexpected exception."
     )
 
 
@@ -701,9 +662,7 @@ async def test_cancel_document_processing_jobs_short_circuits_on_empty_input(
 
 
 @pytest.mark.asyncio
-async def test_enqueue_documents_does_not_repeat_precheck_when_batch_precheck_fails(
-    monkeypatch, caplog
-):
+async def test_enqueue_documents_does_not_repeat_precheck_when_batch_precheck_fails(monkeypatch, caplog):
     """Regression: when the batch-level embedding pre-check inside
     ``enqueue_documents`` returns ``(None, reason)`` (pre-check itself
     failed unexpectedly), the per-doc loop MUST NOT pass ``None``
@@ -730,12 +689,8 @@ async def test_enqueue_documents_does_not_repeat_precheck_when_batch_precheck_fa
     monkeypatch.setattr(worker_module, "queue", fake_queue)
     monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_timeout", 1)
     monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retries", 0)
-    monkeypatch.setattr(
-        kb_helpers.app_settings, "worker_document_job_retry_delay_seconds", 0.0
-    )
-    monkeypatch.setattr(
-        kb_helpers.app_settings, "worker_document_job_retry_backoff", False
-    )
+    monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retry_delay_seconds", 0.0)
+    monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retry_backoff", False)
 
     # Batch pre-check returns (None, reason) on the FIRST (batch) call.
     # Per-document re-checks would also call the same helper if they
@@ -768,18 +723,13 @@ async def test_enqueue_documents_does_not_repeat_precheck_when_batch_precheck_fa
     # All three documents still get enqueued (proceed best-effort).
     assert len(fake_queue.jobs) == 3
 
-    batch_warnings = [
-        r for r in caplog.records if "batch pre-check failed" in r.getMessage()
-    ]
+    batch_warnings = [r for r in caplog.records if "batch pre-check failed" in r.getMessage()]
     per_doc_warnings = [
         r
         for r in caplog.records
-        if "pre-check failed for" in r.getMessage()
-        and "batch pre-check" not in r.getMessage()
+        if "pre-check failed for" in r.getMessage() and "batch pre-check" not in r.getMessage()
     ]
-    assert len(batch_warnings) == 1, (
-        f"Expected exactly one BATCH-level WARNING; got {len(batch_warnings)}."
-    )
+    assert len(batch_warnings) == 1, f"Expected exactly one BATCH-level WARNING; got {len(batch_warnings)}."
     assert len(per_doc_warnings) == 0, (
         "Per-document pre-check WARNINGs must NOT fire when the batch "
         f"pre-check already covered the same condition; got: "
@@ -788,9 +738,7 @@ async def test_enqueue_documents_does_not_repeat_precheck_when_batch_precheck_fa
 
 
 @pytest.mark.asyncio
-async def test_enqueue_document_processing_honours_false_pre_check_from_caller(
-    monkeypatch, caplog
-):
+async def test_enqueue_document_processing_honours_false_pre_check_from_caller(monkeypatch, caplog):
     """Defence-in-depth: when a caller already ran the pre-check and
     passes ``embedding_ready=False`` (caller-resolved "not configured"),
     ``enqueue_document_processing`` MUST honour the verdict and skip
@@ -815,12 +763,8 @@ async def test_enqueue_document_processing_honours_false_pre_check_from_caller(
     monkeypatch.setattr(worker_module, "queue", fake_queue)
     monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_timeout", 1)
     monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retries", 0)
-    monkeypatch.setattr(
-        kb_helpers.app_settings, "worker_document_job_retry_delay_seconds", 0.0
-    )
-    monkeypatch.setattr(
-        kb_helpers.app_settings, "worker_document_job_retry_backoff", False
-    )
+    monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retry_delay_seconds", 0.0)
+    monkeypatch.setattr(kb_helpers.app_settings, "worker_document_job_retry_backoff", False)
 
     caplog.set_level(logging.INFO, logger=kb_helpers.logger.name)
     result = await kb_helpers.enqueue_document_processing(
@@ -832,15 +776,8 @@ async def test_enqueue_document_processing_honours_false_pre_check_from_caller(
         "embedding_ready=False from the caller MUST skip the enqueue "
         "and return False, not silently fall through to queue.enqueue."
     )
-    assert len(fake_queue.jobs) == 0, (
-        "No SAQ job should have been enqueued; got "
-        f"{[j.kwargs for j in fake_queue.jobs]}"
-    )
-    skip_records = [
-        r
-        for r in caplog.records
-        if "caller-provided pre-check result: not configured" in r.getMessage()
-    ]
+    assert len(fake_queue.jobs) == 0, f"No SAQ job should have been enqueued; got {[j.kwargs for j in fake_queue.jobs]}"
+    skip_records = [r for r in caplog.records if "caller-provided pre-check result: not configured" in r.getMessage()]
     assert skip_records, (
         "The skip path must log an INFO line so operators can correlate "
         "missing enqueues with the caller-provided pre-check verdict. "
@@ -870,10 +807,7 @@ async def test_cancel_document_processing_jobs_swallows_queue_errors(monkeypatch
     cancelled = await kb_helpers.cancel_document_processing_jobs(["doc-1"])
 
     assert cancelled == 0
-    assert any(
-        "Failed to cancel queued document jobs" in r.getMessage()
-        for r in caplog.records
-    )
+    assert any("Failed to cancel queued document jobs" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio

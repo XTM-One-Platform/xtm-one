@@ -350,7 +350,9 @@ def provider_policy(config: VaultProviderConfig) -> Policy:
     writers = (config.get("WRITERS") or WRITERS_ADMINS).lower()
     if writers not in WRITERS_VALUES:
         raise VaultConfigError(f"{config.variable('WRITERS')} is one of {', '.join(WRITERS_VALUES)}")
-    return VaultPolicy(writers=writers, paths=parse_path_prefixes(config.get("PATHS").split(","), config.variable("PATHS")))
+    return VaultPolicy(
+        writers=writers, paths=parse_path_prefixes(config.get("PATHS").split(","), config.variable("PATHS"))
+    )
 
 
 @dataclass(frozen=True)
@@ -412,7 +414,9 @@ def database_config(
         raise VaultConfigError("name is a lowercase letter then up to 31 lowercase letters, digits or _")
     if type not in DATABASE_SETTINGS:
         raise VaultConfigError(f"type is one of {', '.join(PROVIDER_TYPES)}")
-    if cache_seconds is not None and (not isinstance(cache_seconds, int) or isinstance(cache_seconds, bool) or not 0 <= cache_seconds <= 86400):
+    if cache_seconds is not None and (
+        not isinstance(cache_seconds, int) or isinstance(cache_seconds, bool) or not 0 <= cache_seconds <= 86400
+    ):
         raise VaultConfigError("cache_seconds is a whole number of seconds between 0 and 86400")
 
     def _keep(values: Mapping[str, Any] | None, allowed: frozenset[str]) -> MappingProxyType[str, str]:

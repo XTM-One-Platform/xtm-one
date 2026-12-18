@@ -45,8 +45,7 @@ from ._common import (
 _MAX_BATCH_IPS = 100
 
 _PREMIUM_HINT = (
-    " This endpoint requires a premium CrowdSec CTI plan (community keys get "
-    "403) - see crowdsec.net/pricing."
+    " This endpoint requires a premium CrowdSec CTI plan (community keys get 403) - see crowdsec.net/pricing."
 )
 
 
@@ -89,17 +88,14 @@ def register(
             data = resp.json() or {}
         return format_cti_ip(data)
 
-    async def search_crowdsec_ips(
-        query: str, since: str = "7d", page: int = 1, limit: int = 10
-    ) -> str:
+    async def search_crowdsec_ips(query: str, since: str = "7d", page: int = 1, limit: int = 10) -> str:
         """Hunt the CrowdSec smoke database with a Lucene query."""
         if cti_headers is None:
             return MISSING_CTI_KEY_MSG
         query = str(query or "").strip()
         if not query:
             return (
-                "Error: a Lucene query is required (e.g. "
-                "'behaviors.label:\"SSH Bruteforce\" AND location.country:US')."
+                "Error: a Lucene query is required (e.g. 'behaviors.label:\"SSH Bruteforce\" AND location.country:US')."
             )
         since = str(since or "7d").strip()
         duration_err = validate_cti_duration(since)
@@ -132,15 +128,10 @@ def register(
             items,
             format_cti_ip_brief,
             noun="matching IP",
-            empty_msg=(
-                f"No IPs matched the query '{query}' within the last {since}."
-            ),
+            empty_msg=(f"No IPs matched the query '{query}' within the last {since}."),
         )
         if items:
-            out += (
-                "\nUse lookup_crowdsec_ip on any of these IPs for the full "
-                "report."
-            )
+            out += "\nUse lookup_crowdsec_ip on any of these IPs for the full report."
         return out + next_page_hint(data, page)
 
     async def lookup_crowdsec_ips(ips: list[str]) -> str:
@@ -153,10 +144,7 @@ def register(
         if not cleaned:
             return "Error: provide at least one valid IP address in 'ips'."
         if len(cleaned) > _MAX_BATCH_IPS:
-            return (
-                f"Error: too many IPs ({len(cleaned)}). Submit at most "
-                f"{_MAX_BATCH_IPS} per call."
-            )
+            return f"Error: too many IPs ({len(cleaned)}). Submit at most {_MAX_BATCH_IPS} per call."
         async with client(timeout=60) as http:
             resp, err = await safe_request(
                 http,
@@ -194,9 +182,7 @@ def register(
             out += f"\nSkipped {len(invalid)} invalid IP(s): {shown}{extra}"
         return out
 
-    async def get_crowdsec_fire_ips(
-        since: str = "", page: int = 1, limit: int = 50
-    ) -> str:
+    async def get_crowdsec_fire_ips(since: str = "", page: int = 1, limit: int = 50) -> str:
         """Pull the CrowdSec community blocklist (fire) - premium."""
         if cti_headers is None:
             return MISSING_CTI_KEY_MSG
@@ -223,10 +209,7 @@ def register(
                 expected_statuses={403},
             )
             if resp is not None and resp.status_code == 403:
-                return (
-                    "Error: CrowdSec rejected the community blocklist pull "
-                    "(403)." + _PREMIUM_HINT
-                )
+                return "Error: CrowdSec rejected the community blocklist pull (403)." + _PREMIUM_HINT
             if err:
                 return err
             data = resp.json() or {}
@@ -235,11 +218,7 @@ def register(
             items,
             format_cti_ip_brief,
             noun="community blocklist IP",
-            empty_msg=(
-                "No community blocklist entries"
-                + (f" updated in the last {since}" if since else "")
-                + "."
-            ),
+            empty_msg=("No community blocklist entries" + (f" updated in the last {since}" if since else "") + "."),
         )
         if items:
             out += (
@@ -310,8 +289,8 @@ def register(
             name="search_crowdsec_ips",
             description=(
                 "Hunt the CrowdSec smoke database with a Lucene query over the "
-                "CTI taxonomy. Useful fields: behaviors.label (e.g. \"SSH "
-                "Bruteforce\", \"HTTP Scan\"), attack_details.name (scenario, "
+                'CTI taxonomy. Useful fields: behaviors.label (e.g. "SSH '
+                'Bruteforce", "HTTP Scan"), attack_details.name (scenario, '
                 "e.g. crowdsecurity/ssh-slow-bf), classifications.classifications"
                 ".name, cves (e.g. CVE-2024-3400), reputation, confidence, "
                 "background_noise, as_name, as_num, location.country, "
@@ -346,10 +325,7 @@ def register(
                     "limit": {
                         "type": "integer",
                         "default": 10,
-                        "description": (
-                            "Results per page (max 10 on community keys, up to "
-                            "100 on premium plans)"
-                        ),
+                        "description": ("Results per page (max 10 on community keys, up to 100 on premium plans)"),
                     },
                 },
                 "required": ["query"],

@@ -99,7 +99,9 @@ class _ChainDB(_EmptyDB):
             self._rows.append(row)
 
 
-async def _run_chain(top, agents: list, plan: dict[str, list[tuple[str, str]]], answers: dict[str, str], **run_kwargs) -> dict:
+async def _run_chain(
+    top, agents: list, plan: dict[str, list[tuple[str, str]]], answers: dict[str, str], **run_kwargs
+) -> dict:
     """Run *top*'s turn; each agent consults as *plan* says, then answers ``answers[name]``.
 
     Returns, per agent, the system prompt and tools its loop was given, the
@@ -144,9 +146,14 @@ async def _run_chain(top, agents: list, plan: dict[str, list[tuple[str, str]]], 
         patch("app.services.quota.check_agentic_quota", new=AsyncMock()),
         patch("app.services.quota.increment_agentic_usage", new=AsyncMock()),
         patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
-        patch("app.services.langfuse_tracing.trace_llm_call", new=AsyncMock(side_effect=lambda *a, **k: _caller_trace())),
+        patch(
+            "app.services.langfuse_tracing.trace_llm_call", new=AsyncMock(side_effect=lambda *a, **k: _caller_trace())
+        ),
         patch("app.services.langfuse_tracing.end_trace", new=MagicMock()),
-        patch("app.llm.router.get_llm_for_user", new=AsyncMock(return_value=(SimpleNamespace(provider_name="fake"), "fake-model"))),
+        patch(
+            "app.llm.router.get_llm_for_user",
+            new=AsyncMock(return_value=(SimpleNamespace(provider_name="fake"), "fake-model")),
+        ),
         patch("app.core.database.async_session", new=lambda: _ChainDB(agents, rows)),
         patch("app.services.prompt_guards.guard_chat_message", new=AsyncMock(return_value=None)),
         patch("app.services.prompt_guards.guard_model_output", new=AsyncMock(side_effect=lambda text, **_k: text)),

@@ -430,7 +430,11 @@ def test_litellm_reads_the_mode_its_proxy_declares(monkeypatch):
             )
         assert request.url.path == "/v1/models"
         return httpx.Response(
-            200, json={"object": "list", "data": [{"id": "veo", "object": "model"}, {"id": "runwayml/gen4_turbo", "object": "model"}]}
+            200,
+            json={
+                "object": "list",
+                "data": [{"id": "veo", "object": "model"}, {"id": "runwayml/gen4_turbo", "object": "model"}],
+            },
         )
 
     provider = LiteLLMProvider(api_key="sk||http://proxy:4000")
@@ -609,7 +613,10 @@ def _veo(*, polls=(), downloads=(), stored_bytes=None):
 
     stored = SimpleNamespace(video_bytes=stored_bytes)
     done = SimpleNamespace(
-        done=True, error=None, name="operations/9", response=SimpleNamespace(generated_videos=[SimpleNamespace(video=stored)])
+        done=True,
+        error=None,
+        name="operations/9",
+        response=SimpleNamespace(generated_videos=[SimpleNamespace(video=stored)]),
     )
     queue = {"polls": [*polls, done], "downloads": list(downloads)}
     made: list = []
@@ -673,7 +680,9 @@ def test_veo_resumes_a_known_operation_and_says_when_the_provider_forgot_it():
     gone = genai_errors.ClientError(404, {"error": {"message": "Operation not found"}})
     provider, made = _veo(polls=[gone])
     with pytest.raises(VideoGenerationError, match="no longer knows the generation"):
-        asyncio.run(provider.generate_video(VideoRequest(model="veo-3.1-generate-preview", prompt="x"), resume_job="op/1"))
+        asyncio.run(
+            provider.generate_video(VideoRequest(model="veo-3.1-generate-preview", prompt="x"), resume_job="op/1")
+        )
 
 
 def test_a_refusal_without_param_is_read_from_its_words_and_google_errors_from_their_details():
@@ -682,7 +691,9 @@ def test_a_refusal_without_param_is_read_from_its_words_and_google_errors_from_t
     words = _bad_request("The requested duration is not supported by this model")
     assert video.names_a_field(words, ("duration",)) is True
     assert video.names_a_field(_bad_request("The prompt was flagged"), ("duration", "size")) is False
-    google = genai_errors.ClientError(400, {"error": {"message": "resolution 1080p is not supported", "param": "resolution"}})
+    google = genai_errors.ClientError(
+        400, {"error": {"message": "resolution 1080p is not supported", "param": "resolution"}}
+    )
     assert video.api_error_message(google) == "resolution 1080p is not supported"
     assert video.names_a_field(google, ("resolution",)) is True
 
@@ -845,7 +856,9 @@ def _stubs(monkeypatch, stubs: dict):
 
 def test_a_retired_built_in_model_gives_way_to_the_next_live_provider(monkeypatch, _resolution):
     openai_config, gemini = _config("openai"), _config("gemini")
-    _stubs(monkeypatch, {"openai": _Stub("openai", retired={router.VIDEO_DEFAULTS["openai"]}), "gemini": _Stub("gemini")})
+    _stubs(
+        monkeypatch, {"openai": _Stub("openai", retired={router.VIDEO_DEFAULTS["openai"]}), "gemini": _Stub("gemini")}
+    )
     _p, model, config = asyncio.run(router.get_video_provider(_Db([openai_config, gemini])))
     assert (model, config) == (router.VIDEO_DEFAULTS["gemini"], gemini)
 
@@ -864,7 +877,9 @@ def test_a_retired_platform_choice_or_a_retired_named_model_is_refused_never_rep
     with pytest.raises(ValueError, match="sora-2-pro was retired by its provider on 2026-09-24: pick another"):
         asyncio.run(router.get_video_provider(_Db([openai_config, gemini]), provider_id=openai_config.id))
     # Its provider removed: said too, never another provider's.
-    with pytest.raises(router.VideoModelUnusableError, match="The provider sora-2-pro was chosen on is no longer configured"):
+    with pytest.raises(
+        router.VideoModelUnusableError, match="The provider sora-2-pro was chosen on is no longer configured"
+    ):
         asyncio.run(router.get_video_provider(_Db([gemini])))
 
 

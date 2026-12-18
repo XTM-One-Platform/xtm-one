@@ -82,9 +82,7 @@ def _apply_column_defaults(obj: Integration) -> None:
             setattr(obj, column.key, default.arg(None))
 
 
-def _hub_integration(
-    *, base_url: str | None, auth_type: str = "api_key", provider: str = "xtm_hub"
-) -> Integration:
+def _hub_integration(*, base_url: str | None, auth_type: str = "api_key", provider: str = "xtm_hub") -> Integration:
     now = datetime.now(UTC)
     integration = Integration(
         id=uuid.uuid4(),
@@ -99,9 +97,7 @@ def _hub_integration(
         tags=[],
         status="connected",
         api_key_enc=encrypt_value(_TOKEN),
-        extra_config_enc=(
-            encrypt_value(json.dumps({"base_url": base_url})) if base_url is not None else None
-        ),
+        extra_config_enc=(encrypt_value(json.dumps({"base_url": base_url})) if base_url is not None else None),
         created_at=now,
         updated_at=now,
     )
@@ -162,9 +158,7 @@ def _put(monkeypatch, grantee, integration: Integration, body: dict) -> list[dic
     ],
     ids=["another-host", "from-the-default", "another-path", "back-to-the-default"],
 )
-def test_pointing_the_integration_at_another_hub_forgets_the_token(
-    monkeypatch, grantee, stored, new_url
-):
+def test_pointing_the_integration_at_another_hub_forgets_the_token(monkeypatch, grantee, stored, new_url):
     integration = _hub_integration(base_url=stored)
     audits = _put(monkeypatch, grantee, integration, {"extra_config": {"base_url": new_url}})
     assert integration.api_key_enc is None
@@ -324,9 +318,7 @@ def test_a_provider_declaring_no_binding_keeps_its_key_on_a_new_url(monkeypatch,
     # provider without ``api_key_bound_to`` keeps its key when its URL moves.
     assert "api_key_bound_to" not in PROVIDER_CATALOG["misp"]
     integration = _hub_integration(base_url="https://misp.example.com", provider="misp")
-    audits = _put(
-        monkeypatch, grantee, integration, {"extra_config": {"base_url": "https://other.example.com"}}
-    )
+    audits = _put(monkeypatch, grantee, integration, {"extra_config": {"base_url": "https://other.example.com"}})
     assert decrypt_value(integration.api_key_enc) == _TOKEN
     assert integration.status == "connected"
     assert "api_key_forgotten" not in audits[-1]

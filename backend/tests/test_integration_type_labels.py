@@ -35,9 +35,7 @@ def _catalog_types() -> set[str]:
 
 def test_every_catalog_integration_type_has_a_frontend_label():
     missing = _catalog_types() - set(_frontend_labels())
-    assert not missing, (
-        f"Integration types without a label in INTEGRATION_TYPE_LABEL_KEYS: {sorted(missing)}"
-    )
+    assert not missing, f"Integration types without a label in INTEGRATION_TYPE_LABEL_KEYS: {sorted(missing)}"
 
 
 def test_every_integration_type_label_is_translated():

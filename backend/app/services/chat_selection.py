@@ -172,7 +172,9 @@ def _without(value: Any, drop: set[str]) -> Any:
     if isinstance(value, dict):
         return {key: _without(ids, drop) for key, ids in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_without(item, drop) if isinstance(item, (list, tuple)) else item for item in value if str(item) not in drop]
+        return [
+            _without(item, drop) if isinstance(item, (list, tuple)) else item for item in value if str(item) not in drop
+        ]
     return value
 
 
@@ -211,7 +213,10 @@ async def _refused_ids(
         lambda: _known_ids(db, user=user, conversation=conversation),
     )
     refused: dict[str, set[str]] = {kind: set() for kind in SELECTION_KINDS}
-    unknown = {kind: [i for i in flat_ids(requested.get(kind)) if _keys([i]).isdisjoint(known[kind])] for kind in SELECTION_KINDS}
+    unknown = {
+        kind: [i for i in flat_ids(requested.get(kind)) if _keys([i]).isdisjoint(known[kind])]
+        for kind in SELECTION_KINDS
+    }
     if not any(unknown.values()):
         return refused
     caller = user if user is not None else SimpleNamespace(id=user_id, is_admin=False)
@@ -240,16 +245,12 @@ async def _refused_ids(
     return refused
 
 
-async def _known_ids(
-    db: AsyncSession, *, user: Any, conversation: Any
-) -> dict[str, set[str]]:
+async def _known_ids(db: AsyncSession, *, user: Any, conversation: Any) -> dict[str, set[str]]:
     known: dict[str, set[str]] = {kind: set() for kind in SELECTION_KINDS}
 
     if user is not None:
         known[MCP_SERVERS] |= _keys(user.default_mcp_server_ids) | _keys(user.ga_mcp_server_ids)
-        known[KNOWLEDGE_BASES] |= _keys(user.default_knowledge_base_ids) | _keys(
-            user.ga_knowledge_base_ids
-        )
+        known[KNOWLEDGE_BASES] |= _keys(user.default_knowledge_base_ids) | _keys(user.ga_knowledge_base_ids)
         known[CUSTOM_TOOLS] |= _keys(user.ga_custom_tool_ids)
         known[INTEGRATIONS] |= _keys(user.ga_integration_bindings)
 

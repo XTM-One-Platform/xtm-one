@@ -113,6 +113,7 @@ def owned_field_refusal(changes: Any, *, allowed: tuple[str, ...] | None = None)
 #: The intelligence policy rows read with the signals settings, at most.
 MAX_PIRS = 50
 
+
 def _uuid(value: Any) -> uuid.UUID | None:
     try:
         return uuid.UUID(str(value))

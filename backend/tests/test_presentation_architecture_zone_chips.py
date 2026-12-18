@@ -150,7 +150,10 @@ def test_the_renderer_draws_the_chips_in_the_zone_and_publishes_an_overflow():
     assert 'className="deck-arch-chip deck-arch-zone-chip"' in view
     assert "data-chips-overflow={zone.chipsOverflow > 0 ? Math.ceil(zone.chipsOverflow) : undefined}" in view
     # The router and the label placer keep off the row.
-    assert "for (const row of bounds.chipRows) if (segmentIntersectsRect(a, b, inflate(row, 10))) conflicts += 1;" in layout
+    assert (
+        "for (const row of bounds.chipRows) if (segmentIntersectsRect(a, b, inflate(row, 10))) conflicts += 1;"
+        in layout
+    )
     assert "for (const row of bounds.chipRows) if (rectsOverlap(rect, inflate(row, 6))) score += 1e6;" in layout
     # The capture hides what the PPTX writes as shapes over the picture.
     assert ".deck-root [data-export-lifting] [data-export-lifted] {\n  visibility: hidden;\n}" in css
@@ -200,7 +203,10 @@ def test_the_capture_hides_the_lifted_chips_for_the_shot_and_shows_them_again():
         asyncio.run(_capture_lifted(_Page(fail=True), "x0-2"))
     assert calls[-1] == ("evaluate", ["x0-2", False])
     source = Path(presentation_export.__file__).read_text(encoding="utf-8")
-    assert 'if item.get("lifted"):\n                            result.captures[capture_id] = await _capture_lifted(page, capture_id)' in source
+    assert (
+        'if item.get("lifted"):\n                            result.captures[capture_id] = await _capture_lifted(page, capture_id)'
+        in source
+    )
 
 
 # ── The layout check's words ─────────────────────────────────────────────────
@@ -213,13 +219,27 @@ def _slide(findings: list[dict]) -> list[dict]:
 def test_a_zone_whose_chips_do_not_fit_is_a_dense_finding_naming_the_zone():
     spec = _deck(_block({"label": "Platform", "chips": CHIPS}))
     (finding,) = findings_from_observations(
-        _slide([{"kind": "zone_chips", "block": "architecture", "architecture": 1, "zone": 0, "label": "Platform", "amount": 42, "chips": 4}]),
+        _slide(
+            [
+                {
+                    "kind": "zone_chips",
+                    "block": "architecture",
+                    "architecture": 1,
+                    "zone": 0,
+                    "label": "Platform",
+                    "amount": 42,
+                    "chips": 4,
+                }
+            ]
+        ),
         spec,
     )
     assert finding.kind == "zone_chips"
     assert finding.severity == "dense"
     assert finding.amount == 42
-    assert finding.message.startswith("architecture 1: the chips of zones.0 ('Platform') need 42px more than its head row")
+    assert finding.message.startswith(
+        "architecture 1: the chips of zones.0 ('Platform') need 42px more than its head row"
+    )
     assert "never wrapped" in finding.message and "widen the zone (col_span)" in finding.message
     assert "shorten its label" in finding.message
 
@@ -295,7 +315,10 @@ def test_the_logo_sits_top_left_and_the_four_chips_in_one_row_top_right(scheme: 
         assert not _close(inside, panel, tolerance=2), (scheme, chip["text"], inside, panel)
 
 
-@pytest.mark.parametrize("paint", [{"color": "brand_1"}, *({"tone": tone} for tone in ("accent", "info", "success", "warning", "error", "muted"))])
+@pytest.mark.parametrize(
+    "paint",
+    [{"color": "brand_1"}, *({"tone": tone} for tone in ("accent", "info", "success", "warning", "error", "muted"))],
+)
 def test_the_chips_are_tinted_in_the_zone_colour_or_tone(paint: dict):
     """Whatever the zone wears - a palette colour or any tone - its chips are a
     tint of it: the pill's fill is the zone's own colour, translucent."""
@@ -344,7 +367,9 @@ def test_the_layout_check_reports_nothing_on_the_five_column_grid_and_names_a_zo
         browser.close()
         browser, page = _page(p, "dark", OVERFLOW)
         (narrow,) = page.evaluate(LAYOUT_AUDIT_JS)
-        drawn = page.evaluate("() => Array.from(document.querySelectorAll('.deck-arch-zone-chip text')).map((t) => t.textContent)")
+        drawn = page.evaluate(
+            "() => Array.from(document.querySelectorAll('.deck-arch-zone-chip text')).map((t) => t.textContent)"
+        )
         browser.close()
     assert fits["findings"] == []
     (observation,) = narrow["findings"]
@@ -365,7 +390,9 @@ def test_the_layout_check_reports_nothing_on_the_five_column_grid_and_names_a_zo
 
 
 @pytest.mark.parametrize("scheme", ["dark", "light"])
-def test_the_editable_pptx_writes_the_chips_as_rounded_rectangles_with_their_text_where_the_page_draws_them(scheme: str):
+def test_the_editable_pptx_writes_the_chips_as_rounded_rectangles_with_their_text_where_the_page_draws_them(
+    scheme: str,
+):
     """The drawing stays one picture at its box, captured WITHOUT the chips;
     each chip is a rounded rectangle and a text box at the page's position
     (within 2 px at 1920x1080), its fill the colour the page paints, its text
@@ -389,15 +416,24 @@ def test_the_editable_pptx_writes_the_chips_as_rounded_rectangles_with_their_tex
                 if lifted:
                     page.evaluate(_LIFT_JS, [item["id"], False])
         # Shown again once the capture is done.
-        visible = page.evaluate("() => Array.from(document.querySelectorAll('.deck-arch-zone-chip')).map((g) => getComputedStyle(g).visibility)")
+        visible = page.evaluate(
+            "() => Array.from(document.querySelectorAll('.deck-arch-zone-chip')).map((g) => getComputedStyle(g).visibility)"
+        )
         browser.close()
     assert visible == ["visible"] * len(CHIPS)
 
     def inside_drawing(x: float, y: float, w: float, h: float) -> bool:
-        return x >= svg["x"] - 1 and y >= svg["y"] - 1 and x + w <= svg["x"] + svg["w"] + 1 and y + h <= svg["y"] + svg["h"] + 1
+        return (
+            x >= svg["x"] - 1
+            and y >= svg["y"] - 1
+            and x + w <= svg["x"] + svg["w"] + 1
+            and y + h <= svg["y"] + svg["h"] + 1
+        )
 
     drawn = [item for item in slide["items"] if inside_drawing(item["x"], item["y"], item["w"], item["h"])]
-    assert [item["kind"] for item in drawn] == ["image", *(["rect", "text"] * len(CHIPS))], [item["kind"] for item in drawn]
+    assert [item["kind"] for item in drawn] == ["image", *(["rect", "text"] * len(CHIPS))], [
+        item["kind"] for item in drawn
+    ]
     picture_item = drawn[0]
     assert picture_item["lifted"] is True
     assert len({item["group"] for item in drawn[1:]}) == 1
@@ -422,7 +458,9 @@ def test_the_editable_pptx_writes_the_chips_as_rounded_rectangles_with_their_tex
     sx, sy = image.width / width, image.height / height
 
     def picture_at(x: float, y: float) -> tuple:
-        return image.getpixel((min(image.width - 1, round((x - left) * sx)), min(image.height - 1, round((y - top_y) * sy))))
+        return image.getpixel(
+            (min(image.width - 1, round((x - left) * sx)), min(image.height - 1, round((y - top_y) * sy)))
+        )
 
     def page_at(x: float, y: float) -> tuple:
         return shot.getpixel((round(x), round(y)))
@@ -434,11 +472,17 @@ def test_the_editable_pptx_writes_the_chips_as_rounded_rectangles_with_their_tex
         for measured, expected in zip(box(shape), (chip["x"], chip["y"], chip["w"], chip["h"]), strict=True):
             assert abs(measured - expected) <= 2, (chip["text"], box(shape), chip)
         tx, ty, tw, th = box(text)
-        assert abs(tx + tw / 2 - (chip["x"] + chip["w"] / 2)) <= 2 and abs(ty + th / 2 - (chip["y"] + chip["h"] / 2)) <= 2
+        assert (
+            abs(tx + tw / 2 - (chip["x"] + chip["w"] / 2)) <= 2 and abs(ty + th / 2 - (chip["y"] + chip["h"] / 2)) <= 2
+        )
         assert text.text_frame.text == chip["text"]
         # The pill's fill is the colour the page paints inside it.
         inside = (chip["x"] + 4, chip["y"] + chip["h"] / 2)
-        assert _close(tuple(shape.fill.fore_color.rgb), page_at(*inside), tolerance=6), (chip["text"], shape.fill.fore_color.rgb, page_at(*inside))
+        assert _close(tuple(shape.fill.fore_color.rgb), page_at(*inside), tolerance=6), (
+            chip["text"],
+            shape.fill.fore_color.rgb,
+            page_at(*inside),
+        )
         # The picture under it carries the panel there, not a second chip.
         assert _close(picture_at(*inside), panel, tolerance=6), (chip["text"], picture_at(*inside), panel)
 
@@ -455,4 +499,6 @@ def test_the_fixtures_carry_no_deck_content():
     for text in texts:
         assert f"<tspan>{text}</tspan>" in html, text
     assert html.count("<tspan>") == len(texts)
-    assert narrow.count("<tspan>") == len({"Platform", "Detect", "Respond", "Report", "Hunt", "Share", "Learn", "Product A", "Product B"})
+    assert narrow.count("<tspan>") == len(
+        {"Platform", "Detect", "Respond", "Report", "Hunt", "Share", "Learn", "Product A", "Product B"}
+    )

@@ -70,9 +70,7 @@ def upgrade() -> None:
         set_lock_timeout(conn)
         # 4. Guarded, nullable (metadata-only) DDL.
         for column in missing:
-            op.execute(
-                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} UUID"
-            )
+            op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} UUID")
 
 
 def downgrade() -> None:

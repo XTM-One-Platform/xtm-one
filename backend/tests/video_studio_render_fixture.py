@@ -67,7 +67,9 @@ def _lavfi(path: Path, source: str, *, seconds: float | None = None, frames: int
 def _scenes(seconds: float) -> list[dict]:
     # Seven scenes, six crossfades of 0.6 s: their lengths scaled to *seconds* in all.
     scale = seconds / 61.4
-    length = {name: round(value * scale, 2) for name, value in {"open": 5, "claim": 9, "picture": 8, "close": 4}.items()}
+    length = {
+        name: round(value * scale, 2) for name, value in {"open": 5, "claim": 9, "picture": 8, "close": 4}.items()
+    }
     return [
         {"id": "f01-open", "type": "title", "title": "Every frame", "duration": max(1.0, length["open"])},
         {
@@ -75,7 +77,13 @@ def _scenes(seconds: float) -> list[dict]:
             "type": "recording",
             "take_id": TAKE_ID,
             "overlays": [
-                {"type": "screen_insert", "source": {"file_id": FILES["insert"]}, "quad": MONITOR, "start": 0.5, "duration": round(13 * scale, 2)}
+                {
+                    "type": "screen_insert",
+                    "source": {"file_id": FILES["insert"]},
+                    "quad": MONITOR,
+                    "start": 0.5,
+                    "duration": round(13 * scale, 2),
+                }
             ],
         },
         {
@@ -105,8 +113,18 @@ def _scenes(seconds: float) -> list[dict]:
             "type": "clip",
             "file_id": FILES["shot"],
             "overlays": [
-                {"type": "screen_insert", "source": {"file_id": FILES["panel"]}, "quad": LEFT, "duration": round(10 * scale, 2)},
-                {"type": "screen_insert", "source": {"file_id": FILES["logo"]}, "quad": RIGHT, "duration": round(10 * scale, 2)},
+                {
+                    "type": "screen_insert",
+                    "source": {"file_id": FILES["panel"]},
+                    "quad": LEFT,
+                    "duration": round(10 * scale, 2),
+                },
+                {
+                    "type": "screen_insert",
+                    "source": {"file_id": FILES["logo"]},
+                    "quad": RIGHT,
+                    "duration": round(10 * scale, 2),
+                },
             ],
         },
         {"id": "f07-close", "type": "outro", "title": "Thanks", "duration": max(1.0, length["close"])},
@@ -132,7 +150,11 @@ def build(directory: Path, *, seconds: float = 60.0, fps: int = 60, scenes: tupl
     x, y, w, h = GREEN_BOX
     _lavfi(files["take"], "testsrc2=size=1600x900:rate=30", seconds=clip(15))
     _lavfi(files["insert"], "mandelbrot=size=1280x720:rate=24", seconds=clip(14))
-    _lavfi(files["green"], f"testsrc2=size=1920x1080:rate=24,drawbox=x={x}:y={y}:w={w}:h={h}:color=0x00b140@1:t=fill", seconds=clip(14))
+    _lavfi(
+        files["green"],
+        f"testsrc2=size=1920x1080:rate=24,drawbox=x={x}:y={y}:w={w}:h={h}:color=0x00b140@1:t=fill",
+        seconds=clip(14),
+    )
     _lavfi(files["keyed"], "life=size=1280x720:rate=24:mold=10:ratio=0.2:death_color=#203040", seconds=clip(14))
     _lavfi(files["backdrop"], "testsrc2=size=1920x1080:rate=24", seconds=clip(10))
     _lavfi(files["picture"], "gradients=size=1600x1000:nb_colors=4", frames=1)
@@ -151,7 +173,13 @@ def build(directory: Path, *, seconds: float = 60.0, fps: int = 60, scenes: tupl
     media = render._Media()
     plan_media = media.plan
     plan_media.takes[TAKE_ID] = timeline.TakeMedia(
-        take_id=TAKE_ID, duration=clip(15), css_width=1600, css_height=900, pixel_ratio=1.0, fps=30, frame_count=round(clip(15) * 30)
+        take_id=TAKE_ID,
+        duration=clip(15),
+        css_width=1600,
+        css_height=900,
+        pixel_ratio=1.0,
+        fps=30,
+        frame_count=round(clip(15) * 30),
     )
     media.assets.sources["take/f02-console"] = compositor.FrameSource(str(files["take"]), 30.0)
     for scene_id, name in (("f03-green", "green"), ("f06-panels", "shot")):
@@ -176,7 +204,12 @@ def build(directory: Path, *, seconds: float = 60.0, fps: int = 60, scenes: tupl
         else:
             plan_media.inserts[insert] = timeline.ImageMedia(800, 600)
         media.assets.inserts[insert] = InsertSource(
-            str(files[name]), kind, tuple((a, b) for a, b in quad), fps=24.0, key=key, label=f"Scene {scene_id}: its screen insert {index}"
+            str(files[name]),
+            kind,
+            tuple((a, b) for a, b in quad),
+            fps=24.0,
+            key=key,
+            label=f"Scene {scene_id}: its screen insert {index}",
         )
     theme = themes.build_theme(mode=spec.theme.mode, background_style=spec.theme.background)
     plan = timeline.plan(spec, plan_media, fps=fps, theme=theme)

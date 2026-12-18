@@ -94,7 +94,11 @@ def register(
         if refusal:
             return refusal
         _, err = await _api(
-            base_url, headers, "delete", f"/api/findings/{finding_id}", "delete finding",
+            base_url,
+            headers,
+            "delete",
+            f"/api/findings/{finding_id}",
+            "delete finding",
             tenant_id=tenant_id,
         )
         if err:
@@ -111,8 +115,13 @@ def register(
         if refusal:
             return refusal
         resp, err = await _api(
-            base_url, headers, "post", "/api/findings/delete", "bulk delete findings",
-            json={"finding_ids": ids}, tenant_id=tenant_id,
+            base_url,
+            headers,
+            "post",
+            "/api/findings/delete",
+            "bulk delete findings",
+            json={"finding_ids": ids},
+            tenant_id=tenant_id,
         )
         if err or resp is None:
             return _with_capability_hint(err or "OpenAEV answered nothing.")
@@ -150,18 +159,14 @@ def register(
         if action == "delete":
             return await _delete_one(finding_id)
         if action == "get":
-            resp, err = await _api(
-                base_url, headers, "get", f"/api/findings/{finding_id}", "get finding"
-            )
+            resp, err = await _api(base_url, headers, "get", f"/api/findings/{finding_id}", "get finding")
             if err or resp is None:
                 return err or "OpenAEV answered nothing."
             body = resp.json()
             if not isinstance(body, dict):
                 return json_answer(body, 2000)
             return _fmt_finding(body, base_url) + "\n" + json_answer(body, 2000)
-        resp, err = await _api(
-            base_url, headers, "get", f"/api/findings/{finding_id}/summary", "get finding summary"
-        )
+        resp, err = await _api(base_url, headers, "get", f"/api/findings/{finding_id}/summary", "get finding summary")
         if err or resp is None:
             return err or "OpenAEV answered nothing."
         return json_answer(resp.json(), 4000)
@@ -199,7 +204,10 @@ def register(
 
         if action == "list":
             resp, err = await _api(
-                base_url, headers, "post", "/api/vulnerabilities/search",
+                base_url,
+                headers,
+                "post",
+                "/api/vulnerabilities/search",
                 "search vulnerabilities",
                 json=_search_body(size=min(limit, 50), text_search=search or None),
             )
@@ -212,14 +220,18 @@ def register(
             return f"Vulnerabilities ({len(items)}):\n" + "\n".join(
                 f"- {v.get('vulnerability_external_id', '?')} "
                 f"(cvss {v.get('vulnerability_cvss_v31', '?')}) "
-                f"(id: {v.get('vulnerability_id')})" for v in items
+                f"(id: {v.get('vulnerability_id')})"
+                for v in items
             )
 
         if action == "get":
             if not vulnerability_id:
                 return "vulnerability_id is required for action 'get'."
             resp, err = await _api(
-                base_url, headers, "get", f"/api/vulnerabilities/{vulnerability_id}",
+                base_url,
+                headers,
+                "get",
+                f"/api/vulnerabilities/{vulnerability_id}",
                 "get vulnerability",
             )
             if err:
@@ -236,13 +248,21 @@ def register(
                 return "Provide at least one field to update (external_id, cvss, description, or config)."
             if action == "create":
                 resp, err = await _api(
-                    base_url, headers, "post", "/api/vulnerabilities",
-                    "create vulnerability", json=body,
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/vulnerabilities",
+                    "create vulnerability",
+                    json=body,
                 )
             else:
                 resp, err = await _api(
-                    base_url, headers, "put", f"/api/vulnerabilities/{vulnerability_id}",
-                    "update vulnerability", json=body,
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/vulnerabilities/{vulnerability_id}",
+                    "update vulnerability",
+                    json=body,
                 )
             if err:
                 return err
@@ -254,16 +274,17 @@ def register(
             if not vulnerability_id:
                 return "vulnerability_id is required for action 'delete'."
             _, err = await _api(
-                base_url, headers, "delete",
-                f"/api/vulnerabilities/{vulnerability_id}", "delete vulnerability",
+                base_url,
+                headers,
+                "delete",
+                f"/api/vulnerabilities/{vulnerability_id}",
+                "delete vulnerability",
             )
             if err:
                 return err
             return f"Deleted vulnerability {vulnerability_id}."
 
-        return (
-            f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
-        )
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
 
     executor.register("manage_openaev_finding", manage_openaev_finding)
     executor.register("manage_openaev_vulnerability", manage_openaev_vulnerability)

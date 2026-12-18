@@ -135,12 +135,16 @@ async def test_an_audited_read_names_the_concierge_and_a_refused_one_writes_noth
             await db.commit()
             assert str(denied.value) == consent.DENIED_MESSAGE
             rows = (
-                await db.execute(
-                    select(AuditLog)
-                    .where(AuditLog.action == "concierge_content_read")
-                    .order_by(AuditLog.entity_type)
+                (
+                    await db.execute(
+                        select(AuditLog)
+                        .where(AuditLog.action == "concierge_content_read")
+                        .order_by(AuditLog.entity_type)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert [(r.user_email, r.entity_type, r.user_id) for r in rows] == [
             ("system:concierge", "memory", world.owner.id),
             ("system:concierge", "trace", world.reader.id),
@@ -148,4 +152,3 @@ async def test_an_audited_read_names_the_concierge_and_a_refused_one_writes_noth
         assert rows[1].entity_id == trace_id
         assert rows[1].details["via_agent_id"] == str(world.fleet.id)
         assert rows[0].details["ref"] == "lane:agent"
-

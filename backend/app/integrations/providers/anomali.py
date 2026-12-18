@@ -110,9 +110,7 @@ _CLASSIFICATIONS: frozenset[str] = frozenset({"private", "public"})
 
 # Value types accepted by the org whitelist add endpoint
 # (/api/v1/orgwhitelist/bulk/).
-_WHITELIST_VALUE_TYPES: frozenset[str] = frozenset(
-    {"cidr", "domain", "email", "ip", "md5", "url", "user-agent"}
-)
+_WHITELIST_VALUE_TYPES: frozenset[str] = frozenset({"cidr", "domain", "email", "ip", "md5", "url", "user-agent"})
 
 
 def _clamp(value: Any, default: int, lo: int = 1, hi: int = _MAX_LIMIT) -> int:
@@ -146,10 +144,7 @@ def _seg(value: Any) -> str:
 
 def _model_error(model: str) -> str | None:
     if model not in _THREAT_MODELS:
-        return (
-            f"Error: model must be one of {', '.join(sorted(_THREAT_MODELS))} "
-            f"(got '{model}')."
-        )
+        return f"Error: model must be one of {', '.join(sorted(_THREAT_MODELS))} (got '{model}')."
     return None
 
 
@@ -232,9 +227,7 @@ def _tag_names(obj: dict) -> str:
     tags = obj.get("tags")
     if not isinstance(tags, list):
         return ""
-    names = [
-        t.get("name", "") if isinstance(t, dict) else str(t) for t in tags if t
-    ]
+    names = [t.get("name", "") if isinstance(t, dict) else str(t) for t in tags if t]
     return ", ".join(n for n in names if n)
 
 
@@ -348,10 +341,7 @@ def _format_rule(obj: dict) -> str:
 
 
 def _format_whitelist_entry(obj: dict) -> str:
-    line = (
-        f"Entry #{obj.get('id', '?')}: {obj.get('value', '?')} "
-        f"({obj.get('value_type', '?')})"
-    )
+    line = f"Entry #{obj.get('id', '?')}: {obj.get('value', '?')} ({obj.get('value_type', '?')})"
     if obj.get("notes"):
         line += f" - {obj['notes']}"
     created = _ts(obj.get("created_ts"))
@@ -363,8 +353,7 @@ def _format_whitelist_entry(obj: dict) -> str:
 def _format_user(obj: dict) -> str:
     active = "active" if obj.get("is_active") else "inactive"
     line = (
-        f"User #{obj.get('id', '?')}: {obj.get('name') or obj.get('email', '?')} "
-        f"({obj.get('email', '?')}) - {active}"
+        f"User #{obj.get('id', '?')}: {obj.get('name') or obj.get('email', '?')} ({obj.get('email', '?')}) - {active}"
     )
     last_login = _ts(obj.get("last_login"))
     if last_login:
@@ -627,10 +616,7 @@ def build_tools(
                 return err
             body = _json_body(resp) or {}
             if not body.get("success", False):
-                return (
-                    "Error: ThreatStream did not accept the import. "
-                    f"Response: {str(body)[:300]}"
-                )
+                return f"Error: ThreatStream did not accept the import. Response: {str(body)[:300]}"
             return (
                 "Observables imported into the review queue.\n"
                 f"  Import session ID: {body.get('import_session_id', '?')}\n"
@@ -672,9 +658,7 @@ def build_tools(
         if severity:
             sev = severity.strip().lower()
             if sev not in _SEVERITIES:
-                return (
-                    f"Error: severity must be one of {', '.join(sorted(_SEVERITIES))}."
-                )
+                return f"Error: severity must be one of {', '.join(sorted(_SEVERITIES))}."
             meta["severity"] = sev
         tag_list = _tag_payload(tags, tags_tlp)
         if tag_list:
@@ -717,9 +701,7 @@ def build_tools(
         if severity:
             sev = severity.strip().lower()
             if sev not in _SEVERITIES:
-                return (
-                    f"Error: severity must be one of {', '.join(sorted(_SEVERITIES))}."
-                )
+                return f"Error: severity must be one of {', '.join(sorted(_SEVERITIES))}."
             # Top-level key on the single-observable PATCH (the Splunk SOAR
             # reference connector's shape); nesting it under ``meta`` would
             # clobber the observable's other meta fields.
@@ -768,9 +750,7 @@ def build_tools(
         if act not in ("add", "remove"):
             return "Error: action must be one of add, remove."
         try:
-            ids: list[int] = [
-                int(i.strip()) for i in (observable_ids or "").split(",") if i.strip()
-            ]
+            ids: list[int] = [int(i.strip()) for i in (observable_ids or "").split(",") if i.strip()]
         except ValueError:
             return "Error: observable_ids must be a CSV of numeric IDs."
         tag_names = [t.strip() for t in (tags or "").split(",") if t.strip()]
@@ -799,10 +779,7 @@ def build_tools(
             if err:
                 return err
             verb = "added to" if act == "add" else "removed from"
-            return (
-                f"Tags {', '.join(tag_names)} {verb} "
-                f"{len(ids)} observable(s) successfully."
-            )
+            return f"Tags {', '.join(tag_names)} {verb} {len(ids)} observable(s) successfully."
 
     # ══════════════════════════════════════════════════════════════════════
     # 3. IMPORT SESSIONS - review + approval
@@ -850,9 +827,7 @@ def build_tools(
                 return err
             data = _json_body(resp) or {}
             objects = _objects(data)
-            result = format_entity_list(
-                objects, _format_import_session, noun="import session"
-            )
+            result = format_entity_list(objects, _format_import_session, noun="import session")
             return result + _page_hint(data, params["offset"], len(objects))
 
     async def approve_anomali_import_session(import_id: str) -> str:
@@ -872,10 +847,7 @@ def build_tools(
             )
             if err:
                 return err
-            return (
-                f"Import session {import_id} approved - all observables in the "
-                "session are being activated."
-            )
+            return f"Import session {import_id} approved - all observables in the session are being activated."
 
     # ══════════════════════════════════════════════════════════════════════
     # 4. THREAT MODEL ENTITIES
@@ -941,9 +913,7 @@ def build_tools(
             content = obj.get("description") or obj.get("body") or obj.get("notes")
             if content:
                 text = str(content)
-                lines.append(
-                    f"  Content: {text[:1500]}{'...' if len(text) > 1500 else ''}"
-                )
+                lines.append(f"  Content: {text[:1500]}{'...' if len(text) > 1500 else ''}")
             for field in ("status", "source", "circles", "modified_ts", "uuid"):
                 val = obj.get(field)
                 if val not in (None, "", []):
@@ -993,9 +963,7 @@ def build_tools(
                 return err
             data = _json_body(resp) or {}
             objects = _objects(data)
-            result = format_entity_list(
-                objects, _format_threat_model, noun="threat model entity"
-            )
+            result = format_entity_list(objects, _format_threat_model, noun="threat model entity")
             return result + _page_hint(data, params["offset"], len(objects))
 
     async def get_anomali_threat_model_intelligence(
@@ -1081,10 +1049,7 @@ def build_tools(
             if err:
                 return err
             created = _json_body(resp) or {}
-            return (
-                f"{model.title()} created: #{created.get('id', '?')} "
-                f"{created.get('name', name)}"
-            )
+            return f"{model.title()} created: #{created.get('id', '?')} {created.get('name', name)}"
 
     async def update_anomali_threat_model(
         model: str,
@@ -1178,16 +1143,9 @@ def build_tools(
             if act == "associate":
                 assoc = (associated_model or "").strip().lower()
                 if assoc not in _THREAT_MODELS and assoc != "intelligence":
-                    return (
-                        "Error: associated_model must be one of "
-                        f"{', '.join(sorted(_THREAT_MODELS))}, intelligence."
-                    )
+                    return f"Error: associated_model must be one of {', '.join(sorted(_THREAT_MODELS))}, intelligence."
                 try:
-                    ids = [
-                        int(i.strip())
-                        for i in (associated_ids or "").split(",")
-                        if i.strip()
-                    ]
+                    ids = [int(i.strip()) for i in (associated_ids or "").split(",") if i.strip()]
                 except ValueError:
                     return "Error: associated_ids must be a CSV of numeric IDs."
                 if not ids:
@@ -1274,11 +1232,7 @@ def build_tools(
                 tags = obj.get("tags")
                 if isinstance(tags, list) and tags:
                     lines.append(
-                        "  Tags: "
-                        + ", ".join(
-                            t.get("name", str(t)) if isinstance(t, dict) else str(t)
-                            for t in tags
-                        )
+                        "  Tags: " + ", ".join(t.get("name", str(t)) if isinstance(t, dict) else str(t) for t in tags)
                     )
                 return "\n".join(lines)
             params = {
@@ -1299,9 +1253,7 @@ def build_tools(
                 return err
             data = _json_body(resp) or {}
             objects = _objects(data)
-            result = format_entity_list(
-                objects, _format_investigation, noun="investigation"
-            )
+            result = format_entity_list(objects, _format_investigation, noun="investigation")
             return result + _page_hint(data, params["offset"], len(objects))
 
     async def create_anomali_investigation(
@@ -1346,10 +1298,7 @@ def build_tools(
             if err:
                 return err
             created = _json_body(resp) or {}
-            return (
-                f"Investigation created: #{created.get('id', '?')} "
-                f"{created.get('name', name)}"
-            )
+            return f"Investigation created: #{created.get('id', '?')} {created.get('name', name)}"
 
     async def manage_anomali_investigation(
         action: str,
@@ -1401,16 +1350,9 @@ def build_tools(
             if act == "add_elements":
                 r_type = _ELEMENT_TYPES.get((element_model or "").strip().lower())
                 if not r_type:
-                    return (
-                        "Error: element_model must be one of "
-                        f"{', '.join(sorted(_ELEMENT_TYPES))}."
-                    )
+                    return f"Error: element_model must be one of {', '.join(sorted(_ELEMENT_TYPES))}."
                 try:
-                    ids = [
-                        int(i.strip())
-                        for i in (element_ids or "").split(",")
-                        if i.strip()
-                    ]
+                    ids = [int(i.strip()) for i in (element_ids or "").split(",") if i.strip()]
                 except ValueError:
                     return "Error: element_ids must be a CSV of numeric IDs."
                 if not ids:
@@ -1428,10 +1370,7 @@ def build_tools(
                 )
                 if err:
                     return err
-                return (
-                    f"{len(ids)} element(s) added to investigation "
-                    f"{investigation_id}."
-                )
+                return f"{len(ids)} element(s) added to investigation {investigation_id}."
             # delete
             _resp, err = await safe_request(
                 client,
@@ -1536,9 +1475,7 @@ def build_tools(
             if act == "create":
                 # Defaults only apply on create; an update must not silently
                 # overwrite the rule's current match settings (tri-state).
-                payload["match_observables"] = (
-                    True if match_observables is None else bool(match_observables)
-                )
+                payload["match_observables"] = True if match_observables is None else bool(match_observables)
                 payload["match_tips"] = bool(match_threat_bulletins)
                 payload["match_signatures"] = bool(match_signatures)
                 payload["match_vulnerabilities"] = bool(match_vulnerabilities)
@@ -1615,9 +1552,7 @@ def build_tools(
                 return err
             data = _json_body(resp) or {}
             objects = _objects(data)
-            result = format_entity_list(
-                objects, _format_whitelist_entry, noun="whitelist entry"
-            )
+            result = format_entity_list(objects, _format_whitelist_entry, noun="whitelist entry")
             return result + _page_hint(data, params["offset"], len(objects))
 
     async def manage_anomali_whitelist(
@@ -1644,10 +1579,7 @@ def build_tools(
                 if not vt or not value_list:
                     return "Error: value_type and values are required for add."
                 if vt not in _WHITELIST_VALUE_TYPES:
-                    return (
-                        "Error: value_type must be one of "
-                        f"{', '.join(sorted(_WHITELIST_VALUE_TYPES))}."
-                    )
+                    return f"Error: value_type must be one of {', '.join(sorted(_WHITELIST_VALUE_TYPES))}."
                 entries = [{"value_type": vt, "value": v} for v in value_list]
                 _resp, err = await safe_request(
                     client,
@@ -1768,14 +1700,8 @@ def build_tools(
                         for plat, info in reports.items()
                         if isinstance(info, dict)
                     )
-                    return (
-                        f"URL submitted to the sandbox. Report IDs - {ids}. "
-                        "Poll with action=status."
-                    )
-                return (
-                    "URL submitted to the sandbox. Response: "
-                    f"{str(body)[:300]}"
-                )
+                    return f"URL submitted to the sandbox. Report IDs - {ids}. Poll with action=status."
+                return f"URL submitted to the sandbox. Response: {str(body)[:300]}"
             if not report_id:
                 return f"Error: report_id is required for {act}."
             if act == "status":
@@ -1863,14 +1789,10 @@ def build_tools(
     executor.register("create_anomali_observables", create_anomali_observables)
     executor.register("update_anomali_observable", update_anomali_observable)
     executor.register("delete_anomali_observable", delete_anomali_observable)
-    executor.register(
-        "manage_anomali_observable_tags", manage_anomali_observable_tags
-    )
+    executor.register("manage_anomali_observable_tags", manage_anomali_observable_tags)
     # 3. Import sessions
     executor.register("list_anomali_import_sessions", list_anomali_import_sessions)
-    executor.register(
-        "approve_anomali_import_session", approve_anomali_import_session
-    )
+    executor.register("approve_anomali_import_session", approve_anomali_import_session)
     # 4. Threat model entities
     executor.register("list_anomali_threat_models", list_anomali_threat_models)
     executor.register("get_anomali_threat_model", get_anomali_threat_model)
@@ -1923,7 +1845,7 @@ def build_tools(
                 "md5), status (active, inactive, falsepos), confidence bounds, "
                 "tags, feed_id, and modified-since. Prefer the structured params; "
                 "use query only for advanced expressions (sent as the raw q= "
-                "search, e.g. '(itype=\"mal_ip\" OR itype=\"c2_ip\") AND "
+                'search, e.g. \'(itype="mal_ip" OR itype="c2_ip") AND '
                 "confidence>80'). Returns IDs for follow-up calls. Use offset "
                 "for pagination."
             ),
@@ -2124,7 +2046,7 @@ def build_tools(
                 "approval - requires the 'Approve Intel' permission). "
                 "objects_json is a JSON array of observables, each with an "
                 "itype and a value field (srcip, domain, url, email, or md5), "
-                "e.g. '[{\"itype\": \"mal_ip\", \"srcip\": \"1.2.3.4\"}]'. "
+                'e.g. \'[{"itype": "mal_ip", "srcip": "1.2.3.4"}]\'. '
                 "Use import_anomali_observables for the safer review-queue flow."
             ),
             input_schema={
@@ -2451,8 +2373,8 @@ def build_tools(
                 "Create a ThreatStream threat model entity (actor, campaign, "
                 "incident, signature, ttp, vulnerability, tipreport, "
                 "attackpattern). Use fields_json for model-specific fields, "
-                "e.g. a threat bulletin body ('{\"body\": \"...\"}') or a "
-                "signature type ('{\"s_type\": \"YARA\", \"notes\": \"...\"}')."
+                'e.g. a threat bulletin body (\'{"body": "..."}\') or a '
+                'signature type (\'{"s_type": "YARA", "notes": "..."}\').'
             ),
             input_schema={
                 "type": "object",

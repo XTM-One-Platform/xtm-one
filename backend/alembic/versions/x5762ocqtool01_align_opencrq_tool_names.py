@@ -157,8 +157,7 @@ def _table_exists(conn, table: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = current_schema() AND table_name = :t"
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :t"
             ),
             {"t": table},
         ).scalar()
@@ -264,10 +263,7 @@ def _batches(conn, table: str, columns: str, where: str, params: dict) -> Iterat
     while True:
         paging = " AND id > :after" if after is not None else ""
         rows = conn.execute(
-            sa.text(
-                f"SELECT id, {columns} FROM {table} WHERE {where}{paging} "
-                "ORDER BY id LIMIT :batch"
-            ),
+            sa.text(f"SELECT id, {columns} FROM {table} WHERE {where}{paging} ORDER BY id LIMIT :batch"),
             {**params, "batch": _BATCH, **({"after": after} if after is not None else {})},
         ).all()
         if not rows:
@@ -305,11 +301,7 @@ def _rewrite_json_column(
     ):
         try:
             rewritten = rewrite(json.loads(stored))
-            payload = (
-                None
-                if rewritten is None or rewritten is _DROP
-                else json.dumps(rewritten, allow_nan=False)
-            )
+            payload = None if rewritten is None or rewritten is _DROP else json.dumps(rewritten, allow_nan=False)
         except (ValueError, RecursionError):
             if (table, column) in _DENYING:
                 raise RuntimeError(
@@ -331,16 +323,12 @@ def _rewrite_json_column(
             )
 
 
-def _rekey_overrides(
-    conn, renames: dict[str, str], removed: Sequence[str], *, drop_on_collision: bool
-) -> None:
+def _rekey_overrides(conn, renames: dict[str, str], removed: Sequence[str], *, drop_on_collision: bool) -> None:
     table, column = _OVERRIDES
     if not _ready(conn, table, column):
         return
     pattern = f"^({_names_pattern(renames, removed)})({_INSTANCE_SUFFIX_SEP}.*)?$"
-    for row_id, key, action in _batches(
-        conn, table, f"{column}, action", f"{column} ~ :pattern", {"pattern": pattern}
-    ):
+    for row_id, key, action in _batches(conn, table, f"{column}, action", f"{column} ~ :pattern", {"pattern": pattern}):
         new = _convert(key, renames, removed)
         if new is _DROP:
             conn.execute(sa.text(f"DELETE FROM {table} WHERE id = :id"), {"id": row_id})
@@ -371,9 +359,7 @@ def _rekey_overrides(
                 )
 
 
-def _rekey_preferences(
-    conn, renames: dict[str, str], removed: Sequence[str], *, drop_on_collision: bool
-) -> None:
+def _rekey_preferences(conn, renames: dict[str, str], removed: Sequence[str], *, drop_on_collision: bool) -> None:
     table, column = _PREFERENCES
     if not _ready(conn, table, column):
         return
@@ -386,13 +372,15 @@ def _rekey_preferences(
             conn.execute(sa.text(f"DELETE FROM {table} WHERE id = :id"), {"id": row_id})
         elif new != key:
             # Only an active row is bound by the unique (user_id, tool_key) index.
-            taken = revoked_at is None and conn.execute(
-                sa.text(
-                    f"SELECT 1 FROM {table} WHERE user_id = :user_id AND {column} = :new "
-                    f"AND revoked_at IS NULL"
-                ),
-                {"user_id": user_id, "new": new},
-            ).scalar()
+            taken = (
+                revoked_at is None
+                and conn.execute(
+                    sa.text(
+                        f"SELECT 1 FROM {table} WHERE user_id = :user_id AND {column} = :new AND revoked_at IS NULL"
+                    ),
+                    {"user_id": user_id, "new": new},
+                ).scalar()
+            )
             if not taken:
                 conn.execute(
                     sa.text(f"UPDATE {table} SET {column} = :new WHERE id = :id"),
@@ -406,9 +394,7 @@ def _rekey_preferences(
                 )
 
 
-def _migrate(
-    conn, renames: dict[str, str], removed: Sequence[str], *, drop_on_collision: bool
-) -> None:
+def _migrate(conn, renames: dict[str, str], removed: Sequence[str], *, drop_on_collision: bool) -> None:
     for table, column in _TOOL_NAME_ARRAY:
         _rewrite_json_column(
             conn,
@@ -428,9 +414,7 @@ def _migrate(
                 value,
                 renames,
                 removed,
-                lambda key: not provider_keyed
-                or key == _PROVIDER
-                or key.startswith(f"{_PROVIDER}@"),
+                lambda key: not provider_keyed or key == _PROVIDER or key.startswith(f"{_PROVIDER}@"),
             ),
             renames,
             removed,

@@ -23,11 +23,19 @@ def _node(code: str, *phases: str) -> dict:
 
 async def test_tcode_walk_counts_distinct_techniques_per_tactic(monkeypatch):
     pages = [
-        {"stixCoreObjects": {"pageInfo": {"endCursor": "c1", "hasNextPage": True},
-                             "edges": [_node("T1", "execution"), _node("T2", "execution", "persistence")]}},
+        {
+            "stixCoreObjects": {
+                "pageInfo": {"endCursor": "c1", "hasNextPage": True},
+                "edges": [_node("T1", "execution"), _node("T2", "execution", "persistence")],
+            }
+        },
         # T1 again on the next page: counted once.
-        {"stixCoreObjects": {"pageInfo": {"hasNextPage": False},
-                             "edges": [_node("T1", "execution"), _node("T3", "discovery")]}},
+        {
+            "stixCoreObjects": {
+                "pageInfo": {"hasNextPage": False},
+                "edges": [_node("T1", "execution"), _node("T3", "discovery")],
+            }
+        },
     ]
 
     async def fake_graphql(client, base_url, headers, query, variables=None):

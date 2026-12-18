@@ -236,7 +236,6 @@ async def test_provider_connectivity(
             "https://api.mistral.ai/v1/models",
             {"Authorization": f"Bearer {token.strip()}"},
         ),
-
         "jira": (
             # The cross-product /me endpoint validates the OAuth access token
             # (the cloud_id in extra_config is not needed just to verify auth).
@@ -262,9 +261,7 @@ async def test_provider_connectivity(
             return {"status": "error", "message": "Missing API key"}
         try:
             async with egress_client(timeout=CONNECTIVITY_TIMEOUT) as client:
-                resp = await client.get(
-                    "https://api.shodan.io/api-info", params={"key": api_key}
-                )
+                resp = await client.get("https://api.shodan.io/api-info", params={"key": api_key})
             if resp.status_code == 200:
                 return {"status": "ok", "message": f"{name} is connected and responding"}
             if resp.status_code in (401, 403):
@@ -476,16 +473,11 @@ async def test_provider_connectivity(
                 if not await validate_cti_key(cti_key, timeout=CONNECTIVITY_TIMEOUT):
                     return {
                         "status": "error",
-                        "message": (
-                            "CTI API authentication failed - the CTI API key "
-                            "may be invalid or revoked"
-                        ),
+                        "message": ("CTI API authentication failed - the CTI API key may be invalid or revoked"),
                     }
                 validated.append("CTI API")
             if service_key:
-                if not await validate_service_key(
-                    service_key, timeout=CONNECTIVITY_TIMEOUT
-                ):
+                if not await validate_service_key(service_key, timeout=CONNECTIVITY_TIMEOUT):
                     return {
                         "status": "error",
                         "message": (
@@ -710,10 +702,7 @@ async def test_provider_connectivity(
         if not all([sub, rg, ws]):
             return {
                 "status": "error",
-                "message": (
-                    "Missing subscription_id, resource_group, or workspace_name "
-                    "in extra config"
-                ),
+                "message": ("Missing subscription_id, resource_group, or workspace_name in extra config"),
             }
         checks["sentinel"] = (
             (
@@ -830,8 +819,7 @@ async def test_provider_connectivity(
             return {
                 "status": "error",
                 "message": (
-                    "Missing or invalid base_url (the Mattermost URL, e.g. "
-                    "https://chat.company.com) in extra config"
+                    "Missing or invalid base_url (the Mattermost URL, e.g. https://chat.company.com) in extra config"
                 ),
             }
         # build_mattermost_headers raises on a blank token; this function must not.
@@ -954,9 +942,7 @@ async def test_provider_connectivity(
         # probe (200 = ok, 401 = auth failed).
         checks["fortisiem"] = (
             f"{fortisiem_api_base(base_url)}/watchlist/cnt",
-            build_fortisiem_headers(
-                (extra.get("organization") or "").strip(), username, token
-            ),
+            build_fortisiem_headers((extra.get("organization") or "").strip(), username, token),
         )
     elif provider == "xsoar":
         # Cortex XSOAR needs version-aware headers (API key + optional
@@ -1087,6 +1073,16 @@ async def test_provider_connectivity(
         compound = f"{wordsmith_base_url(region)}||{credential}" if region else credential
         ok, message = await wordsmith_validate(compound)
         return {"status": "ok" if ok else "error", "message": message}
+    elif provider == "legora":
+        # A one-row read with the key (region host, scope named on a 403), or
+        # an MCP session on Ask Legora with the OAuth grant.
+        from app.integrations.providers.legora import compose_token as legora_token
+        from app.integrations.providers.legora import validate_connection as legora_validate
+
+        auth_type = getattr(integration, "auth_type", None) if integration is not None else None
+        compound = legora_token((extra.get("region") or "").strip(), auth_type, token or "")
+        ok, message = await legora_validate(compound)
+        return {"status": "ok" if ok else "error", "message": message}
     elif provider == "hackerone":
         # HackerOne uses HTTP Basic auth (token identifier + token value).
         # Delegate to the provider's own validate_connection so the test shares
@@ -1175,10 +1171,7 @@ async def test_provider_connectivity(
         if not base_url:
             return {
                 "status": "error",
-                "message": (
-                    "Missing base_url (MISP instance URL, e.g. "
-                    "https://misp.company.com) in extra config"
-                ),
+                "message": ("Missing base_url (MISP instance URL, e.g. https://misp.company.com) in extra config"),
             }
         # Strip + validate the key before building the header so a blank
         # credential surfaces as a clear configuration error (MISP sends the
@@ -1200,8 +1193,7 @@ async def test_provider_connectivity(
             return {
                 "status": "error",
                 "message": (
-                    "Missing base_url (TheHive instance URL, e.g. "
-                    "https://thehive.company.com) in extra config"
+                    "Missing base_url (TheHive instance URL, e.g. https://thehive.company.com) in extra config"
                 ),
             }
         thehive_key = (token or "").strip()
@@ -1259,9 +1251,7 @@ async def test_provider_connectivity(
         # not merely that something answers 200; with an API token it also
         # says whom the token acts as. describe_connectivity never raises and
         # words every failure itself.
-        ok, message = await XtmHubIntegration().describe_connectivity(
-            extra.get("base_url"), token or ""
-        )
+        ok, message = await XtmHubIntegration().describe_connectivity(extra.get("base_url"), token or "")
         return {"status": "ok" if ok else "error", "message": message}
     elif provider == "supabase":
         from app.integrations.providers.supabase import (
@@ -1299,11 +1289,7 @@ async def test_provider_connectivity(
         events_token = (extra.get("events_api_key") or "").strip()
         scim_url = (extra.get("scim_base_url") or "").strip().rstrip("/")
         scim_token = (extra.get("scim_api_key") or "").strip()
-        if (
-            not (connect_url and connect_token)
-            and not events_token
-            and not (scim_url and scim_token)
-        ):
+        if not (connect_url and connect_token) and not events_token and not (scim_url and scim_token):
             return {
                 "status": "error",
                 "message": (
@@ -1337,9 +1323,7 @@ async def test_provider_connectivity(
 
         # Rapid7 authenticates with the API key in the X-Api-Key header;
         # GET /validate confirms the key (and the region base URL).
-        base_url = (
-            extra.get("base_url") or "https://us.api.insight.rapid7.com"
-        ).strip()
+        base_url = (extra.get("base_url") or "https://us.api.insight.rapid7.com").strip()
         checks["rapid7"] = (
             f"{rapid7_api_base(base_url)}/validate",
             build_rapid7_headers(token),
@@ -1353,9 +1337,7 @@ async def test_provider_connectivity(
         # Recorded Future authenticates with the API token in the X-RFToken
         # header; the IP risk-rule catalog is a lightweight authenticated GET
         # that needs only basic Connect API access.
-        base_url = (
-            extra.get("base_url") or "https://api.recordedfuture.com"
-        ).strip()
+        base_url = (extra.get("base_url") or "https://api.recordedfuture.com").strip()
         checks["recorded_future"] = (
             f"{rf_api_base(base_url)}/v2/ip/riskrules",
             build_rf_headers(token),
@@ -1404,9 +1386,7 @@ async def test_provider_connectivity(
         # tokens and this function must never raise.
         if not (token or "").strip():
             return {"status": "error", "message": "Missing API key"}
-        base_url = (
-            extra.get("base_url") or "https://platform.sublime.security"
-        ).strip()
+        base_url = (extra.get("base_url") or "https://platform.sublime.security").strip()
         checks["sublime"] = (
             f"{sublime_api_base(base_url)}/v0/rules?limit=1",
             build_sublime_headers(token),
@@ -1481,8 +1461,7 @@ async def test_provider_connectivity(
         # is a cheap, universally-permitted authenticated probe (200 = ok,
         # 401 = auth failed). build_qualys_headers adds the mandatory header.
         checks["qualys"] = (
-            f"{qualys_api_base(base_url)}/api/2.0/fo/knowledge_base/vuln/"
-            "?action=list&ids=0&details=None",
+            f"{qualys_api_base(base_url)}/api/2.0/fo/knowledge_base/vuln/?action=list&ids=0&details=None",
             build_qualys_headers(username, token),
         )
     elif provider == "anomali":
@@ -1529,9 +1508,7 @@ async def test_provider_connectivity(
         # (200 = ok, 401 = bad key, 404 = wrong company ID). The Company ID
         # is user-controlled extra_config, so it is percent-encoded before
         # being interpolated into the path.
-        base_url = (
-            extra.get("base_url") or "https://platform.socradar.com/api"
-        ).strip()
+        base_url = (extra.get("base_url") or "https://platform.socradar.com/api").strip()
         checks["socradar"] = (
             f"{socradar_api_base(base_url)}"
             f"/company/{quote(socradar_company_id, safe='')}"
@@ -1552,9 +1529,7 @@ async def test_provider_connectivity(
             # V2 mode (OAuth client credentials): delegate to the provider's
             # own validation so the test shares the runtime token-exchange
             # path (POST /oauth/token + a 1-record /v2/alerts probe).
-            ok, message = await validate_doppel_v2_connection(
-                base_url, client_id, client_secret
-            )
+            ok, message = await validate_doppel_v2_connection(base_url, client_id, client_secret)
             return {"status": "ok" if ok else "error", "message": message}
         # Strip + validate the key before building the headers so a blank
         # credential surfaces as a clear configuration error instead of the
@@ -1564,8 +1539,7 @@ async def test_provider_connectivity(
             return {
                 "status": "error",
                 "message": (
-                    "Missing credentials - set either the V1 organization "
-                    "API key or a V2 client_id + client_secret"
+                    "Missing credentials - set either the V1 organization API key or a V2 client_id + client_secret"
                 ),
             }
         # V1: Doppel authenticates with the x-api-key (+ optional
@@ -1607,10 +1581,7 @@ async def test_provider_connectivity(
         if not base_url:
             return {
                 "status": "error",
-                "message": (
-                    "Missing base_url (instance URL, e.g. "
-                    "https://acme.service-now.com) in extra config"
-                ),
+                "message": ("Missing base_url (instance URL, e.g. https://acme.service-now.com) in extra config"),
             }
         username = (extra.get("username") or "").strip()
         if not username:
@@ -1734,10 +1705,7 @@ async def test_provider_connectivity(
         if not auth_key:
             return {
                 "status": "error",
-                "message": (
-                    "Missing API key - paste your free abuse.ch Auth-Key "
-                    "from auth.abuse.ch"
-                ),
+                "message": ("Missing API key - paste your free abuse.ch Auth-Key from auth.abuse.ch"),
             }
         checks["abusech"] = (
             f"{URLHAUS_API}/urls/recent/limit/1/",
@@ -1806,8 +1774,7 @@ async def test_provider_connectivity(
             return {
                 "status": "error",
                 "message": (
-                    "Missing base_url (management endpoint, e.g. "
-                    "https://splunk.example.com:8089) in extra config"
+                    "Missing base_url (management endpoint, e.g. https://splunk.example.com:8089) in extra config"
                 ),
             }
         # Strip + validate the secret before building the auth header so a blank

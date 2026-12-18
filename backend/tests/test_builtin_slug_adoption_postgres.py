@@ -94,9 +94,7 @@ async def test_a_persons_agent_on_a_builtin_slug_is_moved_aside(monkeypatch):
 
         async with db.sessions() as session:
             kept = await session.get(Agent, mine_id)
-            builtin = (
-                await session.execute(select(Agent).where(Agent.slug == _SLUG))
-            ).scalar_one()
+            builtin = (await session.execute(select(Agent).where(Agent.slug == _SLUG))).scalar_one()
 
     assert kept.slug == f"{_SLUG}-2"
     assert kept.is_builtin is False
@@ -130,11 +128,7 @@ async def test_a_company_managed_agent_on_a_builtin_slug_is_still_adopted(monkey
         await _seed(monkeypatch, db.sessions)
 
         async with db.sessions() as session:
-            rows = (
-                (await session.execute(select(Agent).where(Agent.slug.like(f"{_SLUG}%"))))
-                .scalars()
-                .all()
-            )
+            rows = (await session.execute(select(Agent).where(Agent.slug.like(f"{_SLUG}%")))).scalars().all()
 
     assert [r.id for r in rows] == [legacy_id]
     assert rows[0].is_builtin is True
@@ -165,9 +159,7 @@ async def test_a_persons_agent_an_earlier_boot_adopted_is_handed_back(monkeypatc
 
         async with db.sessions() as session:
             kept = await session.get(Agent, adopted_id)
-            builtin = (
-                await session.execute(select(Agent).where(Agent.slug == _SLUG))
-            ).scalar_one()
+            builtin = (await session.execute(select(Agent).where(Agent.slug == _SLUG))).scalar_one()
 
     assert kept.slug == f"{_SLUG}-2"
     assert kept.is_builtin is False
@@ -232,9 +224,7 @@ def _seed_owns(monkeypatch) -> None:
         "BUILTIN_KNOWLEDGE_BASES",
         [{"slug": "seeded-kb", "bind_to_agent_slugs": [_SLUG]}],
     )
-    monkeypatch.setattr(
-        seed, "BUILTIN_SKILLS", [{"slug": "seeded-skill", "bind_to_agent_slugs": [_SLUG]}]
-    )
+    monkeypatch.setattr(seed, "BUILTIN_SKILLS", [{"slug": "seeded-skill", "bind_to_agent_slugs": [_SLUG]}])
     monkeypatch.setattr(
         seed,
         "BUILTIN_INTEGRATIONS",
@@ -246,16 +236,23 @@ async def _adopted_with_seed_rows(session, person: User, slug: str) -> dict:
     """A person's agent as an adopting boot left it, with the seed's rows on it
     and one row of each kind the person added themselves."""
     seeded_kb = KnowledgeBase(
-        is_builtin=True, is_company_managed=True, name="Seeded KB",
+        is_builtin=True,
+        is_company_managed=True,
+        name="Seeded KB",
         tags=["builtin", "slug:seeded-kb"],
     )
     own_kb = KnowledgeBase(user_id=person.id, name="My KB", tags=[])
     seeded_skill = AgentSkill(
-        is_company_managed=True, name="Seeded skill", tags=["builtin", "slug:seeded-skill"],
+        is_company_managed=True,
+        name="Seeded skill",
+        tags=["builtin", "slug:seeded-skill"],
     )
     own_skill = AgentSkill(user_id=person.id, name="My skill", tags=[])
     seeded_int = Integration(
-        provider="opencti", name="Seeded", is_builtin=True, is_company_managed=True,
+        provider="opencti",
+        name="Seeded",
+        is_builtin=True,
+        is_company_managed=True,
     )
     own_int = Integration(provider="opencti", name="Mine", user_id=person.id)
     session.add_all([seeded_kb, own_kb, seeded_skill, own_skill, seeded_int, own_int])
@@ -278,21 +275,35 @@ async def _adopted_with_seed_rows(session, person: User, slug: str) -> dict:
     await session.flush()
 
     seeded_asg = Assignment(
-        agent_id=adopted.id, user_id=person.id, name="Seeded briefing",
-        trigger_type="manual", trigger_config={}, prompt="Seeded.",
+        agent_id=adopted.id,
+        user_id=person.id,
+        name="Seeded briefing",
+        trigger_type="manual",
+        trigger_config={},
+        prompt="Seeded.",
     )
     own_asg = Assignment(
-        agent_id=adopted.id, user_id=person.id, name="My assignment",
-        trigger_type="manual", trigger_config={}, prompt="Mine.",
+        agent_id=adopted.id,
+        user_id=person.id,
+        name="My assignment",
+        trigger_type="manual",
+        trigger_config={},
+        prompt="Mine.",
     )
     intent = Intent(name=f"test.intent.{uuid.uuid4().hex[:8]}")
     session.add_all([seeded_asg, own_asg, intent])
     await session.flush()
     global_binding = IntentBinding(
-        intent_id=intent.id, agent_id=adopted.id, user_id=None, is_builtin=True,
+        intent_id=intent.id,
+        agent_id=adopted.id,
+        user_id=None,
+        is_builtin=True,
     )
     own_binding = IntentBinding(
-        intent_id=intent.id, agent_id=adopted.id, user_id=person.id, is_builtin=False,
+        intent_id=intent.id,
+        agent_id=adopted.id,
+        user_id=person.id,
+        is_builtin=False,
     )
     session.add_all([global_binding, own_binding])
     await session.commit()
@@ -308,14 +319,10 @@ async def _adopted_with_seed_rows(session, person: User, slug: str) -> dict:
 
 async def _left_on(session, agent_id) -> tuple[Agent, list, list]:
     agent = await session.get(Agent, agent_id)
-    assignments = (
-        await session.execute(select(Assignment.id).where(Assignment.agent_id == agent_id))
-    ).scalars().all()
+    assignments = (await session.execute(select(Assignment.id).where(Assignment.agent_id == agent_id))).scalars().all()
     bindings = (
-        await session.execute(
-            select(IntentBinding.id).where(IntentBinding.agent_id == agent_id)
-        )
-    ).scalars().all()
+        (await session.execute(select(IntentBinding.id).where(IntentBinding.agent_id == agent_id))).scalars().all()
+    )
     return agent, list(assignments), list(bindings)
 
 

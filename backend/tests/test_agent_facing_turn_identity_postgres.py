@@ -36,19 +36,38 @@ async def _system_prompt(monkeypatch, handover_context: dict | None) -> str:
         session.add(user)
         await session.flush()
         agent = Agent(
-            name="Partner Desk", slug="partner-desk", persona=_PERSONA, enabled=True, user_id=user.id,
-            is_builtin=False, is_company_managed=False, builtin_tool_ids=[], handover_agent_ids=[],
-            integration_bindings={}, mcp_server_ids=[], custom_tool_ids=[], knowledge_base_ids=[],
-            output_format="markdown", memory_short_term_enabled=False, memory_medium_term_enabled=False,
-            memory_persistent_enabled=False, memory_user_enabled=False,
+            name="Partner Desk",
+            slug="partner-desk",
+            persona=_PERSONA,
+            enabled=True,
+            user_id=user.id,
+            is_builtin=False,
+            is_company_managed=False,
+            builtin_tool_ids=[],
+            handover_agent_ids=[],
+            integration_bindings={},
+            mcp_server_ids=[],
+            custom_tool_ids=[],
+            knowledge_base_ids=[],
+            output_format="markdown",
+            memory_short_term_enabled=False,
+            memory_medium_term_enabled=False,
+            memory_persistent_enabled=False,
+            memory_user_enabled=False,
         )
         session.add(agent)
         await session.commit()
         measured = _stub_turn(monkeypatch)
         with pytest.raises(_StopTurnError):
             await run_agent_chat(
-                session, str(user.id), agent, [], "Which primary asset is mine?",
-                handover_context=handover_context, meter_quota=False, prebuilt_llm=_LLM,
+                session,
+                str(user.id),
+                agent,
+                [],
+                "Which primary asset is mine?",
+                handover_context=handover_context,
+                meter_quota=False,
+                prebuilt_llm=_LLM,
             )
     (prompt,) = [text for text in measured if isinstance(text, str) and text.startswith(_PERSONA)]
     return prompt

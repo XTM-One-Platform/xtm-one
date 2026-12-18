@@ -116,12 +116,7 @@ SHADOW_PAIRS = {
 
 def _details_with_package_metrics():
     """A result carrying the package's own performance metrics, as a real run does."""
-    return _details(
-        metric_results={
-            key: {"status": "scored", "value": 1.0}
-            for key in set(SHADOW_PAIRS.values())
-        }
-    )
+    return _details(metric_results={key: {"status": "scored", "value": 1.0} for key in set(SHADOW_PAIRS.values())})
 
 
 class _FakeResult:
@@ -187,9 +182,7 @@ def test_extract_metrics_emits_no_shadowed_legacy_key(key):
     reporting one opaque failure for six independent measurements.
     """
     metrics = extract_metrics(_details_with_package_metrics())
-    assert key not in metrics, (
-        f"{key!r} duplicates {SHADOW_PAIRS[key]!r} from the same execution_details"
-    )
+    assert key not in metrics, f"{key!r} duplicates {SHADOW_PAIRS[key]!r} from the same execution_details"
 
 
 def test_one_row_per_performance_measurement():
@@ -200,9 +193,7 @@ def test_one_row_per_performance_measurement():
     """
     metrics = extract_metrics(_details_with_package_metrics())
     duplicated = {
-        legacy: package
-        for legacy, package in SHADOW_PAIRS.items()
-        if legacy in metrics and package in metrics
+        legacy: package for legacy, package in SHADOW_PAIRS.items() if legacy in metrics and package in metrics
     }
     assert not duplicated, f"same measurement stored under two keys: {duplicated}"
 
@@ -220,17 +211,13 @@ async def test_an_unavailable_cost_is_not_persisted_as_a_value():
     The package's cost key is written when the outcome is `scored` and withheld
     when it is `unavailable`: a 0 would be averaged in as a real price.
     """
-    unavailable = await _log(
-        metric_results={"performance.cost.llm": {"status": "unavailable", "value": None}}
-    )
+    unavailable = await _log(metric_results={"performance.cost.llm": {"status": "unavailable", "value": None}})
     assert "cost_usd" not in unavailable.keys
     assert "performance.cost.llm" not in unavailable.keys, (
         "an unavailable cost must not be persisted at all, let alone as 0"
     )
 
-    scored = await _log(
-        metric_results={"performance.cost.llm": {"status": "scored", "value": 0.34}}
-    )
+    scored = await _log(metric_results={"performance.cost.llm": {"status": "scored", "value": 0.34}})
     assert scored.keys == unavailable.keys | {"performance.cost.llm"}, (
         "only the cost key may differ between the priced and unpriced cases"
     )
@@ -288,9 +275,7 @@ async def test_a_stored_legacy_row_is_never_rewritten():
             self.queried = set()
 
         async def execute(self, stmt, *_args, **_kwargs):
-            self.queried.update(
-                v for v in stmt.compile().params.values() if isinstance(v, str)
-            )
+            self.queried.update(v for v in stmt.compile().params.values() if isinstance(v, str))
             return _FakeResult()
 
     session = _KeyRecordingSession()
@@ -414,10 +399,7 @@ def test_a_malformed_blob_yields_no_metrics_rather_than_raising(blob):
 def test_a_boolean_is_not_a_measurement():
     """``bool`` is an ``int``, so nothing here may quietly become 1.0 or 0.0."""
     assert extract_metrics({"judge_duration_ms": True}) == {}
-    assert (
-        extract_metrics({"metric_results": {"json.k": {"status": "scored", "value": True}}})
-        == {}
-    )
+    assert extract_metrics({"metric_results": {"json.k": {"status": "scored", "value": True}}}) == {}
 
 
 def test_the_guards_do_not_touch_a_well_formed_blob():
@@ -448,8 +430,12 @@ def test_the_guards_do_not_touch_a_well_formed_blob():
         {"metric_results": {"json.k": {"status": "scored", "value": int("9" * 400)}}},
     ],
     ids=[
-        "judge_inf", "total_nan", "value_nan", "value_neg_inf",
-        "judge_overflow", "value_overflow",
+        "judge_inf",
+        "total_nan",
+        "value_nan",
+        "value_neg_inf",
+        "judge_overflow",
+        "value_overflow",
     ],
 )
 def test_a_non_finite_number_is_not_a_measurement(blob):
@@ -463,9 +449,7 @@ def test_a_non_finite_number_is_not_a_measurement(blob):
 
 def test_a_zero_is_still_a_measurement():
     """The finite gate must not confuse "no number" with "the number nought"."""
-    assert extract_metrics(
-        {"metric_results": {"json.k": {"status": "scored", "value": 0.0}}}
-    ) == {"json.k": 0.0}
+    assert extract_metrics({"metric_results": {"json.k": {"status": "scored", "value": 0.0}}}) == {"json.k": 0.0}
     assert extract_metrics({"judge_duration_ms": 0})["judge_seconds"] == 0.0
 
 
@@ -618,7 +602,13 @@ def test_a_scored_metric_s_counts_are_extracted():
         {"status": "scored", "value": 1.0, "detail": {"numerator": 10**400, "denominator": 10**400}},
     ],
     ids=[
-        "not_scored", "bool", "negative", "more_than_all", "zero_total", "nan", "no_detail",
+        "not_scored",
+        "bool",
+        "negative",
+        "more_than_all",
+        "zero_total",
+        "nan",
+        "no_detail",
         "beyond_float",
     ],
 )

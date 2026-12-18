@@ -93,7 +93,13 @@ def test_stored_spans_give_the_ledger_live_spans_give():
             "level": "DEFAULT",
             "usage_details": {"input": 3, "output": 4},
         },
-        {"type": "TOOL", "name": "tool:search", "duration_ms": 5.0, "level": "ERROR", "status_message": "TimeoutError: x"},
+        {
+            "type": "TOOL",
+            "name": "tool:search",
+            "duration_ms": 5.0,
+            "level": "ERROR",
+            "status_message": "TimeoutError: x",
+        },
         {"type": "SPAN", "name": "iteration"},
     ]
 

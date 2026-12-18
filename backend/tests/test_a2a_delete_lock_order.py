@@ -318,7 +318,9 @@ class TestEachDeletionRoute:
         _assert_tasks_locked_first(db.log)
         _assert_locked_again_right_before(db.log, "delete assignment_runs")
         locks = [
-            i for i, sql in enumerate(statements) if sql.startswith("SELECT a2a_tasks.id") and "FOR NO KEY UPDATE" in sql
+            i
+            for i, sql in enumerate(statements)
+            if sql.startswith("SELECT a2a_tasks.id") and "FOR NO KEY UPDATE" in sql
         ]
         assert all("agent_id" not in statements[i] and "a2a_exposures" not in statements[i] for i in locks), statements
         agent_row = next(i for i, sql in enumerate(statements) if "FROM agents" in sql and "FOR UPDATE" in sql)

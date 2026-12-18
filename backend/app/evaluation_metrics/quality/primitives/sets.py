@@ -60,17 +60,13 @@ def _sort_key(item: object) -> tuple[Any, ...]:
         return (_STR_RANK, item)
     if isinstance(item, tuple):
         return (_TUPLE_RANK, tuple(_sort_key(element) for element in item))
-    raise TypeError(
-        f"cannot deterministically order value of type {type(item).__name__!r}"
-    )
+    raise TypeError(f"cannot deterministically order value of type {type(item).__name__!r}")
 
 
 def _validate_count(name: str, value: int) -> None:
     """Reject booleans, non-integers, and negative values for a diagnostic count."""
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(
-            f"{name} must be a non-boolean int, got {type(value).__name__!r}"
-        )
+        raise TypeError(f"{name} must be a non-boolean int, got {type(value).__name__!r}")
     if value < 0:
         raise ValueError(f"{name} must be non-negative, got {value!r}")
 
@@ -115,9 +111,7 @@ class DiagnosticSet[T]:
         }
 
 
-def set_diagnostics[T: Hashable](
-    reference: Iterable[T], prediction: Iterable[T]
-) -> DiagnosticSet[T]:
+def set_diagnostics[T: Hashable](reference: Iterable[T], prediction: Iterable[T]) -> DiagnosticSet[T]:
     """Compare two collections as sets (duplicates collapsed).
 
     Args:
@@ -134,14 +128,10 @@ def set_diagnostics[T: Hashable](
     missing: tuple[T, ...] = tuple(sorted(ref - pred, key=_sort_key))
     spurious: tuple[T, ...] = tuple(sorted(pred - ref, key=_sort_key))
     tp = len(ref & pred)
-    return DiagnosticSet(
-        tp=tp, fp=len(spurious), fn=len(missing), missing=missing, spurious=spurious
-    )
+    return DiagnosticSet(tp=tp, fp=len(spurious), fn=len(missing), missing=missing, spurious=spurious)
 
 
-def multiset_diagnostics[T: Hashable](
-    reference: Iterable[T], prediction: Iterable[T]
-) -> DiagnosticSet[T]:
+def multiset_diagnostics[T: Hashable](reference: Iterable[T], prediction: Iterable[T]) -> DiagnosticSet[T]:
     """Compare two collections as multisets (duplicates are meaningful).
 
     Args:
@@ -158,9 +148,7 @@ def multiset_diagnostics[T: Hashable](
     missing: tuple[T, ...] = tuple(sorted((ref - pred).elements(), key=_sort_key))
     spurious: tuple[T, ...] = tuple(sorted((pred - ref).elements(), key=_sort_key))
     tp = sum((ref & pred).values())
-    return DiagnosticSet(
-        tp=tp, fp=len(spurious), fn=len(missing), missing=missing, spurious=spurious
-    )
+    return DiagnosticSet(tp=tp, fp=len(spurious), fn=len(missing), missing=missing, spurious=spurious)
 
 
 __all__ = [

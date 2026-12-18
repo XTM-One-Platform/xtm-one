@@ -128,12 +128,8 @@ def test_the_local_override_wins_when_set(gate_on, monkeypatch):
     cost nothing but this test.
     """
     monkeypatch.setattr(settings, "xtm_hub_platform_id", "override-name")
-    assert _resolve_hub_entitlement(
-        _userinfo(**{f"{PLATFORM}_groups": ["Admin"]})
-    ).status is HubStatus.REFUSED
-    assert _resolve_hub_entitlement(
-        _userinfo(**{"override-name_groups": ["Admin"]})
-    ).is_admin is True
+    assert _resolve_hub_entitlement(_userinfo(**{f"{PLATFORM}_groups": ["Admin"]})).status is HubStatus.REFUSED
+    assert _resolve_hub_entitlement(_userinfo(**{"override-name_groups": ["Admin"]})).is_admin is True
 
 
 def test_an_enabled_gate_with_no_identifier_fails_closed(monkeypatch):
@@ -206,9 +202,7 @@ def test_admin_marker_is_matched_exactly_including_case(gate_on, near_miss):
 
 def test_admin_marker_is_read_from_this_instance_claim_only(gate_on):
     """Administrator elsewhere is not administrator here (FR-004)."""
-    info = _userinfo(
-        **{f"{PLATFORM}_groups": ["User"], f"{OTHER_PLATFORM}_groups": ["Admin"]}
-    )
+    info = _userinfo(**{f"{PLATFORM}_groups": ["User"], f"{OTHER_PLATFORM}_groups": ["Admin"]})
     assert _resolve_hub_entitlement(info).is_admin is False
 
 
@@ -420,9 +414,7 @@ async def test_a_refusal_redirects_rather_than_raising(gate_on, oidc_stack):
     response = await oidc_callback(request=None, code="x", db=_FakeDb())
 
     assert response.status_code in (302, 303, 307)
-    assert response.headers["location"] == (
-        "https://app.example.com/login?sso_error=not_authorised"
-    )
+    assert response.headers["location"] == ("https://app.example.com/login?sso_error=not_authorised")
 
 
 async def test_the_refusal_discloses_no_criteria(gate_on, oidc_stack):
@@ -459,9 +451,7 @@ async def test_a_refusal_is_recorded_against_an_existing_account(gate_on, oidc_s
     assert db.committed
 
 
-async def test_a_refusal_for_an_unknown_address_is_logged_not_stored(
-    gate_on, oidc_stack, caplog
-):
+async def test_a_refusal_for_an_unknown_address_is_logged_not_stored(gate_on, oidc_stack, caplog):
     """FR-009a: nothing to attribute a row to, so nothing is written.
 
     A refusal can only follow a *successful* authentication at the Hub, so an
@@ -478,9 +468,7 @@ async def test_a_refusal_for_an_unknown_address_is_logged_not_stored(
     assert any("person@example.com" in r.getMessage() for r in caplog.records)
 
 
-async def test_the_recorded_reason_omits_the_corporate_group_claim(
-    gate_on, oidc_stack, caplog
-):
+async def test_the_recorded_reason_omits_the_corporate_group_claim(gate_on, oidc_stack, caplog):
     """FR-004a extends to what we write down, not only what we read."""
     oidc_stack.userinfo = _userinfo()
     db = _FakeDb(existing_user=_user("user"))
@@ -488,9 +476,7 @@ async def test_the_recorded_reason_omits_the_corporate_group_claim(
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
         await oidc_callback(request=None, code="x", db=db)
 
-    written = db.audit_rows[0].summary + " ".join(
-        r.getMessage() for r in caplog.records
-    )
+    written = db.audit_rows[0].summary + " ".join(r.getMessage() for r in caplog.records)
     for leaked in ("Filigran", "Engineering", "xtm-hub.filigran.io"):
         assert leaked not in written
 
@@ -525,9 +511,7 @@ async def test_an_existing_admin_is_demoted_on_sign_in(gate_on, oidc_stack):
     assert existing.role == "user"
 
 
-async def test_the_hub_overrides_the_promote_only_auto_admin_toggle(
-    gate_on, oidc_stack, monkeypatch
-):
+async def test_the_hub_overrides_the_promote_only_auto_admin_toggle(gate_on, oidc_stack, monkeypatch):
     """Both mechanisms can fire on one sign-in; under the gate the Hub wins.
 
     ``_apply_auto_admin`` runs inside account resolution and promotes. The Hub
@@ -601,9 +585,7 @@ async def test_the_gate_reads_the_userinfo_endpoint_too(gate_on, oidc_stack, mon
 # ===================================================================
 
 
-async def test_an_unconfigured_deployment_signs_in_exactly_as_before(
-    gate_off, oidc_stack
-):
+async def test_an_unconfigured_deployment_signs_in_exactly_as_before(gate_off, oidc_stack):
     """SC-004: the feature must be invisible to everyone who did not ask for it.
 
     An unknown address, carrying no XTM Hub claim of any kind, is still
@@ -841,10 +823,7 @@ async def test_provider_text_cannot_forge_a_log_line(gate_off, caplog, forged):
 async def test_provider_text_is_truncated(gate_off, caplog):
     """One request must not cost an unbounded number of log bytes."""
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
-        await oidc_callback(
-            request=None,
-            error="x" * 5000, error_description="y" * 5000, db=_FakeDb()
-        )
+        await oidc_callback(request=None, error="x" * 5000, error_description="y" * 5000, db=_FakeDb())
 
     logged = " ".join(r.getMessage() for r in caplog.records)
     assert "(truncated)" in logged
@@ -1036,9 +1015,7 @@ async def test_the_platform_admin_exemption_writes_no_role_row(gate_on, oidc_sta
     """
     monkeypatch.setattr(settings, "admin_email", "operator@example.com")
     existing = _user("admin", email="operator@example.com")
-    oidc_stack.userinfo = _userinfo(
-        email="operator@example.com", **{f"{PLATFORM}_groups": ["User"]}
-    )
+    oidc_stack.userinfo = _userinfo(email="operator@example.com", **{f"{PLATFORM}_groups": ["User"]})
     db = _FakeDb(existing_user=existing)
 
     await oidc_callback(request=None, code="x", db=db)

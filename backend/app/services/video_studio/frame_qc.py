@@ -271,7 +271,9 @@ def integration_score(qc: dict | None) -> float | None:
     scores = [
         float(record["integration"]["score"])
         for record in (logo_check(qc), logo_tracked(qc))
-        if record is not None and isinstance(record.get("integration"), dict) and record["integration"].get("score") is not None
+        if record is not None
+        and isinstance(record.get("integration"), dict)
+        and record["integration"].get("score") is not None
     ]
     return min(scores) if scores else None
 
@@ -289,7 +291,10 @@ def logo_gate(qc: dict | None) -> dict | None:
         if record is not None and isinstance(record.get("integration"), dict)
     ]
     if measured:
-        gate["integration"] = min(measured, key=lambda one: (bool(one.get("passed", True) or one.get("waived")), float(one.get("score") or 0.0)))
+        gate["integration"] = min(
+            measured,
+            key=lambda one: (bool(one.get("passed", True) or one.get("waived")), float(one.get("score") or 0.0)),
+        )
     return gate
 
 
@@ -298,7 +303,9 @@ def integration_frame_ids(qc: dict | None) -> list[str]:
     return [
         str(record["integration"]["frame_file_id"])
         for record in (logo_check(qc), logo_tracked(qc))
-        if record is not None and isinstance(record.get("integration"), dict) and record["integration"].get("frame_file_id")
+        if record is not None
+        and isinstance(record.get("integration"), dict)
+        and record["integration"].get("frame_file_id")
     ]
 
 

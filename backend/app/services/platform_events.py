@@ -554,6 +554,15 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "component_slug",
         ),
     },
+    "integration.connected": {
+        "description": (
+            "The person a sign-in handoff designated signed an integration in with their own account "
+            "(once per sign-in; their sign-in access is already removed): run an acceptance test or enable "
+            "what waited for the account. Payload: integration_id, integration_name, provider, signer "
+            "(user id), requested_by (user id). Heard by the requesting agent's assignments."
+        ),
+        "filter_keys": ("integration_id", "provider", "signer", "requested_by"),
+    },
     "platform.default_model_route.changed": {
         "description": (
             "A default model route of Settings > AI and models > Models (agent_default, routing, fallback, "
@@ -1747,9 +1756,7 @@ async def _note_live_holder(
     item_id = safe_uuid(payload.get("object_id"))
     if item_id is None:
         return None
-    item = (
-        await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())
-    ).scalar_one_or_none()
+    item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())).scalar_one_or_none()
     holder_id = item.claimed_by_run_id if item is not None else None
     # The holder itself, whichever of the assignment's live runs it is.
     live = (
@@ -2009,8 +2016,10 @@ async def _dispatch_assignments(
         if name.startswith("run.") and payload.get("assignment_id") == str(sub.assignment_id):
             continue
         # Never wake the run that raised the event about itself.
-        if payload.get("actor_agent_id") and payload.get("actor_agent_id") == str(sub.agent_id) and (
-            getattr(assignment, "ignore_self_triggered_events", False)
+        if (
+            payload.get("actor_agent_id")
+            and payload.get("actor_agent_id") == str(sub.agent_id)
+            and (getattr(assignment, "ignore_self_triggered_events", False))
         ):
             continue
         try:

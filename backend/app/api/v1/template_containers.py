@@ -222,11 +222,8 @@ async def _get_visible_container(
     if user_group_ids is None:
         user_group_ids = await get_user_group_ids(db, user.id)
     result = await db.execute(
-        user_visible_query(
-            TemplateContainer, user.id, user_group_ids, is_admin=user.is_admin
-        ).where(
-            TemplateContainer.id
-            == parse_path_id(container_id, not_found_detail="Template container not found")
+        user_visible_query(TemplateContainer, user.id, user_group_ids, is_admin=user.is_admin).where(
+            TemplateContainer.id == parse_path_id(container_id, not_found_detail="Template container not found")
         )
     )
     container = result.scalar_one_or_none()
@@ -275,9 +272,7 @@ async def _get_writable_container(
     return container
 
 
-async def _get_asset(
-    db: AsyncSession, container: TemplateContainer, asset_id: str
-) -> FileAttachment:
+async def _get_asset(db: AsyncSession, container: TemplateContainer, asset_id: str) -> FileAttachment:
     """Load one asset, scoped to *container* so ids can't be probed across containers."""
     result = await db.execute(
         select(FileAttachment).where(
@@ -321,8 +316,7 @@ async def _read_upload(file: UploadFile) -> tuple[bytes, str, str]:
         raise HTTPException(
             status_code=413,
             detail=(
-                f"File too large ({len(raw_bytes):,} bytes). Maximum is "
-                f"{MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB."
+                f"File too large ({len(raw_bytes):,} bytes). Maximum is {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB."
             ),
         )
     filename = file.filename or "template_asset"
@@ -341,9 +335,7 @@ async def _store_asset(
     from app.services.template_containers import store_template_asset_bytes
 
     try:
-        return await store_template_asset_bytes(
-            container.id, raw_bytes, filename=filename, content_type=content_type
-        )
+        return await store_template_asset_bytes(container.id, raw_bytes, filename=filename, content_type=content_type)
     except SvgSanitizeError as exc:
         raise HTTPException(
             status_code=400,
@@ -372,8 +364,7 @@ async def export_template_container(
     container_id: str,
     format: str = Query(
         default="zip",
-        description="`zip` for the complete package (metadata + assets), `json` "
-        "for metadata only.",
+        description="`zip` for the complete package (metadata + assets), `json` for metadata only.",
     ),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -390,9 +381,7 @@ async def export_template_container(
     empty. Prefer ``zip`` unless the caller specifically wants metadata.
     """
     if format not in ("zip", "json"):
-        raise HTTPException(
-            status_code=422, detail="Unsupported export format. Use `zip` or `json`."
-        )
+        raise HTTPException(status_code=422, detail="Unsupported export format. Use `zip` or `json`.")
     container = await _get_visible_container(db, user, container_id)
     assets = await load_assets(db, container.id)
     exported = {field: getattr(container, field, None) for field in EXPORTED_FIELDS}
@@ -401,11 +390,7 @@ async def export_template_container(
     if format == "json":
         return JSONResponse(
             content=build_manifest(exported, []),
-            headers={
-                "Content-Disposition": build_content_disposition(
-                    f"template-{safe_name}.json"
-                )
-            },
+            headers={"Content-Disposition": build_content_disposition(f"template-{safe_name}.json")},
         )
 
     from app.services.file_storage import FileNotFoundInStorageError, file_storage
@@ -437,11 +422,7 @@ async def export_template_container(
     return StreamingResponse(
         io.BytesIO(build_package_zip(exported, packaged)),
         media_type="application/zip",
-        headers={
-            "Content-Disposition": build_content_disposition(
-                f"template-{safe_name}.zip"
-            )
-        },
+        headers={"Content-Disposition": build_content_disposition(f"template-{safe_name}.zip")},
     )
 
 
@@ -489,22 +470,15 @@ async def _persist_imported_package(
     if kind is None:
         raise HTTPException(
             status_code=422,
-            detail=(
-                "The package was NOT imported. Fix the export and try again: "
-                + kind_problem(data.get("kind"))
-            ),
+            detail=("The package was NOT imported. Fix the export and try again: " + kind_problem(data.get("kind"))),
         )
 
     # ``kind`` matters here: a report template honours a wider palette than a
     # deck, so validating without it would silently strip an imported
     # report template's risk colours and surfaces.
-    accepted_config, config_problems = validate_theme_config(
-        data.get("theme_config"), kind=kind
-    )
+    accepted_config, config_problems = validate_theme_config(data.get("theme_config"), kind=kind)
     clean_layouts, layout_problems = validate_layouts(data.get("layouts"), kind=kind)
-    extra_metadata, variant_problems = validate_theme_variants(
-        data.get("extra_metadata") or {}, kind=kind
-    )
+    extra_metadata, variant_problems = validate_theme_variants(data.get("extra_metadata") or {}, kind=kind)
     extra_metadata, scheme_problems = validate_supported_schemes(extra_metadata, kind=kind)
     extra_metadata, chrome_problems = validate_chrome(extra_metadata, kind=kind)
     extra_metadata, cap_problems = validate_slide_cap(extra_metadata, kind=kind)
@@ -523,18 +497,14 @@ async def _persist_imported_package(
     if problems:
         raise HTTPException(
             status_code=422,
-            detail=(
-                "The package was NOT imported. Fix the export and try again: "
-                + " ".join(problems)
-            ),
+            detail=("The package was NOT imported. Fix the export and try again: " + " ".join(problems)),
         )
 
     if len(package.assets) > MAX_ASSETS_PER_CONTAINER:
         raise HTTPException(
             status_code=413,
             detail=(
-                f"Package holds {len(package.assets)} assets; the maximum per "
-                f"container is {MAX_ASSETS_PER_CONTAINER}."
+                f"Package holds {len(package.assets)} assets; the maximum per container is {MAX_ASSETS_PER_CONTAINER}."
             ),
         )
 
@@ -573,9 +543,7 @@ async def _persist_imported_package(
     id_map: dict[str, str] = {}
     for asset in package.assets:
         content_type = asset.content_type or guess_content_type(asset.filename)
-        stored, s3_object_name = await _store_asset(
-            container, asset.data, asset.filename, content_type
-        )
+        stored, s3_object_name = await _store_asset(container, asset.data, asset.filename, content_type)
         row = FileAttachment(
             user_id=user.id,
             template_container_id=container.id,
@@ -627,9 +595,7 @@ async def _persist_imported_package(
     return container
 
 
-async def _package_from_container(
-    db: AsyncSession, container: TemplateContainer
-) -> tuple[TemplatePackage, int]:
+async def _package_from_container(db: AsyncSession, container: TemplateContainer) -> tuple[TemplatePackage, int]:
     """Build an in-memory package from a live container — the duplicate path.
 
     Returns ``(package, skipped_assets)``. An asset whose binary is gone from
@@ -671,9 +637,7 @@ async def _package_from_container(
 )
 async def import_template_container(
     request: Request,
-    file: UploadFile = File(
-        ..., description="A template package ZIP, or a metadata-only JSON export."
-    ),
+    file: UploadFile = File(..., description="A template package ZIP, or a metadata-only JSON export."),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _agentic_gate: None = Depends(require_agentic_ai),
@@ -694,18 +658,13 @@ async def import_template_container(
     if len(raw) > MAX_PACKAGE_BYTES:
         raise HTTPException(
             status_code=413,
-            detail=(
-                f"The uploaded package exceeds the maximum size of "
-                f"{MAX_PACKAGE_BYTES // (1024 * 1024)} MB."
-            ),
+            detail=(f"The uploaded package exceeds the maximum size of {MAX_PACKAGE_BYTES // (1024 * 1024)} MB."),
         )
     try:
         package = parse_package(raw)
     except TemplatePackageError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    container = await _persist_imported_package(
-        db, package, user=user, request=request
-    )
+    container = await _persist_imported_package(db, package, user=user, request=request)
     return await _to_detail_response(
         db,
         container,
@@ -740,9 +699,7 @@ async def duplicate_template_container(
     source = await _get_visible_container(db, user, container_id)
     package, skipped = await _package_from_container(db, source)
     base_name = (source.name or "Template").strip()
-    package.container["name"] = fit_copy_name(
-        base_name, TemplateContainer.__table__.c.name, suffix=" (copy)"
-    )
+    package.container["name"] = fit_copy_name(base_name, TemplateContainer.__table__.c.name, suffix=" (copy)")
     # A copy is a NEW row, and a row of a retired kind cannot be created,
     # so a legacy library is copied as a presentation template - its
     # assets are what the copy carries, and that is exactly what a presentation
@@ -760,9 +717,7 @@ async def duplicate_template_container(
     source_kind = normalize_kind(source.kind)
     dropped: list[str] = []
     if source_kind is None:
-        package.container, dropped = coerce_metadata_to_kind(
-            package.container, kind=PRESENTATION_KIND
-        )
+        package.container, dropped = coerce_metadata_to_kind(package.container, kind=PRESENTATION_KIND)
     # A built-in describes its own read-only status in its description; the
     # copy is editable, so it says where it comes from instead.
     package.container["description"] = derived_description(
@@ -776,18 +731,12 @@ async def duplicate_template_container(
         user=user,
         request=request,
         audit_action="duplicate",
-        audit_summary=(
-            f"Duplicated template container '{source.name}' as '{package.container['name']}'"
-        ),
+        audit_summary=(f"Duplicated template container '{source.name}' as '{package.container['name']}'"),
         audit_details={
             "source_id": str(source.id),
             "source_is_builtin": is_builtin_container(source),
             "assets_skipped": skipped,
-            **(
-                {"kind_mapped_from": source.kind, "metadata_dropped": dropped}
-                if source_kind is None
-                else {}
-            ),
+            **({"kind_mapped_from": source.kind, "metadata_dropped": dropped} if source_kind is None else {}),
         },
     )
     return await _to_detail_response(
@@ -886,9 +835,7 @@ async def create_template_container(
     embedding, no ``enqueue_document_processing``. The container's content is
     metadata, never RAG corpus.
     """
-    require_admin_for_company_managed(
-        body, user, "Only admins can create company-managed template containers"
-    )
+    require_admin_for_company_managed(body, user, "Only admins can create company-managed template containers")
 
     # A closed choice: "Presentation" or "Report". The form offers
     # exactly these two, so a refusal here only ever meets a hand-written call.
@@ -899,9 +846,7 @@ async def create_template_container(
     # scheme (or an unknown one) is refused rather than stored: the reader
     # would take it for "declares nothing" and fall back to the palette rule,
     # silently widening a Dark-only template back to both.
-    extra_metadata, scheme_problems = validate_supported_schemes(
-        body.extra_metadata or {}, kind=kind
-    )
+    extra_metadata, scheme_problems = validate_supported_schemes(body.extra_metadata or {}, kind=kind)
     if scheme_problems:
         raise HTTPException(status_code=422, detail=" ".join(scheme_problems))
     # The header / footer pattern: a typo in a placeholder is
@@ -980,9 +925,7 @@ async def get_template_container(
 ):
     """Get one container with its full asset list."""
     user_group_ids = await get_user_group_ids(db, user.id)
-    container = await _get_visible_container(
-        db, user, container_id, user_group_ids=user_group_ids
-    )
+    container = await _get_visible_container(db, user, container_id, user_group_ids=user_group_ids)
     owner_names = await resolve_owner_names(db, [container])
     return await _to_detail_response(
         db,
@@ -1007,9 +950,7 @@ async def update_template_container(
     editing a theme never risks the asset list and vice versa.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
-    container = await _get_writable_container(
-        db, user, container_id, action="edit", user_group_ids=user_group_ids
-    )
+    container = await _get_writable_container(db, user, container_id, action="edit", user_group_ids=user_group_ids)
 
     if body.name is not None:
         container.name = body.name
@@ -1029,9 +970,7 @@ async def update_template_container(
         container.kind = kind
     # A palette value every viewer's browser would load a URL for,
     # held to the kind the row ends up with - before anything is stored.
-    theme_problems = unsafe_theme_value_problems(
-        body.theme_config, body.extra_metadata, kind=container.kind
-    )
+    theme_problems = unsafe_theme_value_problems(body.theme_config, body.extra_metadata, kind=container.kind)
     if theme_problems:
         raise HTTPException(status_code=422, detail=" ".join(theme_problems))
     if body.tags is not None:
@@ -1048,16 +987,16 @@ async def update_template_container(
         container.aspect_ratio = body.aspect_ratio
     if body.layouts is not None or kind_changed:
         layouts = body.layouts if body.layouts is not None else (container.layouts or [])
-        container.layouts = validate_layouts(layouts, kind=container.kind)[0] if container.kind == VIDEO_KIND else layouts
+        container.layouts = (
+            validate_layouts(layouts, kind=container.kind)[0] if container.kind == VIDEO_KIND else layouts
+        )
     if body.extra_metadata is not None or kind_changed:
         # Validated against the kind the row ENDS UP with: a presentation
         # template's Dark / Light declaration must name a real scheme, and the
         # key is dropped from a template that stops dressing decks. An echoed
         # kind changes nothing, so it re-validates nothing.
         extra_metadata, scheme_problems = validate_supported_schemes(
-            body.extra_metadata
-            if body.extra_metadata is not None
-            else (container.extra_metadata or {}),
+            body.extra_metadata if body.extra_metadata is not None else (container.extra_metadata or {}),
             kind=container.kind,
         )
         if scheme_problems:
@@ -1147,9 +1086,7 @@ async def delete_template_container(
     container = await _get_writable_container(db, user, container_id, action="delete")
     from app.services.file_cleanup import delete_file_attachments
 
-    removed_assets = await delete_file_attachments(
-        db, template_container_id=container.id
-    )
+    removed_assets = await delete_file_attachments(db, template_container_id=container.id)
     await log_audit(
         db,
         user=user,
@@ -1195,9 +1132,7 @@ async def add_template_asset(
     container_id: str,
     request: Request,
     file: UploadFile = File(...),
-    asset_role: str | None = Query(
-        None, description=f"Structured role label, e.g. one of {list(ASSET_ROLES)}"
-    ),
+    asset_role: str | None = Query(None, description=f"Structured role label, e.g. one of {list(ASSET_ROLES)}"),
     description: str | None = Query(
         None,
         max_length=MAX_ASSET_DESCRIPTION_CHARS,
@@ -1216,10 +1151,7 @@ async def add_template_asset(
     if len(existing) >= MAX_ASSETS_PER_CONTAINER:
         raise HTTPException(
             status_code=409,
-            detail=(
-                f"Container already holds the maximum of "
-                f"{MAX_ASSETS_PER_CONTAINER} assets. Remove one first."
-            ),
+            detail=(f"Container already holds the maximum of {MAX_ASSETS_PER_CONTAINER} assets. Remove one first."),
         )
 
     raw_bytes, filename, content_type = await _read_upload(file)
@@ -1260,17 +1192,13 @@ async def add_template_asset(
     return TemplateAssetResponse(**serialize_asset(asset))
 
 
-@router.put(
-    "/{container_id}/assets/{asset_id}", response_model=TemplateAssetResponse
-)
+@router.put("/{container_id}/assets/{asset_id}", response_model=TemplateAssetResponse)
 async def replace_template_asset(
     container_id: str,
     asset_id: str,
     request: Request,
     file: UploadFile = File(...),
-    asset_role: str | None = Query(
-        None, description="New role label; omit to keep the existing one"
-    ),
+    asset_role: str | None = Query(None, description="New role label; omit to keep the existing one"),
     description: str | None = Query(
         None,
         max_length=MAX_ASSET_DESCRIPTION_CHARS,
@@ -1315,10 +1243,7 @@ async def replace_template_asset(
         entity_type="template_container",
         entity_id=container.id,
         entity_name=container.name,
-        summary=(
-            f"Replaced asset '{previous_filename}' with '{filename}' in "
-            f"template container '{container.name}'"
-        ),
+        summary=(f"Replaced asset '{previous_filename}' with '{filename}' in template container '{container.name}'"),
         details={
             "asset_id": str(asset.id),
             "asset_role": asset.asset_role,
@@ -1336,16 +1261,12 @@ async def replace_template_asset(
         try:
             await file_storage.delete(previous_object)
         except Exception:
-            logger.warning(
-                "Failed to delete replaced template asset object %s", previous_object
-            )
+            logger.warning("Failed to delete replaced template asset object %s", previous_object)
 
     return TemplateAssetResponse(**serialize_asset(asset))
 
 
-@router.patch(
-    "/{container_id}/assets/{asset_id}", response_model=TemplateAssetResponse
-)
+@router.patch("/{container_id}/assets/{asset_id}", response_model=TemplateAssetResponse)
 async def update_template_asset_role(
     container_id: str,
     asset_id: str,
@@ -1376,10 +1297,7 @@ async def update_template_asset_role(
         entity_type="template_container",
         entity_id=container.id,
         entity_name=container.name,
-        summary=(
-            f"Relabelled asset '{asset.filename}' in template container "
-            f"'{container.name}'"
-        ),
+        summary=(f"Relabelled asset '{asset.filename}' in template container '{container.name}'"),
         details={
             "asset_id": str(asset.id),
             "asset_role": asset.asset_role,
@@ -1418,9 +1336,7 @@ async def download_template_asset(
     try:
         data = await file_storage.download(asset.s3_object_name)
     except FileNotFoundInStorageError as exc:
-        raise HTTPException(
-            status_code=404, detail="Asset binary is no longer in storage"
-        ) from exc
+        raise HTTPException(status_code=404, detail="Asset binary is no longer in storage") from exc
 
     # Always a download: the Templates page saves the file under the name this
     # header carries (``useDownloadTemplateAsset``).
@@ -1451,9 +1367,7 @@ async def thumbnail_template_asset(
     a 304, answered before the object store is read.
     """
     if size not in THUMBNAIL_SIZES:
-        raise HTTPException(
-            status_code=422, detail=f"size must be one of {', '.join(map(str, THUMBNAIL_SIZES))}"
-        )
+        raise HTTPException(status_code=422, detail=f"size must be one of {', '.join(map(str, THUMBNAIL_SIZES))}")
     container = await _get_visible_container(db, user, container_id)
     asset = await _get_asset(db, container, asset_id)
     kind = thumbnail_kind(asset.content_type)
@@ -1485,9 +1399,7 @@ async def thumbnail_template_asset(
     return Response(content=body, media_type=content_type, headers=thumbnail_headers(asset, content_type, etag))
 
 
-@router.delete(
-    "/{container_id}/assets/{asset_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{container_id}/assets/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_template_asset(
     container_id: str,
     asset_id: str,
@@ -1511,9 +1423,7 @@ async def delete_template_asset(
         entity_type="template_container",
         entity_id=container.id,
         entity_name=container.name,
-        summary=(
-            f"Removed asset '{filename}' from template container '{container.name}'"
-        ),
+        summary=(f"Removed asset '{filename}' from template container '{container.name}'"),
         details={"asset_id": asset_id, "filename": filename},
         request=request,
     )

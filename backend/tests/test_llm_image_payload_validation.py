@@ -130,9 +130,7 @@ def test_prepare_base64_image_accepts_unpadded_data_url():
     unpadded = padded.rstrip("=")
     data_url = f"data:image/png;base64,{unpadded}"
 
-    result = prepare_base64_image_for_llm(
-        data_url, source="test-unpadded-data-url"
-    )
+    result = prepare_base64_image_for_llm(data_url, source="test-unpadded-data-url")
 
     assert result is not None
     optimized, mime = result
@@ -148,9 +146,7 @@ def test_prepare_base64_image_logs_named_source_on_failure(caplog):
     import logging
 
     caplog.set_level(logging.WARNING, logger="app.llm.base")
-    result = prepare_base64_image_for_llm(
-        "", source="anthropic:user_message_image:3"
-    )
+    result = prepare_base64_image_for_llm("", source="anthropic:user_message_image:3")
 
     assert result is None
     assert "anthropic:user_message_image:3" in caplog.text
@@ -204,10 +200,7 @@ def test_detect_image_mime_accepts_svg_with_and_without_xml_prolog():
     from app.llm.base import _detect_image_mime_from_bytes
 
     bare_svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
-    xml_decl_svg = (
-        b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<svg xmlns="http://www.w3.org/2000/svg"/>'
-    )
+    xml_decl_svg = b'<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg"/>'
     xml_decl_doctype_svg = (
         b'<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x">'
         b'<svg xmlns="http://www.w3.org/2000/svg"/>'
@@ -224,9 +217,7 @@ def test_prepare_base64_image_rejects_xml_document_misdetected_as_svg(caplog):
     forwarded to the provider as ``image/svg+xml``."""
     import logging
 
-    rss_b64 = base64.b64encode(
-        b'<?xml version="1.0"?><rss version="2.0"><channel/></rss>'
-    ).decode("ascii")
+    rss_b64 = base64.b64encode(b'<?xml version="1.0"?><rss version="2.0"><channel/></rss>').decode("ascii")
     caplog.set_level(logging.WARNING, logger="app.llm.base")
 
     result = prepare_base64_image_for_llm(rss_b64, source="test-rss-not-svg")
@@ -261,9 +252,7 @@ def test_prepare_image_bytes_rejects_corrupt_png_with_valid_header():
     file-attachment paths."""
     corrupt = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
-    result = prepare_image_bytes_for_llm(
-        corrupt, "image/png", source="test-corrupt-png-bytes"
-    )
+    result = prepare_image_bytes_for_llm(corrupt, "image/png", source="test-corrupt-png-bytes")
 
     assert result is None
 
@@ -298,9 +287,7 @@ def test_prepare_base64_image_rasterizes_svg_to_png(monkeypatch):
         lambda raw, source="unknown": _buf.getvalue(),
     )
 
-    svg_b64 = base64.b64encode(
-        b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
-    ).decode("ascii")
+    svg_b64 = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>').decode("ascii")
 
     result = prepare_base64_image_for_llm(svg_b64, source="test-svg-rasterize")
 
@@ -329,15 +316,11 @@ def test_detect_image_mime_rejects_xml_documents_as_svg():
     """
     from app.llm.base import detect_image_mime
 
-    rss_b64 = base64.b64encode(
-        b'<?xml version="1.0"?><rss version="2.0"><channel/></rss>'
-    ).decode("ascii")
+    rss_b64 = base64.b64encode(b'<?xml version="1.0"?><rss version="2.0"><channel/></rss>').decode("ascii")
     sitemap_b64 = base64.b64encode(
         b'<?xml version="1.0"?><urlset xmlns="http://example/sitemap"><url/></urlset>'
     ).decode("ascii")
-    plain_xml_b64 = base64.b64encode(
-        b'<?xml version="1.0"?><note><body>not an image</body></note>'
-    ).decode("ascii")
+    plain_xml_b64 = base64.b64encode(b'<?xml version="1.0"?><note><body>not an image</body></note>').decode("ascii")
 
     # Falls back to "image/jpeg" (the documented default for unknown
     # payloads) — critically, NOT "image/svg+xml" which would have
@@ -351,12 +334,9 @@ def test_detect_image_mime_still_accepts_real_svg_with_and_without_prolog():
     """Both SVG shapes survive the delegation refactor."""
     from app.llm.base import detect_image_mime
 
-    bare_svg_b64 = base64.b64encode(
-        b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
-    ).decode("ascii")
+    bare_svg_b64 = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>').decode("ascii")
     xml_decl_svg_b64 = base64.b64encode(
-        b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+        b'<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg"/>'
     ).decode("ascii")
 
     assert detect_image_mime(bare_svg_b64) == "image/svg+xml"
@@ -370,9 +350,7 @@ def test_detect_image_mime_returns_detected_format_for_raster_images():
     png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20).decode("ascii")
     jpeg_b64 = base64.b64encode(b"\xff\xd8\xff" + b"\x00" * 20).decode("ascii")
     gif_b64 = base64.b64encode(b"GIF8" + b"\x00" * 20).decode("ascii")
-    webp_b64 = base64.b64encode(b"RIFF" + b"\x00" * 4 + b"WEBP" + b"\x00" * 20).decode(
-        "ascii"
-    )
+    webp_b64 = base64.b64encode(b"RIFF" + b"\x00" * 4 + b"WEBP" + b"\x00" * 20).decode("ascii")
 
     assert detect_image_mime(png_b64) == "image/png"
     assert detect_image_mime(jpeg_b64) == "image/jpeg"

@@ -817,9 +817,7 @@ class _PolicyNetworkBackend(httpcore.AsyncNetworkBackend):
     policy even when the backend is public-only.
     """
 
-    def __init__(
-        self, *, allow_private: bool, private_hosts: frozenset[tuple[str, int | None]] = frozenset()
-    ) -> None:
+    def __init__(self, *, allow_private: bool, private_hosts: frozenset[tuple[str, int | None]] = frozenset()) -> None:
         self._allow_private = allow_private
         self._private_hosts = private_hosts
         self._inner = httpcore.AnyIOBackend()
@@ -903,9 +901,7 @@ def guarded_transport(
     private_origins: Iterable[str] = (),
 ) -> GuardedTransport:
     """The pinned transport for the requests a client connects to directly."""
-    return GuardedTransport(
-        allow_private=allow_private, verify=verify, limits=limits, private_origins=private_origins
-    )
+    return GuardedTransport(allow_private=allow_private, verify=verify, limits=limits, private_origins=private_origins)
 
 
 def _destination_check(

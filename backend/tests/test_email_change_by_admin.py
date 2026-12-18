@@ -132,9 +132,7 @@ class TestTheProfileNeverChangesTheEmail:
 
 
 class TestAnAdministratorChangesIt:
-    async def test_the_change_is_normalised_audited_and_announced_to_both_addresses(
-        self, audits, mail, open_domains
-    ):
+    async def test_the_change_is_normalised_audited_and_announced_to_both_addresses(self, audits, mail, open_domains):
         target = _user()
         db = _AdminDB(target)
 

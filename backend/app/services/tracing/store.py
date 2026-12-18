@@ -35,10 +35,7 @@ class TraceStoreNotSupportedError(RuntimeError):
     operation: str
 
     def __str__(self) -> str:  # pragma: no cover - trivial formatting
-        return (
-            f"Trace store provider '{self.provider}' does not support operation "
-            f"'{self.operation}' yet"
-        )
+        return f"Trace store provider '{self.provider}' does not support operation '{self.operation}' yet"
 
 
 class MirrorTracingSink:

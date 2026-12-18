@@ -148,9 +148,7 @@ class SecretResolver:
         self._last_ticket += 1
         return self._last_ticket
 
-    def apply_database_providers(
-        self, configs: Iterable[VaultProviderConfig], *, ticket: int | None = None
-    ) -> bool:
+    def apply_database_providers(self, configs: Iterable[VaultProviderConfig], *, ticket: int | None = None) -> bool:
         """Put the database providers *configs* in force, in place of the ones applied before.
 
         A provider whose client settings did not change keeps its client, its

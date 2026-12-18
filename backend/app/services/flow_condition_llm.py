@@ -134,10 +134,7 @@ async def _classify(
             # Cut before it gave a verdict, twice: *decided* found none, so the
             # caller reads it as any answer without one, the False / Default
             # branch with the answer quoted in the reason.
-            logger.warning(
-                "Flow condition classifier answer still cut at max_tokens; "
-                "taking the fallback branch."
-            )
+            logger.warning("Flow condition classifier answer still cut at max_tokens; taking the fallback branch.")
         return (response.content or "").strip()
     # Broad by intent: a fork must not kill the run, whatever the provider did.
     except Exception as exc:
@@ -162,10 +159,7 @@ async def evaluate_question(
     """
     settings = LlmSettings.from_node_config(llm_config)
     guidance = settings.instructions or ""
-    system_prompt = (
-        "You judge a yes/no question about the data you are given. "
-        "Answer with ONLY 'yes' or 'no'."
-    )
+    system_prompt = "You judge a yes/no question about the data you are given. Answer with ONLY 'yes' or 'no'."
     if guidance:
         system_prompt += f"\n\nAdditional guidance:\n{guidance}"
 
@@ -205,9 +199,7 @@ async def evaluate_cases(
         return None, "No cases are configured."
 
     names = list(cases.keys())
-    options = "\n".join(
-        f"  {i + 1}. {name}: {cases[name]}" for i, name in enumerate(names)
-    )
+    options = "\n".join(f"  {i + 1}. {name}: {cases[name]}" for i, name in enumerate(names))
     none_idx = len(names) + 1
 
     settings = LlmSettings.from_node_config(llm_config)

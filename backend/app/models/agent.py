@@ -78,9 +78,7 @@ class Agent(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # The owning user — ALWAYS set (the creator, or the admin for seeded
     # agents). It is NOT nulled when the agent becomes company-managed; the
     # owner is preserved for provenance and per-user resolution (e.g. template
@@ -115,19 +113,13 @@ class Agent(Base):
     # the seeded persona, and the customer-layer fields a person set, which the
     # seed leaves as they are on every boot. NULL on every other agent.
     customer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    customer_fields: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    customer_fields: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Group sharing: list of Group UUIDs this entity is shared with.
     # Members of these groups can see (but not edit) the entity.
     # NULL or empty = not shared with any group (private or company-managed).
-    shared_group_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_group_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_group_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_group_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # ---- Per-user sharing ------------------------------------------
     # The same shape as the group columns above, keyed by User UUID instead of
@@ -144,12 +136,8 @@ class Agent(Base):
     # that a deleted user leaves an id behind, so ``users.delete_user`` prunes
     # grants explicitly — a stale UUID grants nothing (UUIDs are never reused)
     # but would otherwise linger in the sharing UI as a ghost row.
-    shared_user_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    shared_user_permissions: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    shared_user_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    shared_user_permissions: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Restricts a company-managed entity to its explicit grants.
     #
@@ -161,28 +149,20 @@ class Agent(Base):
     # It is a no-op on a personal entity, whose visibility is already grant-
     # based; the API rejects setting it without ``is_company_managed`` rather
     # than storing a flag that silently does nothing.
-    access_restricted: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false", default=False
-    )
+    access_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
     # Built-in agents are seeded at startup and cannot be modified by anyone
     # (not even admins). Their config is fully synced on every restart.
     is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Template reference (optional – agent may be created from scratch)
-    template_slug: Mapped[str | None] = mapped_column(
-        String(100), nullable=True, index=True
-    )
+    template_slug: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
 
     # Display
     name: Mapped[str] = mapped_column(String(200), nullable=False)
-    slug: Mapped[str | None] = mapped_column(
-        String(200), nullable=True, unique=True, index=True
-    )
+    slug: Mapped[str | None] = mapped_column(String(200), nullable=True, unique=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    icon: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="Bot"
-    )  # Lucide icon name
+    icon: Mapped[str] = mapped_column(String(50), nullable=False, default="Bot")  # Lucide icon name
 
     # Persona – the system prompt that defines who the agent is and how it behaves.
     # This is where the user describes their role, preferences, communication style.
@@ -193,17 +173,13 @@ class Agent(Base):
     # Valid values: "markdown" (default), "html", "json", "plain_text".
     # When the agent is reached via an external channel (Slack, Teams, etc.),
     # the format is overridden to match the channel's native formatting.
-    output_format: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="markdown"
-    )
+    output_format: Mapped[str] = mapped_column(String(20), nullable=False, default="markdown")
 
     # Optional JSON Schema for structured output when output_format is "json".
     # When set, the schema is injected into the system prompt and used for
     # response validation (Schema-Aligned Parsing). Providers with native
     # structured output (OpenAI, Gemini) also use it as response_format.
-    output_schema: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    output_schema: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Whether a caller may impose its own answer shape on this agent for one
     # call (``output_schema`` of consult_agent / spawn_background_task). Off by
@@ -219,9 +195,7 @@ class Agent(Base):
 
     # Integration bindings: maps provider keys → lists of Integration UUIDs
     # e.g. {"microsoft": ["550e8400-..."], "linkedin": ["660e8400-...", "770e8400-..."]}
-    integration_bindings: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    integration_bindings: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     # The owner's personal integrations this agent WITHHOLDS from the people it
     # is shared with. Sharing an agent lends every other personal integration
@@ -234,29 +208,21 @@ class Agent(Base):
     # {"integration_ids": [...], "set_by": "<user id>", "set_at": "<iso>"};
     # NULL = withholds nothing. ``integration_credentials.withheld_integration_ids``
     # reads it, the agent update route writes it.
-    integration_withholding: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_withholding: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # The former opt-in lending record, no longer read: kept so a downgrade
     # gives the previous release its data back.
-    integration_lending: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_lending: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Integration template bindings: list of provider keys for per-user
     # resolution at runtime.  Instead of a fixed Integration UUID, the system
     # looks up the current user's connected integration for each provider.
     # Used by pre-packaged agents so every user gets their own credentials.
     # e.g. ["opencti", "openaev"]
-    integration_template_bindings: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    integration_template_bindings: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # MCP server bindings: list of MCP server UUIDs this agent can use
-    mcp_server_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    mcp_server_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Tool-level scoping: restrict which tools are available per source.
     # integration_allowed_tools: maps provider key → list of tool names.
@@ -266,19 +232,13 @@ class Agent(Base):
     #   each integration is its own API) — see filtering.instance_scope_key.
     # mcp_allowed_tools: maps MCP server UUID → list of tool names.
     #   Same semantics: missing or null = all tools.
-    integration_allowed_tools: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
-    mcp_allowed_tools: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_allowed_tools: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+    mcp_allowed_tools: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     # builtin_allowed_tools: maps built-in tool group id (an entry of
     #   builtin_tool_ids, e.g. "agent_builder") → list of function names.
     #   Same semantics: missing or null = every function of the group; a
     #   ``core`` function is never removed (filtering.filter_builtin_tools).
-    builtin_allowed_tools: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    builtin_allowed_tools: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Tool deny list: explicitly block specific tools regardless of allow lists.
     # Deny takes precedence over allow — use to block dangerous operations
@@ -286,9 +246,7 @@ class Agent(Base):
     # Format: list of tool name strings (applies across all sources: integrations,
     # MCP servers, custom tools, and built-in tools).
     # NULL / empty = no denials.
-    tool_deny_list: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    tool_deny_list: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Read-only integration bindings: maps provider key → the bound
     # Integration UUIDs whose WRITE tools are withheld and refused at execution
@@ -296,9 +254,7 @@ class Agent(Base):
     # ``services/tool_classification.py``). Same shape as
     # ``integration_bindings``; only ids that are also bound there are kept.
     # NULL / empty = every binding keeps its full toolbox.
-    integration_read_only: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    integration_read_only: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
     # Read-only template bindings: provider keys of
     # ``integration_template_bindings`` whose integration, resolved per user at
     # run time, is read-only like an ``integration_read_only`` binding (its
@@ -313,18 +269,14 @@ class Agent(Base):
     # "signature_integration_id": "<UUID>"} (``services/email_signature_settings``).
     # Only bound integrations keep an entry. NULL / empty = every binding
     # inherits its integration's Email signature setting.
-    integration_signatures: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    integration_signatures: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # OpenCTI Live writes overrides per binding: maps a bound OpenCTI
     # Integration UUID (or the provider key "opencti" of a template binding)
     # -> "on" (Live) | "off" (Draft only)
     # (``services/integration_live_writes``). Only bound keys are kept.
     # NULL / empty = every binding inherits its integration's Live writes.
-    integration_live_writes: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    integration_live_writes: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Browser profiles: the saved sign-ins this agent's ``browser``
     # tool may open, as Browser profile UUIDs. A run opens one only when the
@@ -332,12 +284,8 @@ class Agent(Base):
     # ``browser_profile_read_only`` lists the bound ones opened read-only (no
     # click, type, key press or script); only ids also in
     # ``browser_profile_ids`` are kept. NULL / empty = no profile.
-    browser_profile_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
-    browser_profile_read_only: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    browser_profile_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
+    browser_profile_read_only: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Integration element bindings: scope this agent to specific sub-elements
     # within integrations (e.g. GitHub orgs/repos, Teams channels, Slack channels).
@@ -346,18 +294,14 @@ class Agent(Base):
     # Example: {"github:organization": [{"id": "filigran", "name": "Filigran", ...}]}
     # NULL = no element binding (agent operates on all elements, default).
     # Assignments can refine (narrow) from the agent-level selection.
-    integration_element_bindings: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_element_bindings: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     # The element types whose selection above is a hard boundary on the
     # integration tools rather than prompt guidance: the "Enforce as a
     # boundary" switch of the Scope(s) card. A list of element-binding keys a
     # provider enforces (``services.element_scope.enforceable_scope_keys``),
     # kept only while that type is selected.
     # NULL = every selection is guidance (default, and every existing row).
-    integration_element_enforcement: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    integration_element_enforcement: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     @staticmethod
     def element_binding_provider(key: str) -> str:
@@ -400,9 +344,7 @@ class Agent(Base):
 
         if self.integration_allowed_tools:
             self.integration_allowed_tools = {
-                k: v
-                for k, v in self.integration_allowed_tools.items()
-                if _scope_active(k)
+                k: v for k, v in self.integration_allowed_tools.items() if _scope_active(k)
             } or None
         self.prune_orphaned_integration_read_only()
         self.prune_orphaned_integration_template_read_only()
@@ -453,11 +395,7 @@ class Agent(Base):
         }
         kept: dict[str, list[str]] = {}
         for provider, ids in self.integration_read_only.items():
-            still = [
-                str(iid)
-                for iid in (ids if isinstance(ids, list) else [ids])
-                if (provider, str(iid)) in bound
-            ]
+            still = [str(iid) for iid in (ids if isinstance(ids, list) else [ids]) if (provider, str(iid)) in bound]
             if still:
                 kept[provider] = still
         if kept != self.integration_read_only:
@@ -467,24 +405,18 @@ class Agent(Base):
         """Keep the enforcement flags of the element types still selected."""
         from app.services.element_scope import normalize_scope_enforcement
 
-        kept = normalize_scope_enforcement(
-            self.integration_element_enforcement, self.integration_element_bindings
-        )
+        kept = normalize_scope_enforcement(self.integration_element_enforcement, self.integration_element_bindings)
         if kept != self.integration_element_enforcement:
             self.integration_element_enforcement = kept
 
     # Custom tool bindings: list of CustomTool UUIDs this agent can use
-    custom_tool_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    custom_tool_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Built-in tool group ids enabled for this agent: the groups of
     # ``BUILTIN_TOOL_GROUPS`` (``services/builtin_tool_groups.py``), nothing
     # else (#5257: every write path refuses another id).
     # Empty list (default) = no built-in tools.
-    builtin_tool_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    builtin_tool_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Runner bindings (native OS-control daemons, ``computer_use`` tools).
     # Which runners this agent may drive, as an explicit allow-list of Runner
@@ -496,9 +428,7 @@ class Agent(Base):
     # Runner label selector: when set, the agent may only target runners whose
     # ``labels`` overlap this list (e.g. ["audit"]). Combined with
     # ``runner_ids`` as an AND refinement. Empty / null = no label restriction.
-    runner_labels: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    runner_labels: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Prompt bindings: list of Prompt UUIDs whose content is injected
     # into the agent's system prompt at runtime.
@@ -516,9 +446,7 @@ class Agent(Base):
     # behaviour, for the single-critical-skill agent where a missed load would
     # be a regression.  Only keys also present in ``skill_ids`` are meaningful;
     # stale entries are ignored at resolution time and pruned on update.
-    skill_load_modes: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    skill_load_modes: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     @property
     def always_load_skill_ids(self) -> list[str]:
@@ -537,15 +465,11 @@ class Agent(Base):
         if not self.skill_load_modes:
             return
         bound = {str(s) for s in (self.skill_ids or [])}
-        self.skill_load_modes = {
-            k: v for k, v in self.skill_load_modes.items() if k in bound
-        } or None
+        self.skill_load_modes = {k: v for k, v in self.skill_load_modes.items() if k in bound} or None
 
     # Knowledge base bindings: list of KnowledgeBase UUIDs for RAG.
     # Every bound KB is READABLE (searchable via ``search_knowledge``).
-    knowledge_base_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    knowledge_base_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Per-KB access permission — maps KnowledgeBase UUID string → "read" | "write".
     # Read is the default: a bound KB that has no entry here (or an explicit
@@ -554,9 +478,7 @@ class Agent(Base):
     # Only keys that are also present in ``knowledge_base_ids`` are meaningful;
     # stale entries are ignored at resolution time.
     # NULL / empty = all bound KBs are read-only (the safe default).
-    knowledge_base_permissions: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    knowledge_base_permissions: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     @property
     def writable_knowledge_base_ids(self) -> list[str]:
@@ -582,17 +504,13 @@ class Agent(Base):
     # Handover: list of Agent UUIDs this agent can delegate to during chat.
     # When set, the agent gets handover tools based on ``handover_types``.
     # Prevents loops: delegated agents never receive handover tools themselves.
-    handover_agent_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    handover_agent_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Per-target handover type — maps agent UUID string → type.
     # Valid types: "delegate" (spawn_background_task), "consult" (consult_agent),
     # "transfer" (transfer_to_agent).
     # When a target agent has no entry, it defaults to "delegate".
-    handover_types: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    handover_types: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     # Per-target routing condition for mandatory_transfer handovers.
     # Maps agent UUID string → natural language condition string.
@@ -600,23 +518,17 @@ class Agent(Base):
     # evaluated by a lightweight LLM call after the agent loop completes.
     # First matching condition wins (order = handover_agent_ids order).
     # A target with no condition (or empty string) acts as the fallback.
-    handover_conditions: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=dict
-    )
+    handover_conditions: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     # The ``handover_agent_ids`` this agent no longer reaches (its owner lost
     # access, or a company-managed agent's target is no longer company-managed):
     # kept in the configuration, deprecated - they grant nothing at run time.
     # Recomputed when access changes (``fleets.refresh_deprecated_handovers``),
     # never by a run, so a target shared back is active again. NULL = none.
-    deprecated_handover_agent_ids: Mapped[list | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True
-    )
+    deprecated_handover_agent_ids: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     # User-editable prompt that instructs the LLM when/how to delegate to peer agents.
-    handover_prompt: Mapped[str] = mapped_column(
-        Text, nullable=False, default=DEFAULT_AGENT_HANDOVER_PROMPT
-    )
+    handover_prompt: Mapped[str] = mapped_column(Text, nullable=False, default=DEFAULT_AGENT_HANDOVER_PROMPT)
 
     # Self-fan-out: whether this agent may spawn background copies of ITSELF
     # (``spawn_background_task(agent_id="self")``) to split a large workload.
@@ -624,9 +536,7 @@ class Agent(Base):
     # working. The platform switch ``AGENT_SELF_FANOUT_ENABLED`` still wins
     # (``builtin_tools.self_fanout_enabled``). Read with ``is not False``: a
     # column the startup safety net added bare holds NULL, which means on.
-    allow_self_fanout: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=text("true")
-    )
+    allow_self_fanout: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
 
     # Work-item peer roster: the agents this agent may assign work items
     # to (the ``owner_agent_id`` of a work item it creates). DISTINCT from
@@ -638,16 +548,12 @@ class Agent(Base):
     # an owner that is not in it. NULL / empty = no roster: ``owner_agent_id`` is
     # not validated (back-compatible) - the agent may set any owner, or leave it
     # empty to keep the item in its own backlog.
-    work_item_owner_agent_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    work_item_owner_agent_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Trace supervision allow-list: target agent IDs this agent may inspect via
     # ``inspect_agent_traces`` when the acting user is not an admin.
     # NULL / empty = no non-admin supervision targets are allowed.
-    trace_supervision_target_agent_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    trace_supervision_target_agent_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Platform Health (#8254, ``services/health/``). The improvement
     # opt-in: whoever may manage the agent lets Platform Health read its
@@ -657,9 +563,7 @@ class Agent(Base):
     # second, separate opt-in inside an enrolled agent that lets the analysis
     # layer read its content. Carried from the former improvement opt-in by
     # migration h118health01; off by default.
-    health_content_opt_in: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
-    )
+    health_content_opt_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # The agent's role in the Platform Health fleet, which makes its runs act as the
     # Platform Health identity (``identity.py``). Written by the seed alone, never by
     # a REST route or an agent tool. NULL for every other agent.
@@ -673,9 +577,7 @@ class Agent(Base):
     # NULL = the default: everyone reads them, every company-managed agent
     # writes them. It only ever narrows that rule, and is read live on every
     # access, so a change applies to the rows the agent already governs.
-    coordination_access: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    coordination_access: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Tags – free-form labels for filtering and organisation
     tags: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
@@ -683,24 +585,18 @@ class Agent(Base):
     # Intents this agent can fulfill (e.g. ["opencti.report.summarize", ...]).
     # Used for pre-filtering in intent binding UI; agents with no intents
     # are not eligible for intent routing.
-    supported_intents: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    supported_intents: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Business verticals this agent is qualified for (e.g. ["fimi", "cti"]).
     # NULL or empty = universal (eligible as fallback for any vertical).
-    supported_verticals: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    supported_verticals: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Agent-specific config (free-form JSON)
     config: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
     # LLM override (falls back to user default if null)
     llm_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    llm_provider_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
-    )
+    llm_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     llm_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Where the model comes from. NULL = the fields above, then the
     # usual fallbacks. "routing" = the platform's lightweight routing model
@@ -760,9 +656,7 @@ class Agent(Base):
     # ceiling can only be written by an admin
     # (``budget_policy.ceiling_violations``), which is what makes the env
     # setting a budget a user cannot exceed on their own.
-    budget_config: Mapped[dict | None] = mapped_column(
-        JSON(none_as_null=True), nullable=True, default=None
-    )
+    budget_config: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # Guardrails – safety constraints always injected into the system prompt,
     # separate from the persona so they can't be accidentally overwritten.
@@ -781,12 +675,8 @@ class Agent(Base):
     #   the LLM context (or becomes the pipeline output when skip_llm=True).
     # - finalize receives the LLM response (or prepare output) as a raw
     #   string; its return value replaces the final response.
-    prepare_tool_ref: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
-    finalize_tool_ref: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    prepare_tool_ref: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+    finalize_tool_ref: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # When True, skip the LLM agentic loop entirely — prepare output flows
     # directly to finalize (or becomes the response if no finalize is set).
@@ -839,9 +729,7 @@ class Agent(Base):
     # to this agent that are not company-managed. The publisher's
     # choice, off for a new publish; agents already published when the column
     # was added were set to True, their behaviour until then.
-    catalog_include_personal_tools: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false")
-    )
+    catalog_include_personal_tools: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
     @property
     def catalog_download_includes_personal_tools(self) -> bool:
@@ -864,9 +752,7 @@ class Agent(Base):
     # so that existing NULL rows keep their "all channels" semantics.
     # Valid values: "web", "slack", "teams", "whatsapp", "telegram".
     # NOTE: For non-web channels this is now derived from channel_config on save.
-    available_channel_types: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    available_channel_types: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Unified channel/bot configuration — maps channel type to its config.
     # Keys: "slack", "teams", "whatsapp", "telegram".
@@ -879,43 +765,31 @@ class Agent(Base):
     #   "allowed_tools": [...] | null,   # tool-level scoping (null = all)
     # }
     # NULL = no channel/bot configuration.
-    channel_config: Mapped[dict | None] = mapped_column(
-        JSON, nullable=True, default=None
-    )
+    channel_config: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Web exposure – when enabled, the agent is accessible via a public embed widget.
     # web_token is a unique secret used to identify the agent in public URLs (avoids
     # exposing the internal UUID).  Auto-generated the first time web is enabled.
     web_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    web_token: Mapped[str | None] = mapped_column(
-        String(64), nullable=True, unique=True, index=True
-    )
+    web_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
 
     # Suggested prompts displayed in the web widget greeting screen.
     # A JSON list of short prompt strings that visitors can click to start a conversation.
     # Example: ["What does your product do?", "How can I get started?"]
-    web_suggested_prompts: Mapped[list | None] = mapped_column(
-        JSON, nullable=True, default=list
-    )
+    web_suggested_prompts: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 
     # Whether a visitor of the public widget may attach a file to a message
     # (``services/widget_uploads.py``). Off for every widget until its
     # owner turns it on; the Security Audit reports how many allow it.
-    web_uploads_enabled: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false")
-    )
+    web_uploads_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
     # The agent's MCP servers a visitor of the public widget may call, by
     # UUID string (``services/widget_mcp_servers.py``). Empty for every widget
     # until its owner allows one; only a server with no credential qualifies,
     # checked on save and on every widget turn.
-    web_mcp_server_ids: Mapped[list] = mapped_column(
-        JSON, nullable=False, default=list, server_default=text("'[]'")
-    )
+    web_mcp_server_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default=text("'[]'"))
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

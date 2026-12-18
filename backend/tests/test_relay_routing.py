@@ -105,9 +105,7 @@ async def test_a_routed_stdio_server_is_refused_never_started(monkeypatch):
     monkeypatch.setattr(mcp_client._config.settings, "disable_stdio_mcp_servers", False)
     started: list[object] = []
     monkeypatch.setattr(mcp_client, "stdio_client", lambda *a, **k: started.append(a))
-    config = mcp_client.MCPServerRuntime(
-        name="local", transport="stdio", command="npx", relay_group_id=GROUP_ID
-    )
+    config = mcp_client.MCPServerRuntime(name="local", transport="stdio", command="npx", relay_group_id=GROUP_ID)
     with pytest.raises(Exception, match="relay group"):
         await mcp_client.MCPConnection(config).connect(force=True)
     assert started == []
@@ -228,9 +226,7 @@ async def test_the_integration_oauth_callback_runs_under_the_integrations_route(
     monkeypatch.setattr(oauth_callbacks, "integration_egress_route", _route)
     monkeypatch.setattr(oauth_callbacks, "_complete_integration_callback", _complete)
     state = {"integration_id": str(integration.id), "user_id": str(uuid.uuid4()), "provider": "jira"}
-    assert await oauth_callbacks._handle_integration_callback(state, "code", _OneRowDB(integration)) == (
-        "redirect"
-    )
+    assert await oauth_callbacks._handle_integration_callback(state, "code", _OneRowDB(integration)) == ("redirect")
     assert seen["route"] is ROUTE
     assert current_route() is None
 
@@ -259,6 +255,7 @@ async def test_the_element_pickers_list_from_the_integrations_network(monkeypatc
         return [{"id": "acme/infra", "name": "acme/infra"}]
 
     monkeypatch.setattr(integration_elements, "get_user_integration", _get)
+
     async def _holder(_db, integ, *_args, **_kwargs):
         return integ
 
@@ -317,9 +314,7 @@ def _http_runner():
     return runner
 
 
-async def test_a_routed_http_node_reaches_a_private_address_through_the_relay(
-    monkeypatch, relay_calls
-):
+async def test_a_routed_http_node_reaches_a_private_address_through_the_relay(monkeypatch, relay_calls):
     from app.services import relays
 
     async def _route_for(db, source_type, source_id, group_id):
@@ -344,8 +339,6 @@ async def test_an_http_node_with_an_unreadable_group_is_never_sent_directly(rela
 
 
 async def test_an_unrouted_http_node_keeps_the_public_address_policy(relay_calls):
-    outcome = await _http_runner()._exec_http_request(
-        {"method": "GET", "url": "http://10.20.0.5:8089/services"}
-    )
+    outcome = await _http_runner()._exec_http_request({"method": "GET", "url": "http://10.20.0.5:8089/services"})
     assert outcome.error and outcome.error.startswith("URL refused")
     assert relay_calls == []

@@ -65,9 +65,15 @@ def validate_pack_input(raw: object, *, where: str = "input") -> dict:
 
     if not isinstance(raw, dict) or raw.get("type") not in PACK_INPUT_TYPES:
         raise DashboardSpecError(f"{where}: a pack holds entity inputs only ({', '.join(PACK_INPUT_TYPES)}).")
-    options = {k: v for k, v in (raw.get("options") or {}).items() if k != "integration_id"} if isinstance(raw.get("options"), dict) else {}
+    options = (
+        {k: v for k, v in (raw.get("options") or {}).items() if k != "integration_id"}
+        if isinstance(raw.get("options"), dict)
+        else {}
+    )
     try:
-        checked = Input.model_validate({**raw, "options": options}).model_dump(mode="json", by_alias=True, exclude_none=True)
+        checked = Input.model_validate({**raw, "options": options}).model_dump(
+            mode="json", by_alias=True, exclude_none=True
+        )
     except ValidationError as exc:
         raise DashboardSpecError(f"{where} is invalid: {exc.errors()[0].get('msg', 'invalid')}") from None
     if raw.get("id") is not None:
@@ -103,7 +109,9 @@ def parse_pack_document(document: object) -> ParsedWidgets:
         raise InteropError(f"A widget pack names its format: '{PACK_FORMAT}'.")
     version = document.get("version")
     if version not in _READ_VERSIONS:
-        raise InteropError(f"This widget pack is of version {version!r:.20}; this platform reads versions 1 and {PACK_VERSION}.")
+        raise InteropError(
+            f"This widget pack is of version {version!r:.20}; this platform reads versions 1 and {PACK_VERSION}."
+        )
     name = document.get("name")
     if not isinstance(name, str) or not name.strip() or len(name) > MAX_TITLE_CHARS:
         raise InteropError(f"A widget pack needs a name of at most {MAX_TITLE_CHARS} characters.")
@@ -120,7 +128,9 @@ def parse_pack_document(document: object) -> ParsedWidgets:
     if version == 1:
         from app.services.dashboard_grid import legacy_layout
 
-        widgets = [{**w, "layout": legacy_layout(w["layout"])} if isinstance(w, dict) and "layout" in w else w for w in widgets]
+        widgets = [
+            {**w, "layout": legacy_layout(w["layout"])} if isinstance(w, dict) and "layout" in w else w for w in widgets
+        ]
     kept: list[dict] = []
     for index, widget in enumerate(widgets):
         try:

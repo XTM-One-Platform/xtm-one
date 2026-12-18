@@ -68,8 +68,7 @@ def test_notice_pins_the_same_commit_as_the_code():
     """
     notice = (SCHEMA_DIR / "NOTICE.md").read_text(encoding="utf-8")
     assert re.search(rf"\b{AGENTSCHEMA_UPSTREAM_COMMIT}\b", notice), (
-        "NOTICE.md does not mention AGENTSCHEMA_UPSTREAM_COMMIT "
-        f"({AGENTSCHEMA_UPSTREAM_COMMIT})"
+        f"NOTICE.md does not mention AGENTSCHEMA_UPSTREAM_COMMIT ({AGENTSCHEMA_UPSTREAM_COMMIT})"
     )
 
 
@@ -99,10 +98,7 @@ def test_parse_accepts_markdown_that_looks_like_yaml_syntax():
     Guards against the naive "reject any & or * in the source text" approach,
     which would break a large share of real personas.
     """
-    payload = (
-        b"kind: prompt\nname: n\nmodel: m\n"
-        b"instructions: Use *emphasis*, mention R&D, and cite A & B.\n"
-    )
+    payload = b"kind: prompt\nname: n\nmodel: m\ninstructions: Use *emphasis*, mention R&D, and cite A & B.\n"
     parsed = parse_document(payload)
     assert parsed.data["instructions"] == "Use *emphasis*, mention R&D, and cite A & B."
 
@@ -250,10 +246,7 @@ def test_validate_accepts_a_well_formed_document():
 def test_model_options_require_their_discriminator():
     """``ModelOptions`` declares ``kind`` required — easy to forget on export."""
     assert schema_problems(_minimal_document(model={"id": "m", "options": {}})) != []
-    assert (
-        schema_problems(_minimal_document(model={"id": "m", "options": {"kind": "chat"}}))
-        == []
-    )
+    assert schema_problems(_minimal_document(model={"id": "m", "options": {"kind": "chat"}})) == []
 
 
 def test_dump_yaml_preserves_key_order_and_unicode():

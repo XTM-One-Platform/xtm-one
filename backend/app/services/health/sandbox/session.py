@@ -70,8 +70,7 @@ INTERCEPTED_NOTICE = (
     "could be simulated for it. Continue as if its outcome were unknown."
 )
 DRY_RUN_NOTICE = (
-    "Dry-run: this action was logged and not executed. Continue as if it had "
-    "been done; nothing was changed."
+    "Dry-run: this action was logged and not executed. Continue as if it had been done; nothing was changed."
 )
 
 

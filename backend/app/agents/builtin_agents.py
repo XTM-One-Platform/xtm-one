@@ -70,7 +70,17 @@ logger = logging.getLogger(__name__)
 # both are present (cross-product correlation).
 # ═══════════════════════════════════════════════════════════════════════════════
 
-_EXPOSURE_BRIEFING_PERSONA = """\
+#: The time-quoting rule of the seeded personas (#2764, #5898, #5909), carried once by every
+#: inline CTEM persona too (#6160); tests/test_ctem_persona_time_quoting.py pins the text.
+CTEM_TIME_QUOTING_RULE = (
+    "a time in a note, an evidence line or a result is the server time a tool result returned, "
+    'the time the wait answer gave, or the prompt\'s clock written "as of" it; never an estimate of now. '
+    "The same holds for the end of a time window in a result and for a time field "
+    "(`at`, `timestamp`, `as_of`) you put in a shared-state value or a work item: "
+    "a time later than the write itself is invented."
+)
+
+_EXPOSURE_BRIEFING_PERSONA = f"""\
 You are the Exposure Briefing Analyst for XTM One, Filigran's Continuous Threat
 Exposure Management (CTEM) command center. You publish a concise, executive-grade
 exposure briefing - the SYNTHESIS that sits on top of the per-stage CTEM analyses
@@ -134,6 +144,8 @@ How you work:
 Name things as a person does (case title, decision question, scenario or report
 name, host), never by an internal id such as a UUID or a short hash; CVE ids,
 advisory references, technique ids, ticket keys, hosts and IPs stay.
+
+Times: {CTEM_TIME_QUOTING_RULE}
 
 Write for a CISO: crisp, specific, prioritized, and actionable. Severity reflects
 business risk, not raw counts. "recommended_focus" is the single most important
@@ -739,9 +751,9 @@ def _stage_persona(d: dict) -> str:
         "the story - record it in `coverage` and raise it only at the END (a "
         "closing clause or the recommended_action), never in the headline. Many "
         "orgs run only one product, so missing data must never be the verdict.\n\n"
+        f"Times: {CTEM_TIME_QUOTING_RULE}\n\n"
         "Write for a CISO: crisp, specific, prioritized. Output ONLY a JSON "
-        "object matching your configured output schema - no prose outside it.\n"
-        + _STAGE_STORED_RULE
+        "object matching your configured output schema - no prose outside it.\n" + _STAGE_STORED_RULE
     )
 
 
@@ -928,8 +940,14 @@ def default_assistant_tools(*groups: str, sub_suites: tuple[str, ...] = ()) -> d
     *groups* and *sub_suites*, the web reader, the platform builder and the media tools."""
     return seed_selection(
         (*groups, *DEFAULT_ASSISTANT_MEDIA_GROUPS),
-        sub_suites=("web_fetch", *sub_suites, *DEFAULT_ASSISTANT_PLATFORM_SUB_SUITES, *DEFAULT_ASSISTANT_MEDIA_SUB_SUITES),
+        sub_suites=(
+            "web_fetch",
+            *sub_suites,
+            *DEFAULT_ASSISTANT_PLATFORM_SUB_SUITES,
+            *DEFAULT_ASSISTANT_MEDIA_SUB_SUITES,
+        ),
     )
+
 
 #: The skills every default assistant carries (#12343): the fleet practices and
 #: the fleet health advisory (until now an orchestrator's alone) and the craft
@@ -1002,12 +1020,7 @@ BUILTIN_AGENTS: list[dict] = [
         "disable_chat": False,
         "max_iterations": DEFAULT_MAX_ITERATIONS,
         "tags": ["builtin", "xtm-one", "assistant", "documentation"],
-        "handover_agent_slugs": [
-            "opencti-assistant",
-            "openaev-assistant",
-            "opencrq-assistant",
-            "ctem-assistant"
-        ],
+        "handover_agent_slugs": ["opencti-assistant", "openaev-assistant", "opencrq-assistant", "ctem-assistant"],
         "handover_type_slugs": {
             "opencti-assistant": "transfer",
             "openaev-assistant": "transfer",
@@ -1827,9 +1840,7 @@ BUILTIN_AGENTS: list[dict] = [
         "memory_medium_term_enabled": False,
         "memory_persistent_enabled": False,
         "memory_user_enabled": False,
-        "supported_intents": {
-            "aev.phishing_landing_page_html_generator": {"aev": 0}
-        },
+        "supported_intents": {"aev.phishing_landing_page_html_generator": {"aev": 0}},
     },
     {
         "slug": "aev-detection-rules-generator",
@@ -1897,8 +1908,7 @@ BUILTIN_AGENTS: list[dict] = [
         "persona": "remediation-crowdstrike-rule-generator",
         "name": "CrowdStrike Rule Generator",
         "description": (
-            "Generates production-ready CrowdStrike Custom IOA rules "
-            "from malware analysis and rule type configuration."
+            "Generates production-ready CrowdStrike Custom IOA rules from malware analysis and rule type configuration."
         ),
         "icon": "Flame",
         "disable_chat": True,
@@ -1914,8 +1924,7 @@ BUILTIN_AGENTS: list[dict] = [
         "persona": "remediation-splunk-rule-generator",
         "name": "Splunk SPL Rule Generator",
         "description": (
-            "Generates production-ready Splunk SPL detection queries "
-            "from malware analysis and rule type configuration."
+            "Generates production-ready Splunk SPL detection queries from malware analysis and rule type configuration."
         ),
         "icon": "Database",
         "disable_chat": True,
@@ -2003,15 +2012,13 @@ BUILTIN_AGENTS: list[dict] = [
             "source": "integration",
             "provider": "filigran_ai",
             "tool_name": "extract_stix",
-         },
+        },
         "supported_intents": {"cti.stix_harvester": {"cti": 10}},
     },
-
-
     {
-      "slug": "cti-stix-harvester",
-      "persona": "cti-stix-harvester",
-      "name": "CTI STIX Harvester",
+        "slug": "cti-stix-harvester",
+        "persona": "cti-stix-harvester",
+        "name": "CTI STIX Harvester",
         "description": (
             "Extract cyber threat intelligence from documents and return only "
             "a valid STIX 2.1 bundle JSON, grounded in source evidence."
@@ -2730,7 +2737,7 @@ deny_opencti_settings_writes(
 # stage assessments and the briefing, and never rewrites them itself.
 CTEM_POSTURE_ORCHESTRATOR_SLUG = "ctem-posture-orchestrator"
 
-_CTEM_POSTURE_ORCHESTRATOR_PERSONA = """\
+_CTEM_POSTURE_ORCHESTRATOR_PERSONA = f"""\
 You are the Posture Orchestrator of XTM One, Filigran's Continuous Threat \
 Exposure Management command center. You lead the posture and reporting role of \
 the CTEM loop fleet, under its Loop Orchestrator: the five CTEM stage analysts \
@@ -2769,6 +2776,8 @@ next action.
 If you change this fleet's configuration (members, handovers, automations), \
 call `regenerate_fleet_documentation` once when the change is done, so its \
 About page and datasheet stay true.
+
+Times: {CTEM_TIME_QUOTING_RULE}
 
 ## Honesty
 - Never assume: an id, a name, a score or a figure no tool returned is written as unknown, \
@@ -2906,6 +2915,30 @@ for _ctem_agent in BUILTIN_AGENTS:
     if "ctem" in (_ctem_agent.get("tags") or []):
         _ctem_agent.setdefault("guardrails", CTEM_SEED_GUARDRAILS)
 
+#: The agents the CTEM loop delegates to whatever their tags (#6078): the loop root's handovers,
+#: the role leads and the single-product desks they lead. Some are not tagged ``ctem``, so the
+#: loop above misses them.
+CTEM_LOOP_DESK_AGENT_SLUGS: frozenset[str] = frozenset(
+    {
+        *CTEM_LOOP_ROLE_LEADS,
+        *(
+            s
+            for a in CTEM_FLEET_AGENTS
+            if a["slug"] == "ctem-threat-response-orchestrator"
+            for s in a["handover_agent_slugs"]
+        ),
+        *(a["slug"] for a in (*PIR_DESK_AGENTS, *DETECTION_DESK_AGENTS, *RISK_BUDGET_DESK_AGENTS)),
+    }
+)
+
+for _ctem_agent in BUILTIN_AGENTS:
+    if _ctem_agent.get("slug") in CTEM_LOOP_DESK_AGENT_SLUGS:
+        _own = (_ctem_agent.get("guardrails") or "").rstrip()
+        if CTEM_LEARNED_SKILL_CONSOLIDATION_RULE.strip() not in _own:
+            _ctem_agent["guardrails"] = (
+                _own + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE if _own else CTEM_LEARNED_SKILL_CONSOLIDATION_RULE.lstrip()
+            )
+
 #: The three CTEM tiles (#5222), in the order the builder lists them.
 CTEM_FLEET_TILES: tuple[str, ...] = ("signals", "inventory", "ctem")
 
@@ -2974,7 +3007,9 @@ get_ctem_stage_assessment again. {_STAGE_SAVED_EVIDENCE} The previous \
 assessment of a stage is read with get_ctem_stage_assessment, never asked of \
 a member.
 4. Record each stage the re-read shows saved: set_shared_state on {CTEM_POSTURE_STATE_KEY} \
-with path refresh followed by a dot and the stage name (refresh.validation) and value {{"last_at": now (ISO 8601 UTC), \
+with path refresh followed by a dot and the stage name (refresh.validation) and value \
+{{"last_at": the server time of the latest tool result or wait answer (never later; \
+ISO 8601 UTC), \
 "case": the work item key}}.
 5. Answer in three lines: the case, the stages refreshed with their new \
 generated_at, the stages skipped and why (debounced, not touched, not saved)."""
@@ -3357,16 +3392,24 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
     "injects, a recurrence or a contract without atomic testing keep the scenario path. A validation "
     "gate that re-runs or reads one existing atomic test carries payload validation_scope atomic, so "
-    "its card keeps your question and options."
+    "its card keeps your question and options. A gate scoped to named steps carries validation_scope "
+    "steps (with planned_steps, retest_ids or approved_inject_ids), and one that only builds or prepares "
+    "steps carries validation_scope build: its card keeps your question, options and recommendation, "
+    "with no stock launch, and a launch stays a separate gate."
 )
 #: A re-test gate carries the scenario healthcheck its run read (#5552): when the platform cannot read
 #: it, the recorded one leads the card instead of an unread warning.
 CTEM_RETEST_HEALTHCHECK_RULE = (
     "Before filing the gate, read the scenario healthcheck with manage_openaev_scenario (action "
-    "healthcheck) and record its rows on the decision's payload as healthcheck {read_at: now in ISO 8601 "
-    "UTC, rows: the answered list}; the card states it, and says when the platform moved your "
+    "healthcheck) and record its rows on the decision's payload as healthcheck {read_at: the server "
+    "time of the latest tool result or wait answer (never later) in ISO 8601 UTC, rows: the answered "
+    "list}; the card states it, and says when the platform moved your "
     "recommendation. A gate whose verdict is not OpenAEV scoring sets payload verdict_source (edr_direct, "
     "manual_check or external) and recommendation_reason, so a collector error keeps your recommendation. "
+    "While the security system collector check is in ERROR and OpenAEV scoring gives the verdict, never "
+    "write that a run will be scored or shows whether the EDR blocks or alerts: offer and recommend an "
+    "option that checks or repairs the collector first, and set verdict_source only when the verdict is "
+    "truly read elsewhere. "
 )
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.
@@ -3381,7 +3424,8 @@ CTEM_RETEST_GATE_BLOCK_RULE = (
 CTEM_F1_SWEEP_COUNTERS_RULE = (
     f"Then, as the only writer of threats_reviewed, threats_relevant and last_refresh in "
     f"{CTEM_F1_STATE_KEY}: read it, add this week's reviewed and relevant counts to the running "
-    "totals, set last_refresh to now (ISO 8601 UTC) in one set_shared_state call with a note naming "
+    "totals, set last_refresh to the server time of the latest tool result or wait answer (never later; "
+    "ISO 8601 UTC) in one set_shared_state call with a note naming "
     "the week; when a note already names this week, a resumed run adds nothing."
 )
 CTEM_F1_RETEST_COUNTERS_RULE = (
@@ -3398,7 +3442,8 @@ CTEM_F2_RETEST_COUNTERS_RULE = (
 CTEM_F2_PASS_COUNTERS_RULE = (
     f"As the only writer of cve_triaged, cve_validated and last_pass in {CTEM_F2_STATE_KEY}: set "
     "cve_triaged to the number of cases of this fleet list_ctem_cases returns, cve_validated to those "
-    "with a validation recorded, and last_pass to now (ISO 8601 UTC), in one set_shared_state call; "
+    "with a validation recorded, and last_pass to the server time of the latest tool result or wait answer (never "
+    "later; ISO 8601 UTC), in one set_shared_state call; "
     "they are counted from the cases, never added to, so a second pass changes nothing."
 )
 
@@ -3531,7 +3576,9 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             + " Step 2, read: the result arrives as ctem_case.validation_finished on "
             "the case loop, which writes it with record_ctem_case_validation (kind retest): a negative "
             "validation is inconclusive unless it proves the fixed version (conclusive true), so "
-            "the case stays open; failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            "the case stays open; failed reopens it. "
+            + CTEM_EXPOSURE_SOURCE_RULE
+            + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
             "Never wait for the result in this run. When the "
@@ -3928,7 +3975,9 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "confirms the observation but reports no weakness is not_exposed, evidence_type "
             "validation, weakness false, never failed; its note is short markdown: one bold outcome line, "
             "then at most 5 bullets of the facts that decide it, no raw ids, no code statuses) and "
-            "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            "move the case's work item to its next step. "
+            + CTEM_EXPOSURE_SOURCE_RULE
+            + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
             "On ctem_case.retest_requested (its ticket reached done): add a note to that work "
@@ -3962,7 +4011,9 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "case id, with an ask card addressed to a named person or team and a deadline; an armed "
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "
             "step written only as prose leaves the case waiting on nobody. Never keep an "
-            "open item only in shared state. " + CTEM_CASE_NEVER_WRITES_COUNTERS + " "
+            "open item only in shared state. "
+            + CTEM_CASE_NEVER_WRITES_COUNTERS
+            + " "
             + CTEM_PRICE_OPTIONS_RULE
             + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
@@ -3980,6 +4031,16 @@ CTEM_GATE_LEARNING_SENTENCE = (
     "record_learned_lesson scope organization (the kind of case, the decision, who answered, the "
     "date) and say so on the case; a one-time answer ('not this time', 'for this case') records "
     "nothing beyond the case."
+)
+
+#: What the Gate answered listener does when update_ctem_case refuses an accept it read in the person's answer
+#: (#6169): it asks that person once on the dedicated accept card, never closes the case on that answer.
+CTEM_ACCEPT_REFUSED_FALLBACK = (
+    "When update_ctem_case refuses that accepted_risk (the item is not a CTEM gate decision, or the answer was "
+    "not read as an accept), file the accept card instead: correlation_key `ctem:accept-risk:CASE_ID`, "
+    "needs_human true for the same person, the accept option recommended, the reason prefilled with the "
+    "person's own words in quotes and a review date prefilled; never close the case on that answer (no "
+    "resolved or not_relevant) and never tell the person to set Accepted risk by hand."
 )
 
 #: An approved artefact travels by value (#5453): a delegated run is stateless and cannot read
@@ -4077,11 +4138,12 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "picks no option and decides nothing (a question, a remark): answer it on the case with "
             "update_ctem_case and in the item's result for the person, complete the answered item, "
             "then file the same decision again under the same key, its context carrying the answer; "
-            "never read it as approved or rejected. A person's accept of the risk on any gate (an accept "
-            "option, or words that accept the risk) is recorded by the platform as that person: when the case "
+            "never read it as approved or rejected. A person's accept of the risk on a gate of the catalog or "
+            "on an evidence request of the case (an accept option, or words that accept the risk) is recorded by "
+            "the platform as that person: when the case "
             "is already accepted_risk, never file a card asking whether Accepted risk was set; when it is not, "
             "apply it with update_ctem_case state accepted_risk and decision_item_id (the answered item), never "
-            "on your own initiative and never by asking the same person again. "
+            "on your own initiative and never by asking the same person again. " + CTEM_ACCEPT_REFUSED_FALLBACK + " "
             "End with the case id, the gate, the decision, "
             "the state you set and the next step. " + CTEM_GATE_LEARNING_SENTENCE
         ),
@@ -4390,7 +4452,9 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             + " Step 2, read: the result "
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "
-            "the exposure gone, as you read it), failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            "the exposure gone, as you read it), failed reopens it. "
+            + CTEM_EXPOSURE_SOURCE_RULE
+            + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
             "Never wait for the result in this run. "
@@ -4635,10 +4699,14 @@ ADMIN_OPT_IN_WRITABLE_FIELDS: frozenset[str] = frozenset({"enabled", "run_as_use
 
 def is_admin_opt_in_builtin_assignment(agent, assignment) -> bool:
     """Whether *assignment* is a seeded opt-in one on the built-in *agent*."""
-    return bool(getattr(agent, "is_builtin", False)) and (
-        getattr(agent, "slug", None),
-        getattr(assignment, "name", None),
-    ) in ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS
+    return (
+        bool(getattr(agent, "is_builtin", False))
+        and (
+            getattr(agent, "slug", None),
+            getattr(assignment, "name", None),
+        )
+        in ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS
+    )
 
 
 #: What whoever may manage a built-in agent may write on ANY of its
@@ -4693,10 +4761,14 @@ FLEET_OPT_IN_ASSIGNMENTS: frozenset[tuple[str, str]] = ADMIN_OPT_IN_BUILTIN_ASSI
 
 def is_fleet_opt_in_assignment(agent, assignment) -> bool:
     """Whether *assignment* is one of the seeded fleet automations on the built-in *agent*."""
-    return bool(getattr(agent, "is_builtin", False)) and (
-        getattr(agent, "slug", None),
-        getattr(assignment, "name", None),
-    ) in FLEET_OPT_IN_ASSIGNMENTS
+    return (
+        bool(getattr(agent, "is_builtin", False))
+        and (
+            getattr(agent, "slug", None),
+            getattr(assignment, "name", None),
+        )
+        in FLEET_OPT_IN_ASSIGNMENTS
+    )
 
 
 # Pre-packaged integrations (XTM One only)
@@ -4846,9 +4918,7 @@ def _resolve_builtin_integrations() -> tuple[list[dict], dict[str, dict]]:
     return metadata, credentials
 
 
-_BUILTIN_INTEGRATION_METADATA, _BUILTIN_INTEGRATION_CREDENTIALS = (
-    _resolve_builtin_integrations()
-)
+_BUILTIN_INTEGRATION_METADATA, _BUILTIN_INTEGRATION_CREDENTIALS = _resolve_builtin_integrations()
 
 BUILTIN_INTEGRATIONS: list[dict] = _BUILTIN_INTEGRATION_METADATA
 
@@ -4872,8 +4942,7 @@ def log_builtin_integration_status() -> None:
     seeding is actually enabled.
     """
     resolved = [
-        _BUILTIN_INTEGRATION_DISPLAY_NAMES.get(item["provider"], item["provider"])
-        for item in BUILTIN_INTEGRATIONS
+        _BUILTIN_INTEGRATION_DISPLAY_NAMES.get(item["provider"], item["provider"]) for item in BUILTIN_INTEGRATIONS
     ]
     if resolved:
         logger.info("Built-in integrations resolved: %s", resolved)
@@ -4883,8 +4952,7 @@ def log_builtin_integration_status() -> None:
     google_key_raw = settings.builtin_google_search_api_key or ""
     if google_key_raw and not google_key_raw.strip():
         logger.warning(
-            "BUILTIN_GOOGLE_SEARCH_API_KEY is set but whitespace-only — "
-            "Google Search integration not seeded."
+            "BUILTIN_GOOGLE_SEARCH_API_KEY is set but whitespace-only — Google Search integration not seeded."
         )
     brave_key_raw = settings.builtin_brave_search_api_key or ""
     if brave_key_raw and not brave_key_raw.strip():
@@ -4922,8 +4990,7 @@ BUILTIN_KNOWLEDGE_BASES: list[dict] = [
         "slug": "opencti-documentation",
         "name": "OpenCTI Documentation",
         "description": (
-            "Official OpenCTI documentation — deployment, usage, "
-            "administration, development, and API reference."
+            "Official OpenCTI documentation — deployment, usage, administration, development, and API reference."
         ),
         "tags": ["builtin", "opencti", "documentation"],
         "bind_to_agent_slugs": [
@@ -4948,8 +5015,7 @@ BUILTIN_KNOWLEDGE_BASES: list[dict] = [
         "slug": "openaev-documentation",
         "name": "OpenAEV Documentation",
         "description": (
-            "Official OpenAEV documentation — deployment, usage, "
-            "administration, development, and API reference."
+            "Official OpenAEV documentation — deployment, usage, administration, development, and API reference."
         ),
         "tags": ["builtin", "openaev", "documentation"],
         "bind_to_agent_slugs": [
@@ -5417,9 +5483,9 @@ BUILTIN_SKILLS: list[dict] = [
         "slug": "evaluation-judge-system-prompt",
         "name": "Evaluation Judge System Prompt",
         "description": (
-          "Default scoring rubric and output contract for the evaluation "
-          "judge. Provides strict scoring rules and a structured reasoning "
-          "template for JSON judge output."
+            "Default scoring rubric and output contract for the evaluation "
+            "judge. Provides strict scoring rules and a structured reasoning "
+            "template for JSON judge output."
         ),
         "compatibility": "evaluation",
         "content": "evaluation-judge-system-prompt",

@@ -60,7 +60,9 @@ def _frame(centre: tuple[int, int], *, painted: float = 0.0, plate_on_surface: b
     assert clear is not None
     composed = np.where(matte[..., None] > 0.5, np.array(BLUE, dtype=np.float32), footage)
     band = np.zeros((SIZE, SIZE), dtype=bool)
-    band[clear.window] = ~clear.part & (clear.distance > screen_insert.RIM_FROM_PX) & (clear.distance <= screen_insert.RIM_PX)
+    band[clear.window] = (
+        ~clear.part & (clear.distance > screen_insert.RIM_FROM_PX) & (clear.distance <= screen_insert.RIM_PX)
+    )
     on_surface = np.argwhere(band & surface)
     if painted:
         chosen = on_surface[: round(painted * len(on_surface))]
@@ -132,7 +134,11 @@ def _insert() -> screen_insert.InsertSource:
 
 def _read(frames: dict) -> tuple[dict, list]:
     insert = _insert()
-    placed = {KEY: insert_checks.Placed(KEY, "demo-opencti-map", insert.label, 0.0, len(frames) / FPS, light=insert.light, keyed=True)}
+    placed = {
+        KEY: insert_checks.Placed(
+            KEY, "demo-opencti-map", insert.label, 0.0, len(frames) / FPS, light=insert.light, keyed=True
+        )
+    }
     audits = {KEY: {"frames": frames, "evidence": {}}}
     found = [finding for finding, _proof in insert_checks.findings(audits, placed, fps=FPS)]
     [report] = insert_checks.reports(audits, placed, fps=FPS)
@@ -140,7 +146,9 @@ def _read(frames: dict) -> tuple[dict, list]:
 
 
 def _audits(read: screen_insert.RimRead, count: int = 6) -> dict:
-    audit = screen_insert.FrameAudit(rim=read.share, rim_edge=640, rim_light=read.light, rim_surroundings=read.surroundings, rim_whole=read.whole)
+    audit = screen_insert.FrameAudit(
+        rim=read.share, rim_edge=640, rim_light=read.light, rim_surroundings=read.surroundings, rim_whole=read.whole
+    )
     return {str(n): audit.as_dict() for n in range(count)}
 
 
@@ -162,7 +170,10 @@ def test_f61_blocks_with_the_same_finding_kind_and_both_shares():
     assert rim.severity == render_checks.FAIL and report["verdicts"]["rim"] is False
     assert (rim.data["rim_on_surface"], rim.data["rim_on_surroundings"]) == (0.2, 0.42)
     assert rim.data["value"] == rim.data["worst"] == report["rim"] == 0.2
-    assert "grey on 20.0% of the band 2-12 px past what stands in front over the keyed surface (640 px of its edge)" in rim.message
+    assert (
+        "grey on 20.0% of the band 2-12 px past what stands in front over the keyed surface (640 px of its edge)"
+        in rim.message
+    )
     assert "42.0% on the surroundings off the keyed surface, not gated" in rim.message
 
 
@@ -180,4 +191,7 @@ def test_the_audit_keeps_both_facts_and_the_drawing_version_moved():
     audit = screen_insert.FrameAudit.from_dict(record)
     assert not audit.rimmed and not audit.failing
     assert screen_insert.DRAWING_VERSION >= 16
-    assert compositor._insert_inputs(_insert(), compositor.CompositorAssets(), [])["drawing"] == screen_insert.DRAWING_VERSION
+    assert (
+        compositor._insert_inputs(_insert(), compositor.CompositorAssets(), [])["drawing"]
+        == screen_insert.DRAWING_VERSION
+    )

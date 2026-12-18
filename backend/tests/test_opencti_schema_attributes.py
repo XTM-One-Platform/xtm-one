@@ -193,9 +193,7 @@ async def test_every_create_tool_checks_then_sends_the_attributes(
     await _call(executor, tool, **arguments, attributes={"x_opencti_cf_source": "feed-1"})
     assert rec.calls[0][1] == {"t": entity_type}
     assert rec.calls[1][1] == {"t": entity_type}
-    assert rec.inputs[-1]["customFieldValues"] == [
-        {"field_name": "x_opencti_cf_source", "value": ["feed-1"]}
-    ]
+    assert rec.inputs[-1]["customFieldValues"] == [{"field_name": "x_opencti_cf_source", "value": ["feed-1"]}]
 
 
 async def test_a_custom_field_alias_is_sent_under_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -207,18 +205,17 @@ async def test_a_custom_field_alias_is_sent_under_its_name(monkeypatch: pytest.M
         ],
     )
     await _call(
-        executor, "create_opencti_entity", type="Malware", name="Emotet",
+        executor,
+        "create_opencti_entity",
+        type="Malware",
+        name="Emotet",
         attributes={"x_opencti_cf_origin": "feed-1"},
     )
-    assert rec.inputs[-1]["customFieldValues"] == [
-        {"field_name": "x_opencti_cf_source", "value": ["feed-1"]}
-    ]
+    assert rec.inputs[-1]["customFieldValues"] == [{"field_name": "x_opencti_cf_source", "value": ["feed-1"]}]
 
 
 @pytest.mark.parametrize("field", ["update", "stix_id", "x_opencti_stix_ids", "upsertOperations"])
-async def test_a_field_choosing_the_object_written_is_refused(
-    monkeypatch: pytest.MonkeyPatch, field: str
-) -> None:
+async def test_a_field_choosing_the_object_written_is_refused(monkeypatch: pytest.MonkeyPatch, field: str) -> None:
     """``update: true`` would force-merge every matching entity: never through ``attributes``."""
     executor, rec, _ = _build(monkeypatch)
     result = await _call(
@@ -257,11 +254,27 @@ async def test_a_name_that_is_no_field_of_the_type_is_refused(monkeypatch: pytes
         (_definition("x_opencti_cf_count", "integer"), "x", "x_opencti_cf_count takes a 32-bit integer, got 'x'"),
         (_definition("x_opencti_cf_count", "integer"), True, "x_opencti_cf_count takes a 32-bit integer, got True"),
         (_definition("x_opencti_cf_count", "integer"), 2.5, "x_opencti_cf_count takes a 32-bit integer, got 2.5"),
-        (_definition("x_opencti_cf_count", "integer"), 2**31, f"x_opencti_cf_count takes a 32-bit integer, got {2**31}"),
-        (_definition("x_opencti_cf_count", "integer", min_value=1), 0, "x_opencti_cf_count takes a value of at least 1, got 0"),
+        (
+            _definition("x_opencti_cf_count", "integer"),
+            2**31,
+            f"x_opencti_cf_count takes a 32-bit integer, got {2**31}",
+        ),
+        (
+            _definition("x_opencti_cf_count", "integer", min_value=1),
+            0,
+            "x_opencti_cf_count takes a value of at least 1, got 0",
+        ),
         (_definition("x_opencti_cf_flag", "boolean"), "yes", "x_opencti_cf_flag takes true or false, got 'yes'"),
-        (_definition("x_opencti_cf_seen", "date"), "2026-11-25", "x_opencti_cf_seen takes an RFC 3339 date-time such as 2026-11-25T00:00:00Z, got '2026-11-25'"),
-        (_definition("x_opencti_cf_tier", "select", select_options=["gold"]), "silver", "x_opencti_cf_tier takes one of gold, got 'silver'"),
+        (
+            _definition("x_opencti_cf_seen", "date"),
+            "2026-11-25",
+            "x_opencti_cf_seen takes an RFC 3339 date-time such as 2026-11-25T00:00:00Z, got '2026-11-25'",
+        ),
+        (
+            _definition("x_opencti_cf_tier", "select", select_options=["gold"]),
+            "silver",
+            "x_opencti_cf_tier takes one of gold, got 'silver'",
+        ),
         (_definition("x_opencti_cf_ref"), ["a", "b"], "x_opencti_cf_ref takes a single value"),
     ],
 )
@@ -271,9 +284,7 @@ async def test_a_custom_value_that_does_not_fit_is_refused(
     """OpenCTI only logs a wrongly typed custom value and still creates: it is refused before."""
     name = definition["name"]
     executor, rec, _ = _build(monkeypatch, [_fields("Malware", _field(name)), _definitions(definition)])
-    result = await _call(
-        executor, "create_opencti_entity", type="Malware", name="Emotet", attributes={name: value}
-    )
+    result = await _call(executor, "create_opencti_entity", type="Malware", name="Emotet", attributes={name: value})
     assert result.content == f"Error: {problem}. Nothing was created."
     assert _mutations(rec) == []
 
@@ -287,7 +298,10 @@ async def test_a_number_or_boolean_written_as_text_is_read_as_one(monkeypatch: p
         ],
     )
     await _call(
-        executor, "create_opencti_entity", type="Malware", name="Emotet",
+        executor,
+        "create_opencti_entity",
+        type="Malware",
+        name="Emotet",
         attributes={"x_opencti_cf_count": "3", "x_opencti_cf_flag": "True"},
     )
     assert rec.inputs[-1]["customFieldValues"] == [
@@ -307,10 +321,13 @@ async def test_an_older_opencti_checks_against_the_list_of_every_type(
         "schemaAttributes": [
             {"type": "Report", "attributes": [{"name": "x_opencti_cf_other", "type": "string"}]},
             # Its schema-level mandatory flag is not this instance's: no preflight on it.
-            {"type": "Malware", "attributes": [
-                {"name": "x_opencti_cf_source", "type": "string"},
-                {"name": "description", "type": "string", "mandatory": True},
-            ]},
+            {
+                "type": "Malware",
+                "attributes": [
+                    {"name": "x_opencti_cf_source", "type": "string"},
+                    {"name": "description", "type": "string", "mandatory": True},
+                ],
+            },
         ]
     }
     executor, rec, _ = _build(
@@ -324,9 +341,7 @@ async def test_an_older_opencti_checks_against_the_list_of_every_type(
         attributes={"x_opencti_cf_source": "feed-1"},
     )
     assert "schemaAttributes {" in rec.calls[1][0]
-    assert rec.inputs[-1]["customFieldValues"] == [
-        {"field_name": "x_opencti_cf_source", "value": ["feed-1"]}
-    ]
+    assert rec.inputs[-1]["customFieldValues"] == [{"field_name": "x_opencti_cf_source", "value": ["feed-1"]}]
 
 
 async def test_a_field_already_set_is_refused_and_nothing_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -344,9 +359,7 @@ async def test_a_field_already_set_is_refused_and_nothing_is_sent(monkeypatch: p
 
 async def test_attributes_must_be_an_object(monkeypatch: pytest.MonkeyPatch) -> None:
     executor, rec, _ = _build(monkeypatch)
-    result = await _call(
-        executor, "create_opencti_entity", type="Malware", name="Emotet", attributes=["x"]
-    )
+    result = await _call(executor, "create_opencti_entity", type="Malware", name="Emotet", attributes=["x"])
     assert result.content.startswith("Error: 'attributes' must be an object")
     assert rec.calls == []
 
@@ -504,9 +517,7 @@ async def test_schema_attributes_lists_mandatory_fields_first(monkeypatch: pytes
 
 async def test_mandatory_only_leaves_the_optional_fields_out(monkeypatch: pytest.MonkeyPatch) -> None:
     executor, _, _ = _build(monkeypatch, [(_REPORT_FIELDS, None)])
-    result = await _call(
-        executor, "get_opencti_schema_attributes", entity_type="Report", mandatory_only=True
-    )
+    result = await _call(executor, "get_opencti_schema_attributes", entity_type="Report", mandatory_only=True)
     assert "Optional:" not in result.content
     assert "- description" not in result.content
 
@@ -537,10 +548,7 @@ async def test_an_older_opencti_answers_from_the_entity_setting(monkeypatch: pyt
 
 async def test_an_unknown_type_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     # OpenCTI names the argument in the error data: it is no sign of an older version.
-    unknown = (
-        "GraphQL error in 'SchemaAttributes': Unknown entity type [FUNCTIONAL_ERROR] "
-        '{"entityType": "Repport"}'
-    )
+    unknown = 'GraphQL error in \'SchemaAttributes\': Unknown entity type [FUNCTIONAL_ERROR] {"entityType": "Repport"}'
     executor, rec, _ = _build(monkeypatch, [({}, unknown)])
     result = await _call(executor, "get_opencti_schema_attributes", entity_type="Repport")
     assert result.content == unknown
@@ -577,7 +585,7 @@ async def test_an_entity_is_read_with_its_custom_fields(monkeypatch: pytest.Monk
 async def test_an_opencti_without_custom_fields_is_read_again_without_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    refused = "GraphQL error in 'GetEntity': Cannot query field \"customFieldValues\" on type \"StixDomainObject\"."
+    refused = 'GraphQL error in \'GetEntity\': Cannot query field "customFieldValues" on type "StixDomainObject".'
     entity = {"id": "m1", "entity_type": "Malware", "standard_id": "malware--1", "name": "Emotet"}
     executor, rec, _ = _build(monkeypatch, [({}, refused), ({"stixCoreObject": entity}, None)])
     result = await _call(executor, "get_opencti_entity", entity_id="m1")
@@ -603,7 +611,11 @@ async def test_a_custom_field_is_updated_in_the_stored_format(
     result = await _call(executor, tool, **{id_arg: "m1", "key": "x_opencti_cf_count", "value": "7"})
     assert len(_mutations(rec)) == 1, result.content
     assert rec.calls[-1][1]["input"] == [
-        {"key": "custom_field_values", "operation": "add", "value": [{"field_name": "x_opencti_cf_count", "int_value": 7}]}
+        {
+            "key": "custom_field_values",
+            "operation": "add",
+            "value": [{"field_name": "x_opencti_cf_count", "int_value": 7}],
+        }
     ]
 
 
@@ -843,7 +855,9 @@ async def test_an_indicator_score_equal_to_its_decay_base_is_answered_not_applie
         ],
     )
     result = await _call(executor, "update_opencti_field", entity_id="i1", key="x_opencti_score", value="80")
-    assert result.content.startswith("Not applied: OpenCTI left 'x_opencti_score' at 50 on [Indicator] i1"), result.content
+    assert result.content.startswith("Not applied: OpenCTI left 'x_opencti_score' at 50 on [Indicator] i1"), (
+        result.content
+    )
     assert "... on Indicator { stored: x_opencti_score }" in rec.calls[-1][0]
 
 
@@ -1012,14 +1026,26 @@ async def test_the_nlq_query_comes_with_the_custom_field_keys(monkeypatch: pytes
     definitions = {
         "customFieldDefinitions": {
             "edges": [
-                {"node": {
-                    "name": "x_opencti_cf_tier", "label": "Tier", "field_type": "select", "multiple": False,
-                    "entity_types": ["Report", "Malware"], "select_options": ["gold", "silver"],
-                }},
-                {"node": {
-                    "name": "x_opencti_cf_case", "label": "Case", "field_type": "string", "multiple": False,
-                    "entity_types": ["Report"], "select_options": None,
-                }},
+                {
+                    "node": {
+                        "name": "x_opencti_cf_tier",
+                        "label": "Tier",
+                        "field_type": "select",
+                        "multiple": False,
+                        "entity_types": ["Report", "Malware"],
+                        "select_options": ["gold", "silver"],
+                    }
+                },
+                {
+                    "node": {
+                        "name": "x_opencti_cf_case",
+                        "label": "Case",
+                        "field_type": "string",
+                        "multiple": False,
+                        "entity_types": ["Report"],
+                        "select_options": None,
+                    }
+                },
             ]
         }
     }
@@ -1033,7 +1059,10 @@ async def test_the_nlq_query_comes_with_the_custom_field_keys(monkeypatch: pytes
 
 @pytest.mark.parametrize(
     "answer",
-    [({}, "GraphQL error in 'CustomFieldFilterKeys': Cannot query field"), ({"customFieldDefinitions": {"edges": []}}, None)],
+    [
+        ({}, "GraphQL error in 'CustomFieldFilterKeys': Cannot query field"),
+        ({"customFieldDefinitions": {"edges": []}}, None),
+    ],
 )
 async def test_the_nlq_query_is_unchanged_without_custom_fields(
     monkeypatch: pytest.MonkeyPatch, answer: tuple[dict[str, Any], str | None]

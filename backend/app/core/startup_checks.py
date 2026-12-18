@@ -100,8 +100,7 @@ async def _wait_for(name: str, check_fn) -> None:
             )
             if attempt == MAX_RETRIES:
                 raise RuntimeError(
-                    f"{name} not reachable after {MAX_RETRIES} attempts — "
-                    f"refusing to start. Last error: {exc}"
+                    f"{name} not reachable after {MAX_RETRIES} attempts — refusing to start. Last error: {exc}"
                 ) from exc
             await asyncio.sleep(RETRY_DELAY)
 

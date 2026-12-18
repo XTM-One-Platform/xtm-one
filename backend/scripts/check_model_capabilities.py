@@ -52,11 +52,7 @@ def _load_catalog_model(
         if not isinstance(models, list):
             raise CapabilityCheckError(f"invalid model catalog response from {page_url}")
         metadata = next(
-            (
-                item
-                for item in models
-                if isinstance(item, Mapping) and item.get("id") == model
-            ),
+            (item for item in models if isinstance(item, Mapping) and item.get("id") == model),
             None,
         )
         if metadata is not None:
@@ -65,14 +61,10 @@ def _load_catalog_model(
             raise CapabilityCheckError(f"model not found in provider catalog: {model}")
         last_id = payload.get("last_id")
         if not last_id:
-            raise CapabilityCheckError(
-                f"provider catalog has_more without last_id: {page_url}"
-            )
+            raise CapabilityCheckError(f"provider catalog has_more without last_id: {page_url}")
         last_id_str = str(last_id)
         if last_id_str in seen_last_ids:
-            raise CapabilityCheckError(
-                "provider catalog pagination did not advance; repeated after_id cursor"
-            )
+            raise CapabilityCheckError("provider catalog pagination did not advance; repeated after_id cursor")
         seen_last_ids.add(last_id_str)
         separator = "&" if "?" in base_url else "?"
         page_url = f"{base_url}{separator}after_id={quote(last_id_str, safe='')}"
@@ -80,9 +72,7 @@ def _load_catalog_model(
 
 def _load_parameters(provider: str, model: str) -> list[str]:
     if provider == "openrouter":
-        metadata = _load_catalog_model(
-            "https://openrouter.ai/api/v1/models", model
-        )
+        metadata = _load_catalog_model("https://openrouter.ai/api/v1/models", model)
         return sorted(metadata.get("supported_parameters") or ())
 
     if provider == "anthropic":
@@ -99,9 +89,7 @@ def _load_parameters(provider: str, model: str) -> list[str]:
         )
         capabilities = metadata.get("capabilities")
         if not isinstance(capabilities, Mapping):
-            raise CapabilityCheckError(
-                f"provider did not publish capabilities for model: {model}"
-            )
+            raise CapabilityCheckError(f"provider did not publish capabilities for model: {model}")
         return sorted(name for name, value in capabilities.items() if value)
 
     if provider == "gemini":
@@ -109,17 +97,12 @@ def _load_parameters(provider: str, model: str) -> list[str]:
         if not api_key:
             raise CapabilityCheckError("GEMINI_API_KEY or GOOGLE_API_KEY is required")
         metadata = _get_json(
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{quote(model, safe='')}",
+            f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}",
             headers={"x-goog-api-key": api_key},
         )
         if not isinstance(metadata, Mapping):
             raise CapabilityCheckError("invalid Gemini model response")
-        parameters = (
-            ["temperature"]
-            if "temperature" in metadata or "maxTemperature" in metadata
-            else []
-        )
+        parameters = ["temperature"] if "temperature" in metadata or "maxTemperature" in metadata else []
         if metadata.get("outputTokenLimit"):
             parameters.append("max_output_tokens")
         return parameters
@@ -127,9 +110,7 @@ def _load_parameters(provider: str, model: str) -> list[str]:
     raise CapabilityCheckError(f"unsupported provider: {provider}")
 
 
-def _validate_parameters(
-    provider: str, model: str, parameters: list[str]
-) -> list[str]:
+def _validate_parameters(provider: str, model: str, parameters: list[str]) -> list[str]:
     from app.llm.model_capabilities import (
         OUTPUT_TOKEN_PARAMETERS,
         build_openai_generation_params,
@@ -206,10 +187,7 @@ def main() -> int:
     else:
         for result in results:
             if "error" in result:
-                print(
-                    f"{result.get('provider', result['model'])}: "
-                    f"ERROR: {result['error']}"
-                )
+                print(f"{result.get('provider', result['model'])}: ERROR: {result['error']}")
                 continue
             print(f"{result['provider']} / {result['model']}")
             print(f"  supported_parameters: {', '.join(result['supported_parameters'])}")

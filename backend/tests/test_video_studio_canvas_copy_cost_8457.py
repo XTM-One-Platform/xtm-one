@@ -72,9 +72,14 @@ async def test_a_take_that_copied_nothing_keeps_no_cost(tmp_path):
 
 def test_the_capture_line_says_the_cost_per_copy():
     cost = {"page": 46.0, "copied": 20.0, "encoded": 16.0, "encoding": 640.0, "bytes": 16 * 200 * 1024}
-    assert canvas_alone.cost_words(cost) == "copies cost the page 2.3 ms, the encoders 40 ms, 200 KB each (20 drawn, 16 encoded)"
+    assert (
+        canvas_alone.cost_words(cost)
+        == "copies cost the page 2.3 ms, the encoders 40 ms, 200 KB each (20 drawn, 16 encoded)"
+    )
     said = canvas_alone.capture_words({"alone": {"cost": cost, "lowered": 3, "runs": [{"composited": True}]}})
-    assert said.endswith("; 3 copies drawn smaller to keep up; copies cost the page 2.3 ms, the encoders 40 ms, 200 KB each (20 drawn, 16 encoded)")
+    assert said.endswith(
+        "; 3 copies drawn smaller to keep up; copies cost the page 2.3 ms, the encoders 40 ms, 200 KB each (20 drawn, 16 encoded)"
+    )
 
 
 def test_no_cost_said_for_a_take_recorded_before_it_was_kept():

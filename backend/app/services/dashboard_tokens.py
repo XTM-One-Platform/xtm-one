@@ -161,7 +161,8 @@ def _left_out(item: object, tokens: dict[str, Any], optional: frozenset[str]) ->
         return False
     whole = [PLACEHOLDER_RE.fullmatch(v) if isinstance(v, str) else None for v in item["values"]]
     return bool(whole) and all(
-        match is not None and match.group(1) in optional and tokens.get(match.group(1)) in (None, "", []) for match in whole
+        match is not None and match.group(1) in optional and tokens.get(match.group(1)) in (None, "", [])
+        for match in whole
     )
 
 

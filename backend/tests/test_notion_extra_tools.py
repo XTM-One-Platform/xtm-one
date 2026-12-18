@@ -45,9 +45,7 @@ def test_get_notion_me_schema_takes_no_args():
 async def test_get_notion_me_reports_bot_identity():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _ok(
             {
                 "id": "bot-1",
@@ -56,9 +54,7 @@ async def test_get_notion_me_reports_bot_identity():
                 "bot": {"workspace_name": "Filigran HQ", "owner": {"type": "workspace"}},
             }
         )
-        result = await executor.execute_tool(
-            ToolCall(id="m1", name="get_notion_me", arguments={})
-        )
+        result = await executor.execute_tool(ToolCall(id="m1", name="get_notion_me", arguments={}))
     assert not result.is_error, result.content
     assert "XTM One Bot" in result.content
     assert "Filigran HQ" in result.content
@@ -72,14 +68,10 @@ async def test_get_notion_me_reports_bot_identity():
 async def test_restore_notion_page_sets_in_trash_false():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _ok({"id": "page-1", "in_trash": False})
         result = await executor.execute_tool(
-            ToolCall(
-                id="r1", name="restore_notion_page", arguments={"page_id": "page-1"}
-            )
+            ToolCall(id="r1", name="restore_notion_page", arguments={"page_id": "page-1"})
         )
     assert not result.is_error, result.content
     assert "restored from trash" in result.content
@@ -153,9 +145,7 @@ async def test_add_notion_comment_page_level_still_uses_parent():
 async def test_add_notion_comment_requires_a_target():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    result = await executor.execute_tool(
-        ToolCall(id="d3", name="add_notion_comment", arguments={"text": "orphan"})
-    )
+    result = await executor.execute_tool(ToolCall(id="d3", name="add_notion_comment", arguments={"text": "orphan"}))
     # comments.py returns plain "Error: ..." strings (same convention as its
     # scope errors), so check the message rather than the is_error flag.
     assert "page_id" in result.content and "discussion_id" in result.content
@@ -181,9 +171,7 @@ async def test_add_notion_comment_rejects_both_targets():
 async def test_append_notion_blocks_after_block_id_inserts_after():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _ok({"results": [{"id": "b1"}]})
         result = await executor.execute_tool(
             ToolCall(
@@ -208,9 +196,7 @@ async def test_append_notion_blocks_without_after_omits_position():
     """Backwards-compat: no after_block_id -> no `after` key in the body."""
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _ok({"results": [{"id": "b1"}]})
         result = await executor.execute_tool(
             ToolCall(
@@ -228,9 +214,7 @@ async def test_append_notion_blocks_without_after_omits_position():
 async def test_append_notion_blocks_json_after_block_id_inserts_after():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _ok({"results": [{"id": "b1"}]})
         result = await executor.execute_tool(
             ToolCall(
@@ -279,9 +263,7 @@ async def test_list_notion_comments_surfaces_discussion_id():
     ) as mock_get:
         mock_get.side_effect = _mock_get
         result = await executor.execute_tool(
-            ToolCall(
-                id="d5", name="list_notion_comments", arguments={"page_id": "page-1"}
-            )
+            ToolCall(id="d5", name="list_notion_comments", arguments={"page_id": "page-1"})
         )
     assert not result.is_error, result.content
     assert "Discussion: disc-abc" in result.content
@@ -299,17 +281,13 @@ async def test_list_notion_children_surfaces_api_error_instead_of_empty():
     result. The error is surfaced like every sibling ``list_*`` Notion tool."""
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok(_PAGE_META),  # GET /pages/{id} -> page title resolves
             _err("Notion API error (403 Forbidden): restricted_resource"),  # walk fails
         ]
         result = await executor.execute_tool(
-            ToolCall(
-                id="c1", name="list_notion_children", arguments={"page_id": "page-1"}
-            )
+            ToolCall(id="c1", name="list_notion_children", arguments={"page_id": "page-1"})
         )
     assert "Could not browse 'Roadmap'" in result.content
     assert "restricted_resource" in result.content
@@ -336,9 +314,7 @@ async def test_list_notion_children_flags_partial_results_on_branch_error():
         "has_more": True,
         "next_cursor": "cursor-1",
     }
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok(_PAGE_META),  # GET /pages/{id} -> page title
             _ok(root_page_1),  # GET children page 1 -> child_database found
@@ -389,9 +365,7 @@ async def test_list_notion_children_bounds_nested_container_recursion():
             )
         return _ok({"results": results, "has_more": False})
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = _side_effect
         result = await executor.execute_tool(
             ToolCall(
@@ -422,9 +396,7 @@ async def test_update_notion_database_falls_back_to_legacy_when_data_sources_fai
     ``ds_id == database_id`` guard skipped it in exactly this (common) case."""
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"data_sources": [{"id": "ds-1"}]}),  # resolve db-1 -> ds-1 (different)
             _err("Notion API error (400): validation_error"),  # PATCH /data_sources/ds-1
@@ -455,9 +427,7 @@ async def test_update_notion_database_keeps_modern_error_when_legacy_also_fails(
     diagnostic), not the legacy one."""
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _ok({"data_sources": [{"id": "ds-1"}]}),  # resolve db-1 -> ds-1
             _err("MODERN data_sources error"),  # PATCH /data_sources/ds-1
@@ -486,9 +456,7 @@ async def test_query_notion_database_caches_missing_data_source_per_run():
     build_tools("dummy-token", executor)
     missing = "missing-db-1"
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = [
             _err(
                 "Error: Notion resource not found while trying to resolve data source. "
@@ -535,9 +503,7 @@ async def test_list_notion_block_children_caches_missing_block_per_run():
     build_tools("dummy-token", executor)
     missing = "missing-block-1"
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _err(
             "Error: Notion resource not found while trying to list block children. "
             f"Detail: Could not find block with ID: {missing}."
@@ -572,9 +538,7 @@ async def test_validation_error_with_could_not_find_is_not_cached():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _err(
             "Error: Notion returned HTTP 400 while trying to list block children. "
             "Could not find property with name or id: Status."
@@ -628,9 +592,7 @@ async def test_non_get_404_does_not_poison_missing_resource_cache():
             f"Detail: Could not find page with ID: {missing_parent}."
         )
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.side_effect = _fake_request
         first = await executor.execute_tool(
             ToolCall(
@@ -652,11 +614,7 @@ async def test_non_get_404_does_not_poison_missing_resource_cache():
     # The move POST itself must reach Notion on BOTH calls — the POST 404
     # must not be cached. (The parent-type GET probes ARE cached after the
     # first call, which is fine: they refer to the URL-path resource.)
-    move_posts = [
-        c
-        for c in mock_request.call_args_list
-        if c.args[1] == "post" and c.args[2].endswith("/move")
-    ]
+    move_posts = [c for c in mock_request.call_args_list if c.args[1] == "post" and c.args[2].endswith("/move")]
     assert len(move_posts) == 2
 
 
@@ -670,9 +628,7 @@ async def test_missing_resource_cache_normalises_dashed_and_dashless_ids():
     dashed = "6c7f3227-eb5f-4b95-92d9-a2e4a3e29e1a"
     dashless = dashed.replace("-", "")
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _err(
             "Error: Notion resource not found while trying to list block children. "
             f"Detail: Could not find block with ID: {dashed}."
@@ -707,9 +663,7 @@ async def test_cached_message_for_later_calls_is_action_agnostic():
     build_tools("dummy-token", executor)
     missing = "missing-block-2"
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _err(
             "Error: Notion resource not found while trying to list block children. "
             f"Detail: Could not find block with ID: {missing}."
@@ -749,9 +703,7 @@ async def test_page_property_404_does_not_poison_page_cache():
     executor = _SafeIntegrationExecutor()
     build_tools("dummy-token", executor)
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _err(
             "Error: Notion resource not found while trying to retrieve page "
             "property. Detail: Could not find property with ID: bogus-prop."
@@ -789,24 +741,18 @@ async def test_cached_miss_fast_path_honours_expected_statuses_contract():
     ctx = NotionContext("dummy-token")
     url = "https://api.notion.com/v1/blocks/missing-block-3/children"
 
-    with patch(
-        "app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock
-    ) as mock_request:
+    with patch("app.integrations.providers.notion._common.safe_request", new_callable=AsyncMock) as mock_request:
         mock_request.return_value = _err(
             "Error: Notion resource not found while trying to list block children. "
             "Detail: Could not find block with ID: missing-block-3."
         )
         async with ctx.client() as client:
             # First call populates the missing-resource cache.
-            resp, err = await ctx.request(
-                client, "get", url, "Notion", "list block children"
-            )
+            resp, err = await ctx.request(client, "get", url, "Notion", "list block children")
             assert resp is None and err
 
             # Cached path without opt-in: historical (None, err) contract.
-            resp, err = await ctx.request(
-                client, "get", url, "Notion", "list block children"
-            )
+            resp, err = await ctx.request(client, "get", url, "Notion", "list block children")
             assert resp is None
             assert err and "earlier call in this run" in err
 

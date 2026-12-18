@@ -90,6 +90,7 @@ from app.llm.provider_access import (
     ProviderNotUsableError,
     ProviderRouting,
     bind_acting_user,
+    canonical_id,
     ensure_not_excluded,
     is_restricted,
     models_pinned,
@@ -588,9 +589,7 @@ def _declined_legs(failures: list[tuple[str, Exception]]) -> list[tuple[str | No
     return legs
 
 
-def _with_declined_legs(
-    failures: list[tuple[str, Exception]], model: str | None, usage: dict | None
-) -> dict | None:
+def _with_declined_legs(failures: list[tuple[str, Exception]], model: str | None, usage: dict | None) -> dict | None:
     """*usage* of the leg that answered, with the declined legs before it, each its own part."""
     declined = _declined_legs(failures)
     return usage_of_legs([*declined, (model, usage)]) if declined else usage
@@ -960,9 +959,7 @@ def is_provider_unavailable_error(exc: BaseException) -> bool:
         return True
     # Transport errors whose message can be empty (a bare ``TimeoutError``
     # carries no text at all, so the keyword pass above sees nothing).
-    return isinstance(
-        exc, ConnectionError | TimeoutError | asyncio.TimeoutError | OSError
-    )
+    return isinstance(exc, ConnectionError | TimeoutError | asyncio.TimeoutError | OSError)
 
 
 class EmbeddingConfigurationError(ValueError):
@@ -1234,9 +1231,7 @@ def select_provider_configs() -> Select:
     the same order, or it lands on whichever row the heap returns first and can
     change from one request to the next.
     """
-    return select(LLMProviderConfig).order_by(
-        LLMProviderConfig.created_at, LLMProviderConfig.id
-    )
+    return select(LLMProviderConfig).order_by(LLMProviderConfig.created_at, LLMProviderConfig.id)
 
 
 def newest_config(configs: Sequence[LLMProviderConfig]) -> LLMProviderConfig | None:
@@ -1434,9 +1429,7 @@ def resolve_configured_fallback(
                 )
     if owner is None:
         owner = (
-            routing.owner_for(configured)
-            if routing is not None
-            else _resolve_model_owner_config(configs, configured)
+            routing.owner_for(configured) if routing is not None else _resolve_model_owner_config(configs, configured)
         )
     if routing is not None:
         owner = routing.prefer_team(owner, configured)
@@ -1605,9 +1598,7 @@ def chat_default_model(config: LLMProviderConfig) -> str | None:
     return getattr(provider_cls, "default_model", None)
 
 
-def provider_instance(
-    provider_cls: type[BaseLLMProvider], api_key: str, config_id: Any = None
-) -> BaseLLMProvider:
+def provider_instance(provider_cls: type[BaseLLMProvider], api_key: str, config_id: Any = None) -> BaseLLMProvider:
     """An instance of *provider_cls* on *api_key*, for the saved config *config_id*.
 
     A provider fed only by an integration (``integration_fed_only``) reads it
@@ -1663,9 +1654,7 @@ def build_provider(config: LLMProviderConfig, *, api_key: str | None = None) -> 
     # when the provider exposes no chat model at all. Keep in step with
     # ``chat_default_model``, which names this model before any instance exists.
     candidate_models = _chat_model_candidates(config)
-    curated_default = next(
-        (m for m in candidate_models if is_chat_capable_model(m)), None
-    )
+    curated_default = next((m for m in candidate_models if is_chat_capable_model(m)), None)
     if curated_default:
         provider.default_model = curated_default
     elif candidate_models and config.provider not in CHATLESS_PROVIDERS:
@@ -1906,7 +1895,7 @@ async def get_llm_provider(
 
 async def get_llm_for_user(
     db: AsyncSession,
-    user_id: str | None,
+    user_id: uuid.UUID | str | None,
     provider_override: str | None = None,
     model_override: str | None = None,
     *,
@@ -1959,6 +1948,8 @@ async def get_llm_for_user(
     # agree with the rest of the resolution logic.
     if not provider_override:
         provider_override = None
+    if isinstance(user_id, uuid.UUID):
+        user_id = canonical_id(user_id)
 
     # The AI work of this context is for *user_id*: the calls made later on it
     # with no user of their own (compaction, memory, embeddings) resolve for
@@ -2003,8 +1994,7 @@ async def get_llm_for_user(
             # Only providers restricted to other teams offer it: not this
             # caller's model, the next tier decides.
             logger.debug(
-                "Chat model %r is only offered by providers this caller may "
-                "not use; skipping it during resolution.",
+                "Chat model %r is only offered by providers this caller may not use; skipping it during resolution.",
                 candidate,
             )
             return None
@@ -2033,11 +2023,7 @@ async def get_llm_for_user(
     if user_id:
         try:
             row = (
-                await db.execute(
-                    select(User.email, User.preferred_llm_model).where(
-                        User.id == uuid.UUID(user_id)
-                    )
-                )
+                await db.execute(select(User.email, User.preferred_llm_model).where(User.id == uuid.UUID(user_id)))
             ).one_or_none()
             if row:
                 user_email, user_pref = row
@@ -2050,8 +2036,7 @@ async def get_llm_for_user(
             # this prevents the "why isn't my model being used?" class
             # of support tickets.
             logger.error(
-                "Failed to load user LLM preference for %s — falling back "
-                "to platform/agent default: %s",
+                "Failed to load user LLM preference for %s — falling back to platform/agent default: %s",
                 user_id,
                 format_exception_message(exc),
                 exc_info=True,
@@ -2088,9 +2073,7 @@ async def get_llm_for_user(
     if ga_reference_id is not None and routing.is_withheld(ga_reference_id):
         ga_reference_id = None
     agent_default_provider_id = getattr(ps, "agent_default_provider_id", None)
-    if agent_default_provider_id is not None and routing.is_withheld(
-        agent_default_provider_id
-    ):
+    if agent_default_provider_id is not None and routing.is_withheld(agent_default_provider_id):
         agent_default_provider_id = None
 
     # Resolve which provider owns the model — single source of truth shared
@@ -2149,9 +2132,7 @@ async def get_llm_for_user(
             None,
         )
     elif ga_reference_id or ga_provider_name:
-        primary_config = next(
-            (cfg for cfg in all_configs if cfg.id == ga_reference_id), None
-        )
+        primary_config = next((cfg for cfg in all_configs if cfg.id == ga_reference_id), None)
         primary_config_from_reference = primary_config is not None
         if primary_config is None and ga_reference_id:
             # Same stale-reference contract as the explicit override above
@@ -2163,19 +2144,13 @@ async def get_llm_for_user(
                 "General Assistant provider reference id=%r did not resolve to "
                 "a configured provider (stale UUID); falling back to %s.",
                 str(ga_reference_id),
-                (
-                    f"its stored provider name {ga_provider_name!r}"
-                    if ga_provider_name
-                    else "the model owner"
-                ),
+                (f"its stored provider name {ga_provider_name!r}" if ga_provider_name else "the model owner"),
             )
         if primary_config is None and ga_provider_name:
             primary_config = next(
                 (
                     cfg
-                    for cfg in sorted(
-                        all_configs, key=_config_recency_key, reverse=True
-                    )
+                    for cfg in sorted(all_configs, key=_config_recency_key, reverse=True)
                     if cfg.provider == ga_provider_name
                 ),
                 None,
@@ -2191,8 +2166,7 @@ async def get_llm_for_user(
         # preference — that would move someone else's chosen model onto the
         # platform default's credentials and billing.
         primary_config_from_reference = primary_config is not None and (
-            effective_model is not None
-            and effective_model == getattr(ps, "agent_default_model", None)
+            effective_model is not None and effective_model == getattr(ps, "agent_default_model", None)
         )
     elif model_owner_config:
         primary_config = model_owner_config
@@ -2353,11 +2327,7 @@ async def get_llm_for_user(
         provider = FailoverLLMProvider(
             primary=provider,
             fallback_configs=fallback_configs,
-            fallback_model=(
-                configured_fallback_model
-                if fallback_model_config is not None
-                else None
-            ),
+            fallback_model=(configured_fallback_model if fallback_model_config is not None else None),
             fallback_model_config=fallback_model_config,
             prepared=prepared,
         )
@@ -2497,9 +2467,7 @@ class FailoverLLMProvider(BaseLLMProvider):
         # callers gating on the wrapper (e.g. ``agent_loop._streaming_chat``)
         # see the real provider's support.  Fallback calls to another
         # provider strip ``structured_output`` via ``_FALLBACK_EXCLUDED_KWARGS``.
-        self.supports_streaming_structured_output = getattr(
-            primary, "supports_streaming_structured_output", False
-        )
+        self.supports_streaming_structured_output = getattr(primary, "supports_streaming_structured_output", False)
 
     @property
     def has_configured_fallbacks(self) -> bool:
@@ -2542,7 +2510,11 @@ class FailoverLLMProvider(BaseLLMProvider):
         return self._decline_routes.get(requested) if requested else None
 
     async def _targets_after(
-        self, exc: Exception, model: str | None, *, routed: str | None = None,
+        self,
+        exc: Exception,
+        model: str | None,
+        *,
+        routed: str | None = None,
     ) -> tuple[list[tuple[BaseLLMProvider, str | None]], int]:
         """The targets failover tries once the primary failed with *exc*, and
         how many of them, at the head, are decline fallbacks.
@@ -2576,8 +2548,7 @@ class FailoverLLMProvider(BaseLLMProvider):
             ]
         tried |= {self._target_key(provider, m) for provider, m in declined}
         rest = [
-            (provider, m) for provider, m in self._iter_fallback_targets()
-            if self._target_key(provider, m) not in tried
+            (provider, m) for provider, m in self._iter_fallback_targets() if self._target_key(provider, m) not in tried
         ]
         return declined + rest, len(declined)
 
@@ -2593,7 +2564,10 @@ class FailoverLLMProvider(BaseLLMProvider):
         if marked:
             logger.warning(
                 "Model '%s' declined (category: %s); trying the models provider '%s' marks for it first: %s",
-                exc.model, exc.category, self.primary.provider_name, ", ".join(marked),
+                exc.model,
+                exc.category,
+                self.primary.provider_name,
+                ", ".join(marked),
             )
         return marked
 
@@ -2632,7 +2606,9 @@ class FailoverLLMProvider(BaseLLMProvider):
         )
 
     def _primary_served_as(
-        self, routed: str | None, usage_sink: StreamUsageSink | None = None,
+        self,
+        routed: str | None,
+        usage_sink: StreamUsageSink | None = None,
     ) -> Callable[[], None]:
         """What records the primary's attempt as serving: as itself, or as the
         decline fallback it was *routed* to."""
@@ -2894,9 +2870,7 @@ class FailoverLLMProvider(BaseLLMProvider):
           ``pop("max_tokens", None)`` form in that case.
         """
         fallback_kwargs = (
-            dict(kwargs)
-            if same_provider
-            else {k: v for k, v in kwargs.items() if k not in _FALLBACK_EXCLUDED_KWARGS}
+            dict(kwargs) if same_provider else {k: v for k, v in kwargs.items() if k not in _FALLBACK_EXCLUDED_KWARGS}
         )
         if max_tokens is not cls._MAX_TOKENS_UNSET:
             # Always write the key — even when ``None`` — so the caller's
@@ -3000,12 +2974,10 @@ class FailoverLLMProvider(BaseLLMProvider):
         """
         if on_stream_reset is None or not has_next:
             logger.warning(
-                "LLM provider '%s' failed AFTER streaming partial output: %s - "
-                "not failing over (%s)",
+                "LLM provider '%s' failed AFTER streaming partial output: %s - not failing over (%s)",
                 source,
                 format_exception_message(exc),
-                "no other provider to try" if on_stream_reset is not None
-                else "the caller cannot take the output back",
+                "no other provider to try" if on_stream_reset is not None else "the caller cannot take the output back",
             )
             return False
         try:
@@ -3020,15 +2992,19 @@ class FailoverLLMProvider(BaseLLMProvider):
             )
             return False
         logger.warning(
-            "LLM provider '%s' failed after streaming partial output: %s - "
-            "took the output back, failing over",
+            "LLM provider '%s' failed after streaming partial output: %s - took the output back, failing over",
             source,
             format_exception_message(exc),
         )
         return True
 
     async def _failover_call(
-        self, method_name: str, messages, *, model=None, **kwargs,
+        self,
+        method_name: str,
+        messages,
+        *,
+        model=None,
+        **kwargs,
     ):
         """Execute *method_name* on primary, falling back on failure."""
         failures: list[tuple[str, Exception]] = []
@@ -3046,7 +3022,9 @@ class FailoverLLMProvider(BaseLLMProvider):
             # A decline route may lead to a model with a smaller tool cap.
             primary_kwargs = await self._fit_tools(kwargs, self.primary, routed) if routed else kwargs
             result = await getattr(self.primary, method_name)(
-                messages, model=routed or model, **self._with_on_token(primary_kwargs, watched),
+                messages,
+                model=routed or model,
+                **self._with_on_token(primary_kwargs, watched),
             )
         except Exception as exc:
             failures.append((self.primary.provider_name, exc))
@@ -3055,7 +3033,10 @@ class FailoverLLMProvider(BaseLLMProvider):
             if self._is_non_failoverable(exc, self.primary):
                 logger.warning(
                     "Primary LLM provider '%s' %s failed with non-failoverable error (model=%s): %s",
-                    self.primary.provider_name, method_name, routed or model, format_exception_message(exc),
+                    self.primary.provider_name,
+                    method_name,
+                    routed or model,
+                    format_exception_message(exc),
                 )
                 raise
             targets, declined = await self._targets_after(exc, model, routed=routed)
@@ -3072,7 +3053,10 @@ class FailoverLLMProvider(BaseLLMProvider):
                 raise
             logger.warning(
                 "Primary LLM provider '%s' %s failed (model=%s): %s. Trying fallbacks...",
-                self.primary.provider_name, method_name, routed or model, format_exception_message(exc),
+                self.primary.provider_name,
+                method_name,
+                routed or model,
+                format_exception_message(exc),
             )
         else:
             served()
@@ -3150,7 +3134,9 @@ class FailoverLLMProvider(BaseLLMProvider):
                     logger.warning(
                         "Fallback LLM provider '%s' %s failed with "
                         "non-failoverable error (%s): %s — not trying further fallbacks",
-                        fallback.provider_name, method_name, target,
+                        fallback.provider_name,
+                        method_name,
+                        target,
                         format_exception_message(fb_exc),
                     )
                     raise AllProvidersFailedError(
@@ -3171,7 +3157,9 @@ class FailoverLLMProvider(BaseLLMProvider):
                     ) from fb_exc
                 logger.warning(
                     "Fallback LLM provider '%s' %s also failed (%s): %s",
-                    fallback.provider_name, method_name, target,
+                    fallback.provider_name,
+                    method_name,
+                    target,
                     format_exception_message(fb_exc),
                 )
 
@@ -3187,14 +3175,16 @@ class FailoverLLMProvider(BaseLLMProvider):
         **kwargs,
     ):
         return await self._failover_call(
-            "chat", messages, model=model,
-            temperature=temperature, max_tokens=max_tokens, tools=tools,
+            "chat",
+            messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tools=tools,
             **kwargs,
         )
 
-    async def chat_stream(
-        self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs
-    ):
+    async def chat_stream(self, messages, model=None, temperature=0.7, max_tokens=4096, **kwargs):
         """Stream with failover — try primary, then fallbacks."""
         failures: list[tuple[str, Exception]] = []
         tried: list[tuple[str | None, ...]] = []
@@ -3360,14 +3350,26 @@ class FailoverLLMProvider(BaseLLMProvider):
         raise self._chain_exhausted(failures, tried, carried_files=carries_files(messages))
 
     async def chat_stream_with_tools(
-        self, messages, tools=None, *, on_token=None, model=None,
-        temperature=0.7, max_tokens=4096, **kwargs,
+        self,
+        messages,
+        tools=None,
+        *,
+        on_token=None,
+        model=None,
+        temperature=0.7,
+        max_tokens=4096,
+        **kwargs,
     ):
         """Stream with tools + failover."""
         return await self._failover_call(
-            "chat_stream_with_tools", messages, model=model,
-            tools=tools, on_token=on_token,
-            temperature=temperature, max_tokens=max_tokens, **kwargs,
+            "chat_stream_with_tools",
+            messages,
+            model=model,
+            tools=tools,
+            on_token=on_token,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **kwargs,
         )
 
     async def embed(self, text, model=None):
@@ -3562,17 +3564,13 @@ async def validate_selectable_chat_model(
         if model_id in available:
             return (
                 f"Model '{model_id}' is only offered by LLM providers you do "
-                "not have access to, so you cannot select it."
-                + _model_sample_sentence(usable)
+                "not have access to, so you cannot select it." + _model_sample_sentence(usable)
             )
         available = usable
     elif model_id in available:
         return None
     if not available:
-        return (
-            f"Model '{model_id}' cannot be selected: none of the LLM providers "
-            "you have access to offers a model."
-        )
+        return f"Model '{model_id}' cannot be selected: none of the LLM providers you have access to offers a model."
     sample = ", ".join(sorted(available)[:_MODEL_SUGGESTION_LIMIT])
     if len(available) > _MODEL_SUGGESTION_LIMIT:
         sample += ", ..."
@@ -3746,9 +3744,7 @@ def implicit_embedding_fallback(
     for prov_name in _EMBEDDING_PROVIDERS:
         matching = configs_by_provider.get(prov_name, [])
         if matching:
-            model = (
-                embedding_model if embedding_provider == prov_name else None
-            ) or EMBEDDING_DEFAULTS[prov_name]
+            model = (embedding_model if embedding_provider == prov_name else None) or EMBEDDING_DEFAULTS[prov_name]
             return newest_config(matching), model
     return None
 
@@ -3923,9 +3919,7 @@ async def get_image_provider(
     for prov_name in _IMAGE_PROVIDERS:
         matching = configs_by_provider.get(prov_name, [])
         if matching:
-            model = (
-                ps.image_model if ps.image_provider == prov_name else None
-            ) or IMAGE_DEFAULTS.get(prov_name)
+            model = (ps.image_model if ps.image_provider == prov_name else None) or IMAGE_DEFAULTS.get(prov_name)
             # Azure OpenAI has no built-in image model (its ids are deployment
             # names), so it is only usable once an admin names one.
             if model:
@@ -4161,7 +4155,12 @@ async def declared_video_reference_limits(
             return model, video_reference_limits(serving[0][1], model)
         if len(serving) > 1 and (shared := _shared_model_provider(serving, prefer, platform_provider_id)) is not None:
             return model, video_reference_limits(shared[0][1], model)
-        if serving or refused or not platform_provider_id or all(str(c.id) != str(platform_provider_id) for c in unlisted):
+        if (
+            serving
+            or refused
+            or not platform_provider_id
+            or all(str(c.id) != str(platform_provider_id) for c in unlisted)
+        ):
             return None
         wanted = str(platform_provider_id)
     elif platform_provider_id and getattr(ps, "video_model", None):
@@ -4340,7 +4339,9 @@ async def list_video_models_for(db: AsyncSession, *, user_id: object) -> list[di
     return (await video_model_listing(db, user_id=user_id))[0]
 
 
-async def video_model_listing(db: AsyncSession, *, user_id: object) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+async def video_model_listing(
+    db: AsyncSession, *, user_id: object
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(served, not_served)``: the video models the configured providers offer *user_id*, and those a provider
     lists but no longer serves.
 
@@ -4549,14 +4550,18 @@ async def get_speech_provider(
             raise ValueError("No speech provider with this id is configured.")
         if config.id not in usable_ids:
             raise _speech_refusal(routing, config)
-        chosen = model or (platform_model if platform_provider_id == config.id else None) or SPEECH_DEFAULTS.get(
-            config.provider
+        chosen = (
+            model
+            or (platform_model if platform_provider_id == config.id else None)
+            or SPEECH_DEFAULTS.get(config.provider)
         )
         if not chosen and (listed := await gateway_default([config], "speech")):
             _, provider, chosen = listed
             return SpeechTarget(provider, chosen, config, await _offered_voice(provider, chosen, platform_voice))
         if not chosen:
-            raise ValueError(f"Name the speech model to use on {getattr(config, 'display_name', None) or config.provider}.")
+            raise ValueError(
+                f"Name the speech model to use on {getattr(config, 'display_name', None) or config.provider}."
+            )
         return SpeechTarget(await _cached_provider(config), chosen, config, _voice_for(config, chosen))
 
     if platform_provider_id and platform_model:
@@ -4699,11 +4704,15 @@ async def get_music_provider(
             raise ValueError("No music provider with this id is configured.")
         if config.id not in usable_ids:
             raise _music_refusal(routing, config)
-        chosen = model or (platform_model if platform_provider_id == config.id else None) or MUSIC_DEFAULTS.get(
-            config.provider
+        chosen = (
+            model
+            or (platform_model if platform_provider_id == config.id else None)
+            or MUSIC_DEFAULTS.get(config.provider)
         )
         if not chosen:
-            raise ValueError(f"Name the music model to use on {getattr(config, 'display_name', None) or config.provider}.")
+            raise ValueError(
+                f"Name the music model to use on {getattr(config, 'display_name', None) or config.provider}."
+            )
         return await _cached_provider(config), chosen, config
 
     if platform_provider_id and platform_model:

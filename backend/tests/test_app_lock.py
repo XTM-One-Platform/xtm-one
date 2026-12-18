@@ -97,7 +97,9 @@ EXPIRED = NOW - timedelta(seconds=1)
         ("s", _row(ended=True, unlocked_until=UNLOCKED), _pin(True), False, (401, app_lock.ENDED)),
     ],
 )
-async def test_a_locked_companion_session_is_refused_and_nothing_else_is(monkeypatch, sid, row, pin, required, expected):
+async def test_a_locked_companion_session_is_refused_and_nothing_else_is(
+    monkeypatch, sid, row, pin, required, expected
+):
     async def _load_pin(_db, _user_id):
         return pin
 

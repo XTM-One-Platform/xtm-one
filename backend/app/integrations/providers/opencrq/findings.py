@@ -120,10 +120,7 @@ def _fmt_finding_row(f: dict) -> str:
 
 
 def _fmt_bands(bands: list[dict]) -> str:
-    return ", ".join(
-        f"{b.get('band')} {b.get('total', 0)} (+{b.get('newInWindow', 0)} new)"
-        for b in bands
-    )
+    return ", ".join(f"{b.get('band')} {b.get('total', 0)} (+{b.get('newInWindow', 0)} new)" for b in bands)
 
 
 def _fmt_tally(tally: dict | None) -> str:
@@ -134,17 +131,11 @@ def _fmt_tally(tally: dict | None) -> str:
     return f"{held} of {total} results held ({held / total * 100:.0f}%)"
 
 
-def register(
-    base_url: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
-    async def get_opencrq_findings_summary(
-        organization_id: str = "", tenant_id: str = ""
-    ) -> str:
+def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
+    async def get_opencrq_findings_summary(organization_id: str = "", tenant_id: str = "") -> str:
         organization_id = _text(organization_id)
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             estate, err = await _organization_scope(
@@ -153,16 +144,24 @@ def register(
             if err:
                 return err
             counts, err = await _trpc(
-                base_url, headers, "findingScore.getFindingsPanelCounts",
-                "get findings counts", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "findingScore.getFindingsPanelCounts",
+                "get findings counts",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return _client_only_hint(err)
             figures, err = await _trpc(
-                base_url, headers, "findingScore.getOpenFindingFigures",
-                "get open finding figures", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "findingScore.getOpenFindingFigures",
+                "get open finding figures",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return _client_only_hint(err)
@@ -174,28 +173,20 @@ def register(
             f"- Open findings: {figures.get('open', counts.get('findings', 0))}"
             f" on {counts.get('impactedAssets', 0)} of "
             f"{counts.get('estateAssetCount', 0)} assets",
-            f"- By band: {_fmt_bands(counts.get('bands') or [])}"
-            + (f" (new since {window})" if window else ""),
+            f"- By band: {_fmt_bands(counts.get('bands') or [])}" + (f" (new since {window})" if window else ""),
             f"- Critical: {figures.get('critical', 0)}, internet-exposed: "
             f"{figures.get('internetExposed', 0)}, known exploited (CISA KEV): "
             f"{figures.get('knownExploited', 0)}, open for more than 90 days: "
             f"{figures.get('aged', 0)}",
         ]
         if counts.get("pendingVector"):
-            lines.append(
-                f"- {counts['pendingVector']} findings wait for a CVSS vector "
-                "and are not scored yet."
-            )
+            lines.append(f"- {counts['pendingVector']} findings wait for a CVSS vector and are not scored yet.")
         return "\n".join(lines)
 
-    async def get_opencrq_top_vulnerabilities(
-        organization_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_top_vulnerabilities(organization_id: str = "", tenant_id: str = "") -> str:
         organization_id = _text(organization_id)
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             estate, err = await _organization_scope(
@@ -204,9 +195,13 @@ def register(
             if err:
                 return err
             rows, err = await _trpc(
-                base_url, headers, "findingScore.getTopVulnerabilities",
-                "get top vulnerabilities", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "findingScore.getTopVulnerabilities",
+                "get top vulnerabilities",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return _client_only_hint(err)
@@ -225,7 +220,10 @@ def register(
             # A CVE finding is read per organization: the link opens the page
             # on the scope the answer named, not on the whole tenant.
             link = _grc_link(
-                base_url, tenant, kind, target,
+                base_url,
+                tenant,
+                kind,
+                target,
                 organization_id=organization_id if kind == "cve_finding" else None,
             )
             if link:
@@ -266,9 +264,7 @@ def register(
         if cve_id:
             payload["vulnerability"] = {"kind": "cve", "cveId": cve_id}
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             estate, err = await _organization_scope(
@@ -277,8 +273,13 @@ def register(
             if err:
                 return err
             result, err = await _trpc(
-                base_url, headers, "findingScore.listScoredFindings", "list findings",
-                input=_scoped(payload, organization_id), tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "findingScore.listScoredFindings",
+                "list findings",
+                input=_scoped(payload, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return _client_only_hint(err)
@@ -293,17 +294,13 @@ def register(
             lines.append(f"{unscored} findings are not scored yet.")
         return "\n".join(lines)
 
-    async def get_opencrq_cve_finding(
-        cve_id: str = "", organization_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_cve_finding(cve_id: str = "", organization_id: str = "", tenant_id: str = "") -> str:
         cve_id = _text(cve_id).upper()
         organization_id = _text(organization_id)
         if not CVE_ID_PATTERN.match(cve_id):
             return "cve_id is required, as a CVE identifier (e.g. 'CVE-2024-3400')."
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             estate, err = await _organization_scope(
@@ -312,8 +309,12 @@ def register(
             if err:
                 return err
             f, err = await _trpc(
-                base_url, headers, "findingScore.getUniqueCveFinding", "get CVE finding",
-                input=_scoped({"cveId": cve_id}, organization_id), tenant_id=tenant,
+                base_url,
+                headers,
+                "findingScore.getUniqueCveFinding",
+                "get CVE finding",
+                input=_scoped({"cveId": cve_id}, organization_id),
+                tenant_id=tenant,
                 client=client,
             )
             if err:
@@ -322,7 +323,10 @@ def register(
             return f"No asset has a finding for {cve_id} ({estate})."
         lines = [f"[CVE finding] {_vulnerability(f)}", f"  Estate: {estate}"]
         link = _grc_link(
-            base_url, tenant, "cve_finding", cve_id,
+            base_url,
+            tenant,
+            "cve_finding",
+            cve_id,
             organization_id=organization_id or None,
         )
         if link:
@@ -346,9 +350,7 @@ def register(
             lines.append("  Waiting for a CVSS vector: not scored yet.")
         return "\n".join(lines)
 
-    async def get_opencrq_asset_posture(
-        supporting_asset_id: str = "", page: int = 1, tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_asset_posture(supporting_asset_id: str = "", page: int = 1, tenant_id: str = "") -> str:
         supporting_asset_id = _text(supporting_asset_id)
         if not supporting_asset_id:
             return "supporting_asset_id is required."
@@ -356,21 +358,24 @@ def register(
         if page is None or page < 1:
             return "page must be an integer >= 1."
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             posture, err = await _trpc(
-                base_url, headers, "findingScore.getAssetPosture",
+                base_url,
+                headers,
+                "findingScore.getAssetPosture",
                 "get asset posture",
                 input={"supportingAssetId": supporting_asset_id},
-                tenant_id=tenant, client=client,
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return _client_only_hint(err)
             findings, findings_err = await _trpc(
-                base_url, headers, "findingScore.listAssetFindings",
+                base_url,
+                headers,
+                "findingScore.listAssetFindings",
                 "list asset findings",
                 input={
                     "supportingAssetId": supporting_asset_id,
@@ -378,7 +383,8 @@ def register(
                     "limit": _ASSET_FINDINGS_PAGE,
                     "sortBy": "score",
                 },
-                tenant_id=tenant, client=client,
+                tenant_id=tenant,
+                client=client,
             )
         if not posture:
             return (
@@ -388,9 +394,7 @@ def register(
         items = [] if findings_err else (findings or {}).get("items") or []
         total = (findings or {}).get("total", len(items))
         first = items[0] if items else {}
-        asset_name = (
-            first.get("assetName") or first.get("assetDerivedName") or "supporting asset"
-        )
+        asset_name = first.get("assetName") or first.get("assetDerivedName") or "supporting asset"
         lines = [
             f"[Asset posture] {asset_name} (id: {supporting_asset_id})",
             f"  Posture score: {posture.get('score', '?')}/100 (higher is "
@@ -412,22 +416,16 @@ def register(
         if findings_err:
             lines.append(f"  (Findings list unavailable: {_client_only_hint(findings_err)})")
         elif items:
-            lines.append(
-                f"  Findings, worst first (page {page}, showing {len(items)} of {total}):"
-            )
+            lines.append(f"  Findings, worst first (page {page}, showing {len(items)} of {total}):")
             lines += [f"  {_fmt_finding_row(f)}" for f in items]
         elif total:
             lines.append(f"  {_fmt_empty_page('', page, total)}")
         return "\n".join(lines)
 
-    async def get_opencrq_technique_test_posture(
-        organization_id: str = "", tenant_id: str = ""
-    ) -> str:
+    async def get_opencrq_technique_test_posture(organization_id: str = "", tenant_id: str = "") -> str:
         organization_id = _text(organization_id)
         async with _client(headers) as client:
-            tenant, err = await _resolve_tenant(
-                base_url, headers, _text(tenant_id), client=client
-            )
+            tenant, err = await _resolve_tenant(base_url, headers, _text(tenant_id), client=client)
             if err:
                 return err
             estate, err = await _organization_scope(
@@ -436,9 +434,13 @@ def register(
             if err:
                 return err
             posture, err = await _trpc(
-                base_url, headers, "findingScore.getTechniqueTestPosture",
-                "get technique test posture", input=_scoped({}, organization_id),
-                tenant_id=tenant, client=client,
+                base_url,
+                headers,
+                "findingScore.getTechniqueTestPosture",
+                "get technique test posture",
+                input=_scoped({}, organization_id),
+                tenant_id=tenant,
+                client=client,
             )
             if err:
                 return _client_only_hint(err)
@@ -457,15 +459,11 @@ def register(
         return "\n".join(lines)
 
     executor.register("get_opencrq_findings_summary", get_opencrq_findings_summary)
-    executor.register(
-        "get_opencrq_top_vulnerabilities", get_opencrq_top_vulnerabilities
-    )
+    executor.register("get_opencrq_top_vulnerabilities", get_opencrq_top_vulnerabilities)
     executor.register("list_opencrq_findings", list_opencrq_findings)
     executor.register("get_opencrq_cve_finding", get_opencrq_cve_finding)
     executor.register("get_opencrq_asset_posture", get_opencrq_asset_posture)
-    executor.register(
-        "get_opencrq_technique_test_posture", get_opencrq_technique_test_posture
-    )
+    executor.register("get_opencrq_technique_test_posture", get_opencrq_technique_test_posture)
 
     return [
         ToolDefinition(
@@ -502,8 +500,7 @@ def register(
                 "List OpenCRQ vulnerability findings (one vulnerability on one "
                 "supporting asset), worst score first by default, optionally "
                 "for one CVE. Each row gives the score (0-100), band, state, "
-                "the asset's exposure and criticality, and the finding id."
-                + _USER_SESSION
+                "the asset's exposure and criticality, and the finding id." + _USER_SESSION
             ),
             input_schema={
                 "type": "object",
@@ -563,8 +560,7 @@ def register(
             description=(
                 "Get an OpenCRQ supporting asset's posture score (0-100, higher "
                 "is stronger), its CVE findings by exploitability band, its "
-                f"worst finding, and its findings {_ASSET_FINDINGS_PAGE} per page."
-                + _USER_SESSION
+                f"worst finding, and its findings {_ASSET_FINDINGS_PAGE} per page." + _USER_SESSION
             ),
             input_schema={
                 "type": "object",

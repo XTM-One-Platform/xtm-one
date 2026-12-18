@@ -283,7 +283,11 @@ def ultra_pages_need() -> int:
     layout = render_preflight.layout(size, x264_preset=preset.x264_preset, ceiling=None)
     peak = render_preflight.page_peak(size, preset.x264_preset)
     return render_preflight.memory_budget(
-        size, pages=layout.wanted, x264_preset=preset.x264_preset, inserts=peak.inserts if peak else None, cpus=layout.cpus
+        size,
+        pages=layout.wanted,
+        x264_preset=preset.x264_preset,
+        inserts=peak.inserts if peak else None,
+        cpus=layout.cpus,
     )
 
 
@@ -439,7 +443,11 @@ async def preview_inserts(row: object | None) -> render_preflight.InsertLoad | N
             return None
         return render_preflight.InsertLoad.of_spec(parse_video_spec(project.spec or {}), str(scene_id))
     except Exception as exc:  # the ceiling of a scene without inserts then: never what stops a preview
-        logger.info("Video preview %s: its screen inserts were not read: %s", getattr(row, "id", "?"), format_exception_message(exc))
+        logger.info(
+            "Video preview %s: its screen inserts were not read: %s",
+            getattr(row, "id", "?"),
+            format_exception_message(exc),
+        )
         return None
 
 
@@ -622,7 +630,9 @@ async def _render_of(render_id: str) -> object | None:
         return None
 
 
-def ceiling_of(row: object | None, inserts: render_preflight.InsertLoad | None = None, *, key: str | None = None) -> int:
+def ceiling_of(
+    row: object | None, inserts: render_preflight.InsertLoad | None = None, *, key: str | None = None
+) -> int:
     """The memory ceiling of the render of *row*: a scene preview's, sized to its window's screen *inserts*
     (:func:`preview_inserts`) and its quality, else the room its quality has on this worker now
     (:func:`launch_room`), *key* its own run, left out of what the others hold."""
@@ -830,7 +840,9 @@ class RenderExit:
         if not self.container_limit:
             return f"; the container used {used} then"
         share = round(100 * self.container_memory / self.container_limit)
-        return f"; the container used {used} of its {resources.format_bytes(self.container_limit)} limit ({share}%) then"
+        return (
+            f"; the container used {used} of its {resources.format_bytes(self.container_limit)} limit ({share}%) then"
+        )
 
     def where(self) -> str:
         """``at 34% (Drawing frames (29%)), drawing scene 7 (clip) and scene 8 (statement)``."""
@@ -1069,7 +1081,9 @@ _RANGE_FLAG = "--range"
 _RANGE_SEPARATOR = "-range-"
 
 
-def _command(render_id: str, workdir: str, *, part: int | None = None, digest: str | None = None) -> tuple[list[str], str]:
+def _command(
+    render_id: str, workdir: str, *, part: int | None = None, digest: str | None = None
+) -> tuple[list[str], str]:
     import app
 
     backend = str(Path(app.__file__).resolve().parents[1])
@@ -1119,7 +1133,9 @@ async def sweep_workdirs() -> None:
                 by_render.setdefault(render_id, []).append(path)
         if by_render:
             async with async_session() as db:
-                rows = await db.execute(select(VideoRender.id, VideoRender.status).where(VideoRender.id.in_(list(by_render))))
+                rows = await db.execute(
+                    select(VideoRender.id, VideoRender.status).where(VideoRender.id.in_(list(by_render)))
+                )
                 status = dict(rows.all())
             stale += [
                 path
@@ -1199,7 +1215,9 @@ async def run_isolated(
     try:
         if earlier is not None:
             # The engine gave the execution to this attempt: the one before lost it, and shares the directory.
-            logger.warning("Video render %s: its earlier attempt on this worker lost its execution and is stopped", render_id)
+            logger.warning(
+                "Video render %s: its earlier attempt on this worker lost its execution and is stopped", render_id
+            )
             earlier.superseded.set()
             await earlier.ended.wait()
         await sweep_workdirs()
@@ -1234,7 +1252,9 @@ async def run_isolated(
             try:
                 await jobs.mark_if_open("render", render_id, stage=said[:200], progress_at=datetime.now(UTC))
             except Exception as exc:
-                logger.warning("Video render %s: its resume was not recorded: %s", render_id, format_exception_message(exc))
+                logger.warning(
+                    "Video render %s: its resume was not recorded: %s", render_id, format_exception_message(exc)
+                )
         outcome = await _supervised(
             render_id,
             workdir,
@@ -1268,7 +1288,11 @@ async def run_isolated(
             try:
                 await render_segments.forget_handed_to(render_id)
             except Exception as exc:  # the hourly sweep deletes them
-                logger.info("Video render %s: the segments handed to it not deleted: %s", render_id, format_exception_message(exc))
+                logger.info(
+                    "Video render %s: the segments handed to it not deleted: %s",
+                    render_id,
+                    format_exception_message(exc),
+                )
             # Its scene ranges and what they were drawn from: the render ended.
             await render_ranges.forget(render_id)
         this.ended.set()
@@ -1341,7 +1365,11 @@ async def run_range_isolated(
                 give_back=give_back,
                 lane=True,
             )
-            if ended.kind != "stalled" or resumes >= MAX_STALL_RESUMES or (cancel_event is not None and cancel_event.is_set()):
+            if (
+                ended.kind != "stalled"
+                or resumes >= MAX_STALL_RESUMES
+                or (cancel_event is not None and cancel_event.is_set())
+            ):
                 break
             if lease is not None:
                 try:
@@ -1350,7 +1378,13 @@ async def run_range_isolated(
                     outcome = JobOutcome("lease_lost", f"The range's lease is gone: {exc}"[:2000])
                     return outcome
             resumes += 1
-            logger.warning("Video render %s: range %d stalled, resumed in place (%d of %d)", render_id, part, resumes, MAX_STALL_RESUMES)
+            logger.warning(
+                "Video render %s: range %d stalled, resumed in place (%d of %d)",
+                render_id,
+                part,
+                resumes,
+                MAX_STALL_RESUMES,
+            )
         logger.info(
             "Video render %s: the process of range %d ended (%s, %s), memory peak %s",
             render_id,
@@ -1360,7 +1394,9 @@ async def run_range_isolated(
             resources.format_bytes(ended.peak_memory),
             extra={"render_id": render_id, "render_range": part, "render_exit": ended.kind},
         )
-        outcome = await _settle_range(render_id, part, digest, ended, last_attempt=last_attempt, ceiling=ceiling, stall=stall)
+        outcome = await _settle_range(
+            render_id, part, digest, ended, last_attempt=last_attempt, ceiling=ceiling, stall=stall
+        )
         return outcome
     finally:
         if outcome is not None and outcome.kind not in _RUNS_AGAIN:
@@ -1435,7 +1471,9 @@ async def _supervised(
     if not preview and ceiling <= 0:
         message = no_room()
         logger.warning("Video render %s failed: %s", render_id, message)
-        if not await jobs.mark_if_open("render", render_id, status=JOB_FAILED, error=message, finished_at=datetime.now(UTC), stage=None):
+        if not await jobs.mark_if_open(
+            "render", render_id, status=JOB_FAILED, error=message, finished_at=datetime.now(UTC), stage=None
+        ):
             return JobOutcome("done")
         return JobOutcome("failed", message)
     stall = float(max(0, settings.video_studio_render_stall_seconds))
@@ -1492,12 +1530,15 @@ async def _supervised(
         if ended.kind == "memory" and preview and not ended.one_page:
             env[render_preflight.ONE_PAGE_ENV] = "1"
             env[render_preflight.ONE_PAGE_NOTE_ENV] = (
-                "Drawn on one page" + (", its screen inserts composed one after the other" if inserts else "")
+                "Drawn on one page"
+                + (", its screen inserts composed one after the other" if inserts else "")
                 + f": on {render_preflight.preview_pages()} pages it passed its {resources.format_bytes(ceiling)} memory "
                 "ceiling."
             )
             said = f"Drawing again on one page: {ended.describe(ceiling=ceiling, stall_seconds=stall)}"
-            logger.warning("Video render %s: %s", render_id, said, extra={"render_id": render_id, "render_exit": "memory"})
+            logger.warning(
+                "Video render %s: %s", render_id, said, extra={"render_id": render_id, "render_exit": "memory"}
+            )
             if lease is not None:
                 try:
                     await renew(*lease, lease_seconds=jobs.RENDER_LEASE_SECONDS)
@@ -1506,7 +1547,9 @@ async def _supervised(
             try:
                 await jobs.mark_if_open("render", render_id, stage=said[:200], progress_at=datetime.now(UTC))
             except Exception as exc:  # diagnostics: the preview runs again whatever its row says
-                logger.warning("Video render %s: its one-page run was not recorded: %s", render_id, format_exception_message(exc))
+                logger.warning(
+                    "Video render %s: its one-page run was not recorded: %s", render_id, format_exception_message(exc)
+                )
             continue
         if ended.kind != "stalled" or resumes >= MAX_STALL_RESUMES:
             break
@@ -1549,7 +1592,9 @@ async def _supervised(
             return await give_slot_back(render_id, ended, workdir)
         return await hand_over(render_id, ended, workdir, given_back=given_back, early=this.handing.is_set())
     if ended.kind == "stalled":
-        await record_stall(render_id, ended, stall_seconds=stall, frames_kept=compositor.frames_kept(workdir), resumed=False)
+        await record_stall(
+            render_id, ended, stall_seconds=stall, frames_kept=compositor.frames_kept(workdir), resumed=False
+        )
     return await settle(
         render_id,
         ended,
@@ -1629,7 +1674,9 @@ async def give_slot_back(render_id: str, ended: RenderExit, workdir: Path) -> Jo
     try:
         await jobs.mark_if_open("render", render_id, stage=said[:200], progress_at=datetime.now(UTC))
     except Exception as exc:  # diagnostics: the execution goes back to the queue whatever the row says
-        logger.warning("Video render %s: its slot given back was not recorded: %s", render_id, format_exception_message(exc))
+        logger.warning(
+            "Video render %s: its slot given back was not recorded: %s", render_id, format_exception_message(exc)
+        )
     return JobOutcome("gave_back", f"{said}."[:2000])
 
 
@@ -1661,7 +1708,11 @@ async def hand_over_early() -> list[str]:
     draw for the stop to wait for (:func:`finish_before_stop`). A running worker of this worker's own release is
     stopped by the same rolling update next: it takes them only once :func:`incoming_wait_seconds` passed from the
     stop with no incoming worker. The keys handed over."""
-    early = [(key, attempt) for key, attempt in _renders_drawing() if attempt.progress < DRAIN_PAST_PROGRESS and not attempt.handing.is_set()]
+    early = [
+        (key, attempt)
+        for key, attempt in _renders_drawing()
+        if attempt.progress < DRAIN_PAST_PROGRESS and not attempt.handing.is_set()
+    ]
     if not early:
         return []
     from app.services import worker_presence
@@ -1681,7 +1732,13 @@ async def hand_over_early() -> list[str]:
     if not takers:
         return []
     for key, attempt in early:
-        logger.info("Video render %s: at %d%% as its worker drains, handed to one of the %d workers %s", key, attempt.progress, takers, which)
+        logger.info(
+            "Video render %s: at %d%% as its worker drains, handed to one of the %d workers %s",
+            key,
+            attempt.progress,
+            takers,
+            which,
+        )
         attempt.handing.set()
     return [key for key, _attempt in early]
 
@@ -1696,7 +1753,9 @@ async def finish_before_stop() -> None:
     deadline = began + drain_seconds()
     said = False
     while True:
-        waited = [(key, attempt.progress) for key, attempt in _renders_drawing() if attempt.progress >= DRAIN_PAST_PROGRESS]
+        waited = [
+            (key, attempt.progress) for key, attempt in _renders_drawing() if attempt.progress >= DRAIN_PAST_PROGRESS
+        ]
         left = deadline - time.monotonic()
         if not waited or left <= 0:
             break
@@ -1776,7 +1835,9 @@ async def resume_after_lost_lease(execution, expiry: LeaseExpiry) -> bool:
             await engine.cancel_execution(db, execution_id=execution.id)
             await db.commit()
         return True
-    logger.warning("Video render %s: %s.", render_id, said, extra={"render_id": render_id, "lease_resumes": resumes + 1})
+    logger.warning(
+        "Video render %s: %s.", render_id, said, extra={"render_id": render_id, "lease_resumes": resumes + 1}
+    )
     await jobs.wake()
     return True
 
@@ -2059,7 +2120,9 @@ async def record_resumed_from(
             )
         return await jobs.mark_if_open("render", render_id, relaunches=relaunches)
     except Exception as exc:  # diagnostics: never what decides the render
-        logger.warning("Video render %s: the frame it resumed from was not recorded: %s", render_id, format_exception_message(exc))
+        logger.warning(
+            "Video render %s: the frame it resumed from was not recorded: %s", render_id, format_exception_message(exc)
+        )
         return False
 
 
@@ -2139,7 +2202,9 @@ def relaunch_line(relaunches: list | None) -> str:
     count = len(entries)
     versions = {str(entry["version"]) for entry in entries if entry.get("version")}
     # More relaunches than releases taking them: a deploy handed it over more than once.
-    over = f" (over {len(versions)} build{'s' if len(versions) > 1 else ''})" if versions and count > len(versions) else ""
+    over = (
+        f" (over {len(versions)} build{'s' if len(versions) > 1 else ''})" if versions and count > len(versions) else ""
+    )
     return (
         f"Relaunched on another worker {count} time{'s' if count > 1 else ''}{over}: "
         + "; ".join(said(i, entries[i]) for i in range(max(0, count - 3), count))
@@ -2180,12 +2245,16 @@ async def settle(
     now = datetime.now(UTC)
     # Each write ends the render only while it is still in progress: one replaced meanwhile stays replaced.
     if ended.kind == "cancelled":
-        await jobs.mark_if_open("render", render_id, status=JOB_CANCELLED, error="Cancelled.", finished_at=now, stage=None)
+        await jobs.mark_if_open(
+            "render", render_id, status=JOB_CANCELLED, error="Cancelled.", finished_at=now, stage=None
+        )
         return JobOutcome("done")
     message = ended.describe(ceiling=ceiling, stall_seconds=stall_seconds)
     cause = render_retry.cause_of_exit(ended.kind, oom_killed=ended.oom_killed)
     if cause is not None and again and (ended.kind != "crashed" or last_attempt):
-        record = await render_retry.run_again(render_id, cause, message, pages=pages if cause == render_retry.MEMORY else None)
+        record = await render_retry.run_again(
+            render_id, cause, message, pages=pages if cause == render_retry.MEMORY else None
+        )
         if record is not None:
             return JobOutcome("again", message, cause=cause, again=record)
     if ended.kind == "crashed" and not last_attempt:
@@ -2201,7 +2270,9 @@ async def settle(
             return JobOutcome("done")
         return JobOutcome("retry", message)
     if ended.kind == "crashed":
-        message += f" This was its last attempt ({attempt[0]} of {attempt[1]})." if attempt else " This was its last attempt."
+        message += (
+            f" This was its last attempt ({attempt[0]} of {attempt[1]})." if attempt else " This was its last attempt."
+        )
     if ended.kind == "stalled" and resumes:
         message += f" It had been resumed in place {resumes} time{'s' if resumes > 1 else ''} after earlier stalls."
     failure = {"failure": render_retry.failure_record(cause, retried=retried)} if cause else {}
@@ -2232,7 +2303,9 @@ async def _platform_failed(
         record = await render_retry.run_again(render_id, cause, message)
         if record is not None:
             return JobOutcome("again", message, cause=cause, again=record)
-    message += f" This was its last attempt ({attempt[0]} of {attempt[1]})." if attempt else " This was its last attempt."
+    message += (
+        f" This was its last attempt ({attempt[0]} of {attempt[1]})." if attempt else " This was its last attempt."
+    )
     record = render_retry.failure_record(cause, retried=retried)
     if resumable := await resumable_failure(render_id, ended):
         record.update(resumable)
@@ -2333,7 +2406,9 @@ def stopped_before_the_worker() -> None:
         _OOM_SCORE_ADJ_PATH.write_text(value)
 
 
-async def _run(render_id: str, channel: TextIO, workdir: Path | None, scene_range: tuple[int, str] | None = None) -> None:
+async def _run(
+    render_id: str, channel: TextIO, workdir: Path | None, scene_range: tuple[int, str] | None = None
+) -> None:
     import app.models  # noqa: F401
     from app.core.executor import configure_default_executor
     from app.llm.identity import load_service_identity

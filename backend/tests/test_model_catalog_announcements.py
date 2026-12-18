@@ -710,7 +710,9 @@ def _with(catalog: ModelCatalog, *capabilities: mca.CapabilityModel) -> ModelCat
 
 
 def test_a_capability_that_arrives_or_changes_model_is_announced_and_one_dropped_is_not():
-    change = diff_catalogs(_with(BEFORE, IMAGE), _with(BEFORE, IMAGE, VEO, mca.CapabilityModel("image", "gpt-image-3", "openai")))
+    change = diff_catalogs(
+        _with(BEFORE, IMAGE), _with(BEFORE, IMAGE, VEO, mca.CapabilityModel("image", "gpt-image-3", "openai"))
+    )
     assert change.announces
     assert change.capabilities == (
         mca.CapabilityNews("image", "gpt-image-3", "openai", previous_model="gpt-image-2"),
@@ -720,7 +722,9 @@ def test_a_capability_that_arrives_or_changes_model_is_announced_and_one_dropped
     # The environment stops pinning video: another choice takes over, no news.
     assert not diff_catalogs(_with(BEFORE, VEO), BEFORE).announces
     # The same model on another provider is no news for the users either.
-    assert not diff_catalogs(_with(BEFORE, VEO), _with(BEFORE, mca.CapabilityModel("video", VEO.model, "litellm"))).announces
+    assert not diff_catalogs(
+        _with(BEFORE, VEO), _with(BEFORE, mca.CapabilityModel("video", VEO.model, "litellm"))
+    ).announces
 
 
 def test_capabilities_round_trip_one_per_capability():
@@ -773,7 +777,9 @@ def test_media_models_are_named_as_their_vendor_names_them(model_id, name):
 
 
 def test_one_new_capability_is_the_headline():
-    email = render_announcement(diff_catalogs(BEFORE, _with(BEFORE, VEO)), recipient_name="Josh", platform_name="XTM One")
+    email = render_announcement(
+        diff_catalogs(BEFORE, _with(BEFORE, VEO)), recipient_name="Josh", platform_name="XTM One"
+    )
     assert email.subject == "Video generation is now available on XTM One"
     assert (
         "Video generation is now available on your XTM One platform: "
@@ -785,7 +791,9 @@ def test_one_new_capability_is_the_headline():
 
 def test_a_capability_moving_to_another_model_says_what_it_replaces():
     newer = mca.CapabilityModel("speech", "gpt-4o-mini-tts", "openai")
-    email = render_announcement(diff_catalogs(_with(BEFORE, TTS), _with(BEFORE, newer)), recipient_name=None, platform_name="XTM One")
+    email = render_announcement(
+        diff_catalogs(_with(BEFORE, TTS), _with(BEFORE, newer)), recipient_name=None, platform_name="XTM One"
+    )
     assert email.subject == "Speech generation now uses GPT-4o mini TTS on XTM One"
     assert "in place of TTS-1 HD." in email.text
     assert "Replaces TTS-1 HD" in email.text
@@ -806,7 +814,9 @@ def test_the_speech_email_names_the_video_studio_only_while_it_is_on(request):
 
 def test_several_new_capabilities_share_one_headline():
     email = render_announcement(
-        diff_catalogs(_with(BEFORE, IMAGE), _with(BEFORE, IMAGE, VEO, TTS, LYRIA)), recipient_name=None, platform_name="XTM One"
+        diff_catalogs(_with(BEFORE, IMAGE), _with(BEFORE, IMAGE, VEO, TTS, LYRIA)),
+        recipient_name=None,
+        platform_name="XTM One",
     )
     assert email.subject == "New AI capabilities in your XTM One platform"
     assert "Music generation, speech generation and video generation are ready on your XTM One platform" in email.text

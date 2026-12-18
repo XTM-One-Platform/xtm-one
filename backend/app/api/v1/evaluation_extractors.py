@@ -67,9 +67,7 @@ def validate_agent_extractors(
     return None
 
 
-def validate_existing_extractors_against_family(
-    rows: list[EvaluationAgent], family: str | None
-) -> str | None:
+def validate_existing_extractors_against_family(rows: list[EvaluationAgent], family: str | None) -> str | None:
     """Re-check stored extractors when the evaluation's family changes.
 
     The family change is refused rather than left to orphan an extractor: the

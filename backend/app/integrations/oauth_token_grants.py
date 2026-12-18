@@ -229,15 +229,9 @@ async def get_grant_token(
     async with _lock_for(key):
         cached = _CACHE.get(key)
         now = time.monotonic()
-        if (
-            cached is not None
-            and _fresh(cached, now)
-            and (not force_refresh or cached.fetched_at > requested_at)
-        ):
+        if cached is not None and _fresh(cached, now) and (not force_refresh or cached.fetched_at > requested_at):
             return cached.token
-        token, ttl, method = await _request_token(
-            config, preferred_method=cached.auth_method if cached else None
-        )
+        token, ttl, method = await _request_token(config, preferred_method=cached.auth_method if cached else None)
         now = time.monotonic()
         _CACHE[key] = _CachedToken(
             token=token,
@@ -340,9 +334,7 @@ async def post_with_client_auth(
             if method == _METHOD_BASIC:
                 # RFC 6749 §2.3.1: both parts are form-urlencoded before Base64.
                 userpass = f"{quote_plus(client_id)}:{quote_plus(client_secret)}"
-                headers["Authorization"] = "Basic " + base64.b64encode(
-                    userpass.encode("utf-8")
-                ).decode("ascii")
+                headers["Authorization"] = "Basic " + base64.b64encode(userpass.encode("utf-8")).decode("ascii")
             elif method == _METHOD_POST:
                 body["client_id"] = client_id
                 body["client_secret"] = client_secret

@@ -129,9 +129,7 @@ class ParsedBulkPackage:
 
 def _safe_zip_names(raw: bytes) -> list[str]:
     if len(raw) > _MAX_PACKAGE_BYTES:
-        raise ValueError(
-            f"Package exceeds maximum size of {_MAX_PACKAGE_BYTES // (1024 * 1024)} MB."
-        )
+        raise ValueError(f"Package exceeds maximum size of {_MAX_PACKAGE_BYTES // (1024 * 1024)} MB.")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             infos = [i for i in zf.infolist() if not i.filename.endswith("/")]
@@ -146,8 +144,7 @@ def _safe_zip_names(raw: bytes) -> list[str]:
     total_uncompressed = sum(info.file_size for info in infos)
     if total_uncompressed > _MAX_TOTAL_UNCOMPRESSED_BYTES:
         raise ValueError(
-            "Package decompressed size exceeds maximum of "
-            f"{_MAX_TOTAL_UNCOMPRESSED_BYTES // (1024 * 1024)} MB."
+            f"Package decompressed size exceeds maximum of {_MAX_TOTAL_UNCOMPRESSED_BYTES // (1024 * 1024)} MB."
         )
     names = [info.filename for info in infos]
     for name in names:
@@ -213,8 +210,7 @@ def validate_frontmatter_warnings(
         warnings.append("`name` exceeds max length (64).")
     elif not _NAME_RE.match(name):
         warnings.append(
-            "`name` must contain lowercase letters, numbers, and hyphens only; "
-            "no leading/trailing/consecutive hyphens."
+            "`name` must contain lowercase letters, numbers, and hyphens only; no leading/trailing/consecutive hyphens."
         )
     if not description:
         warnings.append("SKILL.md frontmatter is missing required `description`.")
@@ -239,9 +235,7 @@ def _validate_metadata(meta: dict[str, str], *, parent_dir_name: str | None = No
             "`name` must contain lowercase letters, numbers, and hyphens only; no leading/trailing/consecutive hyphens."
         )
     if parent_dir_name and name != parent_dir_name:
-        raise ValueError(
-            f"`name` ({name}) must match parent directory name ({parent_dir_name})."
-        )
+        raise ValueError(f"`name` ({name}) must match parent directory name ({parent_dir_name}).")
     if not description:
         raise ValueError("SKILL.md frontmatter is missing required `description`.")
     if len(description) > 1024:
@@ -261,10 +255,7 @@ def _skill_root_prefix(names: list[str]) -> tuple[str, str]:
         if len(path.parts) in (1, 2):
             candidates.append(name)
     if len(candidates) != 1:
-        raise ValueError(
-            "Package must contain exactly one root SKILL.md file (found "
-            f"{len(candidates)})."
-        )
+        raise ValueError(f"Package must contain exactly one root SKILL.md file (found {len(candidates)}).")
     skill_md = candidates[0]
     if skill_md == "SKILL.md":
         return "", skill_md
@@ -309,9 +300,7 @@ def _parse_skill_at(
     label = "Root SKILL.md" if root_rel == "SKILL.md" else f"Root skill file {root_rel}"
 
     warnings: list[str] = []
-    root_bytes = _read_zip_member(
-        zf, skill_md_path, error=f"{label} exceeds maximum file size."
-    )
+    root_bytes = _read_zip_member(zf, skill_md_path, error=f"{label} exceeds maximum file size.")
     try:
         root_content = root_bytes.decode("utf-8")
     except UnicodeDecodeError as err:
@@ -339,9 +328,7 @@ def _parse_skill_at(
             continue
         if not rel.startswith(_RESOURCE_PREFIXES):
             continue
-        payload = _read_zip_member(
-            zf, name, error=f"Resource file exceeds maximum file size: {rel}"
-        )
+        payload = _read_zip_member(zf, name, error=f"Resource file exceeds maximum file size: {rel}")
         resources.append(SkillPackageResource(path=rel, content=payload))
 
     manifest_rel = "versionning/manifest.json"
@@ -399,9 +386,7 @@ def _parse_skill_at(
                     content=version_content,
                     description=version_meta.get("description"),
                     compatibility=version_meta.get("compatibility"),
-                    created_at=row.get("created_at")
-                    if isinstance(row.get("created_at"), str)
-                    else None,
+                    created_at=row.get("created_at") if isinstance(row.get("created_at"), str) else None,
                 )
             )
 
@@ -421,9 +406,7 @@ def _parse_skill_at(
                 "version number — export rollbacks as a new head version."
             )
         if active_row.content != root_content:
-            raise ValueError(
-                "Root SKILL.md must match content of versionning active_version."
-            )
+            raise ValueError("Root SKILL.md must match content of versionning active_version.")
 
     if not versions:
         versions = [
@@ -462,9 +445,7 @@ def _is_archive_metadata(name: str) -> bool:
     return base in _ARCHIVE_METADATA_NAMES or base.startswith("._")
 
 
-def _probe_skill_markdown(
-    zf: zipfile.ZipFile, name: str
-) -> tuple[dict[str, str] | None, str | None]:
+def _probe_skill_markdown(zf: zipfile.ZipFile, name: str) -> tuple[dict[str, str] | None, str | None]:
     """Return ``(frontmatter, ignore_reason)`` for a candidate skill document.
 
     A markdown file only counts as a skill when it carries YAML frontmatter
@@ -596,9 +577,7 @@ def parse_skill_bulk_package_zip(raw: bytes) -> ParsedBulkPackage:
     entries: list[BulkSkillEntry] = []
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         probes = {
-            name: _probe_skill_markdown(zf, name)
-            for name in sorted(kept)
-            if name.lower().endswith(_MARKDOWN_SUFFIXES)
+            name: _probe_skill_markdown(zf, name) for name in sorted(kept) if name.lower().endswith(_MARKDOWN_SUFFIXES)
         }
         documents = _select_skill_documents(_discover_skill_roots(probes), ignored)
         # Resources and version history can only be attributed when a root
@@ -622,9 +601,7 @@ def parse_skill_bulk_package_zip(raw: bytes) -> ParsedBulkPackage:
                 ignored.append(IgnoredArchiveEntry(path=name, reason="unsupported_file_type"))
             else:
                 _meta, reason = probe
-                ignored.append(
-                    IgnoredArchiveEntry(path=name, reason=reason or "not_a_skill_root")
-                )
+                ignored.append(IgnoredArchiveEntry(path=name, reason=reason or "not_a_skill_root"))
 
         for root, paths in documents.items():
             for path in paths:
@@ -689,10 +666,7 @@ def parse_skill_bulk_package_zip(raw: bytes) -> ParsedBulkPackage:
         if entry.error or not entry.name:
             continue
         if entry.name in seen:
-            entry.error = (
-                f"Duplicate skill name in archive: another entry already declares "
-                f"`{entry.name}`."
-            )
+            entry.error = f"Duplicate skill name in archive: another entry already declares `{entry.name}`."
             entry.package = None
             continue
         seen.add(entry.name)
@@ -806,9 +780,7 @@ def _frontmatter_scalar_line(key: str, value: str, newline: str) -> str:
     return f"{key}: >-{newline}  {value}"
 
 
-def _missing_frontmatter_fields(
-    meta: dict[str, str], *, name: str | None, description: str | None
-) -> dict[str, str]:
+def _missing_frontmatter_fields(meta: dict[str, str], *, name: str | None, description: str | None) -> dict[str, str]:
     """The ``name`` / ``description`` the export writes for a frontmatter lacking them."""
     added: dict[str, str] = {}
     if not (meta.get("name") or "").strip():
@@ -822,9 +794,7 @@ def _missing_frontmatter_fields(
     return added
 
 
-def complete_package_frontmatter(
-    content: str, *, name: str | None, description: str | None
-) -> str:
+def complete_package_frontmatter(content: str, *, name: str | None, description: str | None) -> str:
     """Add the ``name`` / ``description`` a SKILL.md frontmatter lacks.
 
     A skill pasted or uploaded as a bare body keeps its name and description
@@ -857,13 +827,7 @@ def complete_package_frontmatter(
             and not line.partition(":")[2].strip()
         )
     ]
-    return (
-        content[:fm_start]
-        + newline.join(lines)
-        + newline
-        + "".join(kept)
-        + content[close_start:]
-    )
+    return content[:fm_start] + newline.join(lines) + newline + "".join(kept) + content[close_start:]
 
 
 def derive_package_root_name(root_content: str | None, *, fallback: str) -> str:
@@ -916,9 +880,7 @@ def build_skill_package_zip(
         raise ValueError("Package root directory name is required.")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        _writestr_deterministic(
-            zf, f"{root}/SKILL.md", root_skill_content.encode("utf-8")
-        )
+        _writestr_deterministic(zf, f"{root}/SKILL.md", root_skill_content.encode("utf-8"))
 
         for res in sorted(resources, key=lambda r: r.path):
             arcname = f"{root}/{res.path}"

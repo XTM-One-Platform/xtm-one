@@ -17,7 +17,11 @@ PUBLIC = Path(__file__).resolve().parents[2] / "frontend" / "public"
 
 def _logos() -> list[tuple[str, str]]:
     entries = [*PROVIDER_CATALOG.items(), *CHANNEL_BOT_CATALOG.items()]
-    return [(key, entry["logo"]) for key, entry in entries if isinstance(entry.get("logo"), str) and entry["logo"].startswith("/")]
+    return [
+        (key, entry["logo"])
+        for key, entry in entries
+        if isinstance(entry.get("logo"), str) and entry["logo"].startswith("/")
+    ]
 
 
 def test_the_catalogs_name_logos():

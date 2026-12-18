@@ -129,7 +129,6 @@ class PirSyncResponse(BaseModel):
     report: dict[str, Any]
 
 
-
 async def _opencti(db: AsyncSession, admin: User) -> Gql:
     from app.services.organization.opencti import opencti_gql
 

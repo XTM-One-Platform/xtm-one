@@ -263,7 +263,11 @@ def test_a_coloured_node_and_zone_wear_the_colour_on_the_border_over_a_tint():
     assert ".deck-root .deck-arch-node:not([data-tone]):not([data-color]) {" in css
     assert ".deck-root .deck-arch-zone:not([data-tone]):not([data-color]) {" in css
     # Chips, the icon tile and the glow read the node's --tone: the colour reaches them.
-    for selector in (".deck-root .deck-arch-chip rect", ".deck-root .deck-arch-node-tile", ".deck-root .deck-arch-node-glow"):
+    for selector in (
+        ".deck-root .deck-arch-chip rect",
+        ".deck-root .deck-arch-node-tile",
+        ".deck-root .deck-arch-node-glow",
+    ):
         assert "var(--tone)" in _rule(css, selector), selector
 
 

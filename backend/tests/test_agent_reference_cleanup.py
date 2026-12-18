@@ -118,9 +118,7 @@ async def test_purge_agent_references_scrubs_every_surface():
         ctem_stage_agent_ids={"fimi": {"prioritization": aid}},
         ctem_briefing_agent_ids={"fimi": aid},
     )
-    session = _FakeSession(
-        agents=[other_agent, self_agent], ga=ga, ps=ps, users=[user]
-    )
+    session = _FakeSession(agents=[other_agent, self_agent], ga=ga, ps=ps, users=[user])
 
     await api_helpers.purge_agent_references(session, deleted)
 
@@ -227,9 +225,7 @@ def test_prune_ctem_agent_overrides_strips_whitespace():
     }
     brief_map = {"cyber": f" {aid} ", "fimi": keep}
 
-    new_stage, new_brief, changed = api_helpers._prune_ctem_agent_overrides(
-        stage_map, brief_map, aid
-    )
+    new_stage, new_brief, changed = api_helpers._prune_ctem_agent_overrides(stage_map, brief_map, aid)
 
     assert changed is True
     # Padded stale id removed; the kept id (and its bucket) survive; the
@@ -250,9 +246,7 @@ def test_prune_ctem_agent_overrides_legacy_flat_and_empty():
     assert new_brief is None
 
     # Nothing to remove -> unchanged, no false positive.
-    s2, b2, changed2 = api_helpers._prune_ctem_agent_overrides(
-        {"cyber": {"scoping": "other"}}, None, aid
-    )
+    s2, b2, changed2 = api_helpers._prune_ctem_agent_overrides({"cyber": {"scoping": "other"}}, None, aid)
     assert changed2 is False
     assert s2 == {"cyber": {"scoping": "other"}}
     assert b2 is None

@@ -98,8 +98,7 @@ def _cti_skill_slugs() -> set[str]:
 def _cti_texts() -> dict[str, str]:
     """Every piece of CTI content the agent reads: skills, resources, personas, prompts."""
     texts = {
-        f"skill {s['slug']}": (SEED_DATA_DIR / "skill_content" / f"{s['slug']}.md").read_text()
-        for s in CTI_SKILLS
+        f"skill {s['slug']}": (SEED_DATA_DIR / "skill_content" / f"{s['slug']}.md").read_text() for s in CTI_SKILLS
     }
     for skill in CTI_SKILLS:
         if skill.get("resources"):
@@ -172,8 +171,7 @@ def test_builtin_skill_slugs_are_unique():
 
 def test_every_template_default_skill_is_seeded_in_its_modes():
     seeded = {
-        mode: {s["slug"] for s in BUILTIN_SKILLS if seed_matches_platform(s, mode)}
-        for mode in ("xtm_one", "dev")
+        mode: {s["slug"] for s in BUILTIN_SKILLS if seed_matches_platform(s, mode)} for mode in ("xtm_one", "dev")
     }
     for tmpl in CTI_TEMPLATES:
         assert tmpl["default_skills"], tmpl["slug"]

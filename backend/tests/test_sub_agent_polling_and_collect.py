@@ -67,9 +67,7 @@ async def test_wait_returns_as_soon_as_task_becomes_terminal():
         ]
     )
     with patch.object(sub_agent, "get_task_statuses", new=m):
-        result = await wait_for_tasks(
-            [tid], str(uuid.uuid4()), budget=5, poll_interval=0.01
-        )
+        result = await wait_for_tasks([tid], str(uuid.uuid4()), budget=5, poll_interval=0.01)
     assert result[tid]["status"] == "completed"
     assert m.await_count == 3
 
@@ -78,9 +76,7 @@ async def test_wait_stops_at_budget_when_still_running():
     tid = str(uuid.uuid4())
     m = AsyncMock(return_value={tid: _status("running")})
     with patch.object(sub_agent, "get_task_statuses", new=m):
-        result = await wait_for_tasks(
-            [tid], str(uuid.uuid4()), budget=0.05, poll_interval=0.01
-        )
+        result = await wait_for_tasks([tid], str(uuid.uuid4()), budget=0.05, poll_interval=0.01)
     assert result[tid]["status"] == "running"
 
 
@@ -112,9 +108,7 @@ async def test_wait_keeps_not_found_pending_until_budget():
         patch.object(sub_agent, "get_task_statuses", new=m),
         patch.object(sub_agent, "time", new=fake_time),
     ):
-        result = await wait_for_tasks(
-            [tid], str(uuid.uuid4()), budget=4 * step, poll_interval=step
-        )
+        result = await wait_for_tasks([tid], str(uuid.uuid4()), budget=4 * step, poll_interval=step)
     assert result[tid] is None
     # Deadline 4*step; reads end at step .. 4*step: the fourth meets it.
     assert m.await_count == 4
@@ -187,9 +181,7 @@ def _build_collect():
 async def test_collect_flat_json_object_is_one_item():
     """A flat structured object (the self-fan-out case) is collected as 1 item."""
     sv, collect = _build_collect()
-    payload = json.dumps(
-        {"batch": "C", "computation": 99, "marker": "BATCH_C_OK", "status": "completed"}
-    )
+    payload = json.dumps({"batch": "C", "computation": 99, "marker": "BATCH_C_OK", "status": "completed"})
     with patch.object(sub_agent, "get_task_result_by_id", new=AsyncMock(return_value=payload)):
         out = await collect(str(uuid.uuid4()))
     items = sv["$collected"]["items"]

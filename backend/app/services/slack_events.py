@@ -165,9 +165,7 @@ def assignment_slack_channels(trigger_config: dict | None) -> list[str]:
     if not isinstance(filter_config, dict):
         return []
     scope = filter_config.get("scope") or {}
-    channels = (scope.get("slack_channel") if isinstance(scope, dict) else None) or filter_config.get(
-        "channels"
-    ) or []
+    channels = (scope.get("slack_channel") if isinstance(scope, dict) else None) or filter_config.get("channels") or []
     if isinstance(channels, str):
         channels = [channels]
     return [c for c in channels if isinstance(c, str) and c]
@@ -221,9 +219,7 @@ async def fetch_slack_identity(token: str, http: httpx.AsyncClient) -> SlackIden
     )
 
 
-async def slack_identity(
-    integration_id: str, token: str, *, redis, http: httpx.AsyncClient
-) -> SlackIdentity | None:
+async def slack_identity(integration_id: str, token: str, *, redis, http: httpx.AsyncClient) -> SlackIdentity | None:
     """The cached Slack identity of an integration's token, resolved once per token."""
     key = _identity_key(integration_id, token)
     if redis is not None:
@@ -412,14 +408,18 @@ async def _receiving_integrations(
     if not ids:
         return {}
     rows = (
-        await db.execute(
-            select(Integration).where(
-                Integration.id.in_(ids),
-                Integration.provider == "slack",
-                Integration.status == "connected",
+        (
+            await db.execute(
+                select(Integration).where(
+                    Integration.id.in_(ids),
+                    Integration.provider == "slack",
+                    Integration.status == "connected",
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     candidates = [r for r in rows if r.access_token_enc]
     if not candidates:
         return {}
@@ -501,19 +501,16 @@ async def dispatch_slack_message(
                         owner_not_deactivated(),
                     )
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
             if (wf.trigger_config or {}).get("provider") == "slack"
             and (wf.trigger_config or {}).get("event") == "new_slack_message"
         ]
         agent_ids = {wf.agent_id for wf in assignments if wf.agent_id}
         agents = {}
         if agent_ids:
-            agents = {
-                a.id: a
-                for a in (
-                    await db.execute(select(Agent).where(Agent.id.in_(agent_ids)))
-                ).scalars().all()
-            }
+            agents = {a.id: a for a in (await db.execute(select(Agent).where(Agent.id.in_(agent_ids)))).scalars().all()}
 
         eligible_cache: dict[tuple, set[str]] = {}
         cache: dict[str, list[str]] = {}
@@ -552,9 +549,7 @@ async def dispatch_slack_message(
                 if fixed:
                     connected = set(fixed)
                 elif protected_ids:
-                    connected = await _eligible(
-                        run_user, await _slack_integration_ids(db, cache), True, company_run
-                    )
+                    connected = await _eligible(run_user, await _slack_integration_ids(db, cache), True, company_run)
                 else:
                     # No secret is stored at all: nothing to hold back, so no lookup.
                     connected = set()

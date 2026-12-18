@@ -181,9 +181,7 @@ def _state(**over) -> SimpleNamespace:
 
 
 async def _call(executor, name, /, **arguments):
-    return await executor.execute_tool(
-        ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments)
-    )
+    return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
 
 
 # ── The stored form ────────────────────────────────────────────────────────────
@@ -200,9 +198,9 @@ def test_normalize_writing_everywhere_means_reading_everywhere():
 
 
 def test_normalize_every_writer_can_read():
-    assert normalize_coordination_access(
-        _policy(read="self", write="agents", write_ids=[B])
-    ) == _policy(read="agents", write="agents", read_ids=[B], write_ids=[B])
+    assert normalize_coordination_access(_policy(read="self", write="agents", write_ids=[B])) == _policy(
+        read="agents", write="agents", read_ids=[B], write_ids=[B]
+    )
     assert normalize_coordination_access(
         _policy(read="agents", write="agents", read_ids=[C], write_ids=[B])
     ) == _policy(read="agents", write="agents", read_ids=[C, B], write_ids=[B])
@@ -213,9 +211,9 @@ def test_normalize_the_agent_itself_and_unused_lists_are_dropped():
         _policy(read="agents", write="self", read_ids=[B, A, B], write_ids=[C]),
         self_id=A,
     ) == _policy(read="agents", write="self", read_ids=[B])
-    assert normalize_coordination_access(
-        _policy(read="all", write="self", read_ids=[B])
-    ) == _policy(read="all", write="self")
+    assert normalize_coordination_access(_policy(read="all", write="self", read_ids=[B])) == _policy(
+        read="all", write="self"
+    )
 
 
 @pytest.mark.parametrize(
@@ -251,9 +249,7 @@ def test_a_stored_value_is_read_fail_closed():
 
 
 def test_a_copy_to_another_instance_keeps_the_scopes_only():
-    assert portable_coordination_access(_policy(write="agents", write_ids=[B])) == _policy(
-        write="agents"
-    )
+    assert portable_coordination_access(_policy(write="agents", write_ids=[B])) == _policy(write="agents")
     assert portable_coordination_access(_policy()) is None
 
 
@@ -330,9 +326,7 @@ async def test_a_default_creator_changes_nothing(monkeypatch):
     """No narrowing on the creator: any company-managed agent works the item."""
     row = _item()
     session = _use(monkeypatch, row)
-    out = await wi_service.complete_work_item(
-        str(row.id), user_id=None, result="done", writer=_agent(C)
-    )
+    out = await wi_service.complete_work_item(str(row.id), user_id=None, result="done", writer=_agent(C))
     assert out["status"] == "done" and session.committed
 
 
@@ -344,9 +338,7 @@ async def test_an_agent_the_creator_does_not_admit_cannot_change_the_item(monkey
         CompanyManagedWriteRefusedError,
         match="Only the agents its creator allows can complete this company-managed work item",
     ):
-        await wi_service.complete_work_item(
-            str(row.id), user_id=None, result="done", writer=_agent(C)
-        )
+        await wi_service.complete_work_item(str(row.id), user_id=None, result="done", writer=_agent(C))
     assert row.status == "open" and not session.committed
 
 
@@ -356,9 +348,7 @@ async def test_a_listed_agent_the_assignee_and_the_creator_work_the_item(monkeyp
     for actor in (A, B, D):  # creator, assignee, listed
         row = _item()
         _use(monkeypatch, row, policy)
-        claim = await wi_service.claim_work_item(
-            str(row.id), agent_id=str(actor), user_id=None, writer=_agent(actor)
-        )
+        claim = await wi_service.claim_work_item(str(row.id), agent_id=str(actor), user_id=None, writer=_agent(actor))
         assert claim["claimed"] is True, actor
 
 
@@ -377,12 +367,11 @@ async def test_an_item_hidden_from_an_agent_reads_as_not_found(monkeypatch):
     """A narrowed read never tells another agent the item exists."""
     row = _item()
     session = _use(monkeypatch, row, {A: _policy(read="self", write="self")})
-    assert await wi_service.update_work_item(
-        str(row.id), user_id=None, status="done", writer=_agent(C)
-    ) is None
-    assert await wi_service.claim_work_item(
-        str(row.id), agent_id=str(C), user_id=None, writer=_agent(C)
-    ) == {"claimed": False, "reason": "not found"}
+    assert await wi_service.update_work_item(str(row.id), user_id=None, status="done", writer=_agent(C)) is None
+    assert await wi_service.claim_work_item(str(row.id), agent_id=str(C), user_id=None, writer=_agent(C)) == {
+        "claimed": False,
+        "reason": "not found",
+    }
     assert await wi_service.delete_work_item(str(row.id), user_id=None, writer=_agent(C)) is False
     assert row.status == "open" and not session.committed and session.deleted == []
 
@@ -391,9 +380,12 @@ async def test_an_item_hidden_from_an_agent_reads_as_not_found(monkeypatch):
 async def test_a_personal_agent_never_sees_a_narrowed_item(monkeypatch):
     row = _item()
     _use(monkeypatch, row, {A: _policy(read="agents", write="self", read_ids=[PERSONAL])})
-    assert await wi_service.update_work_item(
-        str(row.id), user_id=None, status="done", writer=_agent(PERSONAL, company_managed=False)
-    ) is None
+    assert (
+        await wi_service.update_work_item(
+            str(row.id), user_id=None, status="done", writer=_agent(PERSONAL, company_managed=False)
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -402,22 +394,16 @@ async def test_rerouting_a_narrowed_item_stays_inside_the_creators_writers(monke
     row = _item()
     _use(monkeypatch, row, policy)
     with pytest.raises(CompanyManagedWriteRefusedError, match="can be the owner"):
-        await wi_service.update_work_item(
-            str(row.id), user_id=None, owner_agent_id=str(C), writer=_agent(B)
-        )
+        await wi_service.update_work_item(str(row.id), user_id=None, owner_agent_id=str(C), writer=_agent(B))
     assert row.owner_agent_id == B
 
-    out = await wi_service.update_work_item(
-        str(row.id), user_id=None, owner_agent_id=str(D), writer=_agent(B)
-    )
+    out = await wi_service.update_work_item(str(row.id), user_id=None, owner_agent_id=str(D), writer=_agent(B))
     assert out["owner_agent_id"] == str(D)
 
     # The creator routes its item wherever it wants.
     row = _item()
     _use(monkeypatch, row, policy)
-    out = await wi_service.update_work_item(
-        str(row.id), user_id=None, owner_agent_id=str(C), writer=_agent(A)
-    )
+    out = await wi_service.update_work_item(str(row.id), user_id=None, owner_agent_id=str(C), writer=_agent(A))
     assert out["owner_agent_id"] == str(C)
 
 
@@ -426,9 +412,7 @@ async def test_persons_and_flows_keep_the_base_rule_on_a_narrowed_item(monkeypat
     for writer in (person_writer(is_admin=True), flow_writer(is_company_managed=True)):
         row = _item()
         session = _use(monkeypatch, row, {A: _policy(read="self", write="self")})
-        out = await wi_service.complete_work_item(
-            str(row.id), user_id=None, result="done", writer=writer
-        )
+        out = await wi_service.complete_work_item(str(row.id), user_id=None, result="done", writer=writer)
         assert out["status"] == "done"
         assert session.policy_reads == 0  # nothing to ask: they are not agents
 
@@ -513,9 +497,7 @@ async def test_only_the_owner_hands_a_narrowed_entry_over(monkeypatch):
         (_policy(read="all", write="self"), False),
     ],
 )
-async def test_a_new_entry_named_for_another_owner_needs_that_owners_leave(
-    monkeypatch, policy, allowed
-):
+async def test_a_new_entry_named_for_another_owner_needs_that_owners_leave(monkeypatch, policy, allowed):
     """An agent cannot plant a company-managed entry in the name of an owner
     that does not admit it as a writer."""
     session = _use(monkeypatch, None, {A: policy} if policy else {})
@@ -596,9 +578,7 @@ async def test_a_hidden_entry_holding_the_key_refuses_without_telling_its_conten
 async def test_the_work_item_tools_word_a_narrowing_refusal(monkeypatch):
     row = _item()
     _use(monkeypatch, row, {A: _policy(read="all", write="self")})
-    _, executor = build_work_item_tools(
-        None, "anonymous", str(C), is_company_managed=True, company_managed_agent=True
-    )
+    _, executor = build_work_item_tools(None, "anonymous", str(C), is_company_managed=True, company_managed_agent=True)
     result = await _call(executor, "complete_work_item", work_item_id=str(row.id))
     assert result.is_error
     assert "Only the agents its creator allows can complete" in result.content
@@ -612,9 +592,7 @@ async def test_the_work_item_tools_word_a_narrowing_refusal(monkeypatch):
 async def test_the_work_item_tools_of_the_creator_see_no_read_only_mark(monkeypatch):
     row = _item()
     _use(monkeypatch, row, {A: _policy(read="all", write="self")})
-    _, executor = build_work_item_tools(
-        None, "anonymous", str(A), is_company_managed=True, company_managed_agent=True
-    )
+    _, executor = build_work_item_tools(None, "anonymous", str(A), is_company_managed=True, company_managed_agent=True)
     listed = await _call(executor, "list_work_items")
     assert "read-only" not in listed.content
 
@@ -686,9 +664,7 @@ async def test_a_note_on_an_item_the_writer_cannot_write_is_refused(monkeypatch)
 async def test_the_update_tool_adds_a_note_and_says_so(monkeypatch):
     row = _item(description="The brief.")
     _use(monkeypatch, row)
-    _, executor = build_work_item_tools(
-        None, "anonymous", str(B), is_company_managed=True, company_managed_agent=True
-    )
+    _, executor = build_work_item_tools(None, "anonymous", str(B), is_company_managed=True, company_managed_agent=True)
     result = await _call(executor, "update_work_item", work_item_id=str(row.id), note="A note.")
     assert not result.is_error
     stamp, rest = row.description.split(": ", 1)

@@ -294,15 +294,26 @@ async def test_the_delivery_check_sees_the_command_the_runner_gets(monkeypatch):
     monkeypatch.setattr(runner_transport, "_announce_command_terminal", AsyncMock())
     runner_id = uuid.uuid4()
     cmd = SimpleNamespace(
-        id=uuid.uuid4(), runner_id=runner_id, user_id=uuid.uuid4(), kind="run_shell",
-        status="pending", dispatched_at=None, error=None, completed_at=None,
+        id=uuid.uuid4(),
+        runner_id=runner_id,
+        user_id=uuid.uuid4(),
+        kind="run_shell",
+        status="pending",
+        dispatched_at=None,
+        error=None,
+        completed_at=None,
     )
     own, _ = _markers(cmd.id)
     cmd.payload = {"command": f"echo {own}"}
     runner = SimpleNamespace(
-        is_active=True, permission_mode=PERMISSION_MODE_RESTRICTED, capabilities=["run_shell"],
-        blocked_shell_commands=["shutdown"], allowed_shell_commands=None, require_approval=False,
-        allowed_paths=None, platform="linux",
+        is_active=True,
+        permission_mode=PERMISSION_MODE_RESTRICTED,
+        capabilities=["run_shell"],
+        blocked_shell_commands=["shutdown"],
+        allowed_shell_commands=None,
+        require_approval=False,
+        allowed_paths=None,
+        platform="linux",
     )
     queue = [cmd]
 

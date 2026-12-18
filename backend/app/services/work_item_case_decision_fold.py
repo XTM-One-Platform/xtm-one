@@ -67,7 +67,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 
 from app.core.utils import format_exception_message
 
@@ -149,6 +149,16 @@ FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
 _ASK_CONTEXT_CHARS = 800
 #: The key prefix of the one production change decision of a detection rule (#5530): it names no case.
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
+#: #6052: the one production change decision of an endpoint prevention control; it names no case either.
+CONTROL_CHANGE_PREFIX = "ctem:production-change:control:"
+#: #6100: the kind of a rule change entry filed for a defect found on that rule (``ctem_cases.RULE_DEFECT``).
+RULE_DEFECT_KIND = "rule_defect"
+#: #6111: the kind of an entry removing a duplicate detection change (``ctem_overlap_removal.OVERLAP_REMOVAL``).
+OVERLAP_REMOVAL_KIND = "overlap_removal"
+#: The change entries that decide their rule alone: no card of the case folds into their decision.
+_RULE_ALONE_KINDS: frozenset[str] = frozenset({RULE_DEFECT_KIND, OVERLAP_REMOVAL_KIND})
+#: The production change decisions that serve the cases their ``payload.changes`` list.
+SHARED_CHANGE_PREFIXES: tuple[str, ...] = (RULE_CHANGE_PREFIX, CONTROL_CHANGE_PREFIX)
 #: How many open cards a new case decision takes in at its creation, at most.
 ABSORB_CAP = 200
 #: Cards that are their own decision and never fold (#5558): an execution fault holds the case's re-run
@@ -291,7 +301,7 @@ def decision_serves_case(key: object, payload: object, case_id: uuid.UUID) -> bo
         return False
     if case_id_of(key, payload) == case_id:
         return True
-    if not str(key).startswith(RULE_CHANGE_PREFIX) or not isinstance(payload, Mapping):
+    if not str(key).startswith(SHARED_CHANGE_PREFIXES) or not isinstance(payload, Mapping):
         return False
     served = {str(payload.get("ctem_case_id") or "").strip()}
     changes = payload.get("changes")
@@ -619,7 +629,13 @@ def decides_card(decision_payload: object, card_payload: object) -> bool:
     drafting a change on another technique stays its own card. A card naming no technique, or a
     decision naming none (the case's remediation or validation decision), folds as before (#5558);
     its drafted change is re-filed when the decision ends without deciding it.
+    A rule's production change filed for a defect found on that rule (#6100, every change of kind
+    ``rule_defect``) decides the rule alone: no card of the case folds into it, nor into the removal of a
+    duplicate detection change (#6111, kind ``overlap_removal``).
     """
+    changes = _changes(decision_payload)
+    if changes and all(_lower(c.get("kind")) in _RULE_ALONE_KINDS for c in changes):
+        return False
     technique = _lower(card_payload.get("technique")) if isinstance(card_payload, Mapping) else ""
     if not technique:
         return True
@@ -823,7 +839,7 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
             await db.execute(
                 select(WorkItem).where(
                     WorkItem.status == "done",
-                    WorkItem.correlation_key.like(f"{RULE_CHANGE_PREFIX}%"),
+                    or_(*(WorkItem.correlation_key.like(f"{p}%") for p in SHARED_CHANGE_PREFIXES)),
                     cast(WorkItem.payload, String).like(f"%{case_id}%"),
                 )
             )
@@ -834,7 +850,7 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
     for rule in rules:
         if not decision_serves_case(rule.correlation_key, rule.payload, case_id) or not _applied_answer(rule.payload):
             continue
-        name = str(rule.correlation_key)[len(RULE_CHANGE_PREFIX) :]
+        name = str(rule.correlation_key).removeprefix(RULE_CHANGE_PREFIX).removeprefix(CONTROL_CHANGE_PREFIX)
         own = str((rule.payload or {}).get("ctem_case_id") or "").strip()
         for change in _changes(rule.payload):
             served = str(change.get("case_id") or own).strip()
@@ -1125,12 +1141,14 @@ def _refiled_ask(
     """The ask of a re-filed folded change: the card's own ask when the artefact kept it (#5741).
 
     The question, the options with their effects (an Accept as residual risk included) and the
-    recommendation the card was filed with are kept; its context leads with why it is asked again
-    and the changes of the same technique the case already applied. An artefact folded before
-    #5741 kept no ask: the generic Apply / Decline ask of #5611.
+    recommendation the card was filed with are kept. The card's context is its own, never cut: a
+    short lead saying why it is asked again (and the changes of the same technique the case already
+    applied) opens it only when both fit whole (#6099). The provenance naming the source decision
+    by id goes to the full context, the blocked reason and the description note, never to the card
+    a person reads. An artefact folded before #5741 kept no ask: the generic Apply / Decline ask of #5611.
     """
     from app.services.decision_artifacts import artifact_of, reference_line
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, with_full_context
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, fit, fit_sentences, with_full_context
 
     what = " ".join(str(entry.get(n) or "").strip() for n in ("technique", "root_cause")).strip()
     title = str(entry.get("title") or what or "a folded card").strip()
@@ -1138,10 +1156,15 @@ def _refiled_ask(
     # A draft the card shows as an artifact is named by one line, never repeated as text (#5742).
     draft = reference_line(artifact) if artifact is not None else str(entry.get("text") or "").strip()
     where = "shown as an artifact on this card" if artifact is not None else "kept whole under Full context"
+    overlap = _overlap_line(overlaps)
+    # #6099: the card's lead names no id; the source decision is named in the full context only.
     lead = (
-        f"This drafted change ({what or title}) was folded into decision {decision.id} "
-        f"({str(decision.title or '')[:120]}), which {said}. That answer did not decide this change, "
-        f"so it is asked again here; the drafted text is {where}." + _overlap_line(overlaps)
+        f"This drafted change ({what or title}) was folded into another decision, which {said}; that answer "
+        f"did not decide it, so it is asked again here. The drafted text is {where}." + overlap
+    )
+    provenance = (
+        f"Re-filed from decision {decision.id} ({str(decision.title or '')[:120]}), which {said}: that answer "
+        "did not decide this drafted change."
     )
     own = entry.get(ARTEFACT_ASK_FIELD)
     if isinstance(own, Mapping) and isinstance(own.get("options"), list) and own.get("options"):
@@ -1152,20 +1175,125 @@ def _refiled_ask(
         own = corrected_gap_ask(dict(own), dict(card) if isinstance(card, Mapping) else {}, entry.get("root_cause"))
         kept = {k: v for k, v in own.items() if k != FULL_CONTEXT_FIELD}
         original = str(own.get(FULL_CONTEXT_FIELD) or own.get("context") or "").strip()
-        kept["context"] = f"{lead} {str(own.get('context') or '').strip()}".strip()[:_ASK_CONTEXT_CHARS]
-        full = "\n\n".join(p for p in (lead, original, f"Drafted text:\n{draft}" if draft else "") if p)
+        shown = str(own.get("context") or "").strip()
+        led = f"{lead}\n{shown}" if shown else lead
+        if len(led) <= _ASK_CONTEXT_CHARS:
+            kept["context"] = led
+        else:
+            # The card's own context wins the room: whole sentences, never a raw slice (#6099).
+            kept["context"] = fit_sentences(shown, _ASK_CONTEXT_CHARS, lambda _s: False) or fit(
+                shown, _ASK_CONTEXT_CHARS
+            )
+        full = "\n\n".join(p for p in (provenance, lead, original, f"Drafted text:\n{draft}" if draft else "") if p)
         return with_full_context(kept, full)
-    context = lead
     ask = {
         "question": f"Apply the drafted change of {title}?"[:300],
-        "context": context[:_ASK_CONTEXT_CHARS],
+        "context": fit(lead, _ASK_CONTEXT_CHARS),
         "options": [
             {"key": "done", "label": "Apply the drafted change"},
             {"key": "declined", "label": "Decline it"},
         ],
         "recommendation": "done",
     }
-    return with_full_context(ask, f"{context}\n\nDrafted text:\n{draft}" if draft else context)
+    full = "\n\n".join(p for p in (provenance, lead, f"Drafted text:\n{draft}" if draft else "") if p)
+    return with_full_context(ask, full)
+
+
+async def _refile_as_control_change(
+    db: Any,
+    key: str,
+    payload: dict[str, Any],
+    entry: Mapping[str, Any],
+    card: Any,
+    decision: Any,
+    said: str,
+    now: datetime,
+) -> Any | None:
+    """Re-file a folded ``no_response`` change carrying a prevention control as its production change (#6052).
+
+    The change is the decision ``record_ctem_case_detection_gap`` files for that control
+    (``ctem:production-change:control:...``, the same key, ask and payload): an open decision of the
+    same control is joined (its ``changes`` take this case and gap, one note), else it is created
+    for the folded card's person, never a ``needs_human`` gap card under the original key. ``None``
+    when the change carries no valid prevention control: the caller re-files the card as before.
+    """
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+    from app.services.builtin_tools.ctem_cases import (
+        control_change_decision,
+        merge_rule_changes,
+        normalize_prevention_change,
+        production_change_control_key,
+    )
+
+    if _lower(payload.get("root_cause") or entry.get("root_cause")) != "no_response":
+        return None
+    prevention, _why = normalize_prevention_change(payload.get("prevention_change"))
+    control_key = production_change_control_key(prevention) if prevention is not None else ""
+    if prevention is None or not control_key:
+        return None
+    case_id = str(payload.get("ctem_case_id") or payload.get("case_id") or "")
+    change: dict[str, Any] = {
+        "case_id": case_id,
+        "gap": str(payload.get("gap") or key),
+        "gap_item_key": key,
+        "asset_id": payload.get("asset_id"),
+        "technique": payload.get("technique") or entry.get("technique"),
+        "root_cause": "no_response",
+        "inject_id": payload.get("inject_id"),
+        "simulation_id": payload.get("simulation_id"),
+        "missing": [str(m) for m in payload.get("missing") or [] if m],
+    }
+    why = (
+        f"Re-filed (#5611, #6052): this endpoint prevention change was folded into decision {decision.id}, which "
+        f"{said}; that answer did not decide it, so it is asked again as its production change."
+    )
+    open_one = (
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(WorkItem.correlation_key == control_key, WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES))
+                .order_by(WorkItem.created_at.asc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if open_one is not None:
+        stored = dict(open_one.payload or {})
+        changes, _new = merge_rule_changes(stored.get("changes"), change)
+        open_one.payload = {**stored, "changes": changes}
+        prepend_note(open_one, f"{why} Joined: case {case_id}, gap {change['gap']}.", now)
+        open_one.last_activity_at = now
+        return open_one
+    remediation = str((card.description if card is not None else "") or entry.get("text") or "")
+    title, description, control_payload, ask = control_change_decision(
+        prevention, change, entry.get("case_title") or None, remediation
+    )
+    control_payload[REFILED_FROM_KEY] = str(decision.id)
+    source = card if card is not None else decision
+    new = WorkItem(
+        id=uuid.uuid4(),
+        user_id=source.user_id,
+        is_company_managed=bool(getattr(source, "is_company_managed", False)),
+        workspace_id=getattr(source, "workspace_id", None),
+        owner_agent_id=source.owner_agent_id,
+        created_by_agent_id=getattr(card, "created_by_agent_id", None) if card is not None else None,
+        title=title[:500],
+        description=f"{note_line(why, now)}\n\n{description}".strip(),
+        payload=control_payload,
+        status="blocked",
+        priority=(card.priority if card is not None else None) or decision.priority or "high",
+        correlation_key=control_key,
+        needs_human=True,
+        waits_for_user_id=(card.waits_for_user_id if card is not None else None) or person_of(decision),
+        waits_for_group_ids=getattr(card, "waits_for_group_ids", None) if card is not None else None,
+        ask=ask,
+        blocked_reason=f"Re-filed from decision {decision.id}: the production change of its control (#6052)"[:2000],
+        source="agent",
+        last_activity_at=now,
+    )
+    db.add(new)
+    return new
 
 
 async def _folded_card(db: Any, key: str, decision_id: object) -> Any:
@@ -1284,6 +1412,11 @@ async def refile_folded_changes(db: Any, decision: Any, *, now: datetime) -> lis
             if name in entry:
                 payload[name] = entry[name]
         payload[REFILED_FROM_KEY] = str(decision.id)
+        control = await _refile_as_control_change(db, key, payload, entry, card, decision, said, now)
+        if control is not None:
+            # #6052: an endpoint prevention control comes back as its production change decision, never a card.
+            refiled.append(control)
+            continue
         note = note_line(
             f"Re-filed (#5611): this drafted change was folded into decision {decision.id}, which {said}; "
             "that answer did not decide it, so it is asked again. Folded is never handled.",

@@ -514,7 +514,6 @@ async def _dispatch_poll_page(
         await _restore_cursor(redis, cursor_key, cursor_after)
         cursor_pending = False
 
-
     filter_config = trigger_filter(getattr(wf, "trigger_config", None))
     mailbox: set[str] | None = None
     filtered = 0
@@ -535,12 +534,8 @@ async def _dispatch_poll_page(
             if filter_config:
                 if mailbox is None and needs_mailbox(filter_config):
                     with egress_route(route):
-                        mailbox = await mailbox_addresses(
-                            redis, http, provider, access_token, str(integration_id)
-                        )
-                reason = event_filter_reason(
-                    event_type, event_payload, filter_config, mailbox=mailbox or ()
-                )
+                        mailbox = await mailbox_addresses(redis, http, provider, access_token, str(integration_id))
+                reason = event_filter_reason(event_type, event_payload, filter_config, mailbox=mailbox or ())
                 if reason is not None:
                     filtered += 1
                     label = reason_label(reason)
@@ -771,9 +766,7 @@ async def poll_integration_events(db: AsyncSession) -> int:
                 # said so. No acting user (an owner-less
                 # company-managed assignment): the gate above alone.
                 acting_user_id = assignment_acting_user_id(wf, agent)
-                if acting_user_id is not None and not await visibility.sees(
-                    db, acting_user_id, integration.id
-                ):
+                if acting_user_id is not None and not await visibility.sees(db, acting_user_id, integration.id):
                     log_unseen_trigger_integration(
                         "assignment",
                         wf.id,
@@ -1543,12 +1536,7 @@ async def _poll_microsoft_emails(
         order, top = "desc", _MICROSOFT_MAIL_PAGE
     listing = _mail_listing(wf)
     base, select = listing
-    url = (
-        f"{base}"
-        f"?$top={top}"
-        f"&$orderby=receivedDateTime {order}"
-        f"&$select={select}"
-    )
+    url = f"{base}?$top={top}&$orderby=receivedDateTime {order}&$select={select}"
     if last_seen_dt:
         url += f"&$filter=receivedDateTime gt {last_seen_dt}"
 
@@ -1912,7 +1900,9 @@ async def _poll_microsoft_teams_replies(
     return events
 
 
-def teams_chat_payload(msg: dict, *, chat_id: str, chat_topic: str = "", chat_type: str = "", signals: bool = False) -> dict:
+def teams_chat_payload(
+    msg: dict, *, chat_id: str, chat_topic: str = "", chat_type: str = "", signals: bool = False
+) -> dict:
     """The trigger payload of a Teams chat message (1:1 or group), polled or notified."""
     name, user_id = _graph_author(msg)
     payload = {
@@ -2156,7 +2146,9 @@ def flag_change_payload(msg: dict, previous: str | None, *, signals: bool = Fals
             "flag_status": status,
             "previous_flag_status": previous or "",
             "flag_due_at": ((msg.get("flag") or {}).get("dueDateTime") or {}).get("dateTime", ""),
-            "message_id": f"{msg.get('id', '')}:{status}:{msg.get('lastModifiedDateTime', '')}" if msg.get("id") else "",
+            "message_id": f"{msg.get('id', '')}:{status}:{msg.get('lastModifiedDateTime', '')}"
+            if msg.get("id")
+            else "",
         }
     )
     return payload
@@ -2646,9 +2638,7 @@ async def _poll_slack_messages(
                     "event": "new_slack_message",
                     "provider": "slack",
                     # One turn per conversation, as the events endpoint stamps it.
-                    CONVERSATION_KEY_FIELD: slack_conversation_key(
-                        channel_id, msg.get("ts", ""), msg.get("thread_ts")
-                    ),
+                    CONVERSATION_KEY_FIELD: slack_conversation_key(channel_id, msg.get("ts", ""), msg.get("thread_ts")),
                 }
             )
 
@@ -2754,9 +2744,7 @@ async def _poll_google_emails(
         message_ids = [m["id"] for m in data.get("messages", [])]
         if not message_ids:
             if not last_seen_ts:
-                await redis.set(
-                    cursor_key, str(int(datetime.now(UTC).timestamp())), ex=_CURSOR_TTL_SECONDS
-                )
+                await redis.set(cursor_key, str(int(datetime.now(UTC).timestamp())), ex=_CURSOR_TTL_SECONDS)
             return []
 
         page_ids = message_ids[:_GMAIL_PAGE]
@@ -2798,9 +2786,7 @@ async def _poll_google_emails(
                 )
                 continue
             msg = resp.json()
-            headers = {
-                h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])
-            }
+            headers = {h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])}
             event = {
                 "from": headers.get("From", ""),
                 "to": _header_addresses(headers.get("To", "")),

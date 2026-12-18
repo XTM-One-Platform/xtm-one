@@ -114,7 +114,9 @@ def stand_at(perspective: str, eased: str, t: float, length: float) -> tuple[flo
     return x0 + (x1 - x0) * e, y0 + (y1 - y0) * e, float(stand["scale"])
 
 
-def project(point: tuple[float, float], pose: tuple[float, float, float], frame: tuple[float, float]) -> tuple[float, float]:
+def project(
+    point: tuple[float, float], pose: tuple[float, float, float], frame: tuple[float, float]
+) -> tuple[float, float]:
     """*point* of the frame where the compositor draws *pose* (``scale(s) rotateX(x) rotateY(y)`` about the frame's
     middle, under the layer's perspective of :data:`PERSPECTIVE` times its longer side)."""
     width, height = frame
@@ -140,7 +142,9 @@ def framing(rect: Rect, viewport: tuple[float, float], safe: dict) -> tuple[floa
     return scale, width / 2 - cx * scale, top + room / 2 - cy * scale
 
 
-def drifted(view: tuple[float, float, float], viewport: tuple[float, float], safe: dict, zoom: float) -> tuple[float, float, float]:
+def drifted(
+    view: tuple[float, float, float], viewport: tuple[float, float], safe: dict, zoom: float
+) -> tuple[float, float, float]:
     """*view* zoomed *zoom* times about the middle of the room (``figure-build.ts``: ``drifted``)."""
     if zoom == 1:
         return view
@@ -164,7 +168,11 @@ def drawn_box(
     whole, drifted *zoom* times, stood at *pose*."""
     scale, tx, ty = drifted(framing(rect, viewport, safe), viewport, safe, zoom)
     shown = part or rect
-    corners = [(tx + x * scale, ty + y * scale) for x in (shown[0], shown[0] + shown[2]) for y in (shown[1], shown[1] + shown[3])]
+    corners = [
+        (tx + x * scale, ty + y * scale)
+        for x in (shown[0], shown[0] + shown[2])
+        for y in (shown[1], shown[1] + shown[3])
+    ]
     if pose is not None:
         corners = [project(corner, pose, viewport) for corner in corners]
     xs, ys = [c[0] for c in corners], [c[1] for c in corners]
@@ -206,7 +214,9 @@ def camera_follows(camera: str, steps: Sequence[Rect], length: float, hold: floa
     return length - hold - CAMERA_MOVE >= CAMERA_MOVE
 
 
-def drift_start(times: Sequence[float], settles: Sequence[float], length: float, *, follows: bool, hold: float) -> float:
+def drift_start(
+    times: Sequence[float], settles: Sequence[float], length: float, *, follows: bool, hold: float
+) -> float:
     """When the figure starts drifting (``figure-build.ts``: ``driftFrom``): once the camera is back on the whole
     figure after following its steps (*hold* seconds before the end), else once every step has settled."""
     if follows:
@@ -359,7 +369,15 @@ def fit(
     _x0, top, _x1, bottom = drawn_box(rect, viewport, safe, 1.0, None)
     within = (float(safe.get("top") or 0.0) / height, 1.0 - float(safe.get("bottom") or 0.0) / height)
     return FigureFit(
-        drift, asked, margin, side, at, perspective=perspective, still=still, spans=(top / height, bottom / height), within=within
+        drift,
+        asked,
+        margin,
+        side,
+        at,
+        perspective=perspective,
+        still=still,
+        spans=(top / height, bottom / height),
+        within=within,
     )
 
 

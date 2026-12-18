@@ -104,11 +104,7 @@ _NOT_FOUND_STATUSES: frozenset[str] = frozenset(
 def _is_valid_hash(value: str) -> bool:
     """True if *value* is a well-formed MD5, SHA1 or SHA256 hex hash."""
     value = (value or "").strip()
-    return bool(
-        _MD5_RE.fullmatch(value)
-        or _SHA1_RE.fullmatch(value)
-        or _SHA256_RE.fullmatch(value)
-    )
+    return bool(_MD5_RE.fullmatch(value) or _SHA1_RE.fullmatch(value) or _SHA256_RE.fullmatch(value))
 
 
 def _is_valid_sha256(value: str) -> bool:
@@ -148,9 +144,7 @@ def _as_list(value: Any) -> list:
     return value if isinstance(value, list) else []
 
 
-def _more_results_hint(
-    total: int, shown: int, limit: int, *, narrow_hint: str = "narrow the search"
-) -> str:
+def _more_results_hint(total: int, shown: int, limit: int, *, narrow_hint: str = "narrow the search") -> str:
     """Truncation hint that only suggests raising ``limit`` when it can help.
 
     Output is always capped at :data:`_DISPLAY_MAX` rows to keep agent
@@ -163,15 +157,10 @@ def _more_results_hint(
         return ""
     if limit < _DISPLAY_MAX:
         return f"\n[{total - shown} more results - raise limit to see more]"
-    return (
-        f"\n[{total - shown} more results - output is capped at "
-        f"{_DISPLAY_MAX} rows; {narrow_hint} to see the rest]"
-    )
+    return f"\n[{total - shown} more results - output is capped at {_DISPLAY_MAX} rows; {narrow_hint} to see the rest]"
 
 
-def _parse_json_body(
-    resp: httpx.Response, service: str, action: str
-) -> tuple[Any, str | None]:
+def _parse_json_body(resp: httpx.Response, service: str, action: str) -> tuple[Any, str | None]:
     """Parse a JSON response body -> ``(payload, None)`` or ``(None, error)``.
 
     ``safe_request`` only validates the HTTP status - an HTML error page or
@@ -188,9 +177,7 @@ def _parse_json_body(
         )
 
 
-def _body_status_error(
-    payload: Any, service: str, action: str, *, empty_msg: str
-) -> tuple[dict, str | None]:
+def _body_status_error(payload: Any, service: str, action: str, *, empty_msg: str) -> tuple[dict, str | None]:
     """Check the abuse.ch in-body ``query_status`` envelope.
 
     All three APIs answer HTTP 200 with ``{"query_status": "..."}`` - only
@@ -217,8 +204,7 @@ def _body_status_error(
             "support via the Spamhaus Technology contact form."
         )
     return payload, (
-        f"Error: {_PROVIDER} {service} rejected the request to {action} "
-        f"(query_status: {status or 'unknown'})."
+        f"Error: {_PROVIDER} {service} rejected the request to {action} (query_status: {status or 'unknown'})."
     )
 
 
@@ -419,9 +405,7 @@ def build_tools(
             )
         return None
 
-    async def _mb_query(
-        action: str, data: dict[str, Any], *, empty_msg: str
-    ) -> tuple[dict, str | None]:
+    async def _mb_query(action: str, data: dict[str, Any], *, empty_msg: str) -> tuple[dict, str | None]:
         """POST form data to the MalwareBazaar API -> (payload, err)."""
         async with _client() as client:
             resp, err = await safe_request(
@@ -438,13 +422,9 @@ def build_tools(
             payload, parse_err = _parse_json_body(resp, "MalwareBazaar", action)
             if parse_err:
                 return {}, parse_err
-            return _body_status_error(
-                payload, "MalwareBazaar", action, empty_msg=empty_msg
-            )
+            return _body_status_error(payload, "MalwareBazaar", action, empty_msg=empty_msg)
 
-    async def _urlhaus_post(
-        path: str, action: str, data: dict[str, Any], *, empty_msg: str
-    ) -> tuple[dict, str | None]:
+    async def _urlhaus_post(path: str, action: str, data: dict[str, Any], *, empty_msg: str) -> tuple[dict, str | None]:
         """POST form data to a URLhaus endpoint -> (payload, err)."""
         async with _client() as client:
             resp, err = await safe_request(
@@ -461,13 +441,9 @@ def build_tools(
             payload, parse_err = _parse_json_body(resp, "URLhaus", action)
             if parse_err:
                 return {}, parse_err
-            return _body_status_error(
-                payload, "URLhaus", action, empty_msg=empty_msg
-            )
+            return _body_status_error(payload, "URLhaus", action, empty_msg=empty_msg)
 
-    async def _tf_query(
-        action: str, body: dict[str, Any], *, empty_msg: str
-    ) -> tuple[dict, str | None]:
+    async def _tf_query(action: str, body: dict[str, Any], *, empty_msg: str) -> tuple[dict, str | None]:
         """POST a JSON query to the ThreatFox API -> (payload, err)."""
         async with _client() as client:
             resp, err = await safe_request(
@@ -484,9 +460,7 @@ def build_tools(
             payload, parse_err = _parse_json_body(resp, "ThreatFox", action)
             if parse_err:
                 return {}, parse_err
-            return _body_status_error(
-                payload, "ThreatFox", action, empty_msg=empty_msg
-            )
+            return _body_status_error(payload, "ThreatFox", action, empty_msg=empty_msg)
 
     # ══════════════════════════════════════════════════════════════════════
     # 1. MALWAREBAZAAR (malware sample intelligence)
@@ -500,10 +474,7 @@ def build_tools(
         if not hash:
             return "Error: hash is required (a SHA256, SHA1 or MD5 hash)."
         if not _is_valid_hash(hash):
-            return (
-                f"Error: '{_trunc(hash, 80)}' is not a valid SHA256, SHA1 or "
-                "MD5 hash."
-            )
+            return f"Error: '{_trunc(hash, 80)}' is not a valid SHA256, SHA1 or MD5 hash."
         payload, err = await _mb_query(
             f"look up hash {hash}",
             {"query": "get_info", "hash": hash},
@@ -559,19 +530,12 @@ def build_tools(
             )
         yara_rules = s.get("yara_rules") or []
         if isinstance(yara_rules, list) and yara_rules:
-            names = [
-                str((r or {}).get("rule_name") or "?")
-                for r in yara_rules[:8]
-                if isinstance(r, dict)
-            ]
+            names = [str((r or {}).get("rule_name") or "?") for r in yara_rules[:8] if isinstance(r, dict)]
             more = f" (+{len(yara_rules) - 8} more)" if len(yara_rules) > 8 else ""
             lines.append(f"YARA rules: {', '.join(names)}{more}")
         vendor_intel = s.get("vendor_intel") or {}
         if isinstance(vendor_intel, dict) and vendor_intel:
-            lines.append(
-                f"Vendor sandbox intel available from: "
-                f"{', '.join(sorted(vendor_intel.keys())[:10])}"
-            )
+            lines.append(f"Vendor sandbox intel available from: {', '.join(sorted(vendor_intel.keys())[:10])}")
         intelligence = s.get("intelligence") or {}
         if isinstance(intelligence, dict):
             clamav = intelligence.get("clamav")
@@ -579,9 +543,7 @@ def build_tools(
                 if isinstance(clamav, list):
                     clamav = ", ".join(str(c) for c in clamav[:5])
                 lines.append(f"ClamAV: {_trunc(clamav, 200)}")
-        lines.append(
-            f"Reference: https://bazaar.abuse.ch/sample/{s.get('sha256_hash', hash)}/"
-        )
+        lines.append(f"Reference: https://bazaar.abuse.ch/sample/{s.get('sha256_hash', hash)}/")
         return "\n".join(lines)
 
     async def list_abusech_recent_malware(time_window: bool = True) -> str:
@@ -599,18 +561,22 @@ def build_tools(
             return err
         entries = _as_list(payload.get("data"))
         shown = entries[:_DISPLAY_MAX]
-        return format_entity_list(
-            shown,
-            _format_sample_line,
-            noun="recent malware sample",
-            total=len(entries),
-            empty_msg=f"No malware samples in the {window}.",
-        ) + _more_results_hint(
-            len(entries),
-            len(shown),
-            _DISPLAY_MAX,
-            narrow_hint="use search_abusech_malware to target a tag or family",
-        ) + f"\n[Window: {window}]"
+        return (
+            format_entity_list(
+                shown,
+                _format_sample_line,
+                noun="recent malware sample",
+                total=len(entries),
+                empty_msg=f"No malware samples in the {window}.",
+            )
+            + _more_results_hint(
+                len(entries),
+                len(shown),
+                _DISPLAY_MAX,
+                narrow_hint="use search_abusech_malware to target a tag or family",
+            )
+            + f"\n[Window: {window}]"
+        )
 
     async def search_abusech_malware(
         search_by: str,
@@ -638,8 +604,7 @@ def build_tools(
         payload, err = await _mb_query(
             f"search samples by {search_by} '{_trunc(value, 60)}'",
             data,
-            empty_msg=f"No MalwareBazaar samples found for {search_by} "
-            f"'{_trunc(value, 60)}'.",
+            empty_msg=f"No MalwareBazaar samples found for {search_by} '{_trunc(value, 60)}'.",
         )
         if err:
             return err
@@ -650,8 +615,7 @@ def build_tools(
             _format_sample_line,
             noun="malware sample",
             total=len(entries),
-            empty_msg=f"No MalwareBazaar samples found for {search_by} "
-            f"'{_trunc(value, 60)}'.",
+            empty_msg=f"No MalwareBazaar samples found for {search_by} '{_trunc(value, 60)}'.",
         )
         return out + _more_results_hint(len(entries), len(shown), limit)
 
@@ -664,8 +628,7 @@ def build_tools(
             return "Error: sha256_hash is required (the sample's SHA256 hash)."
         if not _is_valid_sha256(sha256_hash):
             return (
-                f"Error: '{_trunc(sha256_hash, 80)}' is not a valid SHA256 "
-                "hash (comments require the sample's SHA256)."
+                f"Error: '{_trunc(sha256_hash, 80)}' is not a valid SHA256 hash (comments require the sample's SHA256)."
             )
         comment = (comment or "").strip()
         if not comment:
@@ -678,10 +641,7 @@ def build_tools(
         if err:
             return err
         # add_comment answers query_status "success" (covered by _OK_STATUSES).
-        return (
-            f"Comment published on MalwareBazaar sample {sha256_hash}: "
-            f"{_trunc(comment, 160)}"
-        )
+        return f"Comment published on MalwareBazaar sample {sha256_hash}: {_trunc(comment, 160)}"
 
     # ══════════════════════════════════════════════════════════════════════
     # 2. URLHAUS (malicious URL intelligence)
@@ -739,16 +699,12 @@ def build_tools(
             return err
         host = (host or "").strip()
         if not host:
-            return (
-                "Error: host is required (an IPv4 address, hostname or "
-                "domain name)."
-            )
+            return "Error: host is required (an IPv4 address, hostname or domain name)."
         payload, err = await _urlhaus_post(
             "/host/",
             f"look up host {_trunc(host, 60)}",
             {"host": host},
-            empty_msg=f"Host {host} is not known to URLhaus - no malware URLs "
-            "on record.",
+            empty_msg=f"Host {host} is not known to URLhaus - no malware URLs on record.",
         )
         if err:
             return err
@@ -833,9 +789,7 @@ def build_tools(
             )
             if err:
                 return err
-            parsed, parse_err = _parse_json_body(
-                resp, "URLhaus", "list recent malicious URLs"
-            )
+            parsed, parse_err = _parse_json_body(resp, "URLhaus", "list recent malicious URLs")
             if parse_err:
                 return parse_err
             payload, body_err = _body_status_error(
@@ -877,9 +831,7 @@ def build_tools(
             )
             if err:
                 return err
-            parsed, parse_err = _parse_json_body(
-                resp, "URLhaus", "list recent payloads"
-            )
+            parsed, parse_err = _parse_json_body(resp, "URLhaus", "list recent payloads")
             if parse_err:
                 return parse_err
             payload, body_err = _body_status_error(
@@ -919,8 +871,7 @@ def build_tools(
             f"/{search_by}/",
             f"search URLs by {search_by} '{_trunc(value, 60)}'",
             {search_by: value},
-            empty_msg=f"No URLhaus URLs found for {search_by} "
-            f"'{_trunc(value, 60)}'.",
+            empty_msg=f"No URLhaus URLs found for {search_by} '{_trunc(value, 60)}'.",
         )
         if err:
             return err
@@ -943,9 +894,7 @@ def build_tools(
         )
         # This endpoint has no limit parameter - the display cap is the
         # only truncation, so the hint always points at narrowing.
-        return "\n".join(header) + "\n" + body + _more_results_hint(
-            len(urls), len(shown), _DISPLAY_MAX
-        )
+        return "\n".join(header) + "\n" + body + _more_results_hint(len(urls), len(shown), _DISPLAY_MAX)
 
     # ══════════════════════════════════════════════════════════════════════
     # 3. THREATFOX (IOC exchange)
@@ -1004,8 +953,7 @@ def build_tools(
             _format_ioc_line,
             noun="IOC",
             total=len(entries),
-            empty_msg=f"No ThreatFox IOCs found for {search_by} "
-            f"'{_trunc(value, 60)}'.",
+            empty_msg=f"No ThreatFox IOCs found for {search_by} '{_trunc(value, 60)}'.",
         )
         out += _more_results_hint(len(entries), len(shown), limit)
         out += "\n[Use get_abusech_ioc with an IOC id for full detail incl. malware samples]"
@@ -1054,10 +1002,7 @@ def build_tools(
         if samples:
             lines.append(f"\nAssociated malware samples ({min(len(samples), 10)} of {len(samples)}):")
             for s in samples[:10]:
-                lines.append(
-                    f"  {s.get('sha256_hash', '?')} "
-                    f"[{str(s.get('time_stamp', ''))[:16] or '?'}]"
-                )
+                lines.append(f"  {s.get('sha256_hash', '?')} [{str(s.get('time_stamp', ''))[:16] or '?'}]")
         return "\n".join(lines)
 
     async def list_abusech_recent_iocs(days: int = 1, limit: int = 50) -> str:
@@ -1085,13 +1030,9 @@ def build_tools(
             total=len(entries),
             empty_msg=f"No IOCs were added to ThreatFox in the last {days} day(s).",
         )
-        return out + _more_results_hint(
-            len(entries), len(shown), limit, narrow_hint="narrow days"
-        )
+        return out + _more_results_hint(len(entries), len(shown), limit, narrow_hint="narrow days")
 
-    async def resolve_abusech_malware_label(
-        malware: str, platform: str = ""
-    ) -> str:
+    async def resolve_abusech_malware_label(malware: str, platform: str = "") -> str:
         """Resolve a free-form malware name to its canonical Malpedia label."""
         if err := _credentials_error():
             return err
@@ -1118,31 +1059,26 @@ def build_tools(
 
         def _fmt(m: dict) -> str:
             alias = f" | aliases: {_trunc(m.get('malware_alias'), 100)}" if m.get("malware_alias") else ""
-            return (
-                f"  {m.get('malware', '?')} "
-                f"({m.get('malware_printable') or '?'}){alias}"
+            return f"  {m.get('malware', '?')} ({m.get('malware_printable') or '?'}){alias}"
+
+        return (
+            format_entity_list(
+                entries[:20],
+                _fmt,
+                noun="matching malware label",
+                empty_msg=f"No Malpedia label matches '{malware}'.",
             )
+            + "\n[Use the first column (e.g. win.ave_maria) as the 'malware' value when submitting IOCs]"
+        )
 
-        return format_entity_list(
-            entries[:20],
-            _fmt,
-            noun="matching malware label",
-            empty_msg=f"No Malpedia label matches '{malware}'.",
-        ) + "\n[Use the first column (e.g. win.ave_maria) as the 'malware' value when submitting IOCs]"
-
-    async def list_abusech_threatfox_reference(
-        reference: str, filter: str = "", limit: int = 50
-    ) -> str:
+    async def list_abusech_threatfox_reference(reference: str, filter: str = "", limit: int = 50) -> str:
         """Browse ThreatFox reference data (threat types, malware list, tags)."""
         if err := _credentials_error():
             return err
         reference = (reference or "").strip().lower()
         query = _TF_REFERENCE_QUERIES.get(reference)
         if query is None:
-            return (
-                "Error: reference must be one of "
-                f"{', '.join(sorted(_TF_REFERENCE_QUERIES))}."
-            )
+            return f"Error: reference must be one of {', '.join(sorted(_TF_REFERENCE_QUERIES))}."
         limit = _clamp(limit, 1, 500, 50)
         filter_term = (filter or "").strip().lower()
         payload, err = await _tf_query(
@@ -1211,12 +1147,7 @@ def build_tools(
         """Share (submit) vetted IOCs to ThreatFox (public write)."""
         if err := _credentials_error():
             return err
-        ioc_list = [
-            item.strip()
-            for line in str(iocs or "").splitlines()
-            for item in line.split(",")
-            if item.strip()
-        ]
+        ioc_list = [item.strip() for line in str(iocs or "").splitlines() for item in line.split(",") if item.strip()]
         if not ioc_list:
             return (
                 "Error: iocs is required - one or more IOC values, "
@@ -1309,9 +1240,7 @@ def build_tools(
     executor.register("get_abusech_ioc", get_abusech_ioc)
     executor.register("list_abusech_recent_iocs", list_abusech_recent_iocs)
     executor.register("resolve_abusech_malware_label", resolve_abusech_malware_label)
-    executor.register(
-        "list_abusech_threatfox_reference", list_abusech_threatfox_reference
-    )
+    executor.register("list_abusech_threatfox_reference", list_abusech_threatfox_reference)
     executor.register("submit_abusech_ioc", submit_abusech_ioc)
 
     return [
@@ -1392,8 +1321,7 @@ def build_tools(
                     "value": {
                         "type": "string",
                         "description": (
-                            "The value for the selector (e.g. tag 'TrickBot', "
-                            "signature 'AgentTesla', file_type 'elf')."
+                            "The value for the selector (e.g. tag 'TrickBot', signature 'AgentTesla', file_type 'elf')."
                         ),
                     },
                     "limit": {
@@ -1499,10 +1427,7 @@ def build_tools(
                     "limit": {
                         "type": "integer",
                         "default": 25,
-                        "description": (
-                            "Max results to fetch (1-1000). Displayed output "
-                            "is capped at 100 rows."
-                        ),
+                        "description": ("Max results to fetch (1-1000). Displayed output is capped at 100 rows."),
                     },
                 },
                 "required": [],
@@ -1525,10 +1450,7 @@ def build_tools(
                     "limit": {
                         "type": "integer",
                         "default": 25,
-                        "description": (
-                            "Max results to fetch (1-1000). Displayed output "
-                            "is capped at 100 rows."
-                        ),
+                        "description": ("Max results to fetch (1-1000). Displayed output is capped at 100 rows."),
                     },
                 },
                 "required": [],
@@ -1588,8 +1510,7 @@ def build_tools(
                     "value": {
                         "type": "string",
                         "description": (
-                            "The search value (IOC value/fragment, MD5/SHA256 "
-                            "hash, tag, or malware family name)."
+                            "The search value (IOC value/fragment, MD5/SHA256 hash, tag, or malware family name)."
                         ),
                     },
                     "exact_match": {
@@ -1776,8 +1697,7 @@ def build_tools(
                     "iocs": {
                         "type": "string",
                         "description": (
-                            "IOC value(s) to submit, comma- or newline-"
-                            "separated (e.g. '198.51.100.7:443')."
+                            "IOC value(s) to submit, comma- or newline-separated (e.g. '198.51.100.7:443')."
                         ),
                     },
                     "threat_type": {

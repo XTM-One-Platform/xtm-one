@@ -65,7 +65,12 @@ def _linked_deck() -> dict:
                         {"type": "list", "items": ["[Gateway (Big Move)](#/gateway) - on track", "[Agents](#/agents)"]},
                     ],
                 },
-                {"layout": "content", "id": "gateway", "title": "Gateway", "blocks": [{"type": "text", "content": "x"}]},
+                {
+                    "layout": "content",
+                    "id": "gateway",
+                    "title": "Gateway",
+                    "blocks": [{"type": "text", "content": "x"}],
+                },
                 {
                     "layout": "content",
                     "id": "agents",
@@ -154,7 +159,15 @@ def test_literal_markdown_links_names_what_the_slide_shows_raw():
         ("**see [x](#/abc)**", "the **bold** span contains another marker"),
         ("[[accent:[x](#/abc)]]", "unbalanced inline marker"),
     ],
-    ids=["no-label", "space-in-ref", "ref-too-long", "markup-in-label", "markup-in-web-label", "link-in-bold", "link-in-span"],
+    ids=[
+        "no-label",
+        "space-in-ref",
+        "ref-too-long",
+        "markup-in-label",
+        "markup-in-web-label",
+        "link-in-bold",
+        "link-in-span",
+    ],
 )
 def test_a_malformed_slide_link_is_refused_with_the_shape_to_write(value, words):
     with pytest.raises(InlineMarkupError) as excinfo:
@@ -200,7 +213,9 @@ def test_slide_link_targets_reads_like_the_renderer():
 
 def test_a_markdown_link_the_slide_shows_raw_is_named_with_its_slide():
     spec = _linked_deck()
-    spec["slides"][2]["blocks"][0]["content"] = "See [the RFC](http://example.org/rfc) and [#321](https://github.com/x/y/issues/321)."
+    spec["slides"][2]["blocks"][0]["content"] = (
+        "See [the RFC](http://example.org/rfc) and [#321](https://github.com/x/y/issues/321)."
+    )
     lines = slide_links_line(spec).splitlines()
     assert lines == [
         "Slide links: 3 links, every one lands on a slide of this deck.",
@@ -222,7 +237,9 @@ def test_a_link_to_no_slide_is_named_with_its_slide_and_how_to_fix_it():
     spec = _linked_deck()
     spec["slides"][3]["blocks"][0]["content"] = "Back to [Q4](#/4) and [Q3](#/q3)."
     line = slide_links_line(spec)
-    assert line.startswith("Slide links: 4 links, 2 pointing at no slide of this deck (slide 4 -> #/4, slide 4 -> #/q3)")
+    assert line.startswith(
+        "Slide links: 4 links, 2 pointing at no slide of this deck (slide 4 -> #/4, slide 4 -> #/q3)"
+    )
     assert "never by its number" in line
 
 
@@ -305,9 +322,10 @@ def test_both_pptx_variants_lay_a_hyperlink_over_each_web_link():
         ]
 
 
-
 def test_the_picture_pptx_lays_a_jump_target_over_each_link():
-    prs = PptxPresentation(io.BytesIO(pptx_writer.build_image_pptx([_PNG] * 3, aspect_ratio="16:9", slide_links=_BOXES)))
+    prs = PptxPresentation(
+        io.BytesIO(pptx_writer.build_image_pptx([_PNG] * 3, aspect_ratio="16:9", slide_links=_BOXES))
+    )
     # A link to its own slide, past the deck, zero-sized or with no integer target writes nothing.
     assert _hotspots(prs) == [(0, "Link to slide 3", 2), (2, "Link to slide 1", 0)]
     shape = next(s for s in prs.slides[0].shapes if s.name == "Link to slide 3")
@@ -340,7 +358,7 @@ def test_the_exporter_measures_the_anchors_the_renderer_draws():
     the export page's anchors read it."""
     renderer = (PRESENTATION_DIR / "inline-markup.tsx").read_text(encoding="utf-8")
     assert "data-slide-link-index={index}" in renderer
-    assert 'a[data-slide-link-index], a[data-link-href]' in SLIDE_LINK_BOXES_JS
+    assert "a[data-slide-link-index], a[data-link-href]" in SLIDE_LINK_BOXES_JS
     assert "data-link-href={target}" in renderer
     assert 'rel="noopener noreferrer"' in renderer
     assert ".deck-static-slide" in SLIDE_LINK_BOXES_JS
@@ -360,7 +378,10 @@ def test_render_deck_measures_the_links_for_both_pptx_variants():
 
     # render_deck retries the single attempt, which is where the page is measured.
     source = inspect.getsource(presentation_export._render_deck_once)
-    assert "if want_slide_images or want_primitives:\n            result.slide_links = await page.evaluate(SLIDE_LINK_BOXES_JS)" in source
+    assert (
+        "if want_slide_images or want_primitives:\n            result.slide_links = await page.evaluate(SLIDE_LINK_BOXES_JS)"
+        in source
+    )
     exporter = inspect.getsource(presentation_export.export_presentation)
     assert exporter.count("slide_links=rendered.slide_links") == 2
 

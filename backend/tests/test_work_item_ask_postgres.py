@@ -56,7 +56,9 @@ async def test_an_ask_reaches_the_owner_agent_once_and_is_noted() -> None:
                 sent = await wi_service.ask_work_item(
                     item_id, user_id=uid, action="solved", text="the  key rotated", asked_by="Person", writer=writer
                 )
-                with pytest.raises(wi_service.WorkItemAskRefusedError, match="already sent, waiting for Compliance desk"):
+                with pytest.raises(
+                    wi_service.WorkItemAskRefusedError, match="already sent, waiting for Compliance desk"
+                ):
                     await wi_service.ask_work_item(item_id, user_id=uid, action="recheck", writer=writer)
                 with pytest.raises(wi_service.WorkItemAskRefusedError, match="disabled"):
                     await wi_service.ask_work_item(stopped_id, user_id=uid, action="recheck", writer=writer)
@@ -64,9 +66,7 @@ async def test_an_ask_reaches_the_owner_agent_once_and_is_noted() -> None:
                     await wi_service.ask_work_item(finished_id, user_id=uid, action="do", writer=writer)
                 with pytest.raises(wi_service.WorkItemAskRefusedError, match="action must be"):
                     await wi_service.ask_work_item(item_id, user_id=uid, action="explain", writer=writer)
-                other = await wi_service.ask_work_item(
-                    item_id, user_id=str(stranger.id), action="do", writer=writer
-                )
+                other = await wi_service.ask_work_item(item_id, user_id=str(stranger.id), action="do", writer=writer)
 
     assert sent["agent"] == {"id": owner_id, "name": "Compliance desk"}
     assert sent["via"] == "run"

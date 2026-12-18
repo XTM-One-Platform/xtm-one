@@ -46,10 +46,7 @@ _SCHEMA = {
 
 def test_valid_arguments_return_none():
     assert validate_tool_arguments("t", {"title": "hello"}, _SCHEMA) is None
-    assert (
-        validate_tool_arguments("t", {"title": "hello", "count": 3}, _SCHEMA)
-        is None
-    )
+    assert validate_tool_arguments("t", {"title": "hello", "count": 3}, _SCHEMA) is None
 
 
 def test_missing_required_field_is_reported():
@@ -63,9 +60,7 @@ def test_missing_required_field_is_reported():
 
 
 def test_wrong_type_is_reported():
-    feedback = validate_tool_arguments(
-        "create_issue", {"title": "x", "count": "three"}, _SCHEMA
-    )
+    feedback = validate_tool_arguments("create_issue", {"title": "x", "count": "three"}, _SCHEMA)
     assert feedback is not None
     assert "count" in feedback
     assert "integer" in feedback
@@ -74,9 +69,7 @@ def test_wrong_type_is_reported():
 def test_raw_fallback_arguments_are_reported_as_malformed_json():
     """The ``{"raw": ...}`` marker emitted by ``parse_tool_arguments`` on
     malformed JSON must produce the structured feedback path."""
-    feedback = validate_tool_arguments(
-        "create_issue", {"raw": '{"title": "unterminated'}, _SCHEMA
-    )
+    feedback = validate_tool_arguments("create_issue", {"raw": '{"title": "unterminated'}, _SCHEMA)
     assert feedback is not None
     assert "not valid JSON" in feedback
     assert "Expected schema:" in feedback
@@ -128,9 +121,7 @@ def test_multiple_errors_with_mixed_path_types_sort_deterministically():
         },
         "required": ["title"],
     }
-    feedback = validate_tool_arguments(
-        "t", {"tags": ["ok", 7], "title": 5}, schema
-    )
+    feedback = validate_tool_arguments("t", {"tags": ["ok", 7], "title": 5}, schema)
     assert feedback is not None
     assert "tags.1" in feedback
     assert "title" in feedback
@@ -216,10 +207,7 @@ def test_the_collected_injection_path_reuses_its_reduced_schema(monkeypatch):
     }
 
     for _ in range(3):
-        assert (
-            al._validate_tool_arguments_excluding("t", {"items": "[1, 2]", "title": "x"}, schema, {"items"})
-            is None
-        )
+        assert al._validate_tool_arguments_excluding("t", {"items": "[1, 2]", "title": "x"}, schema, {"items"}) is None
     missing = al._validate_tool_arguments_excluding("t", {"items": "[1, 2]"}, schema, {"items"})
 
     assert len(checked) == 1
@@ -324,11 +312,7 @@ async def test_invalid_args_produce_feedback_and_skip_executor(_quiet_langfuse):
 
     assert response.content == "done"
     assert executed == [], "tool must NOT execute on invalid arguments"
-    feedback = [
-        m
-        for m in messages
-        if m.role == "tool" and m.tool_call_id == "c1"
-    ]
+    feedback = [m for m in messages if m.role == "tool" and m.tool_call_id == "c1"]
     assert len(feedback) == 1
     assert "Invalid arguments for tool create_issue" in feedback[0].content
     assert "title" in feedback[0].content
@@ -418,22 +402,15 @@ async def test_repeated_invalid_calls_trip_failure_nudge(_quiet_langfuse):
 
     assert response.content == "giving up"
     assert executed == []
-    feedback = [
-        m
-        for m in messages
-        if m.role == "tool" and "Invalid arguments" in (m.content or "")
-    ]
+    feedback = [m for m in messages if m.role == "tool" and "Invalid arguments" in (m.content or "")]
     assert len(feedback) == 2
     nudges = [
         m
         for m in messages
-        if m.role == "system"
-        and "repeated tool failure" in (m.content or "")
-        and "create_issue" in (m.content or "")
+        if m.role == "system" and "repeated tool failure" in (m.content or "") and "create_issue" in (m.content or "")
     ]
     assert len(nudges) == 1, (
-        "two consecutive validation failures must trip the "
-        "_MAX_TOOL_FAILURES repeated-failure nudge"
+        "two consecutive validation failures must trip the _MAX_TOOL_FAILURES repeated-failure nudge"
     )
 
 
@@ -801,9 +778,7 @@ async def test_bulk_injection_executes_when_other_args_valid(_quiet_langfuse):
     )
 
     assert response.content == "done"
-    assert executed == [
-        {"items": _json.dumps(collected, ensure_ascii=False), "name": "ok"}
-    ]
+    assert executed == [{"items": _json.dumps(collected, ensure_ascii=False), "name": "ok"}]
 
 
 @pytest.mark.asyncio

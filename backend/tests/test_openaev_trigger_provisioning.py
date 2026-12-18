@@ -82,7 +82,10 @@ def test_each_event_maps_to_its_openaev_trigger():
     assert body["notification_trigger_resource_type"] == "SIMULATION"
     assert body["notification_trigger_event_types"] == ["UPDATE"]
     assert body["notification_trigger_filters"]["filters"][0] == {
-        "key": "exercise_status", "operator": "eq", "mode": "or", "values": ["FINISHED"],
+        "key": "exercise_status",
+        "operator": "eq",
+        "mode": "or",
+        "values": ["FINISHED"],
     }
     inject = prov.trigger_body(SPEC, "atomic_test_finished", "n1")
     assert inject["notification_trigger_resource_type"] == "INJECT"
@@ -234,10 +237,19 @@ def test_the_receiver_normalises_a_default_openaev_body():
         "notification_name": "XTM One - F - P - simulation_finished",
         "notification_type": "live",
         "platform_url": "https://oaev.example/",
-        "content": [{"title": "t", "events": [{
-            "operation": "UPDATE", "message": "Simulation X updated",
-            "resource_type": "SIMULATION", "resource_id": "sim-1",
-        }]}],
+        "content": [
+            {
+                "title": "t",
+                "events": [
+                    {
+                        "operation": "UPDATE",
+                        "message": "Simulation X updated",
+                        "resource_type": "SIMULATION",
+                        "resource_id": "sim-1",
+                    }
+                ],
+            }
+        ],
     }
     assert webhooks._normalize_openaev_payload(payload) == "simulation_finished"
     meta = payload["_openaev_event"]

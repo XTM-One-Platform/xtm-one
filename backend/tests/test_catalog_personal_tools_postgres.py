@@ -76,17 +76,13 @@ async def test_the_migration_keeps_published_agents_including_their_tools():
         engine = sm.kw["bind"]
         # The state an existing install is in before the revision: no column.
         async with engine.begin() as conn:
-            await conn.execute(
-                text("ALTER TABLE agents DROP COLUMN catalog_include_personal_tools")
-            )
+            await conn.execute(text("ALTER TABLE agents DROP COLUMN catalog_include_personal_tools"))
         async with engine.begin() as conn:
             await conn.run_sync(_run_upgrade)
 
         async def _values():
             async with engine.connect() as conn:
-                rows = await conn.execute(
-                    text("SELECT id, catalog_include_personal_tools FROM agents")
-                )
+                rows = await conn.execute(text("SELECT id, catalog_include_personal_tools FROM agents"))
                 return {row[0]: row[1] for row in rows}
 
         assert await _values() == {published_id: True, private_id: False}
@@ -119,9 +115,7 @@ async def test_a_non_admin_publisher_decides_and_a_non_admin_reader_follows(monk
             owner, reader = _user("owner"), _user("reader")
             db.add_all([owner, reader])
             await db.flush()
-            tool = CustomTool(
-                user_id=owner.id, name="My scraper", description="d", js_function="return 1"
-            )
+            tool = CustomTool(user_id=owner.id, name="My scraper", description="d", js_function="return 1")
             db.add(tool)
             await db.flush()
             agent = Agent(

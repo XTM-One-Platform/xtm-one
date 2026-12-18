@@ -100,9 +100,7 @@ async def test_collect_generated_attachments_diffs_context():
     initial_ref = SimpleNamespace(file_id="initial-1")
     generated_ref = SimpleNamespace(file_id=generated_id)
 
-    file_context = SimpleNamespace(
-        list_files=lambda: [initial_ref, generated_ref]
-    )
+    file_context = SimpleNamespace(list_files=lambda: [initial_ref, generated_ref])
 
     class _DB:
         def __init__(self):
@@ -197,9 +195,7 @@ async def test_link_generated_attachments_noop_without_rows():
             raise AssertionError("execute() must not be called for empty rows")
 
     assert (
-        await platform_api._link_generated_attachments(
-            _DB(), [], conversation_id=uuid.uuid4(), message_id=uuid.uuid4()
-        )
+        await platform_api._link_generated_attachments(_DB(), [], conversation_id=uuid.uuid4(), message_id=uuid.uuid4())
         == []
     )
 
@@ -227,9 +223,7 @@ async def test_link_generated_attachments_binds_conversation_and_message():
             return _ScalarResult([won.id])
 
     db = _DB()
-    bound = await platform_api._link_generated_attachments(
-        db, [won, lost], conversation_id=conv_id, message_id=msg_id
-    )
+    bound = await platform_api._link_generated_attachments(db, [won, lost], conversation_id=conv_id, message_id=msg_id)
     assert bound == [won]
     assert db.savepoints == 1
     (stmt,) = db.statements
@@ -290,9 +284,7 @@ async def test_send_platform_chat_message_surfaces_attachments_non_streaming(mon
 
     store_calls = []
 
-    async def _fake_store_message(
-        _db, _conversation_id, role, content, channel, metadata_json=None
-    ):
+    async def _fake_store_message(_db, _conversation_id, role, content, channel, metadata_json=None):
         store_calls.append({"role": role, "metadata_json": metadata_json})
         return SimpleNamespace(id=uuid.uuid4())
 
@@ -302,35 +294,32 @@ async def test_send_platform_chat_message_surfaces_attachments_non_streaming(mon
     async def _fake_check_quota(_db, _user_id):
         return None
 
-    async def _fake_run_agent_chat(
-        _db, _user_id_str, _agent, _history, _content, conversation_id, **kwargs
-    ):
+    async def _fake_run_agent_chat(_db, _user_id_str, _agent, _history, _content, conversation_id, **kwargs):
         # Simulate the agent generating a file: register it in the context.
         ctx = kwargs.get("file_context")
         ctx.add(SimpleNamespace(file_id=generated_id))
         return (f"Here is your export [[FILE:{generated_id}]]", None)
 
-    monkeypatch.setattr(
-        platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent
-    )
+    monkeypatch.setattr(platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent)
     monkeypatch.setattr("app.channels.router.store_message", _fake_store_message)
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", _fake_get_history
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", _fake_get_history)
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _fake_check_quota)
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", _fake_run_agent_chat)
 
     async def _fake_collect(_db, _ctx, _initial, **_kwargs):
-        return ([generated], [
-            {
-                "filename": "iocs.csv",
-                "type": "csv",
-                "size": 1234,
-                "file_id": generated_id,
-                "content_type": "text/csv",
-                "file_tag": "download_file",
-            }
-        ])
+        return (
+            [generated],
+            [
+                {
+                    "filename": "iocs.csv",
+                    "type": "csv",
+                    "size": 1234,
+                    "file_id": generated_id,
+                    "content_type": "text/csv",
+                    "file_tag": "download_file",
+                }
+            ],
+        )
 
     linked = {}
 
@@ -371,9 +360,7 @@ async def test_send_platform_chat_message_surfaces_attachments_non_streaming(mon
     )
 
     response = await platform_api.send_platform_chat_message(
-        platform_api.PlatformChatRequest(
-            content="export the iocs", agent_slug="agent", stream=False
-        ),
+        platform_api.PlatformChatRequest(content="export the iocs", agent_slug="agent", stream=False),
         request=request,
         db=db,  # type: ignore[arg-type]
         user=user,  # type: ignore[arg-type]
@@ -409,9 +396,7 @@ def test_narrow_attachment_meta_rewrites_only_the_attachments():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bound_count", [1, 0])
-async def test_send_platform_chat_message_non_streaming_narrows_to_the_bound_rows(
-    monkeypatch, bound_count
-):
+async def test_send_platform_chat_message_non_streaming_narrows_to_the_bound_rows(monkeypatch, bound_count):
     """A file another message bound meanwhile is neither on the stored message
     nor in the response: both carry exactly what the bind reported."""
     from app.services.chat_messages import attachment_meta_from_file_attachment
@@ -519,9 +504,7 @@ async def test_send_platform_chat_message_seeds_full_conversation_file_context(
     async def _fake_resolve_platform_agent(_db, _agent_slug):
         return SimpleNamespace(id=uuid.uuid4())
 
-    async def _fake_store_message(
-        _db, _conversation_id, role, content, channel, metadata_json=None
-    ):
+    async def _fake_store_message(_db, _conversation_id, role, content, channel, metadata_json=None):
         return SimpleNamespace(id=uuid.uuid4())
 
     async def _fake_get_history(_db, _conversation_id):
@@ -530,26 +513,18 @@ async def test_send_platform_chat_message_seeds_full_conversation_file_context(
     async def _fake_check_quota(_db, _user_id):
         return None
 
-    async def _fake_run_agent_chat(
-        _db, _user_id_str, _agent, _history, _content, conversation_id, **kwargs
-    ):
+    async def _fake_run_agent_chat(_db, _user_id_str, _agent, _history, _content, conversation_id, **kwargs):
         captured["run_file_context"] = kwargs.get("file_context")
         return ("ok", None)
 
     async def _fake_collect(_db, _ctx, _initial, **_kwargs):
         return ([], [])
 
-    monkeypatch.setattr(
-        platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent
-    )
+    monkeypatch.setattr(platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent)
     monkeypatch.setattr("app.channels.router.store_message", _fake_store_message)
-    monkeypatch.setattr(
-        "app.channels.router.get_conversation_history", _fake_get_history
-    )
+    monkeypatch.setattr("app.channels.router.get_conversation_history", _fake_get_history)
     monkeypatch.setattr("app.services.quota.check_agentic_quota", _fake_check_quota)
-    monkeypatch.setattr(
-        "app.services.agent_chat.load_conversation_files", _fake_load_conversation_files
-    )
+    monkeypatch.setattr("app.services.agent_chat.load_conversation_files", _fake_load_conversation_files)
     monkeypatch.setattr("app.services.agent_chat.run_agent_chat", _fake_run_agent_chat)
     monkeypatch.setattr(platform_api, "_collect_generated_attachments", _fake_collect)
 
@@ -580,9 +555,7 @@ async def test_send_platform_chat_message_seeds_full_conversation_file_context(
     )
 
     await platform_api.send_platform_chat_message(
-        platform_api.PlatformChatRequest(
-            content="anything new about that file?", agent_slug="agent", stream=False
-        ),
+        platform_api.PlatformChatRequest(content="anything new about that file?", agent_slug="agent", stream=False),
         request=request,
         db=db,  # type: ignore[arg-type]
         user=user,  # type: ignore[arg-type]
@@ -594,9 +567,7 @@ async def test_send_platform_chat_message_seeds_full_conversation_file_context(
     # multi-turn file access is preserved.
     ctx = captured["run_file_context"]
     assert ctx is not None
-    assert any(
-        getattr(f, "file_id", None) == "persisted-1" for f in ctx.list_files()
-    )
+    assert any(getattr(f, "file_id", None) == "persisted-1" for f in ctx.list_files())
 
 
 @pytest.mark.asyncio
@@ -613,9 +584,7 @@ async def test_create_session_restore_is_bounded(monkeypatch):
     async def _fake_resolve_platform_agent(_db, _agent_slug):
         return SimpleNamespace(id=uuid.uuid4(), name="Agent")
 
-    monkeypatch.setattr(
-        platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent
-    )
+    monkeypatch.setattr(platform_api, "_resolve_platform_agent", _fake_resolve_platform_agent)
 
     class _Result:
         def __init__(self, scalar=None, rows=None):
@@ -642,9 +611,7 @@ async def test_create_session_restore_is_bounded(monkeypatch):
     user = SimpleNamespace(id=uuid.uuid4(), email="u@example.com")
 
     resp = await platform_api.create_platform_chat_session(
-        platform_api.PlatformChatSessionRequest(
-            agent_slug="agent", conversation_id=str(conv.id)
-        ),
+        platform_api.PlatformChatSessionRequest(agent_slug="agent", conversation_id=str(conv.id)),
         db=db,  # type: ignore[arg-type]
         user=user,  # type: ignore[arg-type]
     )

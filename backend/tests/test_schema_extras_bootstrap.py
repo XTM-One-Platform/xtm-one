@@ -40,9 +40,7 @@ def test_trigger_function_sql_is_idempotent():
     repeated calls on existing installs are no-ops (vs. plain
     ``CREATE FUNCTION`` which would raise on the second boot)."""
     assert "CREATE OR REPLACE FUNCTION" in migrations._KB_DOCUMENT_TRIGGER_FUNCTION_SQL
-    assert "knowledge_documents_set_updated_at" in (
-        migrations._KB_DOCUMENT_TRIGGER_FUNCTION_SQL
-    )
+    assert "knowledge_documents_set_updated_at" in (migrations._KB_DOCUMENT_TRIGGER_FUNCTION_SQL)
 
 
 def test_trigger_function_uses_clock_timestamp_not_now():
@@ -57,8 +55,7 @@ def test_trigger_function_uses_clock_timestamp_not_now():
     test."""
     sql = migrations._KB_DOCUMENT_TRIGGER_FUNCTION_SQL.lower()
     assert "clock_timestamp()" in sql, (
-        f"trigger must use clock_timestamp(), got SQL:\n"
-        f"{migrations._KB_DOCUMENT_TRIGGER_FUNCTION_SQL}"
+        f"trigger must use clock_timestamp(), got SQL:\n{migrations._KB_DOCUMENT_TRIGGER_FUNCTION_SQL}"
     )
     # Negative assertion: the failed alternatives must NOT appear.
     # Allow substrings (e.g. inside identifiers) but not as bare calls.
@@ -77,9 +74,7 @@ def test_trigger_create_pattern_is_idempotent():
     function.  Without the DROP, the second boot would raise
     ``trigger already exists``."""
     assert "DROP TRIGGER IF EXISTS" in migrations._KB_DOCUMENT_TRIGGER_DROP_SQL
-    assert "trg_knowledge_documents_set_updated_at" in (
-        migrations._KB_DOCUMENT_TRIGGER_DROP_SQL
-    )
+    assert "trg_knowledge_documents_set_updated_at" in (migrations._KB_DOCUMENT_TRIGGER_DROP_SQL)
     assert "CREATE TRIGGER" in migrations._KB_DOCUMENT_TRIGGER_CREATE_SQL
     assert "BEFORE UPDATE" in migrations._KB_DOCUMENT_TRIGGER_CREATE_SQL
     assert "FOR EACH ROW" in migrations._KB_DOCUMENT_TRIGGER_CREATE_SQL
@@ -138,9 +133,7 @@ def test_updated_at_set_default_uses_clock_timestamp():
     assert "ALTER COLUMN updated_at SET DEFAULT clock_timestamp()" in sql
     sql_lower = sql.lower()
     for forbidden in ("now()", "current_timestamp", "transaction_timestamp()"):
-        assert forbidden not in sql_lower, (
-            f"SET DEFAULT MUST NOT use {forbidden}; got SQL: {sql}"
-        )
+        assert forbidden not in sql_lower, f"SET DEFAULT MUST NOT use {forbidden}; got SQL: {sql}"
 
 
 def test_updated_at_set_not_null_targets_updated_at_only():
@@ -198,18 +191,14 @@ def test_kb_status_index_bootstrap_is_plain_and_idempotent():
     registered in the shared bootstrap list so the bootstrap actually
     creates it."""
     sql = migrations._KB_DOCUMENT_KB_STATUS_INDEX_SQL.upper()
-    assert "CONCURRENTLY" not in sql, (
-        "bootstrap index MUST NOT use CONCURRENTLY; got: " + sql
-    )
+    assert "CONCURRENTLY" not in sql, "bootstrap index MUST NOT use CONCURRENTLY; got: " + sql
     assert "CREATE INDEX IF NOT EXISTS" in sql
     assert "IX_KNOWLEDGE_DOCUMENTS_KB_STATUS" in sql
     assert "KNOWLEDGE_DOCUMENTS" in sql
     assert "(KNOWLEDGE_BASE_ID, STATUS)" in sql
 
     drop_sql = migrations._KB_DOCUMENT_KB_STATUS_INDEX_DROP_SQL.upper()
-    assert "CONCURRENTLY" not in drop_sql, (
-        "recovery DROP MUST NOT use CONCURRENTLY; got: " + drop_sql
-    )
+    assert "CONCURRENTLY" not in drop_sql, "recovery DROP MUST NOT use CONCURRENTLY; got: " + drop_sql
     assert "DROP INDEX IF EXISTS" in drop_sql
     assert "IX_KNOWLEDGE_DOCUMENTS_KB_STATUS" in drop_sql
 
@@ -242,10 +231,7 @@ def test_default_check_sql_reads_pg_attrdef_for_updated_at():
     assert "updated_at" in sql
     # Must be a read — never accidentally a write/DDL.
     upper = sql.upper().strip()
-    assert upper.startswith("SELECT"), (
-        "default probe MUST be a SELECT (pure catalog read, no table "
-        "lock); got: " + sql
-    )
+    assert upper.startswith("SELECT"), "default probe MUST be a SELECT (pure catalog read, no table lock); got: " + sql
 
 
 def test_trigger_present_and_body_check_sql_are_catalog_reads():
@@ -258,8 +244,7 @@ def test_trigger_present_and_body_check_sql_are_catalog_reads():
     assert "pg_trigger" in present
     assert "trg_knowledge_documents_set_updated_at" in present
     assert "tgisinternal" in present, (
-        "presence probe MUST exclude internal constraint triggers via "
-        "NOT tgisinternal; got: " + present
+        "presence probe MUST exclude internal constraint triggers via NOT tgisinternal; got: " + present
     )
     assert present.upper().strip().startswith("SELECT")
 
@@ -414,9 +399,7 @@ def _build_fake_engine(
             # The transactional block runs the CHECK-state probe just
             # before deciding whether to ADD CONSTRAINT NOT VALID.
             if "convalidated" in sql:
-                return _Result(
-                    check_tracker.state if check_tracker is not None else None
-                )
+                return _Result(check_tracker.state if check_tracker is not None else None)
             # Update the stateful tracker as ADD / DROP run inside the
             # transactional blocks (begin block runs ADD; finalize
             # block runs DROP).
@@ -449,9 +432,7 @@ def _build_fake_engine(
             # reads the stateful tracker so the response reflects
             # whatever the transactional ADD CONSTRAINT did upstream.
             if "convalidated" in sql:
-                return _Result(
-                    check_tracker.state if check_tracker is not None else None
-                )
+                return _Result(check_tracker.state if check_tracker is not None else None)
             # Update the stateful tracker as VALIDATE runs on the
             # AUTOCOMMIT connection.
             if check_tracker is not None:
@@ -471,10 +452,7 @@ def _build_fake_engine(
             # Simulate a failure on the CREATE INDEX only if the test
             # asks for one — used by the timeout / leftover
             # invalid-index regression cases below.
-            if (
-                index_create_raises is not None
-                and "CREATE INDEX" in sql
-            ):
+            if index_create_raises is not None and "CREATE INDEX" in sql:
                 raise index_create_raises
             return _Result(None)
 
@@ -507,9 +485,7 @@ def _build_fake_engine(
             if "adbin" in sql:
                 # _is_updated_at_default_set (pg_attrdef): return the
                 # rendered default expression or NULL.
-                return _Result(
-                    "clock_timestamp()" if default_already_set else None
-                )
+                return _Result("clock_timestamp()" if default_already_set else None)
             if "prosrc" in sql:
                 # _is_updated_at_trigger_current function-body probe.
                 # Checked BEFORE ``pg_trigger`` because the body probe
@@ -517,11 +493,7 @@ def _build_fake_engine(
                 # unambiguous, so its SQL contains *both* substrings —
                 # routing on ``pg_trigger`` first would misclassify it as
                 # the presence probe and return a bool instead of prosrc.
-                return _Result(
-                    "BEGIN NEW.updated_at = clock_timestamp(); END"
-                    if trigger_already_current
-                    else None
-                )
+                return _Result("BEGIN NEW.updated_at = clock_timestamp(); END" if trigger_already_current else None)
             if "pg_trigger" in sql:
                 # _is_updated_at_trigger_current presence probe.
                 return _Result(trigger_already_current)
@@ -551,12 +523,10 @@ async def test_ensure_schema_extras_runs_trigger_in_transaction_index_in_autocom
     # circuited) but the DEFAULT and trigger have NOT been applied yet
     # (default_already_set / trigger_already_current = False) — this is
     # the genuine path where Phase A DDL must actually run.
-    fake_engine, begin_executed, connect_executed, isolation_calls = (
-        _build_fake_engine(
-            column_already_not_null=True,
-            default_already_set=False,
-            trigger_already_current=False,
-        )
+    fake_engine, begin_executed, connect_executed, isolation_calls = _build_fake_engine(
+        column_already_not_null=True,
+        default_already_set=False,
+        trigger_already_current=False,
     )
     monkeypatch.setattr(migrations, "engine", fake_engine)
 
@@ -585,21 +555,17 @@ async def test_ensure_schema_extras_runs_trigger_in_transaction_index_in_autocom
         f"complete (lock contention is bounded by lock_timeout); got "
         f"{begin_executed[1]}"
     )
-    assert "ALTER COLUMN updated_at SET DEFAULT clock_timestamp()" in (
-        begin_executed[2]
-    )
+    assert "ALTER COLUMN updated_at SET DEFAULT clock_timestamp()" in (begin_executed[2])
     assert "CREATE OR REPLACE FUNCTION" in begin_executed[3]
     assert "DROP TRIGGER IF EXISTS" in begin_executed[4]
     # No SET NOT NULL, no ADD/VALIDATE/DROP CHECK CONSTRAINT — the
     # short-circuit branch is fast and skips all of them.
     for sql in begin_executed:
         assert "SET NOT NULL" not in sql, (
-            f"short-circuit branch MUST skip SET NOT NULL when the "
-            f"column is already NOT NULL; got {sql}"
+            f"short-circuit branch MUST skip SET NOT NULL when the column is already NOT NULL; got {sql}"
         )
         assert "CHECK (updated_at IS NOT NULL)" not in sql, (
-            f"short-circuit branch MUST skip ADD CONSTRAINT CHECK "
-            f"when the column is already NOT NULL; got {sql}"
+            f"short-circuit branch MUST skip ADD CONSTRAINT CHECK when the column is already NOT NULL; got {sql}"
         )
     # The CREATE TRIGGER is the last statement in the block.
     assert "CREATE TRIGGER" in begin_executed[-1]
@@ -622,8 +588,7 @@ async def test_ensure_schema_extras_runs_trigger_in_transaction_index_in_autocom
     #   7. RESET lock_timeout
     sql_only = [sql for sql, _params in connect_executed]
     assert len(sql_only) == 7, (
-        f"missing-index AUTOCOMMIT path should issue exactly 7 statements; got "
-        f"{len(sql_only)}: {sql_only}"
+        f"missing-index AUTOCOMMIT path should issue exactly 7 statements; got {len(sql_only)}: {sql_only}"
     )
     assert "SET statement_timeout = 0" in sql_only[0]
     assert "indisvalid" in sql_only[1]
@@ -674,12 +639,8 @@ async def test_ensure_schema_extras_disables_statement_timeout_before_create(
     # regression (SET after CREATE) would still pass the presence check
     # but would be useless in production — the timeout would already
     # have fired during the build.
-    set_index = next(
-        i for i, s in enumerate(sql_only) if "SET statement_timeout = 0" in s
-    )
-    create_index = next(
-        i for i, s in enumerate(sql_only) if "CREATE INDEX" in s
-    )
+    set_index = next(i for i, s in enumerate(sql_only) if "SET statement_timeout = 0" in s)
+    create_index = next(i for i, s in enumerate(sql_only) if "CREATE INDEX" in s)
     assert set_index < create_index, (
         f"SET statement_timeout MUST run BEFORE CREATE INDEX "
         f"(otherwise the 30 s default fires during the build); got order: "
@@ -701,9 +662,7 @@ async def test_ensure_schema_extras_drops_invalid_index_before_recreate(monkeypa
     ``CONCURRENTLY`` — advisory-lock deadlock) for the expected
     index name BEFORE issuing the CREATE.
     """
-    fake_engine, _, connect_executed, _ = _build_fake_engine(
-        invalid_index_present=True
-    )
+    fake_engine, _, connect_executed, _ = _build_fake_engine(invalid_index_present=True)
     monkeypatch.setattr(migrations, "engine", fake_engine)
 
     await migrations._ensure_schema_extras()
@@ -712,10 +671,7 @@ async def test_ensure_schema_extras_drops_invalid_index_before_recreate(monkeypa
     # Both bootstrap-managed indexes report invalid here, so the path runs
     # SET + check + SET lock_timeout + DROP + CREATE, check + DROP + CREATE,
     # RESET lock_timeout = 9 statements.
-    assert len(sql_only) == 9, (
-        f"invalid-index recovery should issue 9 statements; got "
-        f"{len(sql_only)}: {sql_only}"
-    )
+    assert len(sql_only) == 9, f"invalid-index recovery should issue 9 statements; got {len(sql_only)}: {sql_only}"
     assert "SET statement_timeout = 0" in sql_only[0]
     assert "indisvalid" in sql_only[1]
     assert "SET lock_timeout" in sql_only[2]
@@ -725,17 +681,16 @@ async def test_ensure_schema_extras_drops_invalid_index_before_recreate(monkeypa
     assert "RESET lock_timeout" in sql_only[-1]
     # The recovery path must not deadlock either.
     assert not any("CONCURRENTLY" in s for s in sql_only), (
-        f"invalid-index recovery MUST NOT issue CONCURRENTLY DDL; "
-        f"got: {sql_only}"
+        f"invalid-index recovery MUST NOT issue CONCURRENTLY DDL; got: {sql_only}"
     )
     # The second index is dropped + recreated too.
     dropped = [s for s in sql_only if "DROP INDEX IF EXISTS" in s]
-    assert any(
-        migrations._KB_DOCUMENT_KB_STATUS_INDEX_NAME in s for s in dropped
-    ), f"kb_status index must also be dropped when invalid; got {sql_only}"
-    assert any(
-        "(knowledge_base_id, status)" in s for s in sql_only
-    ), f"kb_status index must be recreated; got {sql_only}"
+    assert any(migrations._KB_DOCUMENT_KB_STATUS_INDEX_NAME in s for s in dropped), (
+        f"kb_status index must also be dropped when invalid; got {sql_only}"
+    )
+    assert any("(knowledge_base_id, status)" in s for s in sql_only), (
+        f"kb_status index must be recreated; got {sql_only}"
+    )
 
 
 @pytest.mark.asyncio
@@ -746,9 +701,7 @@ async def test_ensure_schema_extras_skips_drop_when_index_is_valid(monkeypatch):
     to be rebuilt on every boot — expensive on populated tables and
     fragile if the build itself races.
     """
-    fake_engine, _, connect_executed, _ = _build_fake_engine(
-        invalid_index_present=False
-    )
+    fake_engine, _, connect_executed, _ = _build_fake_engine(invalid_index_present=False)
     monkeypatch.setattr(migrations, "engine", fake_engine)
 
     await migrations._ensure_schema_extras()
@@ -770,27 +723,19 @@ async def test_ensure_schema_extras_passes_index_name_param_to_check(monkeypatch
     dynamic) trips here.  Also pins the canonical name string against
     a regression that renames the index on one side of the helper.
     """
-    fake_engine, _, connect_executed, _ = _build_fake_engine(
-        invalid_index_present=False
-    )
+    fake_engine, _, connect_executed, _ = _build_fake_engine(invalid_index_present=False)
     monkeypatch.setattr(migrations, "engine", fake_engine)
 
     await migrations._ensure_schema_extras()
 
-    check_calls = [
-        (sql, params) for sql, params in connect_executed if "indisvalid" in sql
-    ]
+    check_calls = [(sql, params) for sql, params in connect_executed if "indisvalid" in sql]
     assert check_calls, "invalid-index pre-check must run"
     sql, params = check_calls[0]
     assert ":index_name" in sql, (
-        f"invalid-index check MUST bind the index name via parameter, "
-        f"not string interpolation; got SQL: {sql}"
+        f"invalid-index check MUST bind the index name via parameter, not string interpolation; got SQL: {sql}"
     )
-    assert params == {
-        "index_name": migrations._KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_NAME
-    }, (
-        f"invalid-index check MUST receive the canonical index name as "
-        f"bind value; got params: {params}"
+    assert params == {"index_name": migrations._KB_DOCUMENT_STATUS_UPDATED_AT_INDEX_NAME}, (
+        f"invalid-index check MUST receive the canonical index name as bind value; got params: {params}"
     )
 
 
@@ -803,6 +748,7 @@ async def test_ensure_schema_extras_raises_on_trigger_failure(monkeypatch, caplo
     keep matching the cutoff filter and get re-enqueued every tick.
     Better to crash startup loudly than to boot a deployment where the
     sweeper silently misbehaves."""
+
     class _BoomCM:
         async def __aenter__(self):
             raise RuntimeError("DDL session blew up")
@@ -841,10 +787,7 @@ async def test_ensure_schema_extras_raises_on_trigger_failure(monkeypatch, caplo
 
     assert "Schema-extras bootstrap failed" in str(exc.value)
     assert "BEFORE UPDATE trigger" in str(exc.value)
-    assert (
-        "Failed to ensure knowledge_documents trigger / column constraints"
-        in caplog.text
-    )
+    assert "Failed to ensure knowledge_documents trigger / column constraints" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -869,9 +812,7 @@ async def test_ensure_schema_extras_raises_on_index_failure(monkeypatch, caplog)
 
     assert "Schema-extras bootstrap failed" in str(exc.value)
     assert "(status, updated_at) index" in str(exc.value)
-    assert (
-        "Failed to ensure knowledge_documents concurrent indexes" in caplog.text
-    )
+    assert "Failed to ensure knowledge_documents concurrent indexes" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -896,16 +837,11 @@ def test_live_safe_not_null_constants_use_check_pattern():
         "runs a full-table scan under ACCESS EXCLUSIVE, defeating "
         "the live-safe pattern; got: " + add_sql
     )
-    assert (
-        migrations._KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME in add_sql
-    )
+    assert migrations._KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME in add_sql
 
     validate_sql = migrations._KB_DOCUMENT_VALIDATE_CHECK_UPDATED_AT_SQL
     assert "VALIDATE CONSTRAINT" in validate_sql
-    assert (
-        migrations._KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME
-        in validate_sql
-    )
+    assert migrations._KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME in validate_sql
 
     drop_sql = migrations._KB_DOCUMENT_DROP_CHECK_UPDATED_AT_SQL
     assert "DROP CONSTRAINT" in drop_sql
@@ -918,10 +854,7 @@ def test_live_safe_not_null_constants_use_check_pattern():
     # The transient CHECK constraint must use the SAME name in both
     # the migration and the bootstrap so a partial migration that left
     # the CHECK around doesn't conflict on the next bootstrap run.
-    assert (
-        migrations._KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME
-        == "ck_knowledge_documents_updated_at_not_null"
-    )
+    assert migrations._KB_DOCUMENT_UPDATED_AT_CHECK_CONSTRAINT_NAME == "ck_knowledge_documents_updated_at_not_null"
 
 
 @pytest.mark.asyncio
@@ -952,13 +885,11 @@ async def test_ensure_schema_extras_runs_live_safe_not_null_when_column_nullable
     # each ADD / VALIDATE / DROP so each subsequent probe sees the
     # exact catalog state production would.
     tracker = _StatefulCheckTracker(initial=None)
-    fake_engine, begin_executed, connect_executed, isolation_calls = (
-        _build_fake_engine(
-            column_already_not_null=False,
-            default_already_set=False,
-            trigger_already_current=False,
-            check_tracker=tracker,
-        )
+    fake_engine, begin_executed, connect_executed, isolation_calls = _build_fake_engine(
+        column_already_not_null=False,
+        default_already_set=False,
+        trigger_already_current=False,
+        check_tracker=tracker,
     )
     monkeypatch.setattr(migrations, "engine", fake_engine)
 
@@ -978,14 +909,10 @@ async def test_ensure_schema_extras_runs_live_safe_not_null_when_column_nullable
     assert "CHECK (updated_at IS NOT NULL)" in " ".join(begin_executed)
     # The final txn block writes SET NOT NULL + DROP CONSTRAINT.
     assert any("SET NOT NULL" in s for s in begin_executed), (
-        f"live-safe path MUST run SET NOT NULL after VALIDATE; got: "
-        f"{begin_executed}"
+        f"live-safe path MUST run SET NOT NULL after VALIDATE; got: {begin_executed}"
     )
-    assert any(
-        "DROP CONSTRAINT IF EXISTS" in s for s in begin_executed
-    ), (
-        f"live-safe path MUST clean up the transient CHECK after "
-        f"SET NOT NULL succeeds; got: {begin_executed}"
+    assert any("DROP CONSTRAINT IF EXISTS" in s for s in begin_executed), (
+        f"live-safe path MUST clean up the transient CHECK after SET NOT NULL succeeds; got: {begin_executed}"
     )
 
     # AUTOCOMMIT path: VALIDATE CONSTRAINT, SET timeout, invalid-check,
@@ -1034,18 +961,14 @@ async def test_ensure_schema_extras_skips_live_safe_when_column_already_not_null
     run the live-safe sequence — every boot would otherwise pay the
     cost of the VALIDATE scan even when there's nothing to validate.
     """
-    fake_engine, begin_executed, connect_executed, isolation_calls = (
-        _build_fake_engine(column_already_not_null=True)
-    )
+    fake_engine, begin_executed, connect_executed, isolation_calls = _build_fake_engine(column_already_not_null=True)
     monkeypatch.setattr(migrations, "engine", fake_engine)
 
     await migrations._ensure_schema_extras()
 
     # No ADD CONSTRAINT / VALIDATE / SET NOT NULL / DROP CONSTRAINT
     # anywhere on the short-circuit path.
-    all_sql = " ".join(begin_executed) + " ".join(
-        sql for sql, _params in connect_executed
-    )
+    all_sql = " ".join(begin_executed) + " ".join(sql for sql, _params in connect_executed)
     forbidden = (
         "ADD CONSTRAINT",
         "VALIDATE CONSTRAINT",
@@ -1060,8 +983,7 @@ async def test_ensure_schema_extras_skips_live_safe_when_column_already_not_null
         )
     # Exactly one AUTOCOMMIT flip — the index build only.
     assert isolation_calls == ["AUTOCOMMIT"], (
-        f"short-circuit path MUST flip exactly ONE connection to "
-        f"AUTOCOMMIT (the index build); got: {isolation_calls}"
+        f"short-circuit path MUST flip exactly ONE connection to AUTOCOMMIT (the index build); got: {isolation_calls}"
     )
 
 
@@ -1089,10 +1011,7 @@ def test_phase_a_lock_timeout_is_short_and_local():
         "the 30 s statement_timeout) so a blocked DDL fails fast instead "
         f"of stalling traffic; got {migrations._PHASE_A_LOCK_TIMEOUT_MS}ms"
     )
-    assert (
-        "SET LOCAL statement_timeout = 0"
-        in migrations._PHASE_A_DISABLE_STATEMENT_TIMEOUT_SQL
-    )
+    assert "SET LOCAL statement_timeout = 0" in migrations._PHASE_A_DISABLE_STATEMENT_TIMEOUT_SQL
 
 
 @pytest.mark.asyncio
@@ -1103,25 +1022,21 @@ async def test_phase_a_is_noop_when_everything_already_current(monkeypatch):
     first successful deploy), Phase A MUST NOT open a transaction at all
     — so it takes NO lock on ``knowledge_documents`` and the SQLSTATE
     57014 crash-loop is structurally impossible."""
-    fake_engine, begin_executed, _connect, isolation_calls = (
-        _build_fake_engine(
-            column_already_not_null=True,
-            default_already_set=True,
-            trigger_already_current=True,
-        )
+    fake_engine, begin_executed, _connect, isolation_calls = _build_fake_engine(
+        column_already_not_null=True,
+        default_already_set=True,
+        trigger_already_current=True,
     )
     monkeypatch.setattr(migrations, "engine", fake_engine)
 
     await migrations._ensure_schema_extras()
 
     assert begin_executed == [], (
-        f"steady-state boot MUST NOT open a Phase A transaction (no lock "
-        f"on knowledge_documents); got: {begin_executed}"
+        f"steady-state boot MUST NOT open a Phase A transaction (no lock on knowledge_documents); got: {begin_executed}"
     )
     # Only the concurrent-index AUTOCOMMIT path runs.
     assert isolation_calls == ["AUTOCOMMIT"], (
-        f"steady-state boot should only flip the index connection to "
-        f"AUTOCOMMIT; got: {isolation_calls}"
+        f"steady-state boot should only flip the index connection to AUTOCOMMIT; got: {isolation_calls}"
     )
 
 
@@ -1147,8 +1062,7 @@ async def test_phase_a_skips_set_default_when_already_applied(monkeypatch):
         f"applied (no ACCESS EXCLUSIVE lock); got: {begin_executed}"
     )
     assert "CREATE TRIGGER" in joined, (
-        f"Phase A MUST still (re)create the trigger when it is missing; "
-        f"got: {begin_executed}"
+        f"Phase A MUST still (re)create the trigger when it is missing; got: {begin_executed}"
     )
 
 
@@ -1241,8 +1155,7 @@ async def test_phase_a_retries_on_lock_timeout_then_succeeds(monkeypatch, caplog
     ], f"expected exponential backoff sleeps; got {sleeps}"
     # The third (successful) attempt actually ran the DDL.
     assert any("SET DEFAULT clock_timestamp()" in s for s in begin_executed), (
-        f"the successful retry MUST have run the Phase A DDL; got: "
-        f"{begin_executed}"
+        f"the successful retry MUST have run the Phase A DDL; got: {begin_executed}"
     )
     assert any("retrying in" in r.message for r in caplog.records), (
         "a retry MUST log a warning so the contention is observable"
@@ -1250,9 +1163,7 @@ async def test_phase_a_retries_on_lock_timeout_then_succeeds(monkeypatch, caplog
 
 
 @pytest.mark.asyncio
-async def test_phase_a_raises_after_max_attempts_under_sustained_lock(
-    monkeypatch, caplog
-):
+async def test_phase_a_raises_after_max_attempts_under_sustained_lock(monkeypatch, caplog):
     """Sustained lock contention MUST eventually hard-fail (after the
     bounded attempts) rather than retry forever — preserving the
     "refuse to start with a misbehaving sweeper" invariant, but only
@@ -1267,8 +1178,7 @@ async def test_phase_a_raises_after_max_attempts_under_sustained_lock(
         sqlstate = "55P03"
 
     outcomes: list[BaseException | None] = [
-        _LockTimeoutError("lock timeout")
-        for _ in range(migrations._PHASE_A_MAX_ATTEMPTS)
+        _LockTimeoutError("lock timeout") for _ in range(migrations._PHASE_A_MAX_ATTEMPTS)
     ]
     fake_engine, *_rest = _build_fake_engine(
         column_already_not_null=True,
@@ -1283,8 +1193,7 @@ async def test_phase_a_raises_after_max_attempts_under_sustained_lock(
 
     assert "Schema-extras bootstrap failed" in str(exc.value)
     assert f"{migrations._PHASE_A_MAX_ATTEMPTS} attempts" in str(exc.value), (
-        f"the exhausted-retries error MUST mention the attempt count; "
-        f"got: {exc.value}"
+        f"the exhausted-retries error MUST mention the attempt count; got: {exc.value}"
     )
 
 
@@ -1312,10 +1221,7 @@ async def test_phase_a_raises_immediately_on_non_retryable_error(monkeypatch):
         await migrations._ensure_schema_extras()
 
     assert "BEFORE UPDATE trigger" in str(exc.value)
-    assert sleeps == [], (
-        f"non-retryable errors MUST fail fast with no backoff sleeps; "
-        f"got: {sleeps}"
-    )
+    assert sleeps == [], f"non-retryable errors MUST fail fast with no backoff sleeps; got: {sleeps}"
 
 
 @pytest.mark.asyncio

@@ -72,15 +72,11 @@ def test_colleague_personal_integration_is_foreign():
 
 def test_own_and_company_wide_are_not_foreign():
     assert not is_foreign_personal_integration(_integ(user_id=ACTING), ACTING)
-    assert not is_foreign_personal_integration(
-        _integ(user_id=COLLEAGUE, is_company_managed=True), ACTING
-    )
+    assert not is_foreign_personal_integration(_integ(user_id=COLLEAGUE, is_company_managed=True), ACTING)
     # A ``platform_managed`` row mints credentials per acting user, so its owner
     # is irrelevant — this is the clause that used to leak one user's private
     # instance to everybody else.
-    assert not is_foreign_personal_integration(
-        _integ(user_id=COLLEAGUE, auth_type="platform_managed"), ACTING
-    )
+    assert not is_foreign_personal_integration(_integ(user_id=COLLEAGUE, auth_type="platform_managed"), ACTING)
 
 
 def test_no_acting_user_makes_every_personal_row_foreign():
@@ -101,9 +97,7 @@ def test_drop_keeps_own_and_company_wide_only():
     company = _integ(user_id=COLLEAGUE, is_company_managed=True)
     foreign = _integ(user_id=COLLEAGUE)
 
-    kept = drop_foreign_personal_integrations(
-        [foreign, own, company], ACTING, provider="microsoft"
-    )
+    kept = drop_foreign_personal_integrations([foreign, own, company], ACTING, provider="microsoft")
     assert kept == [own, company]
 
 
@@ -170,9 +164,7 @@ async def test_scope_resolver_drops_foreign_personal_candidates():
     foreign = _integ(user_id=COLLEAGUE)
     own = _integ(user_id=ACTING)
 
-    result = await resolve_integration_by_scope(
-        None, "microsoft", [foreign, own], None, acting_user_id=ACTING
-    )
+    result = await resolve_integration_by_scope(None, "microsoft", [foreign, own], None, acting_user_id=ACTING)
     assert result is own
 
 
@@ -203,17 +195,9 @@ async def test_scope_resolver_without_identity_is_company_wide_only():
     foreign = _integ(user_id=COLLEAGUE)
     company = _integ(user_id=COLLEAGUE, is_company_managed=True)
 
+    assert await resolve_integration_by_scope(None, "microsoft", [foreign], None, acting_user_id=None) is None
     assert (
-        await resolve_integration_by_scope(
-            None, "microsoft", [foreign], None, acting_user_id=None
-        )
-        is None
-    )
-    assert (
-        await resolve_integration_by_scope(
-            None, "microsoft", [foreign, company], None, acting_user_id=None
-        )
-        is company
+        await resolve_integration_by_scope(None, "microsoft", [foreign, company], None, acting_user_id=None) is company
     )
 
 

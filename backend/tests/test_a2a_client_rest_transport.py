@@ -97,9 +97,7 @@ def _rest_partner(*, states=("completed",), text="verdict: benign", monkeypatch=
         seen.append(request)
         path = request.url.path
         if path.endswith("/message:send"):
-            return httpx.Response(
-                200, json={"task": {"id": "task-1", "status": {"state": "TASK_STATE_SUBMITTED"}}}
-            )
+            return httpx.Response(200, json={"task": {"id": "task-1", "status": {"state": "TASK_STATE_SUBMITTED"}}})
         if path.endswith(":cancel"):
             return httpx.Response(200, json={"id": "task-1", "status": {"state": "TASK_STATE_CANCELED"}})
         index = min(polls["n"], len(states) - 1)
@@ -118,12 +116,8 @@ def _rest_partner(*, states=("completed",), text="verdict: benign", monkeypatch=
 class TestRestDelegation:
     @pytest.mark.asyncio
     async def test_a_completed_task_returns_its_text(self, monkeypatch):
-        seen = _rest_partner(
-            states=("TASK_STATE_WORKING", "TASK_STATE_COMPLETED"), monkeypatch=monkeypatch
-        )
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="triage this"
-        )
+        seen = _rest_partner(states=("TASK_STATE_WORKING", "TASK_STATE_COMPLETED"), monkeypatch=monkeypatch)
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="triage this")
         assert result.outcome == OUTCOME_COMPLETED
         assert result.result_text == "verdict: benign"
         # The operation is the URL, not a method name in a body.
@@ -136,9 +130,7 @@ class TestRestDelegation:
     @pytest.mark.asyncio
     async def test_the_body_is_a_send_request_not_a_jsonrpc_envelope(self, monkeypatch):
         seen = _rest_partner(states=("TASK_STATE_COMPLETED",), monkeypatch=monkeypatch)
-        await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="just this"
-        )
+        await delegation.delegate(RecordingDb(), _integration(), _settings(), message="just this")
         body = json.loads(seen[0].content)
         assert "jsonrpc" not in body and "method" not in body
         assert body["message"]["messageId"]
@@ -150,7 +142,9 @@ class TestRestDelegation:
         # the version, while the discriminator and the role spelling do not.
         seen = _rest_partner(states=("TASK_STATE_COMPLETED",), monkeypatch=monkeypatch)
         await delegation.delegate(
-            RecordingDb(), _integration(), _settings(agreed_protocol_version="1.0"),
+            RecordingDb(),
+            _integration(),
+            _settings(agreed_protocol_version="1.0"),
             message="triage this",
         )
         message = json.loads(seen[0].content)["message"]
@@ -160,31 +154,27 @@ class TestRestDelegation:
         assert seen[0].url.path.endswith("/a2a/message:send")
 
     @pytest.mark.asyncio
-    async def test_a_question_in_a_v0_3_proto_status_message_is_read(
-        self, monkeypatch
-    ):
+    async def test_a_question_in_a_v0_3_proto_status_message_is_read(self, monkeypatch):
         # The read side of the same field. An ``input-required`` task carries
         # the partner's question in ``status.message``, and a v0.3 proto
         # Message spells its content ``content`` - so reading only ``parts``
         # returned a task needing input with nothing to answer.
         def handler(request):
             if request.url.path.endswith("/message:send"):
-                return httpx.Response(
-                    200, json={"task": {"id": "t", "status": {"state": "TASK_STATE_SUBMITTED"}}}
-                )
+                return httpx.Response(200, json={"task": {"id": "t", "status": {"state": "TASK_STATE_SUBMITTED"}}})
             return httpx.Response(
                 200,
-                json={"id": "t", "status": {
-                    "state": "TASK_STATE_INPUT_REQUIRED",
-                    "message": {"role": "ROLE_AGENT",
-                                "content": [{"text": "Which environment?"}]},
-                }},
+                json={
+                    "id": "t",
+                    "status": {
+                        "state": "TASK_STATE_INPUT_REQUIRED",
+                        "message": {"role": "ROLE_AGENT", "content": [{"text": "Which environment?"}]},
+                    },
+                },
             )
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="x")
         assert result.question == "Which environment?"
 
     @pytest.mark.asyncio
@@ -193,29 +183,25 @@ class TestRestDelegation:
         # lowercasing ``TASK_STATE_COMPLETED`` matched nothing and reported a
         # completed delegation as an unrecognised state.
         _rest_partner(states=("TASK_STATE_COMPLETED",), monkeypatch=monkeypatch)
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="x")
         assert result.outcome == OUTCOME_COMPLETED
 
     @pytest.mark.asyncio
-    async def test_v1_0_sends_no_configuration_because_blocking_is_its_default(
-        self, monkeypatch
-    ):
+    async def test_v1_0_sends_no_configuration_because_blocking_is_its_default(self, monkeypatch):
         # The flag is inverted in v1.0 (``returnImmediately``), so asking for
         # nothing asks for the same thing. Sending a v0.3 ``blocking`` there
         # would be an unknown field, which a proto parser refuses.
         seen = _rest_partner(states=("TASK_STATE_COMPLETED",), monkeypatch=monkeypatch)
         await delegation.delegate(
-            RecordingDb(), _integration(), _settings(agreed_protocol_version="1.0"),
+            RecordingDb(),
+            _integration(),
+            _settings(agreed_protocol_version="1.0"),
             message="x",
         )
         assert "configuration" not in json.loads(seen[0].content)
 
     @pytest.mark.asyncio
-    async def test_a_lost_task_fails_the_delegation_not_the_registration(
-        self, monkeypatch
-    ):
+    async def test_a_lost_task_fails_the_delegation_not_the_registration(self, monkeypatch):
         # A 404 on a POLL is a lost task, not a missing endpoint - the send
         # that created it answered 200 at the same origin moments earlier.
         # Classified as durable ``card_unfetchable`` it would suspend the
@@ -224,16 +210,13 @@ class TestRestDelegation:
             if request.url.path.endswith("/message:send"):
                 return httpx.Response(
                     200,
-                    json={"task": {"id": "t-lost",
-                                   "status": {"state": "TASK_STATE_SUBMITTED"}}},
+                    json={"task": {"id": "t-lost", "status": {"state": "TASK_STATE_SUBMITTED"}}},
                 )
             return httpx.Response(404, json={"error": {"message": "Task not found"}})
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
         settings = _settings()
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), settings, message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), settings, message="x")
         assert result.outcome == OUTCOME_PARTNER_FAILED
         # Ours, bare: the diagnosis. Theirs, to be enveloped: the 404 body.
         assert "blocking send" in (result.detail or "")
@@ -265,7 +248,9 @@ class TestRestDelegation:
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
         result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(agreed_protocol_version="1.0"),
+            RecordingDb(),
+            _integration(),
+            _settings(agreed_protocol_version="1.0"),
             message="triage this",
         )
         assert result.outcome == OUTCOME_COMPLETED
@@ -287,9 +272,7 @@ class TestRestDelegation:
             )
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="triage this"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="triage this")
         assert result.outcome == OUTCOME_COMPLETED
         assert result.result_text == "benign, no action needed"
 
@@ -309,15 +292,18 @@ class TestRestDelegation:
             if path.endswith("/message:send"):
                 return httpx.Response(
                     200,
-                    json={"task": {"id": "t", "status": {"state": "TASK_STATE_COMPLETED"},
-                                   "artifacts": [{"parts": [{"text": "ok"}]}]}},
+                    json={
+                        "task": {
+                            "id": "t",
+                            "status": {"state": "TASK_STATE_COMPLETED"},
+                            "artifacts": [{"parts": [{"text": "ok"}]}],
+                        }
+                    },
                 )
             return httpx.Response(404)
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="x")
         assert result.outcome == OUTCOME_COMPLETED
         assert [r.url.path for r in seen] == [
             "/agents/triage/a2a/message:send",
@@ -339,21 +325,21 @@ class TestRestDelegation:
             if request.url.path.endswith("/message:send"):
                 return httpx.Response(
                     200,
-                    json={"task": {"id": "tasks/abc",
-                                   "status": {"state": "TASK_STATE_SUBMITTED"}}},
+                    json={"task": {"id": "tasks/abc", "status": {"state": "TASK_STATE_SUBMITTED"}}},
                 )
             if request.url.path.endswith("/a2a/tasks/abc"):
                 return httpx.Response(
                     200,
-                    json={"id": "tasks/abc", "status": {"state": "TASK_STATE_COMPLETED"},
-                          "artifacts": [{"parts": [{"text": "ok"}]}]},
+                    json={
+                        "id": "tasks/abc",
+                        "status": {"state": "TASK_STATE_COMPLETED"},
+                        "artifacts": [{"parts": [{"text": "ok"}]}],
+                    },
                 )
             return httpx.Response(404, json={"error": {"message": "no such task"}})
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="x")
         assert result.outcome == OUTCOME_COMPLETED
         assert result.partner_task_id == "tasks/abc"
         assert seen[1].url.path == "/agents/triage/a2a/tasks/abc"
@@ -367,9 +353,7 @@ class TestRestDelegation:
         ],
     )
     @pytest.mark.asyncio
-    async def test_a_refused_continuation_fails_the_task_not_the_registration(
-        self, monkeypatch, status, said
-    ):
+    async def test_a_refused_continuation_fails_the_task_not_the_registration(self, monkeypatch, status, said):
         # The request named one task, and the partner refused THAT task: it
         # has ended, or the partner never kept it. Marked unusable, the
         # registration refuses every fresh delegation until Verify now.
@@ -394,9 +378,7 @@ class TestRestDelegation:
         assert settings.consecutive_transient_failures == 0
 
     @pytest.mark.asyncio
-    async def test_a_refused_fresh_submission_still_marks_the_registration(
-        self, monkeypatch
-    ):
+    async def test_a_refused_fresh_submission_still_marks_the_registration(self, monkeypatch):
         # No task named: the request itself is what the partner refused, and
         # it will refuse the next one the same way.
         def handler(_request):
@@ -404,24 +386,18 @@ class TestRestDelegation:
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
         settings = _settings()
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), settings, message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), settings, message="x")
         assert result.outcome == OUTCOME_UNREACHABLE
         assert settings.usability != USABILITY_USABLE
 
     @pytest.mark.asyncio
     async def test_a_rejected_credential_is_durable_and_named(self, monkeypatch):
         def handler(_request):
-            return httpx.Response(
-                401, json={"error": {"message": "Request had invalid credentials."}}
-            )
+            return httpx.Response(401, json={"error": {"message": "Request had invalid credentials."}})
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
         settings = _settings()
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), settings, message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), settings, message="x")
         assert result.outcome == OUTCOME_CREDENTIAL_REJECTED
         # The partner's own words travel as ``partner_reason``; ``detail`` names the status.
         assert "invalid credentials" in (result.partner_reason or "")
@@ -433,18 +409,14 @@ class TestRestDelegation:
             return httpx.Response(503, json={"error": {"message": "backend overloaded"}})
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="x")
         assert result.outcome == OUTCOME_UNREACHABLE
         assert "backend overloaded" in (result.partner_reason or "")
 
     @pytest.mark.asyncio
     async def test_an_unrecognised_state_is_refused_whole(self, monkeypatch):
         _rest_partner(states=("TASK_STATE_CONTEMPLATING",), monkeypatch=monkeypatch)
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="x"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="x")
         assert result.outcome == OUTCOME_PARTNER_FAILED
         assert "unrecognised" in (result.detail or "").lower()
 
@@ -460,12 +432,8 @@ class TestRestDelegation:
         came back a plain timeout (CI run 41677317703)."""
         seen = _rest_partner(states=("TASK_STATE_WORKING",), monkeypatch=monkeypatch)
         monkeypatch.setattr(delegation, "asyncio", PollClock())
-        monkeypatch.setattr(
-            delegation.app_settings, "a2a_client_delegation_ceiling_seconds", 0.05
-        )
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="x"
-        )
+        monkeypatch.setattr(delegation.app_settings, "a2a_client_delegation_ceiling_seconds", 0.05)
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="x")
         assert result.still_running
         assert result.partner_task_id == "task-1"
         assert not any(r.url.path.endswith("/v1/tasks/task-1:cancel") for r in seen)
@@ -478,12 +446,8 @@ class TestRestDelegation:
             return httpx.Response(200, content=b"x" * 5000)
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        monkeypatch.setattr(
-            delegation.app_settings, "a2a_client_response_max_bytes", 1000
-        )
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="x"
-        )
+        monkeypatch.setattr(delegation.app_settings, "a2a_client_response_max_bytes", 1000)
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="x")
         assert result.outcome == OUTCOME_UNREACHABLE
         assert "ceiling" in (result.detail or "")
 
@@ -501,22 +465,30 @@ class TestJsonRpcStillReadsAV1Partner:
             if resolve_method(body["method"])[0] == "send":
                 return httpx.Response(
                     200,
-                    json={"jsonrpc": "2.0", "id": "1",
-                          "result": {"task": {"id": "t-9",
-                                              "status": {"state": "TASK_STATE_WORKING"}}}},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": "1",
+                        "result": {"task": {"id": "t-9", "status": {"state": "TASK_STATE_WORKING"}}},
+                    },
                 )
             return httpx.Response(
                 200,
-                json={"jsonrpc": "2.0", "id": "1",
-                      "result": {"id": "t-9", "status": {"state": "TASK_STATE_COMPLETED"},
-                                 "artifacts": [{"parts": [{"text": "done"}]}]}},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "1",
+                    "result": {
+                        "id": "t-9",
+                        "status": {"state": "TASK_STATE_COMPLETED"},
+                        "artifacts": [{"parts": [{"text": "done"}]}],
+                    },
+                },
             )
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
         result = await delegation.delegate(
-            RecordingDb(), _integration(),
-            _settings(transport=TRANSPORT_JSONRPC, agreed_protocol_version="1.0",
-                      invocation_url=f"{ORIGIN}/rpc"),
+            RecordingDb(),
+            _integration(),
+            _settings(transport=TRANSPORT_JSONRPC, agreed_protocol_version="1.0", invocation_url=f"{ORIGIN}/rpc"),
             message="x",
         )
         assert result.outcome == OUTCOME_COMPLETED
@@ -537,9 +509,7 @@ class TestAPartnerTaskIdCannotSteerTheUrl:
     """
 
     @pytest.mark.asyncio
-    async def test_a_task_id_with_path_characters_is_percent_encoded(
-        self, monkeypatch
-    ):
+    async def test_a_task_id_with_path_characters_is_percent_encoded(self, monkeypatch):
         seen: list[httpx.Request] = []
         hostile = "../../../v1/admin?x=1#y"
 
@@ -565,9 +535,7 @@ class TestAPartnerTaskIdCannotSteerTheUrl:
             )
 
         monkeypatch.setattr(httpx, "AsyncClient", client_for(handler))
-        result = await delegation.delegate(
-            RecordingDb(), _integration(), _settings(), message="triage this"
-        )
+        result = await delegation.delegate(RecordingDb(), _integration(), _settings(), message="triage this")
         assert result.outcome == OUTCOME_COMPLETED
 
         poll = seen[-1]
@@ -576,9 +544,7 @@ class TestAPartnerTaskIdCannotSteerTheUrl:
         # like the bug even when the wire is correct. What is sent is what
         # matters, and it is one segment — ``rest_task_path`` quotes with
         # ``safe=''``.
-        assert poll.url.raw_path == (
-            b"/agents/triage/a2a/tasks/..%2F..%2F..%2Fv1%2Fadmin%3Fx%3D1%23y"
-        )
+        assert poll.url.raw_path == (b"/agents/triage/a2a/tasks/..%2F..%2F..%2Fv1%2Fadmin%3Fx%3D1%23y")
         # Not ``/v1/admin``, and nothing the partner appended became a query
         # or a fragment of its own.
         assert not poll.url.query and not poll.url.fragment

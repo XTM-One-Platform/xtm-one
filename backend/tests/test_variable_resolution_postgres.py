@@ -187,9 +187,7 @@ async def test_missing_variable_ids_names_the_ids_no_variable_carries():
         seed = await _seed(session)
         deleted = str(uuid.uuid4())
         async with session() as db:
-            missing = await missing_variable_ids(
-                db, [seed.ids["stranger_private"], deleted.upper(), "not-a-uuid"]
-            )
+            missing = await missing_variable_ids(db, [seed.ids["stranger_private"], deleted.upper(), "not-a-uuid"])
 
         assert missing == {deleted, "not-a-uuid"}
 

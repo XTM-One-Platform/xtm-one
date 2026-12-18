@@ -25,23 +25,17 @@ def _issue_list(issues: Any) -> list[str]:
     return []
 
 
-def register(
-    base: str, headers: dict[str, str], executor: CallableToolExecutor
-) -> list[ToolDefinition]:
+def register(base: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     api = agile(base)
 
-    async def list_jira_boards(
-        project_key: str = "", board_type: str = "", count: int = 30
-    ) -> str:
+    async def list_jira_boards(project_key: str = "", board_type: str = "", count: int = 30) -> str:
         """List agile boards. Optionally filter by project key or type (scrum/kanban)."""
         params: dict[str, Any] = {"maxResults": clamp(count, 30, 50)}
         if project_key:
             params["projectKeyOrId"] = project_key
         if board_type:
             params["type"] = board_type
-        resp, err = await jira_request(
-            "get", f"{api}/board", "list boards", headers=headers, params=params
-        )
+        resp, err = await jira_request("get", f"{api}/board", "list boards", headers=headers, params=params)
         if err:
             return err
         boards = resp.json().get("values", [])
@@ -50,9 +44,7 @@ def register(
         lines = [f"Boards ({len(boards)}):"]
         for b in boards:
             project = (b.get("location") or {}).get("projectKey", "?")
-            lines.append(
-                f"  #{b['id']} {b.get('name', '?')} [{b.get('type', '?')}] (project: {project})"
-            )
+            lines.append(f"  #{b['id']} {b.get('name', '?')} [{b.get('type', '?')}] (project: {project})")
         return "\n".join(lines)
 
     async def get_jira_board_configuration(board_id: int) -> str:
@@ -66,9 +58,7 @@ def register(
         if err:
             return err
         cfg = resp.json()
-        lines = [
-            f"Board #{cfg.get('id', board_id)}: {cfg.get('name', '?')} [{cfg.get('type', '?')}]"
-        ]
+        lines = [f"Board #{cfg.get('id', board_id)}: {cfg.get('name', '?')} [{cfg.get('type', '?')}]"]
         flt = cfg.get("filter") or {}
         if flt:
             lines.append(f"  Filter id: {flt.get('id', '?')}")
@@ -78,8 +68,7 @@ def register(
         estimation = (cfg.get("estimation") or {}).get("field") or {}
         if estimation:
             lines.append(
-                f"  Estimation field: {estimation.get('displayName', '?')} "
-                f"(id: {estimation.get('fieldId', '?')})"
+                f"  Estimation field: {estimation.get('displayName', '?')} (id: {estimation.get('fieldId', '?')})"
             )
         ranking = cfg.get("ranking") or {}
         if ranking:
@@ -108,9 +97,7 @@ def register(
             lines.append(format_issue(issue))
         return "\n\n".join(lines)
 
-    async def list_jira_sprints(
-        board_id: int, state: str = "active", count: int = 20
-    ) -> str:
+    async def list_jira_sprints(board_id: int, state: str = "active", count: int = 20) -> str:
         """List sprints for a board. State: active, future, closed (comma-separable)."""
         params: dict[str, Any] = {"maxResults": clamp(count, 20, 50)}
         if state:
@@ -131,9 +118,7 @@ def register(
         for s in sprints:
             start = (s.get("startDate") or "?")[:10]
             end = (s.get("endDate") or "?")[:10]
-            lines.append(
-                f"  #{s['id']} {s.get('name', '?')} [{s.get('state', '?')}] ({start} -> {end})"
-            )
+            lines.append(f"  #{s['id']} {s.get('name', '?')} [{s.get('state', '?')}] ({start} -> {end})")
             if s.get("goal"):
                 lines.append(f"    Goal: {s['goal'][:200]}")
         return "\n".join(lines)
@@ -177,9 +162,7 @@ def register(
         lines = [f"Epics on board {board_id} ({len(epics)}):"]
         for e in epics:
             done = "done" if e.get("done") else "open"
-            lines.append(
-                f"  {e.get('key', '?')} - {e.get('name', '?')} [{done}] (id: {e.get('id', '?')})"
-            )
+            lines.append(f"  {e.get('key', '?')} - {e.get('name', '?')} [{done}] (id: {e.get('id', '?')})")
         return "\n".join(lines)
 
     async def manage_jira_sprint(
@@ -214,9 +197,7 @@ def register(
                 payload["startDate"] = start_date
             if end_date:
                 payload["endDate"] = end_date
-            resp, err = await jira_request(
-                "post", f"{api}/sprint", "create sprint", headers=headers, json=payload
-            )
+            resp, err = await jira_request("post", f"{api}/sprint", "create sprint", headers=headers, json=payload)
             if err:
                 return err
             s = resp.json()
@@ -299,13 +280,10 @@ def register(
                 return err
             return f"Moved {len(keys)} issue(s) to the backlog."
         return (
-            f"Unknown action '{action}'. Valid: create, update, start, complete, "
-            "delete, move_issues, move_to_backlog."
+            f"Unknown action '{action}'. Valid: create, update, start, complete, delete, move_issues, move_to_backlog."
         )
 
-    async def manage_jira_epic(
-        action: str, epic_key: str = "", issues: Any = None, count: int = 30
-    ) -> str:
+    async def manage_jira_epic(action: str, epic_key: str = "", issues: Any = None, count: int = 30) -> str:
         """Inspect an epic or move issues into / out of it.
 
         Actions:
@@ -318,17 +296,12 @@ def register(
         if action == "get":
             if not epic_key:
                 return "epic_key is required for 'get'."
-            resp, err = await jira_request(
-                "get", f"{api}/epic/{epic_key}", f"get epic {epic_key}", headers=headers
-            )
+            resp, err = await jira_request("get", f"{api}/epic/{epic_key}", f"get epic {epic_key}", headers=headers)
             if err:
                 return err
             e = resp.json()
             done = "done" if e.get("done") else "open"
-            return (
-                f"Epic {e.get('key', epic_key)}: {e.get('name', '?')} [{done}]\n"
-                f"  Summary: {e.get('summary', '?')}"
-            )
+            return f"Epic {e.get('key', epic_key)}: {e.get('name', '?')} [{done}]\n  Summary: {e.get('summary', '?')}"
         if action == "list_issues":
             if not epic_key:
                 return "epic_key is required for 'list_issues'."
@@ -381,10 +354,7 @@ def register(
             if err:
                 return err
             return f"Removed {len(keys)} issue(s) from their epic."
-        return (
-            f"Unknown action '{action}'. Valid: get, list_issues, move_issues, "
-            "remove_from_epic."
-        )
+        return f"Unknown action '{action}'. Valid: get, list_issues, move_issues, remove_from_epic."
 
     executor.register("list_jira_boards", list_jira_boards)
     executor.register("get_jira_board_configuration", get_jira_board_configuration)
@@ -403,7 +373,12 @@ def register(
                 "type": "object",
                 "properties": {
                     "project_key": {"type": "string", "description": "Filter by project key", "default": ""},
-                    "board_type": {"type": "string", "enum": ["scrum", "kanban", ""], "description": "Filter by board type", "default": ""},
+                    "board_type": {
+                        "type": "string",
+                        "enum": ["scrum", "kanban", ""],
+                        "description": "Filter by board type",
+                        "default": "",
+                    },
                     "count": {"type": "integer", "description": "Max boards (max 50)", "default": 30},
                 },
                 "required": [],
@@ -445,7 +420,11 @@ def register(
                 "type": "object",
                 "properties": {
                     "board_id": {"type": "integer", "description": "Board id"},
-                    "state": {"type": "string", "description": "active, future, closed (comma-separable)", "default": "active"},
+                    "state": {
+                        "type": "string",
+                        "description": "active, future, closed (comma-separable)",
+                        "default": "active",
+                    },
                     "count": {"type": "integer", "description": "Max sprints (max 50)", "default": 20},
                 },
                 "required": ["board_id"],
@@ -501,9 +480,17 @@ def register(
                     "board_id": {"type": "integer", "description": "Origin board id (create)", "default": 0},
                     "name": {"type": "string", "description": "Sprint name (create/update)", "default": ""},
                     "goal": {"type": "string", "description": "Sprint goal (create/update)", "default": ""},
-                    "start_date": {"type": "string", "description": "ISO 8601 start (create/update/start)", "default": ""},
+                    "start_date": {
+                        "type": "string",
+                        "description": "ISO 8601 start (create/update/start)",
+                        "default": "",
+                    },
                     "end_date": {"type": "string", "description": "ISO 8601 end (create/update/start)", "default": ""},
-                    "issues": {"type": "array", "items": {"type": "string"}, "description": "Issue keys (move_issues/move_to_backlog)"},
+                    "issues": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Issue keys (move_issues/move_to_backlog)",
+                    },
                 },
                 "required": ["action"],
             },
@@ -522,7 +509,11 @@ def register(
                 "properties": {
                     "action": {"type": "string", "enum": ["get", "list_issues", "move_issues", "remove_from_epic"]},
                     "epic_key": {"type": "string", "description": "Epic issue key (e.g. 'PROJ-1')", "default": ""},
-                    "issues": {"type": "array", "items": {"type": "string"}, "description": "Issue keys (move_issues/remove_from_epic)"},
+                    "issues": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Issue keys (move_issues/remove_from_epic)",
+                    },
                     "count": {"type": "integer", "description": "Max issues for list_issues (max 50)", "default": 30},
                 },
                 "required": ["action"],

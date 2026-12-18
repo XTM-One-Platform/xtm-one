@@ -111,9 +111,7 @@ def _stubbed_extract_ttp(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_extract_ttp_truncates_oversized_text(
-    _stubbed_extract_ttp, caplog: pytest.LogCaptureFixture
-):
+async def test_extract_ttp_truncates_oversized_text(_stubbed_extract_ttp, caplog: pytest.LogCaptureFixture):
     """An LLM-supplied ``text`` argument larger than the cap must be
     truncated to exactly the cap AND a WARNING must be emitted so
     operators see the loss-of-information event in logs.
@@ -136,8 +134,7 @@ async def test_extract_ttp_truncates_oversized_text(
         )
 
     assert not result.is_error, (
-        "the tool must return cleanly with the (truncated) result, NOT "
-        "raise; truncation is a soft-cap"
+        "the tool must return cleanly with the (truncated) result, NOT raise; truncation is a soft-cap"
     )
 
     # Verify the HTTP call was issued with truncated text.  ``text``
@@ -149,8 +146,7 @@ async def test_extract_ttp_truncates_oversized_text(
     assert len(posts) == 1, f"expected exactly one POST; observed {posts!r}"
     sent_text = _extract_multipart_field(posts[0].get("files"), "text")
     assert sent_text is not None, (
-        f"expected a multipart ``text`` field in the POST; observed "
-        f"files={posts[0].get('files')!r}"
+        f"expected a multipart ``text`` field in the POST; observed files={posts[0].get('files')!r}"
     )
     # The oversized input has no whitespace ("x" * N) so the
     # whitespace-aware truncation falls back to the hard cut and the
@@ -162,21 +158,14 @@ async def test_extract_ttp_truncates_oversized_text(
     )
 
     # Verify the WARNING was emitted with both the original and capped sizes.
-    truncation_warnings = [
-        r
-        for r in caplog.records
-        if r.levelname == "WARNING" and "truncated" in r.getMessage()
-    ]
+    truncation_warnings = [r for r in caplog.records if r.levelname == "WARNING" and "truncated" in r.getMessage()]
     assert truncation_warnings, (
         "extract_ttp must emit a WARNING when truncating oversized text "
         "input; otherwise an LLM hallucination of a multi-MB text "
         "would silently lose data.  Observed records: "
         f"{[r.getMessage() for r in caplog.records]}"
     )
-    assert any(
-        str(filigran_ai._TEXT_INPUT_MAX_CHARS) in r.getMessage()
-        for r in truncation_warnings
-    ), (
+    assert any(str(filigran_ai._TEXT_INPUT_MAX_CHARS) in r.getMessage() for r in truncation_warnings), (
         f"the truncation WARNING should include the cap value "
         f"({filigran_ai._TEXT_INPUT_MAX_CHARS}) so operators can "
         f"correlate it with the configured limit"
@@ -184,9 +173,7 @@ async def test_extract_ttp_truncates_oversized_text(
 
 
 @pytest.mark.asyncio
-async def test_extract_ttp_below_cap_passes_through_unchanged(
-    _stubbed_extract_ttp, caplog: pytest.LogCaptureFixture
-):
+async def test_extract_ttp_below_cap_passes_through_unchanged(_stubbed_extract_ttp, caplog: pytest.LogCaptureFixture):
     """A normal-sized input (well under the cap) must be sent
     unchanged AND must NOT trigger the truncation WARNING.  Silent
     over-aggressive truncation would hurt analyst productivity.
@@ -207,15 +194,9 @@ async def test_extract_ttp_below_cap_passes_through_unchanged(
     assert not result.is_error
     posts = captured_clients[0].posts
     sent_text = _extract_multipart_field(posts[0].get("files"), "text")
-    assert sent_text == normal_text, (
-        "short text must round-trip unchanged through the cap guard"
-    )
+    assert sent_text == normal_text, "short text must round-trip unchanged through the cap guard"
 
-    truncation_warnings = [
-        r
-        for r in caplog.records
-        if "truncated" in r.getMessage().lower()
-    ]
+    truncation_warnings = [r for r in caplog.records if "truncated" in r.getMessage().lower()]
     assert not truncation_warnings, (
         f"no truncation WARNING should fire for input below the cap; "
         f"observed {[r.getMessage() for r in truncation_warnings]}"
@@ -247,12 +228,8 @@ async def test_extract_ttp_strips_whitespace_exactly_once(_stubbed_extract_ttp):
     )
 
     assert not result.is_error
-    sent = _extract_multipart_field(
-        captured_clients[0].posts[0].get("files"), "text"
-    )
-    assert sent == text_with_padding.strip(), (
-        f"text must be stripped before upload; got {sent!r}"
-    )
+    sent = _extract_multipart_field(captured_clients[0].posts[0].get("files"), "text")
+    assert sent == text_with_padding.strip(), f"text must be stripped before upload; got {sent!r}"
     # And the original padding must not have leaked through.
     assert not sent.startswith(" ")
     assert not sent.endswith("\n")
@@ -380,16 +357,14 @@ async def test_extract_ttp_text_only_path_sends_multipart_not_urlencoded(
     # back to urlencoded encoding and the upstream multipart route
     # would 400/422.
     assert not data_kwarg, (
-        f"text-only path must not rely on ``data=`` (would trigger "
-        f"urlencoded encoding); observed data={data_kwarg!r}"
+        f"text-only path must not rely on ``data=`` (would trigger urlencoded encoding); observed data={data_kwarg!r}"
     )
 
     # The ``text`` form field must actually appear in the multipart
     # body with the analyst-supplied value.
     sent_text = _extract_multipart_field(files_kwarg, "text")
     assert sent_text == "APT-29 used PowerShell to exfiltrate.", (
-        f"text field must round-trip through multipart unchanged; "
-        f"observed {sent_text!r}"
+        f"text field must round-trip through multipart unchanged; observed {sent_text!r}"
     )
 
 
@@ -429,21 +404,14 @@ async def test_extract_ttp_truncates_at_last_whitespace_when_available(
     )
 
     assert not result.is_error
-    sent_text = _extract_multipart_field(
-        captured_clients[0].posts[0].get("files"), "text"
-    )
+    sent_text = _extract_multipart_field(captured_clients[0].posts[0].get("files"), "text")
     assert sent_text is not None
     # Truncated content stays under or at the cap...
-    assert len(sent_text) <= cap, (
-        f"truncated text must not exceed the cap ({cap}); observed "
-        f"length {len(sent_text)}"
-    )
+    assert len(sent_text) <= cap, f"truncated text must not exceed the cap ({cap}); observed length {len(sent_text)}"
     # ... and ends on a whitespace boundary (no partial 'word').
     assert not sent_text.endswith("wor"), (
-        f"truncation should land on a whitespace boundary, not "
-        f"slice mid-word; observed tail {sent_text[-20:]!r}"
+        f"truncation should land on a whitespace boundary, not slice mid-word; observed tail {sent_text[-20:]!r}"
     )
     assert not sent_text.endswith("wo"), (
-        f"truncation should land on a whitespace boundary; observed "
-        f"tail {sent_text[-20:]!r}"
+        f"truncation should land on a whitespace boundary; observed tail {sent_text[-20:]!r}"
     )

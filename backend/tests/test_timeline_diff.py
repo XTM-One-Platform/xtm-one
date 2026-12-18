@@ -77,10 +77,7 @@ async def test_single_bundle_timestamp_coverage():
 
 @pytest.mark.asyncio
 async def test_single_bundle_windowed_trends():
-    objects = [
-        _entity(name=f"e{i}", created=f"2024-01-{i + 1:02d}T00:00:00Z")
-        for i in range(10)
-    ]
+    objects = [_entity(name=f"e{i}", created=f"2024-01-{i + 1:02d}T00:00:00Z") for i in range(10)]
     bundle = _make_bundle(*objects)
 
     payload = await _run(bundle)

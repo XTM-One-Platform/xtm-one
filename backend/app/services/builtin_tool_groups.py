@@ -45,6 +45,9 @@ BuiltinToolGate = Literal[
     "mobile_companion",
     "dashboard_studio",
     "health",
+    # The CTEM loop: off in the Copilot modes (``settings.is_copilot_like``), where no
+    # function of the group is ever wired (#6123).
+    "ctem",
 ]
 
 
@@ -253,6 +256,7 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         detail="Lets the agent list, record, triage, dismiss, restore and re-check CTEM signals, count and evaluate them, run and read the passes (attack surface, evidence health, inventory staleness), purge, repair or resync them, and read the signal settings (signal sources, attack surface, evidence health, owned domains and address ranges). It acts for the person the turn or run acts for, with the rights of the Signals pages: every administration function is refused unless that person may run it on the page.",
         category="security",
         icon="Radar",
+        gate="ctem",
         agent_keyed=True,
     ),
     BuiltinToolGroup(
@@ -264,6 +268,7 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         detail="Lets the agent open, read and manage CTEM cases: owner, due date, notes, state, validation, tickets and remediation decisions, assess a stage, read ticket priorities and read the case settings (exposure policy, risk and response of Cases > Configuration). It acts for the person the turn or run acts for, with the rights of the CTEM pages: an administrator or a member of a group with the CTEM decide right reads and acts on every case, a view right reads them and every change is refused, anyone else works on the cases they can see.",
         category="security",
         icon="ScanEye",
+        gate="ctem",
         agent_keyed=True,
     ),
     BuiltinToolGroup(
@@ -301,6 +306,7 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         detail="Lets the agent query the organization's inventory (assets, asset groups, software, primary assets, tracked organizations and their changes), read its summary and read the exposure findings. For an administrator it also writes the inventory: add, update or remove assets, asset groups and software rows keyed on their source, run the import of a connected platform and read, schedule, change or run its syncs; every write is previewed first, rows a person wrote are never touched, and each write is refused unless the person the turn or run acts for is an administrator.",
         category="platform",
         icon="Boxes",
+        gate="ctem",
         agent_keyed=True,
     ),
     BuiltinToolGroup(
@@ -384,11 +390,7 @@ def builtin_on_demand_groups() -> dict[str, tuple[str, frozenset[str]]]:
     Group id -> (catalogue label, the always-on core). A group without a
     declared ``core`` is not listed: all its functions stay always-on.
     """
-    return {
-        group.id: (group.name, frozenset(group.core))
-        for group in BUILTIN_TOOL_GROUPS
-        if group.core is not None
-    }
+    return {group.id: (group.name, frozenset(group.core)) for group in BUILTIN_TOOL_GROUPS if group.core is not None}
 
 
 def schema_chars(definition: dict[str, Any]) -> int:

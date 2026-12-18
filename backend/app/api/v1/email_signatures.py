@@ -65,9 +65,7 @@ async def _options(db: AsyncSession, user: User) -> list[SignatureIntegrationOpt
     ]
 
 
-@integration_router.get(
-    "/{integration_id}/email-signature", response_model=IntegrationEmailSignatureResponse
-)
+@integration_router.get("/{integration_id}/email-signature", response_model=IntegrationEmailSignatureResponse)
 async def get_integration_email_signature(
     integration_id: str,
     user: User = Depends(get_current_user),
@@ -75,9 +73,7 @@ async def get_integration_email_signature(
 ):
     """The integration's Email signature setting and what it resolves to; 404 when it sends no email."""
     groups = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(
-        db, user.id, integration_id, groups, is_admin=user.is_admin
-    )
+    integration = await get_user_integration(db, user.id, integration_id, groups, is_admin=user.is_admin)
     if integration.provider not in email_sender_providers():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This integration sends no email.")
     key = str(integration.id)
@@ -125,14 +121,14 @@ async def get_agent_email_signatures(
                     user_visible_filter(Integration, user.id, groups, is_admin=user.is_admin),
                 )
             )
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     }
     if not visible:
         return AgentEmailSignaturesResponse()
     inherited = await plan_signatures(db, rows, acting_user_id=user.id)
-    effective = await plan_signatures(
-        db, rows, overrides=agent.integration_signatures, acting_user_id=user.id
-    )
+    effective = await plan_signatures(db, rows, overrides=agent.integration_signatures, acting_user_id=user.id)
     overrides = stored_overrides(agent.integration_signatures)
     bindings = [
         AgentBindingSignature(

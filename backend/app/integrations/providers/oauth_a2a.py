@@ -190,16 +190,10 @@ async def check_connectivity(ctx: ProbeContext) -> ProbeResult:
     if ctx.db is not None and not await is_chat_enabled(ctx.db):
         return ProbeResult.failed(CHAT_UNAVAILABLE_DETAIL)
     if ctx.db is None or ctx.integration is None:
-        return ProbeResult.degraded(
-            "No integration context — cannot check the credential."
-        )
+        return ProbeResult.degraded("No integration context — cannot check the credential.")
 
     client_id = (
-        await ctx.db.execute(
-            select(OAuthClient.client_id).where(
-                OAuthClient.a2a_integration_id == ctx.integration.id
-            )
-        )
+        await ctx.db.execute(select(OAuthClient.client_id).where(OAuthClient.a2a_integration_id == ctx.integration.id))
     ).scalar_one_or_none()
     if client_id is None:
         return ProbeResult.failed(

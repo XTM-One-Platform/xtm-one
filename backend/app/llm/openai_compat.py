@@ -222,7 +222,8 @@ def _effort_after_refusal(exc: openai.APIStatusError, sent: str | None) -> objec
         return _NO_RETRY
     listed = _SUPPORTED_VALUES.search(message)
     candidates = [
-        value for value in (_QUOTED_VALUE.findall(listed.group(1)) if listed else ())
+        value
+        for value in (_QUOTED_VALUE.findall(listed.group(1)) if listed else ())
         if value in EFFORT_LEVELS and value != sent
     ]
     if not candidates:
@@ -237,9 +238,7 @@ def _effort_after_refusal(exc: openai.APIStatusError, sent: str | None) -> objec
 @functools.lru_cache(maxsize=64)
 def _log_effort_refused(model: str | None, sent: str | None, retried: str | None) -> None:
     # Cached: once per (model, refused value), not once per request.
-    logger.warning(
-        "reasoning_effort %s refused by %r: retried with %s", sent, model, retried or "no reasoning_effort"
-    )
+    logger.warning("reasoning_effort %s refused by %r: retried with %s", sent, model, retried or "no reasoning_effort")
 
 
 def _refuses_temperature(exc: openai.APIStatusError) -> bool:
@@ -359,7 +358,9 @@ async def create_with_effort_retry[T](
                     _remember_tools_refused(refusal_key)
                     logger.warning(
                         "%s refuses function tools on chat completions at %s: failing fast for %ds",
-                        model, redact_url(endpoint.url), _TOOLS_REFUSAL_TTL_SECONDS,
+                        model,
+                        redact_url(endpoint.url),
+                        _TOOLS_REFUSAL_TTL_SECONDS,
                     )
                 raise function_tools_unsupported(second, model) from second
             raise
@@ -472,28 +473,12 @@ def extract_openai_usage(usage_obj: object) -> dict:
     )
     total = _coerce_usage_int(getattr(usage_obj, "total_tokens", None))
 
-    prompt_details = _usage_details_to_dict(
-        getattr(usage_obj, "prompt_tokens_details", None)
-    )
-    completion_details = _usage_details_to_dict(
-        getattr(usage_obj, "completion_tokens_details", None)
-    )
-    input_details = _usage_details_to_dict(
-        getattr(usage_obj, "input_tokens_details", None)
-    )
-    output_details = _usage_details_to_dict(
-        getattr(usage_obj, "output_tokens_details", None)
-    )
+    prompt_details = _usage_details_to_dict(getattr(usage_obj, "prompt_tokens_details", None))
+    completion_details = _usage_details_to_dict(getattr(usage_obj, "completion_tokens_details", None))
+    input_details = _usage_details_to_dict(getattr(usage_obj, "input_tokens_details", None))
+    output_details = _usage_details_to_dict(getattr(usage_obj, "output_tokens_details", None))
 
-    if not (
-        prompt
-        or completion
-        or total
-        or prompt_details
-        or completion_details
-        or input_details
-        or output_details
-    ):
+    if not (prompt or completion or total or prompt_details or completion_details or input_details or output_details):
         return {}
 
     result: dict[str, object] = {
@@ -564,9 +549,7 @@ def _refuses_replay(exc: Exception) -> bool:
         return status in (413, 502)
     if message is None:
         return True
-    return (
-        refuses_replayed_blocks(message) or refuses_replayed_signatures(message) or says_prompt_too_long(message)
-    )
+    return refuses_replayed_blocks(message) or refuses_replayed_signatures(message) or says_prompt_too_long(message)
 
 
 async def _create_completion(
@@ -638,10 +621,7 @@ def _chunk_text(value: object) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, list):
-        return "".join(
-            part if isinstance(part, str) else _chunk_text(_chunk_field(part, "text"))
-            for part in value
-        )
+        return "".join(part if isinstance(part, str) else _chunk_text(_chunk_field(part, "text")) for part in value)
     return ""
 
 
@@ -953,9 +933,7 @@ async def consume_openai_stream_with_tools(
                 ToolCall(
                     id=tc["id"],
                     name=tc["name"],
-                    arguments=parse_tool_arguments(
-                        "".join(tc["arguments"]), tool_name=tc["name"]
-                    ),
+                    arguments=parse_tool_arguments("".join(tc["arguments"]), tool_name=tc["name"]),
                 )
                 for idx, tc in sorted(tool_calls_by_idx.items())
             ]
@@ -1034,9 +1012,7 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
         client_kwargs: dict = {"api_key": api_key}
         if self.base_url:
             client_kwargs["base_url"] = self.base_url
-        client_kwargs.setdefault(
-            "timeout", httpx.Timeout(connect=10, read=600, write=30, pool=10)
-        )
+        client_kwargs.setdefault("timeout", httpx.Timeout(connect=10, read=600, write=30, pool=10))
         client_kwargs.update(kwargs)
         self.client = AsyncOpenAI(**client_kwargs)
 
@@ -1090,8 +1066,11 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
         oai_messages, pdf_tokens = await self._build_messages(messages, model)
         text_chars, image_count, native_file_bytes = self._measure_oai_payload(oai_messages)
         self._check_resolved_overflow(
-            text_chars=text_chars, image_count=image_count,
-            native_file_bytes=native_file_bytes, tools=tools, model=model,
+            text_chars=text_chars,
+            image_count=image_count,
+            native_file_bytes=native_file_bytes,
+            tools=tools,
+            model=model,
             native_document_tokens=pdf_tokens,
         )
         if not self.replays_thinking_blocks:
@@ -1105,8 +1084,10 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
             if not replay.sent:
                 break
             estimated = self._estimate_resolved_tokens(
-                text_chars=text_chars + replay.chars(), image_count=image_count,
-                native_file_bytes=native_file_bytes, tool_chars=self._tool_definition_chars(tools),
+                text_chars=text_chars + replay.chars(),
+                image_count=image_count,
+                native_file_bytes=native_file_bytes,
+                tool_chars=self._tool_definition_chars(tools),
                 native_document_tokens=pdf_tokens,
             )[0]
             if estimated <= limit:
@@ -1114,7 +1095,9 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
             if replay.drop(signatures=signatures):
                 logger.info(
                     "Dropping replayed %s (model=%s): ~%d tokens with them",
-                    "thought signatures" if signatures else "thinking blocks", model, estimated,
+                    "thought signatures" if signatures else "thinking blocks",
+                    model,
+                    estimated,
                 )
         return replay.messages, replay
 
@@ -1180,9 +1163,7 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
                     ToolCall(
                         id=tc.id,
                         name=tc.function.name,
-                        arguments=parse_tool_arguments(
-                            tc.function.arguments, tool_name=tc.function.name
-                        ),
+                        arguments=parse_tool_arguments(tc.function.arguments, tool_name=tc.function.name),
                     )
                 )
 
@@ -1264,9 +1245,7 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
         # even when a caller passes the kwarg to ``chat_stream()`` directly
         # — the agentic loop already gates in ``_streaming_chat``, but the
         # flag must hold for every caller.
-        if self.supports_streaming_structured_output and (
-            structured_output := kwargs.get("structured_output")
-        ):
+        if self.supports_streaming_structured_output and (structured_output := kwargs.get("structured_output")):
             extra_params["response_format"] = structured_output
         params = {"model": model, "messages": api_messages, "stream": True, **extra_params}
         await self._shape_request(params, kwargs)
@@ -1338,9 +1317,15 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
 
         oai_messages, replay = await self._prepare_messages(messages, model, tools, kwargs)
         return await consume_openai_stream_with_tools(
-            self._chat_client(), model=model, oai_messages=oai_messages, tools=tools,
-            on_token=on_token, temperature=temperature, max_tokens=max_tokens,
-            include_usage=self.supports_stream_usage, replay=replay,
+            self._chat_client(),
+            model=model,
+            oai_messages=oai_messages,
+            tools=tools,
+            on_token=on_token,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            include_usage=self.supports_stream_usage,
+            replay=replay,
             shape_request=lambda params: self._shape_request(params, kwargs),
             tools_upstream=await self._upstream_of(model) if tools else None,
             endpoint=self.refusal_endpoint(),
@@ -1353,9 +1338,7 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
 
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         """Default embedding — override in subclasses with embedding support."""
-        raise NotImplementedError(
-            f"{self.provider_name} does not support embeddings via this provider."
-        )
+        raise NotImplementedError(f"{self.provider_name} does not support embeddings via this provider.")
 
     # ------------------------------------------------------------------
     # list_models (override in subclass for provider-specific logic)

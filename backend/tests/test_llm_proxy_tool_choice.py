@@ -55,9 +55,7 @@ def _allowed_tools(mode: str) -> dict:
 
 
 def test_allowed_tools_that_force_a_call_keep_the_subset_without_forcing_it():
-    assert _proxy_tool_choice("anthropic/claude-sonnet-5.5", _allowed_tools("required")) == (
-        _allowed_tools("auto")
-    )
+    assert _proxy_tool_choice("anthropic/claude-sonnet-5.5", _allowed_tools("required")) == (_allowed_tools("auto"))
 
 
 @pytest.mark.parametrize(

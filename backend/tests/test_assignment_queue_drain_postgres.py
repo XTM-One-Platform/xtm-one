@@ -35,7 +35,9 @@ _T0 = datetime(2026, 9, 28, 19, 0, tzinfo=UTC)
 async def _seed(session, *, held: int) -> tuple[list[uuid.UUID], uuid.UUID]:
     """``held`` assignments paused on an approval with an older backlog, and
     one idle assignment whose backlog is the newest."""
-    user = User(id=uuid.uuid4(), email=f"drain-{uuid.uuid4().hex[:8]}@test.local", full_name="Drain", hashed_password="x")
+    user = User(
+        id=uuid.uuid4(), email=f"drain-{uuid.uuid4().hex[:8]}@test.local", full_name="Drain", hashed_password="x"
+    )
     session.add(user)
     await session.flush()
     agent = Agent(id=uuid.uuid4(), name="Convention Guardian", user_id=user.id)
@@ -62,7 +64,9 @@ async def _seed(session, *, held: int) -> tuple[list[uuid.UUID], uuid.UUID]:
         held_ids.append(row.id)
         session.add_all(
             [
-                AssignmentRun(assignment_id=row.id, agent_id=agent.id, user_id=user.id, status="awaiting_human", created_at=_T0),
+                AssignmentRun(
+                    assignment_id=row.id, agent_id=agent.id, user_id=user.id, status="awaiting_human", created_at=_T0
+                ),
                 AssignmentRun(
                     assignment_id=row.id,
                     agent_id=agent.id,
@@ -255,7 +259,9 @@ async def _finish_runs(db, run_ids) -> None:
 
 async def _statuses(db) -> dict[uuid.UUID, tuple[uuid.UUID, str]]:
     async with db.sessions() as session:
-        rows = (await session.execute(select(AssignmentRun.id, AssignmentRun.assignment_id, AssignmentRun.status))).all()
+        rows = (
+            await session.execute(select(AssignmentRun.id, AssignmentRun.assignment_id, AssignmentRun.status))
+        ).all()
     return {run_id: (assignment_id, status) for run_id, assignment_id, status in rows}
 
 
@@ -391,7 +397,10 @@ async def test_a_queue_blocked_on_its_keys_takes_no_capacity_from_a_healthy_one(
             await _add_run(
                 session, blocked, status="running", trigger_context={"type": "integration_event", "ordering_key": "a"}
             )
-            states = {state.assignment_id: state for state in await ae._load_queue_states(session, only_integration_events=False)}
+            states = {
+                state.assignment_id: state
+                for state in await ae._load_queue_states(session, only_integration_events=False)
+            }
 
         # Unordered: 2; key "b": its head; key "a": in flight.
         assert (states[blocked].depth, states[blocked].startable, states[blocked].free) == (10, 3, 3)
@@ -429,9 +438,7 @@ async def test_without_queueing_a_delivery_never_overtakes_a_queued_run_of_its_t
     monkeypatch.setattr(ae, "_refuse_if_ai_disabled", _ai_on)
     async with scratch_database("qdrain", tables=ALL_TABLES, extensions=("vector",)) as db:
         async with db.sessions() as session:
-            ids = await _seed_backlog(
-                session, {"mail": 2}, trigger_config={"ordering_key": "thread"}, keys=["t1"]
-            )
+            ids = await _seed_backlog(session, {"mail": 2}, trigger_config={"ordering_key": "thread"}, keys=["t1"])
 
         async def deliver(thread: str) -> str:
             async with db.sessions() as session:
@@ -472,4 +479,6 @@ async def test_the_dispatch_metrics_carry_no_assignment_name():
     assert "name" not in stats["assignments"][assignment_id]
     exposition = generate_latest(metrics.REGISTRY).decode()
     assert "layoffs" not in exposition
-    assert f'xtmone_assignment_queue_depth{{assignment_id="{assignment_id}",platform_id="platform-1"}} 2.0' in exposition
+    assert (
+        f'xtmone_assignment_queue_depth{{assignment_id="{assignment_id}",platform_id="platform-1"}} 2.0' in exposition
+    )

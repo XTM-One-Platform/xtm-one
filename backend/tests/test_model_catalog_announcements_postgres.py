@@ -2349,7 +2349,9 @@ def _capability_env(monkeypatch, **values: str) -> None:
 
     names = ["default_image_provider", "default_image_model", "default_image_provider_base_url"]
     for role in ROLES:
-        names += [role.provider_env.lower(), role.model_env.lower()] + ([role.voice_env.lower()] if role.voice_env else [])
+        names += [role.provider_env.lower(), role.model_env.lower()] + (
+            [role.voice_env.lower()] if role.voice_env else []
+        )
     for name in names:
         monkeypatch.setattr(settings, name, values.get(name, ""))
     monkeypatch.setattr(settings, "byollm_activated", False)
@@ -2435,7 +2437,12 @@ async def test_a_fresh_install_with_capabilities_announces_nothing(monkeypatch, 
         await _env_boot()
 
         assert [r.status for r in await _rows(sessions)] == ["baseline", "recorded"]
-        assert {c["capability"] for c in (await _rows(sessions))[-1].capabilities} == {"image", "video", "speech", "music"}
+        assert {c["capability"] for c in (await _rows(sessions))[-1].capabilities} == {
+            "image",
+            "video",
+            "speech",
+            "music",
+        }
 
 
 @pytest.mark.asyncio

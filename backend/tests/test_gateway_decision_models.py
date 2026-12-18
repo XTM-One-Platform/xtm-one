@@ -176,9 +176,7 @@ async def test_a_model_the_operator_adds_later_names_its_upstream(monkeypatch):
     await _decide(provider, model="added-later")
     gateway.listing = [*LISTING, {"id": "added-later", "object": "model", "owned_by": "ollama", "type": "decision"}]
     now = gateway_provider.time.monotonic()
-    monkeypatch.setattr(
-        gateway_provider.time, "monotonic", lambda: now + gateway_provider._OWNER_MISS_TTL_SECONDS + 1
-    )
+    monkeypatch.setattr(gateway_provider.time, "monotonic", lambda: now + gateway_provider._OWNER_MISS_TTL_SECONDS + 1)
 
     await _decide(provider, model="added-later")
 

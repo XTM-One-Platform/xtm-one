@@ -95,9 +95,6 @@ def _non_negative_count(value: object) -> object:
     return value
 
 
-
-
-
 class _Strict(BaseModel):
     """Frozen and closed: an unknown field is malformed telemetry, not silently ignored."""
 
@@ -149,14 +146,9 @@ class TokenUsage(_Strict):
     @model_validator(mode="after")
     def _check_convention(self) -> Self:
         if self.convention is TokenConvention.inclusive:
-            cached = (self.cache_read_input_tokens or 0) + (
-                self.cache_write_input_tokens or 0
-            )
+            cached = (self.cache_read_input_tokens or 0) + (self.cache_write_input_tokens or 0)
             if cached > (self.input_tokens or 0):
-                raise ValueError(
-                    "under the 'inclusive' convention the cache buckets cannot exceed "
-                    "input_tokens"
-                )
+                raise ValueError("under the 'inclusive' convention the cache buckets cannot exceed input_tokens")
         return self
 
 
@@ -258,17 +250,13 @@ class ExecutionTelemetry(_Strict):
 
     @field_validator("calls")
     @classmethod
-    def _freeze_calls(
-        cls, value: Sequence[CallRecord] | None
-    ) -> Sequence[CallRecord] | None:
+    def _freeze_calls(cls, value: Sequence[CallRecord] | None) -> Sequence[CallRecord] | None:
         # None (uncaptured) must survive; an observed sequence becomes a tuple.
         return None if value is None else tuple(value)
 
     @field_validator("agent_token_usage_by_model")
     @classmethod
-    def _freeze_usage_parts(
-        cls, value: Sequence[ModelTokenUsage] | None
-    ) -> Sequence[ModelTokenUsage] | None:
+    def _freeze_usage_parts(cls, value: Sequence[ModelTokenUsage] | None) -> Sequence[ModelTokenUsage] | None:
         return None if value is None else tuple(value)
 
     def agent_usage_parts(self) -> tuple[ModelTokenUsage, ...] | None:
@@ -294,9 +282,7 @@ class ExecutionTelemetry(_Strict):
         if self.calls is None:
             return None
         return tuple(
-            call
-            for call in self.calls
-            if call.scope is CallScope.agent and (kind is None or call.kind is kind)
+            call for call in self.calls if call.scope is CallScope.agent and (kind is None or call.kind is kind)
         )
 
 
@@ -338,9 +324,7 @@ class TelemetryValidation(_Strict):
 
 
 def _locations(exc: ValidationError) -> list[str]:
-    return sorted(
-        ".".join(str(part) for part in error["loc"]) or "<root>" for error in exc.errors()
-    )
+    return sorted(".".join(str(part) for part in error["loc"]) or "<root>" for error in exc.errors())
 
 
 def validate_telemetry(raw: object) -> TelemetryValidation:

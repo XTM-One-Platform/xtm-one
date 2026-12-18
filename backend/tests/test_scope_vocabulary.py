@@ -92,15 +92,11 @@ def test_the_two_families_stay_separate() -> None:
     for kind in EVENT_NODES:
         offered = set(_values(_scope_field(kind).options))
         assert not (offered & extra_coordination), (
-            f"{kind} offers a coordination-only scope: "
-            f"{sorted(offered & extra_coordination)}"
+            f"{kind} offers a coordination-only scope: {sorted(offered & extra_coordination)}"
         )
     for kind in COORDINATION_NODES:
         offered = set(_values(_scope_field(kind).options))
-        assert not (offered & extra_event), (
-            f"{kind} offers an event-only scope: "
-            f"{sorted(offered & extra_event)}"
-        )
+        assert not (offered & extra_event), f"{kind} offers an event-only scope: {sorted(offered & extra_event)}"
 
 
 def test_every_scope_default_is_offered() -> None:

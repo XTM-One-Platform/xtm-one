@@ -84,9 +84,7 @@ READ_TOOLS = [
 
 
 def test_mutating_tools_are_classified_write():
-    misclassified = [
-        name for name in MISCLASSIFIED_WRITE_TOOLS if infer_tool_type(name) != "write"
-    ]
+    misclassified = [name for name in MISCLASSIFIED_WRITE_TOOLS if infer_tool_type(name) != "write"]
     assert not misclassified, f"mutating tools presented as read: {misclassified}"
 
 

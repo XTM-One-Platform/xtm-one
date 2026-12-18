@@ -2813,7 +2813,9 @@ async def check_render(
         except (LeaseLostError, compositor.RenderCancelledError):
             raise
         except Exception as exc:  # a gate that cannot run is said, never a failed preview
-            logger.warning("Render-rate static flicker check of %s failed: %s", final_path, format_exception_message(exc))
+            logger.warning(
+                "Render-rate static flicker check of %s failed: %s", final_path, format_exception_message(exc)
+            )
             checks.notes.append(
                 f"The take frames were not watched for flicker at the render's {render_fps:g} fps "
                 f"({format_exception_message(exc)[:160]})."
@@ -4107,6 +4109,8 @@ async def finish_made(
         # Locked: two renders ending together both record the scenes they drew.
         project = await db.get(VideoProject, row.project_id, with_for_update=True)
         if project is not None:
+            # A scene preview is not an edit: the video keeps its "updated" date in the library (#6131).
+            kept_updated_at = project.updated_at
             if row.status == JOB_READY:
                 retention.mark_for_reindex(project)
             # A scene preview is a check of one scene, a failed render a draft to look at: the video keeps
@@ -4127,11 +4131,23 @@ async def finish_made(
                     fps=fps,
                 )
             await retention.touch(db, project.spec or {})
+            if not whole and kept_updated_at is not None:
+                _keep_updated_at(project, kept_updated_at)
             await db.flush()
             replaced = await render_retention.replaced_previews(db, row)
         await db.commit()
     await render_retention.purge(replaced)
     return True
+
+
+def _keep_updated_at(project: VideoProject, when: Any) -> None:
+    """Write *project* with its ``updated_at`` left at *when*: what a scene preview records on it (the scenes it drew,
+    the media index) is not an edit, so the library never lists the video as just changed (#6131). Flagged, so the
+    column's ``onupdate`` never replaces it."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    project.updated_at = when
+    flag_modified(project, "updated_at")
 
 
 async def ranges_here(document: dict, *, quality: str, size: tuple[int, int]) -> int:

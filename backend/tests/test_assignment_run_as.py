@@ -46,7 +46,6 @@ def _ai_enabled(monkeypatch):
     monkeypatch.setattr(_engine, "_refuse_if_ai_disabled", _never_refuse)
 
 
-
 class _ScalarResult:
     def __init__(self, value):
         self._value = value
@@ -86,9 +85,7 @@ async def test_resolve_run_as_ignored_for_private_agent():
     agent = _agent(is_company_managed=False)
     # DB should never be consulted; a poisoned execute proves we short-circuit.
     db = _UserLookupDB(found_user_id=uuid.uuid4())
-    resolved = await assignments_api._resolve_run_as_user_id(
-        db, agent, str(uuid.uuid4())
-    )
+    resolved = await assignments_api._resolve_run_as_user_id(db, agent, str(uuid.uuid4()))
     assert resolved is None
 
 
@@ -199,9 +196,7 @@ async def test_trigger_stamps_run_with_run_as_user_for_automatic_trigger(monkeyp
     agent = SimpleNamespace(enabled=True, name="CTEM Assistant", max_iterations=None)
     db = _CaptureDB()
 
-    await assignment_engine.trigger_assignment(
-        assignment, agent, payload={}, db=db, trigger_context=None
-    )
+    await assignment_engine.trigger_assignment(assignment, agent, payload={}, db=db, trigger_context=None)
 
     assert len(db.added) == 1
     run = db.added[0]
@@ -244,9 +239,7 @@ async def test_trigger_falls_back_to_owner_without_run_as(monkeypatch):
     agent = SimpleNamespace(enabled=True, name="CTEM Assistant", max_iterations=None)
     db = _CaptureDB()
 
-    await assignment_engine.trigger_assignment(
-        assignment, agent, payload={}, db=db, trigger_context=None
-    )
+    await assignment_engine.trigger_assignment(assignment, agent, payload={}, db=db, trigger_context=None)
 
     run = db.added[0]
     assert run.user_id == owner_id

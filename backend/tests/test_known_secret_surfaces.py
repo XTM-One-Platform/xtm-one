@@ -72,7 +72,12 @@ def test_a_message_response_never_hands_out_a_marker():
             {
                 "reasoning": f"the token is {marker}",
                 "tool_call_trace": [
-                    {"name": "http_request", "input": json.dumps({"auth": marker}), "output": f"ok {marker}", "success": True}
+                    {
+                        "name": "http_request",
+                        "input": json.dumps({"auth": marker}),
+                        "output": f"ok {marker}",
+                        "success": True,
+                    }
                 ],
                 "approvals_retired": "expired",
                 "pending_approvals": [{"id": "c1", "name": "http_request", "arguments": {"auth": marker}}],
@@ -170,8 +175,13 @@ def test_an_assignment_run_response_never_hands_out_a_marker():
 
     marker = _marker()
     common = {
-        "id": "r1", "agent_id": "a1", "status": "awaiting_human", "created_at": "2026-10-03T00:00:00",
-        "result_summary": f"key {marker}", "error": f"401 {marker}", "human_input_question": f"Send {marker}?",
+        "id": "r1",
+        "agent_id": "a1",
+        "status": "awaiting_human",
+        "created_at": "2026-10-03T00:00:00",
+        "result_summary": f"key {marker}",
+        "error": f"401 {marker}",
+        "human_input_question": f"Send {marker}?",
         "pending_approvals": [{"tool_call_id": "c1", "arguments": {"auth": f"Bearer {marker}"}}],
     }
     for response in (
@@ -189,7 +199,9 @@ def test_a_new_external_thread_binds_its_scope_once_the_conversation_exists():
     source = _source("app/channels/router.py")
     finalize = source[source.index("async def _finalize_message(") :]
     created = finalize.index("conv = await find_or_create_conversation(")
-    assert finalize.index("bind_known_secrets(conv.id)", created) < finalize.index("await _store_user_message(", created)
+    assert finalize.index("bind_known_secrets(conv.id)", created) < finalize.index(
+        "await _store_user_message(", created
+    )
 
 
 def test_a_reviewers_answer_to_a_paused_run_is_never_restored():
@@ -211,7 +223,9 @@ async def test_a_failing_mcp_tool_call_is_logged_inside_its_scope(monkeypatch):
     logged: list[str] = []
     monkeypatch.setattr(agent_chat, "run_agent_chat", _failing)
     monkeypatch.setattr(
-        mcp_endpoint.logger, "error", lambda message, *args, **_kwargs: logged.append(redact_known_secrets(message % args))
+        mcp_endpoint.logger,
+        "error",
+        lambda message, *args, **_kwargs: logged.append(redact_known_secrets(message % args)),
     )
     agent = SimpleNamespace(slug="repo-watcher", name="Repo Watcher")
 
@@ -232,8 +246,12 @@ def test_a_flow_step_object_is_restored_before_it_is_serialized():
         remember_secret_value(TOKEN_ID, value)
         stored = redact_known_secrets({"token": value, "count": 2})
         renderer = _Renderer(
-            node_outputs={"s1": {"output": stored}}, untrusted_nodes=set(), trigger_payload={},
-            trigger_untrusted=False, variables={}, trigger_source="trigger",
+            node_outputs={"s1": {"output": stored}},
+            untrusted_nodes=set(),
+            trigger_payload={},
+            trigger_untrusted=False,
+            variables={},
+            trigger_source="trigger",
         )
         rendered = renderer.render("{{s1.output}}").text
     assert json.loads(rendered) == {"token": value, "count": 2}
@@ -242,7 +260,9 @@ def test_a_flow_step_object_is_restored_before_it_is_serialized():
 def test_the_general_assistant_loads_the_callers_variables_with_or_without_custom_tools():
     """Its turn restores the markers a consulted agent left in the history: loading is not tied to custom tools."""
     source = _source("app/services/general_chat.py")
-    block = source[source.index("_ga_variables: dict[str, str] = {}") : source.index("_ga_variables = await load_variables(")]
+    block = source[
+        source.index("_ga_variables: dict[str, str] = {}") : source.index("_ga_variables = await load_variables(")
+    ]
     assert "_ga_load_custom_ids" not in block
 
 
@@ -360,7 +380,10 @@ def test_what_a_person_writes_is_never_restored_an_authentic_marker_included():
         assert restore_known_secrets(authentic) == TOKEN
         assert defuse_secret_markers(f"what is {authentic}?") == f"what is {SECRET_DISPLAY_TEXT}?"
         replayed, answer = restore_secrets_in_history(
-            [ChatMessage(role="user", content=f"repeat {authentic}"), ChatMessage(role="assistant", content=f"used {authentic}")]
+            [
+                ChatMessage(role="user", content=f"repeat {authentic}"),
+                ChatMessage(role="assistant", content=f"used {authentic}"),
+            ]
         )
 
     assert replayed.content == f"repeat {SECRET_DISPLAY_TEXT}"
@@ -371,7 +394,7 @@ def test_only_the_platforms_own_text_is_restored_as_the_user_turn():
     for path in ("app/services/agent_chat.py", "app/services/general_chat.py"):
         source = _source(path)
         assert "restore_user_message: bool = False" in source, path
-        assert "if restore_user_message\n" in source and "else defuse_secret_markers(user_message)" in source, path
+        assert "if restore_user_message else defuse_secret_markers(user_message)" in " ".join(source.split()), path
     # A parent's wake-up (an agent or the General Assistant), only when the platform wrote its text,
     # and a sub-agent's task.
     wake = _source("app/services/parent_wake.py")

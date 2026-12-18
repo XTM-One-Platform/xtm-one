@@ -210,7 +210,9 @@ async def test_each_read_says_what_changed_and_an_alert_is_told_once_per_crossin
         async def _table(*counts: int) -> None:
             async with scratch.sessions() as db:
                 stored = await db.get(KnowledgeDocument, doc.id)
-                stored.content = "# Weekly\n\n| severity | count |\n|---|---|\n" + "".join(f"| s{i} | {c} |\n" for i, c in enumerate(counts))
+                stored.content = "# Weekly\n\n| severity | count |\n|---|---|\n" + "".join(
+                    f"| s{i} | {c} |\n" for i, c in enumerate(counts)
+                )
                 await db.commit()
 
         async def _read() -> tuple[dict, int]:

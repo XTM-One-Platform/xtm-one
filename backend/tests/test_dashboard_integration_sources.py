@@ -51,7 +51,9 @@ def test_the_new_sources_are_validated_like_the_others():
     integration = _definition({"type": "integration", "options": {"integration_id": INTEGRATION, "tool": "list_jira_issues",
                                                                    "arguments": {"jql": "project = SOC"}, "path": "issues", "refresh": "15m"}})  # fmt: skip
     assert integration["dataSources"]["s"]["options"]["shape"] == "rows"
-    knowledge = _definition({"type": "knowledge", "options": {"knowledge_base_id": INTEGRATION, "document_id": USER, "section": "Weekly"}})
+    knowledge = _definition(
+        {"type": "knowledge", "options": {"knowledge_base_id": INTEGRATION, "document_id": USER, "section": "Weekly"}}
+    )
     assert knowledge["dataSources"]["s"]["options"]["format"] == "auto"
     with pytest.raises(Exception, match="tool"):
         _definition({"type": "integration", "options": {"integration_id": INTEGRATION, "tool": "rm -rf /"}})
@@ -86,14 +88,24 @@ async def test_an_integration_source_draws_its_read_tool_s_answer(monkeypatch, n
     import uuid
 
     executor = _Executor('{"issues": [{"key": "SOC-1", "priority": "High"}, {"key": "SOC-2", "priority": "Low"}]}')
-    definition = ToolDefinition(name="list_jira_issues", description="", input_schema={"type": "object", "properties": {"jql": {"type": "string"}}})
+    definition = ToolDefinition(
+        name="list_jira_issues",
+        description="",
+        input_schema={"type": "object", "properties": {"jql": {"type": "string"}}},
+    )
 
     async def _tool(_db, _user, _integration, tool):
         assert tool == "list_jira_issues"
         return definition, executor
 
     monkeypatch.setattr(dashboard_sources, "_read_tool", _tool)
-    options = {"integration_id": INTEGRATION, "tool": "list_jira_issues", "arguments": {"jql": "project = SOC"}, "shape": "rows", "path": "issues"}
+    options = {
+        "integration_id": INTEGRATION,
+        "tool": "list_jira_issues",
+        "arguments": {"jql": "project = SOC"},
+        "shape": "rows",
+        "path": "issues",
+    }
     read = await dashboard_sources._integration(None, uuid.UUID(USER), options)
     assert read["status"] == "ok" and read["shape"] == "rows"
     assert [row["key"] for row in read["data"]["rows"]] == ["SOC-1", "SOC-2"]
@@ -108,7 +120,10 @@ async def test_an_integration_source_refused_or_failing_answers_a_fixed_code(mon
 
     monkeypatch.setattr(dashboard_sources, "_read_tool", _write_tool)
     options = {"integration_id": INTEGRATION, "tool": "create_jira_issue", "arguments": {}, "shape": "rows"}
-    assert await dashboard_sources._integration(None, uuid.UUID(USER), options) == {"status": "error", "code": "unsupported"}
+    assert await dashboard_sources._integration(None, uuid.UUID(USER), options) == {
+        "status": "error",
+        "code": "unsupported",
+    }
 
     definition = ToolDefinition(name="list_jira_issues", description="", input_schema={"type": "object"})
 
@@ -132,7 +147,9 @@ async def test_what_a_failing_tool_said_goes_with_the_code(monkeypatch, no_cache
     definition = ToolDefinition(name="search_victims", description="", input_schema={"type": "object"})
 
     async def _not_found(*_a):
-        return definition, _Executor("Error: Victims resource not found while trying to list victims for group x. " + "y" * 400, error=True)
+        return definition, _Executor(
+            "Error: Victims resource not found while trying to list victims for group x. " + "y" * 400, error=True
+        )
 
     monkeypatch.setattr(dashboard_sources, "_read_tool", _not_found)
     options = {"integration_id": INTEGRATION, "tool": "search_victims", "arguments": {}, "shape": "rows"}
@@ -150,11 +167,16 @@ async def test_a_tool_answering_in_words_reads_as_an_answer_that_does_not_fit(mo
     definition = ToolDefinition(name="list_recent_victims", description="", input_schema={"type": "object"})
 
     async def _words(*_a):
-        return definition, _Executor("Found 100 recent victims, showing 2:\n- ACME [group: x] | US\n- Initech [group: y] | FR")
+        return definition, _Executor(
+            "Found 100 recent victims, showing 2:\n- ACME [group: x] | US\n- Initech [group: y] | FR"
+        )
 
     monkeypatch.setattr(dashboard_sources, "_read_tool", _words)
     options = {"integration_id": INTEGRATION, "tool": "list_recent_victims", "arguments": {}, "shape": "rows"}
-    assert await dashboard_sources._integration(None, uuid.UUID(USER), options) == {"status": "error", "code": "invalid_result"}
+    assert await dashboard_sources._integration(None, uuid.UUID(USER), options) == {
+        "status": "error",
+        "code": "invalid_result",
+    }
     text = await dashboard_sources._integration(None, uuid.UUID(USER), {**options, "shape": "text"})
     assert text["status"] == "ok" and "ACME" in text["data"]["text"]
 
@@ -168,9 +190,13 @@ def test_a_table_is_drawn_as_a_distribution_by_its_columns():
     }
     # Its numbers stay numbers in a table.
     table = closed_static_data("rows", dashboard_sources._as_shape_input("rows", rows))
-    assert table["columns"][1] == {"key": "count", "label": "count", "kind": "number"} and table["rows"][0]["count"] == 3.0
+    assert (
+        table["columns"][1] == {"key": "count", "label": "count", "kind": "number"} and table["rows"][0]["count"] == 3.0
+    )
     # Items written as such are kept; a table with no text and number pair reads nothing.
-    assert dashboard_sources._as_shape_input("distribution", [{"label": "a", "value": 1}]) == {"items": [{"label": "a", "value": 1}]}
+    assert dashboard_sources._as_shape_input("distribution", [{"label": "a", "value": 1}]) == {
+        "items": [{"label": "a", "value": 1}]
+    }
     with pytest.raises(LiveError) as refused:
         dashboard_sources._as_shape_input("distribution", [{"name": "a"}, {"name": "b"}])
     assert refused.value.code == "invalid_result"

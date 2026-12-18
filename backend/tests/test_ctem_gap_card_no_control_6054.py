@@ -26,6 +26,7 @@ from app.agents import openaev_detection_desk as desk
 from app.services import ctem_cases_store as store
 from app.services import work_item_case_decision_fold as fold
 from app.services.ctem_detection_gap_merge import (
+    UNDRAFTED_DONE_EFFECT,
     corrected_gap_ask,
     drafted_control,
     gap_done_effect,
@@ -37,6 +38,7 @@ SIMULATION = "exercise-6054"
 GAP_LABEL = "Prevention for local account discovery (Defender rule 773 detects it)"
 REMEDIATION = "No response action is proposed: whoami.exe is a signed system binary. Accept the gap."
 REAL_CONTROL = "Defender network protection in block mode via Intune"
+UNDRAFTED = "No applicable response action: whoami.exe is a signed system binary. Accept the gap."
 
 
 @pytest.fixture
@@ -128,8 +130,33 @@ async def test_the_card_recommends_accept_unmet_and_done_drops_the_label(
     await _propose(validated, "inj-a", control=GAP_LABEL, missing=["prevention"], recommendation="")
     [card] = items.stored.values()
     assert card["ask"]["recommendation"] == "accept_unmet"
-    done = _done(card["ask"])
-    assert "Prevention for local account discovery" not in done and "is in place" not in done
+    # #6099: the directly filed card offers no Done, as the re-filed one.
+    assert [o["key"] for o in card["ask"]["options"]] == ["accept_unmet", "declined"]
+    assert all(GAP_LABEL not in str(o["effect"]) for o in card["ask"]["options"])
+
+
+async def test_a_directly_filed_undrafted_card_never_confirms_a_fix_is_made(
+    validated: SimpleNamespace, items: SimpleNamespace
+) -> None:
+    """#6099 (20:10 sighting): control null, controls values empty, remediation with no action."""
+    await _propose(validated, "inj-c", remediation=UNDRAFTED, missing=["prevention"])
+    [card] = items.stored.values()
+    assert card["payload"]["controls"] == {"T1033": ""}
+    assert all("Confirms the fix is made" not in str(o["effect"]) for o in card["ask"]["options"])
+    assert [o["key"] for o in card["ask"]["options"]] == ["accept_unmet", "declined"]
+    assert card["ask"]["recommendation"] == "accept_unmet"
+
+
+async def test_a_directly_filed_undrafted_card_with_two_options_keeps_an_honest_done(
+    validated: SimpleNamespace, items: SimpleNamespace
+) -> None:
+    """#6099: no missing control named, so Done stays to keep two options, its effect drafted-nothing."""
+    await _propose(validated, "inj-d", remediation=UNDRAFTED)
+    [card] = items.stored.values()
+    assert [o["key"] for o in card["ask"]["options"]] == ["done", "declined"]
+    assert all("Confirms the fix is made" not in str(o["effect"]) for o in card["ask"]["options"])
+    assert _done(card["ask"]) == UNDRAFTED_DONE_EFFECT
+    assert card["ask"]["recommendation"] == "declined"
 
 
 async def test_a_real_control_still_names_its_scope_and_recommends_done(
@@ -162,7 +189,9 @@ def _filed_ask() -> dict[str, Any]:
 def test_a_kept_ask_is_corrected_and_a_real_one_is_kept() -> None:
     payload = {"techniques": ["T1033"], "control": GAP_LABEL, "remediation": REMEDIATION}
     fixed = corrected_gap_ask(_filed_ask(), payload, "no_response")
-    assert fixed["recommendation"] == "accept_unmet" and "is in place" not in _done(fixed)
+    # #6099: no fix is drafted, so the kept ask offers no Done at all.
+    assert fixed["recommendation"] == "accept_unmet"
+    assert [o["key"] for o in fixed["options"]] == ["accept_unmet", "declined"]
     real = {**payload, "control": REAL_CONTROL}
     assert corrected_gap_ask(_filed_ask(), real, "no_response") == _filed_ask()
     assert corrected_gap_ask(_filed_ask(), payload, "no_rule") == _filed_ask()
@@ -189,4 +218,4 @@ def test_two_refiled_siblings_of_one_fix_both_get_the_corrected_recommendation()
         asks.append(fold._refiled_ask(entry, decision, "answered [A]"))
     for ask in asks:
         assert ask["recommendation"] == "accept_unmet"
-        assert "is in place" not in _done(ask)
+        assert all(o["key"] != "done" for o in ask["options"])

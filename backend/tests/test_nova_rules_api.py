@@ -38,9 +38,7 @@ _TABLES = [
 ]
 
 _GOOD_RULE = (
-    'rule Jailbreak { meta: category = "Jailbreak"\n'
-    '  keywords: $dan = "do anything now"\n'
-    "  condition: keywords.$dan }"
+    'rule Jailbreak { meta: category = "Jailbreak"\n  keywords: $dan = "do anything now"\n  condition: keywords.$dan }'
 )
 
 
@@ -77,9 +75,7 @@ async def test_create_validates_rule_text_and_defaults_category():
     async with _temp_database() as sessions, sessions() as session:
         admin = await _make_user(session, admin=True)
         # category left blank → filled from the rule's meta.category.
-        body = NovaRuleCreate(
-            name="Jailbreak guard", rule_text=_GOOD_RULE, action="block"
-        )
+        body = NovaRuleCreate(name="Jailbreak guard", rule_text=_GOOD_RULE, action="block")
         resp = await nova_rules.create_nova_rule(body, request=None, user=admin, db=session)
         assert resp.category == "Jailbreak"
         assert resp.action == "block"
@@ -113,13 +109,9 @@ async def test_create_rejects_invalid_action():
 async def test_company_managed_requires_admin():
     async with _temp_database() as sessions, sessions() as session:
         normal = await _make_user(session, admin=False)
-        body = NovaRuleCreate(
-            name="Platform rule", rule_text=_GOOD_RULE, is_company_managed=True
-        )
+        body = NovaRuleCreate(name="Platform rule", rule_text=_GOOD_RULE, is_company_managed=True)
         with pytest.raises(HTTPException) as ei:
-            await nova_rules.create_nova_rule(
-                body, request=None, user=normal, db=session
-            )
+            await nova_rules.create_nova_rule(body, request=None, user=normal, db=session)
         assert ei.value.status_code == 403
 
 
@@ -128,9 +120,7 @@ async def test_company_managed_rule_visible_to_all_users():
     async with _temp_database() as sessions, sessions() as session:
         admin = await _make_user(session, admin=True)
         normal = await _make_user(session, admin=False)
-        body = NovaRuleCreate(
-            name="Platform rule", rule_text=_GOOD_RULE, is_company_managed=True
-        )
+        body = NovaRuleCreate(name="Platform rule", rule_text=_GOOD_RULE, is_company_managed=True)
         await nova_rules.create_nova_rule(body, request=None, user=admin, db=session)
 
         # A company-managed rule shows up for a normal user's listing…
@@ -157,9 +147,7 @@ async def test_personal_rule_hidden_from_other_users():
         body = NovaRuleCreate(name="Mine", rule_text=_GOOD_RULE)
         await nova_rules.create_nova_rule(body, request=None, user=owner, db=session)
 
-        assert [r.name for r in await nova_rules.list_nova_rules(user=owner, db=session)] == [
-            "Mine"
-        ]
+        assert [r.name for r in await nova_rules.list_nova_rules(user=owner, db=session)] == ["Mine"]
         assert await nova_rules.list_nova_rules(user=other, db=session) == []
 
 
@@ -195,9 +183,7 @@ async def test_update_revalidates_rule_text_and_delete():
         assert updated.action == "log"
         assert updated.enabled is False
 
-        await nova_rules.delete_nova_rule(
-            created.id, request=None, user=owner, db=session
-        )
+        await nova_rules.delete_nova_rule(created.id, request=None, user=owner, db=session)
         assert await nova_rules.list_nova_rules(user=owner, db=session) == []
 
 
@@ -205,16 +191,14 @@ async def test_update_revalidates_rule_text_and_delete():
 async def test_validate_endpoint_reports_tiers_and_errors():
     async with _temp_database() as sessions, sessions() as session:
         user = await _make_user(session, admin=False)
-        ok = await nova_rules.validate_nova_rule(
-            NovaRuleValidateRequest(rule_text=_GOOD_RULE), user=user, db=session
-        )
+        ok = await nova_rules.validate_nova_rule(NovaRuleValidateRequest(rule_text=_GOOD_RULE), user=user, db=session)
         assert ok.valid is True
         assert ok.name == "Jailbreak"
         assert ok.keyword_count == 1
         assert "keywords" in ok.tiers and "condition" in ok.tiers
 
         bad = await nova_rules.validate_nova_rule(
-            NovaRuleValidateRequest(rule_text="rule X { keywords: $a = \"z\" }"),
+            NovaRuleValidateRequest(rule_text='rule X { keywords: $a = "z" }'),
             user=user,
             db=session,
         )
@@ -228,9 +212,7 @@ def test_literal_routes_are_registered_before_the_dynamic_one():
     declared after the dynamic one would 422 as a malformed UUID."""
     from app.main import application
 
-    paths = [
-        r.path for r in application.routes if "/nova-rules" in getattr(r, "path", "")
-    ]
+    paths = [r.path for r in application.routes if "/nova-rules" in getattr(r, "path", "")]
     dynamic = min(i for i, p in enumerate(paths) if p.endswith("/{rule_id}"))
     for literal in ("/engine-status", "/models", "/sources"):
         first = min(i for i, p in enumerate(paths) if p.endswith(literal))
@@ -265,9 +247,7 @@ async def test_reserved_sync_tags_cannot_be_forged_or_dropped():
 
         from app.models.nova_rule import NovaRule as _NovaRule
 
-        row = (
-            await session.execute(_select_rule(select, _NovaRule, rule.id))
-        ).scalar_one()
+        row = (await session.execute(_select_rule(select, _NovaRule, rule.id))).scalar_one()
         row.tags = ["nova-source:abc123", "mine"]
         await session.commit()
 

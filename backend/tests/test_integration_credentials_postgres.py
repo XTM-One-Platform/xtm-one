@@ -35,10 +35,7 @@ def _backfill_module():
     from pathlib import Path
 
     path = (
-        Path(__file__).resolve().parents[1]
-        / "alembic"
-        / "versions"
-        / "b8ack2642001_backfill_shared_oauth_consent.py"
+        Path(__file__).resolve().parents[1] / "alembic" / "versions" / "b8ack2642001_backfill_shared_oauth_consent.py"
     )
     spec = importlib.util.spec_from_file_location("backfill_2642", path)
     module = importlib.util.module_from_spec(spec)
@@ -55,9 +52,7 @@ async def test_the_consent_backfill_runs_in_committed_batches_and_resumes():
     on its own; the session's lock_timeout is put back; a re-run is a no-op."""
     module = _backfill_module()
     engine = create_async_engine(
-        os.environ.get(
-            "DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot"
-        )
+        os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot")
     ).execution_options(isolation_level="AUTOCOMMIT")
     try:
         async with engine.connect() as conn:
@@ -85,9 +80,7 @@ async def test_the_consent_backfill_runs_in_committed_batches_and_resumes():
 
             after = (await conn.execute(text("SHOW lock_timeout"))).scalar()
             acknowledged = (
-                await conn.execute(
-                    text("SELECT count(*) FROM integrations WHERE oauth_share_acknowledged")
-                )
+                await conn.execute(text("SELECT count(*) FROM integrations WHERE oauth_share_acknowledged"))
             ).scalar()
             await conn.execute(text("DROP TABLE integrations"))
         assert first == 7
@@ -111,9 +104,7 @@ async def test_the_consent_backfill_acknowledges_exactly_the_shared_oauth_rows_h
         "api_key": ("api_key", "tok", True, None, None, False),
     }
     engine = create_async_engine(
-        os.environ.get(
-            "DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot"
-        )
+        os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot")
     )
     try:
         async with engine.connect() as conn:
@@ -142,9 +133,7 @@ async def test_the_consent_backfill_acknowledges_exactly_the_shared_oauth_rows_h
             second = await conn.execute(
                 text(f"UPDATE integrations SET oauth_share_acknowledged = TRUE WHERE {where}")  # noqa: S608
             )
-            rows = dict(
-                (await conn.execute(text("SELECT name, oauth_share_acknowledged FROM integrations"))).all()
-            )
+            rows = dict((await conn.execute(text("SELECT name, oauth_share_acknowledged FROM integrations"))).all())
         assert rows == {name: expected for name, (*_, expected) in cases.items()}
         assert first.rowcount == 3
         assert second.rowcount == 0
@@ -163,9 +152,7 @@ async def test_postgres_and_python_agree_on_who_may_use_a_stored_token():
         )
     ]
     engine = create_async_engine(
-        os.environ.get(
-            "DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot"
-        )
+        os.environ.get("DATABASE_URL", "postgresql+asyncpg://copilot:copilot@localhost:5432/copilot")
     )
     try:
         async with engine.connect() as conn:
@@ -187,9 +174,7 @@ async def test_postgres_and_python_agree_on_who_may_use_a_stored_token():
                 rows,
             )
             for acting in (None, _OWNER, _COLLEAGUE, "anonymous"):
-                result = await conn.execute(
-                    select(Integration.id).where(oauth_credentials_usable_clause(acting))
-                )
+                result = await conn.execute(select(Integration.id).where(oauth_credentials_usable_clause(acting)))
                 expected = {
                     row["id"]
                     for row in rows

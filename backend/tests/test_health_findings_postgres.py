@@ -22,9 +22,7 @@ T0 = datetime(2026, 11, 2, 3, 0, tzinfo=UTC)
 
 
 async def _agent(db) -> Agent:
-    owner = User(
-        id=uuid.uuid4(), email=f"cf-{uuid.uuid4().hex[:8]}@example.com", full_name="CF", hashed_password="x"
-    )
+    owner = User(id=uuid.uuid4(), email=f"cf-{uuid.uuid4().hex[:8]}@example.com", full_name="CF", hashed_password="x")
     db.add(owner)
     await db.flush()
     agent = Agent(id=uuid.uuid4(), name="Billing agent", user_id=owner.id, persona="You bill.")
@@ -53,17 +51,28 @@ async def _record(db, agent: Agent, *, key: str, hypothesis: str, now: datetime,
 async def test_a_pattern_is_recorded_once_and_a_resolved_one_reopens():
     async with _temp_database("cf_once") as sessions, sessions() as db:
         agent = await _agent(db)
-        first = await _record(db, agent, key="search_knowledge", hypothesis="first", now=T0, evidence=Evidence(trace_ids=("t1",)))
+        first = await _record(
+            db, agent, key="search_knowledge", hypothesis="first", now=T0, evidence=Evidence(trace_ids=("t1",))
+        )
         assert (first.new, first.reopened, first.finding.status) == (True, False, STATUS_OPEN)
 
         again = await _record(
-            db, agent, key="  search_knowledge ", hypothesis="second", now=T0 + timedelta(days=7),
+            db,
+            agent,
+            key="  search_knowledge ",
+            hypothesis="second",
+            now=T0 + timedelta(days=7),
             evidence=Evidence(trace_ids=("t2",), counts={"errors": 3}),
         )
         assert (again.new, again.reopened) == (False, False)
         assert again.finding.id == first.finding.id
         assert again.finding.occurrences == 2
-        assert again.finding.evidence == {"trace_ids": ["t2", "t1"], "rating_ids": [], "run_ids": [], "counts": {"errors": 3}}
+        assert again.finding.evidence == {
+            "trace_ids": ["t2", "t1"],
+            "rating_ids": [],
+            "run_ids": [],
+            "counts": {"errors": 3},
+        }
         assert again.finding.hypothesis == "second"
         assert again.finding.suggested_experiment == "Shorten the queries."
         assert again.finding.content_evidence is True

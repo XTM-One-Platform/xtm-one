@@ -77,25 +77,13 @@ from app.models.mcp_server import MCPServer
 from app.models.relay import RelayGroup
 from app.models.user import User
 
-TOOL_SOURCES_REFUSED_DETAIL = (
-    "One or more MCP servers in tool_sources were not found or are not accessible."
-)
-INTEGRATIONS_REFUSED_DETAIL = (
-    "One or more integrations in integration_bindings were not found or are not "
-    "accessible."
-)
-CHANNEL_BOTS_REFUSED_DETAIL = (
-    "One or more channel bots in channel_config were not found or are not accessible."
-)
-TRIGGER_INTEGRATION_REFUSED_DETAIL = (
-    "The integration in trigger_config was not found or is not accessible."
-)
-WORK_ITEM_OWNERS_REFUSED_DETAIL = (
-    "One or more work-item owner agents were not found or are not accessible."
-)
+TOOL_SOURCES_REFUSED_DETAIL = "One or more MCP servers in tool_sources were not found or are not accessible."
+INTEGRATIONS_REFUSED_DETAIL = "One or more integrations in integration_bindings were not found or are not accessible."
+CHANNEL_BOTS_REFUSED_DETAIL = "One or more channel bots in channel_config were not found or are not accessible."
+TRIGGER_INTEGRATION_REFUSED_DETAIL = "The integration in trigger_config was not found or is not accessible."
+WORK_ITEM_OWNERS_REFUSED_DETAIL = "One or more work-item owner agents were not found or are not accessible."
 TRACE_SUPERVISION_TARGETS_REFUSED_DETAIL = (
-    "One or more trace supervision target agents were not found, or you may not "
-    "read their conversations."
+    "One or more trace supervision target agents were not found, or you may not read their conversations."
 )
 WHITELIST_BYPASS_REFUSED_DETAIL = "Only admins can enable bypass_whitelist on a channel."
 RELAY_GROUP_REFUSED_DETAIL = "The relay group was not found or is not accessible."
@@ -110,12 +98,7 @@ def integration_binding_ids(bindings: dict | None) -> list:
     """Every integration id of a ``{provider: [ids]}`` binding map."""
     if not isinstance(bindings, dict):
         return []
-    return [
-        iid
-        for ids in bindings.values()
-        for iid in (ids if isinstance(ids, list) else [ids])
-        if iid
-    ]
+    return [iid for ids in bindings.values() for iid in (ids if isinstance(ids, list) else [ids]) if iid]
 
 
 def channel_bot_ids(channel_config: dict | None) -> list:
@@ -123,9 +106,7 @@ def channel_bot_ids(channel_config: dict | None) -> list:
     if not isinstance(channel_config, dict):
         return []
     return [
-        cfg["channel_bot_id"]
-        for cfg in channel_config.values()
-        if isinstance(cfg, dict) and cfg.get("channel_bot_id")
+        cfg["channel_bot_id"] for cfg in channel_config.values() if isinstance(cfg, dict) and cfg.get("channel_bot_id")
     ]
 
 
@@ -160,9 +141,7 @@ async def refused_additions(
     and chat passes ``False`` for integrations, whose chat rule has none."""
     if not value:
         return []
-    known = {_key(entry) for entry in baseline or []} | {
-        _key(entry) for entry in agent_bound or []
-    }
+    known = {_key(entry) for entry in baseline or []} | {_key(entry) for entry in agent_bound or []}
     refused: list = []
     candidates: dict[str, list] = {}
     for entry in value:
@@ -522,15 +501,11 @@ def added_channel_entries(
     ``agent_bound`` already names. An entry naming no bot binds nothing."""
     if not isinstance(channel_config, dict):
         return {}
-    known = {_key(bot) for bot in channel_bot_ids(baseline)} | {
-        _key(bot) for bot in agent_bound or []
-    }
+    known = {_key(bot) for bot in channel_bot_ids(baseline)} | {_key(bot) for bot in agent_bound or []}
     return {
         ch_type: cfg
         for ch_type, cfg in channel_config.items()
-        if isinstance(cfg, dict)
-        and cfg.get("channel_bot_id")
-        and _key(cfg["channel_bot_id"]) not in known
+        if isinstance(cfg, dict) and cfg.get("channel_bot_id") and _key(cfg["channel_bot_id"]) not in known
     }
 
 
@@ -566,9 +541,7 @@ async def assert_channel_bot_additions_allowed(
 ) -> dict:
     """Refuse (400) a write whose ``channel_config`` adds a bot ``user`` cannot
     see; return the added entries (for the caller's own entry checks)."""
-    added = added_channel_entries(
-        channel_config, baseline=baseline, agent_bound=agent_bound
-    )
+    added = added_channel_entries(channel_config, baseline=baseline, agent_bound=agent_bound)
     if added and await refused_channel_bots(
         db,
         user=user,
@@ -662,9 +635,7 @@ async def assert_relay_group_binding_allowed(
     is_admin: bool | None = None,
 ) -> None:
     """:func:`relay_group_refused` as a 400."""
-    if await relay_group_refused(
-        db, user=user, value=value, baseline=baseline, is_admin=is_admin
-    ):
+    if await relay_group_refused(db, user=user, value=value, baseline=baseline, is_admin=is_admin):
         raise HTTPException(status_code=400, detail=RELAY_GROUP_REFUSED_DETAIL)
 
 
@@ -679,7 +650,5 @@ async def checked_relay_group_id(
     """The relay group id a write stores: ``None`` for "send directly", or a 400."""
     if value is None or value == "":
         return None
-    await assert_relay_group_binding_allowed(
-        db, user=user, value=value, baseline=baseline, is_admin=is_admin
-    )
+    await assert_relay_group_binding_allowed(db, user=user, value=value, baseline=baseline, is_admin=is_admin)
     return safe_uuid(str(value))

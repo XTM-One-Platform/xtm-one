@@ -337,9 +337,7 @@ async def test_a_registration_made_for_another_platform_id_sends_nothing(monkeyp
         await _register(sessions, monkeypatch)
         async with sessions() as db:
             await db.execute(
-                update(XtmHubRegistration)
-                .where(XtmHubRegistration.id == SINGLETON_ID)
-                .values(platform_id=uuid.uuid4())
+                update(XtmHubRegistration).where(XtmHubRegistration.id == SINGLETON_ID).values(platform_id=uuid.uuid4())
             )
             await db.commit()
         fake = _FakeHub("active")
@@ -363,9 +361,7 @@ async def test_the_heartbeat_restores_a_registration_once_the_platform_id_matche
         async with sessions() as db:
             platform_id = (await get_platform_settings(db)).id
             await db.execute(
-                update(XtmHubRegistration)
-                .where(XtmHubRegistration.id == SINGLETON_ID)
-                .values(platform_id=uuid.uuid4())
+                update(XtmHubRegistration).where(XtmHubRegistration.id == SINGLETON_ID).values(platform_id=uuid.uuid4())
             )
             await db.commit()
         fake = _FakeHub("active")
@@ -373,9 +369,7 @@ async def test_the_heartbeat_restores_a_registration_once_the_platform_id_matche
         assert await registration.heartbeat() == STATUS_NEEDS_REREGISTRATION
         async with sessions() as db:
             await db.execute(
-                update(XtmHubRegistration)
-                .where(XtmHubRegistration.id == SINGLETON_ID)
-                .values(platform_id=platform_id)
+                update(XtmHubRegistration).where(XtmHubRegistration.id == SINGLETON_ID).values(platform_id=platform_id)
             )
             await db.commit()
 
@@ -445,7 +439,9 @@ async def test_only_admins_read_or_change_the_registration_and_anyone_reads_the_
         member = SimpleNamespace(id=uuid.uuid4(), is_admin=False, role="user", email="member@acme.one.test")
         async with _client(member) as client:
             assert (await client.get("/api/v1/xtm-hub/registration")).status_code == 403
-            assert (await client.post("/api/v1/xtm-hub/registration", json={"hub_url": _HUB, "token": _TOKEN})).status_code == 403
+            assert (
+                await client.post("/api/v1/xtm-hub/registration", json={"hub_url": _HUB, "token": _TOKEN})
+            ).status_code == 403
             assert (await client.post("/api/v1/xtm-hub/registration/check")).status_code == 403
             assert (await client.delete("/api/v1/xtm-hub/registration")).status_code == 403
             status = await client.get("/api/v1/xtm-hub/registration/status")

@@ -180,9 +180,7 @@ def _as_list(value: Any) -> list[str]:
     return out
 
 
-def _project_interfaces(
-    raw: dict[str, Any], card_versions: list[str]
-) -> list[PartnerInterface]:
+def _project_interfaces(raw: dict[str, Any], card_versions: list[str]) -> list[PartnerInterface]:
     """Read every interface a card declares, in either version's shape.
 
     v0.3 spells this as ``url`` + ``preferredTransport``, with further
@@ -204,9 +202,7 @@ def _project_interfaces(
     def add(url: Any, declared: Any, versions: list[str]) -> None:
         if not isinstance(url, str) or not url.strip():
             return
-        transport = (
-            normalise_transport(declared) if declared is not None else DEFAULT_TRANSPORT
-        )
+        transport = normalise_transport(declared) if declared is not None else DEFAULT_TRANSPORT
         found.append(
             PartnerInterface(
                 url=url.strip(),
@@ -224,9 +220,7 @@ def _project_interfaces(
         # Per-interface versions when declared, the card's list otherwise: an
         # interface that names no version is not a version-less endpoint, it is
         # one that serves what the card serves.
-        versions = _as_list(
-            entry.get("protocolVersion") or entry.get("protocolVersions")
-        ) or card_versions
+        versions = _as_list(entry.get("protocolVersion") or entry.get("protocolVersions")) or card_versions
         add(entry.get("url"), entry.get("protocolBinding") or entry.get("transport"), versions)
 
     for entry in raw.get("additionalInterfaces") or []:
@@ -244,9 +238,7 @@ def _project_interfaces(
     return unique
 
 
-def _merge_versions(
-    card_versions: list[str], interfaces: list[PartnerInterface]
-) -> list[str]:
+def _merge_versions(card_versions: list[str], interfaces: list[PartnerInterface]) -> list[str]:
     merged = list(card_versions)
     for interface in interfaces:
         for version in interface.protocol_versions:
@@ -268,9 +260,7 @@ def project_card(raw: dict[str, Any], *, signature_verified: bool) -> PartnerCar
     if not isinstance(caps, dict):
         # An empty map serialised as ``[]`` declares nothing; it is not malformed.
         caps = {}
-    card_versions = _as_list(
-        raw.get("protocolVersions") or raw.get("protocolVersion") or caps.get("protocolVersions")
-    )
+    card_versions = _as_list(raw.get("protocolVersions") or raw.get("protocolVersion") or caps.get("protocolVersions"))
     interfaces = _project_interfaces(raw, card_versions)
     return PartnerCard(
         name=raw.get("name"),
@@ -282,9 +272,7 @@ def project_card(raw: dict[str, Any], *, signature_verified: bool) -> PartnerCar
         # than derived from ``interfaces`` because it is fingerprinted, and a
         # fingerprint that shifted under an upgrade would suspend every
         # registration on the deployment with ``card_change_unaccepted``.
-        invocation_url=(
-            raw.get("url") or raw.get("endpoint") or (interfaces[0].url if interfaces else None)
-        ),
+        invocation_url=(raw.get("url") or raw.get("endpoint") or (interfaces[0].url if interfaces else None)),
         interfaces=interfaces,
         auth_scheme=(
             next(iter((raw.get("securitySchemes") or {}).keys()), None)

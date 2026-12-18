@@ -59,15 +59,25 @@ async def _owner_and_account(db, name: str = "Sam") -> tuple[User, AgentAccount]
     db.add(owner)
     await db.flush()
     integration = Integration(
-        user_id=owner.id, provider="microsoft", auth_type="oauth", name="ms", status="connected",
+        user_id=owner.id,
+        provider="microsoft",
+        auth_type="oauth",
+        name="ms",
+        status="connected",
         access_token_enc=encrypt_value("t"),
     )
     agent = Agent(name="Helper", slug=f"h-{uuid.uuid4().hex[:8]}", user_id=owner.id)
     db.add_all([integration, agent])
     await db.flush()
     account = AgentAccount(
-        user_id=owner.id, name="My digital twin", provider="microsoft_teams", integration_id=integration.id,
-        agent_id=agent.id, mode="on_behalf", rules=[], account_external_id=f"me-{uuid.uuid4().hex[:6]}",
+        user_id=owner.id,
+        name="My digital twin",
+        provider="microsoft_teams",
+        integration_id=integration.id,
+        agent_id=agent.id,
+        mode="on_behalf",
+        rules=[],
+        account_external_id=f"me-{uuid.uuid4().hex[:6]}",
     )
     db.add(account)
     await db.commit()
@@ -98,9 +108,17 @@ _APP = Decision(False, "application_author")
 
 async def _reply(db, account: AgentAccount, status: str, **fields) -> AgentAccountReply:
     reply = AgentAccountReply(
-        account_id=account.id, user_id=account.user_id, status=status, conversation_type="direct",
-        conversation_id="chat-alice", thread_id="chat-alice", message_id=f"m-{uuid.uuid4().hex[:6]}",
-        sender_name="Alice", inbound_text="Can you share the board deck?", draft_text="Here it is.", **fields,
+        account_id=account.id,
+        user_id=account.user_id,
+        status=status,
+        conversation_type="direct",
+        conversation_id="chat-alice",
+        thread_id="chat-alice",
+        message_id=f"m-{uuid.uuid4().hex[:6]}",
+        sender_name="Alice",
+        inbound_text="Can you share the board deck?",
+        draft_text="Here it is.",
+        **fields,
     )
     db.add(reply)
     await db.commit()
@@ -130,7 +148,9 @@ async def test_a_message_is_one_row_its_grace_period_updates(sessions):
         assert (row.outcome, row.waited, row.reply_id, row.rule_name) == ("sent", True, reply.id, "Direct messages")
         assert row.addressed and row.respond and row.preview == "Can you share the board deck?"
         # The same message id in another conversation is another message.
-        await activity.record_decision(str(account.id), _event("m1", conversation_id="chat-bob"), _APP, "application_author")
+        await activity.record_decision(
+            str(account.id), _event("m1", conversation_id="chat-bob"), _APP, "application_author"
+        )
         assert len(await _rows(scratch, account)) == 2
 
 
@@ -152,7 +172,9 @@ async def test_an_email_handed_to_the_owner_is_its_own_group_with_the_agents_not
                 db, account.id, activity.DecisionFilters(text="pricing"), limit=10, offset=0
             )
             stats = await activity.activity_stats(db, account.id, period="24h", tz="UTC")
-        assert total == 1 and handed[0]["group"] == "needs_owner" and handed[0]["decision"].note == "A pricing decision."
+        assert (
+            total == 1 and handed[0]["group"] == "needs_owner" and handed[0]["decision"].note == "A pricing decision."
+        )
         assert [entry["decision"].message_id for entry in searched] == ["m1"]
         assert stats["groups"]["needs_owner"] == 1 and stats["groups"]["silent"] == 1
         await activity.record_decision(account_id, _event("m1"), _ANSWER, "flagged")
@@ -202,9 +224,18 @@ async def test_the_log_shows_what_a_reply_became_filtered_and_paged(sessions):
         account_id = str(account.id)
         await activity.record_decision(account_id, _event("m1"), _ANSWER, "pending", reply_id=drafted.id)
         await activity.record_decision(
-            account_id, _event("m2", conversation_type="channel", conversation_id="19:ops", conversation_name="Ops > Alerts",
-                              sender_id="app", sender_name="Workflows", text="[FIRING:1] Disk full"),
-            _APP, "application_author",
+            account_id,
+            _event(
+                "m2",
+                conversation_type="channel",
+                conversation_id="19:ops",
+                conversation_name="Ops > Alerts",
+                sender_id="app",
+                sender_name="Workflows",
+                text="[FIRING:1] Disk full",
+            ),
+            _APP,
+            "application_author",
         )
         await activity.record_decision(account_id, _event("m3", text="lunch?"), _NOT_ADDRESSED, "not_addressed")
         await activity.record_decision(account_id, _event("m4"), _ANSWER, "silent")
@@ -215,7 +246,11 @@ async def test_the_log_shows_what_a_reply_became_filtered_and_paged(sessions):
             items, _ = await activity.list_decisions(db, account.id, activity.DecisionFilters(), limit=2, offset=2)
             assert [i["decision"].message_id for i in items] == ["m2", "m1"]
             pending = items[1]
-            assert (pending["outcome"], pending["group"], pending["reply_text"]) == ("pending", "awaiting_approval", "Here it is.")
+            assert (pending["outcome"], pending["group"], pending["reply_text"]) == (
+                "pending",
+                "awaiting_approval",
+                "Here it is.",
+            )
 
             # Approved since: the log says sent, without a second write.
             await db.execute(update(AgentAccountReply).where(AgentAccountReply.id == drafted.id).values(status="sent"))
@@ -269,30 +304,52 @@ async def test_the_analytics_count_what_the_account_did_and_how_fast(sessions):
             await _reply(db, account, "rejected")
             db.add_all(
                 [
-                    Annotation(target_type="agent_account_reply", target_id=sent.id, agent_id=account.agent_id,
-                               user_id=account.user_id, rating="positive"),
-                    Annotation(target_type="agent_account_reply", target_id=approved.id, agent_id=account.agent_id,
-                               user_id=account.user_id, rating="negative"),
+                    Annotation(
+                        target_type="agent_account_reply",
+                        target_id=sent.id,
+                        agent_id=account.agent_id,
+                        user_id=account.user_id,
+                        rating="positive",
+                    ),
+                    Annotation(
+                        target_type="agent_account_reply",
+                        target_id=approved.id,
+                        agent_id=account.agent_id,
+                        user_id=account.user_id,
+                        rating="negative",
+                    ),
                 ]
             )
             await db.commit()
         account_id = str(account.id)
         # Written 5 minutes ago, answered 4 minutes ago: one minute to answer.
-        await activity.record_decision(account_id, _event("m1", created_at=now - timedelta(minutes=5)), _ANSWER, "sent", reply_id=sent.id)
+        await activity.record_decision(
+            account_id, _event("m1", created_at=now - timedelta(minutes=5)), _ANSWER, "sent", reply_id=sent.id
+        )
         await activity.record_decision(account_id, _event("m2"), _ANSWER, "pending", reply_id=approved.id)
         await activity.record_decision(account_id, _event("m3"), _ANSWER, "silent")
         for index in range(4):
             await activity.record_decision(
                 account_id,
-                _event(f"app-{index}", conversation_type="channel", conversation_id="19:ops",
-                       conversation_name="Ops > Alerts", sender_id="app", sender_name="Workflows"),
-                _APP, "application_author",
+                _event(
+                    f"app-{index}",
+                    conversation_type="channel",
+                    conversation_id="19:ops",
+                    conversation_name="Ops > Alerts",
+                    sender_id="app",
+                    sender_name="Workflows",
+                ),
+                _APP,
+                "application_author",
             )
         # Outside the 24 hours, inside the 7 days; the owner's own message does
         # not name the chat, though "Zoe" sorts after "Alice".
         await activity.record_decision(account_id, _event("old"), _NOT_ADDRESSED, "not_addressed")
         await activity.record_decision(
-            account_id, _event("own", sender_id="me", sender_name="Zoe Owner"), Decision(False, "own_message"), "own_message"
+            account_id,
+            _event("own", sender_id="me", sender_name="Zoe Owner"),
+            Decision(False, "own_message"),
+            "own_message",
         )
         async with scratch.sessions() as db:
             await db.execute(
@@ -309,7 +366,9 @@ async def test_the_analytics_count_what_the_account_did_and_how_fast(sessions):
     assert (day["heard"], day["for_agent"]) == (7, 3)
     assert day["groups"]["answered"] == 2 and day["groups"]["silent"] == 1 and day["groups"]["left"] == 4
     assert day["left_reasons"] == {"application_author": 4}
-    assert day["by_conversation_type"]["channel"]["left"] == 4 and day["by_conversation_type"]["direct"]["answered"] == 2
+    assert (
+        day["by_conversation_type"]["channel"]["left"] == 4 and day["by_conversation_type"]["direct"]["answered"] == 2
+    )
     assert day["bucket"] == "hour" and len(day["timeline"]) in (24, 25)
     assert sum(sum(b["counts"].values()) for b in day["timeline"]) == 7
     (ops, alice) = day["conversations"]
@@ -317,7 +376,8 @@ async def test_the_analytics_count_what_the_account_did_and_how_fast(sessions):
     assert (alice["conversation_id"], alice["heard"], alice["for_agent"], alice["answered"]) == ("chat-alice", 3, 3, 2)
     assert (alice["conversation_name"], alice["with_name"]) == (None, "Alice")
     assert [(s["sender"], s["sender_name"], s["heard"]) for s in day["senders"]] == [
-        ("app", "Workflows", 4), ("alice-id", "Alice", 3),
+        ("app", "Workflows", 4),
+        ("alice-id", "Alice", 3),
     ]
     (rule,) = day["rules"]
     assert (rule["rule_id"], rule["matched"], rule["answered"], rule["silent"]) == ("direct", 3, 2, 1)
@@ -397,7 +457,11 @@ async def test_the_owner_reads_the_log_the_replies_and_the_analytics_and_sets_th
             page = (await client.get(f"{base}/decisions?limit=1")).json()
             assert page["total"] == 2 and len(page["items"]) == 1
             (latest,) = page["items"]
-            assert (latest["outcome"], latest["group"], latest["sender_name"]) == ("application_author", "left", "Alice")
+            assert (latest["outcome"], latest["group"], latest["sender_name"]) == (
+                "application_author",
+                "left",
+                "Alice",
+            )
             answered = (await client.get(f"{base}/decisions?group=answered")).json()["items"]
             assert answered[0]["reply_text"] == "Here it is." and answered[0]["reply_status"] == "sent"
 
