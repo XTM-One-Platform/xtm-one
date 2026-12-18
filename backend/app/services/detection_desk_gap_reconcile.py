@@ -71,6 +71,14 @@ marks it ``retest_unavailable``; only a done gap with no re-test result after
 bounded.
 
 #5124: the one-off boot repair is gone; the background pass is the single runner.
+
+#6130: a gap whose remediation card a person answered ``accept_unmet`` (the item ends ``done``) stayed in
+``open_gaps`` stamped ``remediated_at``, read as a fix awaiting its re-test, and a card re-filed by
+#5611 and answered left the entry on its older item. Now the reconcile reads the answer of a done
+item (``payload.answer.option``): ``accept_unmet`` moves the gap to :data:`ACCEPTED_GAPS` (the
+archive, with the person and the date), ``declined`` to ``abandoned_gaps``; only a fix keeps
+``remediated_at`` and its re-test. An ended named item gives way to an ended item of its key filed
+after it. Entries already in that state are repaired by the next pass, which is idempotent.
 """
 
 from __future__ import annotations
@@ -115,6 +123,15 @@ REMEDIATED_AT = "remediated_at"
 RETEST_WINDOW_DAYS = 30
 #: #5119: the field the desk records a gap's re-test item under, on its ``open_gaps`` entry.
 RETEST_ID = "retest_id"
+#: #6130: the list of the gaps a person accepted as residual risk (a done remediation item answered
+#: :data:`ACCEPT_OPTION`): never a fix awaiting its re-test, archived with the person and the date.
+ACCEPTED_GAPS = "accepted_gaps"
+#: #6130: the answer options of a remediation item that end it ``done`` without a fix.
+ACCEPT_OPTION = "accept_unmet"
+DECLINE_OPTION = "declined"
+#: #6130: the reasons a settled gap carries.
+ACCEPTED_REASON = "accepted as residual risk"
+DECLINED_REASON = "remediation declined"
 
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 #: The field names the old shapes used, in the order they are read.
@@ -129,7 +146,7 @@ _CASE_FIELDS = ("ctem_case_id", "case_id")
 #: #5107: where the gaps that left the desk state for good are kept (abandoned, re-test unavailable).
 GAPS_ARCHIVE_KEY = f"{STATE_KEY}:gaps-archive"
 #: The archive's lists and their bound: the newest items kept, the value under the soft limit.
-ARCHIVE_LISTS: tuple[str, ...] = (ABANDONED_GAPS, REMEDIATED_GAPS, RETEST_UNAVAILABLE)
+ARCHIVE_LISTS: tuple[str, ...] = (ABANDONED_GAPS, REMEDIATED_GAPS, ACCEPTED_GAPS, RETEST_UNAVAILABLE)
 ARCHIVE_KEEP_LAST = 100
 ARCHIVE_MAX_CHARS = 24000
 #: The reasons an entry leaves ``open_gaps`` without a cancelled item.
@@ -305,6 +322,8 @@ def reconcile_open_gaps(
     now: datetime | None = None,
     item_keys: dict[str, str] | None = None,
     key_items: dict[str, str] | None = None,
+    item_answers: dict[str, dict[str, Any]] | None = None,
+    item_created: dict[str, datetime] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int]]:
     """The state with ``open_gaps`` keyed, folded and cleared of dead remediations; the counts. Pure.
 
@@ -318,18 +337,26 @@ def reconcile_open_gaps(
     stamped :data:`REMEDIATED_AT` once, while its re-test is due (the desk records ``retest_id`` on it
     and removes it on a passing re-run); it leaves for :data:`REMEDIATED_GAPS` (counted ``remediated``)
     only :data:`RETEST_WINDOW_DAYS` after that stamp.
+
+    #6130: *item_answers* maps an item id to the answer a person gave it (``payload.answer``) and
+    *item_created* to its creation time. An ended named item also gives way to an ended item of its key
+    created after it (a card re-filed by #5611 and already answered). A done item answered
+    :data:`ACCEPT_OPTION` is no fix: its gap leaves for :data:`ACCEPTED_GAPS` (counted ``accepted``),
+    one answered :data:`DECLINE_OPTION` for ``abandoned_gaps``, each with the person and the date and
+    no :data:`REMEDIATED_AT`; only another done item keeps the gap for its re-test.
     """
     moment = now or datetime.now(UTC)
     when = moment.isoformat()
     value = dict(state or {})
     raw = value.get(OPEN_GAPS)
     if not isinstance(raw, list):
-        return value, {"folded": 0, "abandoned": 0, "unkeyed": 0, "remediated": 0}
+        return value, {"folded": 0, "abandoned": 0, "unkeyed": 0, "remediated": 0, "accepted": 0}
     entries, folded = normalise_open_gaps(raw, item_keys)
     ended = DEAD_ITEM_STATUSES + DONE_ITEM_STATUSES
     kept: list[dict[str, Any]] = []
     gone: list[dict[str, Any]] = []
     remediated: list[dict[str, Any]] = []
+    accepted: list[dict[str, Any]] = []
     unkeyed = 0
     for entry in entries:
         key = str(entry.get("key") or "")
@@ -352,7 +379,17 @@ def reconcile_open_gaps(
                 item, status = newer, newer_status
                 # #5119: a new remediation, so the old remediation's re-test no longer applies.
                 entry = {k: v for k, v in entry.items() if k != RETEST_ID}
+            elif newer_status in DONE_ITEM_STATUSES and _created_after(newer, item, item_created):
+                # #6130: a re-filed card already answered is the gap's item; its done stamp starts again,
+                # and a re-test the desk recorded on the entry since then is the newer item's own.
+                item, status = newer, newer_status
+                entry = {k: v for k, v in entry.items() if k != REMEDIATED_AT}
         entry = with_item_id(entry, item)
+        settled = _settled(entry, (item_answers or {}).get(item), status, when)
+        if settled is not None:
+            target, row = settled
+            (accepted if target == ACCEPTED_GAPS else gone).append(row)
+            continue
         if status not in ended and REMEDIATED_AT in entry:
             # #5119: a live item again (re-filed or reopened): its re-test window starts at its next done.
             entry = {k: v for k, v in entry.items() if k != REMEDIATED_AT}
@@ -382,18 +419,61 @@ def reconcile_open_gaps(
         gone_keys = {g.get("key") for g in gone if g.get("key")}
         history = [e for e in history if not e.get("key") or e.get("key") not in gone_keys] + gone
         value[ABANDONED_GAPS] = history[-ABANDONED_KEEP_LAST:]
-    if remediated:
-        previous = value.get(REMEDIATED_GAPS)
+    for name, rows in ((REMEDIATED_GAPS, remediated), (ACCEPTED_GAPS, accepted)):
+        if not rows:
+            continue
+        previous = value.get(name)
         history = [e for e in previous if isinstance(e, dict)] if isinstance(previous, list) else []
-        done_keys = {g.get("key") for g in remediated if g.get("key")}
-        history = [e for e in history if not e.get("key") or e.get("key") not in done_keys] + remediated
-        value[REMEDIATED_GAPS] = history[-ABANDONED_KEEP_LAST:]
+        done_keys = {g.get("key") for g in rows if g.get("key")}
+        history = [e for e in history if not e.get("key") or e.get("key") not in done_keys] + rows
+        value[name] = history[-ABANDONED_KEEP_LAST:]
     return value, {
         "folded": folded,
         "abandoned": len(gone) - unkeyed,
         "unkeyed": unkeyed,
         "remediated": len(remediated),
+        "accepted": len(accepted),
     }
+
+
+def _created_after(newer: str, item: str, item_created: dict[str, datetime] | None) -> bool:
+    """Whether item *newer* was created after item *item* (#6130); False when either time is unknown. Pure."""
+    created = item_created or {}
+    first, then = created.get(item), created.get(newer)
+    return first is not None and then is not None and then > first
+
+
+def answer_option(answer: Any) -> str:
+    """The option key a person chose on a remediation item, lower case; ``""`` when none (#6130). Pure."""
+    if not isinstance(answer, dict):
+        return ""
+    option = answer.get("option")
+    return option.strip().casefold() if isinstance(option, str) else ""
+
+
+def _settled(entry: dict[str, Any], answer: Any, status: str, when: str) -> tuple[str, dict[str, Any]] | None:
+    """Where a gap whose done item was answered without a fix goes, and its archived row (#6130). Pure.
+
+    ``None`` when the gap stays: its item is not done, or its answer is a fix (done, deploy, apply).
+    The row carries no :data:`REMEDIATED_AT` nor :data:`RETEST_ID`: no re-test follows.
+    """
+    if status not in DONE_ITEM_STATUSES:
+        return None
+    option = answer_option(answer)
+    if option not in (ACCEPT_OPTION, DECLINE_OPTION):
+        return None
+    row = {k: v for k, v in entry.items() if k not in (REMEDIATED_AT, RETEST_ID)}
+    by = str(answer.get("answered_by") or answer.get("actor") or "").strip()
+    at = str(answer.get("answered_at") or "").strip() or when
+    if option == ACCEPT_OPTION:
+        row.update({"accepted_reason": ACCEPTED_REASON, "accepted_at": at, "settled_at": when})
+        if by:
+            row["accepted_by"] = by
+        return ACCEPTED_GAPS, row
+    row.update({"abandoned_reason": DECLINED_REASON, "abandoned_at": at, "settled_at": when})
+    if by:
+        row["declined_by"] = by
+    return ABANDONED_GAPS, row
 
 
 def _parsed_time(raw: Any) -> datetime | None:
@@ -432,7 +512,7 @@ def split_archive(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     """
     value = dict(state or {})
     moved: dict[str, list[dict[str, Any]]] = {}
-    for name in (ABANDONED_GAPS, REMEDIATED_GAPS):
+    for name in (ABANDONED_GAPS, REMEDIATED_GAPS, ACCEPTED_GAPS):
         left = value.pop(name, None)
         if isinstance(left, list):
             rows = [e for e in left if isinstance(e, dict) and e]
@@ -603,6 +683,22 @@ def item_maps(scope_items: list[Any], named_items: list[Any]) -> tuple[dict[str,
     return status, item_keys, key_items
 
 
+def item_facts(items: list[Any]) -> tuple[dict[str, dict[str, Any]], dict[str, datetime]]:
+    """The answer each item carries (``payload.answer``) and its creation time, by item id (#6130). Pure."""
+    answers: dict[str, dict[str, Any]] = {}
+    created: dict[str, datetime] = {}
+    for i in items:
+        item_id = str(i.id).lower()
+        payload = getattr(i, "payload", None)
+        answer = payload.get("answer") if isinstance(payload, dict) else None
+        if isinstance(answer, dict):
+            answers[item_id] = answer
+        at = getattr(i, "created_at", None)
+        if isinstance(at, datetime):
+            created[item_id] = at if at.tzinfo else at.replace(tzinfo=UTC)
+    return answers, created
+
+
 async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dict[str, Any]:
     """Normalise and reconcile every desk state row's ``open_gaps``; dry run by default.
 
@@ -628,6 +724,7 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
         "abandoned": 0,
         "unkeyed": 0,
         "remediated": 0,
+        "accepted": 0,
         "archived": 0,
     }
     if not rows:
@@ -640,6 +737,9 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
         WorkItem.workspace_id,
         WorkItem.owner_agent_id,
         WorkItem.created_by_agent_id,
+        # #6130: the answer a person gave (payload.answer) and when the item was filed.
+        WorkItem.payload,
+        WorkItem.created_at,
     )
     items = list(
         (
@@ -656,11 +756,18 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
         for i in (await db.execute(select(*columns).where(WorkItem.id.in_(missing)))).all():
             by_id[str(i.id).lower()] = i
     now = datetime.now(UTC)
+    answers, created = item_facts(list(by_id.values()))
     for row in rows:
         scope_items = [i for i in items if item_in_row_scope(row, i)]
         status, item_keys, key_items = item_maps(scope_items, list(by_id.values()))
         value, counts = reconcile_open_gaps(
-            dict(row.value or {}), status, now=now, item_keys=item_keys, key_items=key_items
+            dict(row.value or {}),
+            status,
+            now=now,
+            item_keys=item_keys,
+            key_items=key_items,
+            item_answers=answers,
+            item_created=created,
         )
         value, moved = split_archive(value)
         if value == row.value:
@@ -670,6 +777,7 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
         out["abandoned"] += counts["abandoned"]
         out["unkeyed"] += counts["unkeyed"]
         out["remediated"] += counts["remediated"]
+        out["accepted"] += counts["accepted"]
         out["archived"] += sum(len(rows_) for rows_ in moved.values())
         if not dry_run:
             if moved:

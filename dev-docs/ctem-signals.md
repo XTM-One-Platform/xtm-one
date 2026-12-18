@@ -133,6 +133,18 @@ Aikido (CTEM-25): the code repository and container image of an issue (name
 and id) go to `evidence.assets`, so the scope gate resolves them to a profile
 asset row (source `aikido`, `external_id` the Aikido id) and to its primary
 asset by the existing asset names; an unmapped repository is `to_validate`.
+The issue detail (#5596) names the code repository by its bare name
+(`connectors`): #6136 reads the `code_repo_id` detail for a bare name too and
+puts the `owner/name` it answers ahead of the bare name (kept) in
+`evidence.assets`, and as the ref when the ref was the bare name. When the read
+fails the bare name is listed in `evidence.bare_repository_names`, and the
+scope gate matches it to the one non-fork `code_repository` asset whose last
+path segment folds to it; two or more such assets stay `subject_unresolved`,
+the reason naming the name and its candidates. A container whose detail names
+its `linked_code_repo_id` adds that code repository (never guessed from the
+image name). The boot repair `ctem_aikido_bare_name_repair` (once per version)
+decides the parked `aikido` `subject_unresolved` signals again; a dismissed or
+decided signal is never read.
 A dependency issue that names its fixed version opens an upgrade case keyed
 and titled on that version (`upgrade:-/<package>@<version>`). An
 `issue.closed` records no signal: it closes the case member of the signals the

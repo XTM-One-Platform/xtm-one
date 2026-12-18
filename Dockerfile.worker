@@ -27,7 +27,7 @@ RUN mkdir /fonts \
 # Chromium. --locked fails the build when pyproject.toml was changed without
 # relocking.
 FROM docker.io/library/python:3.14-slim AS backend-deps
-COPY --from=ghcr.io/astral-sh/uv:0.11.26@sha256:3d868e555f8f1dbc324afa005066cd11e1053fc4743b9808ca8025283e65efa5 /uv /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /usr/local/bin/
 WORKDIR /src
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file /requirements.txt
@@ -75,7 +75,7 @@ ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 # uv/uvx (required for stdio MCP servers distributed as Python packages).
 # Copying the prebuilt binaries from astral's official image is faster and
 # leaner than running their installer script or pulling in pip/pipx.
-COPY --from=ghcr.io/astral-sh/uv:0.11.26@sha256:3d868e555f8f1dbc324afa005066cd11e1053fc4743b9808ca8025283e65efa5 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /uvx /usr/local/bin/
 
 # The backend-deps list, installed into the image's own Python so `uvicorn`,
 # `saq`, `playwright` and `python` resolve as they always have. Every package is

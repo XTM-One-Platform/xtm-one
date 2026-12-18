@@ -170,19 +170,19 @@ dependencies = [
 [dependency-groups]
 dev = [
   "pytest==9.0.3",
-  "pytest-asyncio==1.3.0",
+  "pytest-asyncio==1.5.0",
   "pytest-cov==7.1.0",
   "pytest-randomly==4.1.0",
-  "pytest-xdist==3.8.0",
+  "pytest-xdist==3.9.0",
   # Linting (dev/CI only — not shipped in production images)
   "ruff==0.17.7",
   "vulture==2.16",
   # Type checking (dev/CI only). Scoped strictly to app/services/evaluation/extraction
   # by [tool.mypy] below; the legacy backend is deliberately not checked.
-  "mypy==1.19.1",
+  "mypy==1.20.2",
   # PyYAML's typeshed stubs: without them mypy reports every `import yaml` as
   # import-untyped on the lines the sandbox's backend-types check reads.
-  "types-PyYAML==6.0.12.20261122",
+  "types-PyYAML==6.0.12.20261206",
   # Parses the chat commands' Markdown in their tests, as a CommonMark
   # renderer would (dev/CI only).
   "markdown-it-py==4.0.0",

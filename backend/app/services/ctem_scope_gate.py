@@ -714,6 +714,9 @@ class Resolution:
     #: or inventory asset, each once by its stable key, in the evidence's own spelling. They are a fact
     #: about exposure (a source sees a host the inventory lacks), never a match, so they never resolve.
     unmatched_assets: list[str] = field(default_factory=list)
+    #: #6136: the bare repository names (no owner part, an Aikido issue detail) that more than one non-fork
+    #: ``code_repository`` asset carries, each with the ``owner/name`` candidates: never a match.
+    ambiguous_repositories: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def resolved(self) -> bool:
@@ -1244,8 +1247,13 @@ def resolve(
     if not narrow and evidence_keys and primary_assets is not None:
         # An inventory asset the profile's capped list does not hold still names the reach.
         narrow = any(evidence_keys & r.keys for r in primary_assets.reachers)
+    # #6136: a bare repository name no id read turned into ``owner/name`` names the one non-fork repository of that name.
+    bare_matched = _resolve_bare_repositories(profile, facts, out)
+    narrow = narrow or bool(bare_matched)
     # #3509: a machine matched on its MAC or external reference is in the inventory, whatever its name.
     out.unmatched_assets = [] if identified else _unmatched_evidence_assets(profile, facts, primary_assets)
+    if bare_matched:
+        out.unmatched_assets = [a for a in out.unmatched_assets if stable_key(a) not in bare_matched]
     if narrow:
         out.scope = EVIDENCE_ASSETS_SCOPE
     if facts.subject_kind == "identity":
@@ -1505,6 +1513,41 @@ def _unmatched_evidence_assets(
         if key and key not in known and key not in reacher_keys:
             out.setdefault(key, value)
     return list(out.values())
+
+
+#: #6136: the evidence key the Aikido listener lists its unresolved bare repository names under
+#: (``ctem_aikido_repo_names.BARE_REPOSITORY_EVIDENCE``).
+BARE_REPOSITORY_EVIDENCE = "bare_repository_names"
+
+
+def _resolve_bare_repositories(profile: OrganizationProfile, facts: SignalFacts, out: Resolution) -> set[str]:
+    """#6136: each bare repository name of the evidence to the one non-fork ``code_repository`` asset carrying it.
+
+    An Aikido issue detail names its repository ``connectors``; the GitHub and GitLab imports name it
+    ``owner/name``. When the repository id could not be read, a bare name whose folded form
+    (:func:`_repository_token`) is the last path segment of exactly one non-fork ``code_repository``
+    asset names that asset. Two or more such assets are an ambiguity, listed in
+    ``out.ambiguous_repositories`` and never a match. Only when the evidence names no asset already.
+    Answers the stable keys of the bare names matched.
+    """
+    bare = [b for b in _evidence_list(facts.evidence, BARE_REPOSITORY_EVIDENCE) if b and "/" not in b.strip("/")]
+    if not bare or out.assets:
+        return set()
+    by_token: dict[str, list[AssetEntry]] = {}
+    for asset in profile.assets_exposure:
+        if asset.subcategory != "code_repository" or "fork" in asset.tags or "/" not in asset.name:
+            continue
+        by_token.setdefault(_repository_token(asset.name.rsplit("/", 1)[-1]), []).append(asset)
+    matched: set[str] = set()
+    for name in dict.fromkeys(bare):
+        candidates = by_token.get(_repository_token(name), [])
+        if len(candidates) == 1:
+            if candidates[0] not in out.assets:
+                out.assets.append(candidates[0])
+            matched.add(stable_key(name))
+        elif len(candidates) > 1:
+            out.ambiguous_repositories.append({"name": name, "candidates": sorted(a.name for a in candidates)[:5]})
+    return matched
 
 
 def _resolve_shipped(profile: OrganizationProfile, software: list[str], out: Resolution) -> None:
@@ -2176,15 +2219,24 @@ def decide(
             )
         # #5579: a source id the listener could not resolve (an Aikido repository id) is named, so the cause reads.
         unresolved_ids = [str(i) for i in facts.evidence.get("unresolved_source_ids") or [] if i]
+        # #6136: a bare repository name two inventory repositories carry is named with its candidates.
+        ambiguous = resolution.ambiguous_repositories
         return done(
             "to_validate",
             "subject not resolved to an asset, a primary asset, the software inventory or a shipped product"
-            + (f"; source id not resolved: {', '.join(unresolved_ids[:5])}" if unresolved_ids else ""),
+            + (f"; source id not resolved: {', '.join(unresolved_ids[:5])}" if unresolved_ids else "")
+            + (
+                "; ambiguous repository name: "
+                + "; ".join(f"{a['name']} ({', '.join(a['candidates'])})" for a in ambiguous[:3])
+                if ambiguous
+                else ""
+            ),
             code="subject_unresolved",
             params={
                 "keys": len(resolution.keys),
                 "software": len(resolution.software_refs),
                 **({"unresolved_source_ids": len(unresolved_ids)} if unresolved_ids else {}),
+                **({"ambiguous_repositories": len(ambiguous)} if ambiguous else {}),
             },
         )
 
