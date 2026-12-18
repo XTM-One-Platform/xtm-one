@@ -161,7 +161,7 @@ class _Rows:
 @pytest.mark.asyncio
 async def test_a_read_naming_another_product_decides_nothing_again(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[Any] = []
-    parked = [(uuid.uuid4(), {"reconcile": {"software_refs": [LABEL], "products": []}})]
+    parked: list[tuple[Any, ...]] = [(uuid.uuid4(), datetime(2026, 12, 14, tzinfo=UTC), [LABEL], [])]
 
     class _Db:
         async def execute(self, statement: Any) -> _Rows:
@@ -196,7 +196,7 @@ async def test_a_read_naming_another_product_decides_nothing_again(monkeypatch: 
 @pytest.mark.asyncio
 async def test_a_read_naming_the_product_decides_the_parked_signal_again(monkeypatch: pytest.MonkeyPatch) -> None:
     signal = SimpleNamespace(id=uuid.uuid4())
-    answers: Iterator[list[Any]] = iter([[(signal.id, {"reconcile": {"software_refs": [LABEL]}})], [signal]])
+    answers: Iterator[list[Any]] = iter([[(signal.id, datetime(2026, 12, 14, tzinfo=UTC), [LABEL], None)], [signal]])
 
     class _Db:
         async def execute(self, _statement: Any) -> _Rows:

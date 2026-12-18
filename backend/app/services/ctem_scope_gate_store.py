@@ -3594,8 +3594,12 @@ async def recheck_source_unmatched(
     return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
 
 
-#: #5700: the parked ``version_not_verified`` signals one version recheck call reads (ids and decisions) at most.
+#: #5700: the parked ``version_not_verified`` signals one version recheck call reads (ids and references) at most.
 VERSION_RECHECK_SCAN = 5000
+#: #6118: the candidates one page of a version recheck call reads and matches in its CPU lane thread.
+VERSION_RECHECK_PAGE = 1000
+#: #6118: the wall seconds one version recheck call spends matching references; the rest waits for the next round.
+VERSION_RECHECK_MATCH_BUDGET_S = 5.0
 
 
 def versioned_products(software: Mapping[str, Any] | None) -> list[str]:
@@ -3626,13 +3630,115 @@ def _version_unverified_filter(organization_id: uuid.UUID, since: datetime) -> t
     )
 
 
-def _names_a_product(decision: Any, products: Any) -> bool:
-    """#5700: whether a decision's software references (or matched products) name one of *products*."""
-    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
-    if not isinstance(reconcile, dict):
+def _refs_list(value: Any) -> list[Any]:
+    """#6118: a ``software_refs`` / ``products`` value read from a decision, as a list (anything else: none)."""
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+class VersionRecheckMatcher:
+    """#6118: the product matching of one sync run's version rechecks, built once and memoised.
+
+    #5700 matched every reference of up to :data:`VERSION_RECHECK_SCAN` candidates against a fresh
+    :class:`ProductIndex` on the event loop, in each of up to 50 rounds that rescanned the same oldest
+    candidates: the worker loop stalled 30 to 156 s (ctem.one, 16 to 18 Dec 2026, "Worker absent").
+    The index is built once, a reference is matched once per run, and :attr:`after` (the ``updated_at``,
+    id of the last candidate read) moves past what a decided round read, so the next round reads on.
+    :attr:`unfinished` says the last round stopped (match budget or scan cap) before the candidates ran
+    out with fewer than its batch found: the caller runs another round instead of reading it as the end.
+    Used by one recheck at a time, from its CPU lane thread (:func:`run_in_cpu_lane`).
+    """
+
+    def __init__(self, products: list[str]) -> None:
+        self.products = list(products)
+        self.after: tuple[datetime, uuid.UUID] | None = None
+        self.unfinished = False
+        self._index: Any = None
+        self._seen: dict[str, bool] = {}
+
+    def names(self, refs: list[Any]) -> bool:
+        """Whether one of *refs* (software references or matched products) names one of the products."""
+        for ref in refs:
+            text = str(ref or "")
+            if not text.strip():
+                continue
+            hit = self._seen.get(text)
+            if hit is None:
+                if self._index is None:
+                    from app.services.ctem_primary_assets import ProductIndex
+
+                    self._index = ProductIndex(self.products)
+                hit = self._seen[text] = self._index.any_match(text)
+            if hit:
+                return True
         return False
-    refs = [*(reconcile.get("software_refs") or []), *(reconcile.get("products") or [])]
-    return any(products.any_match(str(ref)) for ref in refs if str(ref or "").strip())
+
+    def pick(
+        self, page: list[Any], want: int, budget_s: float = VERSION_RECHECK_MATCH_BUDGET_S
+    ) -> tuple[list[uuid.UUID], tuple[datetime, uuid.UUID] | None, bool]:
+        """The ids of *page* rows ``(id, updated_at, software_refs, products)`` naming a product, *want* at most.
+
+        Answers the ids, the key of the last row read and whether the page was read to its end (False:
+        *want* reached or *budget_s* spent). Pure CPU: called in a CPU lane thread, never on the loop.
+        """
+        deadline = time.monotonic() + budget_s
+        ids: list[uuid.UUID] = []
+        last: tuple[datetime, uuid.UUID] | None = None
+        for row in page:
+            sid, updated_at, refs, products = row[0], row[1], row[2], row[3]
+            last = (updated_at, sid)
+            if self.names([*_refs_list(refs), *_refs_list(products)]):
+                ids.append(sid)
+                if len(ids) >= want:
+                    return ids, last, False
+            if time.monotonic() > deadline:
+                return ids, last, False
+        return ids, last, True
+
+
+async def _version_recheck_ids(
+    db: AsyncSession, organization_id: uuid.UUID, since: datetime, matcher: VersionRecheckMatcher, batch: int
+) -> tuple[list[uuid.UUID], tuple[datetime, uuid.UUID] | None, bool]:
+    """#6118: the ids of up to *batch* candidates after ``matcher.after`` naming a product, the last key read,
+    and whether the candidates after that key ran out (False: the budget or the scan cap stopped the call).
+
+    Pages of :data:`VERSION_RECHECK_PAGE` rows carrying only the id, ``updated_at`` and the two reference
+    lists (never the whole decision), :data:`VERSION_RECHECK_SCAN` rows per call at most, each page matched
+    in the bulk CPU lane under one wall-time budget for the call.
+    """
+    from sqlalchemy import and_, or_
+
+    reconcile = CtemSignal.decision["reconcile"]
+    deadline = time.monotonic() + VERSION_RECHECK_MATCH_BUDGET_S
+    after = matcher.after
+    ids: list[uuid.UUID] = []
+    scanned = 0
+    exhausted = False
+    while scanned < VERSION_RECHECK_SCAN and len(ids) < batch:
+        query = select(CtemSignal.id, CtemSignal.updated_at, reconcile["software_refs"], reconcile["products"]).where(
+            *_version_unverified_filter(organization_id, since)
+        )
+        if after is not None:
+            query = query.where(
+                or_(
+                    CtemSignal.updated_at > after[0],
+                    and_(CtemSignal.updated_at == after[0], CtemSignal.id > after[1]),
+                )
+            )
+        size = min(VERSION_RECHECK_PAGE, VERSION_RECHECK_SCAN - scanned)
+        page = list((await db.execute(query.order_by(CtemSignal.updated_at, CtemSignal.id).limit(size))).all())
+        if not page:
+            exhausted = True
+            break
+        scanned += len(page)
+        left = max(0.0, deadline - time.monotonic())
+        found, last, read_all = await run_in_cpu_lane(partial(matcher.pick, page, batch - len(ids), left), lane="bulk")
+        ids.extend(found)
+        after = last or after
+        if read_all and len(page) < size:
+            exhausted = True
+        if not read_all or len(page) < size:
+            break
+    return ids, after, exhausted
 
 
 async def recheck_version_unverified(
@@ -3643,6 +3749,7 @@ async def recheck_version_unverified(
     since: datetime,
     now: datetime | None = None,
     batch: int = RECHECK_BATCH,
+    matcher: VersionRecheckMatcher | None = None,
 ) -> dict[str, int]:
     """#5700: the signals parked ``version_not_verified`` decided again once an endpoint read wrote their versions.
 
@@ -3655,30 +3762,33 @@ async def recheck_version_unverified(
     version), is decided again, *batch* per call, oldest first. A read that wrote no versioned row for a
     signal's product decides it not again. Idempotent: a decided signal's ``updated_at`` moves past *since*.
     The caller (a sync run) commits; the OpenCTI reads are taken with ``release=False`` (#2781).
-    """
-    from app.services.ctem_primary_assets import ProductIndex
 
+    #6118: the matching runs in the bulk CPU lane, never on the event loop, under
+    :data:`VERSION_RECHECK_MATCH_BUDGET_S`; *matcher* (one per sync run) keeps the index, the answers per
+    reference and the read position across rounds, moved only once a round's decisions are taken, and
+    ``matcher.unfinished`` when the round was cut before the candidates ran out with fewer than *batch* found.
+    """
     if not products:
         return {}
-    candidates = (
-        await db.execute(
-            select(CtemSignal.id, CtemSignal.decision)
-            .where(*_version_unverified_filter(organization_id, since))
-            .order_by(CtemSignal.updated_at)
-            .limit(VERSION_RECHECK_SCAN)
-        )
-    ).all()
-    index = ProductIndex(products)
-    ids = [sid for sid, decision in candidates if _names_a_product(decision, index)][: max(1, int(batch))]
+    matcher = matcher if matcher is not None else VersionRecheckMatcher(products)
+    matcher.unfinished = False
+    want = max(1, int(batch))
+    ids, after, exhausted = await _version_recheck_ids(db, organization_id, since, matcher, want)
     if not ids:
+        matcher.after = after
+        matcher.unfinished = not exhausted
         return {}
     rows = list(
         (await db.execute(select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(CtemSignal.updated_at))).scalars()
     )
-    if not rows:
-        return {}
-    await prepare_cve_reads(db, rows, release=False)
-    return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
+    if rows:
+        await prepare_cve_reads(db, rows, release=False)
+        decided = await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
+    else:
+        decided = {}
+    matcher.after = after
+    matcher.unfinished = not exhausted and len(ids) < want
+    return decided
 
 
 async def _included_for(db: AsyncSession, source: str) -> tuple[str, ...]:

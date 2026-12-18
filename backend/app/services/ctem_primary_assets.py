@@ -688,11 +688,13 @@ OS_COMPONENT_WORDS: frozenset[str] = frozenset(
 )
 
 
+@lru_cache(maxsize=65536)
 def is_os_reference(product: str) -> bool:
     """Whether reference *product* names one operating system release (``windows 10``, ``macos sonoma``, #5321).
 
     An OS family word followed by more words, after an optional vendor word: a bare family
     (``windows``, :func:`is_family_word`) is handled by its own rules and answers False.
+    #6118: memoised (pure): the version recheck reached it once per product and reference pair.
     """
     text = " ".join(_TOKEN.findall(_needle(str(product or ""))))
     for vendor in ("microsoft ", "apple "):

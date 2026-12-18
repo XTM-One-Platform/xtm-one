@@ -900,6 +900,9 @@ async def _recheck_version_unverified(db: AsyncSession, products: list[str]) -> 
     The batches of :func:`_recheck_source_unmatched`: each in its own savepoint, halved on a statement
     timeout down to :data:`RECHECK_MIN_BATCH`, at most :data:`RECHECK_MAX_ROUNDS` per run (idempotent: a
     signal decided again moves past *since*; what the cap leaves is taken by the next read of those versions).
+    #6118: one :class:`VersionRecheckMatcher` for the run: the product index is built once, each reference
+    matched once, and a round reads on after the candidates the round before it read; a round cut by
+    the match budget or the scan cap (``matcher.unfinished``) is followed by another, never read as the end.
     """
     from app.core.utils import is_statement_timeout
     from app.services import ctem_scope_gate_store
@@ -921,11 +924,12 @@ async def _recheck_version_unverified(db: AsyncSession, products: list[str]) -> 
     since = datetime.now(UTC)
     counts: dict[str, Any] = {}
     batch = RECHECK_SYNC_BATCH
+    matcher = ctem_scope_gate_store.VersionRecheckMatcher(products)
     for _ in range(RECHECK_MAX_ROUNDS):
         try:
             async with db.begin_nested():
                 decided = await ctem_scope_gate_store.recheck_version_unverified(
-                    db, organization_id=primary.id, products=products, since=since, batch=batch
+                    db, organization_id=primary.id, products=products, since=since, batch=batch, matcher=matcher
                 )
         except Exception as exc:
             if _cut(exc):
@@ -937,7 +941,8 @@ async def _recheck_version_unverified(db: AsyncSession, products: list[str]) -> 
             return {**counts, "error": format_exception_message(exc)[:300]}
         for state, count in decided.items():
             counts[state] = counts.get(state, 0) + count
-        if sum(decided.values()) < batch:
+        # #6118: a round the match budget or the scan cap cut before the candidates ran out is no end.
+        if sum(decided.values()) < batch and not matcher.unfinished:
             break
     return counts
 
