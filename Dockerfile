@@ -5,7 +5,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: Build frontend
 # ---------------------------------------------------------------------------
-FROM docker.io/library/node:24.21.0-alpine3.24@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1 AS frontend-build
+FROM docker.io/library/node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS frontend-build
 
 WORKDIR /app
 COPY frontend/package.json frontend/yarn.lock frontend/.yarnrc.yml ./
@@ -29,7 +29,7 @@ RUN yarn vite build
 # ---------------------------------------------------------------------------
 # Stage 1b: Build Office Add-in
 # ---------------------------------------------------------------------------
-FROM docker.io/library/node:24.21.0-alpine3.24@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1 AS addin-build
+FROM docker.io/library/node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS addin-build
 
 WORKDIR /app
 COPY apps/microsoft-office/package.json apps/microsoft-office/package-lock.json* ./
