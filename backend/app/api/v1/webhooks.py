@@ -2238,6 +2238,43 @@ def _generic_webhook_event_key(payload: object, request: Request) -> object:
     return f"{gh_event}.{gh_action}" if gh_event else gh_action
 
 
+#: #6119: the providers whose CTEM recording stays on the request: their routes run recorders of their own
+#: after it (the analyst mark, the OpenAEV facts and results, the tracked organizations) on the same delivery.
+_CTEM_INLINE_PROVIDERS = frozenset({"opencti", "openaev"})
+
+
+async def _note_ctem_delivery(
+    provider: str, event_key: str, payload: dict[str, object], *, verified: bool, integration_id: str | None
+) -> None:
+    """Hand a delivery to the CTEM listeners (#826) without holding the request on its recording (#6119).
+
+    A verified delivery a listener records (``ctem_signal_listeners.records_event``) of any provider but
+    OpenCTI and OpenAEV is written to the durable signal inbox
+    (``ctem_signal_inbox.accept``, #2570) and recorded by its drain on the worker, off the web loop and on the
+    intake engine: an Aikido issue delivery read its issue detail, its repository, upserted its finding and
+    recorded its signal inline, 31 to 47 s a request, and a burst of them took the web pods to the OOM kill.
+    An unverified delivery records nothing (``note_event`` refuses it), nor does Copilot mode: nothing is
+    queued for them. Any other delivery only stamps its integration, inline as before. A failed queue write falls
+    back to the inline recording, never loses the delivery.
+    """
+    from app.core.config import settings
+
+    if provider in _CTEM_INLINE_PROVIDERS or not ctem_signal_listeners.records_event(provider, event_key):
+        await ctem_signal_listeners.note_event(
+            provider, event_key, payload, verified=verified, integration_id=integration_id
+        )
+        return
+    if not verified or settings.is_copilot_like:
+        return
+    try:
+        await ctem_signal_inbox.accept(provider, str(integration_id or ""), event_key, payload, verified=True)
+    except Exception:
+        logger.warning("CTEM %s %s delivery not queued; recorded on the request", provider, event_key, exc_info=True)
+        await ctem_signal_listeners.note_event(
+            provider, event_key, payload, verified=verified, integration_id=integration_id
+        )
+
+
 # ---------------------------------------------------------------------------
 # Webhook idempotency / deduplication
 # ---------------------------------------------------------------------------
@@ -3424,7 +3461,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
         # event reaches an assignment (#826). Only a delivery verified against
         # a configured webhook secret records one: this route accepts an
         # unsigned delivery when no OAuth default or no secret is set.
-        await ctem_signal_listeners.note_event(
+        await _note_ctem_delivery(
             provider,
             event_key,
             payload,
@@ -4315,8 +4352,9 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                 "method": request.method,
             }
             # A change in exposure the CTEM loop listens to (#826), from a
-            # delivery verified against a configured webhook secret only.
-            await ctem_signal_listeners.note_event(
+            # delivery verified against a configured webhook secret only;
+            # queued, never recorded on the request (#6119).
+            await _note_ctem_delivery(
                 provider,
                 event_key,
                 payload,
@@ -5194,8 +5232,9 @@ async def receive_assignment_webhook(
                 )
             # A change in exposure the CTEM loop listens to (#826): a provisioned
             # OpenCTI trigger delivers here; the signal is recorded once per object,
-            # from a delivery verified against a configured webhook secret only.
-            await ctem_signal_listeners.note_event(
+            # from a delivery verified against a configured webhook secret only;
+            # queued, never recorded on the request (#6119).
+            await _note_ctem_delivery(
                 provider,
                 event_key,
                 payload,
