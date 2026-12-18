@@ -9,7 +9,10 @@
  * `srExact` (#5272) is for a figure inside a control's accessible name (a
  * segment, a tab): the compact text is hidden from assistive technology and
  * the exact value is read instead, so the name says "All 99,816", not
- * "All 99.8K". It applies only when the two texts differ.
+ * "All 99.8K". It applies only when the two texts differ. The figure and its
+ * `sr-only` text share one positioned box (`relative`), so the absolutely
+ * positioned screen-reader text stays inside its caller's scroll clip and never
+ * widens the page (UX r3 B1 on #6147: a Kanban header scrolled the page sideways).
  */
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
@@ -44,9 +47,9 @@ export function CompactFigure({ children, exact, className, testId, srExact = fa
   );
   if (!srExact || same) return figure;
   return (
-    <>
+    <span className="relative inline-flex">
       {figure}
       <span className="sr-only">{exact}</span>
-    </>
+    </span>
   );
 }
