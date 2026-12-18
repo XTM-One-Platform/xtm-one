@@ -57,6 +57,9 @@ const CANNOT_CHANGE_THE_CATALOG = new Set([
   "useIntegrationApi.ts: useDeleteMyCredential",
   "useIntegrationApi.ts: useSetMyApiKey",
   "useIntegrationApi.ts: useDeleteUserCredential",
+  // A pending sign-in handoff changes no integration's name or listing.
+  "useIntegrationApi.ts: useRequestSignInHandoff",
+  "useIntegrationApi.ts: useCancelSignInHandoff",
 ]);
 
 test("every hook that invalidates the list of an entity the catalog lists also syncs the catalog", () => {

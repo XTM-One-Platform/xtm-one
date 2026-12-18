@@ -14063,6 +14063,83 @@ def build_agent_builder_tool(
             changed = ", ".join(updated) or "nothing (the connected-account choice was already so)"
             return f"Integration **{integ.name}** updated: {changed}.{note}"
 
+    async def _integration_sign_in(
+        integration_id: str,
+        *,
+        cancel: bool,
+        user: object = None,
+        message: str = "",
+        expires_in_days: object = None,
+    ) -> str:
+        """request_integration_sign_in / cancel_integration_sign_in (#6106)."""
+        from app.core.database import async_session as _builder_session
+        from app.models.integration import Integration
+        from app.models.user import User
+        from app.services.integration_sign_in_handoff import (
+            HandoffRefusedError,
+            cancel_handoff,
+            describe,
+            request_handoff,
+        )
+        from app.services.share_principals import principal_entries, resolve_principals
+
+        try:
+            uid = uuid.UUID(user_id)
+        except (ValueError, AttributeError):
+            return "Sign-in requests are not available for anonymous users."
+        integ_uuid, id_err = _validate_id_arg(integration_id, "integration_id")
+        if id_err:
+            return id_err
+        entries = [] if cancel else principal_entries(user)
+        if not cancel and len(entries) != 1:
+            return "Name exactly one person in `user` (an email address or a user id)."
+        async with _builder_session() as _db:
+            caller = await _load_caller_user_for_builder(_db, uid)
+            integ, perm_err = await _load_manageable_entity_for_builder(
+                _db, Integration, uid, integ_uuid, action="edit", entity_label="integration", lock=True
+            )
+            if perm_err is not None or integ is None or caller is None:
+                return perm_err or f"Integration `{integration_id}` not found."
+            try:
+                if cancel:
+                    had = await cancel_handoff(_db, integration=integ, actor=caller)
+                    await _db.commit()
+                    if not had:
+                        return f"Integration **{integ.name}** has no pending sign-in request."
+                    return f"Sign-in request on **{integ.name}** cancelled; the person was told and has no access left."
+                resolved = await resolve_principals(_db, entries)
+                if refusal := resolved.refusal(granting=True):
+                    return f"Sign-in not requested - {refusal}"
+                signer = await _db.get(User, uuid.UUID(resolved.users[0].id))
+                await request_handoff(
+                    _db,
+                    integration=integ,
+                    actor=caller,
+                    signer=signer,
+                    message=message,
+                    expires_in_days=expires_in_days,
+                    agent_id=agent_id,
+                )
+            except HandoffRefusedError as exc:
+                return f"Sign-in not {'cancelled' if cancel else 'requested'} - {exc}."
+            await _db.commit()
+            pending = await describe(_db, integ.id, uid) or {}
+            return (
+                f"Sign-in of **{integ.name}** handed to {resolved.users[0].label} until "
+                f"{pending.get('expires_at')}: they were notified with a link and can only run Connect. "
+                "Their sign-in removes the access and raises `integration.connected`."
+            )
+
+    async def _request_integration_sign_in(
+        integration_id: str, user: object = None, message: str = "", expires_in_days: object = None
+    ) -> str:
+        return await _integration_sign_in(
+            integration_id, cancel=False, user=user, message=message, expires_in_days=expires_in_days
+        )
+
+    async def _cancel_integration_sign_in(integration_id: str) -> str:
+        return await _integration_sign_in(integration_id, cancel=True)
+
     async def _delete_integration(integration_id: str) -> str:
         from sqlalchemy import select
 
@@ -14236,6 +14313,8 @@ def build_agent_builder_tool(
     executor.register("create_integration", _create_integration)
     executor.register("update_integration", _update_integration)
     executor.register("delete_integration", _delete_integration)
+    executor.register("request_integration_sign_in", _request_integration_sign_in)
+    executor.register("cancel_integration_sign_in", _cancel_integration_sign_in)
     executor.register("import_agent_memory", _import_agent_memory)
     executor.register("list_prompts", _list_prompts)
     executor.register("get_prompt", _get_prompt)
@@ -16631,6 +16710,35 @@ def build_agent_builder_tool(
                         "description": "The UUID of the integration to delete",
                     },
                 },
+                "required": ["integration_id"],
+            },
+            source="builtin:platform",
+        ),
+        ToolDefinition(
+            name="request_integration_sign_in",
+            description=(
+                "Ask one person to sign an OAuth integration in with their own account. Owner or admin. "
+                "They get a sign-in-only access (Connect, nothing else) and a notification with a link; "
+                "their sign-in removes it and raises integration.connected. Replaces a pending request."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "integration_id": {"type": "string"},
+                    "user": {"type": "string", "description": "Email or user id"},
+                    "message": {"type": "string", "description": "Shown to them; never a credential"},
+                    "expires_in_days": {"type": "integer", "description": "1-30, default 7"},
+                },
+                "required": ["integration_id", "user"],
+            },
+            source="builtin:platform",
+        ),
+        ToolDefinition(
+            name="cancel_integration_sign_in",
+            description="Withdraw an integration's pending sign-in request. Owner or admin.",
+            input_schema={
+                "type": "object",
+                "properties": {"integration_id": {"type": "string"}},
                 "required": ["integration_id"],
             },
             source="builtin:platform",

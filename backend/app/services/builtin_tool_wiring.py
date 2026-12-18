@@ -178,6 +178,8 @@ GROUP_SUB_SUITES: dict[str, dict[str, tuple[str, ...]]] = {
             "create_integration",
             "update_integration",
             "delete_integration",
+            "request_integration_sign_in",
+            "cancel_integration_sign_in",
             "import_agent_memory",
             "list_prompts",
             "get_prompt",
