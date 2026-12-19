@@ -146,6 +146,13 @@ def _actor_label(actor: Any) -> str:
     )
 
 
+def _more_rows(rows: int) -> str:
+    """The note naming the rows counted in the totals but not written out."""
+    if rows <= _MAX_ROWS:
+        return ""
+    return f"\n({rows - _MAX_ROWS} more row(s) not shown, counted in the total: narrow the range or lower 'limit'.)"
+
+
 def _page_footer(data: dict[str, Any]) -> str:
     if data.get("has_more") and data.get("next_page"):
         return f"\nMore results: call again with page='{data['next_page']}'."
@@ -236,7 +243,8 @@ def format_claude_code_usage(data: dict[str, Any]) -> str:
     """Claude Code records: one line per actor and day, with the estimated cost by model."""
     lines: list[str] = []
     total = Decimal(0)
-    for record in (data.get("data") or [])[:_MAX_ROWS]:
+    records = data.get("data") or []
+    for index, record in enumerate(records):
         metrics = record.get("core_metrics") or {}
         loc = metrics.get("lines_of_code") or {}
         cost = Decimal(0)
@@ -245,6 +253,8 @@ def format_claude_code_usage(data: dict[str, Any]) -> str:
             cost += _decimal((entry.get("estimated_cost") or {}).get("amount"))
             models.append(str(entry.get("model") or "?"))
         total += cost
+        if index >= _MAX_ROWS:
+            continue
         kind = record.get("subscription_type") or record.get("customer_type") or ""
         lines.append(
             f"- {str(record.get('date') or '')[:10]} {_actor_label(record.get('actor')) or '?'}"
@@ -257,8 +267,9 @@ def format_claude_code_usage(data: dict[str, Any]) -> str:
     if not lines:
         return "No Claude Code usage on this day." + _page_footer(data)
     return (
-        f"Claude Code usage, {len(lines)} record(s), estimated total on this page ${_cents_to_usd(total)}:\n"
+        f"Claude Code usage, {len(records)} record(s), estimated total on this page ${_cents_to_usd(total)}:\n"
         + "\n".join(lines)
+        + _more_rows(len(records))
         + _page_footer(data)
     )
 
@@ -267,9 +278,12 @@ def format_analytics_cost(data: dict[str, Any], groups: list[str]) -> str:
     """Cost-by-dimension rows: net amount (after discounts, before credits) and list price."""
     lines: list[str] = []
     total = Decimal(0)
-    for row in (data.get("data") or [])[:_MAX_ROWS]:
+    rows = data.get("data") or []
+    for index, row in enumerate(rows):
         cost = row.get("cost") or {}
         total += _decimal(cost.get("amount"))
+        if index >= _MAX_ROWS:
+            continue
         group = dict(row.get("group") or {})
         if "actor" in group:
             group["actor"] = _actor_label(group.get("actor")) or None
@@ -285,8 +299,11 @@ def format_analytics_cost(data: dict[str, Any], groups: list[str]) -> str:
         return "No cost in this range." + _page_footer(data)
     refreshed = data.get("data_refreshed_at")
     return (
-        f"Anthropic cost by dimension (USD), {len(lines)} row(s), total on this page ${_cents_to_usd(total)}"
-        f"{', data as of ' + str(refreshed) if refreshed else ''}:\n" + "\n".join(lines) + _page_footer(data)
+        f"Anthropic cost by dimension (USD), {len(rows)} row(s), total on this page ${_cents_to_usd(total)}"
+        f"{', data as of ' + str(refreshed) if refreshed else ''}:\n"
+        + "\n".join(lines)
+        + _more_rows(len(rows))
+        + _page_footer(data)
     )
 
 

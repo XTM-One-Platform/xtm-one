@@ -248,6 +248,38 @@ async def test_a_missing_key_short_circuits():
     assert "api key is missing" in out.lower()
 
 
+def test_rows_past_the_cap_are_counted_and_named():
+    """Review on #6290: rows past the cap count in the total and the note names them."""
+    cap = anthropic_admin._MAX_ROWS
+    rows = [
+        {
+            "starting_at": "2026-11-01T00:00:00Z",
+            "ending_at": "2026-11-02T00:00:00Z",
+            "group": {},
+            "cost": {"amount": "100"},
+        }
+        for _ in range(cap + 5)
+    ]
+    out = anthropic_admin.format_analytics_cost({"data": rows}, [])
+    assert f"{cap + 5} row(s), total on this page ${cap + 5}.00" in out
+    assert "5 more row(s) not shown, counted in the total" in out
+    assert out.count("\n- ") == cap
+
+    records = [
+        {
+            "date": "2026-11-01",
+            "actor": {"email_address": f"u{i}@x"},
+            "core_metrics": {},
+            "model_breakdown": [{"model": "m", "estimated_cost": {"amount": "100"}}],
+        }
+        for i in range(cap + 3)
+    ]
+    out = anthropic_admin.format_claude_code_usage({"data": records})
+    assert f"{cap + 3} record(s), estimated total on this page ${cap + 3}.00" in out
+    assert "3 more row(s) not shown, counted in the total" in out
+    assert out.count("\n- ") == cap
+
+
 def test_registered_in_the_builders_and_the_catalog():
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.services.integration_tools import PROVIDER_TOOLS
