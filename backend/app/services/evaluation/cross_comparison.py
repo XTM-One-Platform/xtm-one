@@ -70,6 +70,7 @@ from app.services.evaluation.metric_package import (
     quality_catalog,
     reference_key,
 )
+from app.services.evaluation.reference_runs import configured_agent_run
 from app.services.evaluation.subjects import subject_id
 
 #: The most evaluations one comparison takes: the page lays them out side by side.
@@ -289,7 +290,7 @@ async def compare_evaluations(
                 .where(
                     EvaluationRun.evaluation_id.in_(ids),
                     EvaluationRun.status == "completed",
-                    EvaluationRun.arm == "real",
+                    configured_agent_run(),
                 )
                 .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id)
             )
