@@ -2007,6 +2007,8 @@ async def relink_ctem_case_ticket(
         base_url=getattr(settings, "frontend_url", "") or "",
         relink_key=key,
         recreate=not key,
+        # #6225: the case page's relink is an explicit replace: the old ticket is retired.
+        replace=True,
         # A person's action on the case page: the daily cap binds an agent's ticket only (#2901).
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id) if not key else (),

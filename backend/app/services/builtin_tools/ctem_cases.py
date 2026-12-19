@@ -2811,10 +2811,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         return str(item.get("id") or "")
 
     def _relink_args(relink_key: object, recreate: object) -> dict[str, Any]:
-        """The relink arguments of sync_one (#3174), only when asked: a plain sync passes none."""
+        """The relink arguments of sync_one (#3174), only when asked: a plain sync passes none.
+
+        #6225: a key alone adds that ticket and keeps a live one followed; a key with *recreate* replaces it.
+        """
         key = str(relink_key or "").strip()
         if key:
-            return {"relink_key": key}
+            return {"relink_key": key, "replace": True} if recreate else {"relink_key": key}
         return {"recreate": True} if recreate else {}
 
     def _move_args(move_to: str, adopt_url: str) -> dict[str, Any]:
@@ -2836,10 +2839,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
         #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
-        *recreate* opens a new one; the old ticket stays in the case history. #4801, #6005: a ticket the call
-        opens carries the answered option's own steps, else the *steps* given, else the decision's flat list;
-        the answer names ``steps_source``. A sync with *steps* rewrites the open ticket's steps section, or
-        its notes say why the body is unchanged.
+        *recreate* opens a new one; the old ticket stays in the case history. #6225: *relink_key* alone keeps a
+        live managed ticket followed status-only beside the new one (retired only when gone); with *recreate*
+        too, it is replaced and retired. The answer's notes say which ticket stays followed.
+        #4801, #6005: a ticket the call opens carries the answered option's own steps, else the *steps* given,
+        else the decision's flat list; the answer names ``steps_source``. A sync with *steps* rewrites the open
+        ticket's steps section, or its notes say why the body is unchanged.
         #4935: *detach* takes the managed ticket out of the sync without linking or opening another.
         """
         if detach and (create or recreate or str(relink_key or "").strip()):
@@ -5259,7 +5264,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=("Create (Mobilize gate), sync, relink/recreate, detach, move_to or adopt_url a CTEM ticket."),
+            description=(
+                "Create (Mobilize gate), sync, relink/recreate, detach, move_to or adopt_url a CTEM ticket. "
+                "relink_key keeps a live ticket followed; with recreate it replaces it."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {

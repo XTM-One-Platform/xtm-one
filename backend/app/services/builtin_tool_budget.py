@@ -198,7 +198,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: gap fixed by an endpoint prevention control is one production change; total 514,598 on 17 Dec 2026).
 #: Raised to 515_300 for ``request_integration_sign_in`` and ``cancel_integration_sign_in`` (#6106: one
 #: person signs an integration in with a sign-in-only access; total 515,257 on 17 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 515_300
+#: Raised to 515_400 for the relink wording of ``sync_ctem_case_ticket`` (#6225: a relink_key keeps a live
+#: ticket followed, recreate replaces it; total 515,368 on 19 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 515_400
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

@@ -1570,7 +1570,8 @@ def ticket_follow_up(case: CtemCase, behaviors: Any, now: datetime) -> dict[str,
     from app.services.ctem_case_status import TICKET_ACTIVE
 
     rows: list[dict[str, Any]] = []
-    for ticket in managed_tickets(case):
+    # #6225: a ticket a relink kept followed is waited on as a managed one.
+    for ticket in [*managed_tickets(case), *followed_tickets(case)]:
         if str(ticket.get("status") or "open") not in TICKET_ACTIVE:
             continue
         target = behaviors.by_id(ticket_target(ticket)) if behaviors is not None else None
@@ -1605,6 +1606,144 @@ def every_ticket_done(case: CtemCase) -> bool:
     """Whether every ticket the sync manages on *case* is done (#5153): the case's re-test waits for the last one."""
     tickets = managed_tickets(case)
     return bool(tickets) and all(t.get("status") == "done" for t in tickets)
+
+
+# --- Followed tickets (#6225): a live ticket a relink kept beside the new one ---------------
+
+#: #6225: the reason prefix :func:`relink_ticket` wrote on the ticket it retired before the fix.
+RELINK_RETIRED_PREFIX = "relinked to "
+#: #6225: the ticket statuses a followed ticket is still read in.
+_FOLLOWED_ACTIVE = ("open", "in_progress")
+
+
+def ticket_is_gone(ticket: dict[str, Any]) -> bool:
+    """Whether a managed ticket no longer tracks work (#6225): deleted or unreadable as a ticket, or cancelled.
+
+    Only such a ticket is retired by a relink with a key; a live one stays followed (:func:`followed_tickets`).
+    """
+    sync = ticket.get("sync") or {}
+    return (
+        sync.get("fix_code") == "relink_case"
+        or ticket.get("status") == "cancelled"
+        or closed_by_owner(ticket)
+        or is_detached(ticket)
+    )
+
+
+def _legacy_relink_retired(ticket: dict[str, Any]) -> bool:
+    """A ticket a relink retired before #6225 while it was still in flight: read again, status-only."""
+    sync = ticket.get("sync") or {}
+    return (
+        is_retired(ticket)
+        and str(sync.get("retired_reason") or "").startswith(RELINK_RETIRED_PREFIX)
+        and ticket.get("status") in _FOLLOWED_ACTIVE
+        and sync.get("fix_code") != "relink_case"
+        and not sync.get("relink_retired")
+    )
+
+
+def _mark_relink_retired(case: CtemCase, key: str) -> None:
+    """Stamp the ticket a relink just retired (#6225: gone or replaced on purpose), so it is never read again."""
+    case.tickets = [
+        {**t, "sync": {**(t.get("sync") or {}), "relink_retired": True}}
+        if isinstance(t, dict) and str(t.get("key") or "") == key and is_retired(t)
+        else t
+        for t in (case.tickets or [])
+    ]
+
+
+def followed_tickets(case: CtemCase) -> list[dict[str, Any]]:
+    """The tickets *case* follows status-only beside its managed ones (#6225), oldest first (pure).
+
+    A ticket a relink with a key kept live (``sync.followed``), and a ticket a relink retired before
+    #6225 whose last pulled status was still open or in progress. A managed, detached or pending one is not.
+    """
+    managed = {id(t) for t in managed_tickets(case)}
+    found: list[dict[str, Any]] = []
+    for ticket in case.tickets or []:
+        if not isinstance(ticket, dict) or id(ticket) in managed or not ticket.get("sync"):
+            continue
+        if is_pending_creation(ticket) or is_detached(ticket) or not str(ticket.get("key") or "").strip():
+            continue
+        sync = ticket.get("sync") or {}
+        if (sync.get("followed") and not is_retired(ticket)) or _legacy_relink_retired(ticket):
+            found.append(ticket)
+    return found
+
+
+def _follow(case: CtemCase, ticket: dict[str, Any]) -> dict[str, Any]:
+    """Mark *ticket* followed status-only (#6225), in place in ``case.tickets``; the marked entry. The caller commits."""
+    sync = {k: v for k, v in (ticket.get("sync") or {}).items() if k not in ("retired_at", "retired_reason")}
+    marked = {**ticket, "sync": {**sync, "followed": True}}
+    case.tickets = [marked if t is ticket else t for t in (case.tickets or [])]
+    return marked
+
+
+async def pull_followed_tickets(
+    db: AsyncSession,
+    case: CtemCase,
+    adapter: TicketingAdapter,
+    sync: Any,
+    *,
+    events: case_loop.PendingEvents | None = None,
+    now: datetime | None = None,
+) -> list[str]:
+    """Read the status of every ticket *case* follows (#6225); the notes of what moved. The caller commits.
+
+    Status-only: nothing is pushed to a followed ticket (another case may own it) and the case state is not
+    moved by it. A status change writes a ``ticket`` event. A ticket that reaches ``done`` on an open case asks
+    the re-test of the assets it covers (``done_starts_retest``); one closed by its owner is detached (#4935).
+    A read that fails keeps the ticket as it was, for the next pass.
+    """
+    now = now or datetime.now(UTC)
+    notes: list[str] = []
+    for ticket in followed_tickets(case):
+        key = str(ticket.get("key"))
+        try:
+            remote = await adapter.read_status(key)
+        except TicketingError as exc:
+            logger.info("CTEM followed ticket %s not read: %s", key, exc)
+            continue
+        before = ticket.get("status")
+        if _legacy_relink_retired(ticket):
+            ticket = _follow(case, ticket)
+        moved = before != remote.status
+        updated = {
+            **ticket,
+            "status": remote.status,
+            "url": remote.url or ticket.get("url"),
+            "at": now.isoformat() if moved else ticket.get("at", now.isoformat()),
+            "sync": {
+                **(ticket.get("sync") or {}),
+                "state": "in_sync",
+                "since": now.isoformat(),
+                "external_status": remote.external_status,
+            },
+        }
+        case.tickets = [updated if t is ticket else t for t in (case.tickets or [])]
+        if not moved:
+            continue
+        evidence = f"{ticket.get('integration')}:{key}"
+        db.add(
+            CtemCaseEvent(
+                case_id=case.id,
+                actor="system",
+                kind="ticket",
+                at=now,
+                from_value=before,
+                to_value=remote.status,
+                evidence=evidence,
+            )
+        )
+        if closed_by_owner(updated):
+            detach_ticket(db, case, updated, now, reason=owner_closure_reason(updated))
+            notes.append(f"the followed ticket {key} was closed by its owner without the work done: detached")
+        elif remote.status == "done" and case.state in OPEN_STATES and getattr(sync, "done_starts_retest", True):
+            _raise_retest(events, case, now, db=db, ticket=updated)
+            notes.append(f"the followed ticket {key} is done: the re-test of the assets it covers is asked")
+        else:
+            notes.append(f"the followed ticket {key} is {remote.status}")
+    return notes
 
 
 def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **extra: Any) -> dict[str, Any]:
@@ -3335,7 +3474,7 @@ def has_sync_work(case: CtemCase, now: datetime, *, adopt: bool = False) -> bool
     sync, #3112) a ticket recorded by hand that the sync may link. Anything else (no ticket, a
     retired or detached ticket only, a retry still in its back-off) needs no routing read and no adapter.
     """
-    if managed_tickets(case):
+    if managed_tickets(case) or followed_tickets(case):
         return True
     for ticket in case.tickets or []:
         if not isinstance(ticket, dict):
@@ -3501,6 +3640,8 @@ async def sync_case(
     if (wanted and ticket.get("status") != wanted) or needs_reopen(case, ticket):
         outcome = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now)
         outcome.action = "pushed"
+        # #6225: a followed ticket is read on every pass, a push of the managed one included.
+        outcome.notes.extend(await pull_followed_tickets(db, case, adapter, sync, events=events, now=now))
         ask_loop_after_detach(db, events, case, outcome, now)
         _frame_if_moved(events, case, outcome, now)
         return outcome
@@ -3509,6 +3650,8 @@ async def sync_case(
     outcome.action = "pulled"
     if outcome.retest_requested:
         _raise_retest(events, case, now, db=db)
+    # #6225: the tickets a relink kept beside the managed one are read status-only on the same pass.
+    outcome.notes.extend(await pull_followed_tickets(db, case, adapter, sync, events=events, now=now))
     ask_loop_after_detach(db, events, case, outcome, now)
     _frame_if_moved(events, case, outcome, now)
     return outcome
@@ -3528,12 +3671,15 @@ async def relink_ticket(
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
     shown_priority: str = "",
+    replace: bool = False,
 ) -> SyncOutcome:
     """Give *case* another ticket when its managed one is gone (#3174). The caller commits.
 
     With *key*: that ticket of the declared integration is read first (a key the
-    system does not know changes nothing), then the managed ticket is retired to
-    the history and *key* becomes the managed ticket, its status pulled. Without:
+    system does not know changes nothing), then *key* becomes the managed ticket, its
+    status pulled. #6225: the previous managed ticket is retired to the history only when
+    it is gone (:func:`ticket_is_gone`) or *replace* is asked; otherwise it stays followed
+    status-only (:func:`followed_tickets`), so its Done still asks the re-test. Without:
     the managed ticket is retired and :func:`ensure_ticket` opens a new one, its
     ``find(correlation)`` keeping it to one ticket; a refused creation stays a
     pending entry the scheduled pass retries (#2888). Only an open case gets a new
@@ -3547,7 +3693,9 @@ async def relink_ticket(
     current = managed_ticket(case)
     wanted = (key or "").strip()
     if wanted:
-        if current is not None and str(current.get("key")) == wanted:
+        if (current is not None and str(current.get("key")) == wanted) or any(
+            str(t.get("key")) == wanted for t in followed_tickets(case)
+        ):
             return SyncOutcome(notes=[f"the case is already linked to {wanted}"], code="already_linked")
         try:
             remote = await adapter.read_status(wanted)
@@ -3556,8 +3704,13 @@ async def relink_ticket(
                 error=str(exc), notes=[f"{wanted} could not be read: the case keeps its ticket"], code="key_unreadable"
             )
         correlation = ((current or {}).get("sync") or {}).get("correlation") or correlation_of(case)
-        if current is not None:
+        # #6225: a live ticket tracks its own remediation: it stays followed unless it is gone or replaced.
+        retires = current is not None and (replace or ticket_is_gone(current))
+        if retires and current is not None:
             retire_ticket(case, current, now, reason=f"relinked to {remote.key}")
+            _mark_relink_retired(case, str(current.get("key") or ""))
+        elif current is not None:
+            _follow(case, current)
         _drop_pending_creation(case)
         case_loop.record_ticket(
             db,
@@ -3574,10 +3727,17 @@ async def relink_ticket(
                 correlation,
                 external_status=remote.external_status,
                 priority=remote.priority,
-                relinked_from=str((current or {}).get("key") or "") or None,
+                relinked_from=(str((current or {}).get("key") or "") or None) if retires else None,
             ),
         )
-        return SyncOutcome(updated=True, action="relinked", notes=[f"the case is linked to {remote.key}"])
+        notes = [f"the case is linked to {remote.key}"]
+        if current is not None:
+            notes.append(
+                f"{current.get('key')} is retired: it was gone or replaced"
+                if retires
+                else f"{current.get('key')} stays followed: its status still reaches the case"
+            )
+        return SyncOutcome(updated=True, action="relinked", notes=notes)
     if current is None:
         # The first ticket is opened by sync_case with create: the Mobilize gate for an agent, the case page's
         # open for a person (#5149, ``POST /ctem/cases/{id}/ticket/open``); a recreate only replaces one.
@@ -3684,6 +3844,7 @@ async def sync_one(
     adopt_url: str = "",
     shown_priority: str = "",
     rewrite_with: Sequence[str] = (),
+    replace: bool = False,
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
@@ -3798,6 +3959,7 @@ async def sync_one(
             preconditions=preconditions,
             steps=steps,
             shown_priority=shown_priority,
+            replace=replace,
         )
         _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
     else:
@@ -4544,14 +4706,20 @@ async def approved_plan(db: AsyncSession, case_id: Any) -> tuple[list[str], str]
 
 
 def _raise_retest(
-    events: case_loop.PendingEvents | None, case: CtemCase, now: datetime, *, db: AsyncSession | None = None
+    events: case_loop.PendingEvents | None,
+    case: CtemCase,
+    now: datetime,
+    *,
+    db: AsyncSession | None = None,
+    ticket: dict[str, Any] | None = None,
 ) -> None:
     """Queue ``ctem_case.retest_requested`` once per ticket change (dedupe key: case and ticket time).
 
     With *db*, the case history also records it (``retest_requested``, CTEM-19-UI #1032), so the
-    case page says the re-test started because the ticket reached done.
+    case page says the re-test started because the ticket reached done. *ticket* (#6225): the
+    followed ticket that reached done, else the managed one.
     """
-    ticket = managed_ticket(case) or {}
+    ticket = ticket or managed_ticket(case) or {}
     if db is not None:
         db.add(
             CtemCaseEvent(
