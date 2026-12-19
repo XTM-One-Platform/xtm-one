@@ -8,8 +8,9 @@ organization (only the unique ``(asset_id, vendor_key, product_key, version)`` a
 hit the primary's statement timeout (57014), so the case list lost its primary assets.
 
 The index carries the read columns (``INCLUDE``), so the read is answered from it alone.
-``CONCURRENTLY`` because the inventory rebuild writes the table; best-effort per
-``create_index_concurrently``: a build past its timeout logs the SQL to run by hand.
+Built in place (``create_index_in_place``, a performance index: a build past its lock or statement
+timeout is logged and ``_ensure_model_indexes`` builds the model-declared index after the upgrade),
+never concurrently under the migration lock (``test_no_new_migration_builds_an_index_concurrently``).
 
 Revision ID: s6247paidx01
 Revises: v4614runvar1
@@ -23,7 +24,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
-from app.core.migration_ddl import create_index_concurrently
+from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
 
 revision: str = "s6247paidx01"
 down_revision: str | None = "v4614runvar1"
@@ -50,7 +51,7 @@ def upgrade() -> None:
     if not _has_table(conn):
         return
     with op.get_context().autocommit_block():
-        create_index_concurrently(
+        create_index_in_place(
             conn,
             _INDEX,
             _TABLE,
@@ -62,5 +63,6 @@ def downgrade() -> None:
     conn = op.get_bind()
     if not _has_table(conn):
         return
-    with op.get_context().autocommit_block():
-        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {_INDEX}")
+    terminate_lock_holders(conn, _TABLE)
+    set_lock_timeout(conn)
+    conn.execute(sa.text(f"DROP INDEX IF EXISTS {_INDEX}"))

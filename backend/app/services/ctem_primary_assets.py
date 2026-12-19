@@ -2229,7 +2229,9 @@ async def load_index(
             refs = ProductIndex((r for r in software if r), values_are_refs=True)
             products = (await db.execute(select(soft.product_key, soft.product).where(*scope).distinct())).all()
             wanted = sorted({str(key) for key, product in products if product and refs.any_match(str(product))})
-            scope.append(soft.product_key == any_(bindparam("product_keys", wanted, type_=ARRAY(soft.product_key.type))))
+            scope.append(
+                soft.product_key == any_(bindparam("product_keys", wanted, type_=ARRAY(soft.product_key.type)))
+            )
         installed = (
             await db.execute(
                 select(soft.asset_id, soft.product_key, soft.product, soft.version)

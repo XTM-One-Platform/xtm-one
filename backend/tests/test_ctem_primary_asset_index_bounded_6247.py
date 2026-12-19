@@ -89,7 +89,8 @@ async def test_no_statement_carries_one_parameter_per_asset(monkeypatch: pytest.
     session = await _read(monkeypatch, 2500)
     for sql, params in session.statements:
         assert len(params) <= 10, f"{len(params)} parameters in {sql[:120]}"
-        assert "IN (__[POSTCOMPILE" not in sql, "an expanding IN list binds one parameter per id"
+        for id_column in ("asset_id IN", ".id IN", "group_id IN", "product_key IN"):
+            assert id_column not in sql, f"an expanding IN list binds one parameter per id: {id_column}"
     software = [sql for sql, _ in session.statements if "organization_asset_software" in sql]
     assert software and all("= ANY (" in sql for sql in software)
     asset_ids = next(p["asset_ids"] for sql, p in session.statements if "organization_asset_software" in sql)
