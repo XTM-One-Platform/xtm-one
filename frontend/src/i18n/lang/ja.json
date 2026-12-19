@@ -24991,6 +24991,7 @@
   "Give the worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory over the last hours for a leak: it keeps claiming work whatever its memory.": "ワーカーにより高いメモリ上限か低い WORKER_CONCURRENCY を設定し、直近数時間のメモリにリークがないか確認してください。ワーカーはメモリに関係なく作業を受け取り続けます。",
   "Runs lost before start": "開始前に失われた実行",
   "Worker memory high": "ワーカーのメモリ使用率が高い",
+  "Worker busy": "ワーカーが高負荷",
   "Read the worker's container events: give an OOMKilled worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory for a leak.": "ワーカーのコンテナイベントを確認してください。OOMKilled になったワーカーにはより高いメモリ上限か低い WORKER_CONCURRENCY を設定し、メモリリークがないか確認してください。",
   "Assignment queue waiting": "アサインメントのキューが待機中",
   "Oldest wait": "最長待機時間",
@@ -25069,5 +25070,8 @@
   "No previous reason": "以前の理由なし",
   "Relayed by {agent}": "{agent} が代理で入力",
   "Enterprise Edition through your connected platform: the included agentic allowance (3,000 a year, no daily or monthly ceiling) applies because no Filigran license is installed. The platform-wide cap is read-only; install a license to carry your own capacity. You can still set per-user defaults and group/user overrides below.": "接続済みプラットフォーム経由の Enterprise Edition です。Filigran ライセンスがインストールされていないため、含まれるエージェンティック実行枠（1 年 3,000 回、日次・月次の上限なし）が適用されます。プラットフォーム全体の上限は読み取り専用です。独自の容量を確保するにはライセンスをインストールしてください。以下でユーザーごとの既定値やグループ/ユーザー単位の上書きは引き続き設定できます。",
-  "Real-time agentic usage against the included allowance of 3,000 a year, with no daily or monthly ceiling. Install a Filigran license to carry your own capacity.": "含まれる実行枠（1 年 3,000 回、日次・月次の上限なし）に対するリアルタイムのエージェンティック利用状況。独自の容量を確保するには Filigran ライセンスをインストールしてください。"
+  "Real-time agentic usage against the included allowance of 3,000 a year, with no daily or monthly ceiling. Install a Filigran license to carry your own capacity.": "含まれる実行枠（1 年 3,000 回、日次・月次の上限なし）に対するリアルタイムのエージェンティック利用状況。独自の容量を確保するには Filigran ライセンスをインストールしてください。",
+  "Busy workers": "高負荷のワーカー",
+  "Event loop delay (seconds)": "イベントループの遅延 (秒)",
+  "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.": "ワーカーに CPU を追加するかレプリカを増やし、イベントループの監視が示す停止をログで確認してください。ワーカーは稼働していますが、処理が混雑したループの後ろで待っています。"
 }
