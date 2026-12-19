@@ -17,7 +17,6 @@ import pytest
 
 from app.services import ctem_background_passes as passes
 from app.services import ctem_cases_source as source
-from app.services.organization import profile as org_context
 
 
 class _FakeRedis:
@@ -49,10 +48,10 @@ class _Session:
 def org(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     row = SimpleNamespace(organization_id=uuid.uuid4(), version=7)
 
-    async def current_version_key(_db: Any, organization_id: Any = None) -> Any:
-        return (row.organization_id, row.version)
+    async def identity(_db: Any, _client: Any) -> Any:
+        return (row.organization_id, row.version)  # the store generation stands in the version (#6276)
 
-    monkeypatch.setattr(org_context, "current_version_key", current_version_key)
+    monkeypatch.setattr(source, "_matcher_stack_identity", identity)
     monkeypatch.setattr(source, "_open_session", _Session)
     return row
 
@@ -60,7 +59,7 @@ def org(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 def _wire(monkeypatch: pytest.MonkeyPatch, redis: _FakeRedis | None, stack: list[dict[str, Any]]) -> list[int]:
     calls = [0]
 
-    async def compute(_db: Any) -> list[dict[str, Any]]:
+    async def compute(_db: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         calls[0] += 1
         return stack
 
@@ -125,10 +124,10 @@ async def test_without_redis_or_profile_nothing_is_started(
     calls = _wire(monkeypatch, None, [{"label": "Chrome"}])
     assert await source.warm_matcher_stack() is False
 
-    async def no_profile(_db: Any, organization_id: Any = None) -> Any:
+    async def no_organization(_db: Any, _client: Any) -> Any:
         return None
 
-    monkeypatch.setattr(org_context, "current_version_key", no_profile)
+    monkeypatch.setattr(source, "_matcher_stack_identity", no_organization)
     _wire(monkeypatch, _FakeRedis(), [])
     assert await source.warm_matcher_stack() is False
     assert calls[0] == 0

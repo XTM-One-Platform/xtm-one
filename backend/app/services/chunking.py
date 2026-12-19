@@ -19,6 +19,7 @@ Supports configurable chunk size and overlap.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
@@ -285,6 +286,19 @@ def chunk_text(
         chunks.extend(_merged_chunks(current_parts, current_tokens, enc, chunk_size, chunk_overlap))
 
     return chunks
+
+
+async def chunk_text_async(
+    text: str,
+    chunk_size: int = 512,
+    chunk_overlap: int = 128,
+) -> list[str]:
+    """:func:`chunk_text` in a worker thread, the same chunks (#6276).
+
+    The tiktoken encode and decode of a whole document is CPU work: on the event loop it
+    blocked a busy worker for seconds per document embedded. Every async caller uses this.
+    """
+    return await asyncio.to_thread(chunk_text, text, chunk_size, chunk_overlap)
 
 
 def _chunk_by_words(text: str, chunk_size: int, chunk_overlap: int) -> list[str]:

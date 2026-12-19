@@ -165,9 +165,13 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     native_json_mode: dict[str, object] | None = {"type": "json_object"}
 
     def __init__(self, api_key: str):
+        from app.llm.http_clients import openai_http_client
+
         self.client = AsyncOpenAI(
             api_key=api_key,
             timeout=httpx.Timeout(connect=10, read=600, write=30, pool=10),
+            # The process's shared TLS context, never a CA bundle load per build (#6276).
+            http_client=openai_http_client(),
         )
 
     # ------------------------------------------------------------------
