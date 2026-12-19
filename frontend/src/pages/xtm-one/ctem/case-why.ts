@@ -14,7 +14,7 @@
  * priority chip already says it.
  */
 import type { CtemCaseDetail, CtemCaseVisibleIssue } from "@/hooks/api/useCtemCasesApi";
-import { ctemCaseMaxCvss, isRestrictedIssue } from "@/hooks/api/useCtemCasesApi";
+import { ctemCaseMaxCvss, isClosedCaseState, isRestrictedIssue } from "@/hooks/api/useCtemCasesApi";
 import { cleanHeaderText } from "./case-header-text";
 
 export type CaseWhyType = "threat" | "vulnerability" | "misconfiguration" | "other";
@@ -44,7 +44,7 @@ type WhyCase = Pick<
   | "title"
   | "trigger_path"
 > &
-  Partial<Pick<CtemCaseDetail, "sla_due_at" | "sla_breached_at" | "sla_provisional" | "validations" | "detection_gaps_open" | "opening_pir">>;
+  Partial<Pick<CtemCaseDetail, "state" | "sla_due_at" | "sla_breached_at" | "sla_provisional" | "validations" | "detection_gaps_open" | "opening_pir">>;
 
 /** The PIR match of a case (#6024): the PIR by name, the entity's PIR score against the PIR's bar, the matched entity. */
 export interface CasePirMatch {
@@ -271,7 +271,8 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
   } else if (rule === "score_bar" && scoping?.relevance?.decisive) reasons.push("relevant_score");
   else if (scoping?.score != null && scoping.bar != null && scoping.score >= scoping.bar) reasons.push("relevant");
   if (kase.aggregates_restricted !== true && (kase.primary_asset_count ?? 0) > 0) reasons.push("primary_assets");
-  if (!kase.sla_provisional && kase.sla_due_at) {
+  // #6263: a closed case (resolved, accepted risk, mitigated and watching) has no SLA to meet: no SLA reason.
+  if (!kase.sla_provisional && kase.sla_due_at && !isClosedCaseState(kase.state)) {
     const due = Date.parse(kase.sla_due_at);
     if (kase.sla_breached_at || (Number.isFinite(due) && due < now)) reasons.push("sla_breached");
     else if (Number.isFinite(due) && due - now <= SLA_SOON_DAYS * DAY_MS) reasons.push("sla_soon");

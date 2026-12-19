@@ -21232,6 +21232,8 @@
   "OS, exposure level, health and risk, each as a prefixed tag": "OS、露出レベル、正常性、リスクをそれぞれプレフィックス付きタグとして",
   "Affected assets": "影響を受ける資産",
   "Version source: none yet": "バージョンの取得元: まだありません",
+  "Version source: read by the analyst from {sources}": "バージョンの取得元: アナリストが {sources} で確認",
+  "Version source: read by the analyst (see Exposure)": "バージョンの出典: アナリストが確認 (公開範囲を参照)",
   "Not in the inventory": "インベントリにありません",
   "Several matches": "複数一致",
   "Other name": "別名",

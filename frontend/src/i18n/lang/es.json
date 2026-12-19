@@ -21189,6 +21189,8 @@
   "OS, exposure level, health and risk, each as a prefixed tag": "SO, nivel de exposición, estado y riesgo, cada uno como etiqueta con prefijo",
   "Affected assets": "Activos afectados",
   "Version source: none yet": "Origen de la versión: ninguno por ahora",
+  "Version source: read by the analyst from {sources}": "Origen de la versión: leída por el analista en {sources}",
+  "Version source: read by the analyst (see Exposure)": "Origen de la versión: leída por el analista (ver Exposición)",
   "Not in the inventory": "No está en el inventario",
   "Several matches": "Varias coincidencias",
   "Other name": "Otro nombre",

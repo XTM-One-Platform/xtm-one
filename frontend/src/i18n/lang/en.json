@@ -21189,6 +21189,8 @@
   "OS, exposure level, health and risk, each as a prefixed tag": "OS, exposure level, health and risk, each as a prefixed tag",
   "Affected assets": "Affected assets",
   "Version source: none yet": "Version source: none yet",
+  "Version source: read by the analyst from {sources}": "Version source: read by the analyst from {sources}",
+  "Version source: read by the analyst (see Exposure)": "Version source: read by the analyst (see Exposure)",
   "Not in the inventory": "Not in the inventory",
   "Several matches": "Several matches",
   "Other name": "Other name",

@@ -975,7 +975,11 @@ export default function CtemCaseDetail() {
           )}
 
           {/* The assets the visible issues name, each with the version it runs from the inventory (#1176 slice 3b). */}
-          <CaseAffectedAssets data={kase.affected_assets} paired={pairable} />
+          <CaseAffectedAssets
+            data={kase.affected_assets}
+            paired={pairable}
+            analystSources={kase.exposure_read?.recorded === true ? (kase.exposure_read.sources ?? []).map((s) => s.name) : []}
+          />
         </CaseVersionsAssetsRow>
       )}
 
