@@ -72,6 +72,7 @@ def register_builtin_adapters() -> None:
     from app.services.orchestration_adapters.evaluation import EvaluationAdapter
     from app.services.orchestration_adapters.flow import FlowAdapter
     from app.services.orchestration_adapters.flow_platform_callback import FlowPlatformCallbackAdapter
+    from app.services.orchestration_adapters.platform_object_counts import PlatformObjectCountsAdapter
     from app.services.orchestration_adapters.sandbox_pool_reaper import SandboxPoolReaperAdapter
     from app.services.orchestration_adapters.sandbox_workspace import SandboxWorkspaceSweepAdapter
     from app.services.orchestration_adapters.scheduled_work_item import (
@@ -99,6 +100,7 @@ def register_builtin_adapters() -> None:
         EvaluationAdapter(),
         FlowAdapter(),
         FlowPlatformCallbackAdapter(),
+        PlatformObjectCountsAdapter(),
         SandboxPoolReaperAdapter(),
         SandboxWorkspaceSweepAdapter(),
         ScheduledWorkItemAdapter(),

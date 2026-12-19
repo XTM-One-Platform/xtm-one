@@ -409,6 +409,9 @@ async def test_objects_are_counted_per_week_and_filtered_by_group():
         owned = await _call(people["admin"], "query_platform_objects", owner=["carol@example.test"], count_only=True)
         assert owned["counts_by_type"]["presentation"] == 1
 
+        from app.services.platform_insights import object_counts
+
+        await object_counts.refresh()
         overview = await _call(people["admin"], "get_platform_overview")
         everything = await _call(people["admin"], "query_platform_objects", count_only=True)
         assert {k: v for k, v in overview["objects_by_type"].items() if v} == {
@@ -461,8 +464,43 @@ async def test_fleets_are_objects_counted_listed_and_bucketed():
         mine = await _call(people["alice"], "query_platform_objects", object_types=["fleet"])
         assert [item["name"] for item in mine["items"]] == ["Ops"]
 
+        from app.services.platform_insights import object_counts
+
+        await object_counts.refresh()
         overview = await _call(admin, "get_platform_overview")
         assert overview["objects_by_type"]["fleet"] == 2
+
+
+async def test_the_overview_counts_objects_from_the_cache_with_no_union_over_every_table() -> None:
+    """#6248: the platform object-count union over every table timed out on a large primary.
+
+    The administrator overview reads the background figures with their as-of time and
+    issues no ``UNION ALL`` while the caller waits.
+    """
+    from sqlalchemy import event
+
+    from app.services.platform_insights import object_counts
+
+    async with _platform() as (sessions, people, _groups):
+        refreshed = await object_counts.refresh()
+        assert refreshed["counts"]["presentation"] == len(DECKS)
+        engine = sessions.kw["bind"].sync_engine
+        statements: list[str] = []
+
+        def _record(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+            statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _record)
+        try:
+            overview = await _call(people["admin"], "get_platform_overview")
+        finally:
+            event.remove(engine, "before_cursor_execute", _record)
+    assert isinstance(overview, dict)
+    assert statements, "the overview read the scratch database"
+    assert not [statement for statement in statements if "UNION ALL" in statement.upper()]
+    assert overview["objects_by_type"]["presentation"] == len(DECKS)
+    assert overview["objects_by_type_as_of"] == refreshed["as_of"]
+    assert any("computed in the background" in caveat for caveat in overview["caveats"])
 
 
 async def test_ai_adoption_rows_match_the_dashboard_agentic_only():
