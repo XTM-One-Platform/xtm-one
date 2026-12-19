@@ -27,9 +27,13 @@ the reason.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Mapping
+from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -418,7 +422,114 @@ def reconcile_unverified(case_row: dict[str, Any], running: Mapping[str, Any] | 
 _INVENTORY_KINDS = ("upgrade", "patch")
 
 
-async def reconcile_rows_unverified(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
+#: #6247: seconds an inventory answer of a case is reused by the list reads of every viewer on this worker.
+#: The key carries the case's ``updated_at``, so a case change is read again at once; an inventory sync
+#: reaches the list within this window, as the matcher stack's fresh window (``MATCHER_STACK_TTL_SECONDS``).
+READ_MEMO_SECONDS = 300.0
+#: #6247: the answers kept at most on this worker (a page holds at most ``ctem_cases_store.MAX_PAGE`` rows).
+_READ_MEMO_MAX = 5000
+#: #6247: the inventory reads of the list running at once on this worker, across every request: each runs in
+#: a database session of its own, so a page never holds more than this many connections for them.
+READ_CONCURRENCY = 3
+#: #6247: seconds a list read waits for the inventory answers of its page. A read still running then goes on in
+#: the background (its answer serves the next read) and the row says ``version_inventory_unread`` ``pending``.
+READ_BUDGET_SECONDS = 1.5
+#: ``version_inventory_unread`` of a row whose inventory read failed (retried at the next read).
+UNREAD_FAILED = "failed"
+#: ``version_inventory_unread`` of a row whose inventory read did not answer within the budget.
+UNREAD_PENDING = "pending"
+
+#: #6247: ``memo key -> (monotonic time, answer)`` of the inventory reads that answered.
+_read_memo: dict[tuple[str, str], tuple[float, Mapping[str, Any] | None]] = {}
+#: #6247: the inventory read of each memo key in flight on this worker, shared by every list read that wants it.
+_reads_in_flight: dict[tuple[str, str], asyncio.Task[Mapping[str, Any] | None]] = {}
+_read_slots: asyncio.Semaphore | None = None
+
+
+def _slots() -> asyncio.Semaphore:
+    global _read_slots
+    if _read_slots is None:
+        _read_slots = asyncio.Semaphore(READ_CONCURRENCY)
+    return _read_slots
+
+
+def _open_session() -> Any:
+    """#6247: a database session of its own for one inventory read, never the request's."""
+    from app.core.database import async_session
+
+    return async_session()
+
+
+def _case_snapshot(case: Any) -> SimpleNamespace:
+    """The columns ``ctem_case_versions.for_case`` reads, detached from the request session (#6247)."""
+    return SimpleNamespace(**{name: getattr(case, name, None) for name in _CASE_COLUMNS})
+
+
+_CASE_COLUMNS = (
+    "id",
+    "organization_id",
+    "remediation_kind",
+    "product_label",
+    "fixed_version",
+    "fixed_versions",
+    "title",
+    "updated_at",
+)
+
+
+def _memo_key(case: Any) -> tuple[str, str]:
+    updated = getattr(case, "updated_at", None)
+    stamp = updated.isoformat() if isinstance(updated, datetime) else str(updated or "")
+    return str(case.id), stamp
+
+
+def _held(key: tuple[str, str], now: float) -> tuple[bool, Mapping[str, Any] | None]:
+    held = _read_memo.get(key)
+    if held is None or now - held[0] >= READ_MEMO_SECONDS:
+        return False, None
+    return True, held[1]
+
+
+def _keep(key: tuple[str, str], answer: Mapping[str, Any] | None) -> None:
+    if key not in _read_memo and len(_read_memo) >= _READ_MEMO_MAX:
+        _read_memo.clear()
+    _read_memo[key] = (time.monotonic(), answer)
+
+
+def _read_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Task[Mapping[str, Any] | None]:
+    """The inventory read of *case*, one per memo key on this worker, in its own session (#6247).
+
+    It outlives the request that started it: its answer is kept for the next read. A failure is
+    never kept, so the next read tries again.
+    """
+    running = _reads_in_flight.get(key)
+    if running is not None:
+        return running
+    from app.services import ctem_case_versions as case_versions
+
+    async def read() -> Mapping[str, Any] | None:
+        async with _slots(), _open_session() as own:
+            answer = await case_versions.for_case(own, case)
+        _keep(key, answer)
+        return answer
+
+    task = asyncio.create_task(read(), name=f"ctem-list-inventory-read:{key[0]}")
+    _reads_in_flight[key] = task
+
+    def done(t: asyncio.Task[Mapping[str, Any] | None]) -> None:
+        _reads_in_flight.pop(key, None)
+        if not t.cancelled() and t.exception() is not None:
+            logger.warning(
+                "CTEM cases: inventory read of case %s failed on a list read", key[0], exc_info=t.exception()
+            )
+
+    task.add_done_callback(done)
+    return task
+
+
+async def reconcile_rows_unverified(
+    db: AsyncSession, rows: list[dict[str, Any]], *, budget: float | None = None
+) -> list[str]:
     """Clear "no running version reported" on the list rows the inventory answers (in place, #5903).
 
     The list row computes ``version_unverified`` from its members and validations alone
@@ -426,8 +537,15 @@ async def reconcile_rows_unverified(db: AsyncSession, rows: list[dict[str, Any]]
     versions (#4827). Both list reads (``list_ctem_cases`` and the REST list) call this on the
     rows of the page they return, so a case reads the same in the list and in the case read.
     Only the rows whose reason is :data:`UNVERIFIED_NOT_REPORTED` are read: their cases in one
-    query, then the inventory once per such case, the page being bounded. An inventory that
-    cannot be read leaves the row as it was (unverified), never a cleared marker.
+    query on *db*, then the inventory of each.
+
+    #6247: the inventory reads never run on *db* nor once per request: each case's answer is kept
+    per case version (``updated_at``) for :data:`READ_MEMO_SECONDS` and shared by every concurrent
+    read (one read in flight per case on the worker), each in a session of its own, at most
+    :data:`READ_CONCURRENCY` at once. The page waits *budget* seconds (:data:`READ_BUDGET_SECONDS`)
+    at most. A row whose read failed or did not answer stays unverified and says so:
+    ``version_inventory_unread`` (:data:`UNREAD_FAILED` or :data:`UNREAD_PENDING`). Answers the ids
+    of those rows, which the response lists (``versions_unread``).
     """
     wanted = [
         row
@@ -437,24 +555,49 @@ async def reconcile_rows_unverified(db: AsyncSession, rows: list[dict[str, Any]]
         and row.get("id")
     ]
     if not wanted:
-        return
+        return []
     from sqlalchemy import select
 
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_case_versions as case_versions
 
     ids = [uuid.UUID(str(row["id"])) for row in wanted]
-    cases = {str(c.id): c for c in (await db.execute(select(CtemCase).where(CtemCase.id.in_(ids)))).scalars()}
+    cases = {
+        str(c.id): _case_snapshot(c) for c in (await db.execute(select(CtemCase).where(CtemCase.id.in_(ids)))).scalars()
+    }
+    now = time.monotonic()
+    answers: dict[str, Mapping[str, Any] | None] = {}
+    pending: dict[str, asyncio.Task[Mapping[str, Any] | None]] = {}
     for row in wanted:
         case = cases.get(str(row["id"]))
         if case is None:
             continue
-        try:
-            running = await case_versions.for_case(db, case)
-        except Exception:
-            logger.warning("CTEM cases: inventory read of case %s failed on a list read", row["id"], exc_info=True)
+        key = _memo_key(case)
+        hit, answer = _held(key, now)
+        if hit:
+            answers[str(row["id"])] = answer
+        else:
+            pending[str(row["id"])] = _read_later(key, case)
+    if pending:
+        # ``asyncio.wait`` never cancels on its timeout: a read past the budget goes on and serves the next read.
+        await asyncio.wait(set(pending.values()), timeout=READ_BUDGET_SECONDS if budget is None else budget)
+    unread: list[str] = []
+    for row in wanted:
+        row_id = str(row["id"])
+        if row_id in answers:
+            reconcile_unverified(row, answers[row_id])
             continue
-        reconcile_unverified(row, running)
+        task = pending.get(row_id)
+        if task is None:
+            continue
+        if not task.done():
+            row["version_inventory_unread"] = UNREAD_PENDING
+        elif task.cancelled() or task.exception() is not None:
+            row["version_inventory_unread"] = UNREAD_FAILED
+        else:
+            reconcile_unverified(row, task.result())
+            continue
+        unread.append(row_id)
+    return unread
 
 
 def blind_reasons(match: Mapping[str, Any]) -> list[str]:
