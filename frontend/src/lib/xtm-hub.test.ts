@@ -8,11 +8,14 @@ import assert from "node:assert/strict";
 import {
   isTrialLicense,
   isXtmHubPlatformToken,
+  XTM_HUB_CONNECT_PATH,
   readXtmHubRegistrationMessage,
   startXtmHubHandshake,
   xtmHubActions,
   xtmHubConnectPath,
   xtmHubConnection,
+  xtmHubDeepLinkTarget,
+  xtmHubLandingPath,
   xtmHubOrigin,
   xtmHubPill,
   xtmHubPillConnect,
@@ -764,4 +767,42 @@ test("xtmHubDisplayOrigin reads the origin of a web address and never throws on 
   assert.equal(xtmHubDisplayOrigin("https://user:pass@hub.example.com"), null);
   assert.equal(xtmHubDisplayOrigin(null), null);
   assert.equal(xtmHubDisplayOrigin(undefined), null);
+});
+
+// ---------------------------------------------------------------------------
+// Connect from the Hub (deep link, #3605)
+// ---------------------------------------------------------------------------
+
+test("the Hub's Connect link is the exact path the Hub opens", () => {
+  assert.equal(XTM_HUB_CONNECT_PATH, "/redirect/connect-xtm-hub");
+});
+
+test("the landing path is built from constants: the Authorize request, then the XTM Hub anchor", () => {
+  assert.equal(xtmHubLandingPath({ connect: true }), "/filigran-experience?connect=xtm-hub#xtm-hub");
+  assert.equal(xtmHubLandingPath({ connect: false }), "/filigran-experience#xtm-hub");
+  // The same page the registration link names, so a rename of the page cannot split the two.
+  assert.equal(
+    xtmHubLandingPath({ connect: false }),
+    xtmHubRegistrationPath({ xtmOne: true, filigranExperience: true }),
+  );
+});
+
+test("an administrator lands on the XTM Hub section with the Authorize dialog requested", () => {
+  assert.deepEqual(xtmHubDeepLinkTarget({ isAdmin: true, trial: false }), {
+    action: "land",
+    path: "/filigran-experience?connect=xtm-hub#xtm-hub",
+  });
+});
+
+test("a trial administrator lands on the section with no request: a trial platform gets no Connect", () => {
+  assert.deepEqual(xtmHubDeepLinkTarget({ isAdmin: true, trial: true }), {
+    action: "land",
+    path: "/filigran-experience#xtm-hub",
+  });
+});
+
+test("a non-administrator is told to contact an administrator, and goes home on a trial platform", () => {
+  assert.deepEqual(xtmHubDeepLinkTarget({ isAdmin: false, trial: false }), { action: "contact-admin" });
+  // Nobody can connect a trial platform: asking an administrator to would mislead.
+  assert.deepEqual(xtmHubDeepLinkTarget({ isAdmin: false, trial: true }), { action: "home" });
 });

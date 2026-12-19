@@ -105,4 +105,21 @@ describe("productSwitcherEntries", () => {
   it("lists the XTM Hub for everyone else only once the default XTM Hub is known", () => {
     expect(entries({ hubRegistration: undefined }).map((entry) => entry.product)).not.toContain("xtm_hub");
   });
+
+  it("never lists the XTM Hub's Connect link: it is inbound only, nothing in XTM One leads to it (#3605)", () => {
+    for (const hubRegistrationPath of [null, "/settings/platform#xtm-hub", "/filigran-experience#xtm-hub"]) {
+      for (const hubRegistration of [
+        { status: "unregistered", hub_url: null, default_hub_url: DEFAULT_HUB },
+        { status: "registered", hub_url: "https://hub.example.test", default_hub_url: DEFAULT_HUB },
+      ] as const) {
+        for (const entry of entries({ hubRegistrationPath, hubRegistration })) {
+          expect(`${entry.to ?? ""} ${entry.href ?? ""}`).not.toContain("connect-xtm-hub");
+        }
+      }
+    }
+    // The registration target is still the card's own anchor, not the deep link.
+    expect(last(entries({ hubRegistrationPath: "/filigran-experience#xtm-hub" }))).toMatchObject({
+      to: "/filigran-experience#xtm-hub", target: "register",
+    });
+  });
 });
