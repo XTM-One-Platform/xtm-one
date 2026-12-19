@@ -22,8 +22,9 @@ Rules here, no model call, run by the scheduled case sweep
   holds, so the loop is not re-run to file it again.
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed and due on or before the case's ``sla_due_at``
-  (any due time on a case with no SLA). A reminder due after the SLA defers the
-  case past its breach: it waits on nobody and every stall branch may raise it (#5873).
+  (any due time on a case with no SLA, or on a case whose SLA is already past, #6226).
+  A reminder due after a future SLA defers the case past its breach: it waits on nobody
+  and every stall branch may raise it (#5873).
   The raise names that reminder and the SLA, and it happens once per reminder due time
   and SLA (#6092): the ``stalled`` event records both, so the next window leaves the
   case alone until the reminder is re-armed, the SLA moves or the reminder comes due.
@@ -323,8 +324,13 @@ def _pir_hunt_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     )
 
 
-def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
-    """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder due by its SLA (``waiting_on`` in SQL)."""
+def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = None) -> ColumnElement[bool]:
+    """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder due by its SLA (``waiting_on`` in SQL).
+
+    Once the SLA is past (``sla_due_at <= now``; *now* defaults to the database clock), any armed reminder is
+    a wait (#6226): every due time falls after a breached SLA, so the #5873 bound would raise the case on
+    every re-arm, the loop's own answer to the raise.
+    """
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
@@ -353,7 +359,12 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
         PlatformTimer.state == TIMER_ARMED,
         or_(*(PlatformTimer.correlation_key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES)),
         # A reminder due after the case's SLA is no wait (#5873): the stall branches still see the case.
-        or_(CtemCase.sla_due_at.is_(None), PlatformTimer.due_at <= CtemCase.sla_due_at),
+        # After the breach it waits on time whatever its due time (#6226): the breach is already an event.
+        or_(
+            CtemCase.sla_due_at.is_(None),
+            PlatformTimer.due_at <= CtemCase.sla_due_at,
+            CtemCase.sla_due_at <= (func.now() if now is None else literal(now)),
+        ),
     )
     return or_(gated, hunt_card, reminded, _cancel_holds(case_id_text))
 
@@ -480,7 +491,7 @@ async def stale_stall(
         await db.execute(
             select(
                 CtemCase.state,
-                _waits_on_someone(case_id_text),
+                _waits_on_someone(case_id_text, now),
                 _retest_open(case_id_text),
                 _in_flight(case_id_text, since, exclude_run=exclude_run),
                 _newer_than_stall(),
@@ -623,7 +634,7 @@ async def sweep_stalled(
                         # A case no loop run worked for one window is raised whatever its activity (#5306).
                         _unworked_since(case_id_text, cutoff),
                     ),
-                    ~_waits_on_someone(case_id_text),
+                    ~_waits_on_someone(case_id_text, now),
                     # A loop run (or its background task) still working the case is no stall (#4885).
                     ~_in_flight(case_id_text, cutoff),
                     # Raised once already over the same reminder past the same SLA: no new fact (#6092).
