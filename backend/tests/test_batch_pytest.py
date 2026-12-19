@@ -67,6 +67,45 @@ def test_a_killed_batch_fails_the_run_and_the_others_still_report(tmp_path: Path
     assert [case.get("name") for case in parse(junit).getroot().iter("testcase")] == ["ok"]
 
 
+def test_files_reading_the_parsed_source_run_in_processes_of_their_own() -> None:
+    gates = {"tests/g1.py", "tests/g2.py", "tests/g3.py"}
+    targets = ["tests/a.py", "tests/g1.py", "tests/g2.py", "tests/b.py", "tests/g3.py", "tests/c.py"]
+
+    assert batch_pytest.batches(targets, 4, is_gate=gates.__contains__) == [
+        ["tests/a.py", "tests/b.py", "tests/c.py"],
+        ["tests/g1.py"],
+        ["tests/g2.py"],
+        ["tests/g3.py"],
+    ]
+    assert batch_pytest.batches(targets, 2, gate_size=2, is_gate=gates.__contains__) == [
+        ["tests/a.py", "tests/b.py"],
+        ["tests/g1.py", "tests/g2.py"],
+        ["tests/g3.py"],
+        ["tests/c.py"],
+    ]
+    assert batch_pytest.plan(["--gate-batch=2", "tests/a.py"]).gate_batch == 2
+    assert batch_pytest.plan(["--gate-batch", "0"]).error
+
+
+def test_main_puts_each_gate_in_its_own_process() -> None:
+    seen: list[list[str]] = []
+
+    def run(argv: list[str], check: bool) -> SimpleNamespace:
+        seen.append([arg for arg in argv if arg.startswith("tests/")])
+        return SimpleNamespace(returncode=0)
+
+    targets = ["tests/g1.py", "tests/a.py", "tests/g2.py"]
+    assert batch_pytest.main(["--batch", "4", *targets], run=run, is_gate=lambda t: "/g" in t) == 0
+    assert seen == [["tests/g1.py"], ["tests/a.py"], ["tests/g2.py"]]
+
+
+def test_a_real_tripwire_is_recognised_as_reading_the_parsed_source() -> None:
+    assert batch_pytest.reads_parsed_source("tests/test_logging_conventions.py")
+    assert batch_pytest.reads_parsed_source("tests/test_logging_conventions.py::test_x")
+    assert not batch_pytest.reads_parsed_source("tests/test_batch_pytest.py")
+    assert not batch_pytest.reads_parsed_source("tests/does_not_exist.py")
+
+
 def test_the_exit_code_counts_a_batch_with_nothing_collected_as_a_pass_beside_one_that_ran() -> None:
     assert batch_pytest.exit_code([0, 5]) == 0
     assert batch_pytest.exit_code([5, 5]) == 5
