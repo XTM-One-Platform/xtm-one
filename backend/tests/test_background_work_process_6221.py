@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#6221: the worker's background work in a process of its own when the container grants a second CPU."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from app.services import background_process as bp
+
+
+def test_auto_takes_a_child_from_two_cpus_on() -> None:
+    assert bp.wanted(cpus=1, setting="auto") is False
+    assert bp.wanted(cpus=2, setting="auto") is True
+    assert bp.wanted(cpus=8, setting="auto") is True
+
+
+def test_on_and_off_win_over_the_cpus() -> None:
+    assert bp.wanted(cpus=1, setting="on") is True
+    assert bp.wanted(cpus=16, setting="off") is False
+
+
+def test_an_unknown_setting_reads_as_auto(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "background_work_process", "sometimes", raising=False)
+    assert bp.mode() == "auto"
+
+
+def test_the_cgroup_v2_quota_caps_the_host_cpus(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cpu_max = tmp_path / "cpu.max"
+    cpu_max.write_text("200000 100000\n")
+    monkeypatch.setattr(bp, "_CGROUP_V2_CPU_MAX", str(cpu_max))
+    monkeypatch.setattr(bp.os, "process_cpu_count", lambda: 16)
+    assert bp.container_cpus() == 2
+    cpu_max.write_text("100000 100000\n")
+    assert bp.container_cpus() == 1
+    cpu_max.write_text("max 100000\n")
+    assert bp.container_cpus() == 16
+
+
+def test_a_child_dying_young_doubles_the_wait_a_healthy_one_resets_it() -> None:
+    first = bp.next_backoff(0.0, 1.0)
+    assert first == bp.RESTART_BACKOFF_SECONDS
+    assert bp.next_backoff(first, 1.0) == first * 2
+    assert bp.next_backoff(bp.RESTART_BACKOFF_MAX_SECONDS, 1.0) == bp.RESTART_BACKOFF_MAX_SECONDS
+    assert bp.next_backoff(80.0, bp.HEALTHY_SECONDS) == bp.RESTART_BACKOFF_SECONDS
+
+
+class _FakeChild:
+    def __init__(self, lives: int) -> None:
+        self.pid = 4242
+        self.exitcode: int | None = None
+        self._lives = lives
+        self.started = False
+        self.terminated = False
+        self.killed = False
+
+    def start(self) -> None:
+        self.started = True
+
+    def is_alive(self) -> bool:
+        if self.terminated or self.killed:
+            return False
+        if self._lives <= 0:
+            self.exitcode = 1
+            return False
+        self._lives -= 1
+        return True
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def join(self, timeout: float | None = None) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_dead_child_is_started_again_after_its_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bp, "CHECK_SECONDS", 0.25)
+    children: list[_FakeChild] = []
+    waits: list[float] = []
+
+    def new_child() -> _FakeChild:
+        child = _FakeChild(lives=1)
+        children.append(child)
+        return child
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(children) >= 3 and seconds != bp.CHECK_SECONDS:
+            raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await bp.supervise(new_child=new_child, clock=lambda: 0.0, sleep=sleep)
+    assert len(children) == 3
+    assert all(child.started for child in children)
+    backoffs = [wait for wait in waits if wait != bp.CHECK_SECONDS]
+    assert backoffs == [bp.RESTART_BACKOFF_SECONDS, bp.RESTART_BACKOFF_SECONDS * 2, bp.RESTART_BACKOFF_SECONDS * 4]
+
+
+@pytest.mark.asyncio
+async def test_the_worker_stop_terminates_the_live_child() -> None:
+    child = _FakeChild(lives=10**6)
+
+    async def sleep(seconds: float) -> None:
+        await asyncio.sleep(0)
+
+    task = asyncio.create_task(bp.supervise(new_child=lambda: child, clock=lambda: 0.0, sleep=sleep))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert child.terminated is True
+    assert child.killed is False
