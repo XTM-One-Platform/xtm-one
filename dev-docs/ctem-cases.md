@@ -181,7 +181,14 @@ With it:
   on the Cases list and the case page while the case is open (never on a
   closed case: mitigated and watching, resolved, accepted risk, #2731, while
   the API flag stays the fact about the version); the marker clears on the
-  next read once OpenCTI places every running version. Validating comes first through the
+  next read once OpenCTI places every running version. The list reads clear
+  "no running version reported" from the inventory as the case read does,
+  each case's inventory answer kept per case version for 5 minutes and
+  shared by concurrent reads, read in a session of its own (at most 3 at
+  once per worker) within a 1.5 s page budget; a row whose read failed or
+  is still running stays to validate with `version_inventory_unread`
+  (`failed`, `pending`) and the list names it in `versions_unread`
+  (`ctem_version_match.reconcile_rows_unverified`). Validating comes first through the
   existing gate card wording (`BLIND_ACTION`, "Verify the running version,
   then upgrade") and the existing validation record; nothing is discarded or
   derived from versions. A conclusive validation (`evidence_type` exposure or

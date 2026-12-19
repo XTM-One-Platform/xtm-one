@@ -1196,9 +1196,17 @@ async def _prepare(organization_id: Any) -> None:
     started = time.monotonic()
     try:
         async with intake_session() as db:
-            await gate_store.prepare_shared_reads(db, organization_id)
+            unread = await gate_store.prepare_shared_reads(db, organization_id)
     except Exception:
-        logger.warning("CTEM signal inbox: gate reads not prepared", exc_info=True)
+        logger.error("CTEM signal inbox: gate reads not prepared", exc_info=True)
+        return
+    if unread:
+        # #6248: never a silent partial build; the values not read are read again per signal.
+        logger.error(
+            "CTEM signal inbox: gate reads prepared in %.1fs without %s; each signal reads them again",
+            time.monotonic() - started,
+            ", ".join(unread),
+        )
         return
     logger.info("CTEM signal inbox: gate reads prepared in %.1fs", time.monotonic() - started)
 

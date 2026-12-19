@@ -1465,7 +1465,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 from app.services import ctem_version_match as version_match
 
                 # #5903: the inventory's running versions clear "no running version reported", as get_ctem_case reads it.
-                await version_match.reconcile_rows_unverified(db, rows)
+                # #6247: a row whose inventory read failed or is still running says so (version_inventory_unread).
+                versions_unread = await version_match.reconcile_rows_unverified(db, rows)
                 from .ctem_signals import case_signal_scope
 
                 # Which signal rule applied, so an empty list is never read as no case (#1359), and the
@@ -1488,6 +1489,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "matched": len(matching),
                         "cases": rows,
                         "scope": scope_block,
+                        # #6247: the rows whose inventory versions were not read now: say so, never guess them.
+                        **({"versions_unread": versions_unread} if versions_unread else {}),
                     }
                 )
         except Exception as exc:

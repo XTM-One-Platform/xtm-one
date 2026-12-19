@@ -445,7 +445,10 @@ async def record_findings(
         with _bulk_gate(batched):
             if batched:
                 # #4172: the profile, link index and OpenCRQ reads built once for the whole read, never per finding.
-                await ctem_scope_gate_store.prepare_shared_reads(db, organization_id)
+                unread = await ctem_scope_gate_store.prepare_shared_reads(db, organization_id)
+                if unread:
+                    # #6248: the pass result says which shared reads failed; each finding reads them again.
+                    counts["gate_reads_not_prepared"] = list(unread)
             for assets in chunks:
                 chunk = {asset: findings[asset] for asset in assets}
                 # #4642: the findings layer first, routing or not; the caller passes only a read that completed.
