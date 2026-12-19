@@ -1600,10 +1600,14 @@ async def _ensure_exposure_finding_counts() -> None:
     A fresh install (``create_all`` + ``stamp head``) never runs the migration body that installs them; a catalog
     probe finds them present on every later boot and takes no lock. A missing one: the counts are rebuilt
     (``services/exposure_finding_counts.rebuild``, a brief lock, the aggregate read from a snapshot).
+    A database without ``exposure_findings`` (a schema step skipped or stubbed) has nothing to count or lock: no-op.
     """
     from app.services import exposure_finding_counts
 
     async with engine.connect() as conn:
+        has_table = (await conn.execute(text("SELECT to_regclass('exposure_findings') IS NOT NULL"))).scalar()
+        if not has_table:
+            return
         present = await conn.run_sync(exposure_finding_counts.triggers_present)
     if present:
         return

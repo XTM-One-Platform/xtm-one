@@ -184,3 +184,14 @@ async def test_the_statement_count_does_not_grow_with_the_findings() -> None:
         finally:
             event.remove(db.engine.sync_engine, "before_cursor_execute", _count)
         assert len(seen) <= 5
+
+
+async def test_the_boot_step_is_a_no_op_without_the_findings_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A database whose schema steps were skipped has no ``exposure_findings``: nothing to lock or count."""
+    from app.core import migrations
+
+    async with scratch_database("counts6248_bare", tables=(), bind_app_sessions=False) as db:
+        monkeypatch.setattr(migrations, "engine", db.engine)
+        await migrations._ensure_exposure_finding_counts()
+        async with db.engine.connect() as conn:
+            assert (await conn.execute(text("SELECT to_regclass('exposure_findings')"))).scalar() is None

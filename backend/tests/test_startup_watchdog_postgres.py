@@ -171,6 +171,7 @@ async def test_a_replica_waiting_for_the_migration_lock_holds_no_snapshot(monkey
             "_stamp_head",
             "_ensure_model_columns",
             "_ensure_schema_extras",
+            "_ensure_exposure_finding_counts",
             "_ensure_model_indexes",
         ):
             monkeypatch.setattr(migrations, name, recorder(name))
@@ -243,6 +244,7 @@ async def test_a_replica_waiting_for_the_migration_lock_holds_no_snapshot(monkey
             "_stamp_head",
             "_ensure_model_columns",
             "_ensure_schema_extras",
+            "_ensure_exposure_finding_counts",
             "_ensure_model_indexes",
         ]
         async with db.engine.connect() as conn:
