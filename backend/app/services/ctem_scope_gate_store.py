@@ -3284,6 +3284,8 @@ class LookupRetryProgress:
     phases: dict[str, float] = field(default_factory=dict)
     #: #4524: the batch size :func:`drain_new` selected with (0: not a drain pass).
     batch: int = 0
+    #: #6221: the ``new`` rows past the grace this drain pass counted (``None``: not counted).
+    backlog: int | None = None
 
     def outcome(self) -> dict[str, int]:
         """The committed counts, the rows selected and not committed counted ``deferred``."""
@@ -3968,7 +3970,9 @@ RECHECK_NEW_BATCH = RECHECK_BATCH
 RECHECK_NEW_SECONDS = 90
 #: How long one :func:`drain_new` pass may keep deciding batches before it hands the tick back.
 RECHECK_NEW_BUDGET_SECONDS = 20.0
-#: #4524: past this many ``new`` rows past the grace, the drain runs on its backlog cadence and budget.
+#: #4524: past this many ``new`` rows past the grace, the drain runs on its backlog cadence and budget at once.
+#: #6221: no longer the only way in: a pass that left more rows than it decided enters the backlog settings too
+#: (:func:`settle_backlog_regime`), and the backlog settings stay until the backlog is drained.
 RECHECK_NEW_BACKLOG_ROWS = 2 * RECHECK_NEW_BATCH
 #: #4524: the slot of :func:`recheck_new_due` on a backlog: shorter than one cycle of the background loop
 #: (``ctem_background_passes.LOOP_SECONDS``), so the drain runs on every cycle instead of every other one.
@@ -3987,6 +3991,13 @@ RECHECK_NEW_BACKLOG_BATCH = 25
 DECIDE_SECONDS_PER_ROW = 0.1
 #: #4524: the ``new`` rows past the grace the last drain pass of this process counted (``None`` before a count).
 _new_backlog: int | None = None
+#: #6221: at most this many ``new`` rows left past the grace is a drained backlog: one backlog batch.
+RECHECK_NEW_DRAINED_ROWS = RECHECK_NEW_BACKLOG_BATCH
+#: #6221: whether the drain runs on its backlog settings (``None`` before the first pass of this process decided it:
+#: the count alone then says it, :func:`new_backlog_high`).
+_backlog_regime: bool | None = None
+#: #6221: why the drain runs on the settings it runs on (read in the pass settings and the pass log).
+_backlog_reason: str = ""
 
 
 def recheck_clock() -> Any:
@@ -4120,8 +4131,55 @@ def new_backlog_count() -> int | None:
 
 
 def new_backlog_high() -> bool:
-    """#4524: whether the last count of this process was over :data:`RECHECK_NEW_BACKLOG_ROWS`."""
+    """#4524: whether the drain runs on its backlog settings (cadence, budget, batch).
+
+    #6221: the regime the last drain pass settled (:func:`settle_backlog_regime`); before any pass of this process
+    settled one, whether the last count was over :data:`RECHECK_NEW_BACKLOG_ROWS`.
+    """
+    if _backlog_regime is not None:
+        return _backlog_regime
     return _new_backlog is not None and _new_backlog > RECHECK_NEW_BACKLOG_ROWS
+
+
+def _enter_backlog(reason: str) -> None:
+    """#6221: the drain runs on its backlog settings from now on, for *reason*."""
+    global _backlog_regime, _backlog_reason
+    _backlog_regime, _backlog_reason = True, reason
+
+
+def new_backlog_regime() -> tuple[str, str]:
+    """#6221: the settings the drain runs on (``backlog`` or ``small``) and why."""
+    regime = "backlog" if new_backlog_high() else "small"
+    if _backlog_reason:
+        return regime, _backlog_reason
+    return regime, "over_threshold" if regime == "backlog" else "no_backlog_counted"
+
+
+def settle_backlog_regime(counted: int, decided: int) -> tuple[str, str]:
+    """#6221: the settings the next drain pass runs on, from this pass's count and the rows it decided.
+
+    The fixed :data:`RECHECK_NEW_BACKLOG_ROWS` cliff left a backlog of 500-1,000 rows on the small settings, at
+    about 25-30 rows a minute while it grew. Now a pass that left more rows ``new`` than it decided (and more than
+    :data:`RECHECK_NEW_DRAINED_ROWS`) hands the next pass the backlog budget and cadence, and the backlog settings
+    stay until the rows left are at most :data:`RECHECK_NEW_DRAINED_ROWS` (hysteresis: no flapping on a backlog the
+    backlog settings hold steady). A count at its cap (over the threshold) is a backlog of unknown size: never drained.
+    Nothing is capped or given up: the rows left stay ``new`` for the next pass.
+    """
+    global _backlog_regime, _backlog_reason
+    saturated = counted > RECHECK_NEW_BACKLOG_ROWS
+    left = max(0, counted - max(0, decided))
+    if new_backlog_high():
+        if not saturated and left <= RECHECK_NEW_DRAINED_ROWS:
+            _backlog_regime, _backlog_reason = False, "drained"
+        else:
+            _backlog_regime, _backlog_reason = True, "over_threshold" if saturated else "draining"
+    elif saturated:
+        _backlog_regime, _backlog_reason = True, "over_threshold"
+    elif left > RECHECK_NEW_DRAINED_ROWS and left > decided:
+        _backlog_regime, _backlog_reason = True, "left_more_than_decided"
+    else:
+        _backlog_regime, _backlog_reason = False, "keeping_up"
+    return new_backlog_regime()
 
 
 def new_recheck_budget(default: float) -> float:
@@ -4290,6 +4348,11 @@ async def drain_new(
         counted = await count_new_backlog(db, now=now, grace=grace)
         if counted is not None:
             _new_backlog = counted
+            # #6221: this pass's count, read once the pass ends to settle the next pass's settings.
+            progress.backlog = counted
+            if counted > RECHECK_NEW_BACKLOG_ROWS and not new_backlog_high():
+                # #6221: a count over the threshold takes the backlog settings in this very pass, as before.
+                _enter_backlog("over_threshold")
         size = backlog_batch(size)
         progress.batch = size
         # #4524 slice 5: the batch size in the pass phases, so a reading never derives it from sums.
