@@ -35,6 +35,7 @@ import math
 import multiprocessing
 import os
 import signal
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -87,11 +88,17 @@ def mode() -> str:
 
 
 def wanted(cpus: int | None = None, setting: str | None = None) -> bool:
-    """Whether the background work runs in a child process: ``on``, or ``auto`` with :data:`MIN_CPUS` CPUs or more."""
+    """Whether the background work runs in a child process: ``on``, or ``auto`` with :data:`MIN_CPUS` CPUs or more.
+
+    ``auto`` under the test runner keeps the work in the calling process: a test that starts the worker
+    never spawns a real child (which would wait for a database the test does not have).
+    """
     chosen = setting if setting is not None else mode()
     if chosen == "on":
         return True
     if chosen == "off":
+        return False
+    if setting is None and "pytest" in sys.modules:
         return False
     return (cpus if cpus is not None else container_cpus()) >= MIN_CPUS
 
@@ -110,8 +117,11 @@ def next_backoff(previous: float, alive_seconds: float) -> float:
 class ChildProcess(Protocol):
     """What the supervisor uses of a process (``multiprocessing.Process``)."""
 
-    pid: int | None
-    exitcode: int | None
+    @property
+    def pid(self) -> int | None: ...
+
+    @property
+    def exitcode(self) -> int | None: ...
 
     def start(self) -> None: ...
 

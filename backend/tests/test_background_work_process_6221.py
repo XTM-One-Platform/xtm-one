@@ -23,6 +23,14 @@ def test_on_and_off_win_over_the_cpus() -> None:
     assert bp.wanted(cpus=16, setting="off") is False
 
 
+def test_auto_never_spawns_a_child_under_the_test_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "background_work_process", "auto", raising=False)
+    monkeypatch.setattr(bp, "container_cpus", lambda: 8)
+    assert bp.wanted() is False
+
+
 def test_an_unknown_setting_reads_as_auto(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
 
@@ -34,7 +42,7 @@ def test_the_cgroup_v2_quota_caps_the_host_cpus(monkeypatch: pytest.MonkeyPatch,
     cpu_max = tmp_path / "cpu.max"
     cpu_max.write_text("200000 100000\n")
     monkeypatch.setattr(bp, "_CGROUP_V2_CPU_MAX", str(cpu_max))
-    monkeypatch.setattr(bp.os, "process_cpu_count", lambda: 16)
+    monkeypatch.setattr("os.process_cpu_count", lambda: 16)
     assert bp.container_cpus() == 2
     cpu_max.write_text("100000 100000\n")
     assert bp.container_cpus() == 1
