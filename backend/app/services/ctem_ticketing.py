@@ -35,7 +35,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
@@ -1687,22 +1687,40 @@ async def pull_followed_tickets(
     *,
     events: case_loop.PendingEvents | None = None,
     now: datetime | None = None,
+    keys: Collection[str] | None = None,
 ) -> list[str]:
     """Read the status of every ticket *case* follows (#6225); the notes of what moved. The caller commits.
 
     Status-only: nothing is pushed to a followed ticket (another case may own it) and the case state is not
     moved by it. A status change writes a ``ticket`` event. A ticket that reaches ``done`` on an open case asks
     the re-test of the assets it covers (``done_starts_retest``); one closed by its owner is detached (#4935).
-    A read that fails keeps the ticket as it was, for the next pass.
+    A read that fails keeps the ticket as it was, for the next pass, and says so in the notes.
+    *keys* (the routed sync) reads only those followed tickets, the ones *adapter* reaches.
     """
     now = now or datetime.now(UTC)
     notes: list[str] = []
     for ticket in followed_tickets(case):
         key = str(ticket.get("key"))
+        if keys is not None and key not in keys:
+            continue
         try:
             remote = await adapter.read_status(key)
         except TicketingError as exc:
             logger.info("CTEM followed ticket %s not read: %s", key, exc)
+            # The failed read is kept on the ticket's own record, so the case shows it (no silent skip); written in
+            # place, the other followed entries keep their identity for this loop.
+            failed = {
+                **ticket,
+                "sync": {
+                    **(ticket.get("sync") or {}),
+                    "state": "out_of_date",
+                    "error": str(exc)[:300],
+                    "fix": (exc.fix or "")[:200],
+                    "fix_code": exc.fix_code,
+                },
+            }
+            case.tickets = [failed if t is ticket else t for t in (case.tickets or [])]
+            notes.append(f"the followed ticket {key} could not be read, kept as it was for the next pass: {exc}")
             continue
         before = ticket.get("status")
         if _legacy_relink_retired(ticket):
@@ -1714,7 +1732,7 @@ async def pull_followed_tickets(
             "url": remote.url or ticket.get("url"),
             "at": now.isoformat() if moved else ticket.get("at", now.isoformat()),
             "sync": {
-                **(ticket.get("sync") or {}),
+                **{k: v for k, v in (ticket.get("sync") or {}).items() if k not in ("error", "fix", "fix_code")},
                 "state": "in_sync",
                 "since": now.isoformat(),
                 "external_status": remote.external_status,
@@ -1743,6 +1761,54 @@ async def pull_followed_tickets(
             notes.append(f"the followed ticket {key} is done: the re-test of the assets it covers is asked")
         else:
             notes.append(f"the followed ticket {key} is {remote.status}")
+    return notes
+
+
+def _followed_repository(key: str) -> str:
+    """The ``owner/name`` a GitHub issue key (``owner/name#N``) names, ``""`` for any other key."""
+    head, sep, _ = key.partition("#")
+    return head if sep and "/" in head else ""
+
+
+async def pull_followed_tickets_routed(
+    db: AsyncSession,
+    case: CtemCase,
+    behaviors: Any,
+    *,
+    adapters: dict[tuple[str, str], TicketingAdapter | str] | None = None,
+    events: case_loop.PendingEvents | None = None,
+    now: datetime | None = None,
+) -> list[str]:
+    """#6225 on a team-routed organization: read the followed tickets of *case*, each with its own behaviour.
+
+    Each followed ticket is read status-only (:func:`pull_followed_tickets`) with the adapter of the
+    behaviour it belongs to (:func:`ticket_target`, the Default for a ticket naming none). A ticket whose
+    behaviour is gone or reaches no adapter is not read, and a note says why. The caller commits.
+    """
+    groups: dict[tuple[str, str], set[str]] = {}
+    for ticket in followed_tickets(case):
+        key = str(ticket.get("key"))
+        groups.setdefault((ticket_target(ticket), _followed_repository(key)), set()).add(key)
+    notes: list[str] = []
+    for (target_id, repository), keys in groups.items():
+        behavior = behaviors.by_id(target_id)
+        if behavior is None or not behavior.configured:
+            notes.extend(
+                f"the followed ticket {key} was not read: its ticket behavior {target_id!r} no longer opens tickets"
+                for key in sorted(keys)
+            )
+            continue
+        cache_key = (behavior.id, repository)
+        if adapters is not None and cache_key in adapters:
+            adapter = adapters[cache_key]
+        else:
+            adapter = await adapter_for(db, target=behavior, repository=repository)
+            if adapters is not None:
+                adapters[cache_key] = adapter
+        if isinstance(adapter, str):
+            notes.extend(f"the followed ticket {key} was not read: {adapter}" for key in sorted(keys))
+            continue
+        notes.extend(await pull_followed_tickets(db, case, adapter, behavior.sync, events=events, now=now, keys=keys))
     return notes
 
 
@@ -4124,9 +4190,17 @@ async def sync_case_routed(
 
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
+    # #6225: the tickets a relink kept beside the managed ones are read status-only on every pass, each with
+    # its own behaviour's adapter, before routing (a case may hold only followed tickets).
+    if followed_tickets(case):
+        outcome.notes.extend(
+            await pull_followed_tickets_routed(db, case, behaviors, adapters=adapters, events=events, now=now)
+        )
     # #5620: a ticket recorded by hand never takes the early "no ticket" answer: routing runs, and the
     # behaviour whose integration it names adopts it below, as the single-target sync does (#3112).
     if not create and not managed_tickets(case) and pending_creation(case) is None and not hand_recorded_tickets(case):
+        if followed_tickets(case):
+            return outcome
         outcome.notes.append(
             "no ticket yet: propose one through the Mobilize gate, or a person opens it from the case"
             if case.state in OPEN_STATES
