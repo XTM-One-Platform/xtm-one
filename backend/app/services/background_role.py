@@ -137,6 +137,9 @@ PASSES = "passes"
 #: #6288 slice 2: the signal inbox's own drain loop (#4671 slice 4b), which can run in a process of its own and
 #: side by side with another (its claim is ``SKIP LOCKED``).
 INBOX = "inbox"
+#: #6288 slice 2: one more drain loop of the signal inbox beside the :data:`INBOX` process, which alone keeps the
+#: ``signal_inbox`` pass-run record (one record per pass name, so a second tracked drain would overwrite it).
+INBOX_SIDE = "inbox-side"
 #: Every part: what one process runs when the work is not split.
 ALL_PARTS: frozenset[str] = frozenset({PASSES, INBOX})
 
@@ -147,7 +150,8 @@ async def run_worker_loops(parts: frozenset[str] = ALL_PARTS) -> None:
     :data:`PASSES`: the heartbeat, the CTEM passes' loop, the due syncs' loop and, once, the CTEM upgrade
     repairs (#4671). :data:`INBOX`: the signal inbox's own drain loop (#4671 slice 4b). A process that runs
     :data:`PASSES` without :data:`INBOX` leaves the inbox to the processes that drain it: the cycle's
-    ``signal inbox`` pass stands aside there too.
+    ``signal inbox`` pass stands aside there too. :data:`INBOX_SIDE`: the same drain loop, untracked, beside
+    the :data:`INBOX` process that keeps the pass-run record.
 
     The heartbeat is written before any loop starts, so a web process stops taking the work at its next
     cycle. Cancelled at the worker's stop, which clears the heartbeat (only the process that holds it).
@@ -167,7 +171,9 @@ async def run_worker_loops(parts: frozenset[str] = ALL_PARTS) -> None:
             asyncio.create_task(_sync_loop(), name="organization-sync-schedule"),
             asyncio.create_task(_upgrade_repairs_once(), name="ctem-upgrade-repairs"),
         ]
-    if INBOX in parts:
+    if INBOX_SIDE in parts and INBOX not in parts:
+        ctem_background_passes.drain_signal_inbox_untracked()
+    if INBOX in parts or INBOX_SIDE in parts:
         tasks.append(
             asyncio.create_task(ctem_background_passes.run_signal_inbox_loop(), name="ctem-signal-inbox-drain")
         )

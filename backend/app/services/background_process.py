@@ -115,14 +115,16 @@ def plan(cpus: int | None = None) -> list[frozenset[str]]:
     """#6288 slice 2: the parts of the background work each child runs, sized from *cpus*. Pure.
 
     One child for the passes (:data:`background_role.PASSES`, which holds the heartbeat), then ``cpus - 1``
-    children for the signal inbox (:data:`background_role.INBOX`), at least one and at most
-    :data:`MAX_INBOX_PROCESSES`. The SAQ process keeps the jobs and the reconciler.
+    children for the signal inbox, at least one and at most :data:`MAX_INBOX_PROCESSES`: the first
+    (:data:`background_role.INBOX`) keeps the ``signal_inbox`` pass-run record, the others
+    (:data:`background_role.INBOX_SIDE`) drain beside it untracked. The SAQ process keeps the jobs and the
+    reconciler.
     """
-    from app.services.background_role import INBOX, PASSES
+    from app.services.background_role import INBOX, INBOX_SIDE, PASSES
 
     available = cpus if cpus is not None else container_cpus()
     inbox = min(MAX_INBOX_PROCESSES, max(1, available - 1))
-    return [frozenset({PASSES}), *[frozenset({INBOX}) for _ in range(inbox)]]
+    return [frozenset({PASSES}), frozenset({INBOX}), *[frozenset({INBOX_SIDE}) for _ in range(inbox - 1)]]
 
 
 def next_backoff(previous: float, alive_seconds: float) -> float:
