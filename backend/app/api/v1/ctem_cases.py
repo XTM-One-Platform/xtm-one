@@ -1702,7 +1702,8 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         if getattr(case, "remediation_kind", None) == "patch":
             # #4331: a member no affected product runs on is set apart, out of the exposed count;
             # a row with no product reading says when each source last saw the asset.
-            case_versions.set_apart_unaffected(affected)
+            # #6264: a member whose own signal reports the product running is never set apart.
+            await case_versions.set_apart_with_signals(db, case, affected)
             await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
             # #5772: the members still affected, so a header can say "N members, 0 affected".
             affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
