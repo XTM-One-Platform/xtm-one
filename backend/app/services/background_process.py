@@ -30,6 +30,13 @@ new-signal recheck, and neither holds the SAQ process's loop.
 
 Each child opens its own database pool: every process counts in ``(DB_POOL_SIZE + DB_MAX_OVERFLOW)`` against
 PostgreSQL's ``max_connections``.
+
+#6297: ``auto`` reads the CPUs from the container's CPU quota only. A worker with no CPU limit (the Helm chart's
+default) keeps the work in the SAQ process, as before #6221: the host's CPUs say nothing about what the pod may
+use, and on a 1Gi pod they spawned up to five interpreters that were OOMKilled. Every child is a full interpreter,
+so the split is also bounded by the container's memory limit (:func:`container_memory_limit`): the SAQ process
+and its children each count :data:`MEMORY_PER_PROCESS_BYTES` against it, and ``auto`` starts children only when
+the two of the passes and the inbox fit beside the SAQ process.
 """
 
 from __future__ import annotations
@@ -62,29 +69,67 @@ HEALTHY_SECONDS = 300.0
 STOP_SECONDS = 15.0
 #: #6288 slice 2: the most signal inbox drain children one worker starts, whatever its CPUs (each holds a pool).
 MAX_INBOX_PROCESSES = 4
+#: #6297: the memory one worker process (the SAQ process or a child) is counted for against the container's limit.
+MEMORY_PER_PROCESS_BYTES = 512 * 1024 * 1024
+#: #6297: a cgroup v1 memory limit at or above this reads as no limit (the kernel writes a page-rounded 2**63).
+_NO_MEMORY_LIMIT_FROM = 1 << 60
 
 _CGROUP_V2_CPU_MAX = "/sys/fs/cgroup/cpu.max"
 _CGROUP_V1_QUOTA = "/sys/fs/cgroup/cpu/cpu.cfs_quota_us"
 _CGROUP_V1_PERIOD = "/sys/fs/cgroup/cpu/cpu.cfs_period_us"
+_CGROUP_V2_MEMORY_MAX = "/sys/fs/cgroup/memory.max"
+_CGROUP_V1_MEMORY_LIMIT = "/sys/fs/cgroup/memory/memory.limit_in_bytes"
+
+
+def _cpu_quota() -> float | None:
+    """The container's CPU quota in CPUs, or None when it sets none (cgroup v2, then v1)."""
+    try:
+        raw_quota, raw_period = Path(_CGROUP_V2_CPU_MAX).read_text().split()[:2]
+        return None if raw_quota == "max" else int(raw_quota) / int(raw_period)
+    except (OSError, ValueError):
+        try:
+            v1_quota = int(Path(_CGROUP_V1_QUOTA).read_text())
+            v1_period = int(Path(_CGROUP_V1_PERIOD).read_text())
+            return v1_quota / v1_period if v1_quota > 0 and v1_period > 0 else None
+        except (OSError, ValueError):
+            return None
 
 
 def container_cpus() -> int:
     """The CPUs this process may use: the host's, capped by the container's CPU quota when it sets one."""
     available = os.process_cpu_count() or 1
-    quota: float | None = None
-    try:
-        raw_quota, raw_period = Path(_CGROUP_V2_CPU_MAX).read_text().split()[:2]
-        quota = None if raw_quota == "max" else int(raw_quota) / int(raw_period)
-    except (OSError, ValueError):
-        try:
-            v1_quota = int(Path(_CGROUP_V1_QUOTA).read_text())
-            v1_period = int(Path(_CGROUP_V1_PERIOD).read_text())
-            quota = v1_quota / v1_period if v1_quota > 0 and v1_period > 0 else None
-        except (OSError, ValueError):
-            quota = None
+    quota = _cpu_quota()
     if quota is not None:
         available = min(available, math.ceil(quota))
     return max(1, available)
+
+
+def quota_cpus() -> int | None:
+    """#6297: the CPUs the container's CPU quota grants (capped by the host's), or None when it sets no quota."""
+    quota = _cpu_quota()
+    if quota is None:
+        return None
+    return max(1, min(os.process_cpu_count() or 1, math.ceil(quota)))
+
+
+def container_memory_limit() -> int | None:
+    """#6297: the container's memory limit in bytes (cgroup v2, then v1), or None when it sets none."""
+    try:
+        raw = Path(_CGROUP_V2_MEMORY_MAX).read_text().strip()
+        return None if raw == "max" else int(raw)
+    except (OSError, ValueError):
+        try:
+            limit = int(Path(_CGROUP_V1_MEMORY_LIMIT).read_text().strip())
+        except (OSError, ValueError):
+            return None
+        return None if limit <= 0 or limit >= _NO_MEMORY_LIMIT_FROM else limit
+
+
+def memory_children(memory_bytes: int | None) -> int | None:
+    """#6297: the children a memory limit leaves room for beside the SAQ process, or None with no limit. Pure."""
+    if memory_bytes is None:
+        return None
+    return max(0, memory_bytes // MEMORY_PER_PROCESS_BYTES - 1)
 
 
 def mode() -> str:
@@ -95,8 +140,12 @@ def mode() -> str:
     return value if value in ("auto", "on", "off") else "auto"
 
 
-def wanted(cpus: int | None = None, setting: str | None = None) -> bool:
-    """Whether the background work runs in a child process: ``on``, or ``auto`` with :data:`MIN_CPUS` CPUs or more.
+def wanted(cpus: int | None = None, setting: str | None = None, memory_bytes: int | None = None) -> bool:
+    """Whether the background work runs in child processes: ``on``, or ``auto`` when the container allows it.
+
+    ``auto`` (#6297) needs a CPU quota of :data:`MIN_CPUS` CPUs or more (*cpus*, read from the container's quota
+    when not given: no quota means no child) and, under a memory limit (*memory_bytes*, read from the container
+    when *cpus* is not given), room for the two children of the passes and the inbox beside the SAQ process.
 
     ``auto`` under the test runner keeps the work in the calling process: a test that starts the worker
     never spawns a real child (which would wait for a database the test does not have).
@@ -108,22 +157,33 @@ def wanted(cpus: int | None = None, setting: str | None = None) -> bool:
         return False
     if setting is None and "pytest" in sys.modules:
         return False
-    return (cpus if cpus is not None else container_cpus()) >= MIN_CPUS
+    if cpus is None:
+        cpus = quota_cpus()
+        if memory_bytes is None:
+            memory_bytes = container_memory_limit()
+    if cpus is None or cpus < MIN_CPUS:
+        return False
+    room = memory_children(memory_bytes)
+    return room is None or room >= 2
 
 
-def plan(cpus: int | None = None) -> list[frozenset[str]]:
+def plan(cpus: int | None = None, memory_bytes: int | None = None) -> list[frozenset[str]]:
     """#6288 slice 2: the parts of the background work each child runs, sized from *cpus*. Pure.
 
     One child for the passes (:data:`background_role.PASSES`, which holds the heartbeat), then ``cpus - 1``
     children for the signal inbox, at least one and at most :data:`MAX_INBOX_PROCESSES`: the first
     (:data:`background_role.INBOX`) keeps the ``signal_inbox`` pass-run record, the others
     (:data:`background_role.INBOX_SIDE`) drain beside it untracked. The SAQ process keeps the jobs and the
-    reconciler.
+    reconciler. #6297: under a memory limit (*memory_bytes*) the inbox children are also bounded by
+    :func:`memory_children`, never below one.
     """
     from app.services.background_role import INBOX, INBOX_SIDE, PASSES
 
     available = cpus if cpus is not None else container_cpus()
     inbox = min(MAX_INBOX_PROCESSES, max(1, available - 1))
+    room = memory_children(memory_bytes)
+    if room is not None:
+        inbox = max(1, min(inbox, room - 1))
     return [frozenset({PASSES}), frozenset({INBOX}), *[frozenset({INBOX_SIDE}) for _ in range(inbox - 1)]]
 
 
@@ -182,8 +242,14 @@ async def _stop(child: ChildProcess) -> None:
 
 
 async def supervise_all(cpus: int | None = None) -> None:
-    """#6288 slice 2: one :func:`supervise` per child of :func:`plan`, until cancelled (the worker's stop)."""
-    layout = plan(cpus)
+    """#6288 slice 2: one :func:`supervise` per child of :func:`plan`, until cancelled (the worker's stop).
+
+    #6297: sized from the container's CPU quota when it sets one (the host's CPUs otherwise, for ``on``) and
+    bounded by its memory limit.
+    """
+    if cpus is None:
+        cpus = quota_cpus() or container_cpus()
+    layout = plan(cpus, container_memory_limit())
     logger.info(
         "Background work split across %d process(es): %s", len(layout), ", ".join(_child_name(p) for p in layout)
     )

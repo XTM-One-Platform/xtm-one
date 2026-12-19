@@ -31,6 +31,20 @@ def test_the_plan_gives_the_passes_one_child_and_the_inbox_the_other_cpus() -> N
     assert len(bp.plan(cpus=64)) == 1 + bp.MAX_INBOX_PROCESSES
 
 
+def test_6297_the_memory_limit_bounds_the_inbox_children() -> None:
+    gib = 1024**3
+    passes_only = frozenset({background_role.PASSES})
+    inbox_only = frozenset({background_role.INBOX})
+    inbox_side = frozenset({background_role.INBOX_SIDE})
+    # 2 GiB: room for 3 children beside the SAQ process, so the passes and two inbox drains.
+    assert bp.plan(cpus=8, memory_bytes=2 * gib) == [passes_only, inbox_only, inbox_side]
+    # A forced child on a 1 GiB pod still runs the passes and one inbox drain, never zero.
+    assert bp.plan(cpus=8, memory_bytes=gib) == [passes_only, inbox_only]
+    # No limit: the CPUs alone size the split, as before.
+    assert len(bp.plan(cpus=8, memory_bytes=None)) == 1 + bp.MAX_INBOX_PROCESSES
+    assert len(bp.plan(cpus=2, memory_bytes=8 * gib)) == 2
+
+
 def test_exactly_one_child_holds_the_heartbeat() -> None:
     for cpus in (1, 2, 4, 16):
         holders = [parts for parts in bp.plan(cpus=cpus) if background_role.PASSES in parts]
