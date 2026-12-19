@@ -1631,6 +1631,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         title: str = "",
         decision_item_id: str = "",
         reason_by: str = "",
+        cves: list[dict[str, Any]] | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1676,6 +1677,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             findings = side.parse(side_findings)
         except side.SideFindingError as exc:
             return f"Refused: {exc}. Nothing was changed."
+        try:
+            # #6263: the CVEs a vendor advisory id maps to, CVE ids only, checked before any write.
+            mapped = case_loop.cve_mappings(cves) if cves not in (None, []) else []
+        except rules.CaseRuleError as exc:
+            return f"Refused: {exc}. Nothing was changed."
+        mapped_written: list[str] = []
         committed = False
         try:
             async with async_session() as db:
@@ -1887,6 +1894,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     db, case, title, actor=agent_id, reason=reason, now=datetime.now(UTC)
                 ):
                     unchanged.append("title")
+                # #6263: the analyst's mapped CVEs (validated by the relevance record above) join `cves`.
+                analyst_mapped = (
+                    case_loop.cve_mappings(relevance["mapped_cves"], "relevance.mapped_cves")
+                    if isinstance(relevance, dict) and relevance.get("mapped_cves")
+                    else []
+                )
+                if mapped or analyst_mapped:
+                    mapped_written = case_loop.record_mapped_cves(
+                        db, case, mapped + analyst_mapped, actor=agent_id, history=before, now=datetime.now(UTC)
+                    )
+                    if mapped_written and vertical:
+                        # The view's signal members are enriched with them at the next build: drop the views.
+                        owner_events.verticals.add(vertical)
+                    if mapped and not {m["cve"] for m in mapped} & set(mapped_written):
+                        unchanged.append("cves")
+                        unchanged_why["cves"] = "every CVE given is already recorded on the case"
                 if reason.strip() and not state and not title and not request_loop:
                     # #6126: a reason alone is never dropped: it edits an accepted case's reason in the
                     # words of the person reason_by names, or it is listed in unchanged with why.
@@ -2053,6 +2076,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("request_loop", request_loop or None),
                                     ("side_findings", side_findings or None),
                                     ("title", title),
+                                    ("cves", mapped or None),
                                     # #6126: a reason sent alone, as the accepted reason's edit; one not
                                     # written is in unchanged. A reason sent with a state, a title or a
                                     # loop request is part of that change and is not listed apart (#4353).
@@ -2064,6 +2088,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             **({"unchanged_why": unchanged_why} if unchanged_why else {}),
                             "history_written": written,
                             **({"side_findings": side_written} if side_written else {}),
+                            **({"cves_recorded": mapped_written} if mapped_written else {}),
                             **({"time_after_write": late_times, "time_note": late_note} if late_times else {}),
                             **({"overlap_removals": removals} if removals else {}),
                         }
@@ -4982,9 +5007,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="update_ctem_case",
             description=(
-                "Change a CTEM case; applied_change passes gate ctem.production_change. "
-                "Needs: resolved evidence, reopen a reason, dismissed a person, accepted_risk decision_item_id. "
-                "Owner: a person or a team (find_ctem_case_owner). reason, evidence: 2000 chars. Busy: retry."
+                "Change a CTEM case; applied_change: gate ctem.production_change. "
+                "Needs: resolved evidence, reopen reason, dismissed a person, accepted_risk decision_item_id. "
+                "Owner: a person or a team (find_ctem_case_owner). reason, evidence <=2000. Busy: retry."
             ),
             input_schema={
                 "type": "object",
@@ -5008,7 +5033,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per asset, techniques in attack order; replaces",
+                        "description": "Per asset, techniques in order",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -5055,7 +5080,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": "Grouping; refused before analyst approval",
+                        "description": "Grouping; after analyst approval",
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -5096,7 +5121,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "Fact scoping lacks; none: no source reads it",
+                        "description": "Fact scoping lacks; none: no source",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
@@ -5111,15 +5136,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "request_loop": {
                         "type": "boolean",
-                        "description": "Open case: rerun loop; needs reason",
+                        "description": "Rerun loop; needs reason",
                     },
-                    "expected_state": {"type": "string", "description": "State read; refused if moved"},
+                    "expected_state": {"type": "string", "description": "Refused if state moved"},
                     "title": {"type": "string"},
                     "side_findings": {
                         "type": "array",
                         "items": {"type": "object"},
                         "description": "Other subjects: subject,subject_kind,trigger_path,source,evidence,cves",
                     },
+                    "cves": {"type": "array", "description": "Advisory CVEs: cve,basis,source"},
                 },
                 "required": ["case_id"],
             },

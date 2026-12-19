@@ -5288,7 +5288,8 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
     ``rule`` (``score_bar``, ``pir_bar`` or ``exploited_exposed``, consistent with the figures),
     ``scorer`` (``{agent_id, agent_name, run_id, at}``, the analyst run that scored it), ``pir_id``
     (the decisive PIR) and ``name_match_cves`` (``[{cve, confidence}]``, the CVEs a source linked to
-    the threat by a name match alone). *relevance* is the Threat Relevance Analyst's answer for the
+    the threat by a name match alone), ``mapped_cves`` (``[{cve, basis, source}]``, the CVEs the case's
+    advisory id maps to, #6263). *relevance* is the Threat Relevance Analyst's answer for the
     case's threat, after its finalize step (``ctem_relevance_score``): ``score`` and ``bar``
     required, ``relevant`` a boolean when given, the PIR figures when the analyst read a PIR.
     Raises :class:`ctem_cases.CaseRuleError`.
@@ -5315,6 +5316,9 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
         record["pir_id"] = pir_id.strip()
     if relevance.get("name_match_cves") is not None:
         record["name_match_cves"] = _name_match_cves(relevance["name_match_cves"])
+    if relevance.get("mapped_cves"):
+        # #6263: the CVEs the analyst mapped the case's advisory id to, recorded on the case as well.
+        record["mapped_cves"] = cve_mappings(relevance["mapped_cves"], "relevance.mapped_cves")
     return record
 
 
@@ -7748,6 +7752,102 @@ def recorded_cves(events: list[Any]) -> dict[str, list[str]]:
             cves += [str(c) for c in record.get("cve_ids") or [] if isinstance(c, str)]
             kev += [str(c) for c in record.get("kev_cve_ids") or [] if isinstance(c, str)]
     return {"cve_ids": list(dict.fromkeys(cves)), "kev_cve_ids": list(dict.fromkeys(kev))}
+
+
+#: The CVEs one write may map an advisory to (#6263).
+MAPPED_CVES_MAX = 20
+_MAPPING_BASIS_MAX = 300
+_MAPPING_SOURCE_MAX = 100
+
+
+def cve_mappings(value: Any, field: str = "cves") -> list[dict[str, str]]:
+    """The CVEs a vendor advisory id maps to (#6263), checked: ``[{cve, basis, source}]``, CVE ids only.
+
+    ``basis`` says why the advisory is that CVE (an alias read in OpenCTI, the advisory's own page),
+    ``source`` where it was read. An advisory id (``GHSA-...``, ``AIKIDO-...``) is refused: the case
+    records the CVE it maps to, never the advisory. Raises :class:`ctem_cases.CaseRuleError`.
+    """
+    if not isinstance(value, list) or not value:
+        raise rules.CaseRuleError(f"{field} must be a list of {{cve, basis, source}}")
+    if len(value) > MAPPED_CVES_MAX:
+        raise rules.CaseRuleError(f"{field} holds at most {MAPPED_CVES_MAX} CVEs per write")
+    out: list[dict[str, str]] = []
+    for entry in value:
+        cve = entry.get("cve") if isinstance(entry, dict) else None
+        if not isinstance(cve, str) or not _CVE_ID_WHOLE.match(cve.strip().upper()):
+            raise rules.CaseRuleError(
+                f"{field} entries name a CVE id (CVE-YYYY-NNNN); {cve!r} is not one: record the CVE the "
+                "advisory maps to, never the advisory id"
+            )
+        basis = entry.get("basis")
+        if not isinstance(basis, str) or not basis.strip():
+            raise rules.CaseRuleError(f"{field} {cve.strip().upper()} needs a basis (why the advisory is this CVE)")
+        source = entry.get("source")
+        if source is not None and not isinstance(source, str):
+            raise rules.CaseRuleError(f"{field} {cve.strip().upper()} source must be a string")
+        out.append(
+            {
+                "cve": cve.strip().upper(),
+                "basis": " ".join(basis.split())[:_MAPPING_BASIS_MAX],
+                "source": " ".join((source or "").split())[:_MAPPING_SOURCE_MAX],
+            }
+        )
+    first: dict[str, dict[str, str]] = {}
+    for mapping in out:
+        first.setdefault(mapping["cve"], mapping)
+    return list(first.values())
+
+
+def mapped_cves(evidence: str | None) -> list[str]:
+    """The CVE ids a ``cve_record`` event maps an advisory to (#6263), ``[]`` for a re-key record (pure)."""
+    try:
+        record = json.loads(evidence or "")
+    except (TypeError, ValueError):
+        return []
+    mapped = record.get("mapped") if isinstance(record, dict) else None
+    if not isinstance(mapped, list):
+        return []
+    return list(
+        dict.fromkeys(
+            str(m["cve"]).upper()
+            for m in mapped
+            if isinstance(m, dict) and isinstance(m.get("cve"), str) and _CVE_ID_WHOLE.match(m["cve"].upper())
+        )
+    )
+
+
+def record_mapped_cves(
+    db: AsyncSession,
+    case: Any,
+    mappings: list[dict[str, str]],
+    *,
+    actor: str | None,
+    history: list[Any],
+    now: datetime,
+    reason: str = "CVEs the case's advisory id maps to (#6263)",
+) -> list[str]:
+    """Record on *case* the CVEs its advisory maps to as one ``cve_record`` event (#6263); the CVEs written.
+
+    A CVE the case already records is not written again, so a retry or a repair records once. The
+    case read adds them to ``cve_ids`` and its signal members are enriched from OpenCTI with them.
+    """
+    held = set(recorded_cves(history)["cve_ids"])
+    new = [m for m in mappings if m["cve"] not in held]
+    if not new:
+        return []
+    ids = [m["cve"] for m in new]
+    db.add(
+        _event(
+            case.id,
+            actor or rules.SYSTEM_ACTOR,
+            CVE_RECORD_KIND,
+            now,
+            to_value=",".join(ids)[:300],
+            reason=reason[:1000],
+            evidence=json.dumps({"cve_ids": ids, "kev_cve_ids": [], "mapped": new}),
+        )
+    )
+    return ids
 
 
 #: Why the sweep folded a single-CVE case into the case of the one fix it shares with others (#5606).
