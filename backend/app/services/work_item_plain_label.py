@@ -34,9 +34,12 @@ LABEL_MAX_CHARS = 140
 
 # A UUID, whole or cut by an agent ("2ae858ea-...", "a390ef58-…").
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
-# A hex id or SHA of 7+ characters with at least one digit, its trailing dash
-# and ellipsis included ("a43fef072-...", "ff4fdda8").
-_HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b(?:-[0-9a-f]*)*(?:\.{3}|\u2026)?", re.IGNORECASE)
+# A hex id or SHA of 7+ characters with at least one digit and one letter a-f,
+# its trailing dash and ellipsis included ("a43fef072-...", "ff4fdda8"). A run
+# of digits alone is a number or a date ("1500000", "20261218") and stays.
+_HEX_ID = re.compile(
+    r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b(?:-[0-9a-f]*)*(?:\.{3}|\u2026)?", re.IGNORECASE
+)
 # A dotted machine key ("ctem.validation.non_readonly", "work_item.past_due").
 _DOTTED_KEY = re.compile(
     r"\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\.[a-z0-9]*_[a-z0-9_]*\b|\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2,}\b"

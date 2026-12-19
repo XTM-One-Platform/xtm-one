@@ -11,8 +11,9 @@
  */
 
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-// A hex id or SHA of 7+ characters with a digit, its cut tail ("a390ef58-...") included.
-const HEX_ID = /\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b(?:-[0-9a-f]*)*(?:\.{3}|\u2026)?/gi;
+// A hex id or SHA of 7+ characters with a digit and a letter a-f, its cut tail ("a390ef58-...")
+// included. Digits alone are a number or a date ("1500000", "20261218") and stay.
+const HEX_ID = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b(?:-[0-9a-f]*)*(?:\.{3}|\u2026)?/gi;
 // "ctem.validation.non_readonly", "work_item.past_due", "a.b.c".
 const DOTTED_KEY = /\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\.[a-z0-9]*_[a-z0-9_]*\b|\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2,}\b/g;
 // "dev:xtm-one-6242", "ux:gate:xtm-one-1".
