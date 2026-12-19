@@ -423,8 +423,9 @@ async def list_ctem_cases(
             # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
             version_history.with_asset_count(row, versions.get(case_id, []))
     # #5903: the inventory's running versions clear "no running version reported", as the case read does.
+    # #6247: shared per case version across requests, off this session, within a budget; a row not read says so.
     async with view_of.timed("versions"):
-        await version_match.reconcile_rows_unverified(db, rows)
+        versions_unread = await version_match.reconcile_rows_unverified(db, rows)
     # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, rows)
@@ -461,6 +462,9 @@ async def list_ctem_cases(
         "my_team_ids": await _my_teams(db, user.id),
         # #6141: the chip, facet and group counts of the list's server mode.
         **list_extra,
+        # #6247: the rows whose inventory versions were not read (failed, or still reading): each row says
+        # why in ``version_inventory_unread``; the next read answers them.
+        "versions_unread": versions_unread,
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.

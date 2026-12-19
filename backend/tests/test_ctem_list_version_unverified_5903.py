@@ -40,6 +40,23 @@ VALIDATION_ONLY = {"versions": [{"version": "17.1.2", "asset_count": 1, "sources
 SIGNAL_ONLY = {"versions": [{"version": "17.1.2", "asset_count": 1, "sources": ["signal"]}]}
 
 
+@pytest.fixture(autouse=True)
+def _own_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6247: the inventory reads run in a session of their own and are memoised: a stub session, a clean memo."""
+
+    class _Own:
+        async def __aenter__(self) -> object:
+            return object()
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(match, "_open_session", _Own)
+    monkeypatch.setattr(match, "_read_memo", {})
+    monkeypatch.setattr(match, "_reads_in_flight", {})
+    monkeypatch.setattr(match, "_read_slots", None)
+
+
 class _Result:
     def __init__(self, cases: list[Any]) -> None:
         self._cases = cases
