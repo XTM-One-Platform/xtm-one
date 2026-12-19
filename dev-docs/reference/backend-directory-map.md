@@ -193,7 +193,7 @@ backend/
 │   │   ├── general_chat.py  ← General assistant chat
 │   │   ├── chat_commands/   ← Chat slash commands: registry and parser, the `/context` report read off the loop's stored readings, Markdown rendering
 │   │   ├── conversation_export.py ← A conversation as Markdown or PDF, behind `api/v1/chat_export.py`
-│   │   ├── platform_insights/ ← The `platform_insights` suite's reads (`builtin_tools/platform_insights.py`): one module per tool over the admin pages' own read paths (`admin_objects.ENTITY_MAP`, LLM Analytics, AI Adoption, audit log), scoped by `scope.load_scope`; `projection.py` fits a monthly series
+│   │   ├── platform_insights/ ← The `platform_insights` suite's reads (`builtin_tools/platform_insights.py`): one module per tool over the admin pages' own read paths (`admin_objects.ENTITY_MAP`, LLM Analytics, AI Adoption, audit log), scoped by `scope.load_scope`; `object_counts.py` holds the platform-wide object counts per type, refreshed in the background by the `platform_object_counts` adapter and served from Redis with their as-of time (#6248), never one union over every table on a request; `projection.py` fits a monthly series
 │   │   ├── departments.py ← The ONE rule of the department a person counts for: directory department, then group rules, else Unassigned
 │   │   ├── general_assistant_link.py ← The agent linked to the General Assistant that answers in its place, and the rule it must meet
 │   │   ├── general_assistant_skills.py ← The General Assistant's skills: `GeneralAssistantConfig.skill_ids`, NULL = the built-in skills bound to it (`effective_skill_ids()`); a linked agent's skills win

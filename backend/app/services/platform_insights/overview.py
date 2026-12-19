@@ -13,9 +13,10 @@
 
 """``get_platform_overview``: what this platform holds today, in one call.
 
-The counts per object type are the Admin Objects union's (``objects_union``
-over every arm this deployment offers), so they agree with
-``query_platform_objects``; the breakdowns beside them (agents by state,
+The counts per object type are the Admin Objects arms' (every arm this
+deployment offers): platform-wide from the background cache of
+``object_counts`` with their as-of time (#6248), the caller's own counted one
+table at a time; the breakdowns beside them (agents by state,
 assignments by trigger, integrations by provider, knowledge-base chunks,
 machines online, the files' storage footprint, the sandbox workspaces' footprint
 and what their clean-up freed, the sandbox pods per image key) and the platform facts (the
@@ -56,6 +57,7 @@ from app.services.platform_builds import (
     release_windows,
     running_build,
 )
+from app.services.platform_insights import object_counts
 from app.services.platform_insights.scope import InsightScope
 
 #: Past this, the daily aggregation reads as stale (the dashboard's threshold).
@@ -146,7 +148,6 @@ def _coordination_retention(platform_settings: Any) -> dict[str, int]:
 
 
 async def get_platform_overview(db: AsyncSession, scope: InsightScope, args: dict[str, Any]) -> dict[str, Any]:
-    from app.api.v1.admin_objects import active_entity_arms, objects_union
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.core.feature_flags import resolve_enabled_feature_flags
     from app.core.module_versions import registered_modules
@@ -158,11 +159,18 @@ async def get_platform_overview(db: AsyncSession, scope: InsightScope, args: dic
     def owned(model):
         return () if own is None else (model.user_id == own,)
 
-    sub = objects_union(list(active_entity_arms().values()), now=now)
-    by_type = select(sub.c.object_type, func.count()).group_by(sub.c.object_type)
-    if own is not None:
-        by_type = by_type.where(sub.c.user_id == str(own))
-    objects = {str(kind): int(count) for kind, count in (await db.execute(by_type)).all()}
+    # Never one union over every table while the caller waits (#6248): the platform-wide
+    # figures come from the background cache with their as-of time; the caller's own
+    # objects are counted one table at a time on its owner column.
+    counts_caveat: str | None = None
+    objects_as_of: str | None = None
+    if own is None:
+        snapshot = await object_counts.cached(now=now)
+        objects = snapshot["counts"]
+        objects_as_of = snapshot["as_of"]
+        counts_caveat = object_counts.caveat(snapshot)
+    else:
+        objects = await object_counts.owned_counts(db, own)
 
     agent_state = case(
         (Agent.enabled.is_(False), "disabled"),
@@ -217,6 +225,7 @@ async def get_platform_overview(db: AsyncSession, scope: InsightScope, args: dic
             "url": settings.frontend_url,
         },
         "objects_by_type": objects,
+        "objects_by_type_as_of": objects_as_of,
         "agents_by_state": await _grouped(db, agent_state, Agent.is_sandbox.is_(False), *owned(Agent)),
         "assignments_by_trigger_type": await _grouped(db, Assignment.trigger_type, *owned(Assignment)),
         "assignments_by_state": await _grouped(db, assignment_state, *owned(Assignment)),
@@ -268,7 +277,7 @@ async def get_platform_overview(db: AsyncSession, scope: InsightScope, args: dic
     else:
         result["groups"] = len(scope.group_ids)
         result["note"] = "Counts are of your own objects. People and groups of the platform are an administrator view."
-    caveats: list[str] = []
+    caveats: list[str] = [counts_caveat] if counts_caveat else []
     if result["aggregation"]["stale"]:
         caveats.append(
             "The daily analytics aggregation has not run for more than 48 hours: say the analytics figures "

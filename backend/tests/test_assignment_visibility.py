@@ -501,9 +501,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "the widget pack library's mine / shared / company narrowing on top of "
         "the visible scope user_visible_filter already decided"
     ),
-    ("services/platform_insights/objects.py", "query_platform_objects"): (
-        "a filter the caller names on the admin object union, read through the "
-        "platform-or-own-slice scope (platform_insights.scope), never a caller tier"
+    ("services/platform_insights/objects.py", "narrowed"): (
+        "query_platform_objects' filter the caller names on the admin object union "
+        "(or one arm alone), read through the platform-or-own-slice scope "
+        "(platform_insights.scope), never a caller tier"
     ),
     ("services/workspaces.py", "_add_fleet_produced"): (
         "a count that must equal the Worksets list it summarises: that list's own "
