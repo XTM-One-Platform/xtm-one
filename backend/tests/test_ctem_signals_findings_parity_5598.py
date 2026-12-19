@@ -10,7 +10,7 @@ findings first seen per day as one aggregate.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -99,16 +99,21 @@ def test_the_sources_page_carries_signals_with_the_signals_list_visibility() -> 
     assert "signals_30d" in (added.list_sources.__doc__ or "")
 
 
-async def test_findings_by_day_is_one_aggregate_by_day_kind_and_provider() -> None:
-    day = datetime(2026, 12, 14)
-    db = _Db([(day, "vulnerability", "defender", 12, 3), (None, "secret", "github", 1, 0)])
-    rows = await ef.findings_by_day(cast(AsyncSession, db), ORG, since=EARLIER)
+MIDNIGHT = datetime(2026, 12, 10, tzinfo=UTC)
+
+
+async def test_findings_by_day_is_one_aggregate_of_the_counts_kept_on_write_6248() -> None:
+    db = _Db([(date(2026, 12, 14), "vulnerability", "defender", 12, 3), (None, "secret", "github", 1, 0)])
+    rows = await ef.findings_by_day(cast(AsyncSession, db), ORG, since=MIDNIGHT)
     assert rows == [
         {"day": "2026-12-14T00:00:00+00:00", "kind": "vulnerability", "provider": "defender", "count": 12, "closed": 3}
     ]
-    sql = _sql(db.statements[0])
-    assert "date_trunc" in sql and "exposure_findings.first_seen_at >=" in sql
-    assert "exposure_findings.last_seen_at >=" in sql
+    # A window from a UTC midnight is one statement on the counts, never a scan of the findings.
+    (stmt,) = db.statements
+    sql = _sql(stmt)
+    assert "FROM exposure_finding_counts" in sql and "exposure_findings" not in sql.replace(
+        "exposure_finding_counts", ""
+    )
     assert "GROUP BY" in sql
 
 
@@ -116,12 +121,19 @@ async def test_findings_by_day_counts_the_first_seen_already_closed_5698() -> No
     """#5698: every state counts as first seen, and ``closed`` says how many of them are no longer open."""
     db = _Db(
         [
-            (datetime(2026, 12, 14), "vulnerability", "defender", 232, 14),
+            (date(2026, 12, 14), "vulnerability", "defender", 232, 14),
             # A finding with no integration counts as first seen too; none of these is closed.
-            (datetime(2026, 12, 13), "secret", "x", 3, None),
+            (date(2026, 12, 13), "secret", "x", 3, None),
         ]
     )
-    rows = await ef.findings_by_day(cast(AsyncSession, db), ORG, since=EARLIER)
-    assert [(r["count"], r["closed"]) for r in rows] == [(232, 14), (3, 0)]
-    sql = _sql(db.statements[0])
-    assert "count(*) FILTER (WHERE exposure_findings.state !=" in sql
+    rows = await ef.findings_by_day(cast(AsyncSession, db), ORG, since=MIDNIGHT)
+    assert [(r["day"][:10], r["count"], r["closed"]) for r in rows] == [("2026-12-13", 3, 0), ("2026-12-14", 232, 14)]
+
+
+async def test_findings_by_day_reads_a_partial_first_day_from_the_findings_6248() -> None:
+    db = _Db([])
+    await ef.findings_by_day(cast(AsyncSession, db), ORG, since=EARLIER)
+    counted, edge = (_sql(s) for s in db.statements)
+    assert "FROM exposure_finding_counts" in counted
+    assert "exposure_findings.first_seen_at >=" in edge and "exposure_findings.first_seen_at <" in edge
+    assert "count(*) FILTER (WHERE exposure_findings.state !=" in edge

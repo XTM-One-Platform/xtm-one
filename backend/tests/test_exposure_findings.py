@@ -332,24 +332,36 @@ async def test_a_source_off_path_1_is_read_when_a_destination_asks(monkeypatch: 
 
 
 class _CountDb(_Db):
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+    def __init__(self, *answers: list[tuple[Any, ...]]) -> None:
         super().__init__()
-        self._rows = rows
+        self._answers = list(answers)
 
     async def execute(self, stmt: Any) -> Any:
         self.statements.append(stmt)
-        return SimpleNamespace(all=lambda: self._rows)
+        rows = self._answers.pop(0) if self._answers else []
+        return SimpleNamespace(all=lambda: rows)
 
 
 async def test_intake_counts_are_open_findings_of_30_days_per_integration() -> None:
     from datetime import UTC, datetime
 
-    at = datetime(2026, 12, 10, 11, 0, tzinfo=UTC)
-    db = _CountDb([("I-1", 4, at), (None, 2, at), ("i-2", 0, None)])
+    day = datetime(2026, 12, 10, tzinfo=UTC).date()
+    edge_at = datetime(2026, 11, 20, 11, 0, tzinfo=UTC)
+    latest = datetime(2026, 12, 10, 17, 42, tzinfo=UTC)
+    db = _CountDb(
+        [("I-1", 4, day), (None, 2, day), ("i-2", 0, None)],
+        [("I-1", 3, edge_at), (None, 2, edge_at)],
+        [("I-1", latest)],
+    )
     counts = await ef.intake_counts(cast(AsyncSession, db), ORG)
+    # #6248: the counts kept on write and the partial first day are added; the last sighting is read from the
+    # findings (a same-day sighting does not move the counts), never from the counts.
     assert counts == {
-        "i-1": {"findings_30d": 4, "last_seen_at": at.isoformat()},
+        "i-1": {"findings_30d": 7, "last_seen_at": latest.isoformat()},
         "i-2": {"findings_30d": 0, "last_seen_at": None},
     }
-    sql = str(db.statements[0])
-    assert "GROUP BY exposure_findings.integration_id" in sql and "exposure_findings.state =" in sql
+    counted, edge, newest = (str(s) for s in db.statements)
+    assert "ORDER BY exposure_findings.last_seen_at DESC" in newest and "LIMIT" in newest
+    assert "FROM exposure_finding_counts" in counted and "GROUP BY exposure_finding_counts.integration_id" in counted
+    assert "GROUP BY exposure_findings.integration_id" in edge and "exposure_findings.state =" in edge
+    assert "exposure_findings.last_seen_at <" in edge

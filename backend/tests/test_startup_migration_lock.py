@@ -79,7 +79,12 @@ def migration(monkeypatch):
         monkeypatch.setattr(migrations, "_create_missing_tables", record("create_all", on_create_tables))
         monkeypatch.setattr(migrations, "_apply_pending_migrations", record("upgrade"))
         monkeypatch.setattr(migrations, "_stamp_head", record("stamp"))
-        for name in ("_ensure_model_columns", "_ensure_schema_extras", "_ensure_model_indexes"):
+        for name in (
+            "_ensure_model_columns",
+            "_ensure_schema_extras",
+            "_ensure_exposure_finding_counts",
+            "_ensure_model_indexes",
+        ):
             monkeypatch.setattr(migrations, name, record(name))
         return steps
 

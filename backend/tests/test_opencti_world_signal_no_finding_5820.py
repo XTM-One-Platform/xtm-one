@@ -139,7 +139,8 @@ async def test_a_case_lists_no_row_with_its_cve_as_asset() -> None:
 
 @pytest.mark.parametrize("reader", ["open_by_provider", "intake_counts"], ids=["open-by-provider", "intake-counts"])
 async def test_the_open_counts_leave_out_the_rows_with_their_cve_as_asset(reader: str) -> None:
-    db = _Db([_Result([])])
+    db = _Db([_Result([]), _Result([])])
     await getattr(ef, reader)(cast(AsyncSession, db), ORG)
-    (sql,) = db.sql
+    # #6248: intake_counts reads the counts kept on write, then the findings of its partial first day.
+    sql = db.sql[-1]
     assert "exposure_findings.asset_id IS NOT NULL" in sql and "NOT LIKE 'CVE-%" in sql

@@ -35,10 +35,22 @@ switched off is never read and its deliveries keep nothing. No row: on.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -142,6 +154,30 @@ class ExposureFinding(Base):
     asset_linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class ExposureFindingCount(Base):
+    """#6248: the findings counted per organization, metric, UTC day, kind, provider and integration.
+
+    Kept exact on write by row triggers on ``exposure_findings`` (``services/exposure_finding_counts``), so the
+    by-day chart and the Sources intake read a handful of rows instead of grouping the findings per page load.
+    No foreign key: an organization deleted takes its findings with it, and their triggers leave zero rows here.
+    """
+
+    __tablename__ = "exposure_finding_counts"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    #: ``first_seen`` (every finding, on its first sighting's day) or ``open_seen`` (open, on its last sighting's).
+    metric: Mapped[str] = mapped_column(String(12), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), primary_key=True)
+    source_provider: Mapped[str] = mapped_column(String(40), primary_key=True)
+    integration_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    findings: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: ``first_seen``: those of them no longer open.
+    closed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: ``open_seen``: the latest sighting counted on that day.
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ExposureIntake(Base):
