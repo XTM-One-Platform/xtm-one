@@ -69,7 +69,7 @@ export interface CtemDecisionRecord {
 }
 
 /** #6237: the signals waiting for an OpenCTI read, said once at the page level; null when none waits. */
-export interface CtemOpenctiWait {
+interface CtemOpenctiWait {
   count: number;
   since: string | null;
   last_attempt: string | null;
