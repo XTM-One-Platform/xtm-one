@@ -1694,7 +1694,9 @@ description = "backend unit tests (no external service); args: a test file or -k
 # scripts/batch_pytest.py runs the test files 4 per pytest process, one process after the other, and
 # merges the JUnit reports: the parsed-source cache of tests/app_sources.py and the app import are held
 # per process, and the 7 ratchet gates alone in one process were OOM-killed at the 4 GiB of the
-# python-dev sandbox after 266 s, where 3 and 4 of them passed in 84 s and 105 s (#6190).
+# python-dev sandbox after 266 s, where 3 and 4 of them passed in 84 s and 105 s (#6190). A file that
+# reads tests/app_sources.py runs in a process of its own (--gate-batch 1): one peaks at 2.5 to 2.9 GB,
+# and a batch of 4 holding two reached 4,093 MB (#6190, run de070574daae).
 argv = ["python", "-m", "scripts.batch_pytest", "--batch", "4", "-m", "not integration", "-q", "--junitxml=.xtm/pytest.xml"]
 cwd = "backend"
 timeout = 1800

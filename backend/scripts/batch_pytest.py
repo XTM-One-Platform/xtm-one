@@ -24,6 +24,15 @@ once every batch ended, so the check's report counts every batch. Every
 batch runs with ``--continue-on-collection-errors``, so one file pytest cannot
 collect (a fixture outside a narrow checkout) does not stop the rest of its
 batch; the error is still reported and still makes the exit non-zero.
+Peak memory is released between batches: each batch is a process that exits
+before the next starts (measured, run de070574daae: 3,072 MB, 4,093 MB, then
+254 MB for the next batch).
+
+A test file that reads ``tests/app_sources.py`` (:func:`tests.app_sources.reads_sources`,
+itself or through a helper of its directory) runs in a process of its own: one such
+file alone peaks at 2.5 to 2.9 GB, and a batch of four that held two of them reached
+4,093 MB of the 4,096 MB limit (#6190, run de070574daae). ``--gate-batch N`` (default
+1) sets how many of them share a process; the other files keep ``--batch``.
 
 Exit: 0 when every batch exited 0 (or 5, nothing collected, while another
 batch collected tests), else the first non-zero exit of a batch, 2 on a
@@ -35,13 +44,18 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 from xml.etree.ElementTree import Element, ElementTree
 
 from defusedxml.ElementTree import ParseError, parse
 
 #: Files per pytest process when ``--batch`` is not given.
 DEFAULT_BATCH = 4
+#: Files reading the parsed source per pytest process when ``--gate-batch`` is not given.
+DEFAULT_GATE_BATCH = 1
 #: pytest's exit code when a run collected no test.
 NO_TESTS = 5
 #: The pytest options whose value is the next argument, never a test target.
@@ -79,22 +93,27 @@ class Plan:
     options: list[str] = field(default_factory=list)
     targets: list[str] = field(default_factory=list)
     batch: int = DEFAULT_BATCH
+    gate_batch: int = DEFAULT_GATE_BATCH
     junit: str = ""
     error: str = ""
 
 
 def plan(args: list[str]) -> Plan:
-    """Read ``--batch N`` and ``--junitxml``; every other option goes to pytest, the positionals are the targets."""
+    """Read ``--batch``, ``--gate-batch`` and ``--junitxml``; other options go to pytest, positionals are targets."""
     out = Plan()
     queue = list(args)
     while queue:
         arg = queue.pop(0)
-        if arg == "--batch" or arg.startswith("--batch="):
+        name = arg.partition("=")[0]
+        if name in ("--batch", "--gate-batch"):
             raw = arg.partition("=")[2] if "=" in arg else (queue.pop(0) if queue else "")
             if not raw.isdigit() or int(raw) < 1:
-                out.error = f"--batch takes a whole number, 1 or more, not {raw!r}"
+                out.error = f"{name} takes a whole number, 1 or more, not {raw!r}"
                 return out
-            out.batch = int(raw)
+            if name == "--batch":
+                out.batch = int(raw)
+            else:
+                out.gate_batch = int(raw)
         elif arg.startswith("--junitxml="):
             out.junit = arg.partition("=")[2]
         elif arg == "--junitxml":
@@ -110,11 +129,39 @@ def plan(args: list[str]) -> Plan:
     return out
 
 
-def batches(targets: list[str], size: int) -> list[list[str]]:
-    """*targets* dealt in order into lists of at most *size*; one empty batch when there is no target."""
+def batches(
+    targets: list[str], size: int, *, gate_size: int = DEFAULT_GATE_BATCH, is_gate: Callable[[str], bool] | None = None
+) -> list[list[str]]:
+    """*targets* dealt in order into lists of at most *size*; one empty batch when there is no target.
+
+    A target *is_gate* answers true for (a file reading the parsed source) goes
+    into lists of at most *gate_size* of its own, never beside another file.
+    """
     if not targets:
         return [[]]
-    return [targets[i : i + size] for i in range(0, len(targets), size)]
+    out: list[list[str]] = []
+    open_plain: list[str] | None = None
+    open_gates: list[str] | None = None
+    for target in targets:
+        if is_gate is not None and is_gate(target):
+            if open_gates is None or len(open_gates) >= gate_size:
+                open_gates = []
+                out.append(open_gates)
+            open_gates.append(target)
+        else:
+            if open_plain is None or len(open_plain) >= size:
+                open_plain = []
+                out.append(open_plain)
+            open_plain.append(target)
+    return out
+
+
+def reads_parsed_source(target: str) -> bool:
+    """Whether the test file of *target* (a path or node id, from ``backend/``) reads ``tests/app_sources.py``."""
+    from tests.app_sources import reads_sources
+
+    path = Path(target.partition("::")[0])
+    return path.suffix == ".py" and path.is_file() and reads_sources(path.resolve())
 
 
 def part_path(junit: str, index: int) -> str:
@@ -163,17 +210,25 @@ def exit_code(codes: list[int]) -> int:
     return next(code for code in codes if code not in (0, NO_TESTS))
 
 
-def main(argv: list[str] | None = None, *, python: str = sys.executable, run=subprocess.run) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    python: str = sys.executable,
+    run: Callable[..., Any] = subprocess.run,
+    is_gate: Callable[[str], bool] = reads_parsed_source,
+) -> int:
     args = plan(list(sys.argv[1:] if argv is None else argv))
     if args.error:
         print(f"batch_pytest: {args.error}.")
         return 2
-    groups = batches(args.targets, args.batch)
+    groups = batches(args.targets, args.batch, gate_size=args.gate_batch, is_gate=is_gate)
     several = len(groups) > 1
     if several:
+        gates = sum(1 for target in args.targets if is_gate(target))
         print(
             f"batch_pytest: {len(args.targets)} target(s) in {len(groups)} pytest process(es) of at most "
-            f"{args.batch}, one after the other (the parsed-source cache is per process, #6190)."
+            f"{args.batch}, {gates} reading the parsed source at most {args.gate_batch} per process, "
+            "one after the other (the parsed-source cache is per process, #6190)."
         )
     codes: list[int] = []
     parts: list[str] = []
