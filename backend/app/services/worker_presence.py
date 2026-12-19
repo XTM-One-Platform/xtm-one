@@ -31,14 +31,17 @@ last word included. Redis being unreachable never takes a worker for gone.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import socket
+import threading
 import time
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from app.core.config import settings
 from app.core.utils import format_exception_message
@@ -145,6 +148,8 @@ async def publish(
         **({"claims": list(claims)} if claims is not None else {}),
     }
     text = json.dumps(record)
+    if _keeper is not None:
+        _keeper.remember(worker_id, record)
     try:
         redis = await redis_client()
         await redis.set(_LAST_KEY.format(worker_id), text, ex=LAST_WORD_TTL_SECONDS)
@@ -563,3 +568,199 @@ def stop_reason(record: dict | None, *, now: datetime | None = None) -> str:
     else:
         cause = "killed by a signal no process can catch (SIGKILL) or crashed"
     return f"{worker} went without a stop request{heard}{used}: {cause}"
+
+
+# ── #6288: the presence kept alive off the event loop ─────────────────────────────────────────
+
+#: A loop whose heartbeat is older than this is wedged, not busy: the keeper stops renewing, so the presence lapses
+#: as it always did and the worker's work is taken back (a hung process must not be kept for alive).
+WEDGED_LOOP_SECONDS = 120.0
+#: A record its reconciler has not published again for this long is not renewed: a reconciler that exited or hangs
+#: on a call while the loop stays healthy lets the presence lapse, so ``worker_absent`` fires and its work is taken back.
+SILENT_PUBLISHER_SECONDS = WEDGED_LOOP_SECONDS
+#: How often the keeper renews the presence of a loop too busy to say it itself.
+KEEP_EVERY_SECONDS = PUBLISH_EVERY_SECONDS
+#: How often the loop's heartbeat runs, for the keeper and the loop lag gauge.
+BEAT_EVERY_SECONDS = 1.0
+#: A loop that ran this late is saturated: the record says it, and Platform Health reports it (``worker_saturated``).
+SATURATED_LAG_SECONDS = 1.0
+
+
+class PresenceKeeper:
+    """Keeps every presence this process published alive from a daemon thread while its event loop is busy (#6288).
+
+    The reconciler says the worker is there from its cycle, on the event loop. A loop saturated by a burst (one
+    core, the CTEM passes and the jobs on it) did not come round within :data:`PRESENCE_TTL_SECONDS`, the record
+    ran out, and Platform Health read ``running=0`` while the pod was up. The keeper renews the last record of
+    each worker id in its own thread with its own Redis connection, adding the loop's lag, while the loop's
+    heartbeat (:meth:`beat`, every :data:`BEAT_EVERY_SECONDS` from the loop) is younger than
+    :data:`WEDGED_LOOP_SECONDS` AND the record's own last publication (:meth:`remember`, from the reconciler's cycle)
+    is younger than :data:`SILENT_PUBLISHER_SECONDS`; a wedged loop or a dead reconciler is not kept alive, and a
+    stopped worker's record is never renewed.
+    """
+
+    def __init__(
+        self, *, clock: Callable[[], float] = time.monotonic, connect: Callable[[], object] | None = None
+    ) -> None:
+        self._clock = clock
+        self._connect = connect
+        self._lock = threading.Lock()
+        self._records: dict[str, dict[str, Any]] = {}
+        self._published: dict[str, float] = {}
+        self._beat = clock()
+        self._lag = 0.0
+        self._lag_max = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._client: object | None = None
+
+    def remember(self, worker_id: str, record: dict[str, Any]) -> None:
+        """The record *worker_id* last published: renewed as it is, dropped once it says stopped."""
+        with self._lock:
+            if record.get("state") == STATE_STOPPED:
+                self._records.pop(worker_id, None)
+                self._published.pop(worker_id, None)
+            else:
+                self._records[worker_id] = dict(record)
+                self._published[worker_id] = self._clock()
+
+    def beat(self, lag: float) -> None:
+        """The event loop ran, *lag* seconds later than asked: called from the loop."""
+        with self._lock:
+            self._beat = self._clock()
+            self._lag = max(0.0, float(lag))
+            self._lag_max = max(self._lag_max, self._lag)
+
+    def _lag_now(self) -> tuple[float, float]:
+        age = self._clock() - self._beat
+        return age, max(self._lag, age - BEAT_EVERY_SECONDS)
+
+    def due(self) -> list[tuple[str, str]]:
+        """The ``(key, text)`` pairs to renew now: none when the loop is wedged, none for a silent publisher."""
+        with self._lock:
+            age, lag = self._lag_now()
+            if age >= WEDGED_LOOP_SECONDS:
+                return []
+            lag_max, self._lag_max = max(self._lag_max, lag), 0.0
+            clock = self._clock()
+            records = [
+                (worker_id, record)
+                for worker_id, record in self._records.items()
+                if clock - self._published.get(worker_id, clock) < SILENT_PUBLISHER_SECONDS
+            ]
+        now = datetime.now(UTC).isoformat()
+        return [
+            (
+                _KEY.format(worker_id),
+                json.dumps(
+                    {
+                        **record,
+                        "kept_at": now,
+                        "loop_lag_seconds": round(lag, 3),
+                        "loop_lag_max_seconds": round(lag_max, 3),
+                        "saturated": lag_max >= SATURATED_LAG_SECONDS,
+                    }
+                ),
+            )
+            for worker_id, record in records
+        ]
+
+    def keep_once(self) -> int:
+        """Renew what is due with this thread's own client; the count written. Redis down writes nothing."""
+        pairs = self.due()
+        if not pairs:
+            return 0
+        try:
+            client = self._client = self._client or self._new_client()
+            for key, text in pairs:
+                # XX: only a presence still there is renewed, never one a stop deleted meanwhile.
+                client.set(self._key(key), text, ex=PRESENCE_TTL_SECONDS, xx=True)  # type: ignore[attr-defined]
+        except Exception as exc:
+            self._client = None
+            logger.debug("Worker presence not kept: %s", format_exception_message(exc))
+            return 0
+        return len(pairs)
+
+    def _new_client(self) -> object:
+        if self._connect is not None:
+            return self._connect()
+        from app.core.redis import sync_client
+
+        return sync_client()
+
+    def _key(self, name: str) -> str:
+        if self._connect is not None:
+            return name
+        from app.core.redis import prefixed_key
+
+        return prefixed_key(name)
+
+    def _run(self) -> None:
+        while not self._stop.wait(KEEP_EVERY_SECONDS):
+            self.keep_once()
+
+    def start(self) -> None:
+        """Start the keeper thread (once)."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="worker-presence-keeper", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the thread and close its client. Never raises."""
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+        client, self._client = self._client, None
+        if client is not None:
+            try:
+                client.close()  # type: ignore[attr-defined]
+            except Exception:
+                logger.debug("Presence keeper client not closed", exc_info=True)
+
+
+_keeper: PresenceKeeper | None = None
+_beat_task: asyncio.Task[None] | None = None
+
+
+async def _beat_loop(keeper: PresenceKeeper) -> None:
+    """The loop's heartbeat for the keeper: the lag it measures travels in the presence record."""
+    while True:
+        before = time.monotonic()
+        await asyncio.sleep(BEAT_EVERY_SECONDS)
+        lag = max(0.0, time.monotonic() - before - BEAT_EVERY_SECONDS)
+        keeper.beat(lag)
+
+
+def start_keeper() -> PresenceKeeper:
+    """Start the keeper of this process's presence (the worker's startup, on its loop)."""
+    global _keeper, _beat_task
+    if _keeper is None:
+        _keeper = PresenceKeeper()
+    _keeper.start()
+    if _beat_task is None or _beat_task.done():
+        _beat_task = asyncio.get_running_loop().create_task(_beat_loop(_keeper), name="worker-presence-beat")
+    return _keeper
+
+
+def stop_keeper() -> None:
+    """Stop it (the worker's shutdown): nothing renews a presence after the reconciler's last word."""
+    global _keeper, _beat_task
+    task, _beat_task = _beat_task, None
+    if task is not None and not task.done():
+        task.cancel()
+    keeper, _keeper = _keeper, None
+    if keeper is not None:
+        keeper.stop()
+
+
+def saturated(record: dict[str, Any]) -> bool:
+    """Whether the worker of *record* is alive but its loop runs late (:data:`SATURATED_LAG_SECONDS` or more)."""
+    if record.get("saturated") is True:
+        return True
+    try:
+        return float(record.get("loop_lag_seconds") or 0) >= SATURATED_LAG_SECONDS
+    except (TypeError, ValueError):
+        return False
