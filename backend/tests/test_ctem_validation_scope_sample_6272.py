@@ -55,6 +55,8 @@ def test_a_bounded_case_offers_its_assets_and_the_matching_sample() -> None:
     # The sample covers Windows only: the macOS asset keeps the run on the case's own assets.
     assert _recommended(out) == ["case_assets"]
     assert out["recommended_because"] == "the sample does not cover macOS, which the case's assets run"
+    # The rule that decided travels with the answer: no agent promises a policy the builder cannot apply.
+    assert out["rule"] == scopes.BOUNDED_RULE and "no organization preference" in out["rule"]
 
 
 def test_a_sample_covering_every_platform_is_recommended() -> None:
