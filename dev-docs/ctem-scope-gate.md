@@ -329,10 +329,20 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `5986`) closes the open cases built only from such signals, as for #4876.
    **A read that did not answer is retried** (#2542): an unresolved decision
    whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
-   `not applicable` is written with `incomplete: true`, `lookup_attempts` (the
-   decisions taken while it kept failing) and `lookup_retry` (`scheduled`, or
-   `exhausted` after 6 attempts); the Signals page reads "OpenCTI software not
-   read, will retry" instead of a final Unmatched. A failed read is never cached
+   `not applicable` is not a decision (#6237): the signal stays (or goes back
+   to) `new` with a pending record (`incomplete: true`, `waiting_for: opencti`,
+   `lookup_attempts`, `retry_at`) and the new-signal recheck reads it again on a
+   capped backoff (`lookup_backoff`: 5, 10, 20, 40, 80 min, then 80 min,
+   `LOOKUP_BACKOFF_STEPS`) until a read answers. Retries never stop: there is no
+   attempt cap and no `exhausted` state, and one counted attempt per backoff
+   window whatever the sighting rate (a re-sighting decided on cached reads,
+   `remote_reads=False`, never undoes a verdict taken with its reads and never
+   counts). The Signals page shows the row as New and says once, at the top,
+   that OpenCTI is not answering and how many signals wait for it. A PIR desk
+   hunt is complete without its threat read (its case opens on the threat id,
+   reach unproven by design). The boot repair `ctem_lookup_wait_repair` moved
+   the rows a build before #6237 left `exhausted` or incomplete back to `new`
+   (count logged). A failed read is never cached
    as an answer (`_session_cached` keeps only `read` answers), so one miss does
    not decide the other signals of the same threat or CVE list for good. Within
    one bulk prefetch (`prepare_cve_reads`) a failure is met once per key: the
@@ -370,13 +380,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    the grace never aged into the recheck and stayed `new` while it was seen.
    #6207: a row the new-signal recheck rotates counts its rotations on its
    pending decision (`rotate_new`: `recheck_attempts`, `recheck_rotated_at`).
-   Past `RECHECK_NEW_ATTEMPTS_MAX` (6) rotations, or recorded
-   `RECHECK_NEW_MAX_AGE` (2 h) past the grace, the row is aged
-   (`recheck_aged`): it takes no read, is decided first on what the session
-   holds (a read it needed and missed leaves it `incomplete`, so the lookup
-   retry takes it), carries `recheck_aged`, and is never rotated again. On a
-   high backlog each batch keeps `RECHECK_NEW_AGED_ROWS` (5) places for the
-   oldest aged rows by record time (`_aged_new_rows`). The CVE software and
+   A row recorded `RECHECK_NEW_MAX_AGE` (2 h) past the grace takes, on a high
+   backlog, one of the `RECHECK_NEW_AGED_ROWS` (5) first places of each batch,
+   oldest by record time first (`_aged_new_rows`). #6237: it is still decided
+   with its reads, never on what the session holds, and a read it needed and
+   missed keeps it `new` waiting for OpenCTI. The CVE software and
    scores the bulk read left unanswered are read for the whole batch on one
    client, `BULK_READ_CONCURRENCY` at a time (`_prefetch_row_cves`, phases
    `row_cves_read`, `row_cves_seeded`), before the one-by-one loop, which then
@@ -434,7 +442,8 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    cancelled at the hard limit. #5949: one row's decision is cut past
    `LOOKUP_RETRY_ROW_SECONDS` (4 s) or the decision bound, its savepoint rolled
    back, and the row is rotated with its attempt counted (`mark_lookup_cut`:
-   `lookup_attempts` + 1, `lookup_cut_at`, exhausted at the cap), like the rows
+   `lookup_attempts` + 1, `lookup_cut_at`, spacing it on the capped backoff,
+   never given up), like the rows
    the prefetch stopped at: one slow head row no longer holds the selection run
    after run (0 decided, 500 deferred, `ctem_pass_stalled`), and the rows behind
    it are decided in the same run. A bulk CVE read that answered nothing says
