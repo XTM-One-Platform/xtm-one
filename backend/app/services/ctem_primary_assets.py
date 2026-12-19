@@ -29,7 +29,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache, partial
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import any_, bindparam, select
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
@@ -1262,6 +1263,9 @@ class PrimaryAssetIndex:
     loaded: bool = False
     reachers: list[Reacher] = field(default_factory=list)
     truncated: bool = False
+    #: #6247: why the index could not be read (a statement timeout, a session that did not open), else
+    #: None. An unread index reaches nothing, and the case list says so instead of a silent empty reach.
+    unread: str | None = None
     _cache: dict[str, frozenset[int]] = field(default_factory=dict, repr=False)
     _labels: tuple[ProductIndex, dict[str, set[int]]] | None = field(default=None, repr=False)
     _label_cache: dict[str, frozenset[str]] = field(default_factory=dict, repr=False)
@@ -2182,14 +2186,16 @@ async def load_index(
         grp, member = OrganizationAssetGroup, OrganizationAssetGroupMember
         group_rows = (
             await db.execute(
-                select(grp.id, grp.name).where(grp.organization_id == organization_id, grp.id.in_(list(group_links)))
+                select(grp.id, grp.name).where(
+                    grp.organization_id == organization_id, grp.id == any_(_ids_param("group_ids", group_links))
+                )
             )
         ).all()
         names: dict[uuid.UUID, str] = {gid: str(name) for gid, name in group_rows}
         members = (
             await db.execute(
                 select(member.group_id, member.record_id)
-                .where(member.group_id.in_(list(group_links)))
+                .where(member.group_id == any_(_ids_param("member_group_ids", group_links)))
                 .limit(MAX_MEMBERS + 1)
             )
         ).all()
@@ -2202,7 +2208,7 @@ async def load_index(
     records = (
         await db.execute(
             select(rec.id, rec.asset_id, rec.name, rec.external_id, rec.fields, rec.category).where(
-                rec.organization_id == organization_id, rec.id.in_(list(record_links))
+                rec.organization_id == organization_id, rec.id == any_(_ids_param("record_ids", record_links))
             )
         )
     ).all()
@@ -2214,12 +2220,16 @@ async def load_index(
     by_asset, asset_ids = await run_in_cpu_lane(partial(_reachers_of_records, list(records), record_links), lane="bulk")
     if asset_ids:
         soft = OrganizationAssetSoftware
-        scope = [soft.organization_id == organization_id, soft.asset_id.in_(asset_ids)]
+        # #6247: ONE array parameter, never an IN list of one bind per asset: on ctem.one the list held
+        # about 2,470 ids and the read hit the primary's statement timeout (57014). The array is read
+        # through ix_organization_asset_software_org_asset (organization_id, asset_id), which carries the
+        # read columns, so the index answers it alone.
+        scope = [soft.organization_id == organization_id, soft.asset_id == any_(_ids_param("asset_ids", asset_ids))]
         if software is not None:
             refs = ProductIndex((r for r in software if r), values_are_refs=True)
             products = (await db.execute(select(soft.product_key, soft.product).where(*scope).distinct())).all()
             wanted = sorted({str(key) for key, product in products if product and refs.any_match(str(product))})
-            scope.append(soft.product_key.in_(wanted))
+            scope.append(soft.product_key == any_(bindparam("product_keys", wanted, type_=ARRAY(soft.product_key.type))))
         installed = (
             await db.execute(
                 select(soft.asset_id, soft.product_key, soft.product, soft.version)
@@ -2234,6 +2244,12 @@ async def load_index(
         _add_finding_versions(by_asset, await _endpoint_finding_versions(db, organization_id, asset_ids))
     index.reachers = [r for r in by_asset.values() if r.links]
     return index
+
+
+def _ids_param(name: str, ids: Iterable[uuid.UUID]) -> Any:
+    """#6247: *ids* as one ``uuid[]`` bind parameter (``= ANY(:name)``), so a statement carries one
+    parameter whatever the number of assets, groups or records it reads."""
+    return bindparam(name, list(ids), type_=ARRAY(UUID(as_uuid=True)))
 
 
 def _reachers_of_records(
@@ -2296,7 +2312,7 @@ async def _endpoint_finding_versions(
             select(ef.asset_id, ef.finding_key, ef.installed_version)
             .where(
                 ef.organization_id == organization_id,
-                ef.asset_id.in_(asset_ids),
+                ef.asset_id == any_(_ids_param("finding_asset_ids", asset_ids)),
                 ef.kind == "vulnerability",
                 ef.state == "open",
                 ef.source_provider.in_(sorted(endpoint_finding_providers())),

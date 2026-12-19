@@ -2389,6 +2389,7 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
             await _cancel_side_reads(signals, identities)
             raise
         closed, opened = reached[: len(closed)], reached[len(closed) :]
+        view.primary_assets_unread = _reach_unread(reach)
     lap("primary assets")
     for issue in closed:
         view.issues[issue.member_id] = issue
@@ -2569,23 +2570,30 @@ async def _primary_asset_reach(db: AsyncSession, organization_id: uuid.UUID | No
             index = await pa.load_index(db, organization_id)
             row = await org_context.current_version(db, organization_id)
         profile = org_context.cached_profile(row) if row else org_context.parse_profile({})
-    except Exception as exc:  # the case list never fails on the inventory links
-        logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
-        return pa.PrimaryAssetIndex(), {}
+    except Exception as exc:  # the case list never fails on the inventory links, it says it could not read them
+        return _unread_reach(exc), {}
     return index, {pa.primary_asset_key(j.name): j.name for j in profile.primary_assets}
+
+
+def _unread_reach(exc: BaseException) -> Any:
+    """#6247: the index an unreadable read answers: it reaches nothing, is never held (so the next view
+    build or the keep-warm turn reads it again) and names why, so the case list says its primary assets
+    are unread instead of showing none. A warning, never the info line nobody read on ctem.one."""
+    from app.services import ctem_primary_assets as pa
+
+    reason = format_exception_message(exc)
+    logger.warning("CTEM cases: primary asset links unread: %s", reason)
+    return pa.PrimaryAssetIndex(unread=reason or type(exc).__name__)
 
 
 async def _read_primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
     """:func:`_primary_asset_reach` in a database session of its own, so it runs beside the product
     reads of a view build (#4152). A session that fails to open reaches nothing, as an unread index."""
-    from app.services import ctem_primary_assets as pa
-
     try:
         async with _open_session() as own:
             return await _primary_asset_reach(own, organization_id)
     except Exception as exc:  # the case list never fails on the inventory links
-        logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
-        return pa.PrimaryAssetIndex(), {}
+        return _unread_reach(exc), {}
 
 
 #: How long an organization's primary asset index answers the next view builds of this worker (#4152).
@@ -2628,9 +2636,15 @@ def _refresh_reach_later(organization_id: uuid.UUID) -> asyncio.Task[None]:
     return task
 
 
+#: #6247: the read of each organization's index on the request path, shared by the view builds that
+#: find it cold at the same time: one database read per organization and worker, never one per request.
+_REACH_READS: dict[str, asyncio.Task[tuple[Any, dict[str, str]]]] = {}
+
+
 async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
     """:func:`_read_primary_asset_reach_apart`, reused for :data:`_REACH_MEMO_SECONDS`, then served up
-    to :data:`_REACH_STALE_SECONDS` more while read again in the background (#4152)."""
+    to :data:`_REACH_STALE_SECONDS` more while read again in the background (#4152). A cold index is read
+    once for every concurrent caller (#6247); a caller cancelled while waiting leaves the read running."""
     key = str(organization_id)
     now = time.monotonic()
     held = _reach_memo.get(key)
@@ -2640,9 +2654,18 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
             if age >= _REACH_MEMO_SECONDS:
                 _refresh_reach_later(organization_id)
             return held[1]
-    reach = await _read_primary_asset_reach_apart(organization_id)
-    _hold_reach(key, now, reach)
-    return reach
+    running = _REACH_READS.get(key)
+    if running is None:
+
+        async def read() -> tuple[Any, dict[str, str]]:
+            reach = await _read_primary_asset_reach_apart(organization_id)
+            _hold_reach(key, now, reach)
+            return reach
+
+        running = asyncio.create_task(read(), name="ctem-primary-asset-reach-read")
+        _REACH_READS[key] = running
+        running.add_done_callback(lambda _t: _REACH_READS.pop(key, None))
+    return await asyncio.shield(running)
 
 
 #: Seconds between two background reads of the held primary asset index by :func:`keep_primary_asset_reach_warm`
@@ -2683,6 +2706,10 @@ async def keep_primary_asset_reach_warm() -> None:
     await warm_primary_asset_reach()
     while True:
         await asyncio.sleep(REACH_KEEP_WARM_SECONDS)
+        if not _reach_memo:
+            # #6247: an index that could not be read is never held: the turn reads it again.
+            await warm_primary_asset_reach()
+            continue
         for key in list(_reach_memo):
             try:
                 await _refresh_reach_later(uuid.UUID(key))
@@ -2723,6 +2750,13 @@ async def _signal_members_apart(organization_id: uuid.UUID, user_id: str) -> lis
     product reads (#4152). An error fails the view build as the read in the request's session did."""
     async with _open_session() as own:
         return await _signal_members(own, organization_id=organization_id, user_id=user_id)
+
+
+def _reach_unread(reach: asyncio.Task[tuple[Any, dict[str, str]]] | None) -> str | None:
+    """#6247: why the index a view build read could not be read, else None (read, or not needed)."""
+    if reach is None or not reach.done() or reach.cancelled() or reach.exception() is not None:
+        return None
+    return getattr(reach.result()[0], "unread", None)
 
 
 async def _reach_primary_assets(
