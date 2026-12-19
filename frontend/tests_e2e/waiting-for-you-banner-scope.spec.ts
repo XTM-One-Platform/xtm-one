@@ -34,7 +34,10 @@ test('Review on the Home notice opens Waiting for me on the All scope', async ({
   // Review opens the list of every item counted; each row opens its own item (#6243).
   const notice = page.getByText('9 work items are waiting for you');
   await expect(notice).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('button', { name: 'Review' }).click();
+  // Home can show other notices with their own Review (an open Platform Health
+  // finding): click the Review of this notice only (#6261).
+  const waitingNotice = page.locator('[data-notice-variant]').filter({ hasText: '9 work items are waiting for you' });
+  await waitingNotice.getByRole('button', { name: 'Review' }).click();
 
   await expect(page).toHaveURL(/\/tasks\/work-items\?/);
   const url = new URL(page.url());
