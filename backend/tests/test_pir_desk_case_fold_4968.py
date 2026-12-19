@@ -7,6 +7,7 @@ links, folds or platform-cancels it; it never answers a card nor applies a draft
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -92,6 +93,28 @@ def test_a_pir_desk_hunt_on_an_unresolvable_threat_opens_a_case_reach_unproven()
     assert decision.record["reason_code"] == gate.PIR_DESK_HUNT_CODE
     assert decision.record["reconcile"]["reach"] == "unproven"
     assert decision.severity == "P3" and decision.record["sla_hours"]
+
+
+def test_a_pir_desk_hunt_whose_threat_read_failed_is_complete() -> None:
+    """#6237: the hunt opens its case on the threat's id whatever its software read says: never left waiting."""
+    facts = gate.SignalFacts(
+        trigger_path="relevant_threat",
+        lens="world",
+        subject_kind="threat",
+        subject_ref=THREAT,
+        source_provider="opencti",
+        source_external_id=THREAT,
+        evidence={"stix_type": "intrusion-set"},
+        dedupe_key=f"pir-desk:hunt:{THREAT}",
+        threat_lookup=gate.LOOKUP_NOT_READ,
+    )
+    decision = gate.decide(_empty_profile(), facts, today=NOW.date())
+    assert decision.record["reason_code"] == gate.PIR_DESK_HUNT_CODE
+    assert decision.record["reconcile"]["threat_lookup"] == gate.LOOKUP_NOT_READ
+    assert decision.record["incomplete"] is False
+    # Any other threat whose read failed is still left incomplete (retried, kept New).
+    other = gate.decide(_empty_profile(), dataclasses.replace(facts, dedupe_key=""), today=NOW.date())
+    assert other.record["incomplete"] is True
 
 
 def test_any_other_unresolved_threat_still_waits_for_validation() -> None:

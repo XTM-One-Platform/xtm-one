@@ -62,8 +62,17 @@ export interface CtemDecisionRecord {
   incomplete?: boolean;
   /** #2542: how many decisions were taken while that read kept failing. */
   lookup_attempts?: number;
-  /** #2542: "scheduled" while the retry pass takes it again, "exhausted" once it stopped. */
-  lookup_retry?: "scheduled" | "exhausted";
+  /** #6237: "opencti" while the signal stays new waiting for an OpenCTI read (retried until a read answers). */
+  waiting_for?: "opencti";
+  /** #6237: when the first attempt found the read missing. */
+  waiting_since?: string;
+}
+
+/** #6237: the signals waiting for an OpenCTI read, said once at the page level; null when none waits. */
+interface CtemOpenctiWait {
+  count: number;
+  since: string | null;
+  last_attempt: string | null;
 }
 
 /** Where a signal's case stands in the loop stages after "Case opened" (`case_progress` in backend/app/services/ctem_signals.py, #4447). */
@@ -239,6 +248,8 @@ interface CtemSignalFacets {
 
 export interface CtemSignalPage extends CtemSignalList {
   facets?: CtemSignalFacets;
+  /** #6237: OpenCTI not answering: how many signals wait for it and since when. */
+  opencti_wait?: CtemOpenctiWait | null;
 }
 
 /** What the Signals page asks the server for one page (#3158): its state, filters, search, sort and page. */

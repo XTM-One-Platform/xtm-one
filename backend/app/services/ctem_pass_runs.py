@@ -391,7 +391,8 @@ def lookup_retry_settings() -> dict[str, Any]:
 
     return {
         "batch": store.RECHECK_BATCH,
-        "attempts_max": store.LOOKUP_ATTEMPTS_MAX,
+        # #6237: no attempt cap; the backoff doubles this many times, then stays at its last step.
+        "backoff_steps": store.LOOKUP_BACKOFF_STEPS,
         "budget_seconds": passes.PASS_BUDGET_SECONDS,
     }
 

@@ -2152,6 +2152,10 @@ def decide(
         record["reconcile"]["reach"] = "unproven"
         record["severity"] = NO_EXPOSURE_SEVERITY
         record["sla_hours"] = getattr(policy.sla_hours, NO_EXPOSURE_SEVERITY.lower())
+        # #6237: the hunt opens its case on the threat's id whatever OpenCTI says of its software (the reach is
+        # unproven by design): a threat read that did not answer leaves nothing undecided, so the decision is
+        # complete and never waits in New for that read.
+        record["incomplete"] = False
         return done(
             "case",
             "PIR desk hunt package on this threat: the case opens on its OpenCTI id, reach unproven",

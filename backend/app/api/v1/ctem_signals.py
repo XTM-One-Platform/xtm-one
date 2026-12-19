@@ -894,6 +894,8 @@ async def list_ctem_signals(
     )
     shaped = rows if view == "row" else [signals.to_dict(r) for r in rows]
     out: dict[str, Any] = {"total": total, "counts": counts, "signals": shaped}
+    # #6237: the signals waiting for an OpenCTI read, said once for the page (never per row).
+    out["opencti_wait"] = await signals.opencti_wait(db, organization_id=primary.id)
     if facets:
         out["facets"] = await signals.signal_facets(
             db,

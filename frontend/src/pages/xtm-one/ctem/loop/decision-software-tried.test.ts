@@ -82,7 +82,7 @@ describe("Software tried", () => {
 // #2542: an Unmatched decision taken while OpenCTI did not answer is not final.
 describe("Lookup retry", () => {
   it("reads a failed lookup as a retry, never a final Unmatched", () => {
-    const record = decision({ incomplete: true, lookup_retry: "scheduled", reconcile: { assets: [], threat_lookup: "OpenCTI did not answer" } });
+    const record = decision({ incomplete: true, reconcile: { assets: [], threat_lookup: "OpenCTI did not answer" } });
     expect(lookupRetry(record)).toBe("scheduled");
     expect(decisionSentence(record, t)).toBe("OpenCTI software not read, will retry");
     expect(nextStepSentence(record, t)).toBe("Decided again once OpenCTI answers");
@@ -91,13 +91,21 @@ describe("Lookup retry", () => {
     expect(gateStep("scope", "stopped", "to_validate", record, t)?.decision).toBe("Waiting for OpenCTI");
   });
 
-  it("keeps the failure visible once retries stopped", () => {
-    const record = decision({ incomplete: true, lookup_retry: "exhausted", lookup_attempts: 6, reconcile: { assets: [], cve_lookup: "no OpenCTI access" } });
-    expect(decisionSentence(record, t)).toBe("OpenCTI software not read, retries stopped");
-    // UX r1 B2 on #2548: the next step names the list action by its label.
-    expect(nextStepSentence(record, t)).toBe("Once OpenCTI answers, select it and choose Check again");
-    expect(signalStateLabel("to_validate", record)).toBe("OpenCTI not read");
-    expect(gateStep("scope", "stopped", "to_validate", record, t)?.decision).toBe("OpenCTI not read");
+  // #6237: retries never stop: a record an older build marked exhausted still reads as a retry, never a give-up.
+  it("never says retries stopped, whatever the attempts", () => {
+    const record = decision({ incomplete: true, lookup_attempts: 144, reconcile: { assets: [], cve_lookup: "no OpenCTI access" } });
+    expect(lookupRetry(record)).toBe("scheduled");
+    expect(decisionSentence(record, t)).toBe("OpenCTI software not read, will retry");
+    expect(nextStepSentence(record, t)).toBe("Decided again once OpenCTI answers");
+    expect(signalStateLabel("to_validate", record)).toBe("Waiting for OpenCTI");
+  });
+
+  // #6237: a new signal waiting for OpenCTI reads New and "Waiting for reconcile" (no reason yet), nothing more.
+  it("reads a new signal waiting for OpenCTI as New, waiting for reconcile", () => {
+    const record = { incomplete: true, waiting_for: "opencti", lookup_attempts: 3, reconcile: { cve_lookup: "OpenCTI did not answer" } } as unknown as CtemDecisionRecord;
+    expect(lookupRetry(record)).toBeNull();
+    expect(signalStateLabel("new", record)).toBe("New");
+    expect(decisionSentence(record, t)).toBe("Waiting for reconcile");
   });
 
   it("reads a record of an older build from its failed lookup", () => {

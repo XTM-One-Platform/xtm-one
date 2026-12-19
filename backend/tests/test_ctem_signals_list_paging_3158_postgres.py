@@ -179,10 +179,10 @@ async def test_a_cves_world_and_inside_signals_read_as_two_rows_with_lens_and_pr
         page, total, _ = await signals.list_signals(session, organization_id=org.id, recorded_by=None, compact=True)
     assert total == 2
     by_lens = {r["lens"]: r for r in page}
-    assert by_lens["world"]["trigger_path_label"] == "New vulnerability published"
+    # #6237: one Signal type per path, the filter's label, whatever the lens or the decision (the lens is its icon).
+    assert by_lens["world"]["trigger_path_label"] == "New vulnerability on a running version"
     assert by_lens["world"]["evidence"] == {}
-    # #4475: not reconciled yet, so the inside signal does not claim a running version.
-    assert by_lens["inside"]["trigger_path_label"] == signals.INSIDE_VULNERABILITY_UNRECONCILED
+    assert by_lens["inside"]["trigger_path_label"] == "New vulnerability on a running version"
     assert by_lens["inside"]["evidence"] == {"software": ["dcs for windows"]}
 
 

@@ -25,7 +25,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { Icon, type IconName } from "@filigran/design-system";
+import { Alert, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-menu";
@@ -461,6 +461,23 @@ function SignalsTab() {
           })),
         ]}
       />
+      {/* #6237: OpenCTI not answering is said once, here, with the signals it holds back; never on each row. */}
+      {data?.opencti_wait && data.opencti_wait.count > 0 && (
+        <Alert
+          severity="warning"
+          data-testid="ctem-signals-opencti-wait"
+          title={t_i18n("OpenCTI is not answering")}
+          description={t_i18n(
+            "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New for an OpenCTI read. They are read again until OpenCTI answers.",
+            {
+              time: data.opencti_wait.since
+                ? intl.formatDate(new Date(data.opencti_wait.since), { dateStyle: "medium", timeStyle: "short" })
+                : "-",
+              count: data.opencti_wait.count,
+            },
+          )}
+        />
+      )}
       {/* The trace opens in the side sheet, out of the page flow: the table stays the page's last
           block, keeps its fit-to-viewport scroller and the open row in view, and the page never
           scrolls (UX r2 B1 on #1272; an inline card above the table dropped it out of its fit mode). */}
