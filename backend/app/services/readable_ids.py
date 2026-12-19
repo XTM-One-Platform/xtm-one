@@ -16,6 +16,13 @@ hexadecimal characters, observables a reader looks up, even after a noun).
 Addresses (URLs, markdown link targets, dotted hostnames) and a host named
 after a host noun ("host cafe1234", "endpoint web01", a single-label name that
 looks like a short id) are never touched.
+
+A scrub never leaves structure behind (#6287): an id the caller can name (``names``,
+full id to title, read from the store) is replaced by its quoted title; a list item
+that held only ids is dropped and the items dropped together become one line saying
+how many were not named; a run of bare ids with its commas and "and" becomes "an
+unnamed item" or "N unnamed items". :func:`prose_damage` names what a scrub may still
+leave (an empty bullet, an orphan separator) so a reader can flag it.
 """
 
 from __future__ import annotations
@@ -120,6 +127,33 @@ _NEEDS_ARTICLE = frozenset(
         "check",
     ]
 )
+#: An id written alone: a UUID, or a short hexadecimal id of 7 to 12 characters with a digit and a letter a-f.
+_BARE_ID = rf"{_EDGE_BEFORE}(?:{_UUID}|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{{7,12}}){_EDGE_AFTER}"
+#: Bare ids joined by commas, slashes, "&" or "and" ("1a2b3c4d, 5e6f7a8b9c, and 0d9e8f7a6b").
+_BARE_RUN = re.compile(
+    rf"{_BARE_ID}(?:\s*(?:,\s*(?:and\b\s*)?|/|&|\band\b)\s*{_BARE_ID})*",
+    re.IGNORECASE,
+)
+_BARE_ID_RE = re.compile(_BARE_ID, re.IGNORECASE)
+#: An id token a store may name: a UUID or 6 to 12 hexadecimal characters with a digit.
+_NAMEABLE = re.compile(rf"{_EDGE_BEFORE}(?:{_UUID}|(?=[0-9a-f]*\d)[0-9a-f]{{6,12}}){_EDGE_AFTER}", re.IGNORECASE)
+#: A list item whose whole content is ids, an object noun before them allowed ("- case 96ba1fe7").
+_ID_ONLY_ITEM = re.compile(
+    rf"^(?P<lead>[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+)"
+    rf"(?:(?:{_NOUN_RE})(?:e?s)?\s+(?:#\s*)?{_EDGE_BEFORE}{_NOUN_TOKEN}{_EDGE_AFTER}|{_BARE_ID})"
+    rf"(?:\s*(?:,\s*(?:and\b\s*)?|/|&|\band\b)\s*{_BARE_ID})*"
+    r"[ \t]*[.,;]?[ \t]*$",
+    re.IGNORECASE,
+)
+_DOUBLE_COMMA = re.compile(r",(?:\s*,)+")
+#: What a scrub must never leave: an empty list item, ",,", a separator left dangling (": and."), "is,".
+_DAMAGE = {
+    "empty list item": re.compile(r"^[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]*$", re.MULTILINE),
+    "double comma": re.compile(r",\s*,"),
+    "dangling separator": re.compile(r"[:;,]\s*(?:and|or)\s*[.,;:]", re.IGNORECASE),
+    "verb without object": re.compile(r"\b(?:is|are|was|were)\s*,", re.IGNORECASE),
+    "empty parentheses": re.compile(r"\(\s*\)"),
+}
 _PARENS_LEFT = re.compile(r"\(\s*(?:the\s+)?(?:(?:" + _NOUN_RE + r")(?:e?s)?)?\s*\)", re.IGNORECASE)
 _SPACES = re.compile(r"[ \t]{2,}")
 _SPACE_BEFORE_PUNCT = re.compile(r"\s+([,.;:)])")
@@ -171,17 +205,109 @@ def _noun_alone(match: re.Match[str]) -> str:
     return noun
 
 
-def scrub_internal_ids(text: str) -> str:
-    """*text* without its internal ids: a noun followed by ids keeps the noun, a bare id goes."""
+def id_tokens(text: str) -> list[str]:
+    """The hexadecimal id tokens of the internal ids *text* prints, lower-cased, in order, once each."""
+    seen: dict[str, None] = {}
+    for found in internal_ids(text):
+        for token in re.findall(rf"{_UUID}|[0-9a-f]{{6,}}", found, re.IGNORECASE):
+            seen.setdefault(token.lower(), None)
+    return list(seen)
+
+
+def _name_of(token: str, names: Mapping[str, str]) -> str | None:
+    """The title *names* holds for *token* (a full id, or the prefix of exactly one id)."""
+    token = token.lower()
+    if token in names:
+        return names[token]
+    found = [title for full, title in names.items() if full.startswith(token)]
+    return found[0] if len(found) == 1 else None
+
+
+def _unnamed(count: int) -> str:
+    return "an unnamed item" if count == 1 else f"{count} unnamed items"
+
+
+def _drop_id_only_items(text: str, stats: dict[str, int] | None) -> str:
+    """*text* without its list items made only of ids; each group dropped becomes one counting line."""
+    out: list[str] = []
+    lead: str | None = None
+    dropped = 0
+
+    def _flush() -> None:
+        nonlocal dropped, lead
+        if dropped:
+            out.append(f"{lead}{_unnamed(dropped)}")
+            if stats is not None:
+                stats["unnamed"] = stats.get("unnamed", 0) + dropped
+        dropped, lead = 0, None
+
+    for line in text.split("\n"):
+        match = _ID_ONLY_ITEM.match(line)
+        if match:
+            ids = len(_BARE_ID_RE.findall(line)) or 1
+            lead = lead if lead is not None else match.group("lead")
+            dropped += ids
+            continue
+        _flush()
+        out.append(line)
+    _flush()
+    return "\n".join(out)
+
+
+def scrub_internal_ids(text: str, names: Mapping[str, str] | None = None, stats: dict[str, int] | None = None) -> str:
+    """*text* without its internal ids, its structure kept readable (#6287).
+
+    An id *names* resolves (full id to title) becomes its quoted title; a noun followed by ids
+    keeps the noun; a list item of ids alone is dropped, counted on one line; a run of bare ids
+    becomes "an unnamed item" or "N unnamed items". *stats*, when given, counts the unnamed ones.
+    """
     if not isinstance(text, str) or not internal_ids(text):
         return text
     masked, kept = _mask_addresses(text)
-    out = _NOUN_WITH_IDS.sub(_noun_alone, masked)
-    out = _BARE_UUID.sub("", out)
-    out = _BARE_SHORT_ID.sub("", out)
+    if names:
+        printed = set(id_tokens(text))
+
+        def _named(match: re.Match[str]) -> str:
+            title = _name_of(match.group(0), names) if match.group(0).lower() in printed else None
+            if not title:
+                return match.group(0)
+            kept.append(f'"{title}"')
+            return f"\x00{len(kept) - 1}\x00"
+
+        masked = _NAMEABLE.sub(_named, masked)
+    out = _drop_id_only_items(masked, stats)
+    out = _NOUN_WITH_IDS.sub(_noun_alone, out)
+
+    def _run(match: re.Match[str]) -> str:
+        count = len(_BARE_ID_RE.findall(match.group(0)))
+        previous = re.search(r"([A-Za-z]+)\W*$", match.string[: match.start()])
+        if previous and previous.group(1).lower() in _DETERMINERS:
+            return ""
+        if stats is not None:
+            stats["unnamed"] = stats.get("unnamed", 0) + count
+        return _unnamed(count)
+
+    out = _BARE_RUN.sub(_run, out)
     out = _PARENS_LEFT.sub("", out)
+    out = _DOUBLE_COMMA.sub(",", out)
     out = _SPACE_BEFORE_PUNCT.sub(r"\1", _SPACES.sub(" ", out))
     return _unmask(out, kept).strip()
+
+
+def prose_damage(value: Any) -> list[str]:
+    """What the prose strings of *value* still show of a broken scrub (empty bullet, orphan separator)."""
+    found: list[str] = []
+    if isinstance(value, str):
+        masked, _ = _mask_addresses(value)
+        found += [label for label, pattern in _DAMAGE.items() if pattern.search(masked)]
+    elif isinstance(value, list):
+        for item in value:
+            found += prose_damage(item)
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            if not (isinstance(key, str) and _skipped(key)):
+                found += prose_damage(item)
+    return sorted(set(found))
 
 
 def _skipped(key: str) -> bool:
@@ -189,17 +315,21 @@ def _skipped(key: str) -> bool:
     return lowered in _SKIPPED_KEYS or lowered.endswith(("_id", "_ids", "_url", "_link"))
 
 
-def scrub_prose(value: Any) -> Any:
-    """*value* (a parsed agent answer) with every prose string scrubbed; links, ids and enums kept."""
+def scrub_prose(value: Any, names: Mapping[str, str] | None = None, stats: dict[str, int] | None = None) -> Any:
+    """*value* (a parsed agent answer) with every prose string scrubbed; links, ids and enums kept.
+
+    *names* (full id to title) names the ids it resolves; *stats* counts the unnamed ones.
+    """
     if isinstance(value, str):
-        return scrub_internal_ids(value)
+        return scrub_internal_ids(value, names, stats)
     if isinstance(value, list):
-        return [scrub_prose(item) for item in value]
+        return [scrub_prose(item, names, stats) for item in value]
     if isinstance(value, Mapping):
         return {
-            key: item if isinstance(key, str) and _skipped(key) else scrub_prose(item) for key, item in value.items()
+            key: item if isinstance(key, str) and _skipped(key) else scrub_prose(item, names, stats)
+            for key, item in value.items()
         }
     return value
 
 
-__all__ = ["internal_ids", "scrub_internal_ids", "scrub_prose"]
+__all__ = ["id_tokens", "internal_ids", "prose_damage", "scrub_internal_ids", "scrub_prose"]

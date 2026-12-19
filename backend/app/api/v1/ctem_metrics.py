@@ -51,7 +51,7 @@ from app.services.ctem_verticals import (
     STAGE_FACTS,
     normalize_vertical,
 )
-from app.services.readable_ids import scrub_prose
+from app.services.readable_ids import id_tokens, prose_damage, scrub_prose
 
 logger = logging.getLogger(__name__)
 
@@ -1065,13 +1065,8 @@ def _strip_brief_notice(value: Any) -> Any:
     return value
 
 
-def _parse_briefing(raw: str | None) -> dict | None:
-    """Parse the briefing JSON from a run's result_summary (fence-tolerant).
-
-    The organization-context info line is dropped from the prose: the page
-    shows it once, as its banner. Internal ids ("case 96ba1fe7") are dropped
-    from every prose field (#3577): the page names things, links stay.
-    """
+def _load_briefing(raw: str | None) -> dict[str, Any] | None:
+    """The briefing JSON of a run's result_summary (fence-tolerant), ids still in it."""
     if not raw:
         return None
     text = raw.strip()
@@ -1083,7 +1078,100 @@ def _parse_briefing(raw: str | None) -> dict | None:
         data = json.loads(text)
     except (json.JSONDecodeError, TypeError):
         return None
-    return scrub_prose(_strip_brief_notice(data)) if isinstance(data, dict) else None
+    return _strip_brief_notice(data) if isinstance(data, dict) else None
+
+
+def _readable(data: dict[str, Any], names: dict[str, str] | None = None) -> dict[str, Any]:
+    """*data* with its internal ids named or scrubbed (#3577, #6287), and a caveat when some could not be.
+
+    An id *names* resolves (full case id to title) is written as the case title; one it does not is
+    counted as unnamed, and a list of them collapses to one line. Prose a scrub would still leave broken
+    (an empty bullet, an orphan separator) is logged and flagged in ``caveats``.
+    """
+    stats: dict[str, int] = {}
+    out: dict[str, Any] = scrub_prose(data, names, stats)
+    caveats = [c for c in out.get("caveats") or [] if isinstance(c, str)]
+    unnamed = stats.get("unnamed", 0)
+    if unnamed:
+        caveats.append(
+            f"{unnamed} reference(s) to internal ids could not be named here: "
+            "the analyst wrote ids instead of names; regenerate the assessment."
+        )
+    damage = prose_damage(out)
+    if damage:
+        logger.warning("Agent prose still reads broken after the id scrub: %s", ", ".join(damage))
+        caveats.append("Part of this text lost its references and may read incomplete; regenerate it.")
+    if unnamed or damage:
+        out["caveats"] = caveats
+    return out
+
+
+def _parse_briefing(raw: str | None, names: dict[str, str] | None = None) -> dict[str, Any] | None:
+    """Parse the briefing JSON from a run's result_summary (fence-tolerant).
+
+    The organization-context info line is dropped from the prose: the page
+    shows it once, as its banner. Internal ids ("case 96ba1fe7") never reach
+    the prose (#3577): an id *names* resolves becomes the case title, any other
+    is removed without leaving an empty bullet or a broken sentence (#6287).
+    """
+    data = _load_briefing(raw)
+    return _readable(data, names) if data is not None else None
+
+
+async def _named_artifact(
+    db: AsyncSession, run: Any, parsed: dict[str, Any], user_id: Any
+) -> tuple[Any, dict[str, Any]]:
+    """*run* and its artifact with the case ids it prints named from the case store (#6287).
+
+    Only the artifacts served are looked up, never the runs scanned to choose them.
+    """
+    data = _load_briefing(getattr(run, "result_summary", None))
+    if data is None:
+        return run, parsed
+    names = await _case_names(db, data, user_id)
+    if not names:
+        return run, parsed
+    return run, _apply_auth_coverage(run, _readable(data, names))
+
+
+#: At most this many id tokens of one artifact are looked up in the case store.
+_CASE_NAME_LOOKUP_MAX = 60
+
+
+async def _case_names(db: AsyncSession, data: dict[str, Any], user_id: Any) -> dict[str, str]:
+    """Full case id to title for the case ids *data*'s prose prints (#6287), for a reader of the cases.
+
+    The stored result keeps the ids the analyst wrote; reading their titles here names them on the page
+    and in the assessment tool, the assessments already stored included. Empty when the prose prints no
+    id, when *user_id* may not read the organization's cases, or when the store cannot be read.
+    """
+    tokens = id_tokens(json.dumps(data, ensure_ascii=False))[:_CASE_NAME_LOOKUP_MAX]
+    if not tokens:
+        return {}
+    try:
+        from sqlalchemy import String, cast, or_
+
+        from app.models.ctem_case import CtemCase
+        from app.services import ctem_access
+        from app.services.organizations import primary_organization_id
+
+        if not await ctem_access.reads_organization(db, user_id):
+            return {}
+        organization_id = await primary_organization_id(db)
+        if organization_id is None:
+            return {}
+        rows = (
+            await db.execute(
+                select(CtemCase.id, CtemCase.title).where(
+                    CtemCase.organization_id == organization_id,
+                    or_(*(cast(CtemCase.id, String).startswith(token) for token in tokens)),
+                )
+            )
+        ).all()
+    except Exception:
+        logger.warning("Case titles of an agent artifact could not be read", exc_info=True)
+        return {}
+    return {str(case_id).lower(): title for case_id, title in rows if title}
 
 
 def _assessment_is_stale(generated_at: datetime | None, now: datetime | None = None) -> bool:
@@ -1768,6 +1856,7 @@ async def _recent_vertical_artifacts(
     else:
         # Nothing valid: a degraded artifact is still better than none.
         chosen, passed_over = (degraded or degraded_legacy)[:wanted], []
+    chosen = [await _named_artifact(db, run, parsed, user_id) for run, parsed in chosen]
     if skipped is not None and chosen:
         newest = getattr(chosen[0][0], "created_at", None)
         skipped.extend(
