@@ -2311,6 +2311,8 @@ BULK_UNANSWERED = {
     "no reader": "no_reader",
     "no OpenCTI access": "no_access",
     "OpenCTI did not answer": "failed",
+    # #6221: the read never reached OpenCTI (its deadline had passed): not an OpenCTI failure.
+    "not read, the pass deadline passed": "not_read_deadline",
 }
 
 
@@ -2390,12 +2392,19 @@ async def _prefetch_cves_bulk(
         read = True
         bound = deadline
         if deadline is not None:
-            bound = time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
+            # #6221: the bulk read has its own budget, :func:`bulk_read_cap` seconds of the lane, never only what
+            # is left of the pass: decide passes started it with under 1 s left (270 reads in 24 h never started,
+            # timeouts "after 0.0s" while OpenCTI answers in 0.3-1.5 s). A longer window keeps its share.
+            now = time.monotonic()
+            own = bulk_read_cap(lane)
+            share = max(0.0, deadline - now) * BULK_READ_SHARE
+            bound = now + max(own, share)
             if backoff:
                 # #6010: the lookup retry's bulk read is capped in seconds too, so a read that times out never
                 # takes half of a window the selection already shortened; #6010 reopen: the cap follows the
-                # seconds the answered reads took (:func:`bulk_read_cap`), never under its floor.
-                bound = min(bound, time.monotonic() + bulk_read_cap(lane))
+                # seconds the answered reads took (:func:`bulk_read_cap`), never under its floor. #6221 keeps
+                # this lane inside its window: its head rows are prepared after the read, within the window.
+                bound = now + min(own, share)
         found: dict[Any, dict[str, tuple[list[str], list[dict[str, Any]]]]] = {}
         with ctem_cve_software.read_deadline(bound):
             for reader, cves in wanted.items():

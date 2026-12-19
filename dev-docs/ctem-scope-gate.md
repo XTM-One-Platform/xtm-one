@@ -447,7 +447,16 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    the prefetch stopped at: one slow head row no longer holds the selection run
    after run (0 decided, 500 deferred, `ctem_pass_stalled`), and the rows behind
    it are decided in the same run. A bulk CVE read that answered nothing says
-   why in the phases (`bulk_unanswered_no_access`, `_no_reader`, `_failed`).
+   why in the phases (`bulk_unanswered_no_access`, `_no_reader`, `_failed`,
+   and #6221 `_not_read_deadline` when it never reached OpenCTI). #6221: the
+   bulk read has its own budget (`bulk_read_cap` of its lane, or its share of a
+   longer window), never only what is left of the pass; a read stopped before
+   it reached OpenCTI counts `bulk_not_read_deadline`, apart from
+   `bulk_timeouts` (OpenCTI did not answer in time). A full relations page is
+   read on by cursor (`BULK_PAGE_RELATIONS` a page, up to
+   `BULK_PAGED_RELATIONS_MAX`) before any per CVE re-read, and an answered CVE
+   serves every later bulk read of the process for `CVE_CACHE_SECONDS`
+   (`bulk_cves_cached`), so one OpenCTI read serves every signal of that CVE.
    On its own background pass (`lookup
    retry`, after `new-signal recheck`, its own budget, #3044),
    `recheck_lookup_failed` decides again, 500 per call, the
