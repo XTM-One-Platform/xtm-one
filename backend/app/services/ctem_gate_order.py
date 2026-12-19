@@ -808,6 +808,88 @@ def open_evidence_requests(events: Iterable[Any]) -> list[str]:
     return list(pending.values())
 
 
+def _evidence_key(what: str) -> str:
+    return " ".join(what.lower().split())
+
+
+def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | None]]:
+    """The case's open evidence requests with a stable id (#6286), oldest first. Pure.
+
+    ``{id, what}`` each: ``id`` the id of the request's newest ``open`` event (``None`` for a row not flushed
+    yet), ``what`` its full text, paired as :func:`open_evidence_requests` pairs them. The case read serves
+    them whatever its history page, so an ``answered`` request can name one by its id.
+    """
+    pending: dict[str, dict[str, str | None]] = {}
+    for event in (e for e in events if getattr(e, "kind", None) == "evidence_request"):
+        what = str(getattr(event, "reason", "") or "").strip()
+        key = _evidence_key(what)
+        if getattr(event, "to_value", None) == "answered":
+            pending.pop(key, None)
+        elif key:
+            event_id = getattr(event, "id", None)
+            pending[key] = {"id": str(event_id) if event_id else None, "what": what}
+    return list(pending.values())
+
+
+#: The shortest refusal prefix an answer may name its request by (#6286); a shorter text is a guess.
+EVIDENCE_PREFIX_MIN = 20
+#: The shortest id prefix an answer may name its request by (#6286), as a case id prefix (#4245).
+EVIDENCE_ID_PREFIX_MIN = 8
+
+
+def _listed(pending: list[Any]) -> str:
+    """Every open request by id and full text (#6286), never cut: the agent copies what it answers from here."""
+    return "; ".join(
+        f"id {p.get('id') or 'not saved yet'}: {p.get('what') or ''}" if isinstance(p, dict) else str(p)
+        for p in pending
+    )
+
+
+def _unmatched_answer(why: str, pending: list[dict[str, str | None]]) -> str:
+    if not pending:
+        return f"{why}: this case has no open evidence request, so there is nothing to answer"
+    return f"{why}; name the request answered by its id (evidence_request.id): {_listed(pending)}"
+
+
+def answered_evidence_request(events: Iterable[Any], request: dict[str, Any]) -> tuple[str | None, str | None]:
+    """The full text of the open request an ``answered`` evidence_request names (#6286), or why it names none. Pure.
+
+    *events* are the case events in history order. ``(what, None)`` when *request* names one open request: by
+    ``id`` (its open event's id, or a unique prefix of 8 characters or more), else by its text (case and spaces
+    ignored), else by a prefix of that text, such as the one an older refusal quoted (a trailing ellipsis
+    ignored, 20 characters or more), when one open request alone starts with it. ``(None, refusal)``
+    otherwise: the refusal lists every open request by id and full text, and no orphan answer is written.
+    """
+    pending = pending_evidence_requests(events)
+    wanted_id = str(request.get("id") or "").strip().lower()
+    if wanted_id:
+        found = [
+            p
+            for p in pending
+            if p["id"]
+            and (
+                p["id"].lower() == wanted_id
+                or (len(wanted_id) >= EVIDENCE_ID_PREFIX_MIN and p["id"].lower().startswith(wanted_id))
+            )
+        ]
+        if len(found) == 1:
+            return found[0]["what"], None
+        return None, _unmatched_answer(f"no single open evidence request has the id {wanted_id}", pending)
+    text = str(request.get("what") or "").strip()
+    key = _evidence_key(text)
+    exact = [p for p in pending if key and _evidence_key(p["what"] or "") == key]
+    if exact:
+        return exact[0]["what"], None
+    head = _evidence_key(text.removesuffix("\u2026").removesuffix("..."))
+    if len(head) >= EVIDENCE_PREFIX_MIN:
+        found = [p for p in pending if _evidence_key(p["what"] or "").startswith(head)]
+        if len(found) == 1:
+            return found[0]["what"], None
+        if found:
+            return None, _unmatched_answer("the text answered starts more than one open evidence request", pending)
+    return None, _unmatched_answer("the text answered matches no open evidence request", pending)
+
+
 #: Who answers an evidence request (#4849): a person confirms the fact (the default, a decision owed), an agent of
 #: the fleet reads it through a bound integration (a machine read, retried by the loop: no decision owed), or none:
 #: no connected source reads it (#4877), so the loop proposes a remediation whose proof a source reads instead.
@@ -1068,18 +1150,19 @@ def _utc(value: Any) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -> str | None:
+def evidence_pending_refusal(gate: str, state: str | None, pending: list[Any]) -> str | None:
     """Why a close at scoping is refused while an evidence request is open (#2798), else ``None``. Pure.
 
     A case parked on its open request waits for a decision (``ctem_case_status.after_evidence_request``):
-    the refusal holds there too.
+    the refusal holds there too. *pending* is :func:`pending_evidence_requests` (or texts): every request is
+    named by its id and its full text (#6286), never a cut, so the answer can name it.
     """
     if gate not in (SCOPING_GATE, CLOSE_WITHOUT_RETEST) or (state or "") not in EVIDENCE_HOLD_STATES or not pending:
         return None
     return (
-        f"this case waits on {len(pending)} open evidence request(s) ({'; '.join(p[:120] for p in pending[:3])}); "
+        f"this case waits on {len(pending)} open evidence request(s) ({_listed(pending)}); "
         "it goes to no close gate until each is answered: record the fact read with an evidence_request whose "
-        "status is answered, then score again. Nothing was changed."
+        "status is answered and whose id names the request, then score again. Nothing was changed."
     )
 
 
@@ -1117,7 +1200,7 @@ async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_huma
         return
     events = (await store.events_of(db, [case_id])).get(case_id, [])
     refusal = close_at_scoping_refusal(found[0], state, {str(getattr(e, "kind", "")) for e in events})
-    refusal = refusal or evidence_pending_refusal(found[0], state, open_evidence_requests(events))
+    refusal = refusal or evidence_pending_refusal(found[0], state, pending_evidence_requests(events))
     if refusal:
         raise ValueError(refusal.removesuffix("Nothing was changed.").rstrip() + " " + NOTHING_SENT)
 
@@ -1178,6 +1261,7 @@ __all__ = [
     "SCOPING_GATE",
     "SCOPING_STATES",
     "UNCHECKED_CASE_CLAIM_MESSAGE",
+    "answered_evidence_request",
     "case_names",
     "case_reference_warnings",
     "claims_other_case",
@@ -1190,6 +1274,7 @@ __all__ = [
     "open_evidence_requests",
     "open_gate_item_keys",
     "pending_decisions",
+    "pending_evidence_requests",
     "prerequisite_keys",
     "refuse_close_out_of_phase",
     "refuse_question_change",
