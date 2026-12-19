@@ -98,6 +98,24 @@ def test_a_stopped_or_deleted_presence_is_never_renewed():
     assert keeper.due() == []
 
 
+def test_a_record_its_reconciler_stopped_publishing_lapses_while_the_loop_is_healthy():
+    clock, redis = _Clock(), _SyncRedis()
+    keeper = _keeper(clock, redis)
+    keeper.remember("w1", {"worker_id": "w1", "state": worker_presence.STATE_RUNNING})
+    redis.values[_key("w1")] = "{}"
+    # The reconciler published recently: kept.
+    clock.now += worker_presence.SILENT_PUBLISHER_SECONDS - 1
+    keeper.beat(0.0)
+    assert keeper.keep_once() == 1
+    # The reconciler exited or hangs; the loop still beats: the record is no longer renewed.
+    clock.now += 2
+    keeper.beat(0.0)
+    assert keeper.keep_once() == 0
+    # It publishes again: renewed again.
+    keeper.remember("w1", {"worker_id": "w1", "state": worker_presence.STATE_RUNNING})
+    assert keeper.keep_once() == 1
+
+
 def test_draining_is_kept_as_draining():
     clock, redis = _Clock(), _SyncRedis()
     keeper = _keeper(clock, redis)

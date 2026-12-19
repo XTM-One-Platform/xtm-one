@@ -575,6 +575,9 @@ def stop_reason(record: dict | None, *, now: datetime | None = None) -> str:
 #: A loop whose heartbeat is older than this is wedged, not busy: the keeper stops renewing, so the presence lapses
 #: as it always did and the worker's work is taken back (a hung process must not be kept for alive).
 WEDGED_LOOP_SECONDS = 120.0
+#: A record its reconciler has not published again for this long is not renewed: a reconciler that exited or hangs
+#: on a call while the loop stays healthy lets the presence lapse, so ``worker_absent`` fires and its work is taken back.
+SILENT_PUBLISHER_SECONDS = WEDGED_LOOP_SECONDS
 #: How often the keeper renews the presence of a loop too busy to say it itself.
 KEEP_EVERY_SECONDS = PUBLISH_EVERY_SECONDS
 #: How often the loop's heartbeat runs, for the keeper and the loop lag gauge.
@@ -591,7 +594,9 @@ class PresenceKeeper:
     ran out, and Platform Health read ``running=0`` while the pod was up. The keeper renews the last record of
     each worker id in its own thread with its own Redis connection, adding the loop's lag, while the loop's
     heartbeat (:meth:`beat`, every :data:`BEAT_EVERY_SECONDS` from the loop) is younger than
-    :data:`WEDGED_LOOP_SECONDS`; a wedged loop is not kept alive, and a stopped worker's record is never renewed.
+    :data:`WEDGED_LOOP_SECONDS` AND the record's own last publication (:meth:`remember`, from the reconciler's cycle)
+    is younger than :data:`SILENT_PUBLISHER_SECONDS`; a wedged loop or a dead reconciler is not kept alive, and a
+    stopped worker's record is never renewed.
     """
 
     def __init__(
@@ -601,6 +606,7 @@ class PresenceKeeper:
         self._connect = connect
         self._lock = threading.Lock()
         self._records: dict[str, dict[str, Any]] = {}
+        self._published: dict[str, float] = {}
         self._beat = clock()
         self._lag = 0.0
         self._lag_max = 0.0
@@ -613,8 +619,10 @@ class PresenceKeeper:
         with self._lock:
             if record.get("state") == STATE_STOPPED:
                 self._records.pop(worker_id, None)
+                self._published.pop(worker_id, None)
             else:
                 self._records[worker_id] = dict(record)
+                self._published[worker_id] = self._clock()
 
     def beat(self, lag: float) -> None:
         """The event loop ran, *lag* seconds later than asked: called from the loop."""
@@ -633,13 +641,18 @@ class PresenceKeeper:
             return self._lag_now()[1]
 
     def due(self) -> list[tuple[str, str]]:
-        """The ``(key, text)`` pairs to renew now: none when the loop is wedged."""
+        """The ``(key, text)`` pairs to renew now: none when the loop is wedged, none for a silent publisher."""
         with self._lock:
             age, lag = self._lag_now()
             if age >= WEDGED_LOOP_SECONDS:
                 return []
             lag_max, self._lag_max = max(self._lag_max, lag), 0.0
-            records = list(self._records.items())
+            clock = self._clock()
+            records = [
+                (worker_id, record)
+                for worker_id, record in self._records.items()
+                if clock - self._published.get(worker_id, clock) < SILENT_PUBLISHER_SECONDS
+            ]
         now = datetime.now(UTC).isoformat()
         return [
             (
@@ -718,15 +731,12 @@ _beat_task: asyncio.Task[None] | None = None
 
 
 async def _beat_loop(keeper: PresenceKeeper) -> None:
-    """The loop's heartbeat for the keeper, and the worker's loop lag gauge."""
-    from app.core.loop_lag import observe_loop_lag
-
+    """The loop's heartbeat for the keeper: the lag it measures travels in the presence record."""
     while True:
         before = time.monotonic()
         await asyncio.sleep(BEAT_EVERY_SECONDS)
         lag = max(0.0, time.monotonic() - before - BEAT_EVERY_SECONDS)
         keeper.beat(lag)
-        observe_loop_lag("worker", lag)
 
 
 def start_keeper() -> PresenceKeeper:
