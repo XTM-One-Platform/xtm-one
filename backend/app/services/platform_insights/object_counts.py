@@ -32,6 +32,8 @@ are now computed off the request path:
 * The worker refreshes every :data:`REFRESH_INTERVAL_SECONDS` through the
   ``platform_object_counts`` orchestration adapter, once per install (a Redis
   lease), and a read of figures older than the interval schedules one too.
+  One refresh at a time per process; without Redis the lease is local to the
+  process and spaced by the same period.
 
 A failed refresh never writes a zero: it logs an error and leaves the last
 figures with their age.
@@ -42,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -69,6 +72,8 @@ _LEASE_SECONDS = REFRESH_INTERVAL_SECONDS - 30
 #: The last figures this process stored or read, for a Redis that does not answer.
 _local: dict[str, Any] | None = None
 _pending: set[asyncio.Task[None]] = set()
+#: When this process last took the lease without Redis (monotonic seconds): spaces refreshes locally.
+_local_lease_at: float | None = None
 
 
 def _decoded(raw: Any) -> dict[str, Any] | None:
@@ -111,13 +116,22 @@ async def _write_store(value: dict[str, Any]) -> None:
 
 
 async def take_lease() -> bool:
-    """Whether this process refreshes now: once per lease for the whole install (fail-open)."""
+    """Whether this process refreshes now: once per lease for the whole install.
+
+    Without Redis the lease falls back to this process alone, once per lease period,
+    so an unreachable Redis never lets every request start a refresh.
+    """
+    global _local_lease_at
     try:
         from app.core.redis import redis_client
 
         client = await redis_client()
         return bool(await client.set(_LEASE_KEY, "1", nx=True, ex=_LEASE_SECONDS))
     except Exception:
+        now = time.monotonic()
+        if _local_lease_at is not None and now - _local_lease_at < _LEASE_SECONDS:
+            return False
+        _local_lease_at = now
         return True
 
 
@@ -233,7 +247,12 @@ async def refresh_with_lease() -> None:
 
 
 def refresh_soon() -> None:
-    """Schedule :func:`refresh_with_lease` in a task of its own: the caller never waits on it."""
+    """Schedule :func:`refresh_with_lease` in a task of its own: the caller never waits on it.
+
+    One refresh at a time per process: a call while one is in flight schedules nothing.
+    """
+    if any(not task.done() for task in _pending):
+        return
     try:
         task = asyncio.get_running_loop().create_task(refresh_with_lease(), name="platform-object-counts")
     except RuntimeError:

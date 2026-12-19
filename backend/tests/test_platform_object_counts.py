@@ -87,3 +87,43 @@ async def test_a_failed_refresh_keeps_the_last_figures_and_logs_an_error(
     assert answered == last
     assert stored["value"] == last
     assert any("refresh failed" in record.getMessage() for record in caplog.records)
+
+
+async def test_a_refresh_in_flight_is_never_started_twice_in_one_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    started: list[int] = []
+    release = asyncio.Event()
+
+    async def _slow_refresh() -> None:
+        started.append(1)
+        await release.wait()
+
+    monkeypatch.setattr(object_counts, "refresh_with_lease", _slow_refresh)
+    monkeypatch.setattr(object_counts, "_pending", set())
+    object_counts.refresh_soon()
+    object_counts.refresh_soon()
+    object_counts.refresh_soon()
+    await asyncio.sleep(0)
+    assert started == [1]
+    release.set()
+    await asyncio.gather(*object_counts._pending)
+
+
+async def test_without_redis_the_lease_is_taken_once_per_period_by_the_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.core.redis as redis_module
+
+    async def _unreachable() -> Any:
+        raise ConnectionError("redis unreachable")
+
+    monkeypatch.setattr(redis_module, "redis_client", _unreachable)
+    monkeypatch.setattr(object_counts, "_local_lease_at", None)
+    clock = [1000.0]
+    from types import SimpleNamespace
+
+    # A clock of its own, never the event loop's.
+    monkeypatch.setattr(object_counts, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    assert await object_counts.take_lease() is True
+    assert await object_counts.take_lease() is False
+    clock[0] += object_counts._LEASE_SECONDS + 1
+    assert await object_counts.take_lease() is True
