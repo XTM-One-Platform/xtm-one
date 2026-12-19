@@ -347,9 +347,12 @@ async def test_intake_counts_are_open_findings_of_30_days_per_integration() -> N
     at = datetime(2026, 12, 10, 11, 0, tzinfo=UTC)
     db = _CountDb([("I-1", 4, at), (None, 2, at), ("i-2", 0, None)])
     counts = await ef.intake_counts(cast(AsyncSession, db), ORG)
+    # #6248: the counts kept on write and the partial first day are added (the fake answers both the same rows).
     assert counts == {
-        "i-1": {"findings_30d": 4, "last_seen_at": at.isoformat()},
+        "i-1": {"findings_30d": 8, "last_seen_at": at.isoformat()},
         "i-2": {"findings_30d": 0, "last_seen_at": None},
     }
-    sql = str(db.statements[0])
-    assert "GROUP BY exposure_findings.integration_id" in sql and "exposure_findings.state =" in sql
+    counted, edge = (str(s) for s in db.statements)
+    assert "FROM exposure_finding_counts" in counted and "GROUP BY exposure_finding_counts.integration_id" in counted
+    assert "GROUP BY exposure_findings.integration_id" in edge and "exposure_findings.state =" in edge
+    assert "exposure_findings.last_seen_at <" in edge

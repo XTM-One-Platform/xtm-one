@@ -289,6 +289,7 @@ async def run_migrations() -> None:
             # (a parallel ``CREATE TRIGGER`` race would otherwise raise
             # "trigger already exists" on the loser).
             await _ensure_schema_extras()
+            await _ensure_exposure_finding_counts()
 
             # Generic safety net: create ANY model-declared index that is
             # missing from the live DB.  ``create_all`` only builds indexes
@@ -1591,6 +1592,23 @@ async def _ensure_schema_extras() -> None:
         "Schema extras ensured: knowledge_documents trigger + "
         "(status, updated_at) + (knowledge_base_id, status) indexes"
     )
+
+
+async def _ensure_exposure_finding_counts() -> None:
+    """#6248: the triggers that keep ``exposure_finding_counts`` exact, and the counts, on every install path.
+
+    A fresh install (``create_all`` + ``stamp head``) never runs the migration body that installs them; a catalog
+    probe finds them present on every later boot and takes no lock. A missing one: the counts are rebuilt
+    (``services/exposure_finding_counts.rebuild``, a brief lock, the aggregate read from a snapshot).
+    """
+    from app.services import exposure_finding_counts
+
+    async with engine.connect() as conn:
+        present = await conn.run_sync(exposure_finding_counts.triggers_present)
+    if present:
+        return
+    async with engine.connect() as conn:
+        await conn.run_sync(lambda sync_conn: exposure_finding_counts.rebuild(sync_conn.engine))
 
 
 async def _ensure_model_indexes() -> None:
