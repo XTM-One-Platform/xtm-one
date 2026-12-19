@@ -281,4 +281,72 @@ async def waiting_for(
         present(row, names.get((row.source_type, row.source_id), SourceNames()), can_answer=_reaches(row, keys, groups))
         for row in rows
     ]
+    if fleet_id is None:
+        # The home notice also counts the person's ownerless items left open past their due
+        # date (``work_item._waits_for_person_clause``): Review lists them here too (#6243).
+        listed = {row.source_id for row in rows if row.source_type == "work_item"}
+        past_due = await past_due_rows(db, user, exclude=listed, limit=limit)
+        if past_due:
+            items = sorted(items + past_due, key=_inbox_order)[: max(1, min(limit, MAX_LIMIT))]
     return {"enabled": True, "reason": None, "items": items}
+
+
+def _inbox_order(item: dict[str, Any]) -> tuple[bool, str, str]:
+    """The list's order: soonest deadline first (none last), then oldest asked."""
+    deadline = item.get("deadline")
+    return (deadline is None, deadline or "", item.get("asked_at") or "")
+
+
+async def past_due_rows(
+    db: AsyncSession, user: Any, *, exclude: set[uuid.UUID] | None = None, limit: int = 50
+) -> list[dict[str, Any]]:
+    """The caller's ownerless work items open past their due date, as inbox rows (#6243).
+
+    The second branch of ``work_item._waits_for_person_clause``: nobody but the person can
+    act on such an item, so the home notice counts it. It has no decision to answer: its
+    row (``kind`` ``past_due``) opens the item itself. *exclude* drops the items a decision
+    row already lists.
+    """
+    from datetime import UTC, datetime
+
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_demo import demo_card_clause
+    from app.services.decision_links import work_item_link
+    from app.services.work_item_case_decision_fold import unowned_dated_clause
+    from app.services.work_item_plain_label import waiting_item_label
+
+    query = (
+        select(WorkItem.id, WorkItem.title, WorkItem.ask, WorkItem.due_at, WorkItem.created_at)
+        .where(
+            WorkItem.user_id == user.id,
+            WorkItem.action_mode.is_(None),
+            not_(demo_card_clause()),
+            unowned_dated_clause(datetime.now(UTC)),
+        )
+        .order_by(WorkItem.due_at.asc(), WorkItem.id.asc())
+        .limit(max(1, min(limit, MAX_LIMIT)))
+    )
+    if exclude:
+        query = query.where(WorkItem.id.notin_(list(exclude)))
+    rows: list[dict[str, Any]] = []
+    for item_id, title, ask, due_at, created_at in (await db.execute(query)).all():
+        label = waiting_item_label(ask, title) or title or ""
+        rows.append(
+            {
+                "id": f"past_due:{item_id}",
+                "source_type": "work_item",
+                "source_id": str(item_id),
+                "kind": "past_due",
+                "question": label,
+                "ask": {},
+                "origin": title,
+                "agent": None,
+                "asked_at": created_at.isoformat() if created_at else None,
+                "deadline": due_at.isoformat() if due_at else None,
+                "link": work_item_link(item_id),
+                # Nothing to answer: the row opens the item.
+                "can_answer": False,
+                "artifacts": [],
+            }
+        )
+    return rows
