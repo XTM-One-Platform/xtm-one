@@ -141,10 +141,10 @@ async def threat_software(
         logger.info("CTEM scope gate: OpenCTI threat lookup not read, the pass deadline has passed")
         return (), LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem_cve_software import opencti_access
 
     try:
-        cred = await _user_creds(db, str(reader), "opencti", release=release)
+        cred = await opencti_access(db, reader, release=release)
     except Exception as exc:  # unreadable credentials: nothing is guessed
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return (), LOOKUP_NO_ACCESS
