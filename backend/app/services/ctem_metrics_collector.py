@@ -1171,15 +1171,14 @@ async def _organization_software(db: AsyncSession | None) -> list[dict[str, Any]
     if db is None:
         return []
     from app.services.inventory import software_store
-    from app.services.organization import profile as org_context
+    from app.services.organizations import primary_organization_id
 
     try:
-        row = await org_context.current_version(db)
-        if row is None:
+        # The organization id alone (#6276): the whole profile row with its settings was read here.
+        organization_id = await primary_organization_id(db)
+        if organization_id is None:
             return []
-        if row.organization_id is None:
-            return []
-        software = await software_store.matcher_software(db, row.organization_id)
+        software = await software_store.matcher_software(db, organization_id)
     except Exception as exc:  # a bad stored profile or store never breaks the posture
         logger.info("CTEM organization software unreadable: %s", format_exception_message(exc))
         return []
@@ -1229,12 +1228,12 @@ async def _inventory_exposed_labels(
         return None
     from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
     from app.services.inventory.software_store import display_name
-    from app.services.organization import profile as org_context
+    from app.services.organizations import primary_organization_id
 
     inst = OrganizationAssetSoftware
     try:
-        row = await org_context.current_version(db)
-        if row is None:
+        organization_id = await primary_organization_id(db)  # no profile read (#6276)
+        if organization_id is None:
             return None
         pairs = (
             await db.execute(
@@ -1242,7 +1241,7 @@ async def _inventory_exposed_labels(
                     inst.vendor, inst.product, OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.fields
                 )
                 .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
-                .where(inst.organization_id == row.organization_id)
+                .where(inst.organization_id == organization_id)
             )
         ).all()
     except Exception as exc:  # the inventory evidence is best-effort: the OpenAEV join still counts

@@ -570,9 +570,42 @@ _MATCHER_STACK_LOCKS: dict[str, asyncio.Lock] = {}
 _MATCHER_STACK_REFRESHES: dict[str, asyncio.Task[None]] = {}
 
 
-def _matcher_stack_key(organization_id: uuid.UUID, profile_version: int) -> str:
+def _matcher_stack_key(organization_id: uuid.UUID, store_generation: int) -> str:
     # v2: the entries carry their language package view apart (#2375).
-    return f"ctem:cases:matcher-stack:v2:{organization_id}:{profile_version}"
+    # v3: keyed on the software store generation, never on the organization profile revision (#6276).
+    return f"ctem:cases:matcher-stack:v3:{organization_id}:{store_generation}"
+
+
+async def _matcher_stack_identity(db: AsyncSession, client: Any | None) -> tuple[uuid.UUID, int] | None:
+    """``(organization_id, software store generation)``: what the stack is built from (#6276).
+
+    The stack is the organization's software store and device inventory, never its profile: the
+    id is read from the organizations table and the key moves with every committed write of the
+    store (``software_store.store_generation``), the inventory rebuild's software sync included.
+    A profile edit no longer drops the cached stack. ``None`` before a primary organization exists.
+    """
+    from app.services.inventory import software_store
+    from app.services.organizations import primary_organization_id
+
+    organization_id = await primary_organization_id(db)
+    if organization_id is None:
+        return None
+    generation = 0
+    if client is not None:
+        try:
+            generation = await software_store.store_generation(client, organization_id)
+        except Exception:  # an unread generation keeps the first one: the TTL still bounds the stack
+            logger.info("CTEM cases: software store generation unread", exc_info=True)
+    return organization_id, generation
+
+
+async def _release(db: AsyncSession, release: bool) -> None:
+    """Hand *db*'s connection back to the pool between two reads of a session this module owns (#6276).
+
+    A background stack build held one connection for 72 s on ctem.one across its reads and merges.
+    """
+    if release:
+        await db.rollback()
 
 
 async def _stack_redis() -> Any | None:
@@ -742,7 +775,7 @@ def _refresh_stack_later(client: Any, key: str) -> asyncio.Task[None]:
             return  # another pod computes it: its answer replaces the stale one
         try:
             async with _open_session() as db:
-                stack = await _compute_matcher_stack(db)
+                stack = await _compute_matcher_stack(db, release=True)
             await _store_stack(client, key, stack)
         except Exception:
             logger.info("CTEM cases: matcher stack refresh failed", exc_info=True)
@@ -766,20 +799,18 @@ async def warm_matcher_stack() -> bool:
     refresh of :func:`_refresh_stack_later` whenever the stack is not fresh, so a build always
     finds one. A fresh stack costs one marker read. Answers whether a refresh was started.
     """
-    from app.services.organization import profile as org_context
-
-    try:
-        async with _open_session() as db:
-            version = await org_context.current_version_key(db)
-    except Exception:
-        logger.info("CTEM cases: matcher stack warm-up skipped, no profile read", exc_info=True)
-        return False
-    if version is None:
-        return False
     client = await _stack_redis()
     if client is None:
         return False
-    key = _matcher_stack_key(*version)
+    try:
+        async with _open_session() as db:
+            identity = await _matcher_stack_identity(db, client)
+    except Exception:
+        logger.info("CTEM cases: matcher stack warm-up skipped, no organization read", exc_info=True)
+        return False
+    if identity is None:
+        return False
+    key = _matcher_stack_key(*identity)
     try:
         if await client.get(f"{key}:fresh") is not None:
             return False
@@ -806,29 +837,27 @@ async def _refreshes_stack_here() -> bool:
 
 async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
     """The organization's matcher stack (:func:`_compute_matcher_stack`), computed once per
-    organization and profile version and shared across viewers and pods through Redis (#2232).
+    organization and software store generation and shared across viewers and pods through Redis
+    (#2232, #6276).
     Past its fresh window the last stack still answers and the next one is computed in the
     background (#4152), so only a cold cache (first read, or none for an hour) computes it inline.
 
     A view build after a case-opening drain read it once per viewer and per pod (150 s each on
     ctem.one). A build that finds another pod computing it (``SET NX`` lock) waits for its answer
     up to :data:`MATCHER_STACK_WAIT_SECONDS`, then computes its own. Without Redis, or with no
-    organization profile, it is computed as before.
+    primary organization, it is computed as before.
     """
-    from app.services.organization import profile as org_context
-
     started = time.perf_counter()
+    client = await _stack_redis()
     try:
-        # The version number alone (#4671): the profile JSONB was loaded and decoded on the loop here,
-        # 62 to 414 ms of every view's stack step on ctem.one.
-        version = await org_context.current_version_key(db)
+        # The organization id and the store generation alone (#4671, #6276): no profile read.
+        identity = await _matcher_stack_identity(db, client)
     except Exception:
-        version = None
-    profile_ms = (time.perf_counter() - started) * 1000
-    client = await _stack_redis() if version is not None else None
-    if version is None or client is None:
+        identity = None
+    key_ms = (time.perf_counter() - started) * 1000
+    if identity is None or client is None:
         return await _compute_matcher_stack(db)
-    key = _matcher_stack_key(*version)
+    key = _matcher_stack_key(*identity)
     lap = time.perf_counter()
     cached = await _cached_stack(client, key)
     cached_ms = (time.perf_counter() - lap) * 1000
@@ -839,9 +868,9 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
         if total_ms >= _STACK_SPLIT_LOG_MS:
             # Where a cached stack read spends its time (#4152): 1.0 to 3.3 s on ctem.one 74215c3.
             logger.info(
-                "CTEM cases: cached matcher stack read in %.0f ms: profile %.0f ms, cache %.0f ms",
+                "CTEM cases: cached matcher stack read in %.0f ms: key %.0f ms, cache %.0f ms",
                 total_ms,
-                profile_ms,
+                key_ms,
                 cached_ms,
             )
         return cached
@@ -875,30 +904,40 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
             _MATCHER_STACK_LOCKS.pop(key, None)
 
 
-async def _compute_matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
+async def _compute_matcher_stack(db: AsyncSession, *, release: bool = False) -> list[dict[str, Any]]:
     """The software the OpenCTI issues are read for, each with every version the device inventory
     reports (#2038): the same versions the case's ``running_versions`` shows, so each gets its
-    own outcome. The inventory failing keeps the software's own versions."""
+    own outcome. The inventory failing keeps the software's own versions.
+
+    No organization profile is read (#6276): the id comes from the organizations table. With
+    *release* (a session the caller owns for this build alone) the connection goes back to the
+    pool after each read, never held across the whole build.
+    """
+    from app.services.organizations import primary_organization_id
+
     started = time.perf_counter()
     stack = await _organization_software(db)
+    await _release(db, release)
     software_ms = (time.perf_counter() - started) * 1000
     if not stack:
         return stack
     from app.services import ctem_case_versions as case_versions
-    from app.services.organization import profile as org_context
 
     try:
-        row = await org_context.current_version(db)
-        if row is None:
+        organization_id = await primary_organization_id(db)
+        if organization_id is None:
             return stack
         labels = [e["label"] for e in stack if e.get("label")]
         lap = time.perf_counter()
-        inventory = await case_versions.inventory_versions(db, row.organization_id, labels)
+        inventory = await case_versions.inventory_versions(db, organization_id, labels)
+        await _release(db, release)
         # The same read, cached: the answer a language package entry reads (#2375).
-        packages = await case_versions.inventory_versions(db, row.organization_id, labels, language_packages=True)
+        packages = await case_versions.inventory_versions(db, organization_id, labels, language_packages=True)
+        await _release(db, release)
         versions_ms = (time.perf_counter() - lap) * 1000
         lap = time.perf_counter()
-        platforms = await case_versions.inventory_platforms(db, row.organization_id, labels)
+        platforms = await case_versions.inventory_platforms(db, organization_id, labels)
+        await _release(db, release)
         platforms_ms = (time.perf_counter() - lap) * 1000
     except Exception as exc:  # the inventory never breaks the issues read
         logger.info("CTEM cases: inventory versions unavailable: %s", format_exception_message(exc))

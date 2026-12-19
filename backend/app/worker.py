@@ -238,6 +238,11 @@ async def startup(ctx: dict) -> None:
 
     register_value_checks()
 
+    # #6276: the LLM clients' shared TLS context is built in a thread, never by a run's provider build.
+    from app.llm.http_clients import warm_ssl_context
+
+    await warm_ssl_context()
+
     # Install a generously sized default ThreadPoolExecutor on the worker's
     # event loop FIRST — before the reconciler task or any job runs. asyncpg
     # resolves DNS for every new DB connection on the default executor, which

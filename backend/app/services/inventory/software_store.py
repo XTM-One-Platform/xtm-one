@@ -1349,8 +1349,52 @@ def invalidate_matcher_cache(organization_id: uuid.UUID | str | None = None) -> 
     _product_keys_inflight.pop(org, None)
 
 
+def _generation_key(organization_id: uuid.UUID | str) -> str:
+    return f"inventory:software-store:generation:{organization_id}"
+
+
+async def store_generation(client: Any, organization_id: uuid.UUID) -> int:
+    """The generation of *organization_id*'s software store, shared by every process through Redis (#6276).
+
+    Moved by every committed write of this module (the inventory rebuild's software sync included),
+    so a cache built from the store and the inventory (the CTEM matcher stack) is keyed on what it
+    is built from, never on the organization profile. ``0`` before the first write is counted.
+    """
+    raw = await client.get(_generation_key(organization_id))
+    try:
+        return int(raw or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+#: The generation bumps in flight, kept referenced until they end.
+_generation_bumps: set[asyncio.Task[None]] = set()
+
+
+async def _bump_generation(organization_id: uuid.UUID) -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        await client.incr(_generation_key(organization_id))
+    except Exception:  # no Redis: the caches keyed on it are not shared either, their TTL bounds them
+        logger.info("Software store generation not moved for %s", organization_id, exc_info=True)
+
+
+def _after_commit(organization_id: uuid.UUID) -> None:
+    invalidate_matcher_cache(organization_id)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_bump_generation(organization_id))
+    _generation_bumps.add(task)
+    task.add_done_callback(_generation_bumps.discard)
+
+
 def _invalidate_for_write(db: AsyncSession, organization_id: uuid.UUID) -> None:
-    """Drop the cached answers now and again once *db* commits the write (#6248).
+    """Drop the cached answers now and again once *db* commits the write (#6248), and move the
+    store's generation (:func:`store_generation`) at the commit (#6276).
 
     The second drop closes the window where a read between the write and its commit would
     cache the answer from before the write.
@@ -1361,7 +1405,7 @@ def _invalidate_for_write(db: AsyncSession, organization_id: uuid.UUID) -> None:
         return
     from sqlalchemy import event
 
-    event.listen(sync_session, "after_commit", lambda _s: invalidate_matcher_cache(organization_id), once=True)
+    event.listen(sync_session, "after_commit", lambda _s: _after_commit(organization_id), once=True)
 
 
 #: organization -> (read at, its distinct stored product keys) (#6248).

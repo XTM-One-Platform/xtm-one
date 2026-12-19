@@ -127,6 +127,18 @@ async def get_primary(db: AsyncSession) -> Organization | None:
     return (await db.execute(select(Organization).where(Organization.role == "primary"))).scalar_one_or_none()
 
 
+async def primary_organization_id(db: AsyncSession) -> uuid.UUID | None:
+    """The primary organization's id alone, ``None`` before one exists (#6276).
+
+    For a reader that needs the organization and nothing of its profile: the CTEM matcher stack
+    read the whole profile row (with its settings tables) for this id.
+    """
+    found: uuid.UUID | None = (
+        await db.execute(select(Organization.id).where(Organization.role == "primary").limit(1))
+    ).scalar_one_or_none()
+    return found
+
+
 async def ensure_primary(db: AsyncSession, *, name: str = "") -> Organization:
     """The primary organization, created on first use (a fresh install has none).
 

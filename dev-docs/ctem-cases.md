@@ -1552,12 +1552,16 @@ included) are read the same way (`_signal_members_apart`, #4152): beside the pro
 cancelled with the index when the product read fails. So is the inventory's identifier index
 the asset identity fold reads (`_identifier_index_apart`, #4152): the fold uses it, and an
 unreadable one leaves the fold to read it itself. The organization's matcher stack is shared
-through Redis (`ctem:cases:matcher-stack:v2:<org>:<profile version>`): fresh for
+through Redis (`ctem:cases:matcher-stack:v3:<org>:<software store generation>`, #6276: keyed on
+what it is built from, the software store and the device inventory, never on the organization
+profile; `software_store.store_generation` moves at every committed store write, the inventory
+rebuild's software sync included; the organization id is read from the organizations table and
+the background build hands its connection back between reads): fresh for
 `MATCHER_STACK_TTL_SECONDS` (5 min, the `:fresh` marker), then still served up to
 `MATCHER_STACK_STALE_SECONDS` (1 h) while one pod computes the next one in the
 background (#4152), so only a cold cache computes it on the build. The CTEM passes keep it
 warm (`matcher stack warm-up`, `ctem_cases_source.warm_matcher_stack`, #4152): each cycle starts
-that background refresh when the `:fresh` marker is gone, so a cold pod or a new profile version
+that background refresh when the `:fresh` marker is gone, so a cold pod or a new store generation
 no longer computes the stack on a view build (4 to 15 s on ctem.one). The stack and each
 viewer's cached OpenCTI read are written with a `:gen` marker beside the value (#4152): a worker
 keeps the decoded value (`_DECODED`, at most `_DECODED_MAX` keys) until the marker changes and

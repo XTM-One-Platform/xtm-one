@@ -749,9 +749,13 @@ class AnthropicProvider(BaseLLMProvider):
     supports_streaming_structured_output: bool = True
 
     def __init__(self, api_key: str):
+        from app.llm.http_clients import anthropic_http_client
+
         self.client = anthropic.AsyncAnthropic(
             api_key=api_key,
             timeout=600,
+            # The process's shared TLS context, never a CA bundle load per build (#6276).
+            http_client=anthropic_http_client(),
         )
 
     # ------------------------------------------------------------------

@@ -116,14 +116,14 @@ def org(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def current_version(_db: Any, organization_id: Any = None) -> Any:
         return row
 
-    async def current_version_key(_db: Any, organization_id: Any = None) -> Any:
-        return (row.organization_id, row.version)
+    async def identity(_db: Any, _client: Any) -> Any:
+        return (row.organization_id, row.version)  # the store generation stands in the version (#6276)
 
     async def web_runs() -> bool:
         return True  # no worker holds the background work: this process refreshes a stale stack
 
     monkeypatch.setattr(org_context, "current_version", current_version)
-    monkeypatch.setattr(org_context, "current_version_key", current_version_key)
+    monkeypatch.setattr(source, "_matcher_stack_identity", identity)
     monkeypatch.setattr(background_role, "web_runs_background_work", web_runs)
     return row
 
@@ -135,7 +135,7 @@ async def test_concurrent_viewer_builds_compute_the_stack_once(
     redis = _FakeRedis()
     calls = 0
 
-    async def compute(_db: Any) -> list[dict[str, Any]]:
+    async def compute(_db: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         nonlocal calls
         calls += 1
         await asyncio.sleep(0.05)
@@ -161,7 +161,7 @@ async def test_a_build_waits_for_the_stack_another_pod_computes(
     key = source._matcher_stack_key(org.organization_id, 3)
     redis.data[f"{key}:lock"] = "1"  # another pod holds the computation
 
-    async def compute(_db: Any) -> list[dict[str, Any]]:
+    async def compute(_db: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         raise AssertionError("the stack another pod computes must not be computed again")
 
     async def client() -> Any:
@@ -180,7 +180,7 @@ async def test_a_build_waits_for_the_stack_another_pod_computes(
 
 @pytest.mark.asyncio
 async def test_without_redis_the_stack_is_computed(monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace) -> None:
-    async def compute(_db: Any) -> list[dict[str, Any]]:
+    async def compute(_db: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         return [{"label": "Chrome"}]
 
     async def client() -> Any:
@@ -202,7 +202,7 @@ async def test_a_stale_stack_answers_at_once_and_is_refreshed_in_the_background(
     release = asyncio.Event()
     calls = 0
 
-    async def compute(_db: Any) -> list[dict[str, Any]]:
+    async def compute(_db: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         nonlocal calls
         calls += 1
         await release.wait()
@@ -232,7 +232,7 @@ async def test_a_fresh_stack_starts_no_refresh(monkeypatch: pytest.MonkeyPatch, 
     redis.data[key] = '[{"label": "Chrome"}]'
     redis.data[f"{key}:fresh"] = "1"
 
-    async def compute(_db: Any) -> list[dict[str, Any]]:
+    async def compute(_db: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         raise AssertionError("a fresh stack is never computed again")
 
     async def client() -> Any:
@@ -253,7 +253,7 @@ async def test_a_stale_stack_is_left_to_the_worker_that_holds_the_background_wor
     key = source._matcher_stack_key(org.organization_id, 3)
     redis.data[key] = '[{"label": "Old"}]'  # cached, its fresh marker expired
 
-    async def compute(_db: Any) -> list[dict[str, Any]]:
+    async def compute(_db: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         raise AssertionError("the worker's warm-up pass recomputes it")
 
     async def client() -> Any:
@@ -299,7 +299,7 @@ async def test_a_stale_stack_another_pod_refreshes_is_not_computed_here(
     redis.data[key] = '[{"label": "Old"}]'
     redis.data[f"{key}:lock"] = "1"  # another pod refreshes it
 
-    async def compute(_db: Any) -> list[dict[str, Any]]:
+    async def compute(_db: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         raise AssertionError("the stack another pod refreshes is not computed here")
 
     async def client() -> Any:

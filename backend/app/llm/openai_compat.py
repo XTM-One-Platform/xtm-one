@@ -1014,6 +1014,11 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
             client_kwargs["base_url"] = self.base_url
         client_kwargs.setdefault("timeout", httpx.Timeout(connect=10, read=600, write=30, pool=10))
         client_kwargs.update(kwargs)
+        if "http_client" not in client_kwargs:
+            from app.llm.http_clients import openai_http_client
+
+            # The process's shared TLS context, never a CA bundle load per build (#6276).
+            client_kwargs["http_client"] = openai_http_client()
         self.client = AsyncOpenAI(**client_kwargs)
 
     def _reasoning_effort(self, model: str, kwargs: dict) -> str | None:
