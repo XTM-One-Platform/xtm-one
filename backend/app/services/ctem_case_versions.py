@@ -2490,7 +2490,7 @@ def older_readings(rows: Iterable[Mapping[str, Any]], newest: Mapping[str, Any] 
 APART_PRODUCT_NOT_SEEN = "product_not_seen"
 
 
-def set_apart_unaffected(answer: dict[str, Any]) -> dict[str, Any]:
+def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, str] | None = None) -> dict[str, Any]:
     """*answer* (a patch case's :func:`assets_for_case`) with the members no affected product runs on set apart (#4331, pure).
 
     Run after the inventory rows are marked (``ctem_case_assets.mark_inventory_rows``). A member the
@@ -2499,13 +2499,25 @@ def set_apart_unaffected(answer: dict[str, Any]) -> dict[str, Any]:
     fixed ones, counted in ``not_affected_count`` and out of ``exposed_count``. An asset outside the
     inventory, or one whose version is unknown or not comparable, stays affected: doubt counts as
     exposure. Nothing is removed from the case's members.
+
+    #6264: *signal_versions* (:func:`signal_versions_of`, by asset key) are the running versions the
+    case's own signals report. A member the inventory lists without the product but whose signal
+    reports it running stays affected, its ``signal_version`` set: the inventory and the signal
+    disagree, and doubt counts as exposure.
     """
     if answer.get("version_source") != "inventory":
         return answer
+    from app.services.ctem_case_assets import asset_key
+
     assets = answer.get("assets") or []
     apart = []
     for row in assets:
-        unaffected = bool(row.get("in_inventory")) and row.get("product_read") is False
+        version = (signal_versions or {}).get(asset_key(row.get("name")))
+        if version and not row.get("signal_version"):
+            row["signal_version"] = version
+        unaffected = (
+            bool(row.get("in_inventory")) and row.get("product_read") is False and not row.get("signal_version")
+        )
         row["affected"] = not unaffected and row.get("status") != "fixed"
         if unaffected:
             row["apart_reason"] = APART_PRODUCT_NOT_SEEN
@@ -2517,6 +2529,50 @@ def set_apart_unaffected(answer: dict[str, Any]) -> dict[str, Any]:
     if "exposed_count" in answer:
         answer["exposed_count"] = max(0, int(answer["exposed_count"] or 0) - len(apart))
     return answer
+
+
+def signal_versions_of(signals: Iterable[Any]) -> dict[str, str]:
+    """#6264: per asset key, the running version the first of *signals* naming that asset reports (pure).
+
+    Read with ``ctem_cases_source.signal_running_version`` off each signal's evidence; a signal
+    that reports none names no asset here.
+    """
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.ctem_cases_source import signal_running_version
+
+    out: dict[str, str] = {}
+    for signal in signals:
+        version = signal_running_version(getattr(signal, "evidence", None))
+        if not version:
+            continue
+        for name in case_signal_asset_names(signal):
+            out.setdefault(asset_key(name), version)
+    return out
+
+
+async def set_apart_with_signals(db: AsyncSession, case: Any, answer: dict[str, Any]) -> dict[str, Any]:
+    """#6264: :func:`set_apart_unaffected` with the running versions the case's own signals report.
+
+    The signals are read only when a row could be set apart (held by the inventory, no product
+    read); a read that fails sets the rows apart on the inventory alone, as before.
+    """
+    rows = answer.get("assets") or []
+    case_id = getattr(case, "id", None)
+    could = answer.get("version_source") == "inventory" and any(
+        isinstance(r, Mapping) and r.get("in_inventory") and r.get("product_read") is False for r in rows
+    )
+    if not could or case_id is None:
+        return set_apart_unaffected(answer)
+    from app.models.ctem_signal import CtemSignal
+
+    try:
+        async with db.begin_nested():
+            signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
+    except Exception:  # the signals never break a case read
+        logger.info("CTEM case signal versions unavailable for case %s", case_id, exc_info=True)
+        return set_apart_unaffected(answer)
+    return set_apart_unaffected(answer, signal_versions_of(signals))
 
 
 #: #4331: most affected asset names a ticket lists; the rest are counted.
@@ -2772,7 +2828,7 @@ async def ticket_scope(
     if not any(i.get("assets") for i in rows if not i.get("restricted")):
         rows = await signal_member_issues(db, case)
     answer = await assets_for_case(db, case, rows)
-    set_apart_unaffected(answer)
+    await set_apart_with_signals(db, case, answer)
     if policy_active(policy):
         # #4904: the members the ticketing policy sets apart stay members, never listed on the ticket.
         wanted = [str(r["asset_id"]) for r in answer.get("assets") or () if isinstance(r, dict) and r.get("asset_id")]

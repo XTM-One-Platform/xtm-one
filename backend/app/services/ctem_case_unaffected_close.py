@@ -11,8 +11,8 @@ sweep (:func:`app.services.ctem_case_loop.sweep`), reads each open patch case th
 way its page reads it and decides, rules only:
 
 - a member is ``not_affected`` when the inventory holds its asset and reads none of
-  the case's products on it (``product_not_seen``) or reads it on or above the fix
-  (``status`` ``fixed``);
+  the case's products on it (``product_not_seen``) while its own signal reports no
+  running version (#6264), or reads it on or above the fix (``status`` ``fixed``);
 - a member is ``stale`` when the inventory holds its asset, no product reading
   dates it, and no source has seen it for more than the organization's
   ``attack_surface.stale_after_days``, with no live record of the same device id
@@ -104,12 +104,14 @@ def member_verdict(
     tail = f"; signal {signal_id}" if signal_id else ""
     if not asset_id or not row.get("in_inventory"):
         return Verdict(name, EXPOSED, f"{name}: exposed, not held by the inventory{tail}")
-    if row.get("apart_reason") == "product_not_seen":
+    signal_version = str(row.get("signal_version") or "")
+    # #6264: "product not seen" is the inventory's read only; a member whose own signal reports the
+    # product running is exposed, never not affected (the disagreement counts as doubt).
+    if row.get("apart_reason") == "product_not_seen" and not signal_version:
         return Verdict(name, NOT_AFFECTED, f"{name}: not affected, product not seen; {seen_text}{tail}")
     status = row.get("status")
     if status == "fixed":
         return Verdict(name, NOT_AFFECTED, f"{name}: not affected, on the fix; {seen_text}{tail}")
-    signal_version = str(row.get("signal_version") or "")
     # #6143: a running version the member's own signal reports is a version reading.
     unread = not status and not row.get("version_reading") and not signal_version
     limit = now - timedelta(days=stale_days)
@@ -187,7 +189,8 @@ async def read_case_rows(db: AsyncSession, case: Any, signals: list[Any]) -> lis
     rows = answer.get("assets") or []
     await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rows)
     case_assets.mark_inventory_rows(rows)
-    versions.set_apart_unaffected(answer)
+    # #6264: a member whose own signal reports a running version is never set apart.
+    versions.set_apart_unaffected(answer, versions.signal_versions_of(signals))
     if int(answer.get("more_assets") or 0):
         # Rows past the cap are not read: one of them could be exposed.
         return [*answer["assets"], {"name": "more assets than read", "in_inventory": False}]
