@@ -28,9 +28,10 @@ const DOUBLE_PUNCT = /\s*([,;:])(?:\s*[,;:])+/g;
 const SPACE_BEFORE_PUNCT = /\s+([,.)\]])/g;
 // A removed token marks its place: right before punctuation it takes its
 // space with it ("case <uuid>?" reads "case?"), elsewhere it leaves one space.
-const REMOVED = "\u0000";
-const REMOVED_BEFORE_PUNCT = /\s*\u0000+(?=[?!:;,.])/g;
-const REMOVED_ANYWHERE = /\s*\u0000+\s*/g;
+// A private-use character, never a control one (lint no-control-regex).
+const REMOVED = "\uE000";
+const REMOVED_BEFORE_PUNCT = /\s*\uE000+(?=[?!:;,.])/g;
+const REMOVED_ANYWHERE = /\s*\uE000+\s*/g;
 
 /** The longest label drawn; the row truncates on screen as well. */
 export const WAITING_LABEL_MAX_CHARS = 140;
