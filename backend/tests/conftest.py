@@ -422,6 +422,8 @@ def _ctem_lookup_retry_estimates_fresh() -> None:
     from app.services import ctem_cve_software
 
     ctem_cve_software._cve_cache.clear()
+    # #6221 slice 5: and the reader's OpenCTI access memo.
+    ctem_cve_software._access_memo.clear()
 
 
 @pytest.fixture(autouse=True)

@@ -223,6 +223,13 @@ CVE_CACHE_SECONDS = 300.0
 CVE_CACHE_MAX = 20000
 #: #6221: per (reader, CVE): ``(time.monotonic(), software names, score nodes)`` of an answered bulk read.
 _cve_cache: dict[tuple[str, str], tuple[float, list[str], list[dict[str, Any]]]] = {}
+#: #6221 slice 5: how long a reader's resolved OpenCTI access serves every later gate read of this process. The
+#: headers re-mint their own token (``run_as_headers``); a change of the integration or of the reader's access
+#: reaches the gate within this window, as the case views' credential memo (``ctem_cases_source``, 60 s).
+ACCESS_MEMO_SECONDS = 60.0
+ACCESS_MEMO_MAX = 256
+#: #6221 slice 5: per reader, ``(time.monotonic(), (base_url, headers))`` of a resolved OpenCTI access.
+_access_memo: dict[str, tuple[float, tuple[str, Any]]] = {}
 
 _OCTI_VULNS_BULK = """
 query CtemGateCveBulk($filters: FilterGroup, $first: Int) {
@@ -455,11 +462,10 @@ async def cves_bulk(
         _add("bulk_not_read_deadline", 1)
         return out, (LOOKUP_READ if out else LOOKUP_NOT_READ)
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.services.ctem_metrics_collector import _user_creds
 
     started = time.monotonic()
     try:
-        cred = await _user_creds(db, str(reader), "opencti", release=release)
+        cred = await opencti_access(db, reader, release=release)
     except Exception as exc:  # unreadable credentials: nothing is guessed
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return {}, LOOKUP_NO_ACCESS
@@ -532,6 +538,35 @@ def _keep_cves(reader: str, found: dict[str, tuple[list[str] | None, list[dict[s
         del _cve_cache[next(iter(_cve_cache))]
 
 
+async def opencti_access(db: AsyncSession, reader: uuid.UUID | str, *, release: bool = False) -> tuple[str, Any] | None:
+    """#6221 slice 5: *reader*'s OpenCTI ``(base_url, headers)``, resolved once per :data:`ACCESS_MEMO_SECONDS`.
+
+    On ctem.one every gate read (the bulk CVE read, each row's threat, fix and score reads) resolved the access
+    again: an integration query, the visibility filter and a token mint, up to 15 s of a 50 s prefetch for 18
+    reads. Only a resolved access is kept; ``None`` (no integration, no token) and a failure are asked again at
+    the next read. *release* hands the pooled connection back before the caller's OpenCTI I/O, on a hit too.
+    Raises what ``_user_creds`` raises.
+    """
+    from app.core.database import release_db_connection_before_loop
+    from app.services.ctem_metrics_collector import _user_creds
+
+    key = str(reader)
+    now = time.monotonic()
+    held = _access_memo.get(key)
+    if held is not None and now - held[0] < ACCESS_MEMO_SECONDS:
+        if release:
+            await release_db_connection_before_loop(db)
+        return held[1]
+    cred = await _user_creds(db, key, "opencti", release=release)
+    if cred is None:
+        _access_memo.pop(key, None)
+        return None
+    if len(_access_memo) >= ACCESS_MEMO_MAX:
+        _access_memo.clear()
+    _access_memo[key] = (now, cred)
+    return cred
+
+
 #: #4524: the OpenCTI reads :func:`reads_with_access` keeps in flight at once, on one client.
 BULK_READ_CONCURRENCY = 8
 
@@ -563,11 +598,10 @@ async def reads_with_access(
     if reader is None or not reads or read_timeout() is None:
         return {}
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.services.ctem_metrics_collector import _user_creds
 
     started = time.monotonic()
     try:
-        cred = await _user_creds(db, str(reader), "opencti", release=release)
+        cred = await opencti_access(db, reader, release=release)
     except Exception as exc:  # unreadable credentials: nothing is guessed
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return {}
@@ -749,10 +783,9 @@ async def _read_with_access(
         logger.info("CTEM scope gate: OpenCTI %s not read, the pass deadline has passed", what)
         return None, LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.services.ctem_metrics_collector import _user_creds
 
     try:
-        cred = await _user_creds(db, str(reader), "opencti", release=release)
+        cred = await opencti_access(db, reader, release=release)
     except Exception as exc:  # unreadable credentials: nothing is guessed
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return None, LOOKUP_NO_ACCESS
@@ -823,13 +856,12 @@ async def cve_software(
         logger.info("CTEM scope gate: OpenCTI CVE lookup not read, the pass deadline has passed")
         return (), LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.services.ctem_metrics_collector import _user_creds
 
     try:
         # release False by default: the record-time gate decides inside a savepoint; a commit
         # here closed it and left every CVE-only signal undecided ("Can't operate on closed
         # transaction"). The bulk prefetch has none open and releases (#2518 review).
-        cred = await _user_creds(db, str(reader), "opencti", release=release)
+        cred = await opencti_access(db, reader, release=release)
     except Exception as exc:  # unreadable credentials: nothing is guessed
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return (), LOOKUP_NO_ACCESS

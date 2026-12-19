@@ -71,8 +71,15 @@ _SHAREABLE_REMOTE_READS = frozenset({"cve_software", "threat_software", "cve_fix
 #: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
 #: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
 #: #4280: and the merged inventory identifier index (#4233), rebuilt per delivery session before.
+#: #6221 slice 5: the OpenCRQ connection, tenant and per-CVE answers of :func:`read_opencrq_scores` too: kept per
+#: session only, every pass of the new-signal recheck (a session each) resolved the connection, listed the tenants and
+#: read each CVE again (``prepare_opencrq_cves`` 5-13 s a pass on ctem.one). Only an answered read is put
+#: (``keep``), so a failure is never shared.
+_SHAREABLE_OPENCRQ_READS = frozenset({"opencrq_connection", "opencrq_tenant", "opencrq_cve"})
 _SHAREABLE_READS = (
-    frozenset({"profile", "links", "fallback_reader", "scenarios", "inventory-identifiers"}) | _SHAREABLE_REMOTE_READS
+    frozenset({"profile", "links", "fallback_reader", "scenarios", "inventory-identifiers"})
+    | _SHAREABLE_REMOTE_READS
+    | _SHAREABLE_OPENCRQ_READS
 )
 #: The cache of :data:`_SHAREABLE_READS` the running bulk caller shares, ``None`` outside one.
 _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = ContextVar(
