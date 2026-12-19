@@ -226,7 +226,12 @@ class CtemCase(Base):
 
 class CtemCaseIssue(Base):
     __tablename__ = "ctem_case_issues"
-    __table_args__ = (UniqueConstraint("case_id", "source", "external_id", name="uq_ctem_case_issues_member"),)
+    __table_args__ = (
+        UniqueConstraint("case_id", "source", "external_id", name="uq_ctem_case_issues_member"),
+        # #6283: the case members of a source (``signal``) by id, without the case: the view build reads
+        # the signal members here first, then the signals by primary key.
+        Index("ix_ctem_case_issues_source_external", "source", "external_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     case_id: Mapped[uuid.UUID] = mapped_column(
