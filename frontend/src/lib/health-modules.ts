@@ -84,6 +84,7 @@ export const HEALTH_CHECK_TITLES = {
   "xtm_one.trace_backlog": "Trace backlog",
   "xtm_one.version_behind": "Version behind",
   "xtm_one.worker_absent": "Worker absent",
+  "xtm_one.worker_saturated": "Worker busy",
   "xtm_one.worker_restarts": "Worker restarting",
   "xtm_one.worker_memory_high": "Worker memory high",
   "xtm_one.runs_lost_unstarted": "Runs lost before start",
@@ -128,6 +129,7 @@ const HEALTH_EVIDENCE_LABELS = {
   last_success_at: "Last good push",
   last_triggered_at: "Last triggered",
   limit: "Run limit",
+  loop_lag_seconds: "Event loop delay (seconds)",
   missed_slots: "Missed slots",
   model: "Model",
   name: "Name",
@@ -156,6 +158,7 @@ const HEALTH_EVIDENCE_LABELS = {
   rejected: "Findings rejected",
   restarts: "Restarts in the last hour",
   running: "Running",
+  saturated: "Busy workers",
   runs: "Runs",
   schedule_resumed_at: "Last re-enabled",
   score: "Score",
@@ -253,6 +256,8 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "xtm_one.trace_backlog": "Check the trace store: traces are queued until it accepts them again.",
   "xtm_one.version_behind": "Upgrade XTM One to the latest release; its release notes list what changed.",
   "xtm_one.worker_absent": "Start the worker deployment, or read its logs for why it stopped.",
+  "xtm_one.worker_saturated":
+    "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.",
   "xtm_one.worker_restarts": "Read the worker's container events: give an OOMKilled worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory for a leak.",
   "xtm_one.worker_memory_high":
     "Give the worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory over the last hours for a leak: it keeps claiming work whatever its memory.",

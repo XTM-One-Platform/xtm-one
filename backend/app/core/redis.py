@@ -331,6 +331,39 @@ def sentinel_client() -> redis_sentinel.Sentinel:
     return _sentinel
 
 
+def sync_client() -> Any:
+    """A **new** synchronous client for a thread that must not wait for the event loop (#6288).
+
+    The worker's presence keeper renews its record from a daemon thread while the loop is saturated, so it
+    cannot borrow the shared async client. The caller owns it and closes it. It applies no key prefix: name its
+    keys with :func:`prefixed_key`.
+    """
+    import redis as redis_sync
+    import redis.sentinel as redis_sync_sentinel
+
+    kwargs = {**_common_kwargs(), "max_connections": 2}
+    if settings.redis_mode == "sentinel":
+        hosts = _parse_hosts(settings.redis_sentinel_hosts, default_port=26379)
+        sentinel_kwargs: dict[str, Any] = {
+            "socket_connect_timeout": settings.redis_socket_connect_timeout,
+            "socket_timeout": settings.redis_socket_timeout,
+            **_ssl_kwargs(),
+        }
+        if settings.redis_sentinel_password:
+            sentinel_kwargs["password"] = settings.redis_sentinel_password
+        kwargs.pop("max_connections")
+        sentinel = redis_sync_sentinel.Sentinel(  # type: ignore[no-untyped-call]
+            hosts, sentinel_kwargs=sentinel_kwargs, **kwargs, **_ssl_kwargs(), **_data_plane_auth()
+        )
+        return sentinel.master_for(settings.redis_sentinel_service)  # type: ignore[no-untyped-call]
+    return redis_sync.Redis.from_url(settings.redis_url, **kwargs)
+
+
+def prefixed_key(name: str) -> str:
+    """*name* as Redis holds it under ``REDIS_KEY_PREFIX``: for a client that applies no prefix (:func:`sync_client`)."""
+    return f"{settings.redis_key_prefix or ''}{name}"
+
+
 # Read-then-decrement as ONE Lua script so a check-then-act race cannot drive
 # a counter negative: concurrent decrements can never both observe a positive
 # value and both ``DECR`` past zero. ``DECR`` leaves the key's TTL untouched, so

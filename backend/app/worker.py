@@ -91,6 +91,8 @@ _document_processing_semaphore: asyncio.Semaphore | None = None
 # ``run_evaluation_job`` / ``resume_evaluation_episode_job`` jobs and the
 # autonomous-scheduler recovery patchwork.
 _reconciler_task: asyncio.Task | None = None
+#: The worker's loop stalls logged from this lag up (#6288; the web keeps EVENT_LOOP_STALL_THRESHOLD_SECONDS).
+WORKER_STALL_THRESHOLD_SECONDS = 1.0
 
 # The platform branding (the name in system prompts, e-mails and tool results)
 # is a per-process snapshot: loaded at startup and kept current by this task,
@@ -260,7 +262,12 @@ async def startup(ctx: dict) -> None:
     # wedges the reconciler heartbeat; log the blocking stack when it happens.
     from app.core.loop_watchdog import start_loop_watchdog
 
-    start_loop_watchdog("worker")
+    # #6288: every worker stall of 1 s or more is logged with the blocking stack.
+    start_loop_watchdog("worker", threshold_seconds=WORKER_STALL_THRESHOLD_SECONDS)
+    # #6288: the presence renewed from a thread of its own, so a saturated but live loop is never read as absent.
+    from app.services.worker_presence import start_keeper
+
+    start_keeper()
 
     # Garbage collection pauses bounded by what is new, not by the size of the
     # heap (#4152); the startup heap is frozen at the end of this hook.
@@ -697,6 +704,12 @@ async def shutdown(ctx: dict) -> None:
     from app.core.gc_policy import stop_gc_policy
 
     stop_gc_policy()
+    try:
+        from app.services.worker_presence import stop_keeper
+
+        stop_keeper()
+    except Exception:
+        logger.debug("Presence keeper shutdown error on worker stop", exc_info=True)
     try:
         from app.core.loop_watchdog import stop_loop_watchdog
 

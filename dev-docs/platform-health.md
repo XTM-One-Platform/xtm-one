@@ -339,6 +339,19 @@ trace store writes; closed out when the model no longer fails). The scheduler ti
 pass itself, so a stopped scheduler records nothing new and its findings age on the page.
 The rows still owed (sandbox latency, version, certificates) follow in S4f.
 
+**Implementation (#6288).** A worker alive but saturated is never read as absent. The
+reconciler publishes the presence from its cycle, on the event loop; a loop saturated by a
+burst used to let the 20 s record run out while the pod was up (`running=0`). Each worker
+process now starts a `worker_presence.PresenceKeeper` (a daemon thread with its own
+synchronous Redis client, `core.redis.sync_client`): every 5 s it renews the last record of
+its worker ids (`SET ... XX`, so a record a stop deleted is never brought back; a `stopped`
+record is forgotten; `draining` stays `draining`) while the loop's 1 s heartbeat is younger
+than `WEDGED_LOOP_SECONDS` (120 s), so a wedged loop still lapses and its work is taken back.
+The renewed record carries `loop_lag_seconds`, `loop_lag_max_seconds` and `saturated` (lag of
+1 s or more). `xtm_one.worker_saturated` (warning, capacity) reads them: absent and busy are
+two findings. The heartbeat feeds `xtmone_event_loop_lag_seconds{role}` (histogram, per
+process), and the worker's loop watchdog logs every stall of 1 s or more with its stack.
+
 **Implementation (#768).** `xtm_one.maintenance_stalled` (warning when the hourly
 maintenance of the scheduler tick, retention sweeps and purges included, has not completed
 in two hours since it was first scheduled; read from the persisted wall-clock schedule

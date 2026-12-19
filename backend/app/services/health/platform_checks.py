@@ -34,6 +34,7 @@ Check                              Severity    Category       Fails when
 ``xtm_one.dependency_unreachable`` critical    availability   Redis or the object storage does not answer its probe within 4 s
 ``xtm_one.trace_backlog``          warning     capacity       over 1,000 traces wait in the tracing overflow queue
 ``xtm_one.worker_absent``          critical    availability   no worker says it is running, so queued runs, renders and indexing wait
+``xtm_one.worker_saturated``       warning     capacity       a worker is there but its event loop runs 1 s or more late (#6288)
 ``xtm_one.provider_error_rate``    warning     availability   over 5 % of a model's traces of the last hour failed (20 traces at least)
 ``xtm_one.maintenance_stalled``    warning     availability   the hourly maintenance (retention sweeps, purges) has not completed in two hours
 ``xtm_one.version_behind``         info/warn   configuration  a newer XTM One release is published (two or more: warning), read daily
@@ -671,6 +672,42 @@ async def worker_absent(db: AsyncSession, now: datetime) -> list[CheckResult]:
     ]
 
 
+async def worker_saturated(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """A worker is there but its event loop runs late: work waits behind a busy loop, it is not lost (#6288).
+
+    Read from the loop lag every worker's presence carries (``worker_presence.PresenceKeeper``): absent and
+    saturated are two findings, so a busy worker is never reported as gone.
+    """
+    from app.services import worker_presence
+
+    found = await worker_presence.present()
+    if found is None:  # Redis down is the dependency check's finding
+        return []
+    busy = [record for record in found if worker_presence.saturated(record)]
+    values: dict[str, Any] = {"workers": len(found), "saturated": len(busy)}
+    if busy:
+        values["loop_lag_seconds"] = round(
+            max(float(record.get("loop_lag_max_seconds") or record.get("loop_lag_seconds") or 0) for record in busy), 1
+        )
+    return [
+        _result(
+            "xtm_one.worker_saturated",
+            "warning",
+            "capacity",
+            bool(busy),
+            evidence={
+                "values": values,
+                "threshold": worker_presence.SATURATED_LAG_SECONDS,
+                "source": "worker presence",
+            },
+            recommendation=(
+                "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop "
+                "watchdog names: the worker is alive but its work waits behind a busy loop."
+            ),
+        )
+    ]
+
+
 #: Worker starts in the last hour past this count, or one start after an unclean stop, raise a warning (#5703).
 WORKER_RESTARTS_PER_HOUR = 3
 
@@ -1102,6 +1139,7 @@ for _check_id, _run in (
     ("xtm_one.dependency_unreachable", dependency_unreachable),
     ("xtm_one.trace_backlog", trace_backlog),
     ("xtm_one.worker_absent", worker_absent),
+    ("xtm_one.worker_saturated", worker_saturated),
     ("xtm_one.worker_restarts", worker_restarts),
     ("xtm_one.worker_memory_high", worker_memory_high),
     ("xtm_one.runs_lost_unstarted", runs_lost_unstarted),
