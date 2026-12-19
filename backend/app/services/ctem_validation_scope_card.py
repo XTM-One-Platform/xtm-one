@@ -89,6 +89,23 @@ def _devices(count: int) -> str:
     return f"{count} device" if count == 1 else f"{count} devices"
 
 
+#: The longest option label a card carries (``decision_ask`` option label bound).
+MAX_LABEL_CHARS = 120
+
+
+def sample_option_label(names: str, count: int) -> str:
+    """The sample run's label, the group names trimmed so the whole label fits (pure).
+
+    Only the names are cut, never the ``, N devices)`` end :data:`SAMPLE_LABEL` reads back, so
+    :func:`answer_scope` recovers the scope of a sample run of many groups too.
+    """
+    head, tail = "Run on the sample (", f", {_devices(count)})"
+    room = MAX_LABEL_CHARS - len(head) - len(tail)
+    if len(names) > room:
+        names = names[: max(room - 3, 1)].rstrip(", ") + "..."
+    return f"{head}{names}{tail}"
+
+
 def _strip_leads(context: str) -> str:
     return "\n".join(line for line in str(context or "").splitlines() if not line.strip().startswith(_LEADS))
 
@@ -142,7 +159,7 @@ def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None) -> dict[st
         options.append(
             {
                 "key": SAMPLE_KEY,
-                "label": f"Run on the sample ({names}, {_devices(count)})"[:120],
+                "label": sample_option_label(names, count),
                 "effect": (
                     f"Launch the case scenario on the organization's validation sample ({names}) instead of the "
                     "case's own assets; the validation is recorded with scope sample. Production hosts are not run on."
@@ -234,6 +251,7 @@ def rescope_close(item: Any, key: str, label: str | None, words: str | None) -> 
 
 
 __all__ = [
+    "MAX_LABEL_CHARS",
     "NOT_APPLIED_RESCOPE",
     "RESCOPE_KEY",
     "RESCOPE_LABEL",
@@ -244,5 +262,6 @@ __all__ = [
     "complete_gate_ask",
     "compose",
     "rescope_close",
+    "sample_option_label",
     "scope_lines",
 ]

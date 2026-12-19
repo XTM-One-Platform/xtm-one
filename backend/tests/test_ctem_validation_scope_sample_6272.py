@@ -150,6 +150,15 @@ def test_answering_the_sample_run_records_its_scope_and_label() -> None:
     assert card.answer_scope({"label": "Approve once on the case assets"}) is None
 
 
+def test_a_long_sample_label_keeps_the_scope_it_records() -> None:
+    names = ", ".join(f"Validation sample group number {i}" for i in range(6))
+    label = card.sample_option_label(names, 12)
+    assert len(label) <= card.MAX_LABEL_CHARS and label.endswith(", 12 devices)")
+    found = card.answer_scope({"key": card.SAMPLE_KEY, "label": label})
+    assert found is not None and found["scope"] == "sample" and found["asset_count"] == 12
+    assert card.sample_option_label("Windows sample", 1) == "Run on the sample (Windows sample, 1 device)"
+
+
 def test_a_close_asking_for_another_scope_is_not_applied_until_confirmed() -> None:
     item = SimpleNamespace(correlation_key=_KEY, payload={})
     words = "I wanted to run on the sample and it's not proposed"
