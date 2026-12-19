@@ -68,9 +68,14 @@ def _hand_back(monkeypatch, row: SimpleNamespace, stopped: datetime, handed: dat
     """The deferral of a hand-back at *handed*, its worker asked to stop at *stopped*."""
     import time
 
-    asked = time.monotonic() - (handed - stopped).total_seconds()
+    # One frozen monotonic reading for the test and the adapter: a second live read inside
+    # ``hand_back_stop_record`` would add the wall time between the two to the stop's cost.
+    frozen = time.monotonic()
+    asked = frozen - (handed - stopped).total_seconds()
     monkeypatch.setattr(reconciler, "stop_asked_at", lambda: asked)
-    record = adapter.hand_back_stop_record(row.deadline_at, now=handed)
+    with monkeypatch.context() as clock:
+        clock.setattr(time, "monotonic", lambda: frozen)
+        record = adapter.hand_back_stop_record(row.deadline_at, now=handed)
     row.payload = {**row.payload, **record}
     # ``orchestration_engine.defer``: the deadline keeps what was left at the hand-back, from now.
     left = (row.deadline_at - handed).total_seconds()
