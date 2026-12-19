@@ -98,6 +98,32 @@ async def test_a_read_overtaken_by_a_write_is_not_cached(monkeypatch: pytest.Mon
     assert calls == 2
 
 
+async def test_a_caller_after_a_write_never_joins_the_read_in_flight(monkeypatch: pytest.MonkeyPatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def _read(_db: Any, _org: uuid.UUID, *, versions: bool, os_families: bool) -> list[dict[str, Any]]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+            return _answer("Before")
+        return _answer("After")
+
+    monkeypatch.setattr(software_store, "_read_matcher_software", _read)
+    first = asyncio.create_task(software_store.matcher_software(None, ORG))
+    await started.wait()
+    software_store.invalidate_matcher_cache(ORG)  # a writer committed while the first read ran
+    late = await software_store.matcher_software(None, ORG)
+    release.set()
+    early = await first
+    assert calls == 2
+    assert late[0]["product"] == "After"
+    assert early[0]["product"] == "Before"
+
+
 async def test_a_failed_read_fails_every_waiter_and_is_not_cached(monkeypatch: pytest.MonkeyPatch):
     """No hidden failure: a timeout reaches every caller, never an empty software list."""
     gate = asyncio.Event()

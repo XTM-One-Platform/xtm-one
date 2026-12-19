@@ -1328,16 +1328,21 @@ def invalidate_matcher_cache(organization_id: uuid.UUID | str | None = None) -> 
     """Drop the cached :func:`matcher_software` answers of *organization_id* (every one when ``None``).
 
     Called by every writer of the software store of this module (sync, create, update, delete,
-    attach, detach), so a reader in this process never gets an answer older than the write.
+    attach, detach), so a reader in this process never gets an answer older than the write. The
+    reads in flight are dropped too: a caller arriving after the write starts its own read instead
+    of joining one that started before it (the callers already waiting keep their read).
     """
     global _matcher_epoch
     _matcher_epoch += 1
     if organization_id is None:
         _matcher_cache.clear()
+        _matcher_inflight.clear()
         return
     org = str(organization_id)
     for key in [k for k in _matcher_cache if k[0] == org]:
         _matcher_cache.pop(key, None)
+    for key in [k for k in _matcher_inflight if k[0] == org]:
+        _matcher_inflight.pop(key, None)
 
 
 def _invalidate_for_write(db: AsyncSession, organization_id: uuid.UUID) -> None:
