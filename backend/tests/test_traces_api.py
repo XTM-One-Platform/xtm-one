@@ -1862,8 +1862,10 @@ def test_resolve_date_range_custom_requires_dates():
 
 
 def test_use_daily_stats_boundary():
-    start = datetime.now(UTC) - timedelta(days=7)
+    # One clock read: use_daily_stats truncates both bounds to the second, so two
+    # reads straddling a second boundary would make the span 7 days + 1 s.
     end = datetime.now(UTC)
+    start = end - timedelta(days=7)
     assert traces_api._use_daily_stats(start, end) is False
     assert traces_api._use_daily_stats(start - timedelta(seconds=1), end) is True
 
