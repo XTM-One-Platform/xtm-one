@@ -18,10 +18,11 @@ calls and their agents' tool calls). A listener's signal (recorded by
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -193,6 +194,7 @@ PROVIDER_NAMES: dict[str, str] = {
     "shodan": "Shodan",
     "censys": "Censys",
     "gti": "Google Threat Intelligence",
+    "intune": "Microsoft Intune",
     "manual": "Manual",
 }
 
@@ -249,6 +251,125 @@ def canonical_provider(value: str | None) -> str:
 #: #5629: the providers whose own rules key on their exact name; a vendor form never becomes one of them.
 MODULE_PROVIDERS: frozenset[str] = frozenset({"opencti", "openaev", "opencrq", "xtm_one"})
 
+#: #6238: the sources that are no integration: a person (``manual``), a configured webhook source, XTM One's
+#: own passes and agents (``xtm_one``), an uploaded CBOM (``cbom``).
+BUILT_IN_SOURCES: frozenset[str] = frozenset({"manual", "webhook", "xtm_one", "cbom"})
+#: #6238: the evidence key the free text a source was written as is kept under, when it named no source.
+SOURCE_WRITTEN_EVIDENCE = "source_written"
+#: #6238: the longest stored source (the column width); a joined source over it is refused, never cut.
+SOURCE_MAX_CHARS = 40
+_SOURCE_WORDS = re.compile(r"[^a-z0-9]+")
+
+
+@functools.cache
+def signal_source_keys() -> frozenset[str]:
+    """#6238: the closed set a signal's ``source_provider`` takes: every signal source and inventory source key.
+
+    The providers of :data:`ctem_signal_sources.PATH_SOURCES`, the endpoint and inventory sources
+    (``asset_identity.BUILTIN_SOURCE_CLASSES``: ``intune``, ``tanium``, ``gitlab``...), the providers
+    named in :data:`PROVIDER_NAMES` and :data:`BUILT_IN_SOURCES`. Pure.
+    """
+    from app.services.ctem_signal_sources import PATH_SOURCES
+    from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
+
+    keys = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    return frozenset(keys | set(BUILTIN_SOURCE_CLASSES) | set(PROVIDER_NAMES) | BUILT_IN_SOURCES)
+
+
+def _one_source_key(part: str, *, cut: bool = False) -> str:
+    """The source key one written provider stands for, ``""`` when none (#6238, pure).
+
+    The key itself, a vendor or product form of a signal source (:func:`signal_provider_key`), else the
+    longest run of its words that spells a key ("Microsoft Intune" gives ``intune``, "xtm one" gives
+    ``xtm_one``). *cut*: the last word may be the start of a key's word (a value stored cut at 40
+    characters, "microsoft intun"), read by the upgrade repair only.
+    """
+    from app.services.ctem_signal_sources import signal_provider_key
+
+    keys = signal_source_keys()
+    if part in keys:
+        return part
+    key = signal_provider_key(part)
+    if key in keys:
+        return key
+    words = [w for w in _SOURCE_WORDS.split(part.lower()) if w]
+    for size in range(len(words), 0, -1):
+        for start in range(len(words) - size + 1):
+            run = words[start : start + size]
+            for candidate in ("_".join(run), "".join(run)):
+                if candidate in keys:
+                    return candidate
+    if cut and words and len(words[-1]) >= 4:
+        stem = words[-1]
+        found = sorted(k for k in keys if any(w.startswith(stem) for w in k.split("_")) or k.startswith(stem))
+        if len(found) == 1:
+            return found[0]
+    return ""
+
+
+def signal_source_key(value: str | None, *, cut: bool = False) -> str:
+    """#6238: the stored source of a written provider, ``""`` when one of its parts names no source (pure).
+
+    Each provider of a joined source (``shodan+censys``) is read on its own and every one must name a
+    key of :func:`signal_source_keys`. Never a free text: an agent names the integration whose data it
+    read, else ``xtm_one``; who recorded it goes to the evidence.
+    """
+    found: list[str] = []
+    for part in (p.strip().lower() for p in (value or "").split(PROVIDER_SEPARATOR)):
+        if not part:
+            continue
+        key = _one_source_key(part, cut=cut)
+        if not key:
+            return ""
+        if key not in found:
+            found.append(key)
+    return PROVIDER_SEPARATOR.join(found)
+
+
+def agent_source(value: object) -> tuple[str, str | None]:
+    """#6238: the source an AGENT's signal is stored under, and the text it wrote when that named no source.
+
+    An agent names the integration whose data it read (``defender``, "Microsoft Intune" gives ``intune``);
+    anything else (its own name, a run id, "read by ...", a CVE) is XTM One's own reasoning: ``xtm_one``,
+    the written text returned so it is kept in the evidence (:data:`SOURCE_WRITTEN_EVIDENCE`). A source
+    over the column width keeps its first providers. Only the agent tools call it: an API or webhook
+    caller keeps its free-text source as written. Pure.
+    """
+    full = " ".join(str(value or "").split()).lower()
+    if not full:
+        return "", None
+    key = signal_source_key(full)
+    if key and len(key) <= SOURCE_MAX_CHARS:
+        return key, (None if key == full else full[:300])
+    if key:
+        kept: list[str] = []
+        for part in key.split(PROVIDER_SEPARATOR):
+            if len(PROVIDER_SEPARATOR.join([*kept, part])) > SOURCE_MAX_CHARS:
+                break
+            kept.append(part)
+        return PROVIDER_SEPARATOR.join(kept), full[:300]
+    return "xtm_one", full[:300]
+
+
+def agent_signal(inp: SignalInput) -> SignalInput:
+    """#6238: *inp* as an agent tool records it: :func:`agent_source` for the source, its text in evidence.
+
+    The dedupe key is the one the written form gave before (unless the caller set one), so a signal an
+    agent records again after the change moves ``last_seen_at`` on the same row, never adds a second.
+    """
+    source, written = agent_source(inp.source_provider)
+    if not written:
+        return replace(inp, source_provider=source)
+    evidence = dict(inp.evidence or {})
+    evidence.setdefault(SOURCE_WRITTEN_EVIDENCE, written)
+    key = inp.dedupe_key
+    if not key:
+        try:
+            key = normalize(inp).dedupe_key
+        except SignalError:
+            key = None
+    return replace(inp, source_provider=source, evidence=evidence, dedupe_key=key)
+
 
 def provider_condition(providers: list[str] | tuple[str, ...]) -> Any:
     """The signals any of *providers* saw, alone or with others (#4013).
@@ -279,6 +400,13 @@ def stored_provider_keys(value: str | None) -> list[str]:
     keys: list[str] = []
     for part in provider_keys(value) or ([str(value)] if value else []):
         key = canonical_provider(part) or part
+        if key not in signal_source_keys():
+            # #6238: one Source option per integration: "microsoft intune" and a value stored cut at 40
+            # characters ("microsoft intun") read intune. A free text naming no integration reads as written,
+            # and a module form (opencti_feed) stays apart, its rules key on its exact name.
+            named = signal_source_key(part, cut=True)
+            if named and named not in MODULE_PROVIDERS:
+                key = named
         if key not in keys:
             keys.append(key)
     return keys
