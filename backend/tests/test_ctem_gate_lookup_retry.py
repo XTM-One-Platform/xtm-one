@@ -293,15 +293,18 @@ async def test_a_failed_read_is_resolved_by_the_retry_with_attempts_counted(
         key = "cve_lookup"
 
     await store.evaluate(_db(), row, now=NOW)
-    assert row.state == "to_validate"
+    # #6237: a read that did not answer leaves the signal New, waiting for OpenCTI, never an Unmatched verdict.
+    assert row.state == "new"
     assert row.decision["incomplete"] is True and row.decision["reconcile"][key] == FAILED
-    assert row.decision["lookup_attempts"] == 1 and row.decision["lookup_retry"] == "scheduled"
+    assert row.decision["waiting_for"] == store.WAITING_FOR_OPENCTI
+    assert "reason_code" not in row.decision and "outcome" not in row.decision
+    assert row.decision["lookup_attempts"] == 1 and "lookup_retry" not in row.decision
     assert store._lookup_failed(row.decision)
 
     await _decide(row, NOW + store.lookup_backoff(1))
-    # Resolved to the inventory software: no longer Unmatched (a case candidate).
+    # Resolved to the inventory software: no longer waiting (a case candidate).
     assert row.decision["reason_code"] != "subject_unresolved", row.decision["reason"]
-    assert row.state != "to_validate"
+    assert row.state not in ("new", "to_validate")
     assert row.decision["incomplete"] is False and row.decision["reconcile"][key] == "read"
     assert software in row.decision["reconcile"]["products"]
     assert row.decision["lookup_attempts"] == 2 and "lookup_retry" not in row.decision
@@ -309,20 +312,46 @@ async def test_a_failed_read_is_resolved_by_the_retry_with_attempts_counted(
 
 
 @pytest.mark.asyncio
-async def test_retries_stop_at_the_cap_and_the_failure_stays_visible(
-    fake_io: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_retries_never_stop_and_back_off_to_a_cap(fake_io: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6236 (c) / #6237: OpenCTI failing on every read backs off 5/10/20/40/80 min, then stays at 80 min, and the
+    signal stays New waiting for OpenCTI: no give-up, no "exhausted", whatever the attempts."""
     _calls, read = _answers(((), FAILED))
     monkeypatch.setattr(ctem_threat_software, "threat_software", read)
     row = _row(_threat_facts())
     at = NOW
     await store.evaluate(_db(), row, now=at)
-    for _ in range(store.LOOKUP_ATTEMPTS_MAX - 1):
-        at += store.lookup_backoff(row.decision["lookup_attempts"])
+    waits = []
+    for _ in range(12):
+        wait = store.lookup_backoff(row.decision["lookup_attempts"])
+        waits.append(int(wait.total_seconds() // 60))
+        at += wait
         await _decide(row, at)
-    assert row.decision["lookup_attempts"] == store.LOOKUP_ATTEMPTS_MAX
-    assert row.decision["lookup_retry"] == "exhausted"
-    assert row.decision["incomplete"] is True and row.decision["reconcile"]["threat_lookup"] == FAILED
+        assert row.state == "new" and row.decision["waiting_for"] == store.WAITING_FOR_OPENCTI
+        assert "lookup_retry" not in row.decision
+    assert waits == [5, 10, 20, 40, 80, 80, 80, 80, 80, 80, 80, 80]
+    assert row.decision["lookup_attempts"] == 13
+    assert row.decision["waiting_since"] == NOW.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_re_sightings_inside_the_window_count_no_attempt(fake_io: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6236 (a): a signal re-sighted 260 times in 50 min, each decided on cached reads (``remote_reads=False``),
+    never piles up attempts nor gives up; the next retry pass reads it with OpenCTI answering."""
+    _calls, read = _answers(((), FAILED), (("Ivanti Connect Secure",), "read"))
+    monkeypatch.setattr(ctem_threat_software, "threat_software", read)
+    row = _row(_threat_facts())
+    await store.evaluate(_db(), row, now=NOW)
+    assert row.decision["lookup_attempts"] == 1
+    window = row.decision["retry_at"]
+    for n in range(260):
+        await store.evaluate(_db(), row, now=NOW + timedelta(seconds=11 * n + 1), remote_reads=False)
+        assert row.state == "new" and "lookup_retry" not in row.decision
+    # One counted attempt per backoff window: the windows passed in 50 min, never one per sighting.
+    assert row.decision["lookup_attempts"] <= 4, row.decision["lookup_attempts"]
+    assert window <= row.decision["retry_at"]
+    await _decide(row, NOW + timedelta(hours=3))
+    assert row.decision["incomplete"] is False and row.decision["reconcile"]["threat_lookup"] == "read"
+    assert row.state != "new"
 
 
 def test_a_decision_of_the_2523_window_counts_as_failed_once() -> None:
@@ -333,15 +362,18 @@ def test_a_decision_of_the_2523_window_counts_as_failed_once() -> None:
     assert not store._lookup_failed({**old, "incomplete": False})
     record = {"incomplete": True}
     store._count_lookup_attempts(record, old)
-    assert record["lookup_attempts"] == 2 and record["lookup_retry"] == "scheduled"
+    assert record["lookup_attempts"] == 2 and "lookup_retry" not in record
 
 
-def test_the_backoff_doubles() -> None:
-    assert [store.lookup_backoff(n) for n in (0, 1, 2, 3)] == [
+def test_the_backoff_doubles_then_stays_capped() -> None:
+    assert [store.lookup_backoff(n) for n in (0, 1, 2, 3, 5, 6, 144)] == [
         timedelta(minutes=5),
         timedelta(minutes=5),
         timedelta(minutes=10),
         timedelta(minutes=20),
+        timedelta(minutes=80),
+        timedelta(minutes=80),
+        timedelta(minutes=80),
     ]
 
 

@@ -203,7 +203,9 @@ async def test_the_outcomes_list_the_retry_and_recheck_passes(
     assert set(runs) == set(ctem_pass_runs.PASS_NAMES)
     assert {"lookup_retry", "new_signal_recheck"} <= set(runs)
     assert runs["lookup_retry"]["outcome"] == {"to_validate": 3, "deferred": 4}
-    assert runs["lookup_retry"]["settings"]["attempts_max"] > 0
+    assert (
+        runs["lookup_retry"]["settings"]["backoff_steps"] > 0 and "attempts_max" not in runs["lookup_retry"]["settings"]
+    )
     assert runs["new_signal_recheck"] is None
     assert "#3046" in answer["note"]
     assert (await ctem_admin.pass_outcomes(None, ORG))["runs"]["lookup_retry"]["state"] == "completed"

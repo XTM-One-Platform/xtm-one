@@ -76,9 +76,14 @@ def signal_path_label(path: str, lens: str | None) -> str:
     return PATH_LENS_LABELS.get((path, lens or "")) or PATH_CATALOG.get(path, ("", ""))[0]
 
 
-#: #6237: the Signal type a row or record shows is its type alone (:func:`signal_path_label`), the same label as
-#: the Signal type filter, whatever the gate decided. What reconcile found is said by the state and its reason
-#: ("State and why", the loop trace), never repeated in the type (#4475 suffixes removed, Sam, 19 Dec 2026).
+def signal_type_label(path: str) -> str:
+    """#6237: the Signal type a row or record shows: its path's catalog label, the Signal type filter's label.
+
+    One label per type, whatever the lens (the cell draws the lens icon) and whatever the gate decided: what
+    reconcile found is said by the state and its reason ("State and why", the loop trace), never repeated in the
+    type (the #4475 suffixes were removed, Sam, 19 Dec 2026), so filtering, grouping and sorting by type agree.
+    """
+    return PATH_CATALOG.get(path, ("", ""))[0] or path
 
 
 #: The subject kinds a path takes (#2797); a path absent here takes any kind of SUBJECT_KINDS.
@@ -1200,7 +1205,7 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens),
+        "trigger_path_label": signal_type_label(signal.trigger_path),
         "lens": signal.lens,
         "source": source,
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},
@@ -1739,6 +1744,40 @@ async def get_signal(
     return (await db.execute(statement)).scalar_one_or_none()
 
 
+#: #6237: what a signal waiting for an OpenCTI read says it waits for (``ctem_scope_gate_store.WAITING_FOR_OPENCTI``).
+_WAITING_FOR_OPENCTI = "opencti"
+
+
+async def opencti_wait(db: AsyncSession, *, organization_id: uuid.UUID) -> dict[str, Any] | None:
+    """#6237: the ``new`` signals waiting for an OpenCTI read, and since when; ``None`` when none waits.
+
+    The Signals page says it once, at the page level ("OpenCTI not answering since <time>, N signals waiting"),
+    never on each row. ``since`` is the oldest ``waiting_since`` of the waiting rows; ``last_attempt`` the newest
+    retry. A failed count answers ``None`` (the page then says nothing rather than a wrong number).
+    """
+    decision = CtemSignal.decision
+    try:
+        async with db.begin_nested():
+            count, since, last = (
+                await db.execute(
+                    select(
+                        func.count(),
+                        func.min(decision["waiting_since"].as_string()),
+                        func.max(decision["attempted_at"].as_string()),
+                    ).where(
+                        CtemSignal.organization_id == organization_id,
+                        CtemSignal.state == "new",
+                        decision["waiting_for"].as_string() == _WAITING_FOR_OPENCTI,
+                    )
+                )
+            ).one()
+    except Exception:
+        return None
+    if not count:
+        return None
+    return {"count": int(count), "since": since, "last_attempt": last}
+
+
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
@@ -1785,7 +1824,7 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens),
+        "trigger_path_label": signal_type_label(signal.trigger_path),
         "lens": signal.lens,
         "source": _source_shape(signal),
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},

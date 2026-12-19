@@ -69,8 +69,9 @@ def requeued(previous: Any, at: datetime) -> dict[str, Any]:
     """The pending record a moved row keeps: waiting for OpenCTI since its first failed decision, due now."""
     from app.services import ctem_scope_gate_store as store
 
-    record = previous if isinstance(previous, dict) else {}
-    reconcile = record.get("reconcile") if isinstance(record.get("reconcile"), dict) else {}
+    record: dict[str, Any] = previous if isinstance(previous, dict) else {}
+    found = record.get("reconcile")
+    reconcile: dict[str, Any] = found if isinstance(found, dict) else {}
     since = record.get("decided_at") if isinstance(record.get("decided_at"), str) else None
     return {
         "incomplete": True,

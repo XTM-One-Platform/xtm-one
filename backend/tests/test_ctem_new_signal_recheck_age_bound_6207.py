@@ -6,9 +6,11 @@ Two causes: after the bulk CVE read, each row whose CVE the bulk read left unans
 scores itself, one row after the other (13-20 s of each 25-row batch); and a row the reads stopped at was stamped
 with the recheck clock and sent behind the whole backlog, with no attempt count and no age bound. Now the reads the
 cache misses are taken for the whole batch at once, on one client and bounded concurrency
-(``_prefetch_row_cves``); a rotated row counts its attempts, and past ``RECHECK_NEW_ATTEMPTS_MAX`` rotations or
-``RECHECK_NEW_MAX_AGE`` past the grace it is decided on what the session holds and never rotated again; on a
-backlog each batch keeps ``RECHECK_NEW_AGED_ROWS`` places for the oldest such rows by record time.
+(``_prefetch_row_cves``); a rotated row counts its attempts, and on a backlog each batch keeps
+``RECHECK_NEW_AGED_ROWS`` places for the oldest rows by record time (``RECHECK_NEW_MAX_AGE`` past the grace).
+
+#6237: the age bound no longer decides a row on what the session holds: every row takes its reads, and a row whose
+read never answers stays ``new``, waiting for OpenCTI, retried on the capped backoff (never decided without it).
 """
 
 from __future__ import annotations
@@ -126,9 +128,16 @@ def sim(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return hit is not None and hit[1] == gate.LOOKUP_READ
 
     async def _evaluate(db: Any, row: Any, **_kw: Any) -> None:
-        # The gate's own rule (#2542): a read the subject needed that did not answer leaves the decision incomplete.
+        # The gate's own rule (#2542): a read the subject needed that did not answer leaves the decision incomplete;
+        # #6237: the store then keeps the row new, waiting for OpenCTI (``waiting_for_opencti``), never decided.
+        if not _answered(db, row):
+            record = {"incomplete": True, "reconcile": {"cve_lookup": "OpenCTI did not answer"}}
+            store._count_lookup_attempts(record, row.decision)
+            row.decision = store.waiting_for_opencti(record, row.decision, db.at)
+            store.mark_gate_attempt(row, db.at)
+            return
         row.state = "discarded"
-        row.decision = {"reason_code": "subject_unresolved", "incomplete": not _answered(db, row)}
+        row.decision = {"reason_code": "subject_unresolved", "incomplete": False}
         row.decided_at = db.at
         store.mark_gate_attempt(row, db.at)
 
@@ -187,32 +196,30 @@ async def _drain(sim: SimpleNamespace, db: _Backlog) -> dict[str, int]:
     )
 
 
-async def test_a_backlog_with_never_answered_cves_is_decided_within_the_age_bound(sim: SimpleNamespace) -> None:
+async def test_a_backlog_with_never_answered_cves_decides_the_rest_and_keeps_them_new(sim: SimpleNamespace) -> None:
     created = T0 - GRACE - timedelta(minutes=1)
     rows = [_row(n, created=created, bad=n % 10 == 3) for n in range(1200)]
     db = _Backlog(rows)
     sim.db = db
+    good = [r for r in rows if not r.bad]
     passes = 0
-    while any(r.state == "new" for r in rows) and passes < 200:
+    while any(r.state == "new" for r in good) and passes < 200:
         await _drain(sim, db)
         passes += 1
         db.at += PASS_EVERY
-    assert all(r.state != "new" for r in rows)
-    bound = GRACE + store.RECHECK_NEW_MAX_AGE
-    assert max(r.decided_at - r.created_at for r in rows) <= bound
+    assert all(r.state != "new" for r in good)
+    assert all(r.decision["incomplete"] is False for r in good)
     bad = [r for r in rows if r.bad]
     assert len(bad) == 120
-    # The never-answered rows are decided incomplete (the lookup retry takes them) with their attempt count.
-    assert all(r.decision["incomplete"] is True for r in bad)
-    assert all(r.decision["recheck_attempts"] >= 1 for r in bad)
-    assert all(r.decision["incomplete"] is False for r in rows if not r.bad)
-    # Every rotation of a row is counted on its decision, never more than the bound allows before it is decided.
-    assert max(r.decision.get("recheck_attempts", 0) for r in rows) <= store.RECHECK_NEW_ATTEMPTS_MAX + 1
+    # #6237: the never-answered rows stay New, waiting for OpenCTI: never decided on what the session holds.
+    assert all(r.state == "new" for r in bad)
+    assert all(r.decision["waiting_for"] == store.WAITING_FOR_OPENCTI for r in bad)
+    assert all("reason_code" not in r.decision and "recheck_aged" not in r.decision for r in bad)
     # The never-answered reads were taken once per batch together, never one slow row read after the other.
     assert sim.slow_reads == 0
 
 
-async def test_a_rotated_row_counts_its_attempts_and_past_the_bound_is_decided_without_a_read(
+async def test_a_rotated_row_counts_its_attempts_and_is_never_decided_without_its_read(
     sim: SimpleNamespace,
 ) -> None:
     created = T0 - GRACE - timedelta(minutes=1)
@@ -224,29 +231,16 @@ async def test_a_rotated_row_counts_its_attempts_and_past_the_bound_is_decided_w
     store.rotate_new(stop, T0)
     assert stop.decision == {"recheck_attempts": 1, "recheck_rotated_at": T0.isoformat()}
     assert stop.gate_attempted_at == T0 and stop.state == "new"
-    for _ in range(store.RECHECK_NEW_ATTEMPTS_MAX - 1):
+    for _ in range(9):
         store.rotate_new(stop, T0)
-    assert store.recheck_aged(stop, T0)
-    assert not store.recheck_aged(rows[1], T0)
     stop.gate_attempted_at = stop.updated_at = created
     reads_before = sim.row_reads
     counts = await store.recheck_new(db, now=T0, batch=3, deadline=sim.t + 60.0)  # type: ignore[arg-type]
     assert sum(n for k, n in counts.items() if k != "deferred") == 3
-    # The aged row took no read of its own: only the two others did.
-    assert sim.row_reads - reads_before == 2
-    assert stop.decision["recheck_aged"] is True
-    assert stop.decision["recheck_attempts"] == store.RECHECK_NEW_ATTEMPTS_MAX + 1
-    assert "recheck_aged" not in rows[1].decision
-
-
-def test_a_row_recorded_past_the_max_age_is_aged() -> None:
-    at = T0
-    old = _row(1, created=at - GRACE - store.RECHECK_NEW_MAX_AGE)
-    young = _row(2, created=at - GRACE - store.RECHECK_NEW_MAX_AGE + timedelta(minutes=1))
-    assert store.recheck_aged(old, at)
-    assert not store.recheck_aged(young, at)
-    # A row of an older build (no record time on the double) is aged by its attempts only.
-    assert not store.recheck_aged(SimpleNamespace(decision=None), at)
+    # #6237: ten rotations later the row still takes its own read, like the two others: no decision without it.
+    assert sim.row_reads - reads_before == 3
+    assert stop.decision["recheck_attempts"] == 11
+    assert all("recheck_aged" not in r.decision for r in rows)
 
 
 async def test_the_oldest_rows_take_the_first_places_of_a_backlog_batch(sim: SimpleNamespace) -> None:
@@ -258,7 +252,7 @@ async def test_the_oldest_rows_take_the_first_places_of_a_backlog_batch(sim: Sim
     sim.db = db
     await store.recheck_new(db, now=T0, batch=5, deadline=sim.t + 60.0)  # type: ignore[arg-type]
     assert db.aged_reads == 1
-    assert old.state != "new" and old.decision["recheck_aged"] is True
+    assert old.state != "new" and "recheck_aged" not in old.decision
     # Off a backlog the batch is selected on the recheck clock alone, as before.
     sim.db = db2 = _Backlog([_row(n, created=T0 - GRACE - timedelta(minutes=5)) for n in range(5)])
     store._new_backlog = 0

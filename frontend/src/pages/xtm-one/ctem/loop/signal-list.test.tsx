@@ -92,7 +92,7 @@ const destinations: { answer: unknown } = { answer: { modules: [], not_supported
 
 function renderPage(
   entry: string,
-  list: { total: number; counts: Record<string, number>; signals: CtemSignal[] },
+  list: { total: number; counts: Record<string, number>; signals: CtemSignal[]; opencti_wait?: unknown },
   paths = PATHS,
   cases?: { state: string }[],
 ) {
@@ -158,6 +158,46 @@ describe("Signals page", () => {
     fireEvent.click(screen.getByTestId("ctem-loop-trace-close"));
     await waitFor(() => expect(location()).not.toContain("signal="));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // #6237 (Sam, 19 Dec 2026): a New row waiting for reconcile shows the bare type in the Signal type column, and
+  // "Waiting for reconcile" only under State and why; the type never repeats a state.
+  it("shows the bare type for a new row waiting for reconcile, the state only under State and why", async () => {
+    const waiting = signal(1, {
+      trigger_path: "new_vulnerability",
+      trigger_path_label: "New vulnerability on a running version",
+      lens: "inside",
+      state: "new",
+      decision: null,
+    });
+    renderPage("/ctem/signals?state=new", { total: 1, counts: { new: 1 }, signals: [waiting] });
+    const [row] = await screen.findAllByTestId("ctem-signal-row");
+    expect(within(row).getByText("New vulnerability on a running version")).toBeTruthy();
+    expect(within(row).getByText("Waiting for reconcile")).toBeTruthy();
+    expect(row.textContent).not.toMatch(/reconciled|version not verified|not found in inventory/);
+    expect(row.textContent?.match(/Waiting for reconcile/g)).toHaveLength(1);
+  });
+
+  // #6237: OpenCTI not answering is said once at the page level, with the number of signals waiting; no row says it.
+  it("says once that OpenCTI is not answering, with the signals waiting for it", async () => {
+    const waiting = signal(1, { state: "new", decision: { incomplete: true, waiting_for: "opencti" } as CtemSignal["decision"] });
+    renderPage("/ctem/signals", {
+      total: 1,
+      counts: { new: 1 },
+      signals: [waiting],
+      opencti_wait: { count: 1234, since: "2026-12-19T03:00:00Z", last_attempt: "2026-12-19T04:50:00Z" },
+    });
+    const notice = await screen.findByTestId("ctem-signals-opencti-wait");
+    expect(notice.textContent).toContain("OpenCTI is not answering");
+    expect(notice.textContent).toContain("1,234 signals wait");
+    const [row] = await screen.findAllByTestId("ctem-signal-row");
+    expect(row.textContent).not.toMatch(/OpenCTI|retries stopped|Check again/);
+  });
+
+  it("draws no OpenCTI notice when nothing waits for it", async () => {
+    renderPage("/ctem/signals", { total: 1, counts: { to_validate: 1 }, signals: [signal(1)], opencti_wait: null });
+    await screen.findAllByTestId("ctem-signal-row");
+    expect(screen.queryByTestId("ctem-signals-opencti-wait")).toBeNull();
   });
 
   it("closes the loop trace on Escape", async () => {

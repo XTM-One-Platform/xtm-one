@@ -2980,7 +2980,8 @@ WAITING_FOR_OPENCTI = "opencti"
 
 def lookup_backoff(attempts: int) -> timedelta:
     """#2542: how long a decision taken *attempts* times waits before the next retry, capped (#6237)."""
-    return LOOKUP_RETRY_BASE * (2 ** min(max(0, int(attempts) - 1), LOOKUP_BACKOFF_STEPS - 1))
+    doublings: int = min(max(0, int(attempts) - 1), LOOKUP_BACKOFF_STEPS - 1)
+    return LOOKUP_RETRY_BASE * (1 << doublings)
 
 
 def _lookup_failed(record: Any) -> bool:
@@ -3022,7 +3023,8 @@ def waiting_for_opencti(record: dict[str, Any], previous: Any, at: datetime) -> 
     which read is missing; ``waiting_since`` keeps the first attempt that found it missing, for the
     Signals page's OpenCTI indicator.
     """
-    reconcile = record.get("reconcile") if isinstance(record.get("reconcile"), dict) else {}
+    found = record.get("reconcile")
+    reconcile: dict[str, Any] = found if isinstance(found, dict) else {}
     since = previous.get("waiting_since") if isinstance(previous, dict) else None
     attempts = record.get("lookup_attempts")
     return {
