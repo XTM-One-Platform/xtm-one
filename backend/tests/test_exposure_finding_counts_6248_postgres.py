@@ -113,10 +113,7 @@ async def _assert_exact(session: AsyncSession, org: uuid.UUID) -> None:
         assert got == await _raw_by_day(session, org, since)
     intake = await ef.intake_counts(session, org)
     raw = await _raw_intake(session, org)
-    assert {k: v["findings_30d"] for k, v in intake.items()} == {k: v["findings_30d"] for k, v in raw.items()}
-    # The latest sighting: exact once a delete or a move has not lowered it within its day.
-    for key, value in raw.items():
-        assert intake[key]["last_seen_at"] >= value["last_seen_at"]
+    assert intake == raw
 
 
 async def test_the_counts_equal_a_raw_count_after_the_rebuild_and_every_write() -> None:
@@ -150,6 +147,15 @@ async def test_the_counts_equal_a_raw_count_after_the_rebuild_and_every_write() 
             await conn.execute(text("UPDATE exposure_findings SET title = 'renamed' WHERE finding_key LIKE 'F-6%'"))
             await conn.execute(text("DELETE FROM exposure_findings WHERE finding_key LIKE 'F-8%'"))
         await _assert_exact(session, org)
+        # A later sighting the same UTC day: no count moves, the last sighting does (review of #6260).
+        later = now + timedelta(seconds=30) if (now + timedelta(seconds=30)).date() == now.date() else now
+        async with db.engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE exposure_findings SET last_seen_at = :later WHERE finding_key = 'N-7'"), {"later": later}
+            )
+        intake = await ef.intake_counts(session, org)
+        assert intake["int-9"]["last_seen_at"] == later.isoformat()
+        await _assert_exact(session, org)
 
 
 async def test_a_rebuild_is_idempotent_and_leaves_no_zero_noise_in_the_answers() -> None:
@@ -177,4 +183,4 @@ async def test_the_statement_count_does_not_grow_with_the_findings() -> None:
             await ef.intake_counts(session, org)
         finally:
             event.remove(db.engine.sync_engine, "before_cursor_execute", _count)
-        assert len(seen) <= 4
+        assert len(seen) <= 5

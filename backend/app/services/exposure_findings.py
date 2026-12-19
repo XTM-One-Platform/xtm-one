@@ -33,10 +33,10 @@ import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import Text, and_, cast, delete, false, func, or_, select, true, update
+from sqlalchemy import String, Text, and_, cast, delete, false, func, literal, or_, select, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.software_names import display_software
@@ -712,7 +712,10 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
 
     #6248: read from the counts kept on write (``exposure_finding_counts``, metric ``open_seen``) for the whole days
     of the window, plus the findings themselves for its first, partial day only (bounded by
-    ``ix_exposure_findings_org_last_seen``): two statements whatever the number of findings, the same count.
+    ``ix_exposure_findings_org_last_seen``): the same count whatever the number of findings. The last sighting is
+    read from the findings, never from the counts (a same-day sighting does not touch them): per integration, its
+    newest open finding on an asset from the start of its latest counted day, one row read backwards on
+    ``ix_exposure_findings_org_last_seen``. Three statements whatever the number of findings.
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.models.exposure_finding import ExposureFindingCount as C
@@ -722,7 +725,7 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
     whole_from = _midnight_after(since)
     counted = (
         await db.execute(
-            select(C.integration_id, func.sum(C.findings), func.max(C.last_seen_at))
+            select(C.integration_id, func.sum(C.findings), func.max(C.day))
             .where(
                 C.organization_id == organization_id,
                 C.metric == METRIC_OPEN_SEEN,
@@ -745,15 +748,43 @@ async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: i
             .group_by(F.integration_id)
         )
     ).all()
+    latest: list[Any] = []
+    if counted:
+        newest = [
+            select(
+                literal(iid, String).label("integration_id"),
+                select(F.last_seen_at)
+                .where(
+                    F.organization_id == organization_id,
+                    F.integration_id == iid,
+                    F.state == "open",
+                    F.last_seen_at >= datetime.combine(day, time.min, UTC),
+                    on_an_asset(),
+                )
+                .order_by(F.last_seen_at.desc())
+                .limit(1)
+                .scalar_subquery()
+                .label("last_seen_at"),
+            )
+            for iid, _n, day in counted
+            if iid and day is not None
+        ]
+        if newest:
+            latest = [*(await db.execute(union_all(*newest))).all()]
     merged: dict[str, list[Any]] = {}
-    both: list[Any] = [*counted, *edge]
-    for iid, n, at in both:
-        if not iid:
-            continue
-        entry = merged.setdefault(str(iid).lower(), [0, None])
-        entry[0] += int(n or 0)
-        if at is not None and (entry[1] is None or at > entry[1]):
-            entry[1] = at
+    for iid, n, _day in counted:
+        if iid:
+            merged.setdefault(str(iid).lower(), [0, None])[0] += int(n or 0)
+    for iid, n, at in edge:
+        if iid:
+            entry = merged.setdefault(str(iid).lower(), [0, None])
+            entry[0] += int(n or 0)
+            if at is not None and (entry[1] is None or at > entry[1]):
+                entry[1] = at
+    for iid, at in latest:
+        known = merged.get(str(iid).lower())
+        if known is not None and at is not None and (known[1] is None or at > known[1]):
+            known[1] = at
     return {iid: {"findings_30d": n, "last_seen_at": at.isoformat() if at else None} for iid, (n, at) in merged.items()}
 
 
