@@ -2648,6 +2648,28 @@ async def evaluate(
     await _drop_inventory_held(db, row.organization_id, decision.record)
     _step("inventory")
     _count_lookup_attempts(decision.record, row.decision)
+    if decision.record.get("incomplete") is True:
+        # #6237: a read the decision needs did not answer: the gate has not decided. The signal stays (or goes
+        # back to) ``new`` with a pending record and the new-signal recheck reads it again on the capped backoff,
+        # until a read answers. Never an Unmatched verdict taken on what the session holds, never a give-up.
+        if not remote_reads and row.state != "new" and not _lookup_failed(row.decision):
+            # #6236: a pass that takes no remote read (a re-sighting decided on cached reads) never undoes a verdict
+            # taken with its reads, and never counts an attempt: the row keeps its decision as it is.
+            return None
+        previous = row.decision if isinstance(row.decision, dict) else {}
+        pending = waiting_for_opencti(decision.record, previous, at)
+        retry_at = previous.get("retry_at") if previous.get("waiting_for") == WAITING_FOR_OPENCTI else None
+        if isinstance(retry_at, str) and retry_at > at.isoformat():
+            # #6236: an attempt inside the backoff window (a re-sighting decided on cached reads) is not counted:
+            # one counted attempt per window, whatever the sighting rate.
+            pending["lookup_attempts"] = previous.get("lookup_attempts") or pending["lookup_attempts"]
+            pending["retry_at"] = retry_at
+        else:
+            pending["retry_at"] = (at + lookup_backoff(pending["lookup_attempts"])).isoformat()
+        row.decision = pending
+        row.state = "new"
+        mark_gate_attempt(row, at)
+        return None
     row.state = decision.state
     row.decision = decision.record
     mark_gate_attempt(row, at)
@@ -2947,15 +2969,18 @@ RECHECK_BATCH = 500
 
 #: #2542: the decisions of a build before #2542 whose OpenCTI software read failed (no ``incomplete`` flag).
 LOOKUP_FAILURES: tuple[str, ...] = ("OpenCTI did not answer", "no OpenCTI access")
-#: #2542: how many times an incomplete decision is taken (its first decision included) before it stays failed.
-LOOKUP_ATTEMPTS_MAX = 6
 #: #2542: the wait before the first retry; each next retry waits twice the previous one (5, 10, 20, 40, 80 min).
 LOOKUP_RETRY_BASE = timedelta(minutes=5)
+#: #6237: the doublings of the backoff; past them every retry waits :func:`lookup_backoff` of this many attempts
+#: (80 min). Retries never stop: a signal whose OpenCTI read did not answer is retried until a read answers.
+LOOKUP_BACKOFF_STEPS = 5
+#: #6237: what a signal waiting for an OpenCTI read says it waits for (``decision.waiting_for``).
+WAITING_FOR_OPENCTI = "opencti"
 
 
 def lookup_backoff(attempts: int) -> timedelta:
-    """#2542: how long a decision taken *attempts* times waits before the next retry."""
-    return LOOKUP_RETRY_BASE * (2 ** max(0, int(attempts) - 1))
+    """#2542: how long a decision taken *attempts* times waits before the next retry, capped (#6237)."""
+    return LOOKUP_RETRY_BASE * (2 ** min(max(0, int(attempts) - 1), LOOKUP_BACKOFF_STEPS - 1))
 
 
 def _lookup_failed(record: Any) -> bool:
@@ -2976,21 +3001,38 @@ def _lookup_failed(record: Any) -> bool:
 def _count_lookup_attempts(record: dict[str, Any], previous: Any) -> None:
     """#2542: count the decisions taken while an OpenCTI software read kept failing, on *record*.
 
-    A decision that follows an incomplete one carries ``lookup_attempts`` (the earlier
-    count plus this one; an older build's failed decision counts as one); an
-    incomplete one also says whether the retry pass takes it again
-    (``lookup_retry`` ``scheduled``) or gave up after :data:`LOOKUP_ATTEMPTS_MAX`
-    (``exhausted``), so the failed state stays visible.
+    A decision that follows an incomplete one carries ``lookup_attempts`` (the earlier count plus this
+    one; an older build's failed decision counts as one). #6237: the count only spaces the retries
+    (:func:`lookup_backoff`); it never stops them.
     """
     before = 0
     if _lookup_failed(previous):
         count = previous.get("lookup_attempts")
         before = count if isinstance(count, int) and count > 0 else 1
-    if record.get("incomplete"):
+    if record.get("incomplete") or before:
         record["lookup_attempts"] = before + 1
-        record["lookup_retry"] = "exhausted" if before + 1 >= LOOKUP_ATTEMPTS_MAX else "scheduled"
-    elif before:
-        record["lookup_attempts"] = before + 1
+
+
+def waiting_for_opencti(record: dict[str, Any], previous: Any, at: datetime) -> dict[str, Any]:
+    """#6237: the record a signal keeps while an OpenCTI read its decision needs did not answer.
+
+    No reason and no outcome: the gate has not decided, so the signal stays ``new`` ("Waiting for
+    reconcile") and the new-signal recheck reads it again, on :func:`lookup_backoff`, until a read
+    answers. Never decided on what the session holds without that read, never given up. The lookups say
+    which read is missing; ``waiting_since`` keeps the first attempt that found it missing, for the
+    Signals page's OpenCTI indicator.
+    """
+    reconcile = record.get("reconcile") if isinstance(record.get("reconcile"), dict) else {}
+    since = previous.get("waiting_since") if isinstance(previous, dict) else None
+    attempts = record.get("lookup_attempts")
+    return {
+        "incomplete": True,
+        "waiting_for": WAITING_FOR_OPENCTI,
+        "waiting_since": since if isinstance(since, str) and since else at.isoformat(),
+        "lookup_attempts": attempts if isinstance(attempts, int) and attempts > 0 else 1,
+        "attempted_at": at.isoformat(),
+        "reconcile": {key: reconcile.get(key) for key in ("cve_lookup", "threat_lookup", "fix_lookup")},
+    }
 
 
 @dataclass
@@ -3032,8 +3074,8 @@ async def recheck_lookup_failed(
 
     Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
     decision (or, decided by a build before #2542, a ``threat_lookup`` /
-    ``cve_lookup`` of :data:`LOOKUP_FAILURES`), taken fewer than
-    :data:`LOOKUP_ATTEMPTS_MAX` times, whose last decision is older than
+    ``cve_lookup`` of :data:`LOOKUP_FAILURES`), whatever their attempts (#6237: never given up),
+    whose last decision is older than
     :func:`lookup_backoff`; *batch* per call, oldest first. The OpenCTI reads are
     taken up front by :func:`prepare_cve_reads` (no row lock held, connection
     released), then each row is decided in its own savepoint.
@@ -3052,8 +3094,10 @@ async def recheck_lookup_failed(
     at = now or datetime.now(UTC)
     decision = CtemSignal.decision
     attempts = func.coalesce(decision["lookup_attempts"].as_integer(), 0)
+    # #6237: no attempt cap: past the last doubling every retry waits the capped backoff, and never stops.
     due = or_(
-        *(and_(attempts == n, CtemSignal.updated_at < at - lookup_backoff(n)) for n in range(LOOKUP_ATTEMPTS_MAX))
+        *(and_(attempts == n, CtemSignal.updated_at < at - lookup_backoff(n)) for n in range(LOOKUP_BACKOFF_STEPS)),
+        and_(attempts >= LOOKUP_BACKOFF_STEPS, CtemSignal.updated_at < at - lookup_backoff(LOOKUP_BACKOFF_STEPS)),
     )
     # #2829: a ``version_not_verified`` decision whose OpenCTI fix read failed is retried too, and one
     # decided by a build before #2829 (no ``fixed_version_source``) is decided once more with the read.
@@ -3186,14 +3230,14 @@ def mark_lookup_cut(row: Any, previous: Any, at: datetime) -> None:
 
     *previous* is the decision the row held before the cut one (read before it, never from the row after
     its savepoint rolled back). The attempt goes into ``lookup_attempts`` like a decided retry does
-    (:func:`_count_lookup_attempts`), ``lookup_retry`` says ``exhausted`` at :data:`LOOKUP_ATTEMPTS_MAX`,
-    so a row that is always slow leaves the selection, and ``lookup_cut_at`` says why it was not decided.
+    (:func:`_count_lookup_attempts`), so the capped backoff spaces a row that is always slow (#6237: it is never
+    given up), and ``lookup_cut_at`` says why it was not decided.
     """
     record = dict(previous) if isinstance(previous, dict) else {}
+    record.pop("lookup_retry", None)
     count = record.get("lookup_attempts")
     before = count if isinstance(count, int) and count > 0 else 1
     record["lookup_attempts"] = before + 1
-    record["lookup_retry"] = "exhausted" if before + 1 >= LOOKUP_ATTEMPTS_MAX else "scheduled"
     record["lookup_cut_at"] = at.isoformat()
     row.decision = record
     mark_gate_attempt(row, at)
@@ -3347,15 +3391,12 @@ async def _decide_again(
             profiles[org] = await _session_cached(db, ("profile", org), partial(_profile, db, org))
             links[org] = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
     _lap("profile")
-    # #6207: on the new-signal lane a row past its age bound (:func:`recheck_aged`) takes no read: it is decided
-    # first, on what the session holds, and never rotated again; the attempts of every row are kept for its record.
+    # #6207: the attempts of every row of the new-signal lane are kept for its record. #6237: no row is ever decided
+    # without the reads it needs (the #6207 age bound decided an old row on what the session held): every row takes
+    # its reads, and a read that does not answer keeps it ``new``, retried on the capped backoff.
     new_lane = rotate and lane == BULK_LANE_NEW
     attempts = {id(row): recheck_attempts(row) for row in rows} if new_lane else {}
-    aged = [row for row in rows if recheck_aged(row, at)] if new_lane else []
-    aged_ids = {id(row) for row in aged}
     total = len(rows)
-    if aged:
-        rows = [row for row in rows if id(row) not in aged_ids]
     if not prefetched:
         # #3044: the reads stop with time left to decide; only the rows prepared are decided, the rest
         # are deferred, so a slow OpenCTI never leaves a pass that decided nothing (every row deferred).
@@ -3397,10 +3438,6 @@ async def _decide_again(
                 mark_gate_attempt(rows[prepared], at)
             rows = rows[:prepared]
     _lap("prefetch")
-    if aged:
-        rows = aged + rows
-        if phases is not None:
-            phases["rows_aged"] = phases.get("rows_aged", 0) + len(aged)
     # #4409: the rows prepared are decided even when the prefetch ran into the pass deadline (one
     # row's local work around its bounded reads can carry it past its own stop): the decision step
     # keeps at least DECIDE_FLOOR_SECONDS, so the reads already taken are never thrown away with
@@ -3437,7 +3474,7 @@ async def _decide_again(
             sums=sums,
         )
         if new_lane:
-            _keep_recheck_attempts(rows, attempts, aged_ids)
+            _keep_recheck_attempts(rows, attempts)
         if rotate:
             # #5988: no row decided: the rows the decision bound cut after a real try are charged and rotated too.
             if not _decided(counts):
@@ -3451,8 +3488,8 @@ async def _decide_again(
                 if id(row) not in held and row.state == "new":
                     if not new_lane:
                         mark_gate_attempt(row, at)
-                    elif id(row) not in aged_ids:
-                        # #6207: an aged row keeps its place (and its old clock), so the next pass takes it first.
+                    elif (row.decision or {}).get("waiting_for") != WAITING_FOR_OPENCTI:
+                        # #6237: a row left waiting for OpenCTI already carries its attempt and its retry time.
                         rotate_new(row, at)
     finally:
         _lap("decide")
@@ -3474,8 +3511,9 @@ async def _decide_again(
 
 
 def _decided(counts: dict[str, int]) -> int:
-    """#5988: the rows *counts* says were decided (every state but ``deferred`` and ``failed``)."""
-    return sum(n for state, n in counts.items() if state not in ("deferred", "failed"))
+    """#5988: the rows *counts* says were decided (every state but ``deferred`` and ``failed``; #6237: and ``new``,
+    a row whose read did not answer and that waits for OpenCTI)."""
+    return sum(n for state, n in counts.items() if state not in ("deferred", "failed", "new"))
 
 
 #: #5988: the seconds a row's decision must have run before a cut by the decision bound charges it an attempt
@@ -3718,9 +3756,8 @@ def mark_gate_attempt(row: Any, at: datetime) -> None:
     row.gate_attempted_at = at
 
 
-#: #6207: the rotations a ``new`` row takes on the new-signal recheck before it is decided on what it has.
-RECHECK_NEW_ATTEMPTS_MAX = 6
-#: #6207: past the grace, the most a ``new`` row waits from its record time before it is decided on what it has.
+#: #6207: past the grace, the record age from which a ``new`` row takes the first places of a backlog batch (oldest
+#: first). #6237: such a row is still decided with its reads, never on what the session holds.
 RECHECK_NEW_MAX_AGE = timedelta(hours=2)
 
 
@@ -3731,13 +3768,12 @@ def recheck_attempts(row: Any) -> int:
     return count if isinstance(count, int) and count > 0 else 0
 
 
-def recheck_aged(row: Any, at: datetime, grace: timedelta = UNDECIDED_GRACE) -> bool:
-    """#6207: whether *row* is past its age bound: :data:`RECHECK_NEW_ATTEMPTS_MAX` rotations, or recorded
-    :data:`RECHECK_NEW_MAX_AGE` past *grace* ago. Such a row is decided on what the session holds, never rotated."""
-    if recheck_attempts(row) >= RECHECK_NEW_ATTEMPTS_MAX:
-        return True
-    recorded = getattr(row, "created_at", None)
-    return isinstance(recorded, datetime) and at - recorded >= grace + RECHECK_NEW_MAX_AGE
+def retry_due(at: datetime) -> Any:
+    """#6237: the clause a ``new`` row waiting for OpenCTI passes once its capped backoff (``retry_at``) is over."""
+    from sqlalchemy import or_
+
+    retry_at = CtemSignal.decision["retry_at"].as_string()
+    return or_(retry_at.is_(None), retry_at <= at.isoformat())
 
 
 def rotate_new(row: Any, at: datetime) -> None:
@@ -3753,24 +3789,20 @@ def rotate_new(row: Any, at: datetime) -> None:
     mark_gate_attempt(row, at)
 
 
-def _keep_recheck_attempts(rows: list[Any], attempts: dict[int, int], aged: set[int]) -> None:
+def _keep_recheck_attempts(rows: list[Any], attempts: dict[int, int]) -> None:
     """#6207: the rows the new-signal recheck decided keep their rotations on their decision.
 
-    A row rotated before, decided ``incomplete`` or past its age bound carries ``recheck_attempts`` (this attempt
-    included); an aged row also carries ``recheck_aged``. An aged row takes no read: a read it needed and the
-    session misses leaves its decision ``incomplete`` (the gate's own rule, #2542), and the lookup retry
-    (:func:`recheck_lookup_failed`) takes it again on its own bounds.
+    A row rotated before carries ``recheck_attempts`` (this attempt included). #6237: a row whose read did not
+    answer stays ``new`` waiting for OpenCTI (:func:`waiting_for_opencti`) and is never decided without it.
     """
     for row in rows:
         record = row.decision if row.state != "new" else None
         if not isinstance(record, dict):
             continue
         before = attempts.get(id(row), 0)
-        if not (before or record.get("incomplete") or id(row) in aged):
+        if not before:
             continue
         record = dict(record)
-        if id(row) in aged:
-            record["recheck_aged"] = True
         record["recheck_attempts"] = before + 1
         row.decision = record
 
@@ -3796,6 +3828,7 @@ async def _aged_new_rows(db: AsyncSession, at: datetime, grace: timedelta, limit
                             CtemSignal.state == "new",
                             recheck_clock() < at - grace,
                             CtemSignal.created_at < at - grace - RECHECK_NEW_MAX_AGE,
+                            retry_due(at),
                         )
                         .order_by(CtemSignal.created_at)
                         .limit(limit)
@@ -3820,7 +3853,7 @@ async def count_new_backlog(
     at = now or datetime.now(UTC)
     bounded = (
         select(CtemSignal.id)
-        .where(CtemSignal.state == "new", recheck_clock() < at - grace)
+        .where(CtemSignal.state == "new", recheck_clock() < at - grace, retry_due(at))
         .limit(max(1, int(cap)) + 1)
         .subquery()
     )
@@ -3886,7 +3919,7 @@ async def recheck_new(
     # #6207: on a backlog the oldest rows by record time past the age bound take the first places of the batch: a
     # row rotated behind a backlog of thousands would otherwise reach its age bound and still wait for its turn.
     rows = await _aged_new_rows(db, at, grace, min(RECHECK_NEW_AGED_ROWS, size)) if new_backlog_high() else []
-    picked = select(CtemSignal).where(CtemSignal.state == "new", recheck_clock() < at - grace)
+    picked = select(CtemSignal).where(CtemSignal.state == "new", recheck_clock() < at - grace, retry_due(at))
     if rows:
         picked = picked.where(CtemSignal.id.notin_([row.id for row in rows]))
     if size > len(rows):

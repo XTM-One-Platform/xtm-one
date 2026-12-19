@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055, #5144, #5458, #5572, #5672, #5690, #6008, #6033, #6136, #6237) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -55,6 +55,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_device_case_fold_repair import run_upgrade_repair as device_case_fold
     from app.services.ctem_drift_validation_reopen import run_upgrade_repair as drift_validation_reopen
     from app.services.ctem_gate_answer import run_upgrade_repair as gate_answer
+    from app.services.ctem_lookup_wait_repair import run_upgrade_repair as lookup_wait
     from app.services.ctem_openaev_copy_repair import run_upgrade_repair as openaev_copy
     from app.services.ctem_openaev_finding_class_repair import run_upgrade_repair as finding_class
     from app.services.ctem_openaev_link_repair import run_upgrade_repair as openaev_link
@@ -99,6 +100,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("inventory-opencrq-detail-repair", opencrq_detail),
         # #6136: the Aikido signals parked on a bare repository name, decided again with its owner/name.
         ("ctem-aikido-bare-name-repair", aikido_bare_name),
+        # #6237: the signals given up on ("retries stopped") or parked Unmatched without their OpenCTI read, back to New.
+        ("ctem-lookup-wait-repair", lookup_wait),
         # #4994: the side findings marked in the notes of recently closed cases, recorded as signals.
         ("ctem-side-finding-backfill", side_finding_backfill),
         # #6008: the open threat cases opened on a reach with no verified version close as not relevant.
