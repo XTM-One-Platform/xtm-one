@@ -268,7 +268,11 @@ async def test_an_answered_accept_gives_the_person_their_words_and_a_review_date
     [
         ("no decision_item_id given", lambda c: (None, None, "")),
         ("not answered by a person", lambda c: (*_decision(c, by=None), None)),
-        ("not answered with an accept", lambda c: (*_decision(c, said={"text": "We do not accept the risk"}), None)),
+        # #6279: free text is the agent's to read; an option that is not an accept still refuses.
+        (
+            "not answered with an accept",
+            lambda c: (*_decision(c, said={"option": "approve", "label": "Approve"}), None),
+        ),
         ("on a person's behalf", lambda c: (*_decision(c, said={"text": WORDS, "actor": "agent:x"}), None)),
     ],
 )
@@ -358,8 +362,9 @@ async def test_the_repair_leaves_a_mobilize_approve_alone(writes: list[dict[str,
 
 
 def test_the_repair_version_is_bumped_for_6001() -> None:
-    assert answer.UPGRADE_REPAIR_VERSION == "6001"
-    assert answer.UPGRADE_MARKER_KEY == "ctem:gate-answer-repair:6001"
+    # #6279 bumped it again; the 6001 pass runs on every later version too.
+    assert int(answer.UPGRADE_REPAIR_VERSION) >= 6001
+    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
 
 
 def test_the_gate_answered_run_files_no_second_accept_card() -> None:

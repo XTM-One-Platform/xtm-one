@@ -4033,11 +4033,21 @@ CTEM_GATE_LEARNING_SENTENCE = (
     "nothing beyond the case."
 )
 
+#: How the Gate answered listener reads a person's free-text answer (#6279): by meaning, never by keyword; the
+#: platform checks only that the answer is that person's, so the decision read is applied, never asked again.
+CTEM_ANSWER_BY_MEANING = (
+    "Read a person's own words by meaning, whatever the spelling, the phrasing or the language ('we acept the "
+    "risk', 'keep it as is, it is just a library' and 'nous acceptons le risque' are accepts), and apply the "
+    "decision you read (accept, close, re-scope, run on another scope) with decision_item_id the answered item: "
+    "the platform checks only that a person of this case answered it. Only when you are genuinely unsure what "
+    "they decided, ask ONE short clarifying question on the same card; never ask again a decision already given."
+)
+
 #: What the Gate answered listener does when update_ctem_case refuses an accept it read in the person's answer
 #: (#6169): it asks that person once on the dedicated accept card, never closes the case on that answer.
 CTEM_ACCEPT_REFUSED_FALLBACK = (
-    "When update_ctem_case refuses that accepted_risk (the item is not a CTEM gate decision, or the answer was "
-    "not read as an accept), file the accept card instead: correlation_key `ctem:accept-risk:CASE_ID`, "
+    "When update_ctem_case refuses that accepted_risk (the item is not a CTEM gate decision of this case, or not "
+    "answered by a person), file the accept card instead: correlation_key `ctem:accept-risk:CASE_ID`, "
     "needs_human true for the same person, the accept option recommended, the reason prefilled with the "
     "person's own words in quotes and a review date prefilled; never close the case on that answer (no "
     "resolved or not_relevant) and never tell the person to set Accepted risk by hand."
@@ -4138,9 +4148,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "picks no option and decides nothing (a question, a remark): answer it on the case with "
             "update_ctem_case and in the item's result for the person, complete the answered item, "
             "then file the same decision again under the same key, its context carrying the answer; "
-            "never read it as approved or rejected. A person's accept of the risk on a gate of the catalog or "
-            "on an evidence request of the case (an accept option, or words that accept the risk) is recorded by "
-            "the platform as that person: when the case "
+            "never read it as approved or rejected. " + CTEM_ANSWER_BY_MEANING + " A person's accept of the risk on a "
+            "gate of the catalog or on an evidence request of the case (an accept option, or words you read as an "
+            "accept) is recorded by the platform as that person: when the case "
             "is already accepted_risk, never file a card asking whether Accepted risk was set; when it is not, "
             "apply it with update_ctem_case state accepted_risk and decision_item_id (the answered item), never "
             "on your own initiative and never by asking the same person again. " + CTEM_ACCEPT_REFUSED_FALLBACK + " "
