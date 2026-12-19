@@ -182,6 +182,7 @@ async def test_concurrent_cold_view_builds_share_one_index_read(monkeypatch: pyt
 async def test_a_cancelled_caller_leaves_the_shared_read_running(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(source, "_reach_memo", {})
     monkeypatch.setattr(source, "_REACH_READS", {})
+    monkeypatch.setattr(source, "_REACH_WAITERS", {})
     gate = asyncio.Event()
 
     async def read(_organization_id: Any) -> tuple[Any, dict[str, str]]:
@@ -196,3 +197,30 @@ async def test_a_cancelled_caller_leaves_the_shared_read_running(monkeypatch: py
     gate.set()
     assert (await second)[1] == {"billing": "Billing"}
     assert str(ORG) in source._reach_memo
+    assert not source._REACH_WAITERS
+
+
+async def test_the_last_cancelled_caller_cancels_the_shared_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A view build that failed cancels its index read (#4152): no database read is left behind."""
+    monkeypatch.setattr(source, "_reach_memo", {})
+    monkeypatch.setattr(source, "_REACH_READS", {})
+    monkeypatch.setattr(source, "_REACH_WAITERS", {})
+    events: list[str] = []
+
+    async def read(_organization_id: Any) -> tuple[Any, dict[str, str]]:
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            events.append("read cancelled")
+            raise
+        return SimpleNamespace(loaded=True, reachers=[]), {}
+
+    monkeypatch.setattr(source, "_read_primary_asset_reach_apart", read)
+    only = asyncio.create_task(source._primary_asset_reach_apart(ORG))
+    await asyncio.sleep(0)
+    only.cancel()
+    await asyncio.gather(only, return_exceptions=True)
+    assert events == ["read cancelled"]
+    assert not source._REACH_READS
+    assert not source._REACH_WAITERS
+    assert str(ORG) not in source._reach_memo

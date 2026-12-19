@@ -2639,12 +2639,16 @@ def _refresh_reach_later(organization_id: uuid.UUID) -> asyncio.Task[None]:
 #: #6247: the read of each organization's index on the request path, shared by the view builds that
 #: find it cold at the same time: one database read per organization and worker, never one per request.
 _REACH_READS: dict[str, asyncio.Task[tuple[Any, dict[str, str]]]] = {}
+#: The callers waiting on each shared read of :data:`_REACH_READS`: the last one cancelled cancels the
+#: read too (#4152), so a view build that failed never leaves a database read behind it.
+_REACH_WAITERS: dict[str, int] = {}
 
 
 async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
     """:func:`_read_primary_asset_reach_apart`, reused for :data:`_REACH_MEMO_SECONDS`, then served up
     to :data:`_REACH_STALE_SECONDS` more while read again in the background (#4152). A cold index is read
-    once for every concurrent caller (#6247); a caller cancelled while waiting leaves the read running."""
+    once for every concurrent caller (#6247); a caller cancelled while others wait leaves the read running
+    for them, and the last caller cancelled cancels it (#4152)."""
     key = str(organization_id)
     now = time.monotonic()
     held = _reach_memo.get(key)
@@ -2665,7 +2669,20 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
         running = asyncio.create_task(read(), name="ctem-primary-asset-reach-read")
         _REACH_READS[key] = running
         running.add_done_callback(lambda _t: _REACH_READS.pop(key, None))
-    return await asyncio.shield(running)
+    _REACH_WAITERS[key] = _REACH_WAITERS.get(key, 0) + 1
+    try:
+        return await asyncio.shield(running)
+    except asyncio.CancelledError:
+        if _REACH_WAITERS.get(key, 0) <= 1 and not running.done():
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+        raise
+    finally:
+        left = _REACH_WAITERS.get(key, 0) - 1
+        if left > 0:
+            _REACH_WAITERS[key] = left
+        else:
+            _REACH_WAITERS.pop(key, None)
 
 
 #: Seconds between two background reads of the held primary asset index by :func:`keep_primary_asset_reach_warm`
