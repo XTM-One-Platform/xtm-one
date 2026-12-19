@@ -298,6 +298,26 @@ DRAIN_LOOP_IDLE_SECONDS = 10.0
 DRAIN_LOOP_BUSY_SECONDS = 1.0
 #: #4671 slice 4b: whether this process runs the signal inbox on its own loop; the cycle's pass then stands aside.
 _drain_loop_running = False
+#: #6288 slice 2: whether this process leaves the signal inbox to sibling processes that drain it on their own loop.
+_inbox_elsewhere = False
+#: #6288 slice 2: whether this process's drains keep the ``signal_inbox`` pass-run record. Exactly one inbox process
+#: keeps it: ``ctem_pass_runs.track`` holds one record, one alive key and one history per pass name, so two drains
+#: tracked side by side would mark each other ``interrupted`` and overwrite each other's counts.
+_tracks_signal_inbox = True
+
+
+def drain_signal_inbox_untracked() -> None:
+    """#6288 slice 2: this process drains the signal inbox beside a sibling that keeps its pass-run record
+    (``background_process.plan``): its drains run untracked, their counts still on the inbox metrics."""
+    global _tracks_signal_inbox
+    _tracks_signal_inbox = False
+
+
+def leave_signal_inbox_to_its_own_process() -> None:
+    """#6288 slice 2: this process runs the passes while sibling processes drain the signal inbox on their own
+    loop (``background_process``): the cycle's ``signal inbox`` pass stands aside here for the life of the process."""
+    global _inbox_elsewhere
+    _inbox_elsewhere = True
 
 
 async def _signal_inbox(deadline: float) -> None:
@@ -306,7 +326,7 @@ async def _signal_inbox(deadline: float) -> None:
     #4671 slice 4b: skipped while this process runs the inbox on its own loop (:func:`run_signal_inbox_loop`,
     the worker); a web process that runs the passes without a worker still drains it here.
     """
-    if _drain_loop_running:
+    if _drain_loop_running or _inbox_elsewhere:
         return
     await _drain_inbox(deadline)
 
@@ -316,9 +336,12 @@ async def _drain_inbox(deadline: float) -> dict[str, int]:
     from app.services import ctem_signal_inbox
 
     # #4172: its last run (counts recorded, retried, dropped, coalesced, deferred) is read by get_ctem_pass_outcomes.
-    drained = await ctem_pass_runs.track(
-        "signal_inbox", ctem_pass_runs.signal_inbox_settings(), ctem_signal_inbox.drain_within(deadline=deadline)
-    )
+    # #6288 slice 2: kept by one inbox process only (:func:`drain_signal_inbox_untracked`).
+    work = ctem_signal_inbox.drain_within(deadline=deadline)
+    if _tracks_signal_inbox:
+        drained = await ctem_pass_runs.track("signal_inbox", ctem_pass_runs.signal_inbox_settings(), work)
+    else:
+        drained = await work
     if any(drained.values()):
         logger.info("CTEM signal inbox drained: %s", drained)
     # #4281: the pass's counts on the settled counter, the oldest-age gauge (0 once drained), and one
