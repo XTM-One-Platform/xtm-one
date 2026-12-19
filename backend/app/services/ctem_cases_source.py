@@ -3074,34 +3074,20 @@ async def _signal_members(
     a signal the viewer may not read stays absent, as a source issue they cannot
     see does.
     """
-    from sqlalchemy import String, cast, select
-
-    from app.models.ctem_case import CtemCaseIssue
-    from app.models.ctem_signal import CtemSignal
     from app.models.user import User
 
     try:
         viewer = await db.get(User, uuid.UUID(str(user_id)))
     except (ValueError, TypeError):
         viewer = None
-    statement = (
-        select(CtemSignal)
-        .join(
-            CtemCaseIssue,
-            (CtemCaseIssue.source == "signal") & (CtemCaseIssue.external_id == cast(CtemSignal.id, String)),
-        )
-        .where(CtemSignal.organization_id == organization_id)
-    )
     from app.services import ctem_access
 
     whole = bool(getattr(viewer, "is_admin", False)) or (
         viewer is not None and await ctem_access.group_right(db, user_id) is not None
     )
-    if not whole:
-        statement = statement.where(CtemSignal.recorded_by == str(user_id))
-    if ids is not None:  # one case's signals (#1986)
-        statement = statement.where(cast(CtemSignal.id, String).in_(ids))
-    rows = (await db.execute(statement)).scalars().all()
+    rows = await _case_signal_rows(
+        db, organization_id=organization_id, recorded_by=None if whole else str(user_id), ids=ids
+    )
     from app.services.ctem_primary_assets import (
         decision_assets,
         decision_primary_assets,
@@ -3167,6 +3153,74 @@ async def _signal_members(
         for s in rows
     ]
     return await _enrich_signals(db, user_id, issues, cves) if cves else issues
+
+
+#: #6283: signal ids per statement of the case signal read: each statement probes the ``ctem_signals``
+#: primary key for at most this many ids, so it stays far under the statement timeout whatever the table size.
+SIGNAL_MEMBER_BATCH = 2000
+
+#: #6283: the ``CtemSignal`` columns :func:`_signal_members` reads, never the whole row (``observed_at``,
+#: ``dedupe_key``, ``recorded_by_*`` and the timestamps are not read by the member builder).
+_SIGNAL_MEMBER_COLUMNS = (
+    "id",
+    "trigger_path",
+    "subject_kind",
+    "subject_ref",
+    "subject_label",
+    "first_seen_at",
+    "evidence",
+    "decision",
+)
+
+
+async def _case_signal_rows(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, ids: list[str] | None
+) -> list[Any]:
+    """The ``ctem_signals`` rows a case holds as ``signal`` members, in bounded statements (#6283).
+
+    First the member ids, read from ``ctem_case_issues`` (the case count, never the signal table), on
+    ``ix_ctem_case_issues_source_external``, with *ids* only those signals. Then the signals by primary
+    key, ``id = ANY(:uuid[])`` over sorted batches of :data:`SIGNAL_MEMBER_BATCH`: the join no longer
+    casts ``ctem_signals.id`` to text, which kept the planner from probing the primary key and made
+    one statement scan and hash every signal of the organization (statement timeout on ctem.one, about
+    270,000 signals). A member id that is not a UUID names no signal and is skipped. Only the columns
+    the member builder reads are selected. *recorded_by* keeps the signals recorded for that user.
+    """
+    from sqlalchemy import any_, bindparam, select
+    from sqlalchemy.dialects.postgresql import ARRAY, UUID
+
+    from app.models.ctem_case import CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+
+    if ids is not None and not ids:
+        return []
+    # The organization is the signal's own (``ctem_signals.organization_id``), checked in the batch read.
+    members = select(CtemCaseIssue.external_id).where(CtemCaseIssue.source == "signal").distinct()
+    if ids is not None:  # one case's signals (#1986)
+        wanted_ids = sorted({str(i) for i in ids})
+        members = members.where(
+            CtemCaseIssue.external_id
+            == any_(bindparam("member_ids", wanted_ids, type_=ARRAY(CtemCaseIssue.external_id.type)))
+        )
+    wanted: set[uuid.UUID] = set()
+    for external_id in (await db.execute(members)).scalars():
+        try:
+            wanted.add(uuid.UUID(str(external_id)))
+        except (ValueError, TypeError):
+            continue
+    ordered = sorted(wanted)
+    columns = [getattr(CtemSignal, name) for name in _SIGNAL_MEMBER_COLUMNS]
+    rows: list[Any] = []
+    for start in range(0, len(ordered), SIGNAL_MEMBER_BATCH):
+        batch = ordered[start : start + SIGNAL_MEMBER_BATCH]
+        statement = select(*columns).where(
+            CtemSignal.id == any_(bindparam("signal_ids", batch, type_=ARRAY(UUID(as_uuid=True)))),
+            CtemSignal.organization_id == organization_id,
+        )
+        if recorded_by is not None:
+            statement = statement.where(CtemSignal.recorded_by == recorded_by)
+        rows.extend((await db.execute(statement)).all())
+    return rows
 
 
 #: #4362: the advisory severity words a signal's evidence may carry, as the case reads them.
