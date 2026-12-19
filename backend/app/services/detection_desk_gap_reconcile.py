@@ -79,6 +79,15 @@ item (``payload.answer.option``): ``accept_unmet`` moves the gap to :data:`ACCEP
 archive, with the person and the date), ``declined`` to ``abandoned_gaps``; only a fix keeps
 ``remediated_at`` and its re-test. An ended named item gives way to an ended item of its key filed
 after it. Entries already in that state are repaired by the next pass, which is idempotent.
+
+#6130 reopen: on a live tenant every pass still logged ``accepted 0``. The entries named the case decision
+the cards were folded into, and the cards #5611 re-filed from it are filed in the folded card's scope (the
+person's workspace, owned by the person's agent), outside the desk row's scope, so the newest item of the
+key was never the re-filed card; a ``no_response`` change with a prevention control comes back as the
+production change of that control (#6052), under another key. Now the item re-filed from the named item
+(``refiled_from_decision``) settles each gap it decides, whatever its scope, by its own gap key or a
+``changes[].gap_item_key`` (:func:`refile_links`); a production change joined to an open decision settles
+the gaps its ``changes`` name when it was filed after the entry's item.
 """
 
 from __future__ import annotations
@@ -324,6 +333,8 @@ def reconcile_open_gaps(
     key_items: dict[str, str] | None = None,
     item_answers: dict[str, dict[str, Any]] | None = None,
     item_created: dict[str, datetime] | None = None,
+    refiled: dict[str, dict[str, str]] | None = None,
+    change_items: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int]]:
     """The state with ``open_gaps`` keyed, folded and cleared of dead remediations; the counts. Pure.
 
@@ -344,6 +355,12 @@ def reconcile_open_gaps(
     :data:`ACCEPT_OPTION` is no fix: its gap leaves for :data:`ACCEPTED_GAPS` (counted ``accepted``),
     one answered :data:`DECLINE_OPTION` for ``abandoned_gaps``, each with the person and the date and
     no :data:`REMEDIATED_AT`; only another done item keeps the gap for its re-test.
+
+    #6130 reopen: *refiled* maps an ended item to the items re-filed from it (``refiled_from_decision``),
+    by gap key (:func:`refile_links`). That item wins over the newest item of the key whatever its scope
+    or its own key (a ``ctem:production-change:control:`` decision names the gap in ``changes``); a
+    cancelled one ends the gap like a cancelled named item. *change_items* maps a gap key to the newest
+    production-change decision whose ``changes`` name it, taken when filed after the named item.
     """
     moment = now or datetime.now(UTC)
     when = moment.isoformat()
@@ -373,17 +390,24 @@ def reconcile_open_gaps(
         status = item_status.get(item, "") or item_status.get(key, "")
         if status in ended:
             # A gap re-filed after its item ended is live again, under the newer item of its key.
-            newer = (key_items or {}).get(key, "").lower()
+            linked = ((refiled or {}).get(item) or {}).get(key, "").lower()
+            if not linked:
+                change = (change_items or {}).get(key, "").lower()
+                linked = change if change and _created_after(change, item, item_created) else ""
+            newer = linked or (key_items or {}).get(key, "").lower()
             newer_status = item_status.get(newer, "") if newer and newer != item else ""
             if newer_status and newer_status not in ended:
                 item, status = newer, newer_status
                 # #5119: a new remediation, so the old remediation's re-test no longer applies.
                 entry = {k: v for k, v in entry.items() if k != RETEST_ID}
-            elif newer_status in DONE_ITEM_STATUSES and _created_after(newer, item, item_created):
+            elif newer_status in DONE_ITEM_STATUSES and (newer == linked or _created_after(newer, item, item_created)):
                 # #6130: a re-filed card already answered is the gap's item; its done stamp starts again,
                 # and a re-test the desk recorded on the entry since then is the newer item's own.
                 item, status = newer, newer_status
                 entry = {k: v for k, v in entry.items() if k != REMEDIATED_AT}
+            elif newer_status in DEAD_ITEM_STATUSES and newer == linked:
+                # #6130 reopen: the re-filed card was cancelled: the gap ends with it.
+                item, status = newer, newer_status
         entry = with_item_id(entry, item)
         settled = _settled(entry, (item_answers or {}).get(item), status, when)
         if settled is not None:
@@ -699,6 +723,59 @@ def item_facts(items: list[Any]) -> tuple[dict[str, dict[str, Any]], dict[str, d
     return answers, created
 
 
+#: #6130 reopen: what a re-filed card names (#5611) and where a production-change decision lists its gaps.
+REFILED_FROM_FIELD = "refiled_from_decision"
+PRODUCTION_CHANGE_PREFIX = "ctem:production-change:"
+
+
+def _linked_keys(item: Any) -> list[str]:
+    """The gap keys *item* decides: its own gap key, and each ``changes[].gap_item_key`` (#6130 reopen). Pure."""
+    keys: list[str] = []
+    own = str(getattr(item, "correlation_key", "") or "")
+    if own.startswith(GAP_PREFIX):
+        keys.append(_canonical(own))
+    payload = getattr(item, "payload", None)
+    changes = payload.get("changes") if isinstance(payload, dict) else None
+    for change in changes if isinstance(changes, list) else []:
+        named = change.get("gap_item_key") if isinstance(change, dict) else None
+        if isinstance(named, str) and named.startswith(GAP_PREFIX):
+            keys.append(_canonical(named.strip()))
+    return list(dict.fromkeys(keys))
+
+
+def refile_links(items: list[Any]) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    """Which item settles a gap whose named item ended (#6130 reopen). Pure; *items* oldest first.
+
+    The first map: the decision a card was folded into, then gap key, then the newest item re-filed from
+    that decision (``payload.refiled_from_decision``, #5611) deciding that key, whether a gap card or the
+    production change of its control (#6052). The second: a gap key to the newest production-change
+    decision whose ``changes`` name it (a re-filed change joined to an open decision carries no source).
+    """
+    refiled: dict[str, dict[str, str]] = {}
+    change_items: dict[str, str] = {}
+    for i in items:
+        item_id = str(i.id).lower()
+        payload = getattr(i, "payload", None)
+        source = payload.get(REFILED_FROM_FIELD) if isinstance(payload, dict) else None
+        keys = _linked_keys(i)
+        if isinstance(source, str) and _UUID.match(source.strip()):
+            by_key = refiled.setdefault(source.strip().lower(), {})
+            for key in keys:
+                by_key[key] = item_id
+        if str(getattr(i, "correlation_key", "") or "").startswith(PRODUCTION_CHANGE_PREFIX):
+            for key in keys:
+                change_items[key] = item_id
+    return refiled, change_items
+
+
+def _created_order(item: Any) -> datetime:
+    """The sort key of an item by creation time, the unknown first (#6130 reopen). Pure."""
+    at = getattr(item, "created_at", None)
+    if not isinstance(at, datetime):
+        return datetime.min.replace(tzinfo=UTC)
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
 async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dict[str, Any]:
     """Normalise and reconcile every desk state row's ``open_gaps``; dry run by default.
 
@@ -755,6 +832,20 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
     if missing:
         for i in (await db.execute(select(*columns).where(WorkItem.id.in_(missing)))).all():
             by_id[str(i.id).lower()] = i
+    # #6130 reopen: the production-change decisions too, whatever their scope: with the gap cards (every
+    # scope) they give the item re-filed from a decision, which settles the gaps folded into it.
+    changes = list(
+        (
+            await db.execute(
+                select(*columns)
+                .where(WorkItem.correlation_key.like(f"{PRODUCTION_CHANGE_PREFIX}%"))
+                .order_by(WorkItem.created_at)
+            )
+        ).all()
+    )
+    for i in changes:
+        by_id.setdefault(str(i.id).lower(), i)
+    refiled, change_items = refile_links(sorted(items + changes, key=_created_order))
     now = datetime.now(UTC)
     answers, created = item_facts(list(by_id.values()))
     for row in rows:
@@ -768,6 +859,8 @@ async def reconcile_state_rows(db: AsyncSession, *, dry_run: bool = True) -> dic
             key_items=key_items,
             item_answers=answers,
             item_created=created,
+            refiled=refiled,
+            change_items=change_items,
         )
         value, moved = split_archive(value)
         if value == row.value:
