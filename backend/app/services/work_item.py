@@ -6209,6 +6209,12 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
+        from app.services import ctem_validation_scope_card as scope_card
+
+        # #6272: the scope a platform-added validation option runs is recorded with the answer.
+        chosen_scope = scope_card.answer_scope(chosen) if chosen is not None else None
+        if chosen_scope is not None:
+            answer.update(chosen_scope)
         if in_conversation:
             answer["via"] = "chat"
             for conversation_field in ("conversation_id", "conversation_link", "agent"):
@@ -6234,6 +6240,23 @@ async def answer_work_item(
         from app.services.decision_ask import keeps_waiting
 
         grouped = ctem_decision_groups.is_group_key(item.correlation_key)
+        if not grouped and scope_card.rescope_close(item, key, label, words):
+            # #6272: a close whose words ask for another scope is recorded, never applied: the case stays open,
+            # its threat package is kept, and the item keeps waiting until the person re-scopes or confirms.
+            payload = dict(item.payload or {})
+            payload["answer"] = {**answer, NOT_APPLIED_KEY: scope_card.NOT_APPLIED_RESCOPE}
+            item.payload = payload
+            said = f"[{key}] {label}: {words}" if key else words
+            who = f" by {answered_by}" if answered_by else ""
+            note = stamped_note(f"ANSWERED{who}: {said} ({scope_card.RESCOPE_NOTE})", now)
+            item.description = f"{note}\n\n{item.description}" if item.description else note
+            item.last_activity_at = now
+            if by_recipient:
+                await _audit_recipient_write(
+                    db, uid, item, action="answer", summary=f"Answered work item {item.title}: {said} (not applied)"
+                )
+            await db.commit()
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
         joined = None if grouped else stale_evidence_answer(item, key, label, words)
         if joined is not None:
             # A close asked before a signal joined the case (#5169): recorded, never applied; the item keeps
@@ -8951,6 +8974,10 @@ async def _complete_case_ask(
     # #6043: two deployed detection changes on one technique are a duplicate to remove, not coverage to test.
     # #6101: a scoped gate (step re-test, build only) decides on named steps and gets no case-wide lead.
     ask = await ctem_validation_scenario.with_overlap_lead(db, correlation_key, ask, payload=payload)
+    from app.services import ctem_validation_scope_card
+
+    # #6272: a bounded case offers its validation sample and a re-scope, and names what it leaves out.
+    ask = await ctem_validation_scope_card.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     ask = ctem_gate_options.confirm_cleanups(ask)
     from app.services.decision_ask import is_attestation

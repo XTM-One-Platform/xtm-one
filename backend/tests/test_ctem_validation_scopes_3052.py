@@ -2,7 +2,8 @@
 """The validation scopes a case offers, read without a gate (#3052).
 
 Pinned without a database and without a seeded case:
-- a bounded case (1 to 50 assets) offers its own assets alone, recommended;
+- a bounded case (1 to 50 assets) offers its own assets, the matching sample groups (#6272)
+  and custom, one recommended with its reason;
 - a broad case offers the default (counted at the gate), the sample groups with
   their inventory counts, and custom, in that order; the sample is the one
   recommendation when a configured group is in the inventory, else the default (#5355);
@@ -48,13 +49,19 @@ class _Savepoint:
         return False
 
 
-def test_a_bounded_case_offers_its_own_assets_alone() -> None:
+def test_a_bounded_case_without_a_held_sample_offers_its_own_assets() -> None:
+    """#6272: no sample group the inventory holds: the case's assets, recommended, and each group left out says why."""
     out = scopes.candidate_scopes([{"name": "web-01"}, {"name": "web-02"}], _SAMPLES, {})
-    assert out == {
-        "bounded": True,
-        "case_asset_count": 2,
-        "scopes": [{"kind": "case_assets", "asset_count": 2, "recommended": True}],
-    }
+    assert out["bounded"] is True and out["case_asset_count"] == 2
+    assert out["scopes"] == [
+        {"kind": "case_assets", "asset_count": 2, "recommended": True},
+        {"kind": "custom", "recommended": False, "asset_count": None},
+    ]
+    assert out["recommended_because"] == "no configured validation sample group can run this case"
+    assert [(g["name"], g["reason"]) for g in out["left_out"]] == [
+        ("Windows sample", "not in the inventory"),
+        ("Linux sample", "not in the inventory"),
+    ]
 
 
 def test_a_broad_case_offers_default_then_sample_then_custom_with_counts() -> None:

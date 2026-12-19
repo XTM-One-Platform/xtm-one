@@ -7,7 +7,8 @@ Pinned without a database:
 - the setting is read by category, never dumped into the always-on block;
 - ``record_validation`` keeps the scope, the asset count and the label on the
   validation entry; an unknown scope or a negative count is refused;
-- the tool's ``scope`` object maps to those keywords.
+- the tool's ``scope`` object maps to those keywords;
+- the sample run a bounded case's card offers (#6272) answers the same keywords.
 """
 
 from __future__ import annotations
@@ -164,3 +165,32 @@ def test_the_tool_scope_object_maps_to_the_record_keywords() -> None:
         "asset_count": 84,
         "scope_label": "All Windows x86_64",
     }
+
+
+async def test_the_sample_run_answered_on_a_bounded_case_records_scope_sample() -> None:
+    """#6272: the scope stamped on the answer of the card's sample run is what the validation entry keeps."""
+    from app.services.ctem_validation_scope_card import answer_scope
+
+    stamped = answer_scope({"key": "SAMPLE", "label": "Run on the sample (Windows sample, 1 device)"})
+    assert stamped is not None
+    assert _validation_scope(
+        {"kind": stamped["scope"], "assets": stamped["asset_count"], "label": stamped["scope_label"]}
+    ) == {
+        "scope": "sample",
+        "asset_count": 1,
+        "scope_label": "Windows sample",
+    }
+    case = _case()
+    await loop.record_validation(
+        _Db(),
+        case,
+        provider="openaev",
+        kind="validation",
+        ref="sim-4",
+        result="pending",
+        **_validation_scope(
+            {"kind": stamped["scope"], "assets": stamped["asset_count"], "label": stamped["scope_label"]}
+        ),
+    )
+    assert case.validations[-1]["scope"] == "sample"
+    assert case.validations[-1]["scope_label"] == "Windows sample"
