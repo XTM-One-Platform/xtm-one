@@ -699,7 +699,23 @@ _CASE_REASON_RULE = (
     "assessing, and write its state as of that read. Its own records (a run, "
     "an alert found by run, a decision) win over the brief and over a search "
     "by date: a fact the case records is never a discrepancy. A case you "
-    "could not read goes to caveats with the error."
+    "could not read goes to caveats with the error. The id is for the tool "
+    "call only: what you write names the case by its title."
+)
+
+#: The briefing's names rule, carried by every stage analyst (#6287): an id
+#: written in the prose is scrubbed on read, so a list of cases by id reached
+#: the page as empty bullets.
+_STAGE_NAMES_RULE = (
+    "NAMES, NEVER INTERNAL IDS: every text field (headline, assessment, key "
+    "metric label and value, recommended_action, caveats) names things the way "
+    "a person does: the case title, the decision's question, the scenario, "
+    "simulation or report name, the host. Never write a UUID, a short hash or "
+    "any hexadecimal id, alone or after a noun ('case 96ba1fe7'), and never a "
+    "list of ids: list the case titles, and the count you write equals the "
+    "titles listed. With no name, describe the object in words. Public "
+    "identifiers stay: CVE ids, advisory references, ATT&CK technique ids, "
+    "ticket keys, hostnames, IP addresses, ports, versions."
 )
 
 
@@ -745,6 +761,8 @@ def _stage_persona(d: dict) -> str:
         + (_PRIORITIZATION_RULE if d["key"] == "prioritization" else "")
         + (f"{_CASE_RULE_NUMBER.get(d['key'], 7)}. {_CASE_REASON_RULE}\n" if _reads_the_case(d) else "")
         + "\n"
+        + _STAGE_NAMES_RULE
+        + "\n\n"
         "Lead with what the organization HAS: the headline and the start of the "
         "assessment must surface the strongest finding from the CONNECTED "
         "product's data. A product that is not connected is a coverage gap, not "
@@ -787,7 +805,8 @@ def _stage_prompt(d: dict) -> str:
         "`coverage` to which products returned data; load a product's tool "
         "group before calling it not connected, and put a held product you "
         "could not read in coverage.unread with the error. Every count written in "
-        "the headline or the assessment equals the number of items listed."
+        "the headline or the assessment equals the number of items listed. "
+        + _STAGE_NAMES_RULE
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
         + (_PRIORITIZATION_PROMPT if d["key"] == "prioritization" else "")
