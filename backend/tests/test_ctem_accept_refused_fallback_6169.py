@@ -126,8 +126,8 @@ async def test_an_evidence_request_of_another_case_is_refused() -> None:
 @pytest.mark.parametrize(
     ("text", "by", "why"),
     [
-        ("Please collect the version from the EDR.", PERSON, "not answered with an accept"),
-        ("We do not accept the risk", PERSON, "not answered with an accept"),
+        # #6279: the words are the agent's to read; the guard refuses on provenance only.
+        ("", PERSON, "no option and no words"),
         (WORDS, None, "not answered by a person"),
     ],
 )
@@ -142,14 +142,14 @@ async def test_an_evidence_answer_that_is_no_persons_accept_is_refused(text: str
 
 
 @pytest.mark.asyncio
-async def test_a_misspelled_accept_on_a_remediation_decision_is_still_refused() -> None:
-    """The matcher reads no accept in "we acept the risk": the guard refuses, the prompt re-files (below)."""
+async def test_a_misspelled_accept_on_a_remediation_decision_is_applied_since_6279() -> None:
+    """#6279: the agent read "we acept the risk" as an accept; the guard checks provenance, not the spelling."""
     case = _case()
     item, decision = _decision(f"ctem:remediation:{case.id}", text="we acept the risk")
-    with pytest.raises(rules.CaseRuleError, match="not answered with an accept"):
-        await answer.answered_acceptance(
-            cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
-        )
+    person, reason, _until, found = await answer.answered_acceptance(
+        cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
+    )
+    assert str(person) == PERSON and reason == "we acept the risk" and found is item
 
 
 # 3. The Gate answered prompt's fallback -----------------------------------------------------------------------

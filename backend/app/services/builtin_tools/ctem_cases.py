@@ -1842,6 +1842,21 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     accept_actor = str(person)
                     accept_owner = None if (case.owner_user_id or getattr(case, "owner_group_id", None)) else person
                     evidence = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=person, item=decided.id)
+                # #6279: a close (dismissed, or without its re-test) a person decided in their own words is applied
+                # from that answered decision, checked for provenance only; the agent read the words by meaning.
+                decided_in_words_by: str | None = None
+                if (
+                    not accepting
+                    and str(decision_item_id or "").strip()
+                    and str(state or "").strip() in ("resolved", "mitigated_watching")
+                ):
+                    from app.services.ctem_gate_answer import NO_ANSWERED_CLOSE, person_answered_decision
+
+                    closer, _item, _decision, _gate, close_option, _label, _words = await person_answered_decision(
+                        db, case, decision_item_id, template=NO_ANSWERED_CLOSE
+                    )
+                    if not close_option.strip():
+                        decided_in_words_by = str(closer)
                 if findings:
                     # #4994: recorded as signals at once, before a close this call asks for reads them.
                     outcomes: list[Any] = []
@@ -1886,6 +1901,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note=note or None,
                     relevance=relevance,
                     exposure_read=exposure_read,
+                    decided_in_words_by=decided_in_words_by,
                     events=owner_events,
                     recorded_for=str(scope) if scope else None,
                     acceptance_answered=accepting,
