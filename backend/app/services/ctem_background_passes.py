@@ -247,7 +247,8 @@ def _settle_new_signal_regime(progress: Any) -> None:
     if counted is None:
         return
     ran, ran_why = store.new_backlog_regime()
-    decided = sum(count for state, count in progress.committed.items() if state != "deferred")
+    # #6237: a row left ``new`` (its read did not answer) or ``failed`` is not decided; it is still left.
+    decided = sum(count for state, count in progress.committed.items() if state not in ("deferred", "failed", "new"))
     regime, why = store.settle_backlog_regime(counted, decided)
     logger.info(
         "CTEM new-signal recheck ran on the %s settings (%s): %d rows past the grace, %d decided; next pass: %s (%s)",

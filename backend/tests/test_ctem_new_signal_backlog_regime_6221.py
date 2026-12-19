@@ -123,3 +123,12 @@ def test_a_pass_that_counted_nothing_leaves_the_regime(caplog: pytest.LogCapture
     store.settle_backlog_regime(600, 50)
     passes._settle_new_signal_regime(store.LookupRetryProgress())
     assert store.new_backlog_regime() == ("backlog", "left_more_than_decided")
+
+
+def test_rows_left_new_or_failed_are_not_counted_decided() -> None:
+    # #6237: a row whose read did not answer stays ``new`` and a row the gate could not decide is ``failed``:
+    # both are still left, so 60 counted with 15 decided keeps the backlog settings (draining, not drained).
+    store.settle_backlog_regime(600, 50)
+    progress = store.LookupRetryProgress(selected=60, committed={"watchlist": 15, "new": 40, "failed": 5}, backlog=60)
+    passes._settle_new_signal_regime(progress)
+    assert store.new_backlog_regime() == ("backlog", "draining")
