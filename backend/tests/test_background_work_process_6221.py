@@ -50,6 +50,54 @@ def test_the_cgroup_v2_quota_caps_the_host_cpus(monkeypatch: pytest.MonkeyPatch,
     assert bp.container_cpus() == 16
 
 
+def test_6297_auto_spawns_no_child_without_a_cpu_quota(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#6297: a worker with no CPU limit (the Helm default) keeps the work in the SAQ process, whatever the host's CPUs."""
+    cpu_max = tmp_path / "cpu.max"
+    cpu_max.write_text("max 100000\n")
+    memory_max = tmp_path / "memory.max"
+    memory_max.write_text("max\n")
+    monkeypatch.setattr(bp, "_CGROUP_V2_CPU_MAX", str(cpu_max))
+    monkeypatch.setattr(bp, "_CGROUP_V2_MEMORY_MAX", str(memory_max))
+    monkeypatch.setattr("os.process_cpu_count", lambda: 16)
+    assert bp.quota_cpus() is None
+    assert bp.wanted(setting="auto") is False
+    cpu_max.write_text("200000 100000\n")
+    assert bp.quota_cpus() == 2
+    assert bp.wanted(setting="auto") is True
+    # A quota with a 1 GiB memory limit leaves no room for the two children.
+    memory_max.write_text("1073741824\n")
+    assert bp.wanted(setting="auto") is False
+
+
+def test_6297_auto_needs_room_in_the_memory_limit_for_two_children() -> None:
+    gib = 1024**3
+    assert bp.wanted(cpus=4, setting="auto", memory_bytes=gib) is False
+    assert bp.wanted(cpus=4, setting="auto", memory_bytes=int(1.5 * gib)) is True
+    assert bp.wanted(cpus=4, setting="auto", memory_bytes=None) is True
+    # ``on`` is the operator's choice and is never refused by the memory limit.
+    assert bp.wanted(cpus=4, setting="on", memory_bytes=gib) is True
+
+
+def test_6297_the_container_memory_limit_is_read_from_cgroup_v2_then_v1(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    memory_max = tmp_path / "memory.max"
+    v1_limit = tmp_path / "memory.limit_in_bytes"
+    monkeypatch.setattr(bp, "_CGROUP_V2_MEMORY_MAX", str(memory_max))
+    monkeypatch.setattr(bp, "_CGROUP_V1_MEMORY_LIMIT", str(v1_limit))
+    memory_max.write_text("1073741824\n")
+    assert bp.container_memory_limit() == 1073741824
+    memory_max.write_text("max\n")
+    assert bp.container_memory_limit() is None
+    memory_max.unlink()
+    v1_limit.write_text("2147483648\n")
+    assert bp.container_memory_limit() == 2147483648
+    v1_limit.write_text("9223372036854771712\n")
+    assert bp.container_memory_limit() is None
+    v1_limit.unlink()
+    assert bp.container_memory_limit() is None
+
+
 def test_a_child_dying_young_doubles_the_wait_a_healthy_one_resets_it() -> None:
     first = bp.next_backoff(0.0, 1.0)
     assert first == bp.RESTART_BACKOFF_SECONDS

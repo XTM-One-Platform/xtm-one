@@ -899,8 +899,9 @@ class Settings(BaseSettings):
     # them in the web processes.
     background_work_in_worker: bool = True
     # #6221: where the worker runs that background work: ``auto`` in a child process of its own when the
-    # container grants 2 CPUs or more (the jobs and the passes then no longer share one interpreter lock),
-    # in the SAQ process otherwise; ``on`` always a child, ``off`` always the SAQ process.
+    # container's CPU quota grants 2 CPUs or more and its memory limit has room for two children (#6297; the
+    # jobs and the passes then no longer share one interpreter lock), in the SAQ process otherwise (no CPU limit
+    # included); ``on`` always a child, ``off`` always the SAQ process.
     background_work_process: str = "auto"
 
     # --- Async thread pool (default executor) ---
