@@ -406,6 +406,9 @@ def _ctem_lookup_retry_estimates_fresh() -> None:
     store._new_prefetch_row_cost[0] = None
     store._new_bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
     store._new_bulk_read_answered.clear()
+    # #6221: the drain regime of the new-signal recheck is process state too.
+    store._backlog_regime = None
+    store._backlog_reason = ""
 
 
 @pytest.fixture(autouse=True)
