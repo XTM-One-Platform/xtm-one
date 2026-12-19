@@ -2492,6 +2492,51 @@ async def fold_asset_identities(
         logger.info("CTEM cases: asset identities not folded", exc_info=True)
 
 
+async def _mapped_case_cves(db: AsyncSession, signal_ids: list[str]) -> dict[str, list[str]]:
+    """``{signal id: CVE ids}`` the cases of *signal_ids* record as their advisory's mapping (#6263).
+
+    One read of the ``cve_record`` events that carry a mapping (``update_ctem_case`` ``cves``, the
+    analyst's ``relevance.mapped_cves``, the #6263 repair); a duplicate-sweep re-key record maps
+    nothing. No signal: nothing is read. A failed read is logged and leaves the facts unknown, as an
+    unread OpenCTI does.
+    """
+    if not signal_ids:
+        return {}
+    from sqlalchemy import select
+
+    from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
+    from app.services import ctem_case_loop as loop
+
+    wanted = set(signal_ids)
+    try:
+        # The mapping records are few (one per mapped case): read them all and keep the wanted signals,
+        # never an IN list of every advisory-only signal of a view build.
+        rows = (
+            await db.execute(
+                select(CtemCaseIssue.external_id, CtemCaseEvent.evidence)
+                .join(CtemCaseEvent, CtemCaseEvent.case_id == CtemCaseIssue.case_id)
+                .where(
+                    CtemCaseIssue.source == "signal",
+                    CtemCaseEvent.kind == loop.CVE_RECORD_KIND,
+                    CtemCaseEvent.evidence.contains('"mapped"'),
+                )
+                .order_by(CtemCaseEvent.at)
+            )
+        ).all()
+    except Exception as exc:
+        logger.warning("CTEM cases: mapped advisory CVEs not read: %s", format_exception_message(exc))
+        return {}
+    found: dict[str, list[str]] = {}
+    for external_id, evidence in rows:
+        if str(external_id) not in wanted:
+            continue
+        for cve in loop.mapped_cves(evidence):
+            held = found.setdefault(str(external_id), [])
+            if cve not in held:
+                held.append(cve)
+    return found
+
+
 async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
     """The signal members *ids* (bare signal ids) *user_id* may read, with their facts, read now (#2839).
 
@@ -3043,6 +3088,11 @@ async def _signal_members(
         if s.trigger_path not in COVERAGE_PATHS
         and (found := case_cve_ids(s.subject_ref, s.subject_label, s.evidence or {}))
     }
+    # #6263: a signal naming its finding by a vendor advisory id (GHSA-..., AIKIDO-...) names no CVE; the
+    # CVEs recorded on its case as that advisory's mapping are its CVEs, enriched from OpenCTI the same way.
+    advisory_only = [str(s.id) for s in rows if s.trigger_path not in COVERAGE_PATHS and f"signal:{s.id}" not in cves]
+    for signal_id, mapped in (await _mapped_case_cves(db, advisory_only)).items():
+        cves[f"signal:{signal_id}"] = mapped
     issues = [
         rules.SourceIssue(
             source="signal",

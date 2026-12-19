@@ -61,6 +61,20 @@
               "additionalProperties": false
             }
           },
+          "mapped_cves": {
+            "type": "array",
+            "description": "The CVEs the case's vendor advisory id (GHSA-..., AIKIDO-...) maps to, CVE ids only; empty when none.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cve": {"type": "string"},
+                "basis": {"type": "string", "description": "Why the advisory is this CVE."},
+                "source": {"type": "string", "description": "Where it was read."}
+              },
+              "required": ["cve", "basis"],
+              "additionalProperties": false
+            }
+          },
           "context_fields": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields used."},
           "missing_context": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields that were empty."},
           "reason": {"type": "string", "description": "One sentence: why relevant or not."}
