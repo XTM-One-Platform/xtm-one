@@ -449,9 +449,27 @@ def _on_checkout(dbapi_conn, connection_record, connection_proxy):
         )
 
 
+#: #6248: a connection held longer than this is logged at its return with who held it, so a session kept
+#: across slow work (an external call, a wait, CPU work) is named in the logs, not only guessed from the pool.
+HELD_WARNING_SECONDS = 10.0
+
+
+def _held_too_long(holder: dict | None, now: float) -> str | None:
+    """The warning text for *holder* when it held its connection past :data:`HELD_WARNING_SECONDS`, else ``None``."""
+    if not holder:
+        return None
+    held = now - holder["since"]
+    if held < HELD_WARNING_SECONDS:
+        return None
+    ctx = f" [{holder['ctx']}]" if holder.get("ctx") else ""
+    return f"DB connection held {held:.1f}s by {holder['task']} @{holder['where']}{ctx}"
+
+
 @event.listens_for(engine.sync_engine, "checkin")
 def _on_checkin(dbapi_conn, connection_record):
-    _holders.pop(id(connection_record), None)
+    note = _held_too_long(_holders.pop(id(connection_record), None), time.monotonic())
+    if note is not None:
+        _pool_logger.warning(note)
 
 
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

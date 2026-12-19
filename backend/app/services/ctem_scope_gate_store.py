@@ -873,7 +873,41 @@ async def prepare_system_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
         logger.warning("CTEM scope gate: reads not prepared for %s", organization_id, exc_info=True)
 
 
-async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> None:
+def _aborted_transaction(exc: BaseException) -> bool:
+    """#6248: *exc* comes from the database (a statement timeout, an aborted transaction), so the
+    transaction it ran in may refuse every later statement until it is rolled back."""
+    from sqlalchemy.exc import DBAPIError
+
+    seen: BaseException | None = exc
+    for _ in range(10):
+        if seen is None:
+            return False
+        if isinstance(seen, DBAPIError):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
+async def _recover(db: AsyncSession, exc: BaseException) -> None:
+    """#6248: roll the session back after a database error no savepoint contained, so the reads after it run
+    on a healthy transaction instead of each failing with ``InFailedSQLTransactionError``."""
+    if not _aborted_transaction(exc):
+        return
+    try:
+        await db.rollback()
+    except Exception:
+        logger.error("CTEM scope gate: the session could not be rolled back after a read failed", exc_info=True)
+
+
+async def _links_read(db: AsyncSession, organization_id: uuid.UUID) -> Any:
+    """The inventory link index, raising on a failure: unlike :func:`_primary_assets`, an unread index is not
+    kept as an empty one (#6248), so the next evaluation reads it again."""
+    from app.services import ctem_primary_assets
+
+    return await ctem_primary_assets.load_index(db, organization_id)
+
+
+async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> tuple[str, ...]:
     """#4172: the organization's software profile, link index and OpenCRQ reads, built again now; never raises.
 
     Called inside :func:`shared_reads` by a bulk caller, so the seconds a large inventory costs are
@@ -881,25 +915,38 @@ async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
     cancelled mid-build every pass, nothing was kept, and the next delivery built it again. Each
     value is loaded afresh (never answered from the cache) and stamped with the time its load
     started, so a caller that refreshes them before :data:`READ_CACHE_SECONDS` never sees them expire.
+
+    #6248, no hidden failure: each local read runs in a savepoint, so a statement timeout rolls back
+    to it and the next read runs on a healthy transaction; a database error no savepoint contained
+    rolls the session back. A value not read is not cached (each signal reads it again) and its name
+    is answered, so the caller says in its pass result what it did not read.
     """
+    unread: list[str] = []
     loads = (
         (("profile", organization_id), partial(_profile, db, organization_id)),
-        (("links", organization_id), partial(_primary_assets, db, organization_id)),
+        (("links", organization_id), partial(_links_read, db, organization_id)),
     )
     for key, load in loads:
         at = time.monotonic()
         try:
-            _session_put(db, key, await load(), at)
-        except Exception:
-            logger.warning("CTEM scope gate: %s not prepared for %s", key[0], organization_id, exc_info=True)
+            async with db.begin_nested():
+                value = await load()
+            _session_put(db, key, value, at)
+        except Exception as exc:
+            unread.append(str(key[0]))
+            logger.error("CTEM scope gate: %s not prepared for %s", key[0], organization_id, exc_info=True)
+            await _recover(db, exc)
     at = time.monotonic()
     try:
         async with db.begin_nested():
             fallback = await default_scenario_reader(db)
         _session_put(db, ("fallback_reader",), fallback, at)
         _session_put(db, ("scenarios", fallback), await read_scenarios(db, user_id=fallback), at)
-    except Exception:
-        logger.warning("CTEM scope gate: OpenCRQ reads not prepared for %s", organization_id, exc_info=True)
+    except Exception as exc:
+        unread.append("scenarios")
+        logger.error("CTEM scope gate: OpenCRQ reads not prepared for %s", organization_id, exc_info=True)
+        await _recover(db, exc)
+    return tuple(unread)
 
 
 async def _with_cve_software(
