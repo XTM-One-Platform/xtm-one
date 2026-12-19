@@ -4,7 +4,7 @@ import { waitingForMePath, workItemPath } from "@/lib/task-routes";
 import { Icon } from "@filigran/design-system";
 import { ListTodo, ShieldOff } from "lucide-react";
 import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { DashboardNotice, NoticeAction } from "@/components/ui/dashboard-notice";
 import { EnterpriseUpsellNotice } from "@/components/ui/enterprise-upsell";
@@ -14,40 +14,44 @@ import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useWorkItemsWaitingForMe } from "@/hooks/api/useWorkItemApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
+import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { HEALTH_MODULE_LABELS, HEALTH_NOTICE_COVERED_CHECKS, checkTitle } from "@/lib/health-modules";
 import { exactCount, formatCount, isCompacted } from "@/lib/number-format";
-import { isSharedOauthIntegration } from "@/lib/utils";
+import { formatTimeAgo } from "@/lib/relative-time";
+import { cn, isSharedOauthIntegration } from "@/lib/utils";
+import { plainWaitingLabel } from "@/lib/waiting-label";
 import type { Integration } from "@/types";
 
 import { DeprecatedHandoversAlert } from "./DeprecatedHandoversAlert";
 import { KBHealthWarnings } from "./KBHealthWarnings";
 import { ModelConfigWarnings } from "./ModelConfigWarnings";
 
+/** How many waiting items the notice names; Review lists every one (#6243). */
+const WAITING_NOTICE_ROWS = 3;
+
 /**
  * Dashboard alert for the work items that wait for the reader: a decision
  * they owe, or an item of theirs that no agent owns, open past its due date.
  * An agent's own waits (on another item, a pull request, a deployment, a run
- * holding it) are never the reader's to-do and stay in Operations. Names the
- * item waiting longest; Review opens that item when it is the only one, and
- * otherwise the Tasks "Waiting for me" view on the All segment, which lists
- * every item this notice counts (`waitingForMePath`). Renders nothing when nothing
- * waits.
+ * holding it) are never the reader's to-do and stay in Operations.
+ *
+ * Built from data, never from what an agent wrote (#6243): the exact count,
+ * then at most {@link WAITING_NOTICE_ROWS} rows, one line each, truncated:
+ * the item's ask question (else its title) with no id, gate key, run id or
+ * correlation key (`plainWaitingLabel`, on top of the server's own guard),
+ * who asks (the owner agent) and how long it has waited. `blocked_reason` is
+ * never read. Each row opens its item, where the ask is answered; Review opens
+ * the Tasks "Waiting for me" view on the All segment, which lists every item
+ * this notice counts (`waitingForMePath`). Renders nothing when nothing waits.
  */
 function WorkItemsWaitingForMeAlert() {
   const { t_i18n, intl } = useFormatter();
   const navigate = useNavigate();
   const { data } = useWorkItemsWaitingForMe();
   const count = data?.count ?? 0;
-  const oldest = data?.oldest ?? null;
   if (count <= 0) return null;
-  const since = oldest?.since ? intl.formatDate(oldest.since, { dateStyle: "medium" }) : null;
-  const reason = oldest?.reason || oldest?.title || "";
-  const open = () =>
-    navigate(
-      count === 1 && oldest
-        ? workItemPath(oldest.id)
-        : waitingForMePath(),
-    );
+  const rows = (data?.items ?? []).slice(0, WAITING_NOTICE_ROWS);
+  const review = () => navigate(waitingForMePath());
   return (
     <DashboardNotice
       variant="warning"
@@ -60,16 +64,34 @@ function WorkItemsWaitingForMeAlert() {
           })}
         </span>
       }
-      onClick={open}
       actions={
-        <NoticeAction variant="warning" onClick={open}>
+        <NoticeAction variant="warning" onClick={review}>
           <ListTodo className="h-4 w-4" aria-hidden /> {t_i18n("Review")}
         </NoticeAction>
       }
     >
-      {since
-        ? t_i18n("Waiting for you since {date}: {reason}", { date: since, reason })
-        : t_i18n("Waiting for you: {reason}", { reason })}
+      {rows.length > 0 && (
+        <ul data-testid="waiting-notice-rows" className="mt-1 space-y-0.5">
+          {rows.map((row) => {
+            const label = plainWaitingLabel(row.label) ?? t_i18n("Untitled work item");
+            const owner = plainWaitingLabel(row.owner_name);
+            const age = row.since ? formatTimeAgo(intl, row.since) : null;
+            const meta = [owner, age].filter(Boolean).join(" \u00b7 ");
+            return (
+              <li key={row.id} className="min-w-0">
+                <Link
+                  to={workItemPath(row.id)}
+                  title={label}
+                  className={cn("flex min-w-0 items-baseline gap-2 rounded-sm hover:underline", BUTTON_ROLE_FOCUS_RING)}
+                >
+                  <span className="min-w-0 truncate">{label}</span>
+                  {meta && <span className="shrink-0 whitespace-nowrap">{meta}</span>}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </DashboardNotice>
   );
 }

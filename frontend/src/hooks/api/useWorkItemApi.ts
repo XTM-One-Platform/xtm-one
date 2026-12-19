@@ -179,7 +179,7 @@ export function useStaleWorkItemCount(vis?: Visibility, enabled = true) {
   });
 }
 
-/** The oldest of the items waiting for the caller, as the dashboard names it. */
+/** The oldest of the items waiting for the caller, kept for API callers; the notice reads `items`. */
 export interface WorkItemWaitingForMe {
   id: string;
   title: string;
@@ -188,12 +188,32 @@ export interface WorkItemWaitingForMe {
 }
 
 /**
+ * One row of the home notice (#6243): `label` is the ask's question, else the
+ * title, with no id, gate key, run id or correlation key (built by the
+ * server); `null` when nothing readable was left. Never `blocked_reason`.
+ */
+export interface WorkItemWaitingRow {
+  id: string;
+  label: string | null;
+  owner_name: string | null;
+  since: string | null;
+}
+
+export interface WorkItemsWaitingForMe {
+  /** Every item waiting, exact. */
+  count: number;
+  /** The three waiting longest that the caller can open (absent on an older server). */
+  items?: WorkItemWaitingRow[];
+  oldest: WorkItemWaitingForMe | null;
+}
+
+/**
  * The caller's work items that wait for the caller (a decision owed, or an
  * item of theirs with no owner agent open past due): the dashboard notice.
  * An agent's own waits are never in it.
  */
 export function useWorkItemsWaitingForMe(enabled = true) {
-  return useQuery<{ count: number; oldest: WorkItemWaitingForMe | null }>({
+  return useQuery<WorkItemsWaitingForMe>({
     queryKey: ["work-items", "waiting-for-me"],
     queryFn: () => api.get("/work-items/waiting-for-me"),
     refetchInterval: REFETCH_INTERVAL_STANDARD,

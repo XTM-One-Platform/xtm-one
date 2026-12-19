@@ -7964,24 +7964,43 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
     )
 
 
+#: How many waiting items the home notice names (#6243); Review lists them all.
+WAITING_NOTICE_ROWS = 3
+
+
 async def work_items_waiting_for_person(*, user_id: str | None) -> dict:
     """The caller's non-terminal work items that wait for the caller.
 
     What the home dashboard's notice shows (:func:`_waits_for_person_clause`):
     a decision the person owes (``needs_human``) or an item of theirs with no
-    owner agent left open past its due date. Answers ``{"count", "oldest"}``,
-    *oldest* being the item waiting longest (``id``, ``title``, ``since``,
-    ``reason``) or ``None``. :func:`count_stale_work_items` keeps counting the
-    agents' quiet or past-due items for Operations.
+    owner agent left open past its due date. Answers ``{"count", "items",
+    "oldest"}``:
+
+    * *count*: every item waiting, exact.
+    * *items*: the :data:`WAITING_NOTICE_ROWS` items waiting longest that the
+      person can open, each ``{id, label, owner_name, since}`` (#6243).
+      *label* is the ask's question, else the title, with every id, gate key,
+      run id and correlation key removed (:func:`waiting_item_label`), or
+      ``None`` when nothing readable is left; it is never ``blocked_reason``,
+      which agents write for agents. *owner_name* is the owner agent's name.
+    * *oldest*: the item waiting longest (``id``, ``title``, ``since``,
+      ``reason``) or ``None``, kept for API callers; the dashboard reads
+      *items* and never ``reason``.
+
+    :func:`count_stale_work_items` keeps counting the agents' quiet or
+    past-due items for Operations.
     """
     from app.core.database import async_session
+    from app.models.agent import Agent
+    from app.services.work_item_plain_label import waiting_item_label
 
     uid = safe_uuid(user_id) if user_id else None
     if uid is None:
-        return {"count": 0, "oldest": None}
+        return {"count": 0, "items": [], "oldest": None}
     now = datetime.now(UTC)
     scope = (WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES), _waits_for_person_clause(uid, now))
     since = func.coalesce(WorkItem.last_activity_at, WorkItem.created_at)
+    items: list[dict] = []
     async with async_session() as db:
         count = (await db.execute(select(func.count()).select_from(WorkItem).where(*scope))).scalar_one()
         oldest = None
@@ -8002,7 +8021,28 @@ async def work_items_waiting_for_person(*, user_id: str | None) -> dict:
                     "reason": row[2] or None,
                     "since": stamp.isoformat() if stamp else None,
                 }
-    return {"count": int(count or 0), "oldest": oldest}
+            # The rows the notice names: only items the person can open, so
+            # each row's link lands on its item (#901, #6243).
+            readable, _ = await _workspace_tiers(db, str(uid))
+            rows = (
+                await db.execute(
+                    select(WorkItem.id, WorkItem.title, WorkItem.ask, since, Agent.name)
+                    .outerjoin(Agent, Agent.id == WorkItem.owner_agent_id)
+                    .where(*scope, _visible_clause(uid, readable))
+                    .order_by(since.asc(), WorkItem.id.asc())
+                    .limit(WAITING_NOTICE_ROWS)
+                )
+            ).all()
+            for item_id, title, ask, stamp, owner_name in rows:
+                items.append(
+                    {
+                        "id": str(item_id),
+                        "label": waiting_item_label(ask, title),
+                        "owner_name": owner_name or None,
+                        "since": stamp.isoformat() if stamp else None,
+                    }
+                )
+    return {"count": int(count or 0), "items": items, "oldest": oldest}
 
 
 async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int, offset: int = 0) -> list[dict]:
