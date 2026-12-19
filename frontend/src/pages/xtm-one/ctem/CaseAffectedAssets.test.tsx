@@ -150,11 +150,11 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     expect(container.textContent).not.toMatch(/tech stack/i);
   });
 
-  it("says the analyst read the version when the exposure read names it and the inventory gives none (#6263)", () => {
+  it("names the sources the analyst read the version from when the inventory gives none (#6263, UX r1 B1 on #6269)", () => {
     const { container } = renderWithProviders(
       <MemoryRouter>
         <CaseAffectedAssets
-          analystRead
+          analystSources={["Ivanti advisory page", "Defender software inventory"]}
           data={{
             version_source: "none",
             asset_count: 1,
@@ -165,8 +165,9 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-case-affected-assets-no-version").textContent).toBe(
-      "Version source: read by the analyst (see Exposure)",
+      "Version source: read by the analyst from Ivanti advisory page and Defender software inventory",
     );
+    expect(container.textContent).not.toMatch(/Exposure/);
     expect(container.textContent).not.toMatch(/tech stack/i);
   });
 

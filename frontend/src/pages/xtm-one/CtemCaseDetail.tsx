@@ -978,7 +978,7 @@ export default function CtemCaseDetail() {
           <CaseAffectedAssets
             data={kase.affected_assets}
             paired={pairable}
-            analystRead={kase.exposure_read?.recorded === true && (kase.exposure_read.sources ?? []).length > 0}
+            analystSources={kase.exposure_read?.recorded === true ? (kase.exposure_read.sources ?? []).map((s) => s.name) : []}
           />
         </CaseVersionsAssetsRow>
       )}

@@ -32,6 +32,7 @@ import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import type { CtemCaseAffectedAsset, CtemCaseAffectedAssets } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
 import { formatCount } from "@/lib/number-format";
 import { readableAliases } from "@/lib/asset-identifier";
 import { cn } from "@/lib/utils";
@@ -150,12 +151,15 @@ export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean,
 export function CaseAffectedAssets({
   data,
   paired = false,
-  analystRead = false,
+  analystSources = [],
 }: {
   data: CtemCaseAffectedAssets | undefined;
   paired?: boolean;
-  /** #6263: the case's exposure read names what the analyst read; without the inventory, the card says so. */
-  analystRead?: boolean;
+  /**
+   * #6263: the sources the case's exposure read names (UX r1 B1 on #6269): without the inventory, the card
+   * names what the analyst read in place, never a pointer to a section the page may not show.
+   */
+  analystSources?: string[];
 }) {
   const { t_i18n, intl } = useFormatter();
   /**
@@ -419,7 +423,9 @@ export function CaseAffectedAssets({
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         {!fromInventory && (
           <p className="text-default-secondary" data-testid="ctem-case-affected-assets-no-version">
-            {analystRead ? t_i18n("Version source: read by the analyst (see Exposure)") : t_i18n("Version source: none yet")}
+            {analystSources.length > 0
+              ? t_i18n("Version source: read by the analyst from {sources}", { sources: formatList(analystSources, intl.locale) })
+              : t_i18n("Version source: none yet")}
           </p>
         )}
         <DataTable
