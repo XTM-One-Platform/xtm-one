@@ -147,7 +147,16 @@ export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean,
   return assets.filter((a) => (showFixed || a.status !== "fixed") && (showApart || !setApart(a)));
 }
 
-export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAffectedAssets | undefined; paired?: boolean }) {
+export function CaseAffectedAssets({
+  data,
+  paired = false,
+  analystRead = false,
+}: {
+  data: CtemCaseAffectedAssets | undefined;
+  paired?: boolean;
+  /** #6263: the case's exposure read names what the analyst read; without the inventory, the card says so. */
+  analystRead?: boolean;
+}) {
   const { t_i18n, intl } = useFormatter();
   /**
    * The other names of a row's inventory asset a person reads (#5869): its own column, bare identifiers
@@ -410,7 +419,7 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         {!fromInventory && (
           <p className="text-default-secondary" data-testid="ctem-case-affected-assets-no-version">
-            {t_i18n("Version source: none yet")}
+            {analystRead ? t_i18n("Version source: read by the analyst (see Exposure)") : t_i18n("Version source: none yet")}
           </p>
         )}
         <DataTable

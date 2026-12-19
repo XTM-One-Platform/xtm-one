@@ -366,6 +366,15 @@ describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
     expect(caseWhyNowReasons(c, NOW)).toEqual(["exposure_proven", "relevant", "sla_soon"]);
   });
 
+  it("a closed case has no SLA reason; an open one still does (#6263)", () => {
+    const due = { kev_count: 0, primary_asset_count: 0, sla_due_at: "2026-11-23T12:00:00Z" };
+    for (const state of ["resolved", "accepted_risk", "mitigated_watching"] as const) {
+      expect(caseWhyNowReasons(kase({ ...due, state }), NOW)).toEqual([]);
+      expect(caseWhyNowReasons(kase({ ...due, state, sla_due_at: "2026-11-20T12:00:00Z" }), NOW)).toEqual([]);
+    }
+    expect(caseWhyNowReasons(kase({ ...due, state: "analyzing" }), NOW)).toEqual(["sla_soon"]);
+  });
+
   it("an indicative SLA is never a reason", () => {
     const c = kase({ kev_count: 0, primary_asset_count: 0, sla_due_at: "2026-11-20T12:00:00Z", sla_provisional: true });
     expect(caseWhyNowReasons(c, NOW)).toEqual([]);

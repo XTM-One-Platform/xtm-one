@@ -150,6 +150,26 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     expect(container.textContent).not.toMatch(/tech stack/i);
   });
 
+  it("says the analyst read the version when the exposure read names it and the inventory gives none (#6263)", () => {
+    const { container } = renderWithProviders(
+      <MemoryRouter>
+        <CaseAffectedAssets
+          analystRead
+          data={{
+            version_source: "none",
+            asset_count: 1,
+            more_assets: 0,
+            assets: [{ name: "web-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: 7.5 }],
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-affected-assets-no-version").textContent).toBe(
+      "Version source: read by the analyst (see Exposure)",
+    );
+    expect(container.textContent).not.toMatch(/tech stack/i);
+  });
+
   it("cuts a long asset name and version with a tooltip under a 4xl table, whole from it and when paired (UX r2 B4 on #2758)", () => {
     const longName = "lapt-fili-0001.corp.example-subsidiary.internal.net";
     const longData: CtemCaseAffectedAssets = {
