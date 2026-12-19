@@ -60,6 +60,7 @@ from app.integrations.providers.aikido import build_tools as aikido_tools
 from app.integrations.providers.airwallex import build_tools as airwallex_tools
 from app.integrations.providers.anomali import build_tools as anomali_tools
 from app.integrations.providers.anthropic import build_tools as anthropic_tools
+from app.integrations.providers.anthropic_admin import build_tools as anthropic_admin_tools
 from app.integrations.providers.anyrun import build_tools as anyrun_tools
 from app.integrations.providers.ashby import build_tools as ashby_tools
 from app.integrations.providers.attackiq import build_tools as attackiq_tools
@@ -982,6 +983,8 @@ def _optional_uuid(value: Any) -> uuid.UUID | None:
 PROVIDER_TOOLS = {
     # Direct LLM-query integrations — query/compare/evaluate external LLMs as tools
     "anthropic": anthropic_tools,
+    # The Anthropic organization's usage and cost (Admin API key): read tools only.
+    "anthropic_admin": anthropic_admin_tools,
     "openai": openai_tools,
     "gemini": gemini_tools,
     "mistral": mistral_tools,

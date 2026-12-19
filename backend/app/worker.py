@@ -410,10 +410,16 @@ async def startup(ctx: dict) -> None:
 
     # #4191: the heavy background work off the web event loop, once the reconciler runs.
     global _background_work_task
+    from app.services import background_process
     from app.services.background_role import in_worker_enabled, run_worker_loops
 
     if in_worker_enabled() and (_background_work_task is None or _background_work_task.done()):
-        _background_work_task = asyncio.create_task(run_worker_loops(), name="background-work")
+        # #6221: in processes of their own when the container grants a second CPU, so it never shares this
+        # process's interpreter lock with the jobs; #6288 slice 2: split across children sized from the CPUs.
+        if background_process.wanted():
+            _background_work_task = asyncio.create_task(background_process.supervise_all(), name="background-work")
+        else:
+            _background_work_task = asyncio.create_task(run_worker_loops(), name="background-work")
 
     # #4664: record this worker's build now and refresh it every TOUCH_INTERVAL_SECONDS, like every web process.
     global _build_seen_task

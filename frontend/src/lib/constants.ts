@@ -321,6 +321,8 @@ export const SINGLE_CAPABILITY_PROVIDERS: Partial<Record<string, "embedding" | "
 export const INTEGRATION_PROVIDER_NAMES: Record<string, string> = {
   // Direct LLM-query integrations (query/evaluate external LLMs as tools)
   anthropic: "Anthropic",
+  // The Anthropic organization's usage and cost, read through an Admin API key.
+  anthropic_admin: "Anthropic Admin",
   openai: "OpenAI",
   gemini: "Google Gemini",
   mistral: "Mistral AI",

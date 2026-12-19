@@ -1084,7 +1084,8 @@ def _written(event: Any) -> dict[str, Any]:
         "kind": event.kind,
         "from": event.from_value,
         "to": event.to_value,
-        "reason": (event.reason or "")[:300] or None,
+        # #6286: an evidence request is echoed whole, so its answer can name it.
+        "reason": (event.reason or "")[: None if event.kind == "evidence_request" else 300] or None,
     }
 
 
@@ -1341,6 +1342,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await view_of.with_case_pir(db, rendered, case)
         # The detection gaps from the whole history (#2393), never the newest page alone.
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
+        from app.services.ctem_gate_order import pending_evidence_requests
+
+        # #6286: the open evidence requests by id and full text, whatever the history page (events newest first).
+        rendered["pending_evidence_requests"] = pending_evidence_requests(list(reversed(events)))
         # #5659: the collector misses (product defects) and the detection figure counting direct reads.
         rendered["product_defects"] = view_of.product_defects_of(events)
         rendered["detection_coverage"] = view_of.detection_coverage_of(events)
@@ -1725,6 +1730,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 ):
                     if guard_refusal:
                         raise rules.CaseRuleError(guard_refusal)
+                if (
+                    isinstance(evidence_request, dict)
+                    and str(evidence_request.get("status") or "").strip() == "answered"
+                ):
+                    from app.services.ctem_gate_order import answered_evidence_request
+
+                    # #6286: an answer names one open request (by id, text or the refusal's prefix) and is
+                    # written with that request's full text, so every reader pairing by text clears it;
+                    # an answer naming none is refused with the open ids, never written as an orphan.
+                    answered_what, unmatched = answered_evidence_request(before, evidence_request)
+                    if unmatched:
+                        raise rules.CaseRuleError(unmatched)
+                    evidence_request = {**evidence_request, "what": answered_what}
                 known = {e.id for e in before}
                 unchanged: list[str] = []
                 unchanged_why: dict[str, str] = {}
@@ -1734,7 +1752,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     from app.services.ctem_gate_order import (
                         close_at_scoping_refusal,
                         evidence_pending_refusal,
-                        open_evidence_requests,
+                        pending_evidence_requests,
                     )
 
                     # #2798: the end-of-loop close is never the scoping close, and a case waiting on an
@@ -1742,14 +1760,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     gate_key = str(gate.get("key") or "").strip()
                     order_refusal = close_at_scoping_refusal(gate_key, case.state, {str(e.kind) for e in before})
                     if not order_refusal:
-                        pending = open_evidence_requests(before)
+                        pending = pending_evidence_requests(before)
                         if (
                             isinstance(evidence_request, dict)
-                            and str(evidence_request.get("status") or "") == "answered"
+                            and str(evidence_request.get("status") or "").strip() == "answered"
                         ):
-                            # The request this same call answers no longer holds the close.
+                            # The request this same call answers (its full text, resolved above, #6286)
+                            # no longer holds the close.
                             answered = " ".join(str(evidence_request.get("what") or "").lower().split())
-                            pending = [p for p in pending if " ".join(p.lower().split()) != answered]
+                            pending = [p for p in pending if " ".join((p["what"] or "").lower().split()) != answered]
                         order_refusal = evidence_pending_refusal(gate_key, case.state, pending)
                     if order_refusal:
                         raise rules.CaseRuleError(order_refusal)
@@ -5142,9 +5161,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "Fact scoping lacks; none: unread",
+                        "description": "Fact to confirm; none: unread",
                         "properties": {
                             "what": {"type": "string"},
+                            "id": {"type": "string"},
                             "assets": {"type": "string"},
                             "status": {"type": "string", "enum": ["open", "answered"]},
                             "reader": {"type": "string", "enum": ["person", "agent", "none"]},
@@ -5153,7 +5173,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "sources": {"type": "string"},
                             "remediation": {"type": "string"},
                         },
-                        "required": ["what"],
                     },
                     "request_loop": {
                         "type": "boolean",

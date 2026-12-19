@@ -61,6 +61,8 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 | `arm`, `trial_index`, `placebo_*` | Placebo only; `real`, 0, NULL outside a comparison. |
 | `variant_id`, `variant_snapshot` | The variant the run ran, NULL for the agent as configured. No FK, no index, as `placebo_comparison_id`. `variant_snapshot` (JSONB) is the variant as resolved at creation: name, revision, the changes with the names and versions they resolved to; the run's overrides are built from it, never from the variant's row. No launch writes them yet (#4614). |
 
+**The reference's runs**: the reads that rank or summarise the agent as configured keep `placebo_comparison_id IS NULL AND variant_id IS NULL AND trial_index = 0` (`reference_run()`, `services/evaluation/reference_runs.py`): `GET /{id}/runs?exclude_comparisons=true`, the chart, Overall Performance's basis (§6), persona improvement's baseline run, the placebo estimate's mean tokens, the export (§11). The cross-evaluation comparison keeps every trial of the agent as configured (`configured_agent_run()`: `arm = real`, `variant_id IS NULL`). No other module spells either condition (`tests/test_evaluation_reference_runs.py`).
+
 **Run states**
 
 | From | To | When |
@@ -232,7 +234,7 @@ Admin = `require_admin`; +AI = `require_ai_enabled`; +EE = `require_agentic_ai` 
 | Write run tags | `PATCH /runs/{run_id}/tags` | Admin +AI |
 | Callback | `POST /resume` | HMAC |
 
-A placebo comparison's run is refused by `trigger-from-runs`, `replay`, `resume-runs` and `rescore` (422) and fails in `rescore-from-runs` with `placebo_comparison_run`; the placebo routes and fields: `dev-docs/agent-placebo-evaluation.md`.
+A placebo comparison's run is refused by `trigger-from-runs`, `replay`, `resume-runs` and `rescore` (422) and fails in `rescore-from-runs` with `placebo_comparison_run`; the placebo routes and fields: `dev-docs/agent-placebo-evaluation.md`. A run of a variant launch (§8) is refused by `trigger-from-runs` and `replay` (422).
 
 ### Dataset routes
 
@@ -419,7 +421,7 @@ The judge reads the raw answer while the family's quality metrics score the extr
 |---|---|---|
 | `score` | Judge Quality | `_penalized_mean` of counting entries' judge scores; NULL when the run's snapshot is judge-off or none counts |
 | `quality_score` | Overall Quality | absolute, per run |
-| `performance_score` | Overall Performance | comparative, across the evaluation's completed runs, placebo comparison runs excluded ([placebo](../agent-placebo-evaluation.md)) |
+| `performance_score` | Overall Performance | comparative, across the evaluation's completed reference runs: placebo comparison runs, variant runs and repeated trials excluded (§1, [placebo](../agent-placebo-evaluation.md)) |
 
 ### Stage 1: per-metric roll-up
 
@@ -495,7 +497,7 @@ The run's `reuse` param decides, else `Evaluation.reuse_default` (`on` | `off`; 
 - Trigger and replay bodies take `reuse`: `inherit` (or absent) follows the evaluation, `on` / `off` is stored as a `manual` param, anything else is 422.
 - Re-run full forces `off` (§8); a schedule takes the `auto` param.
 
-Never reuses, whatever the setting: a callback run (`trigger_config.await_callback`) and a placebo comparison run (`dev-docs/agent-placebo-evaluation.md`).
+Never reuses, whatever the setting: a callback run (`trigger_config.await_callback`), a placebo comparison run (`dev-docs/agent-placebo-evaluation.md`) and a run of a variant launch (§8).
 
 ### Fingerprint
 
@@ -533,7 +535,7 @@ One route, `POST /evaluations/runs/{run_id}/replay` (`ReplayRunRequest {reuse?}`
 
 - same agent, `model_id`, `is_default_model`, persona, prompt, config and skill versions, and `pinned_dataset_versions`; `total_entries` counts the pinned versions;
 - 409 when a version snapshot is gone (`resolve_run_snapshot_overrides`), announced by the run's `can_replay` / `replay_block_reason`;
-- 422 for a placebo comparison run or a model no provider serves; the launch checks of §3 apply; bulk: 400 with no id, 404 for one outside the evaluation; 400 when the evaluation has no dataset entry.
+- 422 for a placebo comparison run, a run of a variant launch (one of its runs has a `variant_id`, or a `trial_index` above 0 outside a placebo comparison: `any_in_variant_launch`; its variants and trials are compared together, so none is re-run alone), or a model no provider serves; the launch checks of §3 apply; bulk: 400 with no id, 404 for one outside the evaluation; 400 when the evaluation has no dataset entry.
 
 The bulk route always runs with reuse `off`. The UI's **Re-run full** (a completed run, or a selection) sends `off`; **Replay** (a failed or cancelled run) sends none, so reuse follows the evaluation. The route itself accepts any status.
 
@@ -752,7 +754,7 @@ evaluation-<slug>.zip
 - **Format version**: `version` is exactly `1`. A key is added without a bump and is optional on both sides; a bump would make every deployed server refuse every package. The embedded dataset package has its own version and reader (§2).
 - **`launch_id`**: the runs sharing one in the package are one launch of the import, under an id drawn by the import, so two imports of one package are two launches; a run without one (an older package) gets none.
 - **`entry_ref`**: a result names its entry by dataset index and position, never by id. A result whose entry was deleted or unlinked still counts toward its run's headlines and is exported with `entry_ref: null`.
-- **Never exported**: `input_fingerprint`, `reused_from_result_id`, `version_entry_id`, `evaluation_metrics` rows, `quality_score`, `performance_score` and `headline_details` (an exported `score` is recomputed on import, §6), run parameters, run tags, `pinned_dataset_versions`, episodes, LLM trace bodies (only `trace_ids`), the resume secret, and a placebo comparison's runs (the package carries no arm). An evaluation with a flow or a bare-model subject is refused (422): a package carries agents.
+- **Never exported**: `input_fingerprint`, `reused_from_result_id`, `version_entry_id`, `evaluation_metrics` rows, `quality_score`, `performance_score` and `headline_details` (an exported `score` is recomputed on import, §6), run parameters, run tags, `pinned_dataset_versions`, episodes, LLM trace bodies (only `trace_ids`), the resume secret, and the runs outside the reference (§1): a placebo comparison's, a variant's, a repeated trial (the package carries no arm, variant or trial). An evaluation with a flow or a bare-model subject is refused (422): a package carries agents.
 - **Every setting**: `EVALUATION_SETTINGS` and `EVALUATION_AGENT_SETTINGS` (`services/evaluation/settings.py`) are the lists create, copy, export and import read; `tests/test_evaluation_settings.py` fails on a model column in no list.
 
 ### Import refusals
