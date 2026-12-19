@@ -24991,6 +24991,7 @@
   "Give the worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory over the last hours for a leak: it keeps claiming work whatever its memory.": "Dé al worker un límite de memoria mayor o un WORKER_CONCURRENCY menor, y busque una fuga en su memoria de las últimas horas: sigue tomando trabajo sea cual sea su memoria.",
   "Runs lost before start": "Ejecuciones perdidas antes de empezar",
   "Worker memory high": "Memoria del worker alta",
+  "Worker busy": "Worker saturado",
   "Read the worker's container events: give an OOMKilled worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory for a leak.": "Lea los eventos del contenedor del worker: dé a un worker OOMKilled un límite de memoria mayor o un WORKER_CONCURRENCY menor, y busque una fuga en su memoria.",
   "Assignment queue waiting": "Cola de asignaciones en espera",
   "Oldest wait": "Espera más larga",
@@ -25069,5 +25070,8 @@
   "No previous reason": "Sin motivo anterior",
   "Relayed by {agent}": "Transmitido por {agent}",
   "Enterprise Edition through your connected platform: the included agentic allowance (3,000 a year, no daily or monthly ceiling) applies because no Filigran license is installed. The platform-wide cap is read-only; install a license to carry your own capacity. You can still set per-user defaults and group/user overrides below.": "Enterprise Edition a través de su plataforma conectada: se aplica la asignación agéntica incluida (3.000 al año, sin límite diario ni mensual) porque no hay ninguna licencia Filigran instalada. El límite global es de solo lectura; instale una licencia para llevar su propia capacidad. Aún puede definir valores predeterminados por usuario y anulaciones por grupo o usuario a continuación.",
-  "Real-time agentic usage against the included allowance of 3,000 a year, with no daily or monthly ceiling. Install a Filigran license to carry your own capacity.": "Uso agéntico en tiempo real frente a la asignación incluida de 3.000 al año, sin límite diario ni mensual. Instale una licencia Filigran para llevar su propia capacidad."
+  "Real-time agentic usage against the included allowance of 3,000 a year, with no daily or monthly ceiling. Install a Filigran license to carry your own capacity.": "Uso agéntico en tiempo real frente a la asignación incluida de 3.000 al año, sin límite diario ni mensual. Instale una licencia Filigran para llevar su propia capacidad.",
+  "Busy workers": "Workers saturados",
+  "Event loop delay (seconds)": "Retraso del bucle de eventos (segundos)",
+  "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop watchdog names: the worker is alive but its work waits behind a busy loop.": "Dé al worker más CPU u otra réplica, y lea en sus registros los bloqueos que señala la vigilancia del bucle de eventos: el worker está vivo, pero su trabajo espera detrás de un bucle saturado."
 }
