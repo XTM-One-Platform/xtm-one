@@ -913,11 +913,15 @@ def pass_budget(name: str) -> float:
 
 async def run_pass(name: str, call: Pass) -> float:
     """One pass within its deadline; its duration. A pass past the deadline and the grace is cancelled."""
+    from app.core.db_stats import db_stats_scope
+
     started = time.monotonic()
     budget = pass_budget(name)
     deadline = started + budget
+    db_stats = None
     try:
-        with ctem_pass_runs.hard_limit(deadline + PASS_GRACE_SECONDS):
+        # #6248: the statements the pass sent and the database time they took, logged with its duration.
+        with db_stats_scope() as db_stats, ctem_pass_runs.hard_limit(deadline + PASS_GRACE_SECONDS):
             await asyncio.wait_for(call(deadline), timeout=budget + PASS_GRACE_SECONDS)
     except TimeoutError:
         logger.warning(
@@ -929,7 +933,10 @@ async def run_pass(name: str, call: Pass) -> float:
         await _record_cancel(name)
     except Exception as e:
         logger.error("CTEM pass '%s' error: %s", name, format_exception_message(e), exc_info=True)
-    return time.monotonic() - started
+    took = time.monotonic() - started
+    if db_stats is not None:
+        logger.info("CTEM pass '%s' took %.1fs: %s", name, took, db_stats.text())
+    return took
 
 
 async def run_passes(passes: tuple[tuple[str, Pass], ...] = PASSES) -> dict[str, float]:

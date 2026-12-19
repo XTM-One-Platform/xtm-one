@@ -207,6 +207,7 @@ from app.core.csp import (
     register_page_policy,
 )
 from app.core.db_availability import install_database_unavailable_handler
+from app.core.db_stats import DbStats, db_stats_scope
 from app.core.logging import setup_logging
 from app.core.lone_surrogates import escape_surrogates
 from app.core.shutdown_finalizers import drain_shutdown_finalizers, track_request_task
@@ -4142,22 +4143,24 @@ class AccessLogMiddleware:
         client_ip = client_address(client[0]) if client else None
         forwarded_for = _forwarded_for(scope)
 
-        try:
-            await self.app(scope, receive, send_wrapper)
-        except asyncio.CancelledError:
-            # Client disconnected (or the server cancelled the task) before the
-            # response completed. These otherwise vanish from the logs entirely.
-            code = state["code"] if state["started"] else 499
-            self._emit(method, scope, code, start, client_ip, forwarded_for, cancelled=True)
-            raise
-        except Exception:
-            # If the response had already started (e.g. a streaming body failed
-            # mid-flight) log the status actually sent to the client; otherwise
-            # this becomes the 500 the outer ServerErrorMiddleware will send.
-            code = state["code"] if state["started"] else 500
-            self._emit(method, scope, code, start, client_ip, forwarded_for, error=True)
-            raise
-        self._emit(method, scope, state["code"], start, client_ip, forwarded_for)
+        # #6248: the SQL statements this request sent and the database time they took, on its access line.
+        with db_stats_scope() as db_stats:
+            try:
+                await self.app(scope, receive, send_wrapper)
+            except asyncio.CancelledError:
+                # Client disconnected (or the server cancelled the task) before the
+                # response completed. These otherwise vanish from the logs entirely.
+                code = state["code"] if state["started"] else 499
+                self._emit(method, scope, code, start, client_ip, forwarded_for, cancelled=True, db_stats=db_stats)
+                raise
+            except Exception:
+                # If the response had already started (e.g. a streaming body failed
+                # mid-flight) log the status actually sent to the client; otherwise
+                # this becomes the 500 the outer ServerErrorMiddleware will send.
+                code = state["code"] if state["started"] else 500
+                self._emit(method, scope, code, start, client_ip, forwarded_for, error=True, db_stats=db_stats)
+                raise
+            self._emit(method, scope, state["code"], start, client_ip, forwarded_for, db_stats=db_stats)
 
     @staticmethod
     def _emit(
@@ -4170,6 +4173,7 @@ class AccessLogMiddleware:
         *,
         error: bool = False,
         cancelled: bool = False,
+        db_stats: DbStats | None = None,
     ) -> None:
         try:
             # Computed at emit time so the router has populated ``path_params``,
@@ -4191,6 +4195,8 @@ class AccessLogMiddleware:
                 fields["forwarded_for"] = forwarded_for
             if cancelled:
                 fields["client_disconnected"] = True
+            if db_stats is not None:
+                fields.update(db_stats.fields())
             with structlog.contextvars.bound_contextvars(**fields):
                 _access_logger.log(level, "http_request")
         except Exception:
