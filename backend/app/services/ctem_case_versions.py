@@ -1810,15 +1810,14 @@ def matching_product_keys(stored: Iterable[str], labels: Iterable[str]) -> list[
 async def _covered_product_keys(db: AsyncSession, organization_id: uuid.UUID, labels: list[str]) -> list[str]:
     """The organization's stored product keys *labels* cover (:func:`matching_product_keys`).
 
-    One distinct read on ``ix_organization_asset_software_org_product``, then the match in a thread.
+    The distinct stored keys are read once per organization and minute, shared by concurrent callers
+    and dropped by every writer of the installations (:func:`software_store.stored_product_keys`,
+    #6248), then matched in a thread.
     """
-    soft = OrganizationAssetSoftware
-    stored = (
-        (await db.execute(select(soft.product_key).where(soft.organization_id == organization_id).distinct()))
-        .scalars()
-        .all()
-    )
-    return await asyncio.to_thread(matching_product_keys, [str(k) for k in stored], labels)
+    from app.services.inventory import software_store
+
+    stored = await software_store.stored_product_keys(db, organization_id)
+    return await asyncio.to_thread(matching_product_keys, list(stored), labels)
 
 
 #: Seconds an :func:`inventory_versions` answer is reused for the same organization and labels, so

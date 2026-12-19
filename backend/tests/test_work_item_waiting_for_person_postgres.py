@@ -108,7 +108,60 @@ async def test_agent_waits_are_not_the_persons_and_a_decision_owed_is() -> None:
     assert mine["oldest"]["reason"] == "pick a pricing tier"
     assert mine["oldest"]["since"]
     assert theirs["count"] == 1
-    assert nobody == {"count": 0, "oldest": None}
+    assert nobody == {"count": 0, "items": [], "oldest": None}
+    # The rows the notice names (#6243): oldest first, the title as label, the
+    # owner agent's name, never the agent's blocked_reason.
+    assert [(i["label"], i["owner_name"]) for i in mine["items"]] == [("decide", "Dispatcher"), ("mine", None)]
+    assert all("reason" not in i for i in mine["items"])
+    assert all(i["since"] for i in mine["items"])
+
+
+# What an agent wrote on a CTEM gate item seen on a home dashboard (#6243).
+_AGENT_REASON = (
+    "Gate ctem.validation.non_readonly for CTEM case 2fdb6f0f-fbaf-4a80-9ab7-e7407b4f3940. "
+    "Scenario 3fc7246b-...; injects 2ae858ea-... (Nmap TCP connect, OpenAEV assets 0d6d6af3-... + "
+    "control cb0e9f51-...) and 41a8cbe6-... (Nuclei panel scan). Run a390ef58-..."
+)
+
+
+@pytest.mark.asyncio
+async def test_the_notice_rows_read_the_ask_question_capped_at_three_with_the_exact_count() -> None:
+    """#6243: ten decisions waiting give the exact count and three rows, each
+    labelled by its ask question (else its title) with no id, never the reason."""
+    now = datetime.now(UTC)
+    async with _temp_database() as sessions:
+        async with sessions() as session:
+            person = await _make_user(session, email="ten@example.com")
+            agent = await _make_agent(session, name="CTEM Validation")
+            rows = [
+                _row(
+                    person,
+                    title=f"Gate {uuid.uuid4()} decision {n}",
+                    owner_agent_id=agent.id,
+                    status="blocked",
+                    needs_human=True,
+                    blocked_reason=_AGENT_REASON,
+                    last_activity_at=now - timedelta(hours=10 - n),
+                    ask={"question": f"Run the active scan on case {uuid.uuid4()}?"} if n == 0 else None,
+                )
+                for n in range(10)
+            ]
+            session.add_all(rows)
+            await session.commit()
+
+        async with _pointed_at_db(sessions):
+            out = await wi_service.work_items_waiting_for_person(user_id=str(person.id))
+
+    assert out["count"] == 10
+    assert len(out["items"]) == wi_service.WAITING_NOTICE_ROWS == 3
+    assert [i["label"] for i in out["items"]] == [
+        "Run the active scan on case?",
+        "Gate decision 1",
+        "Gate decision 2",
+    ]
+    assert {i["owner_name"] for i in out["items"]} == {"CTEM Validation"}
+    shown = " ".join(i["label"] for i in out["items"])
+    assert "-" not in shown and "ctem.validation" not in shown
 
 
 @pytest.mark.asyncio
@@ -131,7 +184,7 @@ async def test_an_agent_owned_blocked_item_alone_counts_zero() -> None:
         async with _pointed_at_db(sessions):
             out = await wi_service.work_items_waiting_for_person(user_id=str(person.id))
 
-    assert out == {"count": 0, "oldest": None}
+    assert out == {"count": 0, "items": [], "oldest": None}
 
 
 @pytest.mark.asyncio
