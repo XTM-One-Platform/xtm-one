@@ -102,15 +102,15 @@ describe("DashboardNotices work-item notice", () => {
     expect(within(noticeRows()[1] as HTMLElement).getByText("Untitled work item")).toBeTruthy();
   });
 
-  it.each([1, 2, 10])("%i items waiting: at most three rows, each one truncated line, the count exact", (n) => {
+  it.each([1, 2, 10])("%i items waiting: at most three rows, each one link with its full label on hover, the count exact", (n) => {
     waiting.data = { count: n, items: rowsOf(n), oldest: OLDEST };
     renderNotices();
     const rows = noticeRows();
     expect(rows.length).toBe(Math.min(n, 3));
     for (const row of rows) {
-      const label = row.querySelector("a > span");
-      expect(label?.className).toContain("truncate");
-      expect(row.querySelector("a")?.className).toContain("flex");
+      const link = within(row as HTMLElement).getByRole("link");
+      // The line is cut on screen; the whole label stays readable on hover.
+      expect(link.getAttribute("title")).toBe(link.firstElementChild?.textContent);
     }
     expect(screen.getByText(n === 1 ? "1 work item is waiting for you" : `${n} work items are waiting for you`)).toBeTruthy();
   });

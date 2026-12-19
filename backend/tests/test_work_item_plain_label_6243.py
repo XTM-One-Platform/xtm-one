@@ -51,7 +51,9 @@ def test_plain_words_stay_and_tokens_go(text: str, expected: str) -> None:
     assert plain_label(text) == expected
 
 
-@pytest.mark.parametrize("text", [None, "", "   ", "a390ef58-...", "2fdb6f0f-fbaf-4a80-9ab7-e7407b4f3940", "dev:x-1 ab"])
+@pytest.mark.parametrize(
+    "text", [None, "", "   ", "a390ef58-...", "2fdb6f0f-fbaf-4a80-9ab7-e7407b4f3940", "dev:x-1 ab"]
+)
 def test_nothing_readable_answers_none(text) -> None:
     assert plain_label(text) is None
 

@@ -180,7 +180,7 @@ export function useStaleWorkItemCount(vis?: Visibility, enabled = true) {
 }
 
 /** The oldest of the items waiting for the caller, kept for API callers; the notice reads `items`. */
-export interface WorkItemWaitingForMe {
+interface WorkItemWaitingForMe {
   id: string;
   title: string;
   reason: string | null;

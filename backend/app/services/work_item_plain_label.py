@@ -38,7 +38,9 @@ _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 # and ellipsis included ("a43fef072-...", "ff4fdda8").
 _HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b(?:-[0-9a-f]*)*(?:\.{3}|\u2026)?", re.IGNORECASE)
 # A dotted machine key ("ctem.validation.non_readonly", "work_item.past_due").
-_DOTTED_KEY = re.compile(r"\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\.[a-z0-9]*_[a-z0-9_]*\b|\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2,}\b")
+_DOTTED_KEY = re.compile(
+    r"\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\.[a-z0-9]*_[a-z0-9_]*\b|\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2,}\b"
+)
 # A correlation key ("dev:xtm-one-6242", "ux:gate:xtm-one-1", "fleet:read-x").
 _CORRELATION_KEY = re.compile(r"\b[a-z][a-z0-9_-]*:[a-z0-9][a-z0-9_:/-]*")
 # A snake_case identifier ("needs_human", "blocked_reason").
