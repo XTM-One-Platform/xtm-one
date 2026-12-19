@@ -81,7 +81,7 @@ describe("DashboardNotices work-item notice", () => {
     const rows = noticeRows();
     expect(rows).toHaveLength(2);
     expect(within(rows[0] as HTMLElement).getByText("Run the active scan on the DMZ assets?")).toBeTruthy();
-    expect(within(rows[0] as HTMLElement).getByText(/^CTEM Validation · 2 hours ago$/)).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByTestId("waiting-notice-meta").textContent).toBe("CTEM Validation · 2 hours ago");
     expect(screen.queryByText(/Waiting for you since/)).toBeNull();
     expect(document.body.textContent).not.toContain("ctem.validation");
   });
@@ -102,17 +102,37 @@ describe("DashboardNotices work-item notice", () => {
     expect(within(noticeRows()[1] as HTMLElement).getByText("Untitled work item")).toBeTruthy();
   });
 
-  it.each([1, 2, 10])("%i items waiting: at most three rows, each one link with its full label on hover, the count exact", (n) => {
+  it.each([1, 2, 10])("%i items waiting: at most three rows, each one link cut on one line, the count exact", (n) => {
     waiting.data = { count: n, items: rowsOf(n), oldest: OLDEST };
     renderNotices();
     const rows = noticeRows();
     expect(rows.length).toBe(Math.min(n, 3));
     for (const row of rows) {
       const link = within(row as HTMLElement).getByRole("link");
-      // The line is cut on screen; the whole label stays readable on hover.
-      expect(link.getAttribute("title")).toBe(link.firstElementChild?.textContent);
+      // A cut line is named whole by the design-system tooltip, never a native title.
+      expect(link.getAttribute("title")).toBeNull();
+      expect(link.querySelector("[title]")).toBeNull();
     }
     expect(screen.getByText(n === 1 ? "1 work item is waiting for you" : `${n} work items are waiting for you`)).toBeTruthy();
+  });
+
+  it("a long owner name is cut before the question: the meta is capped and the age never cut", () => {
+    const longOwner = "CTEM Validation and Remediation Orchestrator for the Europe production estate";
+    waiting.data = {
+      count: 1,
+      items: [{ id: "item-1", label: "Approve the remediation plan for the DMZ web servers?", owner_name: longOwner, since: new Date(Date.now() - 2 * 3_600_000).toISOString() }],
+      oldest: OLDEST,
+    };
+    renderNotices();
+    const meta = screen.getByTestId("waiting-notice-meta");
+    // The owner name and the age are separate boxes, so the name can be cut while the age
+    // stays whole; the name is kept whole in the DOM for its tooltip.
+    const ownerText = within(meta).getByText(longOwner);
+    const age = within(meta).getByText("2 hours ago");
+    expect(ownerText).not.toBe(age);
+    expect(ownerText.contains(age)).toBe(false);
+    expect(within(noticeRows()[0] as HTMLElement).getByText("Approve the remediation plan for the DMZ web servers?")).toBeTruthy();
+    expect(meta.contains(screen.getByText("Approve the remediation plan for the DMZ web servers?"))).toBe(false);
   });
 
   it("a row opens its item, where the ask is answered", () => {

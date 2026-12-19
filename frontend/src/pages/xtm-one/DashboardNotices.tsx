@@ -8,6 +8,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { DashboardNotice, NoticeAction } from "@/components/ui/dashboard-notice";
 import { EnterpriseUpsellNotice } from "@/components/ui/enterprise-upsell";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useUpdateProfile } from "@/hooks/api/useAuthApi";
 import { useHealthFindings } from "@/hooks/api/useHealthApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
@@ -76,16 +77,22 @@ function WorkItemsWaitingForMeAlert() {
             const label = plainWaitingLabel(row.label) ?? t_i18n("Untitled work item");
             const owner = plainWaitingLabel(row.owner_name);
             const age = row.since ? formatTimeAgo(intl, row.since) : null;
-            const meta = [owner, age].filter(Boolean).join(" \u00b7 ");
             return (
               <li key={row.id} className="min-w-0">
                 <Link
                   to={workItemPath(row.id)}
-                  title={label}
                   className={cn("flex min-w-0 items-baseline gap-2 rounded-sm hover:underline", BUTTON_ROLE_FOCUS_RING)}
                 >
-                  <span className="min-w-0 truncate">{label}</span>
-                  {meta && <span className="shrink-0 whitespace-nowrap">{meta}</span>}
+                  {/* The question keeps the row: the meta takes at most 40% of it, the owner
+                      name is cut first (its whole name in the tooltip), the age never (#6243 UX r1 B1). */}
+                  <TruncatedText text={label} className="min-w-0" />
+                  {(owner || age) && (
+                    <span data-testid="waiting-notice-meta" className="flex min-w-0 max-w-[40%] shrink-0 items-baseline">
+                      {owner && <TruncatedText text={owner} className="min-w-0" />}
+                      {owner && age && <span className="shrink-0 whitespace-pre">{" \u00b7 "}</span>}
+                      {age && <span className="shrink-0 whitespace-nowrap">{age}</span>}
+                    </span>
+                  )}
                 </Link>
               </li>
             );
