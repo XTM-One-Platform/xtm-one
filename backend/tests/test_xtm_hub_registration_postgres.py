@@ -15,6 +15,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -199,6 +200,58 @@ async def test_the_heartbeat_records_the_hub_answer(monkeypatch, status, err, ex
         assert stored is not None
         assert (stored.status, stored.last_check_result) == (expected_status, expected_result)
         assert fake.calls[0][1]["input"]["token"] == _TOKEN
+
+
+async def _set_last_check(sessions, moment) -> None:
+    async with sessions() as db:
+        await db.execute(update(XtmHubRegistration).values(last_check_at=moment))
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_last_check_at_is_the_last_successful_check_in_xtm_one_mode(monkeypatch):
+    async with _database() as sessions:
+        # Registered: the registration is the first successful check.
+        await _register(sessions, monkeypatch)
+        stored = await _registration(sessions)
+        assert stored is not None and stored.last_check_at is not None
+        old = stored.last_check_at - timedelta(hours=5)
+        await _set_last_check(sessions, old)
+
+        # A failed check, from the heartbeat or the page-load check, leaves it alone.
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("inactive"))
+        await registration.heartbeat()
+        async with sessions() as db:
+            await registration.check_now(db)
+            await db.commit()
+        stored = await _registration(sessions)
+        assert stored is not None
+        assert (stored.last_check_at, stored.last_check_result) == (old, "inactive")
+
+        # An active answer stamps it.
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active"))
+        await registration.heartbeat()
+        stored = await _registration(sessions)
+        assert stored is not None and stored.last_check_at is not None
+        assert stored.last_check_at > old + timedelta(hours=4)
+
+
+@pytest.mark.parametrize("mode", ["copilot", "dev"])
+@pytest.mark.asyncio
+async def test_last_check_at_is_still_every_check_in_copilot_and_dev_modes(monkeypatch, mode):
+    async with _database() as sessions:
+        await _register(sessions, monkeypatch)
+        old = datetime.now(UTC) - timedelta(hours=5)
+        await _set_last_check(sessions, old)
+        monkeypatch.setattr(settings, "platform_mode", mode)
+
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("inactive"))
+        await registration.heartbeat()
+
+        stored = await _registration(sessions)
+        assert stored is not None and stored.last_check_at is not None
+        assert stored.last_check_at > old + timedelta(hours=4)
+        assert stored.last_check_result == "inactive"
 
 
 @pytest.mark.asyncio

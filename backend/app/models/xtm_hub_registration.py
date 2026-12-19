@@ -13,12 +13,17 @@ served, and bound to the Hub it was issued by (``hub_url``) and to the platform
 id it was issued for (``platform_id``). ``generation`` changes on every
 registration, so a heartbeat that started before a new registration can never
 overwrite or delete it (compare-and-set).
+
+In XTM One mode ``last_check_at`` is the last successful check and
+``xtm_hub_should_send_connectivity_email`` the one-shot flag of the
+connectivity-loss email (``services/xtm_hub_connectivity_email.py``); both go
+with the row when the registration is forgotten.
 """
 
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, Text, true
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -57,10 +62,20 @@ class XtmHubRegistration(Base):
     registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
-    # The last heartbeat or manual check, and what the Hub answered
-    # (``active`` / ``inactive`` / ``unreachable``).
+    # In XTM One mode the last SUCCESSFUL check (the Hub answered ``active``):
+    # a failed check leaves it alone, so it is also the clock of the
+    # connectivity-loss email. In Copilot mode the last check, whatever the
+    # answer (the legacy behaviour).
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the Hub answered to the latest check (``active`` / ``inactive`` /
+    # ``unreachable``...).
     last_check_result: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The one-shot flag of the connectivity-loss email (XTM One mode only, the
+    # name OpenCTI's settings use): true = a notification may be sent, cleared
+    # when it is claimed, set again as soon as the Hub answers ``active``.
+    xtm_hub_should_send_connectivity_email: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
     # Who connected the platform: the administrator's name and id, from the
     # authenticated session (null for a registration the trial deployer made).
     connected_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)

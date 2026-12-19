@@ -94,8 +94,8 @@ and the flag also decides where the links to it lead.
 
 `XtmHubExperienceCard`, what it shows and does:
 
-- **States**: Connected (connection date, last check, who connected, workspace),
-  Connectivity lost (last check, last known workspace) and Not connected (the
+- **States**: Connected (connection date, last successful check, who connected, workspace),
+  Connectivity lost (last successful check, last known workspace) and Not connected (the
   pitch, the status, the four feature tiles; a platform id change is Not
   connected with its explanation). `connected_by_name` is empty for the
   deployer's automatic registration and reads "Not applicable". The workspace
@@ -107,6 +107,10 @@ and the flag also decides where the links to it lead.
   keeps the last known data with an error toast when the check fails. It is a
   query (`useXtmHubCheckOnLoad`), not a mutation fired from an effect: under
   `React.StrictMode` a remounted mutation observer never receives its result.
+  The check is also what can send the connectivity-loss email (below the card:
+  `services/xtm_hub_connectivity_email.py`, the same rule as the hourly
+  heartbeat, once thanks to the armed flag), in the background so the page never
+  waits for SMTP. The card's row is the last SUCCESSFUL check, `last_check_at`.
 - **Actions**: Disconnect while Connected; Connect to XTM Hub when Connectivity
   lost or Not connected; the Open XTM Hub link always. A valid trial licence
   gets neither Connect nor Disconnect (the platform is the XTM Hub trial's own;

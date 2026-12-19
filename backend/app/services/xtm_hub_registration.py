@@ -38,6 +38,14 @@ is refreshed once right after it is stored (without ever downgrading it) so the 
 go with the row when it is forgotten. In Copilot mode nothing of this is read,
 written or asked: the check is the legacy one.
 
+In XTM One mode ``last_check_at`` is the last SUCCESSFUL check: only an ``active``
+answer stamps it (a failed check leaves it, ``last_check_result`` keeps the latest
+answer), and the same answer arms the connectivity-loss email again. When the Hub
+then does not answer ``active`` and 24 hours have passed since that check, the
+administrators get one email (``services/xtm_hub_connectivity_email.py``), from
+the heartbeat or the manual check alike, once thanks to the armed flag. The
+legacy Copilot check keeps stamping every check and sends nothing.
+
 The Hub's answers go through ``xtm_hub_graphql()`` (bounded, redirect-free,
 fixed error sentences); nothing here ever logs, audits or serves the token.
 """
@@ -73,6 +81,7 @@ from app.models.xtm_hub_registration import (
     STATUS_REGISTERED,
     XtmHubRegistration,
 )
+from app.services import xtm_hub_connectivity_email as connectivity_email
 
 logger = logging.getLogger(__name__)
 
@@ -455,6 +464,8 @@ async def _store_registration(
         "last_check_result": "active",
     }
     if settings.is_xtm_one:
+        # A new registration starts armed, with a fresh clock (``last_check_at`` above).
+        values["xtm_hub_should_send_connectivity_email"] = True
         values["connected_by_id"] = None
         values["connected_by_name"] = None
         if connected_by is not None:
@@ -567,7 +578,12 @@ async def check_now(db: AsyncSession) -> RegistrationView:
     # The admin just asked: the next status read asks the Hub again.
     forget_reachability(hub.xtm_hub_server_url(snapshot.hub_url))
     # A miss means a newer registration replaced this one: show it as it is.
-    await _apply(db, snapshot, answer)
+    _, _, notice = await _apply(db, snapshot, answer)
+    if notice is not None:
+        # The claim is committed before the email goes, and the email leaves in
+        # the background: SMTP's timeout must never hold the page.
+        await db.commit()
+        _run_in_background(connectivity_email.deliver(notice), "xtm-hub-connectivity-email")
     return view_of(await db.get(XtmHubRegistration, SINGLETON_ID, populate_existing=True))
 
 
@@ -608,35 +624,48 @@ async def _check_snapshot(snapshot: _Snapshot, platform_id: uuid.UUID, contract:
     return await check_registration(snapshot.hub_url, snapshot.platform_id, token, contract)
 
 
-async def _apply(db: AsyncSession, snapshot: _Snapshot, answer: HubAnswer) -> tuple[bool, str | None]:
+async def _apply(
+    db: AsyncSession, snapshot: _Snapshot, answer: HubAnswer
+) -> tuple[bool, str | None, connectivity_email.Notice | None]:
     """Record *answer* unless a newer registration replaced *snapshot*.
 
-    ``(applied, new_status)``; ``new_status`` ``None`` = forgotten. When a newer
-    registration replaced the snapshot nothing is written: ``applied`` is
-    False and the status is not this check's to report.
+    ``(applied, new_status, notice)``; ``new_status`` ``None`` = forgotten. When a
+    newer registration replaced the snapshot nothing is written: ``applied`` is
+    False and the status is not this check's to report. In XTM One mode only an
+    ``active`` answer stamps ``last_check_at`` and arms the connectivity-loss
+    email again; a result that leaves the registration ``lost_connectivity``
+    may claim that email (``notice``: the caller commits, then delivers it).
     """
     current = XtmHubRegistration.generation == snapshot.generation
     now = datetime.now(UTC)
     outcome = answer.result
+    xtm_one = settings.is_xtm_one
     if outcome == "platform_changed":
         new_status: str | None = STATUS_NEEDS_REREGISTRATION
     else:
         new_status = status_after(outcome)
+    notice = None
     if new_status is None:
         # The Hub forgot the registration: the row goes with who connected and the organization.
         result = await db.execute(delete(XtmHubRegistration).where(current))
     else:
         values: dict[str, object] = {
             "status": new_status,
-            "last_check_at": now,
             "last_check_result": outcome if outcome != "platform_changed" else None,
         }
+        if not xtm_one or outcome == "active":
+            # XTM One mode: the last SUCCESSFUL check; Copilot mode: every check, as before.
+            values["last_check_at"] = now
+        if xtm_one and outcome == "active":
+            values["xtm_hub_should_send_connectivity_email"] = True
         # The organization the Hub names now replaces the stored one; an answer
         # that names none (or no answer at all) keeps the last known name.
-        if settings.is_xtm_one and outcome == "active" and answer.organization_name:
+        if xtm_one and outcome == "active" and answer.organization_name:
             values["hub_organization_name"] = answer.organization_name
         result = await db.execute(update(XtmHubRegistration).where(current).values(**values))
-    return bool(result.rowcount), new_status
+        if result.rowcount and new_status == STATUS_LOST_CONNECTIVITY and connectivity_email.email_wanted():
+            notice = await connectivity_email.claim(db, snapshot.generation, now)
+    return bool(result.rowcount), new_status, notice
 
 
 async def heartbeat_if_due() -> bool:
@@ -656,6 +685,13 @@ async def heartbeat_if_due() -> bool:
     _running.add(task)
     task.add_done_callback(_running.discard)
     return True
+
+
+def _run_in_background(coroutine, name: str) -> None:
+    """Run *coroutine* as a task the module keeps a reference to until it ends."""
+    task = asyncio.create_task(coroutine, name=name)
+    _running.add(task)
+    task.add_done_callback(_running.discard)
 
 
 async def _heartbeat_logged() -> None:
@@ -687,7 +723,7 @@ async def heartbeat() -> str | None:
                 snapshot.hub_url,
                 interval=6 * HEARTBEAT_INTERVAL_SECONDS,
             )
-        applied, new_status = await _apply(db, snapshot, answer)
+        applied, new_status, notice = await _apply(db, snapshot, answer)
         if not applied:
             # A newer registration replaced the one checked: nothing was
             # written, so there is no transition to audit; report the row as
@@ -698,7 +734,10 @@ async def heartbeat() -> str | None:
         if new_status != snapshot.status:
             await _audit_transition(db, snapshot, new_status, answer.result)
         await db.commit()
-        return new_status
+    if notice is not None:
+        # The claim is committed: the email never fails the heartbeat (``deliver`` raises nothing).
+        await connectivity_email.deliver(notice)
+    return new_status
 
 
 async def _audit_transition(db: AsyncSession, snapshot: _Snapshot, new_status: str | None, outcome: str) -> None:

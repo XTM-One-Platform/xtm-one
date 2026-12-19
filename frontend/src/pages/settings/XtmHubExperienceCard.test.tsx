@@ -136,14 +136,14 @@ afterEach(() => {
 });
 
 describe("XtmHubExperienceCard states", () => {
-  it("Connected: status, date, last check, who connected and the workspace, in that order, with Disconnect and the Hub link", () => {
+  it("Connected: status, date, last successful check, who connected and the workspace, in that order, with Disconnect and the Hub link", () => {
     renderCard(connected);
 
-    expect(labels()).toEqual(["Connection status", "Connection date", "Last check", "Connected by", "Workspace"]);
+    expect(labels()).toEqual(["Connection status", "Connection date", "Last successful check", "Connected by", "Workspace"]);
     expect(valueOf("Connection status")).toHaveTextContent("Connected");
     expect(valueOf("Connection status").querySelector("[data-tone]")).toHaveAttribute("data-tone", "green");
     expect(valueOf("Connection date")).toHaveTextContent("Oct 1, 2026");
-    expect(valueOf("Last check")).toHaveTextContent("Nov 2, 2026");
+    expect(valueOf("Last successful check")).toHaveTextContent("Nov 2, 2026");
     expect(valueOf("Connected by")).toHaveTextContent("Ada Lovelace");
     expect(valueOf("Workspace")).toHaveTextContent("Acme Security");
     expect(button("Disconnect from XTM Hub")).toBeEnabled();
@@ -158,13 +158,13 @@ describe("XtmHubExperienceCard states", () => {
     expect(valueOf("Connected by")).toHaveTextContent("Not applicable");
   });
 
-  it("Connectivity lost: a red status, the last check and the last known workspace, Connect and the Hub link, no Disconnect", () => {
+  it("Connectivity lost: a red status, the last successful check and the last known workspace, Connect and the Hub link, no Disconnect", () => {
     renderCard(lost);
 
-    expect(labels()).toEqual(["Connection status", "Last check", "Workspace"]);
+    expect(labels()).toEqual(["Connection status", "Last successful check", "Workspace"]);
     expect(valueOf("Connection status")).toHaveTextContent("Connectivity lost");
     expect(valueOf("Connection status").querySelector("[data-tone]")).toHaveAttribute("data-tone", "red");
-    expect(valueOf("Last check")).toHaveTextContent("Nov 2, 2026");
+    expect(valueOf("Last successful check")).toHaveTextContent("Nov 2, 2026");
     expect(valueOf("Workspace")).toHaveTextContent("Acme Security");
     expect(button("Connect to XTM Hub")).toBeEnabled();
     expect(button("Disconnect from XTM Hub")).toBeNull();
