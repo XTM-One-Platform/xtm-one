@@ -62,8 +62,9 @@ platform reads the scenario's injects and the tenant's collectors (:func:`scenar
 bounded to named injects (``approved_inject_ids`` / ``inject_ids``) whose expectations are all answered keeps
 its effect, and when every running option is so bounded and no other check fails the card carries no error
 line. An error that stays names the uncovered expectation types, the injects carrying them and the
-registered platform types, and says the collector is not in error when it ran recently
-(:func:`healthcheck_line`).
+registered platform types, and says the collector runs when it ran recently (:func:`healthcheck_line`).
+#6280: that line reads only the injects the launch plays (:func:`card_scope`) and counts the others in one
+clause.
 
 The recommended option is achievable (#6185 fix 6): a recommended option that runs only after a repair gets a
 :data:`REPAIR_LEAD` line naming the check to repair and who owns it. When the platform read shows a collector
@@ -312,19 +313,61 @@ def option_inject_ids(option: Mapping[str, Any]) -> list[str] | None:
     return None
 
 
-def healthcheck_line(types: Iterable[str], coverage: ScenarioCoverage | None = None) -> str:
+def card_scope(options: object) -> list[str] | None:
+    """The injects a card's launch plays: the union of :func:`option_inject_ids` over the options that run (pure, #6280).
+
+    An option that runs now or once a repair is done counts. ``None`` (the whole scenario) when no option runs
+    or when a running option names no injects.
+    """
+    from app.services.ctem_validation_scenario import _runs
+
+    scope: list[str] = []
+    running = False
+    for option in options if isinstance(options, list) else []:
+        if not isinstance(option, Mapping) or not (_runs(option) or runs_after_repair(option)):
+            continue
+        running = True
+        ids = option_inject_ids(option)
+        if ids is None:
+            return None
+        scope.extend(i for i in ids if i not in scope)
+    return scope if running else None
+
+
+def _outside_words(coverage: ScenarioCoverage, scope: list[str] | None) -> str:
+    """The clause naming the enabled injects outside *scope* that also lack a collector, or '' (pure, #6280)."""
+    if scope is None:
+        return ""
+    wanted = set(scope)
+    outside: list[str] = []
+    for u in coverage.uncovered():
+        if u.inject_id not in wanted and u.inject_id not in outside:
+            outside.append(u.inject_id)
+    if not outside:
+        return ""
+    noun = "inject" if len(outside) == 1 else "injects"
+    verb = "lacks" if len(outside) == 1 else "lack"
+    return f" {len(outside)} other {noun} outside this launch also {verb} a collector."
+
+
+def healthcheck_line(
+    types: Iterable[str], coverage: ScenarioCoverage | None = None, scope: list[str] | None = None
+) -> str:
     """The one sentence a card leads with when the scenario healthcheck fails (pure).
 
     With *coverage* and a collector error (#6171), it names the uncovered expectations instead of a
-    collector fault, and says the collector is not in error when it ran recently.
+    collector fault. #6280: only those of the injects of *scope* (the launch, :func:`card_scope`; ``None``
+    is the whole scenario); the injects outside it are counted in one clause, never listed as at risk. A
+    collector that ran recently is said to run, never "not in error" next to the ERROR row.
     """
     types = list(types)
-    uncovered = coverage.uncovered() if coverage is not None and COLLECTOR_CHECK in types else []
+    uncovered = coverage.uncovered(scope) if coverage is not None and COLLECTOR_CHECK in types else []
+    outside = _outside_words(coverage, scope) if coverage is not None and COLLECTOR_CHECK in types else ""
     if coverage is None or not uncovered:
         names = ", ".join(_type_words(t) for t in types) or "unknown"
         return (
             f"{HEALTHCHECK_LEAD} the {names} check failed in OpenAEV, so a run's results would come back unscored "
-            "until an OpenAEV administrator repairs it."
+            f"until an OpenAEV administrator repairs it.{outside}"
         )
     from app.integrations.providers.openaev.expectation_coverage import coverage_words
 
@@ -333,8 +376,9 @@ def healthcheck_line(types: Iterable[str], coverage: ScenarioCoverage | None = N
     if others:
         line += f"; the {', '.join(_type_words(t) for t in others)} check failed in OpenAEV too"
     line += "; an OpenAEV administrator repairs it, or the launch leaves those injects out."
+    line += outside
     if coverage.tenant.ran_recently():
-        line += " The collector itself is not in error: it ran recently."
+        line += " The collector runs; the error comes from expectations no collector answers."
     return line
 
 
@@ -737,30 +781,35 @@ def take_warnings() -> list[str]:
     return found
 
 
-def repair_cannot_clear(types: Iterable[str] | None, coverage: ScenarioCoverage | None) -> bool:
+def repair_cannot_clear(
+    types: Iterable[str] | None, coverage: ScenarioCoverage | None, scope: list[str] | None = None
+) -> bool:
     """Whether a collector repair cannot clear the failing check, from what the platform read (pure, #6185 fix 6).
 
     Only a security system collector error judged per inject (#6171): some enabled inject carries an expectation
     no collector answers, and either the collector ran recently (it is not broken) or every such expectation
     names security tool types the tenant never registered. Repairing the collector changes neither.
+    #6280: judged on the injects of *scope* (the card's launch) when given.
     """
     if list(types or []) != [COLLECTOR_CHECK] or coverage is None:
         return False
-    uncovered = coverage.uncovered()
+    uncovered = coverage.uncovered(scope)
     if not uncovered:
         return False
     registered = {str(t).upper() for t in coverage.tenant.registered}
     return coverage.tenant.ran_recently() or all(u.scope and not set(u.scope) & registered for u in uncovered)
 
 
-def repair_line(key: str, types: Iterable[str], coverage: ScenarioCoverage | None = None) -> str:
+def repair_line(
+    key: str, types: Iterable[str], coverage: ScenarioCoverage | None = None, scope: list[str] | None = None
+) -> str:
     """The card line of a recommended option that runs only after a repair: what it is and who owns it (pure).
 
     #6185 fix 6. When the platform knows the repair cannot clear the check (:func:`repair_cannot_clear`), the
     line says so and names what does clear it: a launch leaving those injects out.
     """
     types = list(types)
-    if repair_cannot_clear(types, coverage):
+    if repair_cannot_clear(types, coverage, scope):
         why = (
             "the collector itself ran recently"
             if coverage is not None and coverage.tenant.ran_recently()
@@ -834,13 +883,15 @@ def apply_errors(
     out = dict(without_unscored(ask) or {})
     whole = full_context(out)
     rest = _without_healthcheck_line(whole)
+    # #6280: the injects the launch plays; the line, the repair judgement and the move read only those.
+    scope = card_scope(out.get("options"))
     if types == [COLLECTOR_CHECK] and coverage is not None:
         running = [
             o for o in (out.get("options") or []) if isinstance(o, Mapping) and _runs(o) and not runs_after_repair(o)
         ]
         waits_for_repair = any(
             isinstance(o, Mapping) and runs_after_repair(o) for o in (out.get("options") or [])
-        ) and repair_cannot_clear(types, coverage)
+        ) and repair_cannot_clear(types, coverage, scope)
         if running and all(_covered_bounded(o, coverage) for o in running) and not waits_for_repair:
             # #6171: the injects the launch plays are all answered; the scenario-wide error is not this run's.
             # #6185 fix 6: kept while an option waits for a repair that cannot clear it, so the card says so.
@@ -878,7 +929,11 @@ def apply_errors(
                 None,
             )
             or next(
-                (o for o in options if types and runs_after_repair(o) and not repair_cannot_clear(types, coverage)),
+                (
+                    o
+                    for o in options
+                    if types and runs_after_repair(o) and not repair_cannot_clear(types, coverage, scope)
+                ),
                 None,
             )
             or next((o for o in options if runs_sample(o)), None)
@@ -893,7 +948,7 @@ def apply_errors(
         and chosen is not None
         and out.get("recommendation") == recommended
         and runs_after_repair(chosen)
-        and repair_cannot_clear(types, coverage)
+        and repair_cannot_clear(types, coverage, scope)
     ):
         # #6185 fix 6: never recommend a repair the platform knows cannot clear the check (#6171); prefer a run
         # bounded to injects a collector answers, else an option that runs nothing.
@@ -921,16 +976,16 @@ def apply_errors(
         out["options"] = _mark_unscored(
             out["options"], types, skip_claims=undeclared, coverage=coverage, declared=declared
         )
-    head = unread_lines(payload, reason) if types is None else healthcheck_line(types, coverage)
+    head = unread_lines(payload, reason) if types is None else healthcheck_line(types, coverage, scope)
     if types:
         # #6185 fix 6: a recommendation that waits for a repair says what it is and who owns it; a repair-first
         # option the platform moved off says why.
         origin = next((o for o in options if moved and str(o.get("key")) == moved[0]), None)
         current = next((o for o in options if str(o.get("key")) == str(out.get("recommendation") or "")), None)
         if origin is not None and runs_after_repair(origin):
-            head = f"{head}\n{repair_line(str(origin.get('key')), types, coverage)}"
+            head = f"{head}\n{repair_line(str(origin.get('key')), types, coverage, scope)}"
         elif current is not None and runs_after_repair(current):
-            head = f"{head}\n{repair_line(str(current.get('key')), types, coverage)}"
+            head = f"{head}\n{repair_line(str(current.get('key')), types, coverage, scope)}"
     if source != OPENAEV_SCORE:
         head = f"{head}\n{verdict_line(source)}"
     else:
