@@ -75,32 +75,38 @@ async def query_platform_objects(db: AsyncSession, scope: InsightScope, args: di
     updated_from = parse_instant(args.get("updated_from"), label="updated_from")
 
     now = datetime.now(UTC)
-    sub = objects_union(selected, now=now)
-    clauses = []
     owners = await resolve_users(db, args.get("owner"), scope)
-    if owners:
-        clauses.append(sub.c.user_id.in_([owner.id for owner in owners]))
-    if not scope.platform:
-        clauses.append(sub.c.user_id == str(scope.user.id))
     groups = await resolve_groups(db, args.get("group_id"), scope)
-    if groups:
-        members = select(GroupMember.user_id.cast(String)).where(
-            GroupMember.group_id.in_([uuid.UUID(group.id) for group in groups])
-        )
-        clauses.append(sub.c.user_id.in_(members))
     managed = args.get("is_company_managed")
-    if isinstance(managed, bool):
-        clauses.append(sub.c.is_company_managed.is_(managed))
-    if created_from:
-        clauses.append(sub.c.created_at >= created_from)
-    if created_to:
-        clauses.append(sub.c.created_at < created_to)
-    if updated_from:
-        clauses.append(sub.c.updated_at >= updated_from)
     search = str(args.get("search") or "").strip()
-    if search:
-        needle = search.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        clauses.append(func.lower(sub.c.name).like(f"%{needle}%", escape="\\"))
+
+    def narrowed(sub: Any) -> list[Any]:
+        """The filters' clauses on *sub* (the union of the selected arms, or one arm alone)."""
+        clauses = []
+        if owners:
+            clauses.append(sub.c.user_id.in_([owner.id for owner in owners]))
+        if not scope.platform:
+            clauses.append(sub.c.user_id == str(scope.user.id))
+        if groups:
+            members = select(GroupMember.user_id.cast(String)).where(
+                GroupMember.group_id.in_([uuid.UUID(group.id) for group in groups])
+            )
+            clauses.append(sub.c.user_id.in_(members))
+        if isinstance(managed, bool):
+            clauses.append(sub.c.is_company_managed.is_(managed))
+        if created_from:
+            clauses.append(sub.c.created_at >= created_from)
+        if created_to:
+            clauses.append(sub.c.created_at < created_to)
+        if updated_from:
+            clauses.append(sub.c.updated_at >= updated_from)
+        if search:
+            needle = search.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            clauses.append(func.lower(sub.c.name).like(f"%{needle}%", escape="\\"))
+        return clauses
+
+    sub = objects_union(selected, now=now)
+    clauses = narrowed(sub)
 
     result: dict[str, Any] = {
         **scope.header(),
@@ -121,8 +127,12 @@ async def query_platform_objects(db: AsyncSession, scope: InsightScope, args: di
             "A group filter reads the group's members TODAY: objects of people who left it are not counted."
         )
 
-    per_type = select(sub.c.object_type, func.count().label("count")).where(*clauses).group_by(sub.c.object_type)
-    counts = {row.object_type: int(row.count) for row in (await db.execute(per_type)).all()}
+    # One count per type on its own table, never one union over every table grouped by
+    # type (#6248: the platform-wide form timed out on a large primary).
+    counts: dict[str, int] = {}
+    for arm in selected:
+        alone = objects_union([arm], now=now)
+        counts[arm.label] = int(await db.scalar(select(func.count()).select_from(alone).where(*narrowed(alone))) or 0)
     result["counts_by_type"] = {arm.label: counts.get(arm.label, 0) for arm in selected}
     result["total"] = sum(counts.values())
 
