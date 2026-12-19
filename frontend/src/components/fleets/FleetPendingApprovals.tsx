@@ -98,6 +98,7 @@ const DECISION_KIND_LABELS = {
   hitl: "Question",
   work_item: "Work item decision",
   flow_ask: "Flow",
+  past_due: "Past due",
 } as const satisfies Record<WaitingDecision["kind"], string>;
 const DECISION_KINDS = Object.keys(DECISION_KIND_LABELS) as WaitingDecision["kind"][];
 

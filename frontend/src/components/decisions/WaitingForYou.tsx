@@ -21,14 +21,16 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * Columns, page size; UX round 1 on #1081, B1 and B2). A row opens the shared
  * `DecisionCard` in the centred dialog (B3) and answers there through the one
  * answer path (`POST /decisions/{id}/answer`, surface `inbox`); the source
- * stays a link under the card.
+ * stays a link under the card. A `past_due` row (the reader's ownerless item
+ * open past its due date, counted by the home notice, #6243) has nothing to
+ * answer: it opens the item itself.
  *
  * Rendered only while the read switch is on (`enabled`): otherwise nothing,
  * and the per-engine views stay the reader's.
  */
 import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@filigran/design-system";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { DecisionCard, type DecisionAnswer, type DecisionView } from "@/components/decisions/DecisionCard";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -48,6 +50,7 @@ const SOURCE_LABELS = {
   tool_approval: "Tool approval",
   flow_ask: "Flow",
   work_item: "Work item",
+  past_due: "Past due",
 } as const satisfies Record<WaitingDecision["kind"], string>;
 
 const SOURCE_ICONS: Record<WaitingDecision["kind"], IconName> = {
@@ -55,6 +58,7 @@ const SOURCE_ICONS: Record<WaitingDecision["kind"], IconName> = {
   tool_approval: "shield-check",
   flow_ask: "waypoints",
   work_item: "list-checks",
+  past_due: "clock",
 };
 
 /** A row as the shared card reads it. Pure: tests read it. */
@@ -166,6 +170,8 @@ const KINDS = Object.keys(SOURCE_LABELS) as WaitingDecision["kind"][];
 export function WaitingForYou({ toolbarLead }: { toolbarLead?: ReactNode } = {}) {
   const { t_i18n, intl } = useFormatter();
   const waiting = useWaitingDecisions();
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
   const [openId, setOpenId] = useState<string | null>(null);
 
   // The read switch off: nothing here, the per-engine views stay the reader's.
@@ -248,7 +254,12 @@ export function WaitingForYou({ toolbarLead }: { toolbarLead?: ReactNode } = {})
         onRetry={() => void waiting.refetch()}
         emptyLabel={t_i18n("Nothing is waiting for you")}
         rowTestId="waiting-for-you-row"
-        onRowClick={(row) => setOpenId(row.id)}
+        onRowClick={(row) =>
+          row.kind === "past_due"
+            ? // Nothing to answer: the item's own page, Back returns to this list (#2471).
+              navigate(row.link, { state: { backTo: `${pathname}${search}`, backLabel: "Back to Work Items" } })
+            : setOpenId(row.id)
+        }
       />
       {/* The answer closes its own row only: it resolves once every invalidated list is read
           again, after the answered row has left and the reader may have opened the next one. */}
