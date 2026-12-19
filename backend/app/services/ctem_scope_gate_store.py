@@ -2397,12 +2397,14 @@ async def _prefetch_cves_bulk(
             # timeouts "after 0.0s" while OpenCTI answers in 0.3-1.5 s). A longer window keeps its share.
             now = time.monotonic()
             own = bulk_read_cap(lane)
-            bound = now + max(own, max(0.0, deadline - now) * BULK_READ_SHARE)
+            share = max(0.0, deadline - now) * BULK_READ_SHARE
+            bound = now + max(own, share)
             if backoff:
                 # #6010: the lookup retry's bulk read is capped in seconds too, so a read that times out never
                 # takes half of a window the selection already shortened; #6010 reopen: the cap follows the
-                # seconds the answered reads took (:func:`bulk_read_cap`), never under its floor.
-                bound = now + own
+                # seconds the answered reads took (:func:`bulk_read_cap`), never under its floor. #6221 keeps
+                # this lane inside its window: its head rows are prepared after the read, within the window.
+                bound = now + min(own, share)
         found: dict[Any, dict[str, tuple[list[str], list[dict[str, Any]]]]] = {}
         with ctem_cve_software.read_deadline(bound):
             for reader, cves in wanted.items():
