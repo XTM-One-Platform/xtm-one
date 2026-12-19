@@ -87,6 +87,8 @@ async def test_review_lists_every_work_item_the_home_notice_counts() -> None:
     row = next(r for r in listed if r["kind"] == "past_due")
     assert row["id"] == f"past_due:{past_due.id}"
     assert row["question"] == "Seeded by the lab: past due"
+    # The title is said once: From reads "Past due" alone.
+    assert row["origin"] is None
     assert row["link"] == f"/tasks/work-items/{past_due.id}"
     assert row["can_answer"] is False
     assert row["deadline"]

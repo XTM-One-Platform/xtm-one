@@ -339,7 +339,8 @@ async def past_due_rows(
                 "kind": "past_due",
                 "question": label,
                 "ask": {},
-                "origin": title,
+                # The title is already the row's question: From reads the kind alone.
+                "origin": None,
                 "agent": None,
                 "asked_at": created_at.isoformat() if created_at else None,
                 "deadline": due_at.isoformat() if due_at else None,

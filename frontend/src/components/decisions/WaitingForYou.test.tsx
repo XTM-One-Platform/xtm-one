@@ -186,7 +186,7 @@ describe("WaitingForYou", () => {
     const pastDue = row("past_due", "past_due:item9", {
       question: "Seeded by the lab: past due",
       ask: {},
-      origin: "Seeded by the lab: past due",
+      origin: null,
       agent: null,
       can_answer: false,
       link: "/tasks/work-items/item9",
@@ -200,7 +200,9 @@ describe("WaitingForYou", () => {
     );
     const rows = await screen.findAllByTestId("waiting-for-you-row");
     expect(rows).toHaveLength(5);
-    expect(screen.getByText("Past due: Seeded by the lab: past due")).toBeTruthy();
+    // The title is said once in the row: From reads the kind alone.
+    expect(within(rows[4]).getByText("Past due")).toBeTruthy();
+    expect(within(rows[4]).getAllByText(/Seeded by the lab: past due/)).toHaveLength(1);
     fireEvent.click(within(rows[4]).getByText("Seeded by the lab: past due"));
     expect(await screen.findByText("The item page")).toBeTruthy();
     expect(screen.queryByTestId("waiting-for-you-panel")).toBeNull();
