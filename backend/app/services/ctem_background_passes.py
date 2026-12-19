@@ -223,12 +223,42 @@ async def _new_signal_recheck(deadline: float) -> None:
         async def _drain(db: Any) -> dict[str, int]:
             return await ctem_scope_gate_store.drain_new(db, deadline=deadline, progress=progress)
 
-        return await _decide_within("new-signal recheck", deadline, progress, _drain)
+        try:
+            return await _decide_within("new-signal recheck", deadline, progress, _drain)
+        finally:
+            _settle_new_signal_regime(progress)
 
     # #3059: its last run (start, end, settings, counts with deferred) is read by get_ctem_pass_outcomes.
+    # #6221: the settings say which regime the pass starts on and why (``regime``, ``regime_reason``).
     undecided = await ctem_pass_runs.track("new_signal_recheck", ctem_pass_runs.new_signal_recheck_settings(), _work())
     if undecided:
         logger.info("CTEM signals left new decided by the scheduled recheck: %s", undecided)
+
+
+def _settle_new_signal_regime(progress: Any) -> None:
+    """#6221: the settings the next new-signal recheck runs on, from what this pass counted and decided.
+
+    Logged once per pass with the settings this pass ran on, so the regime reads in the logs. A pass that
+    counted nothing (a failed count, the gate reads still building) leaves the regime as it was.
+    """
+    from app.services import ctem_scope_gate_store as store
+
+    counted = progress.backlog
+    if counted is None:
+        return
+    ran, ran_why = store.new_backlog_regime()
+    # #6237: a row left ``new`` (its read did not answer) or ``failed`` is not decided; it is still left.
+    decided = sum(count for state, count in progress.committed.items() if state not in ("deferred", "failed", "new"))
+    regime, why = store.settle_backlog_regime(counted, decided)
+    logger.info(
+        "CTEM new-signal recheck ran on the %s settings (%s): %d rows past the grace, %d decided; next pass: %s (%s)",
+        ran,
+        ran_why,
+        counted,
+        decided,
+        regime,
+        why,
+    )
 
 
 async def _lookup_retry(deadline: float) -> None:

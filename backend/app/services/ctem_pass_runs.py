@@ -401,6 +401,7 @@ def new_signal_recheck_settings() -> dict[str, Any]:
     from app.services import ctem_background_passes as passes
     from app.services import ctem_scope_gate_store as store
 
+    regime, reason = store.new_backlog_regime()
     return {
         "batch": store.RECHECK_NEW_BATCH,
         "grace_minutes": int(store.UNDECIDED_GRACE.total_seconds() // 60),
@@ -411,6 +412,10 @@ def new_signal_recheck_settings() -> dict[str, Any]:
         "backlog_rows": store.new_backlog_count(),
         "backlog_threshold": store.RECHECK_NEW_BACKLOG_ROWS,
         "backlog_high": store.new_backlog_high(),
+        # #6221: the settings the pass starts on (``backlog`` or ``small``) and why: over the threshold, the last
+        # pass left more rows than it decided, draining, drained, keeping up.
+        "regime": regime,
+        "regime_reason": reason,
     }
 
 
