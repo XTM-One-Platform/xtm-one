@@ -1683,6 +1683,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         except rules.CaseRuleError as exc:
             return f"Refused: {exc}. Nothing was changed."
         mapped_written: list[str] = []
+        fixes_written = False
         committed = False
         try:
             async with async_session() as db:
@@ -1904,6 +1905,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     mapped_written = case_loop.record_mapped_cves(
                         db, case, mapped + analyst_mapped, actor=agent_id, history=before, now=datetime.now(UTC)
                     )
+                    fixes_written = case_loop.record_mapped_fixes(
+                        db, case, mapped + analyst_mapped, actor=agent_id, now=datetime.now(UTC)
+                    )
                     if mapped_written and vertical:
                         # The view's signal members are enriched with them at the next build: drop the views.
                         owner_events.verticals.add(vertical)
@@ -2089,6 +2093,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "history_written": written,
                             **({"side_findings": side_written} if side_written else {}),
                             **({"cves_recorded": mapped_written} if mapped_written else {}),
+                            **({"fixed_versions": case.fixed_versions} if fixes_written else {}),
                             **({"time_after_write": late_times, "time_note": late_note} if late_times else {}),
                             **({"overlap_removals": removals} if removals else {}),
                         }
@@ -5080,7 +5085,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": "Grouping; after analyst approval",
+                        "description": "After analyst approval",
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -5121,7 +5126,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "Fact scoping lacks; none: no source",
+                        "description": "Fact scoping lacks; none: unread",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
@@ -5145,7 +5150,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "items": {"type": "object"},
                         "description": "Other subjects: subject,subject_kind,trigger_path,source,evidence,cves",
                     },
-                    "cves": {"type": "array", "description": "Advisory CVEs: cve,basis,source"},
+                    "cves": {"type": "array", "description": "Advisory CVEs: cve,basis,source,product,fixed_version"},
                 },
                 "required": ["case_id"],
             },
