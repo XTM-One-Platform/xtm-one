@@ -298,6 +298,15 @@ DRAIN_LOOP_IDLE_SECONDS = 10.0
 DRAIN_LOOP_BUSY_SECONDS = 1.0
 #: #4671 slice 4b: whether this process runs the signal inbox on its own loop; the cycle's pass then stands aside.
 _drain_loop_running = False
+#: #6288 slice 2: whether this process leaves the signal inbox to sibling processes that drain it on their own loop.
+_inbox_elsewhere = False
+
+
+def leave_signal_inbox_to_its_own_process() -> None:
+    """#6288 slice 2: this process runs the passes while sibling processes drain the signal inbox on their own
+    loop (``background_process``): the cycle's ``signal inbox`` pass stands aside here for the life of the process."""
+    global _inbox_elsewhere
+    _inbox_elsewhere = True
 
 
 async def _signal_inbox(deadline: float) -> None:
@@ -306,7 +315,7 @@ async def _signal_inbox(deadline: float) -> None:
     #4671 slice 4b: skipped while this process runs the inbox on its own loop (:func:`run_signal_inbox_loop`,
     the worker); a web process that runs the passes without a worker still drains it here.
     """
-    if _drain_loop_running:
+    if _drain_loop_running or _inbox_elsewhere:
         return
     await _drain_inbox(deadline)
 

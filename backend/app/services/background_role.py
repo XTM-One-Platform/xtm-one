@@ -131,29 +131,51 @@ async def _upgrade_repairs_once() -> None:
         logger.error("CTEM upgrade repairs not run in the worker: %s", format_exception_message(exc))
 
 
-async def run_worker_loops() -> None:
-    """The worker's background work: the heartbeat, the CTEM passes' loop, the signal inbox's own drain
-    loop (#4671 slice 4b), the due syncs' loop and, once, the CTEM upgrade repairs (#4671).
+#: #6288 slice 2: the part of the background work that holds the heartbeat: the CTEM passes' cycle, the due
+#: syncs and, once, the upgrade repairs.
+PASSES = "passes"
+#: #6288 slice 2: the signal inbox's own drain loop (#4671 slice 4b), which can run in a process of its own and
+#: side by side with another (its claim is ``SKIP LOCKED``).
+INBOX = "inbox"
+#: Every part: what one process runs when the work is not split.
+ALL_PARTS: frozenset[str] = frozenset({PASSES, INBOX})
 
-    The heartbeat is written before either loop starts, so a web process stops taking the work at
-    its next cycle. Cancelled at the worker's stop, which clears the heartbeat.
+
+async def run_worker_loops(parts: frozenset[str] = ALL_PARTS) -> None:
+    """The worker's background work, or the *parts* of it this process runs (#6288 slice 2).
+
+    :data:`PASSES`: the heartbeat, the CTEM passes' loop, the due syncs' loop and, once, the CTEM upgrade
+    repairs (#4671). :data:`INBOX`: the signal inbox's own drain loop (#4671 slice 4b). A process that runs
+    :data:`PASSES` without :data:`INBOX` leaves the inbox to the processes that drain it: the cycle's
+    ``signal inbox`` pass stands aside there too.
+
+    The heartbeat is written before any loop starts, so a web process stops taking the work at its next
+    cycle. Cancelled at the worker's stop, which clears the heartbeat (only the process that holds it).
     """
-    from app.services.ctem_background_passes import run_loop as run_ctem_passes
-    from app.services.ctem_background_passes import run_signal_inbox_loop
+    from app.services import ctem_background_passes
 
-    await say_worker_holds_it()
-    logger.info("Background work (CTEM passes, scheduled organization syncs) runs in this worker")
-    tasks = [
-        asyncio.create_task(_heartbeat_loop(), name="background-work-heartbeat"),
-        asyncio.create_task(run_ctem_passes(role="worker"), name="ctem-background-passes"),
-        asyncio.create_task(run_signal_inbox_loop(), name="ctem-signal-inbox-drain"),
-        asyncio.create_task(_sync_loop(), name="organization-sync-schedule"),
-        asyncio.create_task(_upgrade_repairs_once(), name="ctem-upgrade-repairs"),
-    ]
+    holds_heartbeat = PASSES in parts
+    tasks: list[asyncio.Task[Any]] = []
+    if holds_heartbeat:
+        if INBOX not in parts:
+            ctem_background_passes.leave_signal_inbox_to_its_own_process()
+        await say_worker_holds_it()
+        logger.info("Background work (CTEM passes, scheduled organization syncs) runs in this process")
+        tasks += [
+            asyncio.create_task(_heartbeat_loop(), name="background-work-heartbeat"),
+            asyncio.create_task(ctem_background_passes.run_loop(role="worker"), name="ctem-background-passes"),
+            asyncio.create_task(_sync_loop(), name="organization-sync-schedule"),
+            asyncio.create_task(_upgrade_repairs_once(), name="ctem-upgrade-repairs"),
+        ]
+    if INBOX in parts:
+        tasks.append(
+            asyncio.create_task(ctem_background_passes.run_signal_inbox_loop(), name="ctem-signal-inbox-drain")
+        )
     try:
         await asyncio.gather(*tasks)
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await stop_holding_it()
+        if holds_heartbeat:
+            await stop_holding_it()

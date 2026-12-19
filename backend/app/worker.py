@@ -407,10 +407,10 @@ async def startup(ctx: dict) -> None:
     from app.services.background_role import in_worker_enabled, run_worker_loops
 
     if in_worker_enabled() and (_background_work_task is None or _background_work_task.done()):
-        # #6221: in a process of its own when the container grants a second CPU, so it never shares this
-        # process's interpreter lock with the jobs.
+        # #6221: in processes of their own when the container grants a second CPU, so it never shares this
+        # process's interpreter lock with the jobs; #6288 slice 2: split across children sized from the CPUs.
         if background_process.wanted():
-            _background_work_task = asyncio.create_task(background_process.supervise(), name="background-work")
+            _background_work_task = asyncio.create_task(background_process.supervise_all(), name="background-work")
         else:
             _background_work_task = asyncio.create_task(run_worker_loops(), name="background-work")
 
