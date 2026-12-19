@@ -873,26 +873,35 @@ async def prepare_system_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
         logger.warning("CTEM scope gate: reads not prepared for %s", organization_id, exc_info=True)
 
 
-def _aborted_transaction(exc: BaseException) -> bool:
-    """#6248: *exc* comes from the database (a statement timeout, an aborted transaction), so the
-    transaction it ran in may refuse every later statement until it is rolled back."""
-    from sqlalchemy.exc import DBAPIError
+#: PostgreSQL's ``in_failed_sql_transaction``: the transaction was aborted before this statement.
+_IN_FAILED_TRANSACTION = "25P02"
 
+
+def _aborted_transaction(exc: BaseException) -> bool:
+    """#6248: *exc* says the whole transaction is aborted, which no savepoint of this read contained.
+
+    A statement timeout inside :meth:`AsyncSession.begin_nested` is rolled back to its savepoint and
+    leaves the transaction healthy: no rollback then, which would also drop the caller's own work.
+    Only ``25P02`` (the transaction was aborted before the savepoint, or the savepoint rollback
+    itself failed) needs the whole session rolled back.
+    """
     seen: BaseException | None = exc
     for _ in range(10):
         if seen is None:
             return False
-        if isinstance(seen, DBAPIError):
+        code = getattr(seen, "sqlstate", None) or getattr(seen, "pgcode", None)
+        if code == _IN_FAILED_TRANSACTION or type(seen).__name__ == "InFailedSQLTransactionError":
             return True
-        seen = seen.__cause__ or seen.__context__
+        seen = getattr(seen, "orig", None) or seen.__cause__ or seen.__context__
     return False
 
 
 async def _recover(db: AsyncSession, exc: BaseException) -> None:
-    """#6248: roll the session back after a database error no savepoint contained, so the reads after it run
-    on a healthy transaction instead of each failing with ``InFailedSQLTransactionError``."""
+    """#6248: roll the session back when the transaction is aborted beyond the read's savepoint, so the reads
+    after it run on a healthy transaction instead of each failing with ``InFailedSQLTransactionError``."""
     if not _aborted_transaction(exc):
         return
+    logger.error("CTEM scope gate: the transaction was aborted; the session is rolled back")
     try:
         await db.rollback()
     except Exception:
@@ -917,9 +926,10 @@ async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
     started, so a caller that refreshes them before :data:`READ_CACHE_SECONDS` never sees them expire.
 
     #6248, no hidden failure: each local read runs in a savepoint, so a statement timeout rolls back
-    to it and the next read runs on a healthy transaction; a database error no savepoint contained
-    rolls the session back. A value not read is not cached (each signal reads it again) and its name
-    is answered, so the caller says in its pass result what it did not read.
+    to it and the next read runs on a healthy transaction; only a transaction already aborted
+    (``25P02``, which no savepoint contains) rolls the session back. A value not read is not cached
+    (each signal reads it again) and its name is answered, so the caller says in its pass result
+    what it did not read.
     """
     unread: list[str] = []
     loads = (

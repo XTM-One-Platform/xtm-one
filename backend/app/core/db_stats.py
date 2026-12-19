@@ -18,9 +18,10 @@ import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine, ExceptionContext
 
 _STARTED_KEY = "xtm_db_stats_started"
 
@@ -65,34 +66,43 @@ def db_stats_scope() -> Iterator[DbStats]:
             parent.errors += stats.errors
 
 
-def _started(conn) -> list[float]:
-    return conn.info.setdefault(_STARTED_KEY, [])
+def _starts(conn: Connection) -> list[float]:
+    """The start times of the statements in flight on *conn* (one per nesting level)."""
+    starts = conn.info.get(_STARTED_KEY)
+    if not isinstance(starts, list):
+        starts = []
+        conn.info[_STARTED_KEY] = starts
+    return starts
 
 
 @event.listens_for(Engine, "before_cursor_execute")
-def _count_before(conn, cursor, statement, parameters, context, executemany):
+def _count_before(
+    conn: Connection, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
+) -> None:
     stats = _current.get()
     if stats is None:
         return
     stats.statements += 1
-    _started(conn).append(time.perf_counter())
+    _starts(conn).append(time.perf_counter())
 
 
 @event.listens_for(Engine, "after_cursor_execute")
-def _count_after(conn, cursor, statement, parameters, context, executemany):
+def _count_after(
+    conn: Connection, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
+) -> None:
     stats = _current.get()
-    started = conn.info.get(_STARTED_KEY)
-    if stats is None or not started:
+    starts = _starts(conn) if stats is not None else None
+    if stats is None or not starts:
         return
-    stats.seconds += time.perf_counter() - started.pop()
+    stats.seconds += time.perf_counter() - starts.pop()
 
 
 @event.listens_for(Engine, "handle_error")
-def _count_error(exception_context):
+def _count_error(exception_context: ExceptionContext) -> None:
     stats = _current.get()
     conn = exception_context.connection
-    started = conn.info.get(_STARTED_KEY) if conn is not None else None
-    if stats is None or not started:
+    starts = _starts(conn) if stats is not None and conn is not None else None
+    if stats is None or not starts:
         return
-    stats.seconds += time.perf_counter() - started.pop()
+    stats.seconds += time.perf_counter() - starts.pop()
     stats.errors += 1

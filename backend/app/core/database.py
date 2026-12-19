@@ -454,7 +454,7 @@ def _on_checkout(dbapi_conn, connection_record, connection_proxy):
 HELD_WARNING_SECONDS = 10.0
 
 
-def _held_too_long(holder: dict | None, now: float) -> str | None:
+def _held_too_long(holder: dict[str, Any] | None, now: float) -> str | None:
     """The warning text for *holder* when it held its connection past :data:`HELD_WARNING_SECONDS`, else ``None``."""
     if not holder:
         return None
