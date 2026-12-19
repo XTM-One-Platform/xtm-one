@@ -31,7 +31,9 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1612,8 +1614,60 @@ async def hold_key_lock(db: AsyncSession, organization_id: uuid.UUID, vertical: 
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": lock})
 
 
+#: #6221: the open cases of each organization and vertical, read once per decision pass (:func:`open_cases_per_pass`).
+#: ``None`` outside a pass: every read goes to the database, as before.
+_PASS_OPEN_CASES: ContextVar[dict[tuple[uuid.UUID, str], list[CtemCase]] | None] = ContextVar(
+    "ctem_pass_open_cases", default=None
+)
+
+
+@contextmanager
+def open_cases_per_pass() -> Iterator[None]:
+    """#6221: inside the block, the open cases of an organization and vertical are read once.
+
+    The new-signal recheck joined every held row to its covering case (:func:`join_held_signal`) with one
+    read of every open case of the organization per row (0.15-0.25 s a row on ctem.one, 19 Dec 2026). A pass
+    now reads them once; a case this pass opens is added (:func:`open_from_signal`) and a join's key change
+    is on the same object, so the next row sees both. A row whose savepoint rolled back drops the read
+    (:func:`forget_pass_open_cases`): its objects may be expired and are read again, never lazily.
+    """
+    token = _PASS_OPEN_CASES.set({})
+    try:
+        yield
+    finally:
+        _PASS_OPEN_CASES.reset(token)
+
+
+def forget_pass_open_cases() -> None:
+    """#6221: drop the open cases this pass holds (a savepoint rolled back); the next row reads them again."""
+    held = _PASS_OPEN_CASES.get()
+    if held is not None:
+        held.clear()
+
+
+def _forget_open_cases(organization_id: uuid.UUID, vertical: str) -> None:
+    """#6221: drop the pass's read of one organization's open cases; its next :func:`_open_cases` reads them fresh."""
+    held = _PASS_OPEN_CASES.get()
+    if held is not None:
+        held.pop((organization_id, vertical), None)
+
+
+def _remember_open_case(case: CtemCase) -> None:
+    """#6221: a case opened inside a pass joins the open cases the pass holds for its organization."""
+    held = _PASS_OPEN_CASES.get()
+    if held is None:
+        return
+    rows = held.get((case.organization_id, case.vertical))
+    if rows is not None and all(row is not case for row in rows):
+        rows.append(case)
+
+
 async def _open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: str) -> list[CtemCase]:
-    return list(
+    held = _PASS_OPEN_CASES.get()
+    if held is not None and (organization_id, vertical) in held:
+        # A case this pass moved out of the open states (a resolve, a merge) is no longer joinable.
+        return [case for case in held[(organization_id, vertical)] if case.state in OPEN_STATES]
+    rows = list(
         (
             await db.execute(
                 select(CtemCase).where(
@@ -1626,6 +1680,9 @@ async def _open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: st
             )
         ).scalars()
     )
+    if held is not None:
+        held[(organization_id, vertical)] = rows
+    return list(rows)
 
 
 async def _open_case_for_key(
@@ -1813,6 +1870,9 @@ async def open_from_signal(
         # #3197: two fixed versions of one package in one repository meet on the family's lock first.
         await hold_key_lock(db, signal.organization_id, vertical, fix.family)
     await hold_key_lock(db, signal.organization_id, vertical, fix.key)
+    # #6221: the lookup that decides between joining and opening reads the open cases fresh, under the key lock,
+    # never the per-pass read of :func:`open_cases_per_pass`: a case another worker opened since must be joined.
+    _forget_open_cases(signal.organization_id, vertical)
     # #5935: a device a person accepted as a risk for this CVE or fix joins no case while the acceptance
     # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again.
     from app.services.ctem_accepted_device import hold_on_accepted
@@ -1885,6 +1945,7 @@ async def open_from_signal(
         )
         db.add(case)
         await db.flush()
+        _remember_open_case(case)
         db.add(_event(case.id, rules.SYSTEM_ACTOR, "created", now, to_value=fix.key, reason=f"signal {signal.id}"))
         # #2560: the majority asset group's owner, else a primary asset's, the default, the CTEM decider;
         # never the device user. The reason and the contributors go on the owner event.

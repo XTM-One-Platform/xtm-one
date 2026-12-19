@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
@@ -207,18 +207,178 @@ def facts_of(row: CtemSignal) -> gate.SignalFacts:
     )
 
 
+#: #6221 slice 2: the related signals a decision keeps per subject (the per-row read's limit).
+RELATED_READ_LIMIT = 100
+
+
+@dataclass
+class _DecidePass:
+    """#6221 slice 2: the reads one decision batch of :func:`_decide_again` shares, never kept past it.
+
+    *subjects* names each row of the batch (by ``id(row)``) with its subject key, read before any row is decided,
+    so a savepoint a row rolled back never expires what the batch reads. *readers* holds each recorder's answer
+    of :func:`recorder_reads_all`; *related* the signals on each subject, read in bulk at the first row that needs
+    them, as plain values (never ORM rows a rollback could expire).
+    """
+
+    subjects: dict[int, tuple[Any, str, str, str, bool]] = field(default_factory=dict)
+    readers: dict[str, bool] = field(default_factory=dict)
+    related: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] | None = None
+    own: dict[int, bool] = field(default_factory=dict)
+
+
+_DECIDE_PASS: ContextVar[_DecidePass | None] = ContextVar("ctem_gate_decide_pass", default=None)
+
+
+@contextmanager
+def decide_reads_per_pass(rows: list[Any]) -> Iterator[None]:
+    """#6221 slice 2: inside it, the decisions of *rows* read the related signals in bulk, each recorder once and
+    the case-opening switch once (:func:`ctem_case_opening.paused_verticals_per_pass`).
+
+    Before it each row ran its own related query, its recorder's ``User`` read and a ``PlatformSettings`` read:
+    0.15-0.25 s a row on ctem.one (``decide_related``). A read that does not answer fails its row as before: the
+    row stays ``new`` and is read again by the next pass.
+    """
+    from app.services import ctem_case_opening
+
+    held = _DecidePass()
+    for row in rows:
+        ref = getattr(row, "subject_ref", None)
+        kind = getattr(row, "subject_kind", None)
+        if isinstance(ref, str) and isinstance(kind, str):
+            recorder = str(getattr(row, "recorded_by", "") or "")
+            held.subjects[id(row)] = (row.organization_id, kind, ref.lower(), recorder, recorded_by_its_agent(row))
+    token = _DECIDE_PASS.set(held)
+    try:
+        with ctem_case_opening.paused_verticals_per_pass():
+            yield
+    finally:
+        _DECIDE_PASS.reset(token)
+
+
+def _settings_fresh_after(
+    checkpoint: Callable[[dict[str, int]], Awaitable[None]] | None,
+) -> Callable[[dict[str, int]], Awaitable[None]] | None:
+    """#6221 slice 2: *checkpoint*, after which the case-opening switch is read again (a pause committed since holds)."""
+    if checkpoint is None:
+        return None
+    from app.services import ctem_case_opening
+
+    async def _commit(counts: dict[str, int]) -> None:
+        await checkpoint(counts)
+        ctem_case_opening.forget_pass_paused()
+
+    return _commit
+
+
 async def recorder_reads_all(db: AsyncSession, recorded_by: str | None) -> bool:
-    """Whether the recorder of a signal reads every signal: ``system`` (read by administrators) or an administrator."""
+    """Whether the recorder of a signal reads every signal: ``system`` (read by administrators) or an administrator.
+
+    #6221 slice 2: inside :func:`decide_reads_per_pass` each recorder is read once for the batch.
+    """
     from app.models.user import User
     from app.services.ctem_signals import SYSTEM_ACTOR
 
     if not recorded_by or recorded_by == SYSTEM_ACTOR:
         return True
+    held = _DECIDE_PASS.get()
+    key = str(recorded_by)
+    if held is not None and key in held.readers:
+        return held.readers[key]
     try:
-        user = await db.get(User, uuid.UUID(str(recorded_by)))
+        user = await db.get(User, uuid.UUID(key))
     except (ValueError, TypeError):
-        return False
-    return bool(getattr(user, "is_admin", False))
+        answer = False
+    else:
+        answer = bool(getattr(user, "is_admin", False))
+    if held is not None:
+        held.readers[key] = answer
+    return answer
+
+
+async def _pass_related(db: AsyncSession, held: _DecidePass, row: Any) -> list[gate.RelatedSignal] | None:
+    """#6221 slice 2: *row*'s related signals from the batch's bulk read; ``None`` for a row the batch did not name."""
+    subject = held.subjects.get(id(row))
+    if subject is None:
+        return None
+    if held.related is None:
+        held.related = await _bulk_related(db, held)
+    org, kind, ref, recorder, _by_agent = subject
+    own = held.own[id(row)]
+    group = held.related.get((org, kind, ref, recorder) if own else (org, kind, ref), [])
+    me = str(row.id)
+    # The bulk read is ranked by subject; a non-administrator's group is checked against its recorder again here.
+    kept = [r for sid, by, r in group if sid != me and (not own or by == recorder)]
+    return kept[:RELATED_READ_LIMIT]
+
+
+async def _bulk_related(
+    db: AsyncSession, held: _DecidePass
+) -> dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]]:
+    """#6221 slice 2: the signals on every subject of the batch, one query per reading rule (at most two).
+
+    The rule of :func:`related_signals`: a recorder who reads every signal (``system``, an administrator, a row its
+    own agent recorded) gets every signal of the subject, anyone else only their own. Each subject keeps the per-row
+    limit plus the batch's rows on it, so a row still gets :data:`RELATED_READ_LIMIT` others once itself is left out.
+    """
+    every: dict[tuple[Any, ...], int] = {}
+    mine: dict[tuple[Any, ...], int] = {}
+    for marker, (org, kind, ref, recorder, by_agent) in held.subjects.items():
+        own = not by_agent and not await recorder_reads_all(db, recorder or None)
+        held.own[marker] = own
+        target = mine if own else every
+        key = (org, kind, ref, recorder) if own else (org, kind, ref)
+        target[key] = target.get(key, 0) + 1
+    found: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] = {}
+    for groups, own in ((every, False), (mine, True)):
+        if groups:
+            found.update(await _read_related(db, groups, own=own))
+    return found
+
+
+async def _read_related(
+    db: AsyncSession, groups: dict[tuple[Any, ...], int], *, own: bool
+) -> dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]]:
+    """#6221 slice 2: one query for *groups* (subject keys, with the recorder when *own*), ranked per group."""
+    subject = func.lower(CtemSignal.subject_ref)
+    columns = [CtemSignal.organization_id, CtemSignal.subject_kind, subject]
+    if own:
+        columns.append(CtemSignal.recorded_by)
+    rank = func.row_number().over(partition_by=columns, order_by=CtemSignal.id).label("rank")
+    inner = (
+        select(
+            CtemSignal.id,
+            CtemSignal.organization_id,
+            CtemSignal.subject_kind,
+            subject.label("subject"),
+            CtemSignal.recorded_by,
+            CtemSignal.lens,
+            CtemSignal.source_provider,
+            CtemSignal.evidence["verdict"].as_string().label("verdict"),
+            rank,
+        )
+        .where(tuple_(*columns).in_(list(groups)))
+        .subquery()
+    )
+    statement = select(inner).where(inner.c.rank <= RELATED_READ_LIMIT + max(groups.values()))
+    found: dict[tuple[Any, ...], list[tuple[str, str, gate.RelatedSignal]]] = {}
+    for item in (await db.execute(statement)).all():
+        key: tuple[Any, ...] = (item.organization_id, item.subject_kind, item.subject)
+        if own:
+            key = (*key, item.recorded_by)
+        found.setdefault(key, []).append(
+            (
+                str(item.id),
+                str(item.recorded_by or ""),
+                gate.RelatedSignal(
+                    id=str(item.id),
+                    lens=item.lens,
+                    source_provider=item.source_provider,
+                    verdict=str(item.verdict or "").strip().lower(),
+                ),
+            )
+        )
+    return found
 
 
 async def related_signals(db: AsyncSession, row: CtemSignal) -> list[gate.RelatedSignal]:
@@ -227,7 +387,14 @@ async def related_signals(db: AsyncSession, row: CtemSignal) -> list[gate.Relate
     The signal API's rule: an administrator (and a ``system`` signal, which
     only administrators read) sees every signal of the organization, anyone
     else only the signals recorded for them.
+
+    #6221 slice 2: inside :func:`decide_reads_per_pass` the batch reads them in bulk (:func:`_bulk_related`).
     """
+    held = _DECIDE_PASS.get()
+    if held is not None:
+        passed = await _pass_related(db, held, row)
+        if passed is not None:
+            return passed
     statement = (
         select(CtemSignal)
         .where(
@@ -236,7 +403,7 @@ async def related_signals(db: AsyncSession, row: CtemSignal) -> list[gate.Relate
             CtemSignal.subject_kind == row.subject_kind,
             func.lower(CtemSignal.subject_ref) == row.subject_ref.lower(),
         )
-        .limit(100)
+        .limit(RELATED_READ_LIMIT)
     )
     if not recorded_by_its_agent(row) and not await recorder_reads_all(db, row.recorded_by):
         statement = statement.where(CtemSignal.recorded_by == row.recorded_by)
@@ -3462,26 +3629,34 @@ async def _decide_again(
     sums: dict[str, float] | None = {} if phases is not None else None
     cut = [] if cut is None else cut
     bound_cut: list[tuple[Any, Any]] = []
+    from app.services.ctem_case_loop import open_cases_per_pass
+
+    # #6221 slice 2: the related signals, recorders and case-opening switch read once for the batch, not once a row.
+    reads_per_pass = decide_reads_per_pass(rows)
+    reads_per_pass.__enter__()
+    checkpoint = _settings_fresh_after(checkpoint)
     try:
-        await _decide_rows(
-            db,
-            rows,
-            counts,
-            by_reader,
-            profiles,
-            links,
-            fallback,
-            at,
-            isolate,
-            decide_by,
-            _lap,
-            checkpoint,
-            slowest,
-            row_seconds=row_seconds,
-            cut=cut,
-            bound_cut=bound_cut,
-            sums=sums,
-        )
+        # #6221: the held-row joins read the open cases of an organization once for the batch, not once a row.
+        with open_cases_per_pass():
+            await _decide_rows(
+                db,
+                rows,
+                counts,
+                by_reader,
+                profiles,
+                links,
+                fallback,
+                at,
+                isolate,
+                decide_by,
+                _lap,
+                checkpoint,
+                slowest,
+                row_seconds=row_seconds,
+                cut=cut,
+                bound_cut=bound_cut,
+                sums=sums,
+            )
         if new_lane:
             _keep_recheck_attempts(rows, attempts)
         if rotate:
@@ -3501,6 +3676,7 @@ async def _decide_again(
                         # #6237: a row left waiting for OpenCTI already carries its attempt and its retry time.
                         rotate_new(row, at)
     finally:
+        reads_per_pass.__exit__(None, None, None)
         _lap("decide")
         if phases is not None:
             for step, seconds in spent.items():
@@ -3566,6 +3742,8 @@ async def _decide_rows(
     #5988: a row *deadline* cut first, after :data:`LOOKUP_CUT_MIN_SECONDS`, goes to *bound_cut* instead; a cut
     row's timings name the part no step finished (``unfinished``), so ``slowest_row_*`` adds up to its total.
     """
+    from app.services.ctem_case_loop import forget_pass_open_cases
+
     since = 0
     last_commit = time.monotonic()
     for index, row in enumerate(rows):
@@ -3621,6 +3799,8 @@ async def _decide_rows(
                     else:
                         await asyncio.wait_for(decide(), timeout=limit)
             except TimeoutError:
+                # #6221: the savepoint rolled back: the open cases the pass held may carry its writes.
+                forget_pass_open_cases()
                 if limit is None or time.monotonic() - started < limit:
                     # A read's own timeout, not the row's limit: the row failed like any other error.
                     logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
@@ -3642,6 +3822,7 @@ async def _decide_rows(
                 )
                 continue
             except Exception as exc:
+                forget_pass_open_cases()
                 if session_unusable(exc):
                     # #4687: a lost or invalidated connection is no row's failure: every next row would
                     # fail on the same dead transaction and the caller's commit raise PendingRollbackError.
