@@ -18,7 +18,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
 * Reversible - the downgrade drops the triggers, their functions and the table.
 
 Revision ID: e6248fcount01
-Revises: v4614runvar1
+Revises: s6247paidx01
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from app.services import exposure_finding_counts as counts
 revision: str = "e6248fcount01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "v4614runvar1"
+down_revision: str | None = "s6247paidx01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
