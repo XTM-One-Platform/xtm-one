@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -32,22 +33,29 @@ class _TimedSession(_Session):
         super().__init__()
         self.open_case_reads = 0
 
-    async def execute(self, statement: object, *a: object, **k: object) -> Any:
-        if "ctem_cases.state IN" in str(statement):
+    async def execute(self, _statement: object, *_a: object, **_k: object) -> SimpleNamespace:
+        if "ctem_cases.state IN" in str(_statement):
             self.open_case_reads += 1
             await asyncio.sleep(OPEN_CASES_READ_SECONDS)
-        return await super().execute(statement, *a, **k)
+        return await super().execute(_statement, *_a, **_k)
 
 
 def _held(fixed: str) -> Any:
     signal = _signal(fixed, package=PACKAGE)
     signal.state = "watchlist"
-    signal.decision = {"outcome": "watchlist", "state": "watchlist", "reason_code": "score_missing", "reason_params": {}}
+    signal.decision = {
+        "outcome": "watchlist",
+        "state": "watchlist",
+        "reason_code": "score_missing",
+        "reason_params": {},
+    }
     return signal
 
 
 async def _open_case(session: _Session, fixed: str = "8.0.2") -> Any:
-    case = await loop.open_from_signal(_db(session), _signal(fixed, package=PACKAGE), events=loop.PendingEvents(), now=NOW)
+    case = await loop.open_from_signal(
+        _db(session), _signal(fixed, package=PACKAGE), events=loop.PendingEvents(), now=NOW
+    )
     assert case is not None
     return case
 
