@@ -3455,26 +3455,30 @@ async def _decide_again(
     sums: dict[str, float] | None = {} if phases is not None else None
     cut = [] if cut is None else cut
     bound_cut: list[tuple[Any, Any]] = []
+    from app.services.ctem_case_loop import open_cases_per_pass
+
     try:
-        await _decide_rows(
-            db,
-            rows,
-            counts,
-            by_reader,
-            profiles,
-            links,
-            fallback,
-            at,
-            isolate,
-            decide_by,
-            _lap,
-            checkpoint,
-            slowest,
-            row_seconds=row_seconds,
-            cut=cut,
-            bound_cut=bound_cut,
-            sums=sums,
-        )
+        # #6221: the held-row joins read the open cases of an organization once for the batch, not once a row.
+        with open_cases_per_pass():
+            await _decide_rows(
+                db,
+                rows,
+                counts,
+                by_reader,
+                profiles,
+                links,
+                fallback,
+                at,
+                isolate,
+                decide_by,
+                _lap,
+                checkpoint,
+                slowest,
+                row_seconds=row_seconds,
+                cut=cut,
+                bound_cut=bound_cut,
+                sums=sums,
+            )
         if new_lane:
             _keep_recheck_attempts(rows, attempts)
         if rotate:
@@ -3559,6 +3563,8 @@ async def _decide_rows(
     #5988: a row *deadline* cut first, after :data:`LOOKUP_CUT_MIN_SECONDS`, goes to *bound_cut* instead; a cut
     row's timings name the part no step finished (``unfinished``), so ``slowest_row_*`` adds up to its total.
     """
+    from app.services.ctem_case_loop import forget_pass_open_cases
+
     since = 0
     last_commit = time.monotonic()
     for index, row in enumerate(rows):
@@ -3614,6 +3620,8 @@ async def _decide_rows(
                     else:
                         await asyncio.wait_for(decide(), timeout=limit)
             except TimeoutError:
+                # #6221: the savepoint rolled back: the open cases the pass held may carry its writes.
+                forget_pass_open_cases()
                 if limit is None or time.monotonic() - started < limit:
                     # A read's own timeout, not the row's limit: the row failed like any other error.
                     logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
@@ -3635,6 +3643,7 @@ async def _decide_rows(
                 )
                 continue
             except Exception as exc:
+                forget_pass_open_cases()
                 if session_unusable(exc):
                     # #4687: a lost or invalidated connection is no row's failure: every next row would
                     # fail on the same dead transaction and the caller's commit raise PendingRollbackError.

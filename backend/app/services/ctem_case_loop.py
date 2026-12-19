@@ -31,7 +31,9 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1612,8 +1614,53 @@ async def hold_key_lock(db: AsyncSession, organization_id: uuid.UUID, vertical: 
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": lock})
 
 
+#: #6221: the open cases of each organization and vertical, read once per decision pass (:func:`open_cases_per_pass`).
+#: ``None`` outside a pass: every read goes to the database, as before.
+_PASS_OPEN_CASES: ContextVar[dict[tuple[uuid.UUID, str], list[CtemCase]] | None] = ContextVar(
+    "ctem_pass_open_cases", default=None
+)
+
+
+@contextmanager
+def open_cases_per_pass() -> Iterator[None]:
+    """#6221: inside the block, the open cases of an organization and vertical are read once.
+
+    The new-signal recheck joined every held row to its covering case (:func:`join_held_signal`) with one
+    read of every open case of the organization per row (0.15-0.25 s a row on ctem.one, 19 Dec 2026). A pass
+    now reads them once; a case this pass opens is added (:func:`open_from_signal`) and a join's key change
+    is on the same object, so the next row sees both. A row whose savepoint rolled back drops the read
+    (:func:`forget_pass_open_cases`): its objects may be expired and are read again, never lazily.
+    """
+    token = _PASS_OPEN_CASES.set({})
+    try:
+        yield
+    finally:
+        _PASS_OPEN_CASES.reset(token)
+
+
+def forget_pass_open_cases() -> None:
+    """#6221: drop the open cases this pass holds (a savepoint rolled back); the next row reads them again."""
+    held = _PASS_OPEN_CASES.get()
+    if held is not None:
+        held.clear()
+
+
+def _remember_open_case(case: CtemCase) -> None:
+    """#6221: a case opened inside a pass joins the open cases the pass holds for its organization."""
+    held = _PASS_OPEN_CASES.get()
+    if held is None:
+        return
+    rows = held.get((case.organization_id, case.vertical))
+    if rows is not None and all(row is not case for row in rows):
+        rows.append(case)
+
+
 async def _open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: str) -> list[CtemCase]:
-    return list(
+    held = _PASS_OPEN_CASES.get()
+    if held is not None and (organization_id, vertical) in held:
+        # A case this pass moved out of the open states (a resolve, a merge) is no longer joinable.
+        return [case for case in held[(organization_id, vertical)] if case.state in OPEN_STATES]
+    rows = list(
         (
             await db.execute(
                 select(CtemCase).where(
@@ -1626,6 +1673,9 @@ async def _open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: st
             )
         ).scalars()
     )
+    if held is not None:
+        held[(organization_id, vertical)] = rows
+    return list(rows)
 
 
 async def _open_case_for_key(
@@ -1767,6 +1817,30 @@ async def _exposure_case(db: AsyncSession, signal: CtemSignal, vertical: str) ->
 
 
 async def open_from_signal(
+    db: AsyncSession,
+    signal: CtemSignal,
+    *,
+    vertical: str = "cyber",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> CtemCase | None:
+    """Open (or join) the case of a confirmed, in-scope signal (:func:`_open_from_signal`).
+
+    #6221: the lookup that decides between joining and opening always reads the open cases fresh, under
+    the key lock, never the per-pass read of :func:`open_cases_per_pass`: a case another worker opened
+    since that read must be joined, never opened twice. A case it opens still joins the pass's read.
+    """
+    token = _PASS_OPEN_CASES.set(None)
+    try:
+        case = await _open_from_signal(db, signal, vertical=vertical, events=events, now=now)
+    finally:
+        _PASS_OPEN_CASES.reset(token)
+    if case is not None:
+        _remember_open_case(case)
+    return case
+
+
+async def _open_from_signal(
     db: AsyncSession,
     signal: CtemSignal,
     *,
