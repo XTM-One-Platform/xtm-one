@@ -387,6 +387,15 @@ def _health_findings_open_on_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _software_matcher_read_fresh() -> None:
+    """Every test reads the matcher software afresh (#6248): its process cache never leaks between tests."""
+    from app.services.inventory import software_store
+
+    software_store.invalidate_matcher_cache()
+    software_store._matcher_inflight.clear()
+
+
+@pytest.fixture(autouse=True)
 def _ctem_exclusions_read_fresh() -> None:
     """Every test reads the CTEM source exclusions afresh: the recorders' cache (#2583 point 7) never leaks between tests."""
     from app.services.ctem_signal_sources import forget_exclusions
