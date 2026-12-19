@@ -406,6 +406,10 @@ def _ctem_lookup_retry_estimates_fresh() -> None:
     store._new_prefetch_row_cost[0] = None
     store._new_bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
     store._new_bulk_read_answered.clear()
+    # #6221: the process-wide CVE cache of the bulk read starts empty too.
+    from app.services import ctem_cve_software
+
+    ctem_cve_software._cve_cache.clear()
 
 
 @pytest.fixture(autouse=True)
