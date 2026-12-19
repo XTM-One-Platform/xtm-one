@@ -387,17 +387,20 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             observed = datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
         except ValueError:
             raise signals.SignalError("observed_at must be an ISO-8601 date and time") from None
-        return signals.SignalInput(
-            trigger_path=str(trigger_path or ""),
-            lens=str(lens or ""),
-            source_provider=str(source_provider or ""),
-            source_external_id=str(source_external_id or "") or None,
-            subject_kind=str(subject_kind or ""),
-            subject_ref=str(subject_ref or ""),
-            subject_label=str(subject_label or "") or None,
-            observed_at=observed,
-            evidence=evidence if isinstance(evidence, dict) else {},
-            dedupe_key=str(dedupe_key or "") or None,
+        # #6238: an agent's source is the integration it read, else xtm_one; its own words go to evidence.
+        return signals.agent_signal(
+            signals.SignalInput(
+                trigger_path=str(trigger_path or ""),
+                lens=str(lens or ""),
+                source_provider=str(source_provider or ""),
+                source_external_id=str(source_external_id or "") or None,
+                subject_kind=str(subject_kind or ""),
+                subject_ref=str(subject_ref or ""),
+                subject_label=str(subject_label or "") or None,
+                observed_at=observed,
+                evidence=evidence if isinstance(evidence, dict) else {},
+                dedupe_key=str(dedupe_key or "") or None,
+            )
         )
 
     async def _record_many(signals: list[Any] | None = None) -> str:
@@ -524,17 +527,19 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 row, created = await signals.record_signal(
                     db,
                     organization_id=primary.id,
-                    signal=signals.SignalInput(
-                        trigger_path=trigger_path,
-                        lens=lens,
-                        source_provider=source_provider,
-                        source_external_id=source_external_id or None,
-                        subject_kind=subject_kind,
-                        subject_ref=subject_ref,
-                        subject_label=subject_label or None,
-                        observed_at=observed,
-                        evidence=evidence if isinstance(evidence, dict) else {},
-                        dedupe_key=dedupe_key or None,
+                    signal=signals.agent_signal(
+                        signals.SignalInput(
+                            trigger_path=trigger_path,
+                            lens=lens,
+                            source_provider=source_provider,
+                            source_external_id=source_external_id or None,
+                            subject_kind=subject_kind,
+                            subject_ref=subject_ref,
+                            subject_label=subject_label or None,
+                            observed_at=observed,
+                            evidence=evidence if isinstance(evidence, dict) else {},
+                            dedupe_key=dedupe_key or None,
+                        )
                     ),
                     recorded_via="tool",
                     recorded_by=str(scope),
@@ -759,7 +764,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 "type": "object",
                 "properties": {
                     "trigger_path": path_enum,
-                    "source_provider": {"type": "string", "description": "Who saw it, or 'manual'."},
+                    "source_provider": {"type": "string", "description": "Integration key you read, else xtm_one."},
                     "subject_kind": {
                         "type": "string",
                         "enum": list(SUBJECT_KINDS),

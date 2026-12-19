@@ -52,8 +52,11 @@ UNRECORDED = "unrecorded"
 SIGNAL_REF = "signal"
 #: Side findings one write takes.
 MAX_PER_WRITE = 20
-#: The provider a side finding without a source is recorded under.
+#: The ``source`` a side finding without one carries in the case history (and its dedupe key); its signal is
+#: stored under :data:`XTM_ONE_SOURCE` (#6238).
 DEFAULT_SOURCE = "ctem-case"
+#: #6238: the signal source of a side finding that names no integration: XTM One's own case reasoning.
+XTM_ONE_SOURCE = "xtm_one"
 #: The lead of the refusal of a close a side finding holds.
 CLOSE_HELD = "close held: a side finding of this case could not be recorded as a signal"
 #: The fields of one side finding.
@@ -217,19 +220,54 @@ def inherited(finding: SideFinding, case: Any) -> SideFinding:
     return SideFinding(finding.subject, finding.subject_kind, finding.trigger_path, finding.source, evidence)
 
 
+def signal_source(finding: SideFinding) -> str:
+    """The source a side finding's signal is stored under (#6238, pure).
+
+    The integration its ``source`` names (``defender``, "Microsoft Intune"), else the integration a control
+    reading's evidence says it read (``source_read``), else ``xtm_one``: the case's own reasoning. A case
+    label (``ctem-case``, ``ctem-control-reading``), an agent's name or a run id is never a source.
+    """
+    from app.services import ctem_signals as signals
+
+    return (
+        signals.signal_source_key(finding.source)
+        or signals.signal_source_key(str(finding.evidence.get("source_read") or ""))
+        or XTM_ONE_SOURCE
+    )
+
+
 def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
-    """The signal a side finding records: subject + source make its dedupe key."""
+    """The signal a side finding records: subject + source make its dedupe key.
+
+    #6238: the signal is stored under :func:`signal_source`; the dedupe key keeps the side finding's own
+    ``source`` as before, so a finding recorded again after the change is the same signal, never a second.
+    """
     from app.services import ctem_signals as signals
 
     evidence = dict(finding.evidence)
     if case_id is not None:
         evidence.setdefault("found_on_case", str(case_id))
+    source = signal_source(finding)
+    written = " ".join(finding.source.split()).lower()
+    if written and written != source:
+        evidence.setdefault(signals.SOURCE_WRITTEN_EVIDENCE, written[:300])
+    subject = " ".join(finding.subject.split())[:300]
     return signals.SignalInput(
         trigger_path=finding.trigger_path,
-        source_provider=finding.source,
+        source_provider=source,
         subject_kind=finding.subject_kind,
         subject_ref=finding.subject,
         evidence=evidence,
+        dedupe_key=signals.default_dedupe_key(
+            finding.trigger_path,
+            written[: signals.SOURCE_MAX_CHARS],
+            None,
+            finding.subject_kind,
+            subject,
+            signals.evidence_cves(evidence),
+        )
+        if subject
+        else None,
     )
 
 
